@@ -268,7 +268,7 @@ namespace Horo::XR {
         [[nodiscard]] XRFrameStatus RecordReprojectionReference(const XRFrameId &frame, const XRPoseSample &reference) noexcept;
         /** @brief Borrows proved cadence and unchanged reference for the current projection before optional registration.
          * @param frame Exact acquired/submitted frame. @param plan Its current projection plan.
-         * @return Adjacent committed history, or absence. Image completion and coverage still require native End validation.
+         * @return Adjacent committed history, or absence. Aborted frames cannot borrow history after image release.
          */
         [[nodiscard]] std::optional<XRObservedReprojectionHistory> ObserveReprojectionHistory(const XRFrameId &frame,
                                                                                               const XRViewRenderPlan &plan) const noexcept;

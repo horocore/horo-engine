@@ -159,9 +159,16 @@ namespace Horo::XR {
             REQUIRE(frames.RecordReprojectionReference(frame, sample.Value()) == XRFrameStatus::Ok);
         }
 
-        TEST_CASE("XR observed reprojection history requires this frame's ordinary acquired projection image", "[unit][xr][reprojection]") {
-            const bool auxiliary = GENERATE(false, true);
-            CAPTURE(auxiliary);
+        TEST_CASE("XR observed reprojection history requires a live projection and its ordinary acquired image",
+                  "[unit][xr][reprojection]") {
+            enum class Case {
+                PreviousImage,
+                AuxiliaryImage,
+                AbortedFrame
+            };
+            const auto mode = GENERATE(Case::PreviousImage, Case::AuxiliaryImage, Case::AbortedFrame);
+            const bool auxiliary = mode == Case::AuxiliaryImage;
+            CAPTURE(mode);
             NoopResources resources;
             XRSessionLifecycle sessions{resources};
             const auto capabilities = Capabilities(1, 0, true);
@@ -188,6 +195,15 @@ namespace Horo::XR {
             const auto current = Projection(frames, second, secondColor);
             RecordProjectionReference(frames, second, current);
             CHECK(frames.ObserveReprojectionHistory(second, current).has_value() == !auxiliary);
+            if (mode == Case::AbortedFrame) {
+                REQUIRE(frames.Abort(second) == XRFrameStatus::Ok);
+                CHECK_FALSE(frames.ObserveReprojectionHistory(second, current));
+                REQUIRE(frames.Release(second, secondColor) == XRFrameStatus::Ok);
+                REQUIRE(frames.Snapshot().phase == XRFramePhase::ImagesReleased);
+                CHECK_FALSE(frames.ObserveReprojectionHistory(second, current));
+                CHECK(frames.End(second, 0) == XRFrameStatus::Ok);
+                return;
+            }
             const auto mismatched = auxiliary ? Image(session, 1, 2) : firstColor;
             constexpr auto usage = Render::RenderTextureUsage::Sampled | Render::RenderTextureUsage::RenderAttachment;
             if (auxiliary) {

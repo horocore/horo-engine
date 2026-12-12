@@ -165,8 +165,7 @@ namespace Horo::XR {
         if (current_.phase == XRFramePhase::ImagesAcquired && image.image.IsValid() && image.image.target.session == frame.session) {
             for (std::uint32_t index = 0; index < current_.acquiredImages; ++index) {
                 const auto &registered = reprojectionImages_[index];
-                if (images_[index].target.slot.index == image.image.target.slot.index ||
-                    (registered && registered->kind == image.kind))
+                if (images_[index].target.slot.index == image.image.target.slot.index || (registered && registered->kind == image.kind))
                     return XRFrameStatus::Duplicate;
             }
         }
@@ -292,7 +291,7 @@ namespace Horo::XR {
     /** @copydoc XRFrameLifecycle::ObserveReprojectionHistory */
     std::optional<XRObservedReprojectionHistory> XRFrameLifecycle::ObserveReprojectionHistory(const XRFrameId &frame,
                                                                                               const XRViewRenderPlan &plan) const noexcept {
-        if (ValidateCurrent(frame) != XRFrameStatus::Ok || !reprojection_ ||
+        if (ValidateCurrent(frame) != XRFrameStatus::Ok || aborted_ || !reprojection_ ||
             reprojection_->cadence != XRReprojectionCadenceMode::ObservedNativePeriods || !previousProjection_ ||
             lastEnded_.session != frame.session || frame.sequence <= 1 || lastEnded_.sequence != frame.sequence - 1)
             return std::nullopt;
