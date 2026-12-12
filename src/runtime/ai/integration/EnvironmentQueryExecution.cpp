@@ -221,8 +221,17 @@ namespace Horo::AI {
     struct QueryExecution::CacheBinding final {
         Runtime::RuntimeSceneView scene;
         std::weak_ptr<QueryResultCache> cache;
+        std::uint64_t generation;
         Sha256Digest artifact;
         std::array<std::byte, 5> parameters;
+
+        /** @brief A request admitted before explicit invalidation may only complete uncached. */
+        [[nodiscard]] std::shared_ptr<QueryResultCache> Current() const noexcept {
+            auto owner = cache.lock();
+            if (!owner || owner->generation_ != generation)
+                return {};
+            return owner;
+        }
 
         [[nodiscard]] QueryCacheKey Key(QueryId query) const noexcept {
             // Native lattice and distance kernels only read the cooked plan and captured point contexts.
@@ -367,7 +376,7 @@ namespace Horo::AI {
         const auto winners = settings_.bestCount;
         const std::array parameters{std::byte{1}, std::byte(requestedCandidates >> 8U), std::byte(requestedCandidates),
                                     std::byte(winners >> 8U), std::byte(winners)};
-        cache_ = std::make_unique<CacheBinding>(CacheBinding{scene, reuse.cache, reuse.artifact, parameters});
+        cache_ = std::make_unique<CacheBinding>(CacheBinding{scene, reuse.cache, reuse.cache->generation_, reuse.artifact, parameters});
     }
 
     /** @copydoc QueryExecution::~QueryExecution */
@@ -621,7 +630,7 @@ namespace Horo::AI {
     }
 
     bool QueryExecution::TryPublishCached() {
-        const auto cache = cache_ ? cache_->cache.lock() : nullptr;
+        const auto cache = cache_ ? cache_->Current() : nullptr;
         if (!cache)
             return false;
         const auto retained = cache->Lookup(cache_->scene, inputs_, *source_, cache_->Key(inputs_.contexts->Query()), lastSync_);
@@ -725,7 +734,7 @@ namespace Horo::AI {
         result_.status = status;
         result_.publicationTick = lastSync_;
         published_ = true;
-        if (const auto cache = cache_ ? cache_->cache.lock() : nullptr)
+        if (const auto cache = cache_ ? cache_->Current() : nullptr)
             (void)cache->Store(cache_->scene, inputs_, *source_, cache_->Key(inputs_.contexts->Query()), result_, lastSync_);
         cache_.reset();
     }

@@ -76,10 +76,13 @@ namespace Horo::AI {
                                                                          const QueryExecutionInputs &inputs,
                                                                          const IQueryExecutionSource &source, const QueryCacheKey &key,
                                                                          std::uint64_t tick) const;
-        /** @brief Drops cache ownership on Scene retirement or explicit invalidation. */
+        /** @brief Drops retained entries and fences pending native requests on explicit invalidation.
+         * @details Previously admitted queries may still finish for their owners but cannot reuse or repopulate this cache.
+         */
         void Clear() noexcept;
 
     private:
+        friend class QueryExecution;
         using Entry = Detail::QueryCacheEntry;
 
         QueryResultCache(const Runtime::RuntimeSceneView &scene, QueryResultCacheLimits limits);
@@ -89,5 +92,6 @@ namespace Horo::AI {
         QueryResultCacheLimits limits_;
         std::vector<Entry> entries_;
         std::size_t bytes_{};
+        std::uint64_t generation_{1}; /**< Cache lifetime captured by native requests before provider work starts. */
     };
 }  // namespace Horo::AI

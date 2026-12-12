@@ -1151,6 +1151,33 @@ namespace Horo::AI {
             SECTION("retained winner has an out-of-range normalized score") {
                 incompatible.winners.front().score.scoreKey = QueryScoringPlan::ScoreKeyScale + 1;
             }
+            SECTION("explicit invalidation isolates pending readers and writers from the new cache generation") {
+                auto writer = admit(tick, 1500, {cache, artifact});
+                auto reader = admit(tick, 1500, {cache, artifact});
+                REQUIRE_FALSE(writer->Sync(tick + 1));
+                AiWorkBudget work{512};
+                writer->Advance(tick + 1, {work, work, work});
+                REQUIRE_FALSE(writer->Published());
+                cache->Clear();
+                RunPointQuery(*writer, tick + 2);
+                REQUIRE(writer->Published());
+                REQUIRE(writer->Published()->status == QueryExecutionStatus::Completed);
+                const auto completed = writer->Published()->publicationTick;
+
+                auto fresh = admit(completed, 1500, {cache, artifact});
+                REQUIRE_FALSE(fresh->Sync(completed + 1));
+                RunPointQuery(*fresh, completed + 1);
+                REQUIRE(fresh->Published());
+                REQUIRE(fresh->Published()->status == QueryExecutionStatus::Completed);
+                const auto ready = fresh->Published()->publicationTick;
+                auto current = admit(ready, 1500, {cache, artifact});
+                REQUIRE(current->Sync(ready + 1));
+                CHECK_FALSE(reader->Sync(ready + 1));
+                RunPointQuery(*reader, ready + 1);
+                REQUIRE(reader->Published());
+                CHECK(reader->Published()->status == QueryExecutionStatus::Completed);
+                return;
+            }
             // Version 1 key for a request with nine candidates and one winner.
             const std::array canonical{std::byte{1}, std::byte{0}, std::byte{9}, std::byte{0}, std::byte{1}};
             const QueryCacheKey key{plan.Id(), artifact, canonical, {}, true, true};
@@ -1326,6 +1353,18 @@ namespace Horo::AI {
                 CHECK_FALSE(cache.IsFor(replacement->View()));
                 CHECK_FALSE(cache.Lookup(scene->View(), replacementInputs, authority, key, tick));
                 CHECK_FALSE(cache.Lookup(replacement->View(), replacementInputs, authority, key, tick));
+            }
+
+            SECTION("explicit invalidation during provider validation rejects a stale write") {
+                probe.onCurrent = [&] {
+                    cache.Clear();
+                };
+                CHECK_FALSE(cache.Store(scene->View(), inputs, authority, key, *result, tick).Value());
+                probe.onCurrent = {};
+                CHECK_FALSE(cache.Lookup(scene->View(), inputs, authority, key, tick));
+                CHECK(retained->winners.size() == result->winners.size());
+                REQUIRE(cache.Store(scene->View(), inputs, authority, key, *result, tick).Value());
+                CHECK(cache.Lookup(scene->View(), inputs, authority, key, tick));
             }
 
             SECTION("write admission requires the exact original capture") {

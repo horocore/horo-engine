@@ -132,7 +132,8 @@ namespace Horo::AI {
     }
 
     QueryResultCache::QueryResultCache(QueryResultCache &&other) noexcept
-        : scene_(std::exchange(other.scene_, {})), limits_(other.limits_), entries_(std::move(other.entries_)), bytes_(other.bytes_) {}
+        : scene_(std::exchange(other.scene_, {})), limits_(other.limits_), entries_(std::move(other.entries_)), bytes_(other.bytes_),
+          generation_(std::exchange(other.generation_, 0)) {}
 
     /** @copydoc QueryResultCache::~QueryResultCache */
     QueryResultCache::~QueryResultCache() noexcept = default;
@@ -160,10 +161,11 @@ namespace Horo::AI {
                                          const IQueryExecutionSource &source, const QueryCacheKey &key, const QueryExecutionResult &result,
                                          const std::uint64_t tick) {
         using Output = Result<bool>;
+        const auto generation = generation_;
         if (result.requiresOutputAuthorization || result.status != QueryExecutionStatus::Completed ||
             result.mode != QueryExecutionMode::AdaptiveRealtime || result.error || result.publicationTick != tick ||
             result.scene != scene_.RuntimeId() || result.agent != inputs.agent || !IsFor(scene) ||
-            !CurrentRequest(scene, inputs, source, key) || result.sourceContext.lock() != inputs.contexts ||
+            !CurrentRequest(scene, inputs, source, key) || generation != generation_ || result.sourceContext.lock() != inputs.contexts ||
             result.contextRevision != inputs.contexts->Revision() || result.winners.size() > EnvironmentQuerySchemaLimits::MaximumResults ||
             !CurrentWinners(scene, result, key.sharedPointData))
             return Output::Success(false);
@@ -217,7 +219,8 @@ namespace Horo::AI {
                                                                          const QueryExecutionInputs &inputs,
                                                                          const IQueryExecutionSource &source, const QueryCacheKey &key,
                                                                          const std::uint64_t tick) const {
-        if (!IsFor(scene) || !CurrentRequest(scene, inputs, source, key))
+        const auto generation = generation_;
+        if (!IsFor(scene) || !CurrentRequest(scene, inputs, source, key) || generation != generation_)
             return {};
         const auto sceneRevision = scene.StructuralRevision();
         for (const auto &entry : entries_ | std::views::reverse) {
@@ -231,6 +234,8 @@ namespace Horo::AI {
 
     /** @copydoc QueryResultCache::Clear */
     void QueryResultCache::Clear() noexcept {
+        if (++generation_ == 0)
+            scene_ = {};
         entries_.clear();
         bytes_ = entries_.capacity() * sizeof(Entry);
     }
