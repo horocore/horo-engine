@@ -86,6 +86,8 @@ The major fixed fixture storage occupied 1,202,816 bytes by summing the
 16 peer objects, 4,096 spatial points and one shared scratch structure.
 With NET-006.6 decision scope validation the same fixture occupies
 1,204,736 bytes on this platform (48 decisions × 40 additional bytes).
+The later weighted scheduler and settings checks bring the same fixture
+to 1,205,504 bytes. The separately activated world budget is excluded.
 Occupied ledger bytes count live ledgers times `sizeof(ReplicationDormancy)`
 within that storage. These measures exclude transport heap storage,
 allocator overhead, framework state, telemetry arrays and process RSS.

@@ -1,5 +1,7 @@
 #include "Horo/Network/ReplicationScheduler.h"
 
+#include "Horo/Network/ReplicationWorldBudget.h"
+
 #include <algorithm>
 #include <tuple>
 #include <utility>
@@ -120,7 +122,7 @@ namespace Horo::Network {
 
         /** @brief Determine a single decision for both the ledger and the optional diagnostic projection. */
         NetworkBudgetOutcome Decide(const ReplicationCandidate &item, const ReplicationAllowance &limits, const ReplicationSchedule &used,
-                                    bool reserve, std::uint64_t tokens) noexcept {
+                                    bool reserve, std::uint64_t tokens, std::uint64_t workMicros) noexcept {
             using enum NetworkBudgetOutcome;
             if (Limit(item, limits, {}) != Selected)
                 return Oversized;
@@ -128,6 +130,8 @@ namespace Horo::Network {
                 return Reserved;
             if (const auto outcome = Limit(item, limits, used); outcome != Selected)
                 return outcome;
+            if (item.workMicros > workMicros - used.workMicros)
+                return Work;
             return item.bytes > tokens ? Tokens : Selected;
         }
     }  // namespace
@@ -147,6 +151,7 @@ namespace Horo::Network {
         allowance.fields = std::min(allowance.fields, profile.maxSerializedFieldsPerConnectionPerTick.value);
         allowance.workMicros = std::min(allowance.workMicros, profile.maxGlobalSchedulingWorkPerTick.value);
         ReplicationScheduler ledger(profile, first, allowance);
+        ledger.settings_ = settings.Fingerprint();
         ledger.weights_ = weights;
         return Result<ReplicationScheduler>::Success(std::move(ledger));
     }
@@ -158,9 +163,9 @@ namespace Horo::Network {
 
     /** @copydoc ReplicationScheduler::ReplicationScheduler */
     ReplicationScheduler::ReplicationScheduler(ReplicationScheduler &&other) noexcept
-        : profile_(other.profile_), cut_(std::exchange(other.cut_, {})), allowance_(other.allowance_), weights_(other.weights_),
-          cosmeticDeficit_(other.cosmeticDeficit_), tokens_(other.tokens_), remainder_(other.remainder_), started_(other.started_),
-          retired_(other.retired_) {}
+        : settings_(other.settings_), profile_(other.profile_), cut_(std::exchange(other.cut_, {})), allowance_(other.allowance_),
+          weights_(other.weights_), cosmeticDeficit_(other.cosmeticDeficit_), tokens_(other.tokens_), remainder_(other.remainder_),
+          started_(other.started_), retired_(other.retired_) {}
 
     /** @copydoc ReplicationScheduler::Accrue */
     void ReplicationScheduler::Accrue(const std::uint64_t elapsed) noexcept {
@@ -182,6 +187,23 @@ namespace Horo::Network {
     /** @copydoc ReplicationScheduler::Schedule */
     Result<ReplicationSchedule> ReplicationScheduler::Schedule(const InterestQuery cut, const std::span<const ReplicationCandidate> records,
                                                                std::span<ReplicationDecision> output, const NetworkObjectProbe *probe) {
+        return Select(cut, records, output, probe, allowance_.workMicros);
+    }
+
+    /** @copydoc ReplicationScheduler::ScheduleReserved */
+    Result<ReplicationSchedule> ReplicationScheduler::ScheduleReserved(InterestQuery cut, const ReplicationWorkShare &share,
+                                                                       std::span<const ReplicationCandidate> records,
+                                                                       std::span<ReplicationDecision> output,
+                                                                       const NetworkObjectProbe *probe) {
+        if (share.Cut() != cut || share.Settings() != settings_)
+            return Result<ReplicationSchedule>::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+        return Select(cut, records, output, probe, share.Limits().schedulingMicros);
+    }
+
+    /** @brief Reserve from the persistent peer ledger and this tick's non-transferable world work ceiling. */
+    Result<ReplicationSchedule> ReplicationScheduler::Select(InterestQuery cut, std::span<const ReplicationCandidate> records,
+                                                             std::span<ReplicationDecision> output, const NetworkObjectProbe *probe,
+                                                             std::uint64_t workMicros) {
         using Outcome = Result<ReplicationSchedule>;
         auto expected = cut_;
         expected.tick = cut.tick;
@@ -214,7 +236,7 @@ namespace Horo::Network {
             auto &decision = queues.Next(records, deadline, cosmeticDeficit_);
             decision.dispatchOrder = i;
             const auto &item = records[decision.sourceIndex];
-            const auto reason = Decide(item, allowance_, used, reserve, tokens_);
+            const auto reason = Decide(item, allowance_, used, reserve, tokens_, workMicros);
             if (reason == NetworkBudgetOutcome::Oversized) {
                 decision.status = ReplicationSelection::Oversized;
                 ++used.oversized;

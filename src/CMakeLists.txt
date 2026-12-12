@@ -834,6 +834,7 @@ add_library(HoroNetworkRuntime STATIC
         runtime/networking/ReplicationInterest.cpp
         runtime/networking/RemotePresentationBuffer.cpp
         runtime/networking/SpatialInterest.cpp
+        runtime/networking/ReplicationWorldBudget.cpp
         runtime/networking/ReplicationScheduler.cpp
         runtime/networking/InterestPolicy.cpp
         runtime/networking/ReplicationDormancy.cpp

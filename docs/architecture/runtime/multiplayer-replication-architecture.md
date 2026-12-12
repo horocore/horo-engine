@@ -942,6 +942,31 @@ Interest is a read-only routing input. It cannot grant authority, mutate Scene,
 mark values dirty or change schema compatibility. Despawn and permission revocation
 use the reserved lifecycle class rather than ordinary relevance deferral.
 
+### World reservations
+
+For a multi-peer authority, activate one `ReplicationWorldBudget` alongside
+the recipient ledgers. Preallocate at most the configured connection ceiling.
+Before each committed tick, call `Reserve` once with all admitted recipients'
+upper bounds and minimum useful chunks for interest, capture, scheduling and
+captured objects. Each lane redistributes unused demand by equal share, rotates
+remaining integer units through active identities, and carries unpaid credit
+up to the smaller of current demand and one world cap. Credit permits a large
+chunk to compete on a later tick. It never increases the current tick's limit.
+A minimum greater than the world cap is unserviceable and rejects the cut.
+Removing a recipient erases its credit. Recreate the world ledger with an
+advanced generation at a tick boundary for travel, session replacement,
+identity reuse or profile change.
+
+Consume the returned prefix in recipient ID order. A grant is a ceiling.
+The host checks both capture limits and enforces the interest limit at the
+provider boundary. Pass the same tick's share to `ScheduleReserved` for the
+corresponding peer. This also enforces that peer's negotiated limits, token
+bucket and class balance. A transient lack of world work defers a record
+that otherwise fits. Each work value is the caller's conservative charge
+in microseconds. The ledger does not measure elapsed time. The existing
+`Schedule` entry point remains available to hosts that have already
+partitioned their global work budgets.
+
 ### Optional class weights
 
 Pass two positive `ReplicationClassWeights` values at recipient activation

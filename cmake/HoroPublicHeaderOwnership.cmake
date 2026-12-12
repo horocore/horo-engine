@@ -679,6 +679,7 @@ horo_configure_target_header_boundary(HoroNetworkRuntime PUBLIC_HEADERS
     Horo/Network/ReplicationInterest.h
     Horo/Network/RemotePresentationBuffer.h
     Horo/Network/SpatialInterest.h
+    Horo/Network/ReplicationWorldBudget.h
     Horo/Network/ReplicationScheduler.h
     Horo/Network/InterestPolicy.h
     Horo/Network/ReplicationDormancy.h

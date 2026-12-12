@@ -18,6 +18,7 @@
 #include "Horo/Network/ReplicationSnapshotHistory.h"
 #include "Horo/Network/ReplicationStateCapture.h"
 #include "Horo/Network/ReplicationStateCodec.h"
+#include "Horo/Network/ReplicationWorldBudget.h"
 #include "Horo/Network/RpcGameplayDispatch.h"
 #include "Horo/Network/SceneReplicationApplyOwner.h"
 #include "Horo/Network/SceneReplicationCommitSource.h"

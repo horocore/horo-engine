@@ -1637,6 +1637,14 @@ Input-aware producers opt in to submit bounded diagnostic evidence. The neutral
 debugger retains no Input dependency. Existing hosts can omit prediction capture.
 The debugger tests and standalone consumers verify both sides.
 
+## NET-006.5 World work reservation
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/ReplicationWorldBudget.h`.
+The scheduler forward declares the share. Hosts using the world allocation
+include the new header and call `ScheduleReserved`. The mode header consumer
+and runtime tests verify the boundary. Rebuild consumers of the scheduler
+and decision value types after changing their layouts.
+
 ## NET-006.5 Scheduler boundary
 
 `HoroEngine::NetworkRuntime` owns `Horo/Network/ReplicationScheduler.h`.

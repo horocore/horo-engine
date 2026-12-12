@@ -11,6 +11,8 @@
 #include <optional>
 
 namespace Horo::Network {
+    class ReplicationWorkShare;
+
     /** @brief Required replication lifecycle always precedes replaceable state. Transport control remains separately reserved. */
     enum class ReplicationTraffic : std::uint8_t {
         Control,
@@ -120,7 +122,25 @@ namespace Horo::Network {
                                                            std::span<ReplicationDecision> output,
                                                            const NetworkObjectProbe *probe = nullptr);
 
+        /**
+         * @brief Apply one world reservation in addition to negotiated peer caps without resetting accumulated tokens or debt.
+         * @param cut Exact committed recipient tick, checked against both the ledger and the reservation.
+         * @param share World allocation for the same project settings and cut.
+         * @param records Authorized records in strictly increasing slot order.
+         * @param output One decision per input. A temporary work shortfall defers otherwise serviceable records.
+         * @param probe Optional owner-thread selection.
+         * @return Aggregate charges or typed rejection before ledger mutation.
+         */
+        [[nodiscard]] Result<ReplicationSchedule> ScheduleReserved(InterestQuery cut, const ReplicationWorkShare &share,
+                                                                   std::span<const ReplicationCandidate> records,
+                                                                   std::span<ReplicationDecision> output,
+                                                                   const NetworkObjectProbe *probe = nullptr);
+
     private:
+        Result<ReplicationSchedule> Select(InterestQuery cut, std::span<const ReplicationCandidate> records,
+                                           std::span<ReplicationDecision> output, const NetworkObjectProbe *probe,
+                                           std::uint64_t workMicros);
+        NetworkProjectSettingsFingerprint settings_;
         ReplicationScheduler(const NetworkProjectProfileV1 &profile, InterestQuery first, ReplicationAllowance allowance) noexcept;
         void Accrue(std::uint64_t elapsed) noexcept;
         NetworkProjectProfileV1 profile_;

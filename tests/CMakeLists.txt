@@ -649,6 +649,8 @@ add_executable(HoroNetworkRuntimeTests
         unit/runtime/networking/ReplicationInterestTests.cpp
         unit/runtime/networking/RemotePresentationBufferTests.cpp
         unit/runtime/networking/SpatialInterestTests.cpp
+        support/AllocationProbe.cpp
+        unit/runtime/networking/ReplicationWorldBudgetTests.cpp
         unit/runtime/networking/ReplicationSchedulerTests.cpp
         unit/runtime/networking/InterestPolicyTests.cpp
         unit/runtime/networking/ReplicationDormancyTests.cpp
@@ -663,6 +665,7 @@ add_executable(HoroNetworkRuntimeTests
         unit/runtime/networking/RpcAuthorizationPolicyTests.cpp
         unit/runtime/networking/RpcParameterPolicyTests.cpp
 )
+target_include_directories(HoroNetworkRuntimeTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 target_compile_features(HoroNetworkRuntimeTests PRIVATE cxx_std_20)
 target_link_libraries(HoroNetworkRuntimeTests PRIVATE HoroEngine::NetworkInputHistory HoroNetworkModeHostInternal HoroEngine::NetworkChaosHarness)
 target_link_libraries(HoroNetworkRuntimeTests PRIVATE HoroEngine::NetworkRuntime HoroEngine::NetworkTransportNull)
