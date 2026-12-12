@@ -19,6 +19,7 @@ horo_register_catch_test(HoroAudioSceneModelTests LABELS "unit;audio;headless;ci
 add_executable(HoroAudioApiTests
         support/AllocationProbe.cpp
         unit/runtime/audio/AudioAcousticQueryTests.cpp
+        unit/runtime/audio/AudioRoomTopologyTests.cpp
         unit/runtime/audio/AudioRaycastOcclusionTests.cpp
         unit/runtime/audio/AudioAcousticMaterialTests.cpp
         unit/runtime/audio/AudioAssetSchemaTests.cpp

@@ -1721,6 +1721,15 @@ sample duration and dispatches `ApplyBatch` at the exact boundary.
 `RenderAutomated` applies both lanes in the existing mixer and preserves the
 delayed tail on exit.
 
+`AudioRoomTopology` owns one scene slot on control. A strictly newer full
+revision validates up to 32 rooms and 128 bidirectional portals before replacing
+the current model. Openness times transmission, both in basis points, gives
+direct energy. A bounded max-product pass in stable room order selects the
+strongest path without summing reflections. Source and listener membership
+resolve by highest priority then lowest room ID. Outside is distinct from a
+disconnected pair. Resolve on control and send only copied facts to providers.
+Recheck `IsCurrent` on return and retire the scene on unload.
+
 `AudioAcousticQueryLedger::Advance` adds an opt-in batch policy. Choose the
 scalar contract or batch updates for a ledger's lifetime. Each control update
 settles results from the preceding update and releases expired requests before
