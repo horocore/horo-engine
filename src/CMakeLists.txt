@@ -1729,6 +1729,11 @@ add_library(HoroEngine::VirtualTextureImport ALIAS HoroVirtualTextureImport)
 target_compile_features(HoroVirtualTextureImport PUBLIC cxx_std_20)
 target_link_libraries(HoroVirtualTextureImport PUBLIC HoroEngine::Foundation HoroEngine::AssetIdentity)
 
+add_library(HoroVirtualTextureCook STATIC runtime/virtual_texture/PageExtraction.cpp runtime/virtual_texture/MipFilter.cpp)
+add_library(HoroEngine::VirtualTextureCook ALIAS HoroVirtualTextureCook)
+target_compile_features(HoroVirtualTextureCook PUBLIC cxx_std_20)
+target_link_libraries(HoroVirtualTextureCook PUBLIC HoroEngine::VirtualTextureImport)
+
 include(runtime/terrain/SourceTargets.cmake)
 include(runtime/terrain/AuthoringTargets.cmake)
 

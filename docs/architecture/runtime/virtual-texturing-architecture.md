@@ -77,6 +77,19 @@ The importer counts every partial page and level against the supplied profile.
 Lossless encoding requires explicit profile support. Validation does not decode
 files, register codecs, write cache entries or publish assets.
 
+`HoroEngine::VirtualTextureCook` measures staging requirements before extraction.
+The worker writes raw pages in ascending mip, page row and page column order. Each
+page includes its full border. The same addressing rule fills partial interiors
+and borders across page seams. The host owns the input, output and one reusable
+first-mip scratch buffer. Only a successful result admits the measured output
+prefix. Cancellation invalidates both staging buffers.
+
+Schema 1 uses integer box filtering. The last footprint incorporates any odd
+trailing row or column. R8 masks, linear color and straight alpha use rounded
+arithmetic means. sRGB channels use a fixed 16-bit linear-light table and nearest
+inverse lookup. Tangent normals use signed RGB sums normalized to unit length
+before quantization, with positive Z as the fallback for exact cancellation.
+
 One immutable cooked generation contains a root manifest and canonically ordered,
 bounded page-pack artifacts. A logical page is the independently requested and
 verified content unit; a pack is the range-addressable Assets storage unit. Pages are
