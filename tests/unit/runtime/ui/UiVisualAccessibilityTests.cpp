@@ -48,6 +48,34 @@ namespace Horo::Runtime::Ui {
         REQUIRE(UiVisualAccessibilitySnapshot::Capture(malformed.Value()).HasError());
     }
 
+    TEST_CASE("UI visual settings round-trip the exact user scale and contrast beneath session overrides",
+              "[runtime_ui][accessibility][visual]") {
+        const auto schema = VisualUiSchema();
+        const SettingKey scale{"accessibility.visual.ui.ui_scale"};
+        const SettingKey contrast{"accessibility.visual.ui.high_contrast"};
+        ConfigurationResolutionRequest inputs;
+        inputs.user[scale].value = std::int64_t{2999};
+        inputs.user[contrast].value = true;
+        inputs.session[scale].value = std::int64_t{500};
+        inputs.session[contrast].value = false;
+        const auto active = ConfigurationResolver::Resolve(schema, inputs, 1);
+        REQUIRE(active.HasValue());
+        const auto initial = UiVisualAccessibilitySnapshot::Capture(active.Value());
+        REQUIRE(initial.HasValue());
+        CHECK(initial.Value().ScaleFactor() == UiCanvasScaleFactor{1, 2});
+        CHECK_FALSE(initial.Value().HighContrast());
+
+        const auto saved = active.Value().SourceToJson(ConfigurationSource::User);
+        const auto user = ConfigurationResolver::ParseDocument(schema, saved, "user");
+        REQUIRE(user.HasValue());
+        const auto next = ConfigurationResolver::Resolve(schema, {.user = user.Value()}, 2);
+        REQUIRE(next.HasValue());
+        const auto restored = UiVisualAccessibilitySnapshot::Capture(next.Value());
+        REQUIRE(restored.HasValue());
+        CHECK(restored.Value().ScaleFactor() == UiCanvasScaleFactor{2999, 1000});
+        CHECK(restored.Value().HighContrast());
+    }
+
     TEST_CASE("Invalid UI scale leaves the published contrast and scale unchanged", "[runtime_ui][accessibility][visual]") {
         ConfigurationService service{VisualUiSchema()};
         const auto initial = service.Snapshot();

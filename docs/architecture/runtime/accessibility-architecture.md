@@ -621,10 +621,11 @@ Consumers of a shared preference never register another descriptor for it.
 
 Subnamespace ownership is exclusive; composition rejects duplicate keys or a key
 outside its declared owner's namespace. Broad `accessibility.visual.*` registration
-is forbidden. The previously proposed flat `visual.ui_scale`, `visual.high_contrast`,
-`visual.reduce_motion` and `visual.flash_suppression` keys move to the subnamespaces
-below. No dual live aliases remain; if a prototype persisted the old keys, import
-migrates them once before validation (an explicitly supplied new key wins).
+is forbidden. The proposed prototype keys `visual.ui_scale`, `visual.high_contrast`,
+`visual.reduce_motion` and `visual.flash_suppression` have no live aliases.
+A host importing a prototype format must migrate those keys once before
+validation and preserve any explicitly supplied canonical value. The shared
+configuration schema accepts only the canonical visual keys below.
 
 | Setting Key | Type | Default | Scope | Description |
 |---|---|---|---|---|
@@ -637,10 +638,11 @@ migrates them once before validation (an explicitly supplied new key wins).
 | `accessibility.input.toggle_actions` | `bool` | `false` | `User` | Enable toggle mode for held actions |
 | `accessibility.input.hold_duration` | `float` | `0.4` | `User` | Hold action duration threshold (seconds) |
 | `accessibility.screen_reader.enabled` | `bool` | `false` | `User` | Master screen reader bridge toggle |
-| `accessibility.visual.ui.ui_scale` | `float` | `1.0` | `User` | Global UI scaling factor |
+| `accessibility.visual.ui.ui_scale` | `integer` | `1000` | `User` | UI scale in thousandths, 500–3000 inclusive |
 | `accessibility.visual.ui.high_contrast` | `bool` | `false` | `User` | High contrast UI mode |
 | `accessibility.visual.safety.reduce_motion` | `bool` | `false` | `User` | Suppress non-essential motion/shake |
-| `accessibility.visual.safety.flash_suppression`| `bool`| `false` | `User` | Clamp high-frequency flashes |
+| `accessibility.visual.safety.flash_suppression` | `bool` | `false` | `User` | Suppress tagged flashes |
+| `accessibility.visual.safety.camera_shake_multiplier` | `integer` | `1000` | `User` | Camera shake in thousandths, 0–1000 inclusive |
 | `accessibility.gameplay.aim_assist` | `integer` | `0` | `User` | Aim assist strength, 0–1000 thousandths |
 | `accessibility.gameplay.auto_aim_snap` | `bool` | `false` | `User` | Snap aim to targets |
 | `accessibility.gameplay.aggression_reduction` | `integer` | `0` | `User` | Aggression reduction, 0–1000 thousandths |
@@ -648,6 +650,11 @@ migrates them once before validation (an explicitly supplied new key wins).
 | `accessibility.gameplay.skip_qte` | `bool` | `false` | `User` | Automatically pass QTE events |
 | `accessibility.gameplay.post_hit_invulnerability_ms` | `integer` | `0` | `User` | Invulnerability after a hit, 0–60000 milliseconds |
 | `accessibility.gameplay.damage_multiplier` | `integer` | `1000` | `User` | Damage multiplier, 0–10000 thousandths |
+
+The UI and safety settings use `NextFrame` reload. UI scale `1250` means 125%.
+Reduce motion suppresses camera shake and decorative motion while preserving
+the configured shake multiplier. Essential motion remains enabled. Flash
+suppression is independent of reduce motion.
 
 Gameplay assist limits are inclusive. The shared Accessibility tab edits these
 integer and boolean values. At the next tick boundary,
