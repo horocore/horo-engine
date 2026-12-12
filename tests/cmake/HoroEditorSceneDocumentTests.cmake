@@ -14,6 +14,17 @@ if(TARGET HoroEditorPhysicsEditPreparation)
 endif()
 horo_register_catch_test(HoroSceneDocumentCoreTests LABELS "unit;editor;headless;ci-windows;sonar-coverage")
 
+add_executable(HoroCharacterSetupJourneyTests
+    unit/editor/CharacterSetupJourneyTests.cpp
+    unit/editor/SceneDocumentPersistenceTestSupport.cpp)
+target_compile_features(HoroCharacterSetupJourneyTests PRIVATE cxx_std_20)
+target_compile_definitions(HoroCharacterSetupJourneyTests PRIVATE HORO_TEST_PHYSICS_NATIVE=$<BOOL:${HORO_BUILD_PHYSICS_NATIVE}>)
+target_link_libraries(HoroCharacterSetupJourneyTests PRIVATE
+    HoroEngine::EditorSceneDocument HoroEngine::EditorScenePersistence HoroEngine::EditorSceneRuntimeConversion
+    HoroEngine::SceneSource HoroEngine::SceneCook HoroEngine::ProjectMutationGuard HoroEngine::PlatformFileStorage
+    HoroEngine::Physics HoroEngine::PhysicsSceneIntegration HoroEngine::Runtime HoroEngine::Platform)
+horo_register_catch_test(HoroCharacterSetupJourneyTests LABELS "unit;editor;physics;character;headless")
+
 add_executable(HoroSceneDocumentPersistenceTests
     unit/editor/SceneDocumentPersistenceTests.cpp
     unit/editor/SceneDocumentRecoveryPathTests.cpp
