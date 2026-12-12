@@ -731,8 +731,10 @@ namespace Horo::AI {
         using Snapshot = Result<PerceptionMemorySnapshot>;
         if (auto owner = CapabilityAtSafePoint().ValidateAtSafePoint(); owner.HasError())
             return Snapshot::Failure(owner.ErrorValue());
+        const auto filtering = active_->perceptionSpatial ? active_->perceptionSpatial->CurrentFor(scene) : nullptr;
         if (!scene.IsCurrent() || scene.RuntimeId() != active_->binding.scene ||
-            (active_->perceptionSpatial && !active_->perceptionSpatial->CurrentFor(scene)) || !scene.Get(recipient).HasValue())
+            (active_->perceptionSpatial && (!filtering || !filtering->ReadAuthorization()->IsCurrent())) ||
+            !scene.Get(recipient).HasValue())
             return Snapshot::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (active_->perceptionPollFailure)
             return Snapshot::Failure(*active_->perceptionPollFailure);
@@ -751,7 +753,15 @@ namespace Horo::AI {
         if (sensing->suspension)
             return Snapshot::Failure(*sensing->suspension);
         auto current = scene;
-        return sensing->memory.Snapshot(active_->lastPerceptionTick, {&current, ViewSourceAlive});
+        const auto remembered = sensing->memory.Snapshot(active_->lastPerceptionTick, {&current, ViewSourceAlive});
+        if (remembered.HasError() || !filtering)
+            return remembered;
+        const auto &memory = remembered.Value();
+        PerceptionMemorySnapshot visible;
+        for (const auto &record : std::span{memory.entries}.first(memory.count))
+            if (AllowsRecord(*filtering, recipient, record))
+                visible.entries[visible.count++] = record;
+        return Snapshot::Success(std::move(visible));
     }
 
     /** @copydoc AiSceneRuntime::CaptureQueryPerceptionAtSafePoint */

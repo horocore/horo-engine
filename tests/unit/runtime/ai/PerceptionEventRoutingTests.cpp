@@ -712,6 +712,24 @@ namespace Horo::AI {
                 REQUIRE(savedAfterRevocation.HasValue());
                 CHECK(savedAfterRevocation.Value() == canonicalBefore.Value());
             }
+            const auto previous = spatial.Current();
+            const auto prior = previous->Inputs();
+            for (const bool hideEmitter : {false, true}) {
+                const auto hidden = hideEmitter ? source : independentSource;
+                std::vector revised(prior.sources.begin(), prior.sources.end());
+                auto withdrawn = std::ranges::find(revised, hidden, &PerceptionSpatialSource::entity);
+                REQUIRE(withdrawn != revised.end());
+                withdrawn->visibility = PerceptionGameplayVisibility::Hidden;
+                REQUIRE(spatial.Publish(view, spatial.Current()->Revision() + 1, prior.listeners, revised, prior.filtering).HasValue());
+
+                const auto visible = runtime.ReadPerceptionAtSafePoint(view, listener);
+                REQUIRE(visible.HasValue());
+                CHECK(visible.Value().count == (hideEmitter ? 1 : (mixed ? 2 : 0)));
+                const auto hiddenRef = ProjectPerceptionSource(hidden);
+                CHECK(std::ranges::none_of(visible.Value().entries, [&](const PerceivedStimulus &record) {
+                    return record.key.source == hiddenRef || record.provenance == hiddenRef;
+                }));
+            }
             REQUIRE(runtime.PollPerceptionAtSensePoll(view, spatial, 2, quantum).HasValue());
             const auto afterTick = runtime.CaptureAgentInspectionAtSafePoint(view, recipient, {});
             REQUIRE(afterTick.HasValue());

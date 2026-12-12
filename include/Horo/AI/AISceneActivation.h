@@ -503,7 +503,7 @@ namespace Horo::AI {
                                                              const PerceptionSpatialBroadphase &spatial, std::uint64_t tick,
                                                              Duration fixedStep, const PerceptionEventFeed &events);
 
-        /** @brief Reads owned memory for one exact existing recipient, filtering stale subjects and emitters.
+        /** @brief Reads owned memory for one exact existing recipient under current subject and emitter visibility policy.
          * @param scene Current Scene publication. @param recipient Exact recipient entity generation.
          * @return Bounded snapshot, the original provider error for a suspended recipient, or a typed unavailable/stale error.
          */
