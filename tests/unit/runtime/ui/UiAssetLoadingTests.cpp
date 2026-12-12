@@ -278,6 +278,73 @@ namespace Horo::Runtime::Ui {
             CHECK(CookedUiDocument::Decode(payload, limits).HasValue());
         }
 
+        TEST_CASE("Packaged locale replacement retains the active generation on missing neutral content",
+                  "[runtime_ui][asset_loading][localization][package]") {
+            const auto root = Asset(1);
+            const auto variant = Asset(7);
+            const auto neutral = Asset(8);
+            const auto rootType = Type("runtime.ui.document");
+            const auto texture = Type("core.texture");
+            const auto cooked = CookedUiDocument::Cook(LocalizedDocument("fr")).Value();
+            const auto bytes = cooked.Payload();
+            const std::array chunks{Assets::AssetChunkDefinition{.id = Assets::AssetChunkId::Parse("ui").Value(),
+                                                                 .assets = {root, variant, neutral}}};
+            const auto plan = Assets::AssetChunkPlan::Create(chunks);
+            REQUIRE(plan.HasValue());
+            const std::array artifacts{Assets::AssetArchiveInput{root, Artifact(root, rootType, {bytes.begin(), bytes.end()})},
+                                       Assets::AssetArchiveInput{variant, Artifact(variant, texture, {7})},
+                                       Assets::AssetArchiveInput{neutral, Artifact(neutral, texture, {8})}};
+            const auto archive = Assets::BuildAssetArchive(plan.Value(), Target(), artifacts);
+            REQUIRE(archive.HasValue());
+            const auto provider = Assets::AssetArchiveProvider::Open(archive.Value(), Target());
+            REQUIRE(provider.HasValue());
+            Assets::AssetRegistry registry;
+            REQUIRE(registry.Publish({Record(root, rootType), Record(variant, texture), Record(neutral, texture)}).status ==
+                    Assets::AssetRegistryBuildStatus::Complete);
+            JobSystem jobs{JobSystemConfig{2, 16}};
+            Assets::AssetLoadService assetLoads{jobs, provider.Value(), 4};
+            UiRuntimeAssetLoadService loader{registry, assetLoads};
+            const auto load = [&] {
+                auto request = loader.LoadAsync(registry.Snapshot(), Request(root, rootType));
+                REQUIRE(request.HasValue());
+                auto handle = std::move(request).Value();
+                REQUIRE(handle.Wait().HasValue());
+                return handle.TakeResult();
+            };
+            auto result = load();
+            REQUIRE(result.HasValue());
+            auto prepared = std::move(result).Value().CreateInstance({UiOwnershipGeneration::Create(3).Value(), 1, 1});
+            REQUIRE(prepared.HasValue());
+            auto instance = std::move(prepared).Value();
+            REQUIRE(instance.Activate().HasValue());
+            const auto french = UiLocaleFallbackChain::Create({UiLocaleTag::Parse("fr").Value()}).Value();
+            const auto german = UiLocaleFallbackChain::Create({UiLocaleTag::Parse("de").Value()}).Value();
+            std::array<std::optional<Assets::AssetId>, 1> selection{};
+            REQUIRE(ResolveUiLocalizedAssets(instance, french, selection).HasValue());
+            REQUIRE(selection.front() == variant);
+            REQUIRE(ResolveUiLocalizedAssets(instance, german, selection).HasValue());
+            REQUIRE(selection.front() == neutral);
+
+            REQUIRE(registry.Publish({Record(root, rootType), Record(variant, texture)}).status ==
+                    Assets::AssetRegistryBuildStatus::Complete);
+            const auto rejected = load();
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == UiErrors::AssetMissing.code.Value());
+            CHECK(instance.State() == UiRuntimeInstanceState::Active);
+            REQUIRE(instance.FindAsset(neutral) != nullptr);
+            CHECK(instance.FindAsset(neutral)->payload->front() == 8);
+            REQUIRE(ResolveUiLocalizedAssets(instance, french, selection).HasValue());
+            REQUIRE(selection.front() == variant);
+            REQUIRE(instance.FindAsset(variant) != nullptr);
+            CHECK(instance.FindAsset(variant)->payload->front() == 7);
+            instance.Shutdown();
+            CHECK(instance.LocalizedAssets().empty());
+            CHECK(instance.ResolvedAssets().empty());
+            loader.Shutdown();
+            assetLoads.Shutdown();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+        }
+
         TEST_CASE("Runtime UI asset loading resolves a bounded packaged closure", "[runtime_ui][asset_loading]") {
             const Assets::AssetId root = Asset(1);
             const Assets::AssetId dependency = Asset(7);
