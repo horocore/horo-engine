@@ -773,6 +773,31 @@ namespace Horo::XR {
             }
         }
 
+        TEST_CASE("XR multiview rejects finite inputs with out of range float projection coefficients", "[unit][xr][multiview]") {
+            PlanFixture fixture;
+            SECTION("Narrow field of view overflows the projection scale") {
+                constexpr float tangent = std::numeric_limits<float>::min() / 4.0F;
+                fixture.views[1].projection = {-tangent, tangent, -1.0F, 1.0F};
+                const auto plan = fixture.Create();
+                const auto active = MultiviewOwner(fixture);
+                const std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1)};
+                const XRMultiviewSceneInput input{.plan = plan, .referenceToWorld = origins, .publication = active.renderer};
+                RequireFailureIdentity(XRMultiviewScene::Create(input, active), XRErrors::ViewPlanInvalid);
+            }
+            SECTION("Large clipping planes overflow the depth translation") {
+                const auto plan = fixture.Create();
+                const auto active = MultiviewOwner(fixture);
+                const std::array origins{OriginSample(fixture, 0), OriginSample(fixture, 1)};
+                constexpr float farPlane = std::numeric_limits<float>::max();
+                const XRMultiviewSceneInput input{.plan = plan,
+                                                  .referenceToWorld = origins,
+                                                  .publication = active.renderer,
+                                                  .nearPlane = farPlane * 0.75F,
+                                                  .farPlane = farPlane};
+                RequireFailureIdentity(XRMultiviewScene::Create(input, active), XRErrors::ViewPlanInvalid);
+            }
+        }
+
         TEST_CASE("XR multiview never treats an Action target as World origin conversion", "[unit][xr][multiview]") {
             PlanFixture fixture;
             const auto plan = fixture.Create();

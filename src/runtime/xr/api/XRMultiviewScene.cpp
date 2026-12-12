@@ -63,16 +63,22 @@ namespace Horo::XR {
             const double height = static_cast<double>(projection.upTangent) - projection.downTangent;
             const double depth = static_cast<double>(nearPlane) - farPlane;
             const bool zeroToOne = depthRange == Math::ClipDepthRange::ZeroToOne;
-            Math::Mat4 result;
-            result.values[0] = static_cast<float>(2.0 / width);
-            result.values[5] = static_cast<float>(2.0 / height);
-            result.values[8] = static_cast<float>((static_cast<double>(projection.rightTangent) + projection.leftTangent) / width);
-            result.values[9] = static_cast<float>((static_cast<double>(projection.upTangent) + projection.downTangent) / height);
-            result.values[10] = static_cast<float>((zeroToOne ? farPlane : static_cast<double>(farPlane) + nearPlane) / depth);
-            result.values[11] = -1.0F;
-            result.values[14] = static_cast<float>((zeroToOne ? 1.0 : 2.0) * nearPlane * farPlane / depth);
-            if (!Math::IsFinite(result))
+            const std::array coefficients{2.0 / width,
+                                          2.0 / height,
+                                          (static_cast<double>(projection.rightTangent) + projection.leftTangent) / width,
+                                          (static_cast<double>(projection.upTangent) + projection.downTangent) / height,
+                                          (zeroToOne ? farPlane : static_cast<double>(farPlane) + nearPlane) / depth,
+                                          (zeroToOne ? 1.0 : 2.0) * nearPlane * farPlane / depth};
+            // Validate in double precision before narrowing to the renderer's float matrix.
+            if (std::ranges::any_of(coefficients, [](const double value) {
+                return !std::isfinite(value) || std::abs(value) > std::numeric_limits<float>::max();
+            }))
                 return Result<Math::Mat4>::Failure(MakeError(XRErrors::ViewPlanInvalid));
+            Math::Mat4 result;
+            constexpr std::array<std::size_t, coefficients.size()> slots{0, 5, 8, 9, 10, 14};
+            for (std::size_t index = 0; index < slots.size(); ++index)
+                result.values[slots[index]] = static_cast<float>(coefficients[index]);
+            result.values[11] = -1.0F;
             return Result<Math::Mat4>::Success(result);
         }
 
