@@ -1,5 +1,6 @@
 #include "AiSceneTestSupport.h"
 #include "Horo/AI/AISaveCapture.h"
+#include "Horo/Runtime/Save/SaveErrors.h"
 
 namespace Horo::AI {
     namespace {
@@ -7,14 +8,15 @@ namespace Horo::AI {
 
         /** @brief Registers the adapter with an actual Save registry and freezes the binding for the test operation. */
         SaveParticipantRegistrySnapshot BindParticipant(const std::shared_ptr<TestSupport::RestoreHarness> &harness,
-                                                        const SaveParticipantId &participant, const SaveRecordId &record) {
+                                                        const SaveParticipantId &participant, const SaveRecordId &record,
+                                                        AiSaveIdentitySource identities = {}) {
             const std::weak_ptr<TestSupport::RestoreHarness> source = harness;
             const auto binding =
                 BindAiSaveCapture(participant, record, 4096, std::shared_ptr<const AiSceneRuntime>{harness, &harness->runtime},
                                   [source]() -> std::optional<RuntimeSceneView> {
                 const auto owner = source.lock();
                 return owner ? std::optional{owner->scene->View()} : std::nullopt;
-            });
+            }, std::move(identities));
             REQUIRE(binding.HasValue());
             CanonicalStateParticipantRegistry registry;
             REQUIRE(registry.Register(binding.Value().descriptor, binding.Value().adapter).HasValue());
@@ -75,6 +77,43 @@ namespace Horo::AI {
         const auto decoded = DecodeAiCanonicalStateRecord({reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size()}, 4096);
         REQUIRE(decoded.HasValue());
         CHECK(decoded.Value() == original);
+    }
+
+    TEST_CASE("AI Save rejects owner retirement during persistent identity lookup", "[unit][ai][save]") {
+        auto harness = std::make_shared<TestSupport::RestoreHarness>(true);
+        const auto participant = SaveParticipantId::Parse("horo.ai.scene").Value();
+        const auto record = SaveRecordId::FromBytes({1}).Value();
+        bool retireScene{};
+        SECTION("the Scene loses a referenced entity") {
+            retireScene = true;
+        }
+        SECTION("the AI owner shuts down") {}
+        const auto participants = BindParticipant(harness, participant, record, [&](const RuntimeSceneView &view) {
+            const auto identity = PersistentEntityId::FromBytes({5}).Value();
+            const std::array records{
+                PersistentEntityRecord{identity, {1}, AuthoredPersistentEntityProvenance{{7}, {2}}, PersistentEntityDisposition::Live}};
+            const std::array bindings{PersistentEntityRuntimeBinding{identity, {1}, harness->fixtures.back().owner}};
+            auto map = PersistentEntityIdentityMap::Create(view.RuntimeId(), records, bindings);
+            if (retireScene) {
+                SceneCommandBuffer commands;
+                commands.Destroy(harness->fixtures.back().owner);
+                CHECK(harness->scene->Commit(commands).HasValue());
+            } else {
+                harness->runtime.BeginShutdown();
+            }
+            return map;
+        });
+        const auto scene = harness->scene->View();
+        const RuntimeSaveCaptureProvenance provenance{CapturedStateId::FromBytes({2}).Value(),
+                                                      {5},
+                                                      scene.RuntimeId().value,
+                                                      scene.StructuralRevision(),
+                                                      participants.Generation()};
+        auto prepared = RuntimeSaveCaptureBuilder::Create(provenance, participants, {});
+        REQUIRE(prepared.HasValue());
+        auto builder = std::move(prepared).Value();
+        TestSupport::ExpectError(builder.CaptureParticipants(), SaveErrors::CaptureContextInvalid);
+        CHECK(builder.Seal().HasError());
     }
 
     TEST_CASE("Scene owner publishes decoded AI together with its reconstructed Scene", "[unit][ai][save][restore]") {
