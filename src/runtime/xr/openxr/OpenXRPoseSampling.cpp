@@ -135,10 +135,6 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(current.ErrorValue());
         if (!tracking_.request || tracking_.gazeSpace == XR_NULL_HANDLE)
             return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
-        const auto gazeFailure = [](const char *phase, XrResult result) {
-            return result == XR_ERROR_PERMISSION_INSUFFICIENT ? MakeError(XRErrors::PermissionDenied)
-                                                              : Tracking::PoseFailure(phase, result);
-        };
         const auto authorized = [this, &consent] {
             return consent && HasCurrentGazeConsent();
         };
@@ -149,6 +145,13 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         const auto markTrackingLoss = [&] {
             tracking_.gazeLastLoss = std::max(tracking_.gazeLastLoss, cutoff.runtimeSample);
+        };
+        const auto gazeFailure = [&](const char *phase, XrResult result) {
+            if (result == XR_ERROR_PERMISSION_INSUFFICIENT) {
+                markTrackingLoss();
+                return MakeError(XRErrors::PermissionDenied);
+            }
+            return Tracking::PoseFailure(phase, result);
         };
         tracking_.gazeSequence = syncSequence_;
         const XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO, nullptr, tracking_.gazeAction, XR_NULL_PATH};

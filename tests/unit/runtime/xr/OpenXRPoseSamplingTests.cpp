@@ -189,7 +189,7 @@ namespace Horo::Tests::OpenXRAction {
         }
     }
 
-    TEST_CASE("OpenXR gaze cannot replay observations across time reversal or tracking loss", "[xr][native][poses][gaze]") {
+    TEST_CASE("OpenXR gaze cannot replay observations across time reversal or source interruption", "[xr][native][poses][gaze]") {
         TrackingFixture fixture;
         REQUIRE(fixture.Prepare(std::nullopt, false, XRActionSetId{1}).HasValue());
         fixture.Activate(4);
@@ -219,6 +219,14 @@ namespace Horo::Tests::OpenXRAction {
             tracking.flags = 0;
             REQUIRE_FALSE(sample(102, 95).Value());
             tracking.flags = flags;
+            replay = 102;
+        }
+        SECTION("native permission denial withdraws earlier samples") {
+            auto &script = fixture.actions.session.script;
+            script.fail = GENERATE("sample-gaze", "locate-gaze");
+            script.failureResult = XR_ERROR_PERMISSION_INSUFFICIENT;
+            RequireFailureIdentity(sample(102, 95), XRErrors::PermissionDenied);
+            script.fail = {};
             replay = 102;
         }
         RequireFailureIdentity(sample(103, replay), XRErrors::TrackingSnapshotStale);
