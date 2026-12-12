@@ -50,12 +50,6 @@ namespace Horo::AI {
             return true;
         }
 
-        bool MatchesTask(const AiCapabilityDescriptorSet &tasks, const TaskId id,
-                         const std::optional<BlackboardSchemaId> blackboard) noexcept {
-            const auto declaration = tasks.Find(id);
-            return declaration && (!declaration->blackboard || declaration->blackboard == blackboard);
-        }
-
         bool ValidRequest(const LocalPolicyRequestIdentity &identity) noexcept {
             return identity.agent.IsValid() && identity.sceneGeneration != 0 && identity.plan.IsValid() &&
                    identity.providerGeneration != 0 && identity.inputRevision != 0 && identity.requestGeneration != 0 &&
@@ -97,10 +91,13 @@ namespace Horo::AI {
         for (std::size_t index = 0; index < source.rows.size(); ++index) {
             const auto &row = source.rows[index];
             const auto previous = std::span{result.rows_}.first(index);
-            if (!MatchesTask(tasks, row.task, blackboard) || row.weights.size() != source.features.size() ||
-                std::ranges::find(previous, row.task, &Row::task) != previous.end())
+            const auto declaration = tasks.Find(row.task);
+            if (!declaration || (declaration->blackboard && declaration->blackboard != blackboard) ||
+                row.weights.size() != source.features.size() || std::ranges::find(previous, row.task, &Row::task) != previous.end())
                 return Model::Failure(MakeError(AIErrors::TaskContextInvalid));
             result.rows_[index].task = row.task;
+            result.rows_[index].authoring = declaration->authoring;
+            result.rows_[index].requiresBlackboard = declaration->blackboard.has_value();
             result.rows_[index].bias = row.bias;
             std::ranges::copy(row.weights, result.rows_[index].weights.begin());
         }
@@ -232,9 +229,9 @@ namespace Horo::AI {
             std::int64_t score = row.bias;
             for (std::size_t index = 0; index < features.size(); ++index)
                 score += std::int64_t{row.weights[index]} * features[index].value;
-            if (score > best || (score == best && row.task < result.task_)) {
+            if (score > best || (score == best && row.task < result.declaration_.task)) {
                 best = score;
-                result.task_ = row.task;
+                result.declaration_ = {row.task, row.requiresBlackboard ? blackboard_ : std::nullopt, row.authoring};
             }
         }
         if (cancellation.IsCancellationRequested())
@@ -247,7 +244,7 @@ namespace Horo::AI {
 
     LocalPolicyProposal::LocalPolicyProposal(LocalPolicyProposal &&other) noexcept
         : status_(std::exchange(other.status_, LocalPolicyStatus::Consumed)), identity_(other.identity_), modelDigest_(other.modelDigest_),
-          inferenceTick_(other.inferenceTick_), task_(std::exchange(other.task_, {})),
+          inferenceTick_(other.inferenceTick_), declaration_(std::exchange(other.declaration_, {})),
           inferenceCancellation_(std::move(other.inferenceCancellation_)) {}
 
     LocalPolicyOutcome LocalPolicyRequestSlot::Consume(LocalPolicyProposal &proposal, const LocalPolicyRequestIdentity &current,
@@ -276,8 +273,10 @@ namespace Horo::AI {
             return {status, {}};
         if (tick < received.inferenceTick_)
             return {Stale, {}};
-        if (!MatchesTask(tasks, received.task_, model.blackboard_))
+        const auto currentTask = tasks.Find(received.declaration_.task);
+        if (!currentTask || currentTask->blackboard != received.declaration_.blackboard ||
+            currentTask->authoring != received.declaration_.authoring)
             return {MissingTask, {}};
-        return {Proposed, received.task_};
+        return {Proposed, received.declaration_.task};
     }
 }  // namespace Horo::AI

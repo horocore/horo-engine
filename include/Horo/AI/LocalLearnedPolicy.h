@@ -104,7 +104,7 @@ namespace Horo::AI {
         LocalPolicyRequestIdentity identity_;
         Sha256Digest modelDigest_;
         std::uint64_t inferenceTick_{};
-        TaskId task_;
+        AiCapabilityTaskDescriptor declaration_;
         CancellationToken inferenceCancellation_;
     };
 
@@ -119,6 +119,7 @@ namespace Horo::AI {
         /** @brief Consumes exactly one matching result at the existing simulation safe point.
          * @details A task proposal is eligible from its inference tick through the request deadline.
          * Both the original inference scope and the owner's cancellation scope must remain live.
+         * The selected declaration must retain its admitted authoring origin and exact Blackboard requirement.
          */
         [[nodiscard]] LocalPolicyOutcome Consume(LocalPolicyProposal &proposal, const LocalPolicyRequestIdentity &current,
                                                  const LocalLearnedPolicy &model, const AiCapabilityDescriptorSet &tasks,
@@ -180,12 +181,13 @@ namespace Horo::AI {
                                                 const CancellationToken &cancellation = {}) const noexcept;
 
     private:
-        friend class LocalPolicyRequestSlot;
-
+        /** @brief The task contract is bound locally at cook or decode and is not part of the tensor wire format. */
         struct Row final {
             TaskId task;
             std::int32_t bias{};
             std::array<std::int16_t, MaximumFeatures> weights{};
+            AiTaskAuthoring authoring{};
+            bool requiresBlackboard{};
         };
 
         LocalLearnedPolicy() = default;

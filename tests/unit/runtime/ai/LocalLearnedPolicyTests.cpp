@@ -264,6 +264,39 @@ namespace Horo::AI {
             CHECK(slot.Consume(moved, fixture.identity, model, tasks, 8).status == LocalPolicyStatus::Consumed);
         }
 
+        TEST_CASE("Local policy proposals cannot target a replacement task contract under the same ID", "[ai][local-policy]") {
+            const Fixture fixture;
+            const auto schema = Id<BlackboardSchemaId>(12);
+            const auto model = LocalLearnedPolicy::Cook(fixture.source, fixture.cookTarget, fixture.Tasks(), schema).Value();
+            AiWorkBudget budget{model.RequiredWork()};
+            auto proposal = model.Infer(fixture.identity, fixture.target, model.Digest(), 1, fixture.inputs, 8, budget);
+            REQUIRE(proposal.Status() == LocalPolicyStatus::Proposed);
+            AiCapabilityTaskDescriptor replacement{fixture.approach};
+            SECTION("the native task became a script") {
+                replacement.authoring = AiTaskAuthoring::Script;
+            }
+            SECTION("the task now requires the model's Blackboard") {
+                replacement.blackboard = schema;
+            }
+            AiCapabilityDescriptorRegistry registry;
+            REQUIRE(registry.Register(replacement).HasValue());
+            REQUIRE(registry.Register({fixture.wait}).HasValue());
+            const auto tasks = registry.Freeze();
+            const auto current = LocalLearnedPolicy::Cook(fixture.source, fixture.cookTarget, tasks, schema).Value();
+            REQUIRE(current.Digest() == model.Digest());
+            LocalPolicyRequestSlot slot{fixture.identity};
+            const auto rejected = slot.Consume(proposal, fixture.identity, current, tasks, 9);
+            CHECK(rejected.status == LocalPolicyStatus::MissingTask);
+            CHECK_FALSE(rejected.task.IsValid());
+
+            AiWorkBudget freshBudget{current.RequiredWork()};
+            auto request = fixture.identity;
+            ++request.requestGeneration;
+            auto fresh = current.Infer(request, fixture.target, current.Digest(), 1, fixture.inputs, 9, freshBudget);
+            LocalPolicyRequestSlot next{request};
+            CHECK(next.Consume(fresh, request, current, tasks, 9).task == fixture.approach);
+        }
+
         TEST_CASE("Late cancellation withdraws a detached local policy proposal before application", "[ai][local-policy]") {
             const Fixture fixture;
             const auto tasks = fixture.Tasks();
