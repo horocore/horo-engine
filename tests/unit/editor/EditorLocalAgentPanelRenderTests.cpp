@@ -2078,6 +2078,39 @@ namespace {
         CHECK(fixture.DrawnText(width).find(label("context_review")) == std::string::npos);
     }
 
+    TEST_CASE("Non-voice scene review wraps localized actions and retains keyboard dismissal", "[editor][agent][gui][play]") {
+        LocalAgentFixture fixture{GENERATE("en-US", "tr-TR"), [](PanelContext &context) {
+            context.sceneObjectCount = [] {
+                return AgentSceneCountSnapshot{1, 1, 3};
+            };
+            context.captureAgentViewport = [](AgentViewportComponents) -> std::optional<AgentSceneSelectionSnapshot> {
+                return std::nullopt;
+            };
+        }};
+        fixture.Draw(420);
+        fixture.Enter("##Endpoint", "http://127.0.0.1:11434");
+        fixture.Enter("##Model", "local-test");
+        fixture.Enter("##Prompt", "Count the objects");
+        Theme::ApplyUiScale(100, 1.0F, 2.0F);
+        constexpr float width = 185;
+        const auto checkActions = [&](std::initializer_list<const char *> keys) {
+            fixture.Draw(width);
+            const auto text = fixture.DrawnText(width);
+            for (const auto *key : keys) {
+                CAPTURE(key);
+                const auto &label = fixture.gui.localization.Get("editor", std::string{"workspace.local_agent."} + key);
+                const auto wrapped = FindLoggedButton(text, label);
+                REQUIRE_FALSE(wrapped.empty());
+                CHECK(wrapped.find('\n') != std::string_view::npos);
+            }
+        };
+        checkActions({"context_scene_selection_offer", "context_viewport_offer", "scene_query_review"});
+        fixture.Activate("###scene_query_review");
+        checkActions({"ask_with_scene_count", "scene_query_deny"});
+        fixture.Activate("###scene_query_deny");
+        CHECK(fixture.DrawnText(width).find("scene.inspect") == std::string::npos);
+    }
+
     TEST_CASE("Scene query approval discloses the exact count and retires a denied or changed review", "[editor][agent][gui]") {
         AgentSceneCountSnapshot scene{1, 1, 3};
         LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {

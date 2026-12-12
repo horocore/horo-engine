@@ -625,9 +625,10 @@ namespace Horo::Editor {
             /** @brief Presents distinct owner permission requests without opening capture. */
             void DrawListeningPermissions(const ILocalizationService &locale,
                                           const EditorImmersiveListening::StartAvailability &availability) {
-                if (availability.requestMicrophone && Button(locale, "xr_listening_microphone_permission", true))
+                if (availability.requestMicrophone &&
+                    ReviewButton(locale, "xr_listening_microphone_permission", microphonePermissionButton_))
                     listening_->RequestMicrophone();
-                if (availability.requestSpeech && Button(locale, "xr_listening_speech_permission", true))
+                if (availability.requestSpeech && ReviewButton(locale, "xr_listening_speech_permission", speechPermissionButton_))
                     listening_->RequestSpeech();
             }
 
@@ -659,7 +660,7 @@ namespace Horo::Editor {
                                 context.theme.fonts);
                 const auto availability = listening_->ReadStartAvailability();
                 DrawListeningPermissions(locale, availability);
-                if (Button(locale, "xr_listening_refresh", true)) {
+                if (ReviewButton(locale, "xr_listening_refresh", refreshInputsButton_)) {
                     ResetListeningInput();
                     listening_->RefreshInputs();
                 }
@@ -675,7 +676,7 @@ namespace Horo::Editor {
                 if (blocker)
                     Ui::WrappedText(ImGui::GetContentRegionAvail().x, LocalizedText(locale, blocker), Theme::Text(), context.theme.fonts);
                 const bool ready = availability.blocker == None && listeningDevice_ && captureSceneSelection_;
-                if (Button(locale, "xr_listening_start", ready))
+                if (ReviewButton(locale, "xr_listening_start", startListeningButton_, ready))
                     StartListening(context.settings.settings.languageTag);
                 if (listeningBudgetFailure_)
                     ImGui::TextWrapped("%s", LocalizedText(locale, listeningBudgetFailure_).c_str());
@@ -733,11 +734,11 @@ namespace Horo::Editor {
                     DrawListeningStart(context);
                     return;
                 }
-                if (state == Listening && Button(locale, "xr_listening_finish", true))
+                if (state == Listening && ReviewButton(locale, "xr_listening_finish", finishListeningButton_))
                     listening_->Finish();
                 const auto transcript = listening_->Transcript();
                 const bool hasTranscript = !transcript.empty();
-                if (Button(locale, hasTranscript ? "xr_listening_discard" : "xr_listening_cancel", true)) {
+                if (ReviewButton(locale, hasTranscript ? "xr_listening_discard" : "xr_listening_cancel", dismissListeningButton_)) {
                     CancelListening();
                     return;
                 }
@@ -777,13 +778,13 @@ namespace Horo::Editor {
                 const auto &locale = context.localization;
                 const bool canReview = reviewAgentSceneReferences_ && agentSceneReferencesCurrent_;
                 using enum AgentSceneReferenceSource;
-                if (Button(locale, "xr_reference_review", canReview))
+                if (ReviewButton(locale, "xr_reference_review", listeningSelectionButton_, canReview))
                     LoadListeningReferences(Selection);
-                if (Button(locale, "xr_pointing_review", canReview))
+                if (ReviewButton(locale, "xr_pointing_review", listeningPointingButton_, canReview))
                     LoadListeningReferences(Pointing);
-                if (Button(locale, "xr_location_review", canReview))
+                if (ReviewButton(locale, "xr_location_review", listeningLocationButton_, canReview))
                     LoadListeningReferences(Location);
-                if (Button(locale, "xr_surface_review", true)) {
+                if (ReviewButton(locale, "xr_surface_review", listeningSurfaceButton_)) {
                     requestedListeningReferences_.reset();
                     listeningReferences_.reset();
                     reviewingSurfaces_ = true;
@@ -1153,6 +1154,23 @@ namespace Horo::Editor {
                 Count
             };
 
+#if defined(HORO_EDITOR_MAC_MICROPHONE_PERMISSION) && defined(HORO_HAS_OPENXR_VULKAN_HOST)
+            ReviewButtonPresentation microphonePermissionButton_;
+            ReviewButtonPresentation speechPermissionButton_;
+            ReviewButtonPresentation refreshInputsButton_;
+            ReviewButtonPresentation startListeningButton_;
+            ReviewButtonPresentation finishListeningButton_;
+            ReviewButtonPresentation dismissListeningButton_;
+            ReviewButtonPresentation listeningSelectionButton_;
+            ReviewButtonPresentation listeningPointingButton_;
+            ReviewButtonPresentation listeningLocationButton_;
+            ReviewButtonPresentation listeningSurfaceButton_;
+#endif
+            ReviewButtonPresentation sceneSelectionButton_;
+            ReviewButtonPresentation viewportReviewButton_;
+            ReviewButtonPresentation sceneQueryButton_;
+            ReviewButtonPresentation sendSceneCountButton_;
+            ReviewButtonPresentation denySceneCountButton_;
             ReviewButtonPresentation reviewSelectionButton_;
             ReviewButtonPresentation reviewPointingButton_;
             std::array<ReviewButtonPresentation, 2> simulatorAimButtons_;
@@ -2066,17 +2084,17 @@ namespace Horo::Editor {
             /** @brief Offers explicit Scene evidence or a separately scoped scene count tool. */
             void DrawSceneActions(const ILocalizationService &locale, const bool ready) {
                 const bool contextReady = ready && contextLifetime_ && !contextProject_.empty();
-                if (Button(locale, "context_scene_selection_offer", contextReady && captureSceneSelection_)) {
+                if (ReviewButton(locale, "context_scene_selection_offer", sceneSelectionButton_, contextReady && captureSceneSelection_)) {
                     PrepareSceneSelectionReview(captureSceneSelection_(AgentSceneSelectionPurpose::SelectedObjects),
                                                 "context_scene_selection_unavailable");
                     return;
                 }
-                if (captureAgentViewport_ && Button(locale, "context_viewport_offer", contextReady)) {
+                if (captureAgentViewport_ && ReviewButton(locale, "context_viewport_offer", viewportReviewButton_, contextReady)) {
                     PrepareSceneSelectionReview(captureAgentViewport_(AgentViewportComponents::None), "context_viewport_unavailable");
                     return;
                 }
                 const auto scene = sceneCount_ && !contextProject_.empty() ? sceneCount_() : std::nullopt;
-                if (scene && Button(locale, "scene_query_review", ready))
+                if (scene && ReviewButton(locale, "scene_query_review", sceneQueryButton_, ready))
                     sceneQueryReview_ = SceneQueryReview{*scene, contextGeneration_, SceneReviewClock::now() + std::chrono::minutes{1}};
             }
 
@@ -2098,12 +2116,12 @@ namespace Horo::Editor {
                 Ui::WrappedText(width, LocalizedText(locale, "scene_count") + " " + std::to_string(review.scene.count), Theme::Text(),
                                 fonts);
                 const bool exhausted = DrawReviewQuotaExhaustion(locale);
-                if (Button(locale, "ask_with_scene_count", CanSendPrompt() && !exhausted)) {
+                if (ReviewButton(locale, "ask_with_scene_count", sendSceneCountButton_, CanSendPrompt() && !exhausted)) {
                     sceneQueryReview_.reset();
                     Send(prompt_, review.scene.count);
                     return;
                 }
-                if (Button(locale, "scene_query_deny", true)) {
+                if (ReviewButton(locale, "scene_query_deny", denySceneCountButton_)) {
                     sceneQueryReview_.reset();
                     status_ = "scene_query_denied";
                 }
