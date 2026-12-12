@@ -759,6 +759,11 @@ namespace Horo::Editor {
             if (!request.locations.empty() || request.objects.size() > AgentSceneSelectionSnapshot::MaximumObjects)
                 return std::nullopt;
             AgentSceneReferenceReview review{.documentRevision = request.documentRevision, .mounted = request.mounted};
+            // A caller can submit a prefix of a truncated snapshot. Only the owner knows the full selection size.
+            if (request.source == AgentSceneReferenceSource::Selection && selection.size() > AgentSceneSelectionSnapshot::MaximumObjects) {
+                review.outcome = AgentSceneReferenceReview::Outcome::SelectionLimitExceeded;
+                return review;
+            }
             for (const auto object : request.objects) {
                 const SceneObjectId id{object};
                 const bool admitted =
@@ -827,9 +832,11 @@ namespace Horo::Editor {
             return std::nullopt;
         const auto objects = SceneState().document.Objects();
         const auto &selection = m_selection.Current();
+        const auto authoredSelection =
+            m_mountedWorldPlaySelected ? std::span<const SceneObjectId>{} : std::span<const SceneObjectId>{selection.objects};
         auto review = request.source == AgentSceneReferenceSource::Location
                           ? ReviewAgentReferenceLocations(request, objects, *play)
-                          : ReviewAgentReferenceObjects(request, objects, selection.objects, *play);
+                          : ReviewAgentReferenceObjects(request, objects, authoredSelection, *play);
         if (review) {
             review->documentEpoch = request.documentEpoch;
             review->worldGeneration = request.worldGeneration;
@@ -859,15 +866,11 @@ namespace Horo::Editor {
         const auto selection = CaptureAgentSceneSelection(AgentSceneSelectionPurpose::ImmersivePlay);
         if (!selection)
             return std::nullopt;
-        const auto candidateCount = selection->truncated ? 0 : selection->objectCount;
-        auto review = ReviewAgentSceneReferences({.documentEpoch = selection->documentEpoch,
-                                                  .documentRevision = selection->documentRevision,
-                                                  .worldGeneration = play->RuntimeId().value,
-                                                  .objects = std::span{selection->objects}.first(candidateCount),
-                                                  .lifetime = selection->lifetime});
-        if (review && selection->truncated)
-            review->outcome = AgentSceneReferenceReview::Outcome::SelectionLimitExceeded;
-        return review;
+        return ReviewAgentSceneReferences({.documentEpoch = selection->documentEpoch,
+                                           .documentRevision = selection->documentRevision,
+                                           .worldGeneration = play->RuntimeId().value,
+                                           .objects = std::span{selection->objects}.first(selection->objectCount),
+                                           .lifetime = selection->lifetime});
     }
 
     /** @copydoc EditorWorkspaceController::CanReviewSelectedPlayReferences */

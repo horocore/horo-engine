@@ -486,6 +486,22 @@ namespace Horo::Editor {
             CHECK(clarification->lifetime == oversized->lifetime);
             CHECK(workspace.AgentSceneReferencesCurrent(*clarification));
 
+            const auto prefix = workspace.ReviewAgentSceneReferences({.documentEpoch = oversized->documentEpoch,
+                                                                      .documentRevision = oversized->documentRevision,
+                                                                      .worldGeneration = focused->scene.value,
+                                                                      .objects = std::span{oversized->objects}.first(1),
+                                                                      .lifetime = oversized->lifetime});
+            REQUIRE(prefix);
+            CHECK(prefix->outcome == AgentSceneReferenceReview::Outcome::SelectionLimitExceeded);
+            CHECK(prefix->Candidates().empty());
+            CHECK(prefix->RequiresClarification());
+            CHECK(workspace.AgentSceneReferencesCurrent(*prefix));
+
+            const auto pointed = ReviewReplayAim(workspace, *focused, *oversized, identities);
+            REQUIRE(pointed);
+            CHECK(pointed->outcome == AgentSceneReferenceReview::Outcome::Candidates);
+            CHECK(pointed->Candidates().size() == identities.size());
+
             select.objectSelection->objects.pop_back();
             workspace.ProcessCommand(select);
             CHECK_FALSE(workspace.AgentSceneReferencesCurrent(*clarification));
