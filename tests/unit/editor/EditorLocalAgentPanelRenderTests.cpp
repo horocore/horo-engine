@@ -1946,6 +1946,8 @@ namespace {
         CancellationSource replacement;
         bool replaceSelection = false;
         bool moveCamera = false;
+        bool unavailable = false;
+        bool keepTransforms = false;
         AgentSceneSelectionSnapshot selection{.documentEpoch = 1,
                                               .objects = {42},
                                               .objectCount = 1,
@@ -1961,7 +1963,9 @@ namespace {
             context.takeAgentViewportReview = [&] {
                 return std::exchange(offered, std::nullopt);
             };
-            context.captureAgentViewport = [&](const AgentViewportComponents scope) {
+            context.captureAgentViewport = [&](const AgentViewportComponents scope) -> std::optional<AgentSceneSelectionSnapshot> {
+                if (unavailable)
+                    return std::nullopt;
                 auto result = selection;
                 if (replaceSelection) {
                     owner.RequestCancellation();
@@ -1975,7 +1979,7 @@ namespace {
                     ++result.viewport->revision;
                     result.viewport->position[0] = 20;
                 }
-                if (scope == AgentViewportComponents::LocalTransforms) {
+                if (keepTransforms || scope == AgentViewportComponents::LocalTransforms) {
                     result.transforms[0] = {result.objects.front(), {7, 8, 9}, {0, 0, 0, 1}, {1, 1, 1}};
                     result.transformCount = 1;
                 }
@@ -1991,6 +1995,21 @@ namespace {
             CHECK(fixture.DrawnText().find("object 42 local transform: translation = [7, 8, 9]") != std::string::npos);
             fixture.Activate("###context_viewport_remove_transforms");
             CHECK(fixture.DrawnText().find("local transform:") == std::string::npos);
+        }
+        SECTION("removing transforms withdraws the old preview even when recapture fails") {
+            fixture.Activate("###context_viewport_add_transforms");
+            REQUIRE(fixture.DrawnText().find("object 42 local transform:") != std::string::npos);
+            SECTION("the viewport is unavailable") {
+                unavailable = true;
+            }
+            SECTION("the owner still includes transforms") {
+                keepTransforms = true;
+            }
+            fixture.Activate("###context_viewport_remove_transforms");
+            const auto drawn = fixture.DrawnText();
+            CHECK(drawn.find("local transform:") == std::string::npos);
+            CHECK(drawn.find(fixture.gui.localization.Get("editor", "workspace.local_agent.context_viewport_unavailable")) !=
+                  std::string::npos);
         }
         SECTION("a replacement selected during the component read needs its own review") {
             replaceSelection = true;

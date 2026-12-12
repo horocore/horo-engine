@@ -2107,7 +2107,7 @@ namespace Horo::Editor {
                     return;
                 }
                 if (captureAgentViewport_ && ReviewButton(locale, "context_viewport_offer", viewportReviewButton_, contextReady)) {
-                    PrepareSceneSelectionReview(captureAgentViewport_(AgentViewportComponents::None), "context_viewport_unavailable");
+                    PrepareViewportReview(captureAgentViewport_(AgentViewportComponents::None), AgentViewportComponents::None);
                     return;
                 }
                 const auto scene = sceneCount_ && !contextProject_.empty() ? sceneCount_() : std::nullopt;
@@ -2226,6 +2226,17 @@ namespace Horo::Editor {
                 status_ = nullptr;
             }
 
+            /** @brief Retires the prior scope even if the owner cannot supply the newly requested evidence. */
+            void PrepareViewportReview(const std::optional<AgentSceneSelectionSnapshot> &snapshot, AgentViewportComponents requested) {
+                contextPreview_.reset();
+                const bool wantsTransforms = requested == AgentViewportComponents::LocalTransforms;
+                if (!snapshot || !snapshot->viewport || (snapshot->transformCount != 0) != wantsTransforms) {
+                    status_ = "context_viewport_unavailable";
+                    return;
+                }
+                PrepareSceneSelectionReview(snapshot, "context_viewport_unavailable");
+            }
+
             /** @brief Requests only the current bounded scene selection from the workspace owner. */
             void PrepareSceneSelectionReview(const std::optional<AgentSceneSelectionSnapshot> &snapshot, const char *unavailable) {
                 if (!snapshot) {
@@ -2253,7 +2264,7 @@ namespace Horo::Editor {
                     editPlan_)
                     return;
                 if (auto offered = takeAgentViewportReview_())
-                    PrepareSceneSelectionReview(offered, "context_viewport_unavailable");
+                    PrepareViewportReview(offered, AgentViewportComponents::None);
             }
 
             /** @brief Offers the independent active-tab, active-range and open-file selections. */
@@ -2586,7 +2597,7 @@ namespace Horo::Editor {
                     status_ = "context_stale";
                     return true;
                 }
-                PrepareSceneSelectionReview(captured, "context_viewport_unavailable");
+                PrepareViewportReview(captured, components);
                 return true;
             }
 
