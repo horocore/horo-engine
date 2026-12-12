@@ -466,6 +466,36 @@ namespace Horo::AI {
             ExpectError(async->jobs->Start(async->continuations[1], lease), AIErrors::TaskContextInvalid);
         }
 
+        TEST_CASE("Malformed agent cancellation cannot strand a worker reservation", "[unit][ai][bt_async][jobs]") {
+            JobSystem jobs({.workerCount = 1, .maxQueuedJobs = 4});
+            auto [fixture, async, instance] = StartedTask{};
+            CreateService(*async, jobs, 1);
+            const auto continuation = async->continuations[1];
+            const auto agent = continuation.Operation().agent;
+            auto signals = std::make_shared<WorkSignals>();
+            REQUIRE(async->jobs->Start(continuation, {std::make_shared<int>(1), std::make_shared<Work>(signals)}).HasValue());
+            REQUIRE(signals->started.try_acquire_for(std::chrono::seconds(5)));
+            auto expected = Succeeded;
+            SECTION("malformed reason alone keeps the job running") {}
+            SECTION("malformed reason cannot replace a valid cancellation") {
+                async->jobs->CancelAgent(agent, AiTaskCancellationReason::TimedOut);
+                expected = Cancelled;
+            }
+            async->jobs->CancelAgent(agent, AiTaskCancellationReason::Count);
+            signals->release.release();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            async->jobs->Pump();
+
+            CHECK(async->jobs->PendingCount(agent) == 0);
+            REQUIRE(fixture.Evaluate(*instance, 2) == expected);
+            const auto terminal = instance->TaskResult(Id(1)).Value();
+            REQUIRE(terminal);
+            if (expected == Cancelled)
+                CHECK(terminal->cancellationReason == AiTaskCancellationReason::TimedOut);
+            else
+                CHECK_FALSE(terminal->cancellationReason);
+        }
+
         TEST_CASE("Module deactivation drains real task callbacks before releasing their dependencies", "[unit][ai][bt_async][jobs]") {
             JobSystem jobs({.workerCount = 1, .maxQueuedJobs = 4});
             auto activation = std::make_unique<ModuleActivationContext>(ModuleId{"horo.ai.async.test"}, nullptr);

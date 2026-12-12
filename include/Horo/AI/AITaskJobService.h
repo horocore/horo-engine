@@ -101,7 +101,8 @@ namespace Horo::AI {
         /** @brief Processes at most capacity records once; contention retains candidates for the next owner phase. */
         void Pump();
         /** @brief Cancels all exact-agent records; running records retain capacity until terminal.
-         * @param agent Exact agent generation. @param reason Valid cancellation origin. */
+         * @param agent Exact agent generation. @param reason Valid cancellation origin.
+         * @details Only valid cancellation requests affect tracked work. */
         void CancelAgent(AgentHandle agent, AiTaskCancellationReason reason) noexcept;
         /** @brief Cancels tracked work and suppresses publication of completed or future results.
          * @param agent Exact agent generation. Tracking slots remain reserved until workers report terminal.

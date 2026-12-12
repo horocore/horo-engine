@@ -132,6 +132,8 @@ namespace Horo::AI {
 
     /** @copydoc AiTaskJobService::CancelAgent */
     void AiTaskJobService::CancelAgent(const AgentHandle agent, const AiTaskCancellationReason reason) noexcept {
+        if (!agent.IsValid() || reason >= AiTaskCancellationReason::Count)
+            return;
         for (auto &entry : entries_) {
             if (entry.job.Id() != 0 && entry.continuation.Operation().agent == agent) {
                 entry.cancellation = reason;
