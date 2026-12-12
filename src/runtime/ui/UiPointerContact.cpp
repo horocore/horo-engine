@@ -188,19 +188,19 @@ namespace Horo::Runtime::Ui {
         auto &result = context.result;
         const auto position = context.position;
         const auto target = contact.capture.Request().route.target;
-        const bool doubleTap = lastTap_ == target && time_ - lastTapTime_ <= descriptor_.doubleTapMilliseconds &&
-                               Distance(lastTapPosition_, position) < descriptor_.dragThreshold;
+        const auto worldPointer = contact.modality == UiPointerModality::WorldRay ? context.sample.pointer : UiPointerId{};
+        const bool sameSource =
+            lastTap_.worldPointer == worldPointer && (!worldPointer.IsValid() || lastTap_.button == context.sample.button);
+        const bool doubleTap = sameSource && lastTap_.target == target && time_ - lastTap_.time <= descriptor_.doubleTapMilliseconds &&
+                               Distance(lastTap_.position, position) < descriptor_.dragThreshold;
         gesture.kind = doubleTap ? UiGestureKind::DoubleTap : UiGestureKind::Tap;
         const auto emitted = Emit(environment, target, gesture, position, nextSequence, result);
         if (emitted.HasError())
             return Result<void>::Failure(emitted.ErrorValue());
         if (!contact.capture.IsActive())
             return Result<void>::Failure(MakeError(UiErrors::PointerCaptureSourceStale));
-        if (emitted.Value()) {
-            lastTap_ = doubleTap ? UiElementHandle{} : target;
-            lastTapPosition_ = position;
-            lastTapTime_ = time_;
-        }
+        if (emitted.Value())
+            lastTap_ = doubleTap ? TapHistory{} : TapHistory{target, position, time_, worldPointer, context.sample.button};
         return Result<void>::Success();
     }
 

@@ -210,15 +210,28 @@ namespace Horo::Runtime::Ui {
         /** @brief Routes drop/tap and releases capture before the terminal gesture. */
         Result<void> ReleaseContact(Contact &contact, UiGestureEvent &gesture, const SampleContext &context);
 
+        /** @brief One admitted tap. World rays retain their exact controller and button across releases. */
+        struct TapHistory final {
+            UiElementHandle target;
+            UiLogicalPoint position;
+            std::uint64_t time{};
+            UiPointerId worldPointer;
+            UiPointerButton button{};
+
+            /** @brief Withdraws a pending world gesture only for the retiring source. */
+            void CancelWorldPointer(UiPointerId pointer) noexcept {
+                if (worldPointer == pointer)
+                    *this = {};
+            }
+        };
+
         UiPointerInteractionDescriptor descriptor_;
         std::array<UiPointerTargetPolicy, MaximumUiInteractionTargets> targets_{};
         std::size_t targetCount_{};
         std::array<Contact, MaximumUiInteractionPointers> contacts_{};
         std::optional<UiElementHandle> accessibleDrag_;
         UiElementHandle hovered_;
-        UiElementHandle lastTap_;
-        UiLogicalPoint lastTapPosition_;
-        std::uint64_t lastTapTime_{};
+        TapHistory lastTap_;
         std::uint64_t time_{};
         std::uint64_t transientRevision_{}; /**< Synchronous cancellation fence; dispatch cannot revive cleared contacts. */
         bool pumping_{};

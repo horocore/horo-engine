@@ -139,8 +139,6 @@ namespace Horo::Runtime::Ui {
             accessibleDrag_ = source.accessibleDrag_;
             hovered_ = source.hovered_;
             lastTap_ = source.lastTap_;
-            lastTapPosition_ = source.lastTapPosition_;
-            lastTapTime_ = source.lastTapTime_;
             time_ = source.time_;
             stopped_ = source.stopped_;
             source.Shutdown();
@@ -330,6 +328,9 @@ namespace Horo::Runtime::Ui {
             return contact.capture.State() != UiPointerCaptureState::Inactive && contact.capture.Request().pointer == sample.pointer;
         });
         if (found == slots.end()) {
+            // Tracking can be lost between taps after the previous capture has already been released.
+            if (sample.edge == UiPointerEdge::Cancel)
+                lastTap_.CancelWorldPointer(sample.pointer);
             if (sample.modality == UiPointerModality::Mouse && (sample.edge == UiPointerEdge::Move || sample.edge == UiPointerEdge::Cancel))
                 return Hover(environment, sample.edge == UiPointerEdge::Move && resolved.hit ? resolved.hit->element : UiElementHandle{},
                              sample, resolved.position.value_or(UiLogicalPoint{}), nextSequence, result);
@@ -342,6 +343,7 @@ namespace Horo::Runtime::Ui {
         const auto position = resolved.position.value_or(found->position);
         UiGestureEvent gesture{UiGestureKind::Cancel, sample.pointer.Value(), target};
         if (sample.edge == UiPointerEdge::Cancel || !found->capture.IsActive()) {
+            lastTap_.CancelWorldPointer(sample.pointer);
             *found = {};
             const auto emitted = Emit(environment, target, gesture, position, nextSequence, result);
             return emitted.HasError() ? Result<void>::Failure(emitted.ErrorValue()) : Result<void>::Success();
@@ -366,6 +368,7 @@ namespace Horo::Runtime::Ui {
                 continue;
             const auto request = contact.capture.Request();
             if (!contact.capture.IsActive()) {
+                lastTap_.CancelWorldPointer(request.pointer);
                 const auto position = contact.position;
                 contact = {};
                 const auto emitted =

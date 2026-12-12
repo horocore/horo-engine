@@ -217,6 +217,43 @@ namespace Horo::Runtime::Ui {
             }
         }
 
+        TEST_CASE("World double taps require an uninterrupted controller and button", "[runtime_ui][pointer][world]") {
+            PointerFixture fixture{true, UiRenderMode::WorldSpace};
+            std::array tap{WorldSample(UiPointerEdge::Press), WorldSample(UiPointerEdge::Release)};
+            REQUIRE(fixture.PumpWorld(tap, 1).HasValue());
+            const auto other = UiPointerId::Create(2).Value();
+            auto lost = WorldSample(UiPointerEdge::Cancel);
+            lost.worldRay.reset();
+            bool doubleTap{};
+            SECTION("the same source can double tap") {
+                doubleTap = true;
+            }
+            SECTION("two controllers cannot combine taps") {
+                for (auto &edge : tap)
+                    edge.pointer = other;
+            }
+            SECTION("a different button starts a new gesture") {
+                for (auto &edge : tap)
+                    edge.button = UiPointerButton::Secondary;
+            }
+            SECTION("tracking loss after release disarms the previous source") {
+                REQUIRE(fixture.PumpWorld({&lost, 1}, 2).HasValue());
+            }
+            SECTION("focus loss while pressed disarms the previous tap before a timer tick") {
+                REQUIRE(fixture.PumpWorld({tap.data(), 1}, 2).HasValue());
+                REQUIRE(fixture.captures.CancelContext(fixture.context, UiPointerCaptureCancellationReason::FocusLost).HasValue());
+                REQUIRE(fixture.Tick(2).HasValue());
+            }
+            SECTION("tracking loss on another controller preserves the gesture") {
+                lost.pointer = other;
+                REQUIRE(fixture.PumpWorld({&lost, 1}, 2).HasValue());
+                doubleTap = true;
+            }
+            REQUIRE(fixture.PumpWorld(tap, 3).HasValue());
+            CHECK(fixture.observer.Count(UiGestureKind::Tap) == (doubleTap ? 1U : 2U));
+            CHECK(fixture.observer.Count(UiGestureKind::DoubleTap) == (doubleTap ? 1U : 0U));
+        }
+
         TEST_CASE("World pointer capture recognizes angled movement on a distant canvas", "[runtime_ui][pointer][world]") {
             PointerFixture fixture{true, UiRenderMode::WorldSpace};
             constexpr float originX = 16'777'216.0F;
