@@ -120,7 +120,7 @@ namespace Horo::Audio::Backend {
         static constexpr std::size_t MaximumEvents = 64;
         static constexpr std::size_t MaximumInjectedEvents = 60;
 
-        /** @brief One deterministic callback clock cursor; reset and advanced as a unit per render epoch. */
+        /** @brief Each successful Open resets the sample cursor and rate remainder while retaining monotonic time. */
         struct ClockCursor final {
             std::uint64_t sampleFrame{};
             std::uint64_t nanoseconds{};

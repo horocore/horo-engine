@@ -173,6 +173,7 @@ namespace Horo::Audio::Backend {
                                              .capturedAt = {config_.clockDomain, clock_.nanoseconds},
                                              .hardwareLatency = UnsupportedDuration(),
                                              .endToEndLatency = UnsupportedDuration()};
+        clock_ = {.nanoseconds = clock_.nanoseconds};
         lastCallbackEpoch_ = epoch_.callbackEpoch;
         state_ = NullAudioBackendState::Opened;
         completion_ = Completion{operation, Opened{std::move(negotiated), timing, AccessMode::Shared}};
@@ -195,7 +196,6 @@ namespace Horo::Audio::Backend {
             watchdog_.Configure(0, format_.sampleRate);
             state_ = NullAudioBackendState::Priming;
             ready_ = false;
-            clock_ = {};
             completion_ = Completion{operation, Started{epoch_}};
         } else if (std::holds_alternative<Quiesce>(request)) {
             state_ = NullAudioBackendState::Quiescing;
