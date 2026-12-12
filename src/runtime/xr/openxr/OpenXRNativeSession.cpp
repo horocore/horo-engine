@@ -83,7 +83,7 @@ namespace Horo::XR::OpenXRInternal {
         Result<void> Resolve(GetProc getProc, XrInstance instance, const char *name, Function &destination) {
             PFN_xrVoidFunction function{};
             const XrResult result = getProc(instance, name, &function);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(NativeError(name, result));
             if (!function)
                 return Result<void>::Failure(MakeError(XRErrors::LoaderIncompatible, std::string{name} + " dispatch is absent"));
@@ -438,12 +438,12 @@ namespace Horo::XR::OpenXRInternal {
             extension.type = XR_TYPE_EXTENSION_PROPERTIES;
         std::uint32_t count{};
         auto result = dispatch_.enumerateExtensions(layer, 0, &count, nullptr);
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrEnumerateInstanceExtensionProperties/count", result));
         if (count > publication.size())
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
         result = dispatch_.enumerateExtensions(layer, static_cast<std::uint32_t>(publication.size()), &count, publication.data());
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrEnumerateInstanceExtensionProperties/list", result));
         if (count > publication.size())
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
@@ -484,12 +484,12 @@ namespace Horo::XR::OpenXRInternal {
             layer.type = XR_TYPE_API_LAYER_PROPERTIES;
         std::uint32_t count{};
         XrResult result = dispatch_.enumerateLayers(0, &count, nullptr);
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrEnumerateApiLayerProperties/count", result));
         if (count > availableLayers.size())
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
         result = dispatch_.enumerateLayers(static_cast<std::uint32_t>(availableLayers.size()), &count, availableLayers.data());
-        if (XR_FAILED(result))
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrEnumerateApiLayerProperties/list", result));
         if (count > availableLayers.size())
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
@@ -649,9 +649,11 @@ namespace Horo::XR::OpenXRInternal {
             info.enabledExtensionCount = names_.extensionCount;
             result = create();
         }
-        if (XR_FAILED(result))
+        // Keep ownership for rollback even when the result cannot publish a prepared instance.
+        if (XR_SUCCEEDED(result))
+            instance_ = candidate;
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrCreateInstance", result));
-        instance_ = candidate;
         if (instance_ == XR_NULL_HANDLE)
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "xrCreateInstance returned an empty success"));
         return Result<void>::Success();
@@ -674,11 +676,14 @@ namespace Horo::XR::OpenXRInternal {
     /** @copydoc OpenXRNativeSession::SelectSystem */
     Result<void> OpenXRNativeSession::SelectSystem() {
         const XrSystemGetInfo info{XR_TYPE_SYSTEM_GET_INFO, nullptr, XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY};
-        const auto result = dispatch_.getSystem(instance_, &info, &system_);
-        if (XR_FAILED(result))
+        XrSystemId candidate{XR_NULL_SYSTEM_ID};
+        const auto result = dispatch_.getSystem(instance_, &info, &candidate);
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeError("xrGetSystem", result));
-        return system_ != XR_NULL_SYSTEM_ID ? Result<void>::Success()
-                                            : Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "xrGetSystem returned zero"));
+        if (candidate == XR_NULL_SYSTEM_ID)
+            return Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "xrGetSystem returned zero"));
+        system_ = candidate;
+        return Result<void>::Success();
     }
 
     /** @copydoc OpenXRNativeSession::CreateSession */

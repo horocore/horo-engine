@@ -661,6 +661,41 @@ namespace Horo::Tests::OpenXR {
         }
     }
 
+    TEST_CASE("OpenXR rejects undocumented successful discovery replies and rolls back acquired ownership", "[unit][xr][native]") {
+        Fixture fixture;
+        bool acquiredInstance{};
+        SECTION("layer discovery") {
+            fixture.script.fail = "layers";
+        }
+        SECTION("extension discovery") {
+            fixture.script.fail = "extensions";
+        }
+        SECTION("instance creation returns a handle") {
+            fixture.script.fail = "instance";
+            acquiredInstance = true;
+        }
+        SECTION("symbol lookup returns a pointer") {
+            fixture.script.malformedDispatch = "xrGetSystem";
+            acquiredInstance = true;
+        }
+        SECTION("system selection returns an identity") {
+            fixture.script.fail = "system";
+            acquiredInstance = true;
+        }
+        fixture.script.failureResult = XR_TIMEOUT_EXPIRED;
+
+        const auto request = fixture.Request();
+        const auto created = fixture.owner.Create(request);
+        CHECK(created.HasError());
+        CHECK_FALSE(fixture.owner.Session().IsValid());
+        CHECK(fixture.owner.BorrowDiscovery(request.activeAttempt).HasError());
+        CHECK(std::ranges::count(fixture.script.calls, "session") == 0);
+        CHECK(std::ranges::count(fixture.script.calls, "destroy-instance") == (acquiredInstance ? 1 : 0));
+        CHECK(fixture.script.liveSessions == 0);
+        CHECK(fixture.script.liveInstances == 0);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR missing bootstrap or instance dispatch never strands native ownership", "[unit][xr][native]") {
         for (const auto symbol :
              {"xrGetInstanceProcAddr", "xrDestroyInstance", "xrCreateInstance", "xrDestroySession", "xrGetSystem", "xrCreateSession"}) {
