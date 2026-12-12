@@ -517,10 +517,12 @@ namespace Horo::XR::OpenXRInternal {
                 return Staged::Failure(closed.ErrorValue());
             if (!closed.Value() || FoveationSessionLost(applied))
                 return Staged::Failure(NativeFailure("apply fixed foveation", applied));
-            return Staged::Success(false);
         }
+        // Ordinary projection fallback also needs the same live session after native rollback.
         if (const auto current = validateOwner(); current.HasError())
             return Staged::Failure(current.ErrorValue());
+        if (applied != XR_SUCCESS)
+            return Staged::Success(false);
         applyFoveation_ = apply;
         foveationExtents_ = eyes;
         stagedFixedProjection_.emplace(texture, native.incarnation);

@@ -260,7 +260,10 @@ namespace Horo::Tests::OpenXR {
         const NativeSessionPreparation preparation{preflight, preflight.Attempt()};
         REQUIRE(fixture.owner.PrepareDiscovery(discovery).HasValue());
         REQUIRE(fixture.owner.PrepareSession(preparation).HasValue());
-        const std::string_view revokeAfter = GENERATE("read-formats", "enumerate");
+        const std::string_view revokeAfter = GENERATE("read-formats", "enumerate", "foveation", "destroy");
+        const bool refused = revokeAfter == "foveation" || revokeAfter == "destroy";
+        if (refused)
+            script.fail = "foveation";
         script.afterCall = [&](const std::string_view operation) {
             if (operation == revokeAfter)
                 fixture.script.stale = true;
@@ -274,8 +277,9 @@ namespace Horo::Tests::OpenXR {
         CAPTURE(revokeAfter);
         REQUIRE(staged.HasError());
         CHECK(staged.ErrorValue().code.Value() == XRErrors::CapabilityStale.code.Value());
-        CHECK(script.foveationModes.empty());
-        const unsigned expectedAllocations = revokeAfter == "enumerate" ? 1U : 0U;
+        CHECK(script.foveationModes.size() == (refused ? 1U : 0U));
+        CHECK(script.destroys == (refused ? 1U : 0U));
+        const unsigned expectedAllocations = revokeAfter == "read-formats" ? 0U : 1U;
         CHECK(script.creates == expectedAllocations);
         REQUIRE(swapchain.Close().Value());
         CHECK(script.destroys == expectedAllocations);
