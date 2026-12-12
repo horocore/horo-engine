@@ -400,7 +400,17 @@ namespace Horo::UiTemplates {
         const auto record = std::ranges::find(state_->source.instances, instance, &UiTemplateInstanceRecord::id);
         if (record == state_->source.instances.end() || available.asset != record->accepted.asset)
             return Result<bool>::Failure(MakeError(UiErrors::TemplateRebaseInvalid));
-        return Result<bool>::Success(available.revision != record->accepted.revision);
+        if (!available.IsValid())
+            return Result<bool>::Failure(MakeError(UiErrors::TemplateGraphInvalid));
+        if (available.minimumInterface.major != record->accepted.minimumInterface.major)
+            return Result<bool>::Failure(MakeError(UiErrors::TemplateVersionIncompatible));
+        if (available.revision != record->accepted.revision)
+            return Result<bool>::Success(true);
+        const auto index = static_cast<std::size_t>(record - state_->source.instances.begin());
+        const auto current = state_->catalogs[index]->Resolve(available);
+        if (current.HasError())
+            return Result<bool>::Failure(current.ErrorValue());
+        return Result<bool>::Success(false);
     }
 
     /** @copydoc UiTemplateDocumentOwner::AdmitPublication */

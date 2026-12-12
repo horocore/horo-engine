@@ -18,15 +18,11 @@ namespace Horo::UiTemplates {
             return digest != Sha256Digest{};
         }
 
-        [[nodiscard]] bool ValidReference(const UiTemplateReference &reference) noexcept {
-            return reference.asset.IsValid() && HasDigest(reference.revision) && reference.minimumInterface.major != 0;
-        }
-
         /** @brief Rejects resolution after shutdown or with a malformed root. */
         [[nodiscard]] Result<void> ValidateAdmission(const bool active, const UiTemplateReference &root) {
             if (!active)
                 return Failure(UiErrors::TemplateGraphShutdown);
-            if (!ValidReference(root))
+            if (!root.IsValid())
                 return Failure(UiErrors::TemplateGraphInvalid);
             return Result<void>::Success();
         }
@@ -87,7 +83,7 @@ namespace Horo::UiTemplates {
                 descriptor.schema.minor > CurrentUiTemplateSchemaVersion.minor)
                 return Failure(UiErrors::TemplateVersionIncompatible);
             for (const auto &nested : descriptor.nested) {
-                if (!ValidReference(nested))
+                if (!nested.IsValid())
                     return Failure(UiErrors::TemplateGraphInvalid);
             }
             std::ranges::sort(descriptor.nested, {}, &UiTemplateReference::asset);

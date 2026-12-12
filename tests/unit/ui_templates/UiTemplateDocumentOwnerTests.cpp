@@ -429,6 +429,25 @@ namespace Horo::UiTemplates {
         CHECK(rejected.HasError());
     }
 
+    TEST_CASE("Template update checks reject malformed or incompatible source evidence", "[runtime_ui][template][update-evidence]") {
+        auto owner = Owner();
+        const auto id = Identity<UiTemplateInstanceId>(1);
+        const auto before = owner->Capture();
+        auto proposed = Reference(2);
+        SECTION("missing digest") { proposed.revision = {}; }
+        SECTION("missing interface") { proposed.minimumInterface.major = 0; }
+        SECTION("incompatible new revision") { proposed.minimumInterface.major = 2; }
+        SECTION("incompatible current revision") {
+            proposed = Reference(1);
+            ++proposed.minimumInterface.minor;
+        }
+        CHECK(owner->UpdateAvailable(id, proposed).HasError());
+        CHECK_FALSE(owner->UpdateAvailable(id, Reference(1)).Value());
+        CHECK(owner->UpdateAvailable(id, Reference(2)).Value());
+        CHECK(owner->Capture().Source().ordinary.Revision() == before.Source().ordinary.Revision());
+        CHECK(owner->Capture().Source().instances.front().accepted.revision == Reference(1).revision);
+    }
+
     TEST_CASE("Rejected template rebase leaves complete accepted authority and projection unchanged", "[runtime_ui][template][headless]") {
         auto owner = Owner();
         const auto before = owner->Capture();

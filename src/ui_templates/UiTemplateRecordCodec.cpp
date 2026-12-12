@@ -182,7 +182,7 @@ namespace Horo::UiTemplates::Detail::Codec {
         UiTemplateReference output{{Asset(value.at("asset"))},
                                    {Bytes<32>(value.at("revision"))},
                                    {Integer<std::uint16_t>(value.at("major")), Integer<std::uint16_t>(value.at("minor"))}};
-        if (!output.asset.IsValid() || output.revision == Sha256Digest{} || output.minimumInterface.major == 0)
+        if (!output.IsValid())
             Reject();
         return output;
     }
