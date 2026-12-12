@@ -1808,6 +1808,11 @@ add_library(HoroEngine::VirtualTextureProvider ALIAS HoroVirtualTextureProvider)
 target_compile_features(HoroVirtualTextureProvider PUBLIC cxx_std_20)
 target_link_libraries(HoroVirtualTextureProvider PUBLIC HoroEngine::VirtualTextureArtifacts HoroEngine::AssetRuntime)
 
+add_library(HoroVirtualTextureDemand STATIC runtime/virtual_texture/PageReadGroup.cpp)
+add_library(HoroEngine::VirtualTextureDemand ALIAS HoroVirtualTextureDemand)
+target_compile_features(HoroVirtualTextureDemand PUBLIC cxx_std_20)
+target_link_libraries(HoroVirtualTextureDemand PUBLIC HoroEngine::VirtualTextureProvider)
+
 include(runtime/terrain/SourceTargets.cmake)
 include(runtime/terrain/AuthoringTargets.cmake)
 

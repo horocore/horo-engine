@@ -194,6 +194,29 @@ delivery. A queued callback holds only a weak reference, and a running worker
 pins the generation until it returns. The host owns scheduler shutdown and
 any subsequent upload or transcode.
 
+### Sharing a CPU decode
+
+The VTX owner can use `HoroEngine::VirtualTextureDemand` to hold one
+`PageReadGroup` per pending operation. Match the exact provider opening,
+coordinate, output ceiling, owner operation, descriptor and device generations,
+and reservation identity and generation. A different scope requires separate
+admission. The host budgets groups, one decoded page each, and a fixed consumer
+limit per operation. `Begin` reserves all consumer slots before submitting the
+single job. Existing direct provider reads keep their original queue semantics.
+
+Serialize `Join`, `Poll` and `Shutdown` with provider selection. Joining the
+same consumer ID and token twice is idempotent. Cancel through the individual
+token. The ID remains charged until the operation ends to prevent stale rebinds.
+Poll at the owner safe point even when all demand may have cancelled. The final
+cancellation stops the underlying job there. An empty successful poll retains
+the provider slot. Terminal delivery transfers one decoded buffer and the live
+consumer list exactly once. Recheck tokens before deferred use. The owner
+retains the decoded byte charge until the last consumer releases the buffer.
+This establishes only the Decoded stage of ADR-166. Mapping and residency
+require their own later acknowledgements.
+
+### Provider replacement and publication
+
 For CPU replacement the host serializes access to one `PageProviderSlot`
 per logical texture. `Begin` reserves the sole candidate under the remaining
 envelope budget. `Prepare` runs on a worker against one bounded publication.

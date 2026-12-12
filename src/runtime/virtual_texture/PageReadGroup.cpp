@@ -1,0 +1,102 @@
+#include "Horo/VirtualTexture/PageReadGroup.h"
+
+#include <algorithm>
+#include <new>
+#include <stdexcept>
+
+namespace Horo::VirtualTexture {
+    namespace {
+        /** @brief Consumer cancellation never propagates directly to the shared worker. */
+        bool Cancelled(const PageConsumer &consumer) noexcept {
+            return consumer.cancellation.IsCancellationRequested();
+        }
+    }  // namespace
+
+    /** @copydoc PageReadGroup::PageReadGroup */
+    PageReadGroup::PageReadGroup(PageReadScope scope, const std::size_t maximumConsumers)
+        : scope_(std::move(scope)), maximumConsumers_(maximumConsumers) {
+        consumers_.reserve(maximumConsumers);
+    }
+
+    /** @copydoc PageReadGroup::Begin */
+    Result<std::unique_ptr<PageReadGroup>> PageReadGroup::Begin(const PageProvider &provider, const JobSystem &jobs,
+                                                                PageReadScope scope, PageConsumer first,
+                                                                const std::size_t maximumConsumers) try {
+        using Return = Result<std::unique_ptr<PageReadGroup>>;
+        if (!first.id || !scope.descriptorGeneration || !scope.deviceGeneration || !scope.reservation || !scope.reservationGeneration)
+            return Return::Failure(MakeError(ImportErrors::InvalidSource, "Specify a live consumer and complete demand generations."));
+        if (Cancelled(first))
+            return Return::Failure(MakeError(ExtractionCancelled));
+        if (!maximumConsumers)
+            return Return::Failure(MakeError(ImportErrors::Capacity, "Reserve at least one page consumer."));
+
+        auto group = std::unique_ptr<PageReadGroup>(new PageReadGroup(std::move(scope), maximumConsumers));
+        group->consumers_.push_back(std::move(first));
+        auto job = provider.ReadAsync(jobs, group->scope_.request);
+        if (job.HasError())
+            return Return::Failure(job.ErrorValue());
+        group->job_.emplace(std::move(job).Value());
+        return Return::Success(std::move(group));
+    } catch (const std::bad_alloc &) {
+        return Result<std::unique_ptr<PageReadGroup>>::Failure(MakeError(ImportErrors::Capacity));
+    } catch (const std::length_error &) {
+        return Result<std::unique_ptr<PageReadGroup>>::Failure(MakeError(ImportErrors::Capacity));
+    }
+
+    /** @copydoc PageReadGroup::Join */
+    Result<void> PageReadGroup::Join(const PageProvider &active, const PageReadScope &requested, PageConsumer consumer) {
+        if (!job_)
+            return Result<void>::Failure(MakeError(PageReadErrors::Closed));
+        if (requested != scope_ || active.Identity() != scope_.request.generation)
+            return Result<void>::Failure(MakeError(ImportErrors::Stale));
+        if (!consumer.id)
+            return Result<void>::Failure(MakeError(ImportErrors::InvalidSource, "Specify a nonzero page consumer."));
+        if (Cancelled(consumer))
+            return Result<void>::Failure(MakeError(ExtractionCancelled));
+        const auto found = std::ranges::find(consumers_, consumer.id, &PageConsumer::id);
+        if (found != consumers_.end()) {
+            if (*found != consumer)
+                return Result<void>::Failure(MakeError(ImportErrors::Stale, "Do not rebind a page consumer identity."));
+            return Result<void>::Success();
+        }
+        if (consumers_.size() == maximumConsumers_)
+            return Result<void>::Failure(MakeError(ImportErrors::Capacity, "The page consumer reservation is full."));
+        consumers_.push_back(std::move(consumer));
+        return Result<void>::Success();
+    }
+
+    /** @copydoc PageReadGroup::Poll */
+    Result<std::optional<DecodedPageDemand>> PageReadGroup::Poll(const PageProvider &active, const PageReadScope &current) {
+        using Return = Result<std::optional<DecodedPageDemand>>;
+        if (!job_)
+            return Return::Failure(MakeError(PageReadErrors::Closed));
+        if (current != scope_) {
+            Shutdown();
+            return Return::Failure(MakeError(ImportErrors::Stale));
+        }
+        if (std::ranges::all_of(consumers_, Cancelled)) {
+            Shutdown();
+            return Return::Failure(MakeError(ExtractionCancelled));
+        }
+        auto result = job_->Poll(active, current.request);
+        if (result.HasValue() && !result.Value())
+            return Return::Success(std::nullopt);
+        job_.reset();
+        if (result.HasError()) {
+            consumers_.clear();
+            return Return::Failure(std::move(result).ErrorValue());
+        }
+        std::erase_if(consumers_, Cancelled);
+        if (consumers_.empty())
+            return Return::Failure(MakeError(ExtractionCancelled));
+        return Return::Success(DecodedPageDemand{std::move(*result.Value()), std::move(consumers_)});
+    }
+
+    /** @copydoc PageReadGroup::Shutdown */
+    void PageReadGroup::Shutdown() {
+        if (job_)
+            job_->Cancel();
+        job_.reset();
+        consumers_.clear();
+    }
+}  // namespace Horo::VirtualTexture

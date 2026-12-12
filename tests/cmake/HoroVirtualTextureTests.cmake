@@ -29,6 +29,12 @@ target_link_libraries(HoroVirtualTexturePublicationTests PRIVATE
         HoroEngine::VirtualTexturePublication HoroEngine::VirtualTextureProvider HoroEngine::Platform)
 horo_register_catch_test(HoroVirtualTexturePublicationTests LABELS "unit;assets;headless")
 
+add_executable(HoroVirtualTextureDemandTests unit/runtime/virtual_texture/PageReadGroupTests.cpp)
+target_compile_features(HoroVirtualTextureDemandTests PRIVATE cxx_std_20)
+target_include_directories(HoroVirtualTextureDemandTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
+target_link_libraries(HoroVirtualTextureDemandTests PRIVATE HoroEngine::VirtualTextureDemand Threads::Threads)
+horo_register_catch_test(HoroVirtualTextureDemandTests LABELS "unit;assets;headless")
+
 add_executable(HoroVirtualTextureProviderTests
         unit/runtime/virtual_texture/PageProviderTests.cpp
         unit/runtime/virtual_texture/PageReadJobTests.cpp
