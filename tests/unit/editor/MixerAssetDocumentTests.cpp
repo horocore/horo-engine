@@ -4,6 +4,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
+#include <new>
 
 namespace Horo::Editor {
     namespace {
@@ -195,6 +196,28 @@ namespace Horo::Editor {
         CHECK(document.CanRedo());
         REQUIRE(Execute(document, Rename(2, "New branch")).HasValue());
         CHECK_FALSE(document.CanRedo());
+    }
+
+    TEST_CASE("Mixer transactions reject commands left empty by a failed edit", "[unit][editor][audio][mixer-document]") {
+        struct FailedEdit final {
+            explicit operator EditMixerBus() const {
+                throw std::bad_alloc{};
+            }
+        };
+        auto document = Document();
+        REQUIRE(Execute(document, Rename(2, "Redo")).HasValue());
+        REQUIRE(document.Undo(document.Revision()).HasValue());
+        const auto before = Capture(document);
+        // A failed emplacement may leave the variant empty or preserve the previous invalid command.
+        std::array<MixerDocumentCommand, 2> commands{Rename(2, "Staged"), RemoveMixerBus{}};
+        REQUIRE_THROWS_AS(commands.back().emplace<EditMixerBus>(FailedEdit{}), std::bad_alloc);
+        ErrorIs(document.Execute(before.Revision(), commands), MixerDocumentErrors::InvalidCommand);
+        CHECK(document.Revision() == before.Revision());
+        CHECK(Capture(document).Asset() == before.Asset());
+        CHECK_FALSE(document.IsDirty());
+        CHECK_FALSE(document.CanUndo());
+        REQUIRE(document.Redo(before.Revision()).HasValue());
+        CHECK(Capture(document).Asset().buses[1].displayName == "Redo");
     }
 
     TEST_CASE("Mixer transaction admission bounds commands and active schema limits", "[unit][editor][audio][mixer-document]") {
