@@ -1718,7 +1718,10 @@ artifact trees. Call `CompareNetworkSchemaReleases` with the original immutable
 declarations and exact target expectations. Admit only a successful result with
 `NetworkSchemaMismatch::None`. This rechecks both providers against the opposite
 transport requirements and compares the full wire digests through their component
-identities. Diagnostics carry stable schema/field or RPC/parameter IDs. No rebuild,
+identities. Each declared RPC needs an exact delivery mode common to the
+packaged and installed providers on both peers. Unreliable RPCs accept either
+sequenced or unordered delivery only when the same mode is available end to
+end. Diagnostics carry stable schema/field or RPC/parameter IDs. No rebuild,
 backend activation or execution of gameplay adapters is needed. The adapter is
 opt-in. Existing standalone release profiles do not acquire a network dependency.
 

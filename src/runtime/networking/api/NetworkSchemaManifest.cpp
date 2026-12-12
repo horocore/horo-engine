@@ -105,15 +105,42 @@ namespace Horo::Network {
             return {id ? member : group, a->id.Value(), id};
         }
 
-        /** @brief Each selected provider must satisfy the remote contract at both packaging and installation. */
-        bool SupportsPeer(const NetworkSchemaCandidate &target, const NetworkProjectSettings &peer) {
+        /** @brief After target admission, test only the selected provider at packaging and installation. */
+        bool SelectedSupports(const NetworkSchemaCandidate &target, const auto &accept) {
             const auto supports = [&](const auto &source) {
                 const auto providers = std::span{source.providers}.first(source.providerCount);
                 return std::ranges::any_of(providers, [&](const auto &entry) {
-                    return entry.id == target.selection.provider && Detail::TransportMeetsProject(entry.capabilities, peer);
+                    return entry.id == target.selection.provider && accept(entry.capabilities);
                 });
             };
             return supports(target.product) && supports(target.host);
+        }
+
+        /** @brief Each selected provider must satisfy the remote contract at both packaging and installation. */
+        bool SupportsPeer(const NetworkSchemaCandidate &target, const NetworkProjectSettings &peer) {
+            return SelectedSupports(target, [&](const TransportCapabilities &caps) {
+                return Detail::TransportMeetsProject(caps, peer);
+            });
+        }
+
+        /** @brief Match the exact alternatives admitted by RPC dispatch. A delivery mode must work end to end. */
+        RpcId UnsupportedRpc(const RpcDescriptorSnapshotPtr &rpcs, const NetworkSchemaCandidate &target,
+                             const NetworkSchemaCandidate *peer = nullptr) {
+            if (!rpcs)
+                return {};
+            const auto common = [&](DeliveryPolicy mode) {
+                const auto available = [mode](const TransportCapabilities &caps) {
+                    return caps.delivery[static_cast<std::size_t>(mode)] == TransportSupport::Available;
+                };
+                return SelectedSupports(target, available) && (!peer || SelectedSupports(*peer, available));
+            };
+            const bool reliable = common(DeliveryPolicy::ReliableOrdered);
+            const bool unreliable = common(DeliveryPolicy::UnreliableUnordered) || common(DeliveryPolicy::UnreliableSequenced);
+            for (const auto &rpc : rpcs->Descriptors()) {
+                if ((rpc.delivery == RpcDelivery::ReliableOrdered && !reliable) || (rpc.delivery == RpcDelivery::Unreliable && !unreliable))
+                    return rpc.id;
+            }
+            return {};
         }
 
         /** @brief Pin role constraints and authored requirements independently from the packaged capabilities. */
@@ -217,6 +244,8 @@ namespace Horo::Network {
                 input.product.protocol.protocol != protocol_.id || input.product.protocol.schemaFingerprint != HandshakeFingerprint() ||
                 input.product.protocol.supportedVersions != protocol_.versions || !MatchesCook(*replication_, input))
                 return Invalid<std::string>();
+            if (UnsupportedRpc(rpcs_, input).IsValid())
+                return Result<std::string>::Failure(MakeError(NetworkErrors::TransportDeliveryUnsupported));
             auto product = input.product;
             std::ranges::sort(std::span{product.providers}.first(product.providerCount), {}, &NetworkPackagedTransport::id);
             const auto encoded = SerializeNetworkProductCapabilityManifest(product);
@@ -265,6 +294,11 @@ namespace Horo::Network {
             return Outcome::Success({NetworkSchemaMismatch::Provider});
         if (left.protocolVersion != right.protocolVersion)
             return Outcome::Success({NetworkSchemaMismatch::Version});
-        return Outcome::Success(client.Compare(server));
+        const auto difference = client.Compare(server);
+        if (difference.kind != NetworkSchemaMismatch::None)
+            return Outcome::Success(difference);
+        if (const auto rpc = UnsupportedRpc(client.rpcs_, clientTarget, &serverTarget); rpc.IsValid())
+            return Outcome::Success({NetworkSchemaMismatch::Provider, rpc.Value()});
+        return Outcome::Success({});
     }
 }  // namespace Horo::Network

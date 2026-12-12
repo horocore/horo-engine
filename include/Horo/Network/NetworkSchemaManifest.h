@@ -76,12 +76,17 @@ namespace Horo::Network {
          * @return First mismatch with stable IDs, or None. */
         [[nodiscard]] NetworkSchemaDifference Compare(const NetworkWireSchema &peer) const noexcept;
 
-        /** @brief Check a target against exact cook, product, inventory, role and protocol evidence.
+        /** @brief Check a target against exact cook, product, inventory, role, protocol and RPC delivery evidence.
          * @param input Frozen release inputs. The host supplies candidate and archive digests.
          * @return Compact canonical JSON for the version-one horo.network.schema release extension. */
         [[nodiscard]] Result<std::string> Manifest(const NetworkSchemaCandidate &input) const;
 
     private:
+        // Pair admission inspects the frozen RPC delivery declarations without exposing the snapshot.
+        friend Result<NetworkSchemaDifference> CompareNetworkSchemaManifests(const NetworkWireSchema &, const NetworkSchemaCandidate &,
+                                                                             std::string_view, const NetworkWireSchema &,
+                                                                             const NetworkSchemaCandidate &, std::string_view);
+
         NetworkWireSchema() = default;
         ProtocolIdentityDescriptor protocol_;
         ProtocolVersion minimumRequired_{};
@@ -93,6 +98,7 @@ namespace Horo::Network {
     };
 
     /** @brief Verify a pair of existing manifests against frozen inputs without performing a build.
+     * Each RPC requires a common delivery mode across both selected packages and installations.
      * @param client Client contract.
      * @param clientTarget Exact client package.
      * @param clientManifest Canonical bytes retained at candidate assembly.

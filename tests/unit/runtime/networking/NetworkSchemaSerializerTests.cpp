@@ -73,6 +73,73 @@ namespace Horo::Network {
         CHECK(original.HandshakeFingerprint() != changed().HandshakeFingerprint());
     }
 
+    TEST_CASE("A declared RPC needs one exact delivery mode across packages and installed providers", "[network][schema][rpc_delivery]") {
+        using namespace TestSupport::Manifest;
+        WireFixture wire;
+        const std::array adapters{Adapter()};
+        const auto ordered = Calls(adapters.front())->Descriptors().front();
+        auto unreliable = ordered;
+        unreliable.id = RpcId::Create(2).Value();
+        unreliable.delivery = RpcDelivery::Unreliable;
+        const auto rpcs = BuildRpcDescriptorSnapshot(std::array{unreliable, ordered}, adapters).Value();
+        const auto schema = wire.Build(adapters, rpcs).Value();
+        Fixture client(schema.HandshakeFingerprint()), server(schema.HandshakeFingerprint());
+        server.selection.role = NetworkProjectRole::DedicatedServer;
+        constexpr auto unordered = static_cast<std::size_t>(DeliveryPolicy::UnreliableUnordered);
+        constexpr auto sequenced = static_cast<std::size_t>(DeliveryPolicy::UnreliableSequenced);
+        constexpr auto available = TransportSupport::Available;
+        const auto enable = [&](Fixture &fixture, const std::size_t mode) {
+            fixture.product.providers[0].capabilities.delivery[mode] = available;
+            fixture.inventory.providers[0] = fixture.product.providers[0];
+            fixture.host.providers[0].capabilities.delivery[mode] = available;
+        };
+
+        SECTION("reliable delivery alone cannot satisfy the second RPC") {
+            REQUIRE(client.Assess().Admitted());
+            RequireError(schema.Manifest(wire.Candidate(client)), NetworkErrors::TransportDeliveryUnsupported);
+        }
+        enable(client, unordered);
+        client.host.providers[0].capabilities.delivery[sequenced] = available;
+        SECTION("installation and package expose different unreliable modes") {
+            client.host.providers[0].capabilities.delivery[unordered] = TransportSupport::Unavailable;
+            REQUIRE(client.Assess().Admitted());
+            RequireError(schema.Manifest(wire.Candidate(client)), NetworkErrors::TransportDeliveryUnsupported);
+        }
+        SECTION("reliable unordered is no substitute for reliable ordered delivery") {
+            constexpr auto reliable = static_cast<std::size_t>(DeliveryPolicy::ReliableOrdered);
+            auto settings = ParseNetworkProjectSettings(SerializeNetworkProjectSettings(client.project)).Value();
+            settings.transport.capabilities.requiredDelivery[reliable] = false;
+            settings.transport.capabilities.requiredDelivery[unordered] = true;
+            client.project = NetworkProjectSettings::Create(settings).Value();
+            client.product.providers[0].capabilities.delivery[reliable] = TransportSupport::Unsupported;
+            client.host.providers[0].capabilities.delivery[reliable] = TransportSupport::Unsupported;
+            enable(client, static_cast<std::size_t>(DeliveryPolicy::ReliableUnordered));
+            REQUIRE(client.Assess().Admitted());
+            RequireError(schema.Manifest(wire.Candidate(client)), NetworkErrors::TransportDeliveryUnsupported);
+        }
+        enable(server, sequenced);
+        const auto left = wire.Candidate(client);
+        const auto right = wire.Candidate(server);
+        const auto compare = [&] {
+            const auto a = schema.Manifest(left);
+            const auto b = schema.Manifest(right);
+            REQUIRE(a.HasValue());
+            REQUIRE(b.HasValue());
+            return CompareNetworkSchemaManifests(schema, left, a.Value(), schema, right, b.Value()).Value();
+        };
+        SECTION("each candidate separately supports the RPC but the pair has no shared delivery") {
+            CHECK(compare() == NetworkSchemaDifference{NetworkSchemaMismatch::Provider, 2, 0});
+        }
+        SECTION("both support unordered delivery") {
+            enable(server, unordered);
+            CHECK(compare().kind == NetworkSchemaMismatch::None);
+        }
+        SECTION("both support sequenced delivery") {
+            enable(client, sequenced);
+            CHECK(compare().kind == NetworkSchemaMismatch::None);
+        }
+    }
+
     TEST_CASE("Network schema binds the exact serializer union independent of contribution order", "[network][schema]") {
         const auto fields = Fields();
         const auto field = Adapter();
