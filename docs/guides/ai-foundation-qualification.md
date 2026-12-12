@@ -189,10 +189,19 @@ passed. The server executed the cooked AI plan and the connected client used
 replicated presentation. Manual visual and interaction checks and equivalent
 macOS runs remain separate.
 
+The signed AI scenarios use a separate simulation clock for each host. After
+the baseline frame, each frame advances one fixed step. The server must
+report that exact decision tick, and the client must expose no AI health
+for either world. The reconnect scenario also checks the original pending
+task across both client sessions. Network sessions and connection deadlines
+use the real monotonic clock. These checks cover decision ownership and
+replicated presentation. They do not exercise multiple catch-up ticks
+within a single frame.
+
 ```sh
 cmake --preset ci-network-gns -DHORO_BUILD_PHYSICS_NATIVE=ON
 cmake --build build/ci-network-gns --target HoroNetworkModeHostIntegrationTests
-ctest --test-dir build/ci-network-gns --output-on-failure --no-tests=error -R 'Two signed native ProductHost processes execute cooked AI'
+ctest --test-dir build/ci-network-gns --output-on-failure --no-tests=error -R 'HoroNetworkModeHostIntegrationTests::(Two signed native ProductHost processes execute cooked AI|A signed native client reconnects with a fresh host)'
 ```
 
 ## Offline evaluation manifests

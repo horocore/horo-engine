@@ -4,6 +4,7 @@
 #include "GnsObservedTransport.h"
 #include "GnsQualificationSupport.h"
 #include "Horo/Foundation/Platform.h"
+#include "Horo/Runtime/FrameScheduler.h"
 #include "NetworkProductGnsSelection.h"
 
 #include <algorithm>
@@ -117,6 +118,7 @@ namespace Horo::Network::NativeQualification {
         struct ChildOwners final {
             AdmissionTests::ProductPair fixtures;  // Reuse inert inventory and actual headless worlds only.
             std::shared_ptr<SteadyClock> clock = std::make_shared<SteadyClock>();
+            DeterministicClock aiSimulation;
             std::shared_ptr<NativeHandler> handler = std::make_shared<NativeHandler>();
             std::shared_ptr<TransportObservation> observation = std::make_shared<TransportObservation>();
             std::shared_ptr<CredentialObservation> credentials = std::make_shared<CredentialObservation>();
@@ -254,7 +256,9 @@ namespace Horo::Network::NativeQualification {
             const std::array world{input.side == 0 ? World(NetworkModeWorldKind::AuthorityServer, 1701)
                                                    : World(NetworkModeWorldKind::Client, 1702)};
             NetworkTargetDiagnostic targetDiagnostic;
-            auto created = Application::Internal::NetworkProductHost::Create(*owners.clock,
+            // The AI scenario owns simulation time. Session deadlines and transport polling retain the real monotonic clock.
+            Clock &frameClock = input.liveAi ? static_cast<Clock &>(owners.aiSimulation) : *owners.clock;
+            auto created = Application::Internal::NetworkProductHost::Create(frameClock,
                                                                              {project,
                                                                               facts.product,
                                                                               facts.inventory,
@@ -455,6 +459,7 @@ namespace Horo::Network::NativeQualification {
             PresentationProgress presentation;
             const auto authorityWorld = World(NetworkModeWorldKind::AuthorityServer, 1701);
             const auto expectedCloses = input.reconnectAi ? 2U : 1U;
+            std::uint64_t expectedAiTick{};
             bool capturedAuthorityTask{};
             std::optional<std::uint64_t> firstDisconnectTick;
             while (std::chrono::steady_clock::now() < deadline) {
@@ -462,6 +467,19 @@ namespace Horo::Network::NativeQualification {
                 if (frame.HasError())
                     ReportError(frame.ErrorValue());
                 REQUIRE(frame.HasValue());
+                if (input.liveAi) {
+                    const auto health = owners.host->AiHealth(authorityWorld);
+                    if (input.side == 0) {
+                        REQUIRE(health);
+                        REQUIRE(health->decisionTick == expectedAiTick);
+                    } else {
+                        REQUIRE_FALSE(health);
+                        REQUIRE_FALSE(owners.host->AiHealth(World(NetworkModeWorldKind::Client, 1702)));
+                    }
+                    // The initial frame establishes the baseline. Each later frame commits one AI step.
+                    owners.aiSimulation.Advance(Runtime::FrameSchedulerConfig{}.fixedStep);
+                    ++expectedAiTick;
+                }
                 if (owners.live)
                     owners.live->StartActionWhenReady(input.lateJoinAction ? wire.readyEvents > 0 : wire.snapshotsSent > 0);
                 if (input.side == 1 && owners.live)
