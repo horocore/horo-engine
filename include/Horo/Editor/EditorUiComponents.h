@@ -484,6 +484,20 @@ namespace Horo::Editor::Ui {
     [[nodiscard]] bool ComboControl(const char *id, int *value, int itemCount, const ComboItemSource &source, const Theme::Fonts &fonts,
                                     ComboControlOptions options = {});
 
+    /** @brief Draws an array-backed dropdown named by the resolved row label, retaining the original control ID.
+     * @param label Visible localized text borrowed only during this call, including literal hashes.
+     * @return True only when the enabled selection changes.
+     */
+    [[nodiscard]] bool ComboControl(const char *label, const char *id, int *value, const char *const *items, int itemCount,
+                                    const Theme::Fonts &fonts, ComboControlOptions options = {});
+
+    /** @brief Draws a model-backed dropdown with a resolved row label independent of its stable ID.
+     * @param label Visible localized text borrowed only during this call, including literal hashes.
+     * @return True only when the enabled selection changes.
+     */
+    [[nodiscard]] bool ComboControl(const char *label, const char *id, int *value, int itemCount, const ComboItemSource &source,
+                                    const Theme::Fonts &fonts, ComboControlOptions options = {});
+
     /** @brief Semantic surface used by a shared text input. */
     enum class InputTextSurface {
         Default,
@@ -649,6 +663,12 @@ namespace Horo::Editor::Ui {
      * @return True when the toggle was clicked.
      */
     [[nodiscard]] bool ToggleControl(const char *id, bool *value, const Theme::Fonts &fonts, bool showLabel = true);
+
+    /** @brief Names a switch using the resolved row label while keeping its original control ID.
+     * @param label Visible localized text borrowed only during this call, including literal hashes.
+     * @return True when the toggle was clicked.
+     */
+    [[nodiscard]] bool ToggleControl(const char *label, const char *id, bool *value, const Theme::Fonts &fonts, bool showLabel = true);
 
     /**
      * @brief A standard styled checkbox.

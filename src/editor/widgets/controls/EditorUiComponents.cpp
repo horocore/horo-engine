@@ -1136,10 +1136,15 @@ namespace Horo::Editor::Ui {
     /** @copydoc ComboControl(const char*,int*,const char* const*,int,const Theme::Fonts&,ComboControlOptions) */
     bool ComboControl(const char *id, int *value, const char *const *items, const int itemCount, const Theme::Fonts &fonts,
                       const ComboControlOptions options) {
+        return ComboControl(nullptr, id, value, items, itemCount, fonts, options);
+    }
+
+    bool ComboControl(const char *label, const char *id, int *value, const char *const *items, const int itemCount,
+                      const Theme::Fonts &fonts, const ComboControlOptions options) {
         const ComboItemSource source{.label = [items](const int index) {
             return items[index];
         }};
-        return ComboControl(id, value, itemCount, source, fonts, options);
+        return ComboControl(label, id, value, itemCount, source, fonts, options);
     }
 
     /** @brief Identifies a dropdown's name and the label protocol used to render it. */
@@ -1253,7 +1258,14 @@ namespace Horo::Editor::Ui {
     /** @copydoc ComboControl(const char*,int*,int,const ComboItemSource&,const Theme::Fonts&,ComboControlOptions) */
     bool ComboControl(const char *id, int *value, const int itemCount, const ComboItemSource &source, const Theme::Fonts &fonts,
                       const ComboControlOptions options) {
-        return DrawComboControl(id, value, itemCount, source, fonts, options, {id, Detail::EditorControlLabelKind::FrameworkLabel});
+        return ComboControl(nullptr, id, value, itemCount, source, fonts, options);
+    }
+
+    bool ComboControl(const char *label, const char *id, int *value, const int itemCount, const ComboItemSource &source,
+                      const Theme::Fonts &fonts, const ComboControlOptions options) {
+        const ComboMetadataName name = label ? ComboMetadataName{label, Detail::EditorControlLabelKind::ResolvedText}
+                                             : ComboMetadataName{id, Detail::EditorControlLabelKind::FrameworkLabel};
+        return DrawComboControl(id, value, itemCount, source, fonts, options, name);
     }
 
     /** @copydoc WrappedText */
@@ -1705,6 +1717,10 @@ namespace Horo::Editor::Ui {
     // ── ToggleControl ────────────────────────────────────────────────────
 
     [[nodiscard]] bool ToggleControl(const char *id, bool *value, const Theme::Fonts &fonts, const bool showLabel) {
+        return ToggleControl(nullptr, id, value, fonts, showLabel);
+    }
+
+    bool ToggleControl(const char *label, const char *id, bool *value, const Theme::Fonts &fonts, const bool showLabel) {
         ImGui::PushID(id);
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         const float scale = Theme::GetActiveTokens().sizes.uiScale;
@@ -1715,8 +1731,10 @@ namespace Horo::Editor::Ui {
         if (clicked) {
             *value = !*value;
         }
-        RecordControlMetadata(UiAccessibilityRole::Toggle, id, *value ? UiAccessibilityStateFlag::Checked : UiAccessibilityStateFlag::None,
-                              {.kind = UiAccessibilityValueKind::Boolean, .boolean = *value});
+        RecordControlMetadata(UiAccessibilityRole::Toggle, label ? label : id,
+                              *value ? UiAccessibilityStateFlag::Checked : UiAccessibilityStateFlag::None,
+                              {.kind = UiAccessibilityValueKind::Boolean, .boolean = *value}, false,
+                              label ? Detail::EditorControlLabelKind::ResolvedText : Detail::EditorControlLabelKind::FrameworkLabel);
 
         const bool hovered = ImGui::IsItemHovered();
         auto *dl = ImGui::GetWindowDrawList();

@@ -1463,6 +1463,66 @@ TEST_CASE("Shared controls produce owned versioned observations without retainin
     CHECK(Metadata::EditorControlMetadataFrame{}.Text({.offset = 0, .size = 0}).empty());
 }
 
+TEST_CASE("Settings rows name dropdowns and toggles without changing their identities",
+          "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    const auto layout = GENERATE(Ui::SettingRowLayout::Columns, Ui::SettingRowLayout::Stacked);
+    const std::array items{"First", "Second"};
+    const Ui::ComboItemSource source{.label = [&items](const int index) { return items[index]; }};
+    int selected = 1;
+    bool enabled = true;
+    const auto draw = [&](const bool resolved) {
+        RenderMetadataFrame([&] {
+            std::string choice{"Dil##seçimi"}, model{"Yazı tipi###adı"}, toggle{"Izgara##görünümü"};
+            Ui::SettingRow(choice.c_str(), "Details", gui.fonts, [&] {
+                if (resolved)
+                    static_cast<void>(Ui::ComboControl(choice.c_str(), "##choice", &selected, items.data(), 2, gui.fonts));
+                else
+                    static_cast<void>(Ui::ComboControl("##choice", &selected, items.data(), 2, gui.fonts));
+            }, "language-row", layout);
+            Ui::SettingRow(model.c_str(), "", gui.fonts, [&] {
+                if (resolved)
+                    static_cast<void>(Ui::ComboControl(model.c_str(), "Font##id", &selected, 2, source, gui.fonts));
+                else
+                    static_cast<void>(Ui::ComboControl("Font##id", &selected, 2, source, gui.fonts));
+            }, "font-row", layout);
+            Ui::SettingRow(toggle.c_str(), nullptr, gui.fonts, [&] {
+                if (resolved)
+                    static_cast<void>(Ui::ToggleControl(toggle.c_str(), "Grid###id", &enabled, gui.fonts, false));
+                else
+                    static_cast<void>(Ui::ToggleControl("Grid###id", &enabled, gui.fonts, false));
+            }, "grid-row", layout);
+        });
+    };
+    draw(false);
+    const auto raw = capture.Frame();
+    REQUIRE(raw.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(raw.controls.size() == 3);
+    CHECK(raw.missingNames == 1);
+    CHECK(raw.Text(raw.controls[1].name) == "Font");
+    CHECK(raw.Text(raw.controls[2].name) == "Grid");
+    const auto ids = std::array{raw.controls[0].item, raw.controls[1].item, raw.controls[2].item};
+    draw(true);
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == ids.size());
+    CHECK(frame.missingNames == 0);
+    for (std::size_t i = 0; i < ids.size(); ++i)
+        CHECK(frame.controls[i].item == ids[i]);
+    CHECK(frame.Text(frame.controls[0].name) == "Dil##seçimi");
+    CHECK(frame.Text(frame.controls[1].name) == "Yazı tipi###adı");
+    CHECK(frame.Text(frame.controls[2].name) == "Izgara##görünümü");
+    CHECK(frame.controls[0].role == UiAccessibilityRole::List);
+    CHECK(frame.controls[1].value.integer == selected);
+    CHECK(frame.controls[2].role == UiAccessibilityRole::Toggle);
+    CHECK(frame.controls[2].state.Has(UiAccessibilityStateFlag::Checked));
+    CHECK(frame.controls[2].value.boolean == enabled);
+}
+
 TEST_CASE("Shared controls require meaningful accessible names after framework suffix removal",
           "[unit][editor][gui][accessibility][metadata]") {
     using namespace Horo::Editor;
