@@ -184,6 +184,11 @@ namespace Horo::Audio {
         }
     };
 
+    /** @copydoc AudioResampler::PreparedStorageBytes */
+    std::uint64_t AudioResampler::PreparedStorageBytes(const AudioResamplerPlan &plan) noexcept {
+        return sizeof(State) + Detail::ResamplerKernel::CoefficientBytes(plan.Taps()) + plan.Requirements().maximumHistoryBytes;
+    }
+
     /** @copydoc AudioResampler::Create */
     Result<AudioResampler> AudioResampler::Create(const AudioResamplerPlan &plan, const std::uint64_t maximumCoefficientBytes,
                                                   const AudioResamplerExecution execution) {

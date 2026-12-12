@@ -10,6 +10,9 @@ namespace Horo::Audio::Detail {
     /** @brief Immutable control-thread-prepared coefficient bank, privately owned by a render-core generation. */
     class ResamplerKernel final {
     public:
+        /** @brief Get required bank bytes before allocation. @param taps Admitted kernel width. @return Coefficient payload size. */
+        [[nodiscard]] static std::uint64_t CoefficientBytes(std::uint32_t taps) noexcept;
+
         /**
          * @brief Allocate and prepare all coefficients outside the callback.
          * @param plan Previously admitted conversion and kernel-width metadata.

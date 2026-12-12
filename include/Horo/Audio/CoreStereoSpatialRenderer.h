@@ -10,6 +10,20 @@
 #include <optional>
 
 namespace Horo::Audio {
+    /** @brief Stable per-voice outcome for host-owned callback fault reporting. */
+    enum class SpatialVoiceFault : std::uint8_t {
+        None,
+        InvalidBuffer,
+        InvalidState,
+        NonFiniteSignal
+    };
+
+    /** @brief Allocation-free provider result. Progress counts retain stream consumption even on a signal fault. */
+    struct SpatialVoiceResult final {
+        SpatialVoiceFault fault{SpatialVoiceFault::None};
+        AudioResamplerProgress progress;
+    };
+
     /** @brief Curves normalized to unity at minimum distance and zero at maximum distance. */
     enum class AudioDistanceCurve : std::uint8_t {
         Linear,
@@ -113,10 +127,21 @@ namespace Horo::Audio {
          * @pre Update must succeed before processing. Input and output must not overlap this owner or each other.
          */
         [[nodiscard]] AudioResamplerProgress Process(AudioResamplerInput input, AudioResamplerOutput output) noexcept;
+        /**
+         * @brief Render a complete provider block from prevalidated metadata without querying the host.
+         * @param input Canonical source planes in the admitted order, with the same consumption rules as Process.
+         * @param output Two aligned stereo planes. Every admitted frame after the produced prefix is silenced.
+         * @return Fixed progress and fault facts for host reporting. Invalid buffers remain untouched. State and
+         * signal faults silence the entire admitted block. The host owns reset, recovery and any fallback.
+         * @pre ApplyPreparedTarget or Update supplies the voice metadata before rendering. One exclusive owner.
+         */
+        [[nodiscard]] SpatialVoiceResult ProcessSpatial(AudioResamplerInput input, AudioResamplerOutput output) noexcept;
         /** @brief Clear stream history and finish ramps at the retained target; caller owns discontinuity presentation. */
         void Reset() noexcept;
 
     private:
+        friend class SpatialVoicePlan;
+        /** @brief Bind a control-prepared converter to its exact descriptor. */
         explicit CoreStereoSpatialRenderer(AudioResampler converter, const AudioResamplerDescriptor &descriptor) noexcept;
         /** @brief Advance one gain ramp and write one already resampled stereo frame.
          * @param output Admitted borrowed destination.

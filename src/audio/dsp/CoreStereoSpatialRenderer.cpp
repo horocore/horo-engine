@@ -1,6 +1,7 @@
 #include "Horo/Audio/CoreStereoSpatialRenderer.h"
 
 #include "Horo/Audio/AudioErrors.h"
+#include "Horo/Audio/SpatialVoiceProvider.h"
 
 #include <algorithm>
 #include <cmath>
@@ -211,18 +212,13 @@ namespace Horo::Audio {
     /** @copydoc CoreStereoSpatialRenderer::Create */
     Result<CoreStereoSpatialRenderer> CoreStereoSpatialRenderer::Create(const AudioResamplerDescriptor &descriptor,
                                                                         const std::uint64_t maximumCoefficientBytes) {
-        if (descriptor.stage != AudioResamplerStage::ClipToMix || descriptor.quality != AudioResamplerQuality::Linear ||
-            (descriptor.channels != 1 && descriptor.channels != 2) || descriptor.pitch != 1.0 || descriptor.playbackSpeed != 1.0)
-            return Result<CoreStereoSpatialRenderer>::Failure(MakeError(AudioErrors::ResamplerInvalid));
-        const AudioResamplerBudget budget{2ULL * descriptor.channels * descriptor.maximumOutputFrames,
-                                          2ULL * descriptor.channels * sizeof(float), 1};
-        auto plan = AudioResamplerPlan::Prepare(descriptor, budget);
+        const SpatialVoiceRequest request{.requested = CoreStereoProviderId(),
+                                          .input = descriptor.channels == 1 ? AudioSpeakerPreset::Mono : AudioSpeakerPreset::Stereo,
+                                          .conversion = descriptor};
+        const auto plan = SpatialVoicePlan::Preflight(request);
         if (plan.HasError())
             return Result<CoreStereoSpatialRenderer>::Failure(plan.ErrorValue());
-        auto converter = AudioResampler::Create(plan.Value(), maximumCoefficientBytes);
-        if (converter.HasError())
-            return Result<CoreStereoSpatialRenderer>::Failure(converter.ErrorValue());
-        return Result<CoreStereoSpatialRenderer>::Success(CoreStereoSpatialRenderer{std::move(converter).Value(), descriptor});
+        return plan.Value().Prepare(maximumCoefficientBytes);
     }
 
     /** @copydoc CoreStereoSpatialRenderer::CoreStereoSpatialRenderer */
@@ -330,6 +326,26 @@ namespace Horo::Audio {
         for (std::uint32_t channel = 0; channel < descriptor_.channels; ++channel)
             inputCells_[channel].samples[0] = input.planes[channel][consumed];
         return 1;
+    }
+
+    /** @copydoc CoreStereoSpatialRenderer::ProcessSpatial */
+    SpatialVoiceResult CoreStereoSpatialRenderer::ProcessSpatial(const AudioResamplerInput input,
+                                                                  const AudioResamplerOutput output) noexcept {
+        SpatialVoiceResult result{.progress = Process(input, output)};
+        // Process can reject inert owners before inspecting caller storage. Never clear an unchecked range.
+        if (result.progress.status == AudioResamplerStatus::InvalidBuffer ||
+            (result.progress.status == AudioResamplerStatus::InvalidState && !ValidBuffers(input, output, descriptor_, *this)))
+            return {.fault = SpatialVoiceFault::InvalidBuffer, .progress = {.status = AudioResamplerStatus::InvalidBuffer}};
+
+        if (result.progress.status == AudioResamplerStatus::InvalidState)
+            result.fault = SpatialVoiceFault::InvalidState;
+        else if (result.progress.sanitizedSamples != 0)
+            result.fault = SpatialVoiceFault::NonFiniteSignal;
+
+        const auto prefix = result.fault == SpatialVoiceFault::None ? result.progress.produced : 0U;
+        for (auto plane : output.planes)
+            std::ranges::fill(plane.subspan(prefix, output.capacity - prefix), 0.0F);
+        return result;
     }
 
     /** @copydoc CoreStereoSpatialRenderer::Process */

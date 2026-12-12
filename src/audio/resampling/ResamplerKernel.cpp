@@ -52,6 +52,11 @@ namespace Horo::Audio::Detail {
         }
     }  // namespace
 
+    /** @copydoc ResamplerKernel::CoefficientBytes */
+    std::uint64_t ResamplerKernel::CoefficientBytes(const std::uint32_t taps) noexcept {
+        return static_cast<std::uint64_t>(PhaseIntervals + 1) * taps * sizeof(float);
+    }
+
     /** @copydoc ResamplerKernel::Prepare */
     Result<ResamplerKernel> ResamplerKernel::Prepare(const AudioResamplerPlan &plan, const std::uint64_t maximumBytes,
                                                      const AudioResamplerExecution execution) {
@@ -67,10 +72,11 @@ namespace Horo::Audio::Detail {
         if (!evaluator) {
             return Result<ResamplerKernel>::Failure(MakeError(AudioErrors::OperationUnsupported));
         }
-        const auto count = static_cast<std::uint64_t>(PhaseIntervals + 1) * plan.Taps();
-        if (count * sizeof(float) > maximumBytes) {
+        const auto bytes = CoefficientBytes(plan.Taps());
+        if (bytes > maximumBytes) {
             return Result<ResamplerKernel>::Failure(MakeError(AudioErrors::ResamplerBudgetExceeded));
         }
+        const auto count = bytes / sizeof(float);
         auto coefficients = std::make_unique<float[]>(static_cast<std::size_t>(count));
         const double cutoff = 0.9 / std::fmax(1.0, plan.InputStep());
         std::ranges::for_each(std::views::iota(std::uint32_t{0}, PhaseIntervals + 1), [&](const std::uint32_t phase) {
@@ -99,7 +105,7 @@ namespace Horo::Audio::Detail {
 
     /** @copydoc ResamplerKernel::StorageBytes */
     std::uint64_t ResamplerKernel::StorageBytes() const noexcept {
-        return coefficients_ ? static_cast<std::uint64_t>(PhaseIntervals + 1) * taps_ * sizeof(float) : 0;
+        return coefficients_ ? CoefficientBytes(taps_) : 0;
     }
 
     /** @copydoc ResamplerKernel::ResamplerKernel */
