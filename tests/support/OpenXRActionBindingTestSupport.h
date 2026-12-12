@@ -193,7 +193,7 @@ namespace Horo::Tests::OpenXRAction {
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL DestroyAction(XrAction) {
-            REQUIRE(active->tracking.spaces == 0);
+            CHECK(active->tracking.spaces == 0);
             const auto result = Script::Record("destroy-action");
             if (result == XR_SUCCESS)
                 --active->liveActions;
@@ -394,7 +394,7 @@ namespace Horo::Tests::OpenXRAction {
 
         static XRAPI_ATTR XrResult XRAPI_CALL DestroySpace(XrSpace) {
             const auto result = Script::Record("destroy-space");
-            if (XR_SUCCEEDED(result))
+            if (result == XR_SUCCESS)
                 --active->tracking.spaces;
             return result;
         }

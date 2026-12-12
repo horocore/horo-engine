@@ -178,7 +178,7 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRActionBindings::Tracking::CloseSpaces(const TrackingContext &context) {
         if (gazeSpace != XR_NULL_HANDLE) {
             const auto result = context.DispatchTable().destroySpace(gazeSpace);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(SpaceFailure("destroy gaze space", result));
             gazeSpace = XR_NULL_HANDLE;
             gazeIdentity = {};
@@ -187,7 +187,7 @@ namespace Horo::XR::OpenXRInternal {
             if (action->space == XR_NULL_HANDLE)
                 continue;
             const auto result = context.DispatchTable().destroySpace(action->space);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(SpaceFailure("destroy action space", result));
             action->space = XR_NULL_HANDLE;
             action->identity = {};
@@ -196,7 +196,7 @@ namespace Horo::XR::OpenXRInternal {
             if (*space == XR_NULL_HANDLE)
                 continue;
             const auto result = context.DispatchTable().destroySpace(*space);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(SpaceFailure("destroy tracking reference space", result));
             *space = XR_NULL_HANDLE;
         }

@@ -1049,6 +1049,7 @@ namespace Horo::Tests::OpenXRAction {
         REQUIRE(fixture.Sample().HasValue());
         CHECK(fixture.actions.script.sample.closeRejected);
         fixture.actions.session.script.fail = "destroy-space";
+        fixture.actions.session.script.failureResult = GENERATE(XR_ERROR_RUNTIME_FAILURE, XR_TIMEOUT_EXPIRED);
         CHECK(fixture.actions.owner.Close().HasError());
         CHECK(fixture.actions.script.tracking.spaces == 3);
         CHECK(fixture.actions.script.liveActions == 2);
@@ -1120,6 +1121,7 @@ namespace Horo::Tests::OpenXRAction {
         auto &tracking = fixture.actions.script.tracking;
         tracking.loseOnReferenceCall = 2;
         script.fail = "destroy-space";
+        script.failureResult = GENERATE(XR_ERROR_RUNTIME_FAILURE, XR_TIMEOUT_EXPIRED);
         REQUIRE(fixture.Prepare().HasError());
         CHECK(tracking.spaces == 2);
         CHECK(fixture.actions.owner.References(fixture.actions.session.Request().candidate).HasError());
