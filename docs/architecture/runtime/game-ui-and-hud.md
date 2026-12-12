@@ -963,6 +963,16 @@ Localization supplies the normalized locale chain, ADR-075 selects font faces,
 Assets delivers declared stable asset variants, and the owning UI document chooses
 Required, UseNeutral or Omit presentation policy.
 
+Cooked UI documents without localized asset bindings retain their version 4
+encoding. Version 5 appends a nonzero little-endian 32-bit binding count and
+one length-prefixed canonical UTF-8 JSON object per authored reference in
+document order. Each object uses the source asset-reference codec and is
+limited to 16 KiB. The decoded references must agree with the ordered typed
+dependency manifest, including required neutral assets. The runtime instance
+owns these immutable bindings alongside its asset leases until shutdown.
+Versions 1 through 4 have no binding table. Recook the authored document to
+recover mappings that older writers discarded.
+
 ## Runtime Text And Font Contract
 
 Runtime text/style documents reference stable `FontFamilyAssetId` or typed semantic

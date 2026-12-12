@@ -103,6 +103,83 @@ namespace Horo::Runtime::Ui {
             std::vector<std::uint8_t> bytes_;
         };
 
+        /** @brief Uses the same manifest across locales so only the binding distinguishes cooked revisions. */
+        UiDocument LocalizedDocument(const std::string_view locale) {
+            UiDocumentBuilder builder{UiId<UiDocumentId>(1), Revision(3)};
+            REQUIRE(builder.AddCanvas({.id = UiId<UiCanvasId>(2), .rootElement = UiId<UiElementId>(3)}).HasValue());
+            auto reference = UiLocalizedAssetReference::Create(Type("core.texture"), UiLocalizedAssetFallbackPolicy::UseNeutral,
+                                                               {{UiLocaleTag::Parse(locale).Value(), Asset(7)}}, Asset(8));
+            REQUIRE(reference.HasValue());
+            REQUIRE(builder.AddLocalizedAsset(std::move(reference).Value()).HasValue());
+            return std::move(builder).Build().Value();
+        }
+
+        TEST_CASE("Cooked UI distinguishes locale mappings with the same dependency closure", "[runtime_ui][cook][localization]") {
+            const auto french = CookedUiDocument::Cook(LocalizedDocument("fr")).Value();
+            const auto german = CookedUiDocument::Cook(LocalizedDocument("de")).Value();
+            REQUIRE(std::ranges::equal(french.Dependencies(), german.Dependencies()));
+            CHECK_FALSE(std::ranges::equal(french.Payload(), german.Payload()));
+        }
+
+        TEST_CASE("Localized cook preserves typed variants and accepts legacy neutral documents", "[runtime_ui][cook][localization]") {
+            const auto legacy = CookedUiDocument::Cook(MakeDocument(Asset(7))).Value();
+            CHECK(legacy.Payload()[8] == 4);
+            CHECK(CookedUiDocument::Decode(legacy.Payload()).Value().LocalizedAssets().empty());
+
+            const auto source = LocalizedDocument("fr");
+            const auto cooked = CookedUiDocument::Cook(source).Value();
+            REQUIRE(cooked.Payload()[8] == CurrentCookedUiDocumentFormatVersion);
+            REQUIRE(cooked.LocalizedAssets().size() == 1);
+            const auto decoded = CookedUiDocument::Decode(cooked.Payload());
+            REQUIRE(decoded.HasValue());
+            REQUIRE(decoded.Value().LocalizedAssets().size() == 1);
+            const auto &binding = decoded.Value().LocalizedAssets().front();
+            CHECK(binding.ExpectedType() == Type("core.texture"));
+            CHECK(binding.FallbackPolicy() == UiLocalizedAssetFallbackPolicy::UseNeutral);
+            CHECK(binding.NeutralAsset() == Asset(8));
+            CHECK(std::ranges::equal(binding.Variants(), source.LocalizedAssets().front().Variants()));
+            CHECK(std::ranges::equal(decoded.Value().Dependencies(), source.Dependencies()));
+            UiDocumentCookLimits limits;
+            limits.maximumPayloadBytes = cooked.Payload().size() - 1;
+            CHECK(CookedUiDocument::Cook(source, limits).HasError());
+            CHECK(CookedUiDocument::Decode(cooked.Payload(), limits).HasError());
+        }
+
+        TEST_CASE("Cooked UI rejects malformed locale evidence and manifest drift", "[runtime_ui][cook][localization]") {
+            const auto cooked = CookedUiDocument::Cook(LocalizedDocument("fr")).Value();
+            const auto payload = cooked.Payload();
+            const std::string_view bytes{reinterpret_cast<const char *>(payload.data()), payload.size()};
+            const auto record = bytes.find(R"({"expectedType")");
+            REQUIRE(record != std::string_view::npos);
+            REQUIRE(record >= 8);
+            for (std::size_t end = record - 8; end < payload.size(); ++end)
+                CHECK(CookedUiDocument::Decode(payload.first(end)).HasError());
+            auto changed = std::vector<std::uint8_t>{payload.begin(), payload.end()};
+            SECTION("noncanonical locale") {
+                const auto locale = bytes.find("fr", record);
+                REQUIRE(locale != std::string_view::npos);
+                changed[locale] = 'F';
+            }
+            SECTION("undeclared variant") {
+                const auto id = Asset(7).ToString();
+                const auto variant = bytes.find(id, record);
+                REQUIRE(variant != std::string_view::npos);
+                changed[variant + id.size() - 1] = '9';
+            }
+            SECTION("neutral dependency weakened") {
+                const auto type = bytes.rfind("core.texture", record);
+                REQUIRE(type != std::string_view::npos);
+                const auto required = type + std::string_view{"core.texture"}.size();
+                REQUIRE(changed[required] == 1);
+                changed[required] = 0;
+            }
+            SECTION("excessive binding count") { changed[record - 5] = 1; }
+            SECTION("trailing bytes") { changed.push_back(0); }
+            const auto rejected = CookedUiDocument::Decode(changed);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == UiErrors::CookedPayloadMalformed.code.Value());
+        }
+
         TEST_CASE("Runtime UI cooking is deterministic and decodes immutable runtime data", "[runtime_ui][cook]") {
             const UiDocument source = MakeDocument(Asset(7), true, {UiSafeAreaMode::Inset, {3, 2}, {5, 4}, UiPixelSnapMode::Edges});
             const auto first = CookedUiDocument::Cook(source);

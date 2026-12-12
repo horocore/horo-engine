@@ -46,8 +46,10 @@ namespace Horo::Runtime::Ui {
     /** @brief Maximum byte count admitted by one cooked document payload. */
     inline constexpr std::size_t MaximumCookedUiDocumentBytes = 64ULL * 1024ULL * 1024ULL;
 
-    /** @brief Binary payload version; v4 appends responsive tables, retaining explicit neutral v1-v3 decode. */
-    inline constexpr std::uint32_t CurrentCookedUiDocumentFormatVersion = 4;
+    /** @brief Wire version for documents without localized asset bindings, including responsive tables. */
+    inline constexpr std::uint32_t BaseCookedUiDocumentFormatVersion = 4;
+    /** @brief Version 5 appends localized asset bindings to the version 4 payload. */
+    inline constexpr std::uint32_t CurrentCookedUiDocumentFormatVersion = 5;
 
     /** @brief Bounded limits applied while producing or decoding one cooked Runtime UI document. */
     struct UiDocumentCookLimits final {
@@ -298,6 +300,8 @@ namespace Horo::Runtime::Ui {
         [[nodiscard]] std::span<const std::uint8_t> Payload() const noexcept;
         /** @brief Returns the cooked dependency manifest. @return Borrowed immutable dependencies. */
         [[nodiscard]] std::span<const UiAssetDependency> Dependencies() const noexcept;
+        /** @brief Borrows locale bindings for this generation. @return Immutable references, empty for legacy payloads. */
+        [[nodiscard]] std::span<const UiLocalizedAssetReference> LocalizedAssets() const noexcept;
         /** @brief Returns immutable route descriptors retained for runtime preparation. @return Borrowed route data. */
         [[nodiscard]] std::span<const UiRouteMetadata> Routes() const noexcept;
         /** @brief Borrows canonical per-canvas responsive alternatives; empty means neutral base.
@@ -317,6 +321,7 @@ namespace Horo::Runtime::Ui {
         std::vector<UiAssetDependency> dependencies_;          /**< Canonical cooked dependency manifest. */
         std::vector<UiRouteMetadata> routes_;                  /**< Runtime-ready immutable route descriptors. */
         std::vector<UiDocumentPresentationProfiles> profiles_; /**< Canonical bounded alternatives; empty is neutral base. */
+        std::vector<UiLocalizedAssetReference> localizedAssets_; /**< Locale selections owned by the cooked generation. */
         std::vector<std::uint8_t> payload_;                    /**< Deterministic owned cooked bytes. */
     };
 
@@ -374,6 +379,8 @@ namespace Horo::Runtime::Ui {
          * @return Borrowed payload lease, or null when absent.
          */
         [[nodiscard]] const UiRuntimeAsset *FindAsset(Assets::AssetId id) const noexcept;
+        /** @brief Borrows locale bindings for this generation. @return Immutable references, empty for legacy payloads. */
+        [[nodiscard]] std::span<const UiLocalizedAssetReference> LocalizedAssets() const noexcept;
         /** @brief Returns immutable cooked route descriptors. @return Borrowed route data. */
         [[nodiscard]] std::span<const UiRouteMetadata> Routes() const noexcept;
         /** @brief Borrows canonical per-canvas responsive alternatives; empty means neutral base.

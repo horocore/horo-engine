@@ -47,7 +47,7 @@ namespace Horo::Application::PrefabCookDetail {
             explicit UiDocumentCooker(Assets::AssetRegistrySnapshot registry) : registry_(std::move(registry)) {}
 
             [[nodiscard]] Assets::CookerCacheIdentity CacheIdentity() const noexcept override {
-                return {.version = "1.0.0", .settingsSchemaVersion = 1};
+                return {.version = "1.1.0", .settingsSchemaVersion = 1};
             }
 
             [[nodiscard]] Result<std::optional<std::vector<Assets::AssetId>>> InputDependencies(

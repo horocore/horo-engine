@@ -312,7 +312,11 @@ TEST_CASE("Host cook publishes registered authored UI documents and tracks their
         Ui::UiDocumentBuilder builder{documentId, revision};
         REQUIRE(builder.AddCanvas({.id = canvasId, .rootElement = root, .renderMode = Ui::UiRenderMode::WorldSpace}).HasValue());
         REQUIRE(builder.RequireAsset(required).HasValue());
-        REQUIRE(builder.RequireAsset({missing, mesh.type, false}).HasValue());
+        REQUIRE(builder.RequireAsset({missing, required.expectedType, false}).HasValue());
+        auto binding = Ui::UiLocalizedAssetReference::Create(required.expectedType, Ui::UiLocalizedAssetFallbackPolicy::UseNeutral,
+                                                              {{Ui::UiLocaleTag::Parse("fr").Value(), missing}}, required.asset);
+        REQUIRE(binding.HasValue());
+        REQUIRE(builder.AddLocalizedAsset(std::move(binding).Value()).HasValue());
         auto document = std::move(builder).Build();
         REQUIRE(document.HasValue());
         const auto saved = Editor::SaveUiCanvasDocument(fixture.project.dir.path, fixture.project.dir.path / source.String(),
@@ -354,6 +358,12 @@ TEST_CASE("Host cook publishes registered authored UI documents and tracks their
     REQUIRE(cooked.Value().Dependencies().size() == 2);
     CHECK(cooked.Value().Dependencies().front() == Ui::UiAssetDependency{mesh.id, mesh.type, true});
     CHECK(cooked.Value().Dependencies().back() == Ui::UiAssetDependency{missing, mesh.type, false});
+    REQUIRE(cooked.Value().LocalizedAssets().size() == 1);
+    const auto &binding = cooked.Value().LocalizedAssets().front();
+    REQUIRE(binding.Variants().size() == 1);
+    CHECK(binding.Variants().front().locale.Value() == "fr");
+    CHECK(binding.Variants().front().asset == missing);
+    CHECK(binding.NeutralAsset() == mesh.id);
 
     const auto scene = emitted(fixture.sceneId);
     const auto definition =
