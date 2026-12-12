@@ -644,6 +644,50 @@ namespace Horo::AI {
             }
         }
 
+        TEST_CASE("Failed AI slices suppress worker results before recovery while peers keep running",
+                  "[unit][ai][scheduler][jobs][failure]") {
+            using namespace BehaviorTreeAsyncTestSupport;
+            const auto phase = GENERATE(AiSchedulingFailurePhase::Evaluate, AiSchedulingFailurePhase::Commit);
+            StartedTask task;
+            const auto continuation = task.async->continuations[1];
+            const auto agent = continuation.Operation().agent;
+            const AgentHandle peer{agent.incarnation, {agent.slot.index + 1, 1}};
+            std::atomic<std::size_t> steps{};
+            JobSystem jobs({.workerCount = 1, .maxQueuedJobs = 4});
+            auto scheduler = AiTaskScheduler::Create(jobs, agent.incarnation, {.mode = AiSchedulingMode::BestEffort}).Value();
+            const auto image = std::make_shared<int>(1);
+            const auto probe = std::make_shared<Probe>();
+            const auto healthy = std::make_shared<Probe>();
+            probe->scheduler = scheduler.get();
+            probe->continuation = continuation;
+            probe->worker.emplace(image, std::make_shared<Worker>(steps));
+            probe->fail = phase == AiSchedulingFailurePhase::Evaluate;
+            probe->failCommit = phase == AiSchedulingFailurePhase::Commit;
+            REQUIRE(scheduler->Register(agent, MakeIdentity<AgentId>(1), {}, image, probe).HasValue());
+            REQUIRE(scheduler->Register(peer, MakeIdentity<AgentId>(2), {}, image, healthy).HasValue());
+            REQUIRE(scheduler->EvaluateAtDecision(1).Value().workerSubmissions == 1);
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            if (probe->failCommit)
+                REQUIRE(steps == 2);
+            const auto report = scheduler->CommitAtIntentDispatch(1).Value();
+            CHECK(report.failed == 1);
+            REQUIRE(report.firstFailureOrigin);
+            CHECK(report.firstFailureOrigin->agent == agent);
+            CHECK(report.firstFailureOrigin->phase == phase);
+            CHECK(probe->cancelled == 1);
+            CHECK(healthy->committed == 1);
+            CHECK(healthy->cancelled == 0);
+
+            probe->worker.reset();
+            probe->fail = probe->failCommit = false;
+            probe->remaining = 1;
+            REQUIRE(scheduler->EvaluateAtDecision(2).HasValue());
+            CHECK(scheduler->CommitAtIntentDispatch(2).Value().failed == 0);
+            CHECK(probe->committed == 1);
+            CHECK(task.fixture.Evaluate(*task.instance, 2) == AiTaskState::Running);
+            CHECK_FALSE(task.instance->TaskResult(BehaviorTreeTestSupport::Id(1)).Value());
+        }
+
         TEST_CASE("AI population retirement drops a completed worker result before the replacement evaluates",
                   "[unit][ai][scheduler][jobs][lifetime]") {
             using namespace BehaviorTreeAsyncTestSupport;

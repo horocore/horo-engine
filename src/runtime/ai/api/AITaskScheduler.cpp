@@ -864,6 +864,15 @@ namespace Horo::AI {
         }
     }
 
+    /** @copydoc AiTaskScheduler::DiscardFailedSlice */
+    void AiTaskScheduler::DiscardFailedSlice(Entry &entry) noexcept {
+        entry.intents = false;
+        // Already completed workers can still publish into the next evaluation through the owner pump.
+        if (settings_.mode == AiSchedulingMode::BestEffort)
+            jobs_->DiscardAgentWork(entry.agent);
+        entry.executor->Cancel();
+    }
+
     /** @copydoc AiTaskScheduler::EvaluateEntry */
     void AiTaskScheduler::EvaluateEntry(Entry &entry) {
         const auto tick = report_.tick;
@@ -916,7 +925,7 @@ namespace Horo::AI {
                 RecordInspectionFailure(entry, evaluated.ErrorValue().domain, evaluated.ErrorValue().code);
             else
                 RecordInspectionFailure(entry, AIErrors::SchedulerPolicyInvalid.domain, AIErrors::SchedulerPolicyInvalid.code);
-            entry.executor->Cancel();
+            DiscardFailedSlice(entry);
             return;
         }
         entry.intents = true;
@@ -1036,8 +1045,7 @@ namespace Horo::AI {
                 report_.firstFailureOrigin = AiSchedulingFailureOrigin{entry.agent, entry.identity, AiSchedulingFailurePhase::Commit};
             }
             RecordInspectionFailure(entry, committed.ErrorValue().domain, committed.ErrorValue().code);
-            entry.executor->Cancel();
-            entry.intents = false;
+            DiscardFailedSlice(entry);
         } else {
             entry.intents = !committed.Value();
             if (entry.intents)

@@ -448,6 +448,8 @@ namespace Horo::AI {
         [[nodiscard]] Entry *FindBoundDecision(AgentHandle agent, const std::shared_ptr<const void> &image) noexcept;
         /** @brief Stores only the typed failure identity for detached inspector use. */
         void RecordInspectionFailure(Entry &entry, const ErrorDomainId &domain, const ErrorCode &code) noexcept;
+        /** @brief Suppresses pending worker results and discards transient intents before this agent can recover. */
+        void DiscardFailedSlice(Entry &entry) noexcept;
         /** @brief Advances one admitted owner slice, retaining bounded intents and original failures. @param entry Admitted agent. */
         void EvaluateEntry(Entry &entry);
         /** @brief Commits one retained bounded intent prefix. @param entry Exact live agent. */
