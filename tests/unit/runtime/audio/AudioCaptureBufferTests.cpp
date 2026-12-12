@@ -172,7 +172,7 @@ namespace Horo::Audio::Backend {
             AudioCapturedBlock block;
             std::array<AudioCaptureWrite, 3> writes;
             AudioCaptureRead read{};
-            std::optional<AudioCapturedBlock> lost;
+            AudioCaptureOverflow overflow;
             Tests::AllocationProbe::Measurement measured;
             {
                 Tests::AllocationProbe::ScopedMeasurement probe;
@@ -180,16 +180,45 @@ namespace Horo::Audio::Backend {
                 writes[1] = buffer.TryWrite({5, 20'833}, 1, 1, stereo);
                 writes[2] = buffer.TryWrite({5, 41'666}, 2, 1, stereo);
                 read = buffer.TryRead(block, output);
-                lost = buffer.LatestDroppedBlock();
+                overflow = buffer.ObserveOverflow();
                 measured = probe.Snapshot();
             }
             CHECK(writes[0] == AudioCaptureWrite::Accepted);
             CHECK(writes[1] == AudioCaptureWrite::Accepted);
             CHECK(writes[2] == AudioCaptureWrite::Full);
             CHECK(read == AudioCaptureRead::Copied);
-            REQUIRE(lost);
-            CHECK(lost->firstFrame == 2);
+            REQUIRE(overflow.latestDrop);
+            CHECK(overflow.latestDrop->firstFrame == 2);
+            CHECK(overflow.droppedFrames == 1);
             CHECK(measured.requests == 0);
+        }
+
+        TEST_CASE("Slow capture reads never report timing newer than their cumulative overflow total", "[audio][capture][overflow]") {
+            auto buffer = MakeBuffer();
+            constexpr std::array<AudioSample, 2> pcm{0.25F, -0.5F};
+            REQUIRE(buffer.TryWrite({5, 0}, 0, 1, pcm) == AudioCaptureWrite::Accepted);
+            REQUIRE(buffer.TryWrite({5, 20'833}, 1, 1, pcm) == AudioCaptureWrite::Accepted);
+            constexpr std::uint64_t drops = 250'000;
+            std::atomic<bool> done{};
+            std::jthread producer([&] {
+                for (std::uint64_t frame = 2; frame < drops + 2; ++frame)
+                    static_cast<void>(buffer.TryWrite({5, frame * 20'833}, frame, 1, pcm));
+                done.store(true);
+            });
+            std::size_t contradictory{};
+            do {
+                const auto overflow = buffer.ObserveOverflow();
+                if (overflow.latestDrop && !MatchesTestOverflow(*overflow.latestDrop, overflow.droppedFrames))
+                    ++contradictory;
+            } while (!done.load());
+            producer.join();
+            CHECK(contradictory == 0);
+            buffer.Cancel();
+            const auto final = buffer.ObserveOverflow();
+            REQUIRE(final.latestDrop);
+            CHECK(final.droppedFrames == drops);
+            CHECK(final.latestDrop->firstFrame == drops + 1);
+            CHECK(final.latestDrop->droppedFramesBefore + final.latestDrop->frames == drops);
         }
 
         TEST_CASE("Concurrent capture producer terminates and each observed PCM block retains its exact sequence", "[audio][capture]") {
@@ -209,8 +238,8 @@ namespace Horo::Audio::Backend {
             bool exact = true;
             while (std::chrono::steady_clock::now() < deadline) {
                 const bool done = finished.load();
-                if (const auto lost = buffer.LatestDroppedBlock()) {
-                    exact = exact && MatchesTestOverflow(*lost, buffer.DroppedFrames());
+                if (const auto overflow = buffer.ObserveOverflow(); overflow.latestDrop) {
+                    exact = exact && MatchesTestOverflow(*overflow.latestDrop, overflow.droppedFrames);
                 }
                 AudioCapturedBlock block;
                 std::array<AudioSample, 2> pcm{};

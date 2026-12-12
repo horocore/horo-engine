@@ -2884,6 +2884,11 @@ and records cumulative dropped frames. Accepted blocks and the last discarded
 block also carry cumulative frames missing from the producer's timeline after
 its first observation. Consumers can distinguish a source discontinuity from
 queue backpressure, including when a gap precedes the last discarded block.
+`ObserveOverflow` reads the last discarded block before sampling the cumulative
+drop count. The consumer sees a total that includes the reported block and
+may include newer losses. Timing can be unavailable during publication. Neither
+participant waits or retries.
+
 A short destination leaves the block queued. Cancellation closes admission
 while the host retains storage until both participants detach. The reader
 scrubs consumed samples before releasing their slot. If it observes cancellation

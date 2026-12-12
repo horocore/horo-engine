@@ -444,7 +444,8 @@ namespace Horo::Audio::Backend {
         auto &buffer = capture.stream->Buffer();
         AudioCapturedBlock candidate;
         const auto status = buffer.TryRead(candidate, pcm);
-        const Sdl3CaptureReadout readout{status, buffer.DroppedFrames(), buffer.LatestDroppedBlock()};
+        const auto overflow = buffer.ObserveOverflow();
+        const Sdl3CaptureReadout readout{status, overflow.droppedFrames, overflow.latestDrop};
         if (const auto *failure = CaptureReadFailure(capture, candidate, pcm))
             return Output::Failure(MakeError(*failure));
         if (status == AudioCaptureRead::Copied)
