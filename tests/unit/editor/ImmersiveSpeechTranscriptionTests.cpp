@@ -278,6 +278,32 @@ namespace Horo::Editor {
             CHECK_FALSE(update.evidence);
         }
 
+        TEST_CASE("Cancelling during speech provider open retires the late stream before Start returns", "[agent][immersive][speech]") {
+            SpeechFixture fixture;
+            fixture.Prepare();
+            auto &stream = *fixture.stream;
+            auto &provider = fixture.provider;
+            SpeechTranscriptionUpdate nested{};
+            provider.waitDuring = SpeechOperation::Open;
+            provider.beforeWait = [&] {
+                if (!stream.IsActive())
+                    nested = stream.Poll();
+                stream.Cancel();
+            };
+            CHECK(stream.Start(provider) == Status::Cancelled);
+            CHECK(nested.status == Status::Closed);
+            CHECK_FALSE(nested.evidence);
+            CHECK(provider.observedStop);
+            CHECK(provider.stopRequestedAtCancel);
+            CHECK(provider.cancelled == 1);
+            CHECK(stream.Start(provider) == Status::Cancelled);
+            CHECK(stream.Poll().status == Status::Cancelled);
+            stream.Cancel();
+            CHECK(provider.opens == 1);
+            CHECK(provider.polls == 0);
+            CHECK(provider.cancelled == 1);
+        }
+
         TEST_CASE("Final recognition closes polling before worker and provider callbacks", "[agent][immersive][speech]") {
             SpeechFixture fixture;
             fixture.StartWithAudio();

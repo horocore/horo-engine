@@ -274,10 +274,16 @@ namespace Horo::Editor {
         } catch (const std::system_error &) {
             return CloseWith(ResourceUnavailable);
         }
-        status_ = Accepted;
-        if (const auto status = CheckLive(); status != Accepted)
+        // Open may synchronously call back before there is a stream to poll or cancel.
+        status_ = Closed;
+        if (const auto status = CheckLive(); status != Closed)
             return status;
         stream_ = provider.Open(evidence_.Locale(), source_.format, providerWindow_->providerStop.get_token());
+        if (status_ != Closed) {
+            RetireProvider();
+            return status_;
+        }
+        status_ = Accepted;
         return CheckProvider(static_cast<bool>(stream_));
     }
 
@@ -353,7 +359,7 @@ namespace Horo::Editor {
     }
 
     SpeechTranscriptionStatus ImmersiveSpeechTranscription::CheckLive() noexcept {
-        // Closed seals provider access while final evidence is still subject to the deadline and revocation.
+        // Closed seals provider access during opening and finalization without suspending the deadline or revocation.
         if (status_ != Accepted && status_ != Pending && status_ != Closed)
             return status_;
         if (evidence_.stop_.stop_requested())
