@@ -321,6 +321,52 @@ namespace {
         });
     }
 
+    TEST_CASE("Asset update preview reports independent candidate findings when current bytes are missing",
+              "[packages][application][cli][update]") {
+        using namespace Tests::PackageApplicationService;
+        enum class Candidate { Valid, Malformed, RequiresOwner };
+        const auto mode = GENERATE(Candidate::Valid, Candidate::Malformed, Candidate::RequiresOwner);
+        NativeProject fixture;
+        const auto archive = mode == Candidate::RequiresOwner ? Verify(NativeAdmissionArchiveBytes())
+                                                              : HistoricalAssetAddition(fixture, mode == Candidate::Malformed);
+        WriteAssetCandidate(fixture, fixture.graph.version, archive);
+        const auto root = std::filesystem::canonical(fixture.project.Path());
+        const auto metadata = root / ".horo";
+        const auto cacheRoot = std::filesystem::canonical(fixture.storage.Path()) / "cache";
+        NativeDurableFileSystem files;
+        const auto oldLock = files.ReadFileBounded(metadata / "packages.lock", 1U << 20U, {}).Value();
+        const auto oldRequest = files.ReadFileBounded(metadata / "packages.json", 1U << 20U, {}).Value();
+        auto cache = Packages::PackageCacheStore::Create(files, cacheRoot).Value();
+        REQUIRE(cache.Publish(archive).HasValue());
+        const auto preview = MakePackageUpdatePreviewCommandAdapter();
+        const CliCommandRequest command{.command = preview.adapter->GetDescriptor().path,
+                                        .options = {NativeProject::PathOption("project", root),
+                                                    NativeProject::PathOption("candidate-request", metadata / "candidate.json"),
+                                                    NativeProject::PathOption("candidate-lock", metadata / "candidate.lock"),
+                                                    NativeProject::PathOption("package-cache-root", cacheRoot)}};
+        InInvocation([&](CliExecutionContext &context) {
+            const auto reviewed = preview.adapter->Execute(command, context);
+            REQUIRE(reviewed.HasError());
+            const auto &error = reviewed.ErrorValue();
+            CHECK(error.code.Value() == "packages.host.update_archive_evidence_unavailable");
+            CHECK(std::ranges::any_of(error.diagnostics, [&](const auto &entry) {
+                return entry.code.Value() == "packages.host.update_archive_evidence_unavailable" &&
+                       entry.path == fixture.graph.package.Value() && entry.message.starts_with("Current archive: ");
+            }));
+            if (mode == Candidate::Valid)
+                CHECK(error.diagnostics.size() == 1);
+            if (mode == Candidate::Malformed)
+                CHECK(std::ranges::any_of(error.diagnostics, [&](const auto &entry) {
+                    return entry.code.Value() == "packages.migration.invalid_path" && entry.message == fixture.graph.package.Value() &&
+                           entry.path == Packages::PackageAssetRenameDeclarationPath;
+                }));
+            if (mode == Candidate::RequiresOwner)
+                CheckOfflineAdditionBlocker(reviewed, "extensions/native/extension.json");
+        });
+        CHECK(files.ReadFileBounded(metadata / "packages.lock", 1U << 20U, {}).Value() == oldLock);
+        CHECK(files.ReadFileBounded(metadata / "packages.json", 1U << 20U, {}).Value() == oldRequest);
+    }
+
     TEST_CASE("Cached updates and withdrawal rollbacks require unchanged archive evidence", "[packages][application][cli][update]") {
         using namespace Packages;
         enum class RollbackCase { Unchanged, HistoricalMetadata, NewlyMountedAsset };
