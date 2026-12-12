@@ -113,17 +113,17 @@ namespace Horo::Runtime::Ui {
             return ValidateText(error.message, error.kind == UiAccessibilityErrorKind::None);
         }
 
-        /** @brief Keeps integer requests exact when adjacent values would round to the same double. */
-        [[nodiscard]] bool InSliderRange(const UiAccessibilityValueInput &value, const UiAccessibilityRange &range) noexcept {
+        /** @brief Keeps integer comparisons exact when adjacent values would round to the same double. */
+        [[nodiscard]] bool WithinBounds(const UiAccessibilityValueInput &value, const double minimum, const double maximum) noexcept {
             if (value.kind == UiAccessibilityValueKind::Number)
-                return value.number >= range.minimum && value.number <= range.maximum;
+                return value.number >= minimum && value.number <= maximum;
 
             constexpr double first = static_cast<double>(std::numeric_limits<std::int64_t>::min());
             constexpr double pastLast = -first;
-            if (range.minimum >= pastLast || range.maximum < first)
+            if (minimum >= pastLast || maximum < first)
                 return false;
-            return (range.minimum <= first || value.integer >= static_cast<std::int64_t>(std::ceil(range.minimum))) &&
-                   (range.maximum >= pastLast || value.integer <= static_cast<std::int64_t>(std::floor(range.maximum)));
+            return (minimum <= first || value.integer >= static_cast<std::int64_t>(std::ceil(minimum))) &&
+                   (maximum >= pastLast || value.integer <= static_cast<std::int64_t>(std::floor(maximum)));
         }
 
         [[nodiscard]] Result<void> ValidateActionArgument(const UiAccessibilityActionInput &action) {
@@ -269,6 +269,10 @@ namespace Horo::Runtime::Ui {
                 return state;
             if (node.value.kind != UiAccessibilityValueKind::None &&
                 (!AllowsValue(node.role) || !IsValueCompatible(node.role, node.value.kind)))
+                return Failure<void>(UiErrors::AccessibilityValueInvalid);
+            // A ranged control may omit its scalar, but both representations must report the same reading.
+            if (node.hasRange && node.value.kind != UiAccessibilityValueKind::None &&
+                !WithinBounds(node.value, node.range.current, node.range.current))
                 return Failure<void>(UiErrors::AccessibilityValueInvalid);
             for (const auto &action : node.actions)
                 if (const auto validation = ValidateAction(action, node); validation.HasError())
@@ -576,7 +580,8 @@ namespace Horo::Runtime::Ui {
             return Failure<void>(UiErrors::AccessibilityActionRejected);
         if (const auto value = ValidateValue(request.argument); value.HasError())
             return value;
-        if (found->kind == UiAccessibilityActionKind::SetValue && !InSliderRange(request.argument, node.range))
+        if (found->kind == UiAccessibilityActionKind::SetValue &&
+            !WithinBounds(request.argument, node.range.minimum, node.range.maximum))
             return Failure<void>(UiErrors::AccessibilityActionRejected);
         return Result<void>::Success();
     }

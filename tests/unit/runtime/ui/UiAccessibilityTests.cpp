@@ -580,5 +580,34 @@ namespace Horo::Runtime::Ui {
             REQUIRE(allocations == 0);
         }
 
+        TEST_CASE("Runtime UI rejects contradictory range and scalar readings before publication",
+                  "[runtime_ui][accessibility][range]") {
+            auto tree = MakeTree();
+            auto extractor = MakeExtractor(tree);
+            ProjectionFixture fixture;
+            auto &node = fixture.nodes[2];
+            SECTION("a slider has two different in-range readings") {
+                node.value.number = 0.75;
+            }
+            SECTION("an integer cannot equal a fractional progress reading") {
+                node.role = UiAccessibilityRole::Progress;
+                node.actions = {};
+                node.value = {.kind = UiAccessibilityValueKind::Integer, .integer = 0};
+            }
+            SECTION("rounding cannot turn an adjacent integer into the current value") {
+                constexpr std::int64_t current = std::int64_t{1} << 53;
+                node.range = {0, static_cast<double>(current + 2), static_cast<double>(current), 1};
+                node.value = {.kind = UiAccessibilityValueKind::Integer, .integer = current + 1};
+            }
+            RequireError(ValidateUiAccessibilityNodeInput(node), UiErrors::AccessibilityValueInvalid);
+            RequireError(extractor.Extract(tree, Descriptor(tree), fixture.View()), UiErrors::AccessibilityValueInvalid);
+            node.range.current = 1;
+            node.value = {.kind = UiAccessibilityValueKind::Integer, .integer = 1};
+            REQUIRE(ValidateUiAccessibilityNodeInput(node).HasValue());
+            REQUIRE(extractor.Extract(tree, Descriptor(tree), fixture.View()).HasValue());
+            node.value = {};
+            REQUIRE(extractor.Extract(tree, Descriptor(tree, 2), fixture.View()).HasValue());
+        }
+
     }  // namespace
 }  // namespace Horo::Runtime::Ui

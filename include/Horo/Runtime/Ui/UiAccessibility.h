@@ -247,6 +247,7 @@ namespace Horo::Runtime::Ui {
         UiAccessibilityContributorId contributor;
         UiAccessibilityTextInput name;
         UiAccessibilityTextInput description;
+        /** @brief Optional for ranged controls. A supplied numeric value must equal range.current exactly. */
         UiAccessibilityValueInput value;
         UiAccessibilityState state;
         bool hasRange{};
