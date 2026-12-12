@@ -129,6 +129,48 @@ namespace Horo::AI {
             }
         }
 
+        TEST_CASE("Learned Utility waits for the authored selection budget before running inference", "[ai][decision-compiler][utility]") {
+            UtilityFixture fixture;
+            const auto source = UtilitySource();
+            auto instance = fixture.Instance(fixture.Compile(std::span{&source, 1}, 1));
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+
+            const auto task = MakeIdentity<TaskId>(5002);
+            AiCapabilityDescriptorRegistry declarations;
+            REQUIRE(declarations.Register({task, SchemaId()}).HasValue());
+            const auto tasks = declarations.Freeze();
+            const auto target = MakeIdentity<LocalPolicyTargetId>(1);
+            const std::array targets{target};
+            const std::array features{MakeIdentity<LocalPolicyFeatureId>(1)};
+            const std::array<std::int16_t, 1> weights{1};
+            const std::array rows{LocalPolicyRowSource{task, 0, weights}};
+            const auto cooked = LocalLearnedPolicy::Cook({MakeIdentity<LocalPolicyModelId>(1), 1, targets, features, rows},
+                                                         {target, true, sizeof(LocalLearnedPolicy), 3}, tasks, SchemaId());
+            REQUIRE(cooked.HasValue());
+            const auto &model = cooked.Value();
+            const std::array tensor{LocalPolicyFeature{features.front(), 1}};
+            AiWorkBudget inference{model.RequiredWork()};
+            const LocalPolicyUtilityInput
+                policy{model,    tasks, tensor, model.Digest(), target, model.TensorSchemaVersion(), snapshot.Value().CapturedRevision(),
+                       inference};
+
+            const bool shortAgent = GENERATE(true, false);
+            AiWorkBudget agent{shortAgent ? 3U : 4U}, global{shortAgent ? 4U : 3U};
+            const auto deferred = instance->StepWithLocalPolicy({1, fixture.binding, snapshot.Value(), {}, &agent, &global}, policy);
+            REQUIRE(deferred.HasValue());
+            CHECK(deferred.Value() == AiTaskState::Running);
+            CHECK(fixture.probe.calls.empty());
+            CHECK(inference.Remaining() == model.RequiredWork());
+
+            AiWorkBudget resumed{4};
+            REQUIRE(instance->StepWithLocalPolicy({2, fixture.binding, snapshot.Value(), {}, &resumed, &resumed}, policy).HasValue());
+            REQUIRE_FALSE(fixture.probe.calls.empty());
+            CHECK(fixture.probe.calls.front() == "start:5002");
+            CHECK(fixture.probe.starts == 1);
+            CHECK(inference.Remaining() == 0);
+        }
+
         TEST_CASE("Utility graph reserves host budgets before selection and emits bounded versioned score evidence",
                   "[ai][decision-compiler][utility]") {
             UtilityFixture fixture;
