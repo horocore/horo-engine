@@ -173,6 +173,50 @@ namespace Horo::Audio {
             REQUIRE(score.resume.progress.marker == 0);
         }
 
+        TEST_CASE("Restart and content remaps cannot hide invalid progress from a known segment", "[audio][music][checkpoint]") {
+            Score score;
+            score.Capture(Policy::AllowSegmentRestart);
+            REQUIRE(score.Restore() == Status::Restored);
+            SECTION("missing marker would bypass loop overflow") {
+                score.saved.loopOrdinal = std::numeric_limits<std::uint64_t>::max();
+                score.context.media.marker.reset();
+            }
+            SECTION("a new content revision still shares the authored source definition") {
+                const auto original = score.saved.binding;
+                SECTION("frame at the exclusive end") {
+                    score.saved.frame = 3;
+                }
+                SECTION("unknown source state") {
+                    score.saved.binding.state = Stable<AdaptiveMusicStateId>(99);
+                }
+                auto destination = original;
+                destination.contentRevision = ++score.context.media.contentRevision;
+                score.context.media.marker->frame = 2;
+                score.context.migration = AdaptiveMusicMigration{score.saved.binding, destination};
+            }
+            REQUIRE(score.Restore() == Status::InvalidPosition);
+            CHECK(score.resume.progress.frame == 1);
+            CHECK(score.resume.progress.loopOrdinal == 1);
+            CHECK(score.resume.progress.binding.contentRevision == 10);
+            CHECK(score.resume.seekRequired);
+        }
+
+        TEST_CASE("Content migration validates the last representable loop on both sides of a marker", "[audio][music][checkpoint]") {
+            Score score;
+            score.media.marker->frame = 0;
+            score.Capture(Policy::AllowSegmentRestart, std::numeric_limits<std::uint64_t>::max());
+            auto destination = score.saved.binding;
+            destination.contentRevision = ++score.context.media.contentRevision;
+            score.context.migration = AdaptiveMusicMigration{score.saved.binding, destination};
+            score.context.media.marker->frame = 0;
+            REQUIRE(score.Restore() == Status::Migrated);
+            CHECK_FALSE(score.resume.seekRequired);
+            CHECK(score.resume.progress.loopOrdinal == score.saved.loopOrdinal);
+            score.context.media.marker->frame = 1;
+            REQUIRE(score.Restore() == Status::InvalidPosition);
+            CHECK(score.resume.progress.frame == 0);
+        }
+
         TEST_CASE("Checkpoint fallback is explicit and malformed progress cannot replace a valid plan", "[audio][music][checkpoint]") {
             Score score;
             score.Capture();

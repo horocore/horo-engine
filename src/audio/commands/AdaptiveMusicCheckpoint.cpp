@@ -49,13 +49,18 @@ namespace Horo::Audio {
                    binding.contentRevision == context.media.contentRevision;
         }
 
+        /** @brief Check the exclusive section end and representability of the reconstructed logical cursor. */
+        bool ValidPosition(const std::uint64_t ordinal, const std::uint32_t frame, const std::uint32_t duration) noexcept {
+            return frame < duration && ordinal <= (std::numeric_limits<std::uint64_t>::max() - frame) / duration;
+        }
+
         /** @brief Resolve stable marker identity before considering an exact frame or explicit restart. */
         Status Position(const AdaptiveMusicCheckpoint &checkpoint, const AdaptiveMusicRestoreContext &context,
                         const std::uint32_t duration, AdaptiveMusicCheckpoint &candidate) noexcept {
             const bool sameMedia = checkpoint.binding.contentRevision == candidate.binding.contentRevision &&
                                    checkpoint.binding.segment == candidate.binding.segment;
             const auto &marker = context.media.marker;
-            if (sameMedia && checkpoint.frame >= duration)
+            if (sameMedia && !ValidPosition(checkpoint.loopOrdinal, checkpoint.frame, duration))
                 return Status::InvalidPosition;
             if (checkpoint.marker != 0) {
                 if (!marker || marker->id != checkpoint.marker)
@@ -69,7 +74,7 @@ namespace Horo::Audio {
             } else {
                 return Status::MissingMarker;
             }
-            if (checkpoint.loopOrdinal > (std::numeric_limits<std::uint64_t>::max() - candidate.frame) / duration)
+            if (!sameMedia && !ValidPosition(checkpoint.loopOrdinal, candidate.frame, duration))
                 return Status::InvalidPosition;
             if (candidate.frame != 0 && !context.exactSeekAvailable)
                 return Status::SeekUnsupported;
@@ -132,6 +137,11 @@ namespace Horo::Audio {
         if ((binding.definitionRevision == definition.revision && checkpoint.valueCount != definition.parameters.size()) ||
             !Snapshot(definition, std::span{checkpoint.values}.first(checkpoint.valueCount), progress))
             return Status::InvalidParameters;
+        // A content-only migration still has the original authored section available. Check it
+        // before a new marker or a restart can replace malformed source progress.
+        if (context.migration && binding.definitionRevision == definition.revision &&
+            !ValidPosition(checkpoint.loopOrdinal, checkpoint.frame, Duration(definition, binding)))
+            return Status::InvalidPosition;
         auto status = Position(checkpoint, context, duration, progress);
         if (status != Status::Restored && status != Status::Migrated) {
             if (checkpoint.policy != AdaptiveMusicResumePolicy::AllowSegmentRestart ||
