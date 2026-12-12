@@ -1,5 +1,6 @@
 #include "AllocationProbe.h"
 #include "AudioVoicePlaybackTestFixture.h"
+#include "Horo/Audio/AudioErrors.h"
 #include "Horo/Audio/AudioVoiceAdmission.h"
 
 #include <optional>
@@ -51,33 +52,49 @@ namespace Horo::Audio {
             }
         };
 
-        /** @brief Retire the chosen physical voice before reusing its slot, then fence the previous generation. */
-        void ReplaceVictim(CapacityRig &rig, const AudioVoiceHandle victim) {
-            REQUIRE(victim == rig.voices.front()->Voice());
-            auto &selected = rig.voices.front();
-            const auto allocations = Tests::AllocationProbe::Count();
-            const auto frees = Tests::AllocationProbe::FreeCount();
-            const auto *error = selected->Apply({victim, AudioVoiceControl::Stop});
-            const auto terminal = selected->Render(rig.samples.Destination(16));
-            const auto repeated = selected->Render(rig.samples.Destination(1));
-            const auto allocationEnd = Tests::AllocationProbe::Count();
-            const auto freeEnd = Tests::AllocationProbe::FreeCount();
-            REQUIRE(error == nullptr);
-            REQUIRE(terminal.error == nullptr);
-            CHECK(terminal.terminal);
-            CHECK(repeated.error == nullptr);
-            CHECK_FALSE(repeated.terminal);
-            CHECK(allocationEnd == allocations);
-            CHECK(freeEnd == frees);
-            CHECK(rig.registry.State(victim).Value() == AudioVoiceState::Stopped);
+        /** @brief Recycle a detached owner and reject controls issued against the retired generation. */
+        void ReuseSlot(CapacityRig &rig, std::optional<AudioVoicePlayback> &selected, const AudioVoiceHandle victim) {
             selected.reset();  // This exclusive test host has no queued callback/mixer borrows.
             selected.emplace(Playback(rig.registry, rig.samples));
             CHECK(selected->Voice().slot == victim.slot);
             CHECK(selected->Voice().generation != victim.generation);
             CHECK(rig.registry.State(victim).HasError());
-            CHECK(selected->Apply({victim, AudioVoiceControl::Cancel}) != nullptr);
+            CHECK(selected->Apply({victim, AudioVoiceControl::Cancel}) == &AudioErrors::HandleStale);
             Control(*selected, AudioVoiceControl::Start);
             CHECK(selected->Render(rig.samples.Destination(16)).produced == 16);
+        }
+
+        /** @brief The retirement callback reports exactly one terminal edge without reclaiming its PCM owner. */
+        void CheckRetirement(AudioVoicePlayback &selected, Samples &samples, const AudioVoiceControl control) {
+            const auto allocations = Tests::AllocationProbe::Count();
+            const auto frees = Tests::AllocationProbe::FreeCount();
+            const auto *error = selected.Apply({selected.Voice(), control});
+            const auto terminal = selected.Render(samples.Destination(16));
+            const auto firstSample = samples.output.front();
+            const auto repeated = selected.Render(samples.Destination(1));
+            const auto allocationEnd = Tests::AllocationProbe::Count();
+            const auto freeEnd = Tests::AllocationProbe::FreeCount();
+            REQUIRE(error == nullptr);
+            REQUIRE(terminal.error == nullptr);
+            CHECK(terminal.terminal);
+            if (control == AudioVoiceControl::Cancel) {
+                CHECK(terminal.produced == 0);
+                CHECK(firstSample == 0.0F);
+            }
+            CHECK(repeated.error == nullptr);
+            CHECK_FALSE(repeated.terminal);
+            CHECK(repeated.produced == 0);
+            CHECK(allocationEnd == allocations);
+            CHECK(freeEnd == frees);
+        }
+
+        /** @brief Retire the chosen physical voice before reusing its slot, then fence the previous generation. */
+        void ReplaceVictim(CapacityRig &rig, const AudioVoiceHandle victim) {
+            REQUIRE(victim == rig.voices.front()->Voice());
+            auto &selected = rig.voices.front();
+            CheckRetirement(*selected, rig.samples, AudioVoiceControl::Stop);
+            CHECK(rig.registry.State(victim).Value() == AudioVoiceState::Stopped);
+            ReuseSlot(rig, selected, victim);
         }
 
         /** @brief Virtual admission consumes its own logical slot while leaving every physical owner running. */
@@ -107,6 +124,49 @@ namespace Horo::Audio {
             for (const auto voice : admitted) {
                 REQUIRE(rig.registry.Cancel(voice).HasValue());
                 REQUIRE(rig.registry.Release(voice).HasValue());
+            }
+        }
+
+        /** @brief A pending stop or retained terminal still reserves capacity, but neither can be stolen again. */
+        void CheckRetainedReservation(CapacityRig &rig, const AudioVoiceState expected) {
+            auto &candidate = rig.candidates.back();
+            candidate.snapshot = rig.registry.Snapshot(candidate.snapshot.voice).Value();
+            REQUIRE(candidate.snapshot.state == expected);
+            CHECK(rig.registry.CreateVoice().HasError());
+            for (const auto mode :
+                 {AudioConcurrencyMode::StealOldest, AudioConcurrencyMode::StealQuietest, AudioConcurrencyMode::StealLowestPriority,
+                  AudioConcurrencyMode::StealFurthest, AudioConcurrencyMode::Replace}) {
+                CAPTURE(mode);
+                const auto decision = rig.Decide(mode);
+                CHECK(decision.action == AudioVoiceAdmissionAction::Reject);
+                CHECK(decision.reason == AudioVoiceAdmissionReason::NoEligibleVictim);
+                CHECK_FALSE(decision.victim.has_value());
+            }
+        }
+
+        TEST_CASE("Cancellation during a stolen voice fade keeps its reservation until detached reuse",
+                  "[audio][admission][playback][qualification]") {
+            for (const std::uint32_t capacity : {1U, 64U, 256U, 1024U}) {
+                CAPTURE(capacity);
+                CapacityRig rig{capacity, false};
+                for (auto &candidate : rig.candidates)
+                    candidate.stealable = false;
+                rig.candidates.back().stealable = true;
+                auto &selected = rig.voices.back();
+                const auto victim = selected->Voice();
+                REQUIRE(rig.Decide(AudioConcurrencyMode::StealOldest).victim == victim);
+                Control(*selected, AudioVoiceControl::Stop);
+                const auto partial = selected->Render(rig.samples.Destination(1));
+                REQUIRE(partial.error == nullptr);
+                REQUIRE(partial.produced == 1);
+                REQUIRE_FALSE(partial.terminal);
+                REQUIRE(rig.samples.output.front() > 0.0F);
+                CheckRetainedReservation(rig, AudioVoiceState::Stopping);
+
+                CheckRetirement(*selected, rig.samples, AudioVoiceControl::Cancel);
+                CheckRetainedReservation(rig, AudioVoiceState::Cancelled);
+                ReuseSlot(rig, selected, victim);
+                CheckAllSlotsReusable(rig, capacity);
             }
         }
 
