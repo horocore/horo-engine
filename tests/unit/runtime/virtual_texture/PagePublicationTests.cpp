@@ -402,4 +402,62 @@ namespace Horo::VirtualTexture {
         CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots,
                                                   std::array{choices.front(), choices.front()}, {}).HasError());
     }
+
+    TEST_CASE("Incremental packaging isolates unchanged textures and rejects mixed-generation reachability",
+              "[vtx][publication][archive][qualification]") {
+        Project project;
+        const auto first = project.Cook();
+        REQUIRE(project.Publish({}, first).HasValue());
+        project.request.asset = Assets::AssetId::FromBytes({5});
+        const auto second = project.Cook();
+        const auto initial = project.Publish({}, second);
+        REQUIRE(initial.HasValue());
+        const Assets::AssetChunkDefinition chunk{.id = Assets::AssetChunkId::Parse("base").Value(),
+                                                  .assets = {second->manifest.id, first->manifest.id}};
+        const auto roots = Assets::AssetChunkPlan::Create(std::array{chunk}).Value();
+        const auto stage = [&](const Assets::AssetCookGeneration &generation, const auto &leases) {
+            return Application::StageVirtualTextureArchive(project.files, generation, roots, leases,
+                                                            {.maximumAssets = generation.artifactCount});
+        };
+        const auto previous = stage(initial.Value(), std::array{first, second});
+        REQUIRE(previous.HasValue());
+        auto retained = Assets::AssetArchiveProvider::Open(previous.Value().bytes, project.profile.target);
+        REQUIRE(retained.HasValue());
+        project.options.previous = second;
+        project.options.pagesPerPack = 3;
+        ++project.request.sourceRevision;
+        project.pixels[64] = std::byte{19};
+        const auto changed = project.Cook();
+        const auto next = project.Publish(second, changed);
+        REQUIRE(next.HasValue());
+        REQUIRE(next.Value().artifactCount == 6);
+        REQUIRE(stage(next.Value(), std::array{first, second}).HasError());
+        REQUIRE(stage(initial.Value(), std::array{first, changed}).HasError());
+        const auto refreshed = stage(next.Value(), std::array{changed, first});
+        REQUIRE(refreshed.HasValue());
+        CHECK(refreshed.Value().bytes == stage(next.Value(), std::array{first, changed}).Value().bytes);
+        auto current = Assets::AssetArchiveProvider::Open(refreshed.Value().bytes, project.profile.target);
+        REQUIRE(current.HasValue());
+        CHECK(current.Value().Load(first->manifest.id, {}).Value() == first->manifest.envelope);
+        for (const auto &pack : first->packs)
+            CHECK(current.Value().Load(pack.id, {}).Value() == retained.Value().Load(pack.id, {}).Value());
+        CHECK_FALSE(current.Value().Exists(second->packs.back().id, {}).Value());
+        CHECK(retained.Value().Load(second->packs.back().id, {}).Value() == second->packs.back().envelope);
+        const auto open = [&](const Assets::IAssetProvider &provider, const PageGeneration &texture) {
+            const PageOpenRequest request{texture.manifest.id, texture.manifest.digest, project.options.dependencyFingerprint,
+                                          project.profile, project.options.limits, project.options.maximumArtifactBytes};
+            return PageProvider::Open(provider, request, {1, 4096, 65536});
+        };
+        const auto oldPages = open(retained.Value(), *second);
+        const auto newPages = open(current.Value(), *changed);
+        REQUIRE(oldPages.HasValue());
+        REQUIRE(newPages.HasValue());
+        CHECK(open(current.Value(), *second).HasError());
+        const PageReadRequest read{oldPages.Value()->Identity(), {0, 1, 0}, 1, 4096};
+        CHECK(newPages.Value()->BeginRead(read).HasError());
+        CHECK(oldPages.Value()->BeginRead(read).Value().Complete().Value().bytes.front() == std::byte{1});
+        auto updated = read;
+        updated.generation = newPages.Value()->Identity();
+        CHECK(newPages.Value()->BeginRead(updated).Value().Complete().Value().bytes.front() == std::byte{19});
+    }
 }  // namespace Horo::VirtualTexture
