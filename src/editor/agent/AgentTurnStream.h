@@ -98,11 +98,16 @@ namespace Horo::Agent::Detail {
             return true;
         }
 
+        /** @brief Checks provider text before it enters previews or a subsequent model request. */
+        static bool ValidText(const std::string_view text) noexcept {
+            return text.find('\0') == std::string_view::npos && IsValidUtf8ScalarSequence(text);
+        }
+
         /** @brief Checks the byte allowance and validates the delta before retaining it. */
         bool AcceptText(const std::string_view text) {
             if (!ConsumeBytes(text.size()))
                 return false;
-            if (text.find('\0') != std::string_view::npos || !IsValidUtf8ScalarSequence(text))
+            if (!ValidText(text))
                 return Reject(TurnStreamFailure::Malformed);
             message_.text.append(text);
             return true;
@@ -121,6 +126,8 @@ namespace Horo::Agent::Detail {
                 return Reject(TurnStreamFailure::Capacity);
             if (!ConsumeBytes(intent.callId.size()) || !ConsumeBytes(intent.name.size()) || !ConsumeBytes(intent.argumentsJson.size()))
                 return false;
+            if (!ValidText(intent.callId) || !ValidText(intent.name) || !ValidText(intent.argumentsJson))
+                return Reject(TurnStreamFailure::Malformed);
             --remaining_.calls;
             message_.toolIntents.push_back(intent);
             return true;

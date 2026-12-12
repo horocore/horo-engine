@@ -397,6 +397,44 @@ namespace Horo::Agent {
         CHECK(tools.scene->calls == 0);
     }
 
+    TEST_CASE("Editor Agent refuses malformed tool text before dispatch and recovers on the next turn", "[agent][turn]") {
+        auto malformed = Intent("second");
+        SECTION("invalid UTF-8 in the result correlation ID") {
+            malformed.tool.callId.push_back('\xff');
+        }
+        SECTION("embedded NUL in the result correlation ID") {
+            malformed.tool.callId.push_back('\0');
+        }
+        SECTION("invalid UTF-8 in the tool name") {
+            malformed.tool.name.push_back('\xff');
+        }
+        SECTION("embedded NUL after an argument object") {
+            malformed.tool.argumentsJson.push_back('\0');
+        }
+        Model model;
+        model.action = [&](std::size_t round, const ModelEventSink &sink, std::stop_token) {
+            if (round == 1)
+                return Emit(sink, {Intent("first"), malformed, {.kind = ModelEventKind::Completed}});
+            if (round == 2)
+                return Emit(sink, {Intent("fresh"), {.kind = ModelEventKind::Completed}});
+            return Emit(sink, {{.kind = ModelEventKind::Completed}});
+        };
+        DispatchProbe bridge;
+        AgentTurnRuntime runtime;
+        const auto failed = runtime.Run(model, &bridge, 1, Request(true), {});
+        REQUIRE(failed.status == AgentTurnStatus::InvalidModelResponse);
+        CHECK(failed.messages.empty());
+        CHECK(bridge.calls == 0);
+        REQUIRE(model.requests.size() == 1);
+
+        const auto recovered = runtime.Run(model, &bridge, 2, Request(true), {});
+        REQUIRE(recovered.status == AgentTurnStatus::Completed);
+        CHECK(bridge.calls == 1);
+        REQUIRE(model.requests.size() == 3);
+        REQUIRE_FALSE(model.requests.back().messages.empty());
+        CHECK(model.requests.back().messages.back().toolCallId == "fresh");
+    }
+
     TEST_CASE("Editor Agent tool denial and exhaustion produce one terminal outcome", "[agent][turn]") {
         auto expected = AgentTurnStatus::BudgetExceeded;
         auto effect = Mcp::McpToolEffect::Query;
