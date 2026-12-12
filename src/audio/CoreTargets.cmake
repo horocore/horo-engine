@@ -76,6 +76,7 @@ target_link_libraries(HoroAudioMemory PUBLIC HoroEngine::AudioApi PRIVATE HoroAu
 add_library(HoroAudioCommands STATIC
         audio/commands/AudioClock.cpp
         audio/commands/AudioParameterAutomation.cpp
+        audio/commands/AudioPlaybackEventBridge.cpp
         audio/commands/AudioMusicTransition.cpp
         audio/commands/AudioMusicClock.cpp
         audio/commands/AudioMusicValidation.h

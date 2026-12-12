@@ -1900,6 +1900,16 @@ create action before the feature can create valid runtime data.
 
 ## Real-Time Command Queue
 
+For AUD-008.7, the host drains committed, eligible animation or gameplay occurrences after evaluation.
+`AudioPlaybackEventBridge` binds one original player or gameplay producer incarnation to one scene,
+mapping revision and clock expectation. It maps producer timestamps to sample frames and stages owned
+start/stop batches on the control side. No evaluator or callback dispatches playback. Serial gaps create
+no extra events. An identical replay of the last accepted serial is a duplicate, a changed replay conflicts,
+and older serials are stale. Up to 16 concurrent duration windows pair transition ends with the original
+begin serial, clip generation and exact voice. Late events require explicit next-buffer fallback or fail.
+The host retries rejected submissions before advancing, retains admitted storage until acknowledgement,
+and reconciles scheduled work at scene unload. A full critical queue closes admission while unload retries.
+
 [ADR-120](../../adr/120-cinematic-event-dispatch-and-audio-coupling-boundary.md)
 specializes the cinematic producer seam without changing Audio ownership. EventTrack
 gameplay occurrences use the application-owned `CinematicEventDispatcher`; an
