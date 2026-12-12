@@ -957,6 +957,7 @@ horo_configure_target_header_boundary(HoroAudioCommands PUBLIC_HEADERS
 )
 horo_configure_target_header_boundary(HoroAudioMetrics PUBLIC_HEADERS
     Horo/Audio/AudioMetricExtraction.h
+    Horo/Audio/AudioProfilerCapture.h
     Horo/Audio/AudioMetrics.h
 )
 horo_configure_target_header_boundary(HoroAndroidInputIntegration PUBLIC_HEADERS
