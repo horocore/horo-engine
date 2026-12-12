@@ -1856,7 +1856,7 @@ namespace Horo::Input {
             return;
         capturedFrame_ = snapshot.frame;
         hasCapturedFrame_ = true;
-        if (!snapshot.window.focused || !router.IsContextActive(context)) {
+        if (!snapshot.window.focused || snapshot.focusLostThisFrame || !router.IsContextActive(context)) {
             ClearCapturedInput();
             lastCaptureStatus_ = ActionReadStatus::Unavailable;
             return;

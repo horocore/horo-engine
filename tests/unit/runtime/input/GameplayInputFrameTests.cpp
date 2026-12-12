@@ -406,6 +406,54 @@ namespace {
         REQUIRE((builder.Consume(5) == GameplayInputFrame{.tick = 5}));
     }
 
+    TEST_CASE("Same-frame focus recovery clears queued gameplay presses and repeats before catch-up",
+              "[unit][runtime][input][accessibility]") {
+        InputService input;
+        auto &router = input.Router();
+        const InputContextId play{"play"};
+        auto interact = KeyBinding(Key::K);
+        interact.accessibility.digital = {.repeat = true, .repeatDelayMicroseconds = 10};
+        REQUIRE(router.SetActionMap({{ActionId{"move"}, ActionValueType::Axis2D, play, true, {KeyBinding(Key::W, 1.0F, 1)}},
+                                     {ActionId{"jump"}, ActionValueType::Digital, play, true, {KeyBinding(Key::Space)}},
+                                     {ActionId{"interact"}, ActionValueType::Digital, play, true, {interact}}})
+                    .HasValue());
+        auto gameplay = router.PushContext(play, InputContextKind::Gameplay);
+        GameplayInputFrameBuilder builder{ActionId{"move"}, {}, ActionId{"jump"}, ActionId{"interact"}};
+        const auto capture = [&] {
+            static_cast<void>(input.CommitFrame());
+            builder.Capture(router, gameplay);
+        };
+        input.BeginFrame(0, InputSampleTime{0});
+        capture();
+        input.BeginFrame(1, InputSampleTime{0});
+        input.Collector().SetKey(Key::K, true);
+        capture();
+        REQUIRE(builder.Consume(1).interactPressed);
+        input.BeginFrame(2, InputSampleTime{10});
+        input.Collector().SetKey(Key::W, true);
+        input.Collector().SetKey(Key::Space, true);
+        capture();  // No fixed tick consumes the movement, jump or interact repeat.
+        input.BeginFrame(3, InputSampleTime{11});
+        input.Collector().SetWindowState({.focused = false});
+        input.Collector().SetWindowState({.focused = true});
+        capture();
+        builder.Capture(router, gameplay);
+        CHECK(builder.LastCaptureStatus() == ActionReadStatus::Unavailable);
+        GameplayInputRecording recording;
+        recording.Record(builder.Consume(2));
+        recording.Record(builder.Consume(3));
+        input.BeginFrame(4, InputSampleTime{12});
+        input.Collector().SetKey(Key::Space, true);
+        capture();
+        CHECK(builder.LastCaptureStatus() == ActionReadStatus::Resolved);
+        recording.Record(builder.Consume(4));
+        recording.Record(builder.Consume(5));
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 2});
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 3});
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 4, .jumpPressed = true});
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 5});
+    }
+
     TEST_CASE("Gameplay Capture Uses The Consumption Ledger Before Tick Production", "[unit][runtime][input]") {
         RawInputCollector collector;
         InputRouter router;
