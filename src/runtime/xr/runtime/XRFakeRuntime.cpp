@@ -244,7 +244,8 @@ namespace Horo::XR {
             outcome.frame = frames_.Snapshot();
         if (status == XRFrameStatus::Ok && step.failure == End)
             status = XRFrameStatus::Unavailable;
-        if (status != XRFrameStatus::Ok && step.shouldRender && (step.failure == Begin || step.failure == End)) {
+        // View loss may already have aborted rendering before the injected end failure.
+        if (status != XRFrameStatus::Ok && frames_.Snapshot().renderAdmitted) {
             const auto aborted = frames_.Abort(waited.frame);
             HORO_INVARIANT(aborted == XRFrameStatus::Ok);
         }

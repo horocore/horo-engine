@@ -281,6 +281,25 @@ namespace Horo::XR {
             }
         }
 
+        TEST_CASE("Fake XR recovers from an end failure after view loss already aborted rendering", "[unit][xr][fake][lifecycle]") {
+            XRFakeRuntime runtime;
+            const auto session = Activate(runtime);
+            REQUIRE(runtime.Step(session, Event(XRSessionEvent::Started)).status == XRFrameStatus::Ok);
+            auto lost = Frame(session, 100, true);
+            lost.failure = XRFakeFailure::End;
+            const auto failed = runtime.Step(session, lost);
+            REQUIRE(failed.consumed);
+            CHECK(failed.status == XRFrameStatus::Unavailable);
+            CHECK(failed.failure == XRFakeFailure::End);
+            CHECK(failed.frame.acquiredImages == 0);
+            CHECK(failed.actionCount == 0);
+
+            const auto recovered = runtime.Step(session, Frame(session, 200));
+            REQUIRE(recovered.status == XRFrameStatus::Ok);
+            CHECK(recovered.frame.frame.sequence > failed.frame.frame.sequence);
+            CHECK(recovered.frame.releasedImages == 1);
+        }
+
         TEST_CASE("Fake XR invalid script replacement and activation leave the prior publication intact", "[unit][xr][fake]") {
             XRFakeRuntime runtime;
             const auto session = Activate(runtime);
