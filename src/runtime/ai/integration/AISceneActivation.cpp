@@ -710,6 +710,16 @@ namespace Horo::AI {
         return Result<AiSceneActivationBinding>::Success(active_->binding);
     }
 
+    Result<AiSceneActivationBinding> AiSceneRuntime::ActiveBinding(const Runtime::RuntimeSceneView &scene) const {
+        auto binding = ActiveBinding();
+        if (binding.HasError())
+            return binding;
+        if (!scene.IsCurrent() || scene.RuntimeId() != binding.Value().scene ||
+            (active_->sceneOwner && !active_->sceneOwner->SameIncarnation(scene)))
+            return Failure<AiSceneActivationBinding>(AIErrors::SceneActivationInvalid, "The Scene is not the active AI owner.");
+        return binding;
+    }
+
     /** @copydoc AiSceneRuntime::BeginShutdown */
     void AiSceneRuntime::BeginShutdown() noexcept {
         if (IsShutdown())

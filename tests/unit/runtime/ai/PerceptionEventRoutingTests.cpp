@@ -601,6 +601,14 @@ namespace Horo::AI {
             PerceptionSpatialBroadphase foreignSpatial;
             const auto inputs = spatial.Current()->Inputs();
             REQUIRE(foreignSpatial.Publish(view, 1, inputs.listeners, inputs.sources, inputs.filtering).HasValue());
+            const auto impostor = Runtime::RuntimeScene::Create(definition, view.RuntimeId()).Value();
+            const auto impostorView = impostor->View();
+            REQUIRE(impostorView.Find(Runtime::SceneObjectId{1}) == listener);
+            PerceptionSpatialBroadphase impostorSpatial;
+            REQUIRE(impostorSpatial.Publish(impostorView, 1, inputs.listeners, inputs.sources, inputs.filtering).HasValue());
+            ExpectError(PerceptionEventSource::Capture(impostorView, runtime, host, Network::NetworkModeWorldKind::AuthorityServer,
+                                                       *registry, impostorSpatial, std::span{&sound, 1}),
+                        AIErrors::PerceptionEventStale);
             const auto foreign = PerceptionEventSource::Capture(*scene, runtime, host, Network::NetworkModeWorldKind::AuthorityServer,
                                                                  *registry, foreignSpatial, std::span{&sound, 1});
             REQUIRE(foreign.HasValue());

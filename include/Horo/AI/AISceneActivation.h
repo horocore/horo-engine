@@ -725,6 +725,8 @@ namespace Horo::AI {
         [[nodiscard]] Result<AiAgentRuntimeRecord> Find(AgentHandle agent) const;
         /** @brief Returns the exact active AI/Scene binding. */
         [[nodiscard]] Result<AiSceneActivationBinding> ActiveBinding() const;
+        /** @brief Returns the active binding only for the current Scene and its stored owner incarnation. */
+        [[nodiscard]] Result<AiSceneActivationBinding> ActiveBinding(const Runtime::RuntimeSceneView &scene) const;
 
         /** @brief Bounds a detached structural addition batch by the currently available canonical agent slots.
          * @param requested Maximum number of additions the Scene host would propose without retiring any current owners.

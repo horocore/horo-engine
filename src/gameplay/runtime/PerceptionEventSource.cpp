@@ -190,7 +190,7 @@ namespace Horo::Gameplay {
         const auto role = host.Role(world, scene.RuntimeId());
         if (role.HasError() || !Authoritative(role.Value()))
             return Result<PerceptionEventSource>::Failure(MakeError(AI::AIErrors::PerceptionEventUnauthorized));
-        const auto binding = ai.ActiveBinding();
+        const auto binding = ai.ActiveBinding(scene);
         if (binding.HasError() || binding.Value().scene != role.Value().scene)
             return Result<PerceptionEventSource>::Failure(MakeError(AI::AIErrors::PerceptionEventStale));
         if (!filtering.CurrentFor(scene))
@@ -205,8 +205,7 @@ namespace Horo::Gameplay {
             return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionEventUnauthorized));
         if (filtering_->Current() != filterSnapshot_)
             return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionEventStale));
-        if (const auto binding = ai_->ActiveBinding(); binding.HasError() || binding.Value() != binding_ || !capturedScene_.IsCurrent() ||
-                                                       capturedScene_.RuntimeId() != binding_.scene)
+        if (const auto binding = ai_->ActiveBinding(capturedScene_); binding.HasError() || binding.Value() != binding_)
             return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionEventStale));
         return Result<void>::Success();
     }
