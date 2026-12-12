@@ -119,9 +119,10 @@ namespace Horo::XR {
          * @param sample Committed gameplay input and pose evidence for the requested tick. The host projects tracked
          * positions into calibrated World axes with a fixed tracking reference independent of the Character root.
          * @param tracking Current immutable tracking publication.
-         * @return Optional adapter-ready intent or typed failure. Errors preserve history and allow an exact retry.
-         * @details Loss of focus or tracking clears history and emits no command. Recovery inserts a neutral tick before
-         * movement resumes. The latest verified tracking cutoff survives both recovery and profile replacement, even when
+         * @return Optional adapter-ready intent or typed failure. Rejected input does not consume the tick or sequence.
+         * @details Current tracking supersedes delayed input. Loss of focus or tracking clears history even when the
+         * input is rejected. No command is emitted during loss. Recovery inserts a neutral tick before movement resumes.
+         * The latest verified tracking cutoff survives both recovery and profile replacement, even when
          * the associated input or destination must be retried. A later tick may reuse that cutoff or advance to a newer
          * publication. The caller can retry a produced intent at the Character adapter while its dispatch is current.
          */
@@ -160,7 +161,7 @@ namespace Horo::XR {
                                                          std::int64_t elapsed) const noexcept;
         [[nodiscard]] static Math::Vec3 ArmVelocity(const XRArmSwingMove &policy, const XRLocomotionSample &sample, const History &previous,
                                                     std::int64_t elapsed) noexcept;
-        [[nodiscard]] Result<void> ValidateScope(const XRLocomotionSample &sample, const XRTrackingSnapshot &tracking) const;
+        [[nodiscard]] Result<void> ValidateScope(const XRLocomotionScope &scope, const XRInteractionCutoff &current) const;
         [[nodiscard]] Result<std::optional<XRLocomotionOperation>> ResolveOperation(const XRLocomotionSample &sample, History &next);
         void Commit(const XRLocomotionSample &sample, History &next);
         /** @brief Advances admission even when the current publication cannot emit motion. */

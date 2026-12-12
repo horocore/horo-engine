@@ -328,16 +328,13 @@ namespace Horo::XR {
                              ForeAft(*previous.rightHand, *sample.rightHand, trackingForward), elapsed);
     }
 
-    /** @brief Fences owner lifecycle, tick ordering, player assignment and the current publication. */
-    Result<void> XRLocomotionPolicy::ValidateScope(const XRLocomotionSample &sample, const XRTrackingSnapshot &tracking) const {
+    /** @brief Fences owner lifecycle, player assignment and the current host publication. */
+    Result<void> XRLocomotionPolicy::ValidateScope(const XRLocomotionScope &scope, const XRInteractionCutoff &current) const {
         if (stopped_ || evaluating_)
             return RejectPolicy<void>(XRErrors::OperationUnavailable);
-        if (sample.tick <= tick_ || sample.sequence <= sequence_ || sample.scope.player != player_ ||
-            sample.scope.assignmentRevision != assignmentRevision_)
+        if (scope.player != player_ || scope.assignmentRevision != assignmentRevision_)
             return RejectPolicy<void>(XRErrors::IdentityStale);
-        const auto &cutoff = sample.scope.tracking;
-        if (cutoff.session != session_ || cutoff != DescribeXRInteractionCutoff(tracking) ||
-            !LocomotionInternal::CurrentOrNewer(cutoff, latestCutoff_))
+        if (current.session != session_ || !LocomotionInternal::CurrentOrNewer(current, latestCutoff_))
             return RejectPolicy<void>(XRErrors::TrackingSnapshotStale);
         return Result<void>::Success();
     }
@@ -433,11 +430,19 @@ namespace Horo::XR {
         using Frame = Result<XRLocomotionFrame>;
         // Keep the accepted Input sample stable across the call to the destination owner.
         const auto admitted = sample;
-        if (auto valid = ValidateScope(admitted, tracking); valid.HasError())
+        const auto current = DescribeXRInteractionCutoff(tracking);
+        if (auto valid = ValidateScope(admitted.scope, current); valid.HasError())
             return Frame::Failure(valid.ErrorValue());
-        latestCutoff_ = admitted.scope.tracking;
-        if (!Available(tracking)) {
+        // A delayed action cannot keep an older publication or pre-loss movement history alive.
+        latestCutoff_ = current;
+        const bool available = Available(tracking);
+        if (!available)
             history_ = {};
+        if (admitted.tick <= tick_ || admitted.sequence <= sequence_)
+            return RejectPolicy<XRLocomotionFrame>(XRErrors::IdentityStale);
+        if (admitted.scope.tracking != current)
+            return RejectPolicy<XRLocomotionFrame>(XRErrors::TrackingSnapshotStale);
+        if (!available) {
             RecordAcceptedSample(admitted);
             return Frame::Success({});
         }

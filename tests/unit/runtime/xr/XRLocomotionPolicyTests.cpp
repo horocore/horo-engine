@@ -163,6 +163,34 @@ namespace {
         RequireError(policy.Evaluate(held, *focused), XRErrors::OperationUnavailable);
     }
 
+    TEST_CASE("XR locomotion observes focus loss even when input is delayed", "[xr][locomotion][comfort]") {
+        auto policy = Policy({XRSmoothMove{3.0F, 0.0F}, XRSnapTurn{0.5F, 0.8F, 0.3F}});
+        const auto initial = Tracking(1, Step);
+        const auto lost = Tracking(2, Step * 2, XRTrackingFocusState::Unfocused);
+        const auto recovered = Tracking(3, Step * 3);
+        REQUIRE(Motion(policy, Sample(*initial, 1), *initial).velocityMetersPerSecond == Math::Vec3{});
+
+        SECTION("the action missed the current tracking publication") {
+            RequireError(policy.Evaluate(Sample(*initial, 2), *lost), XRErrors::TrackingSnapshotStale);
+        }
+        SECTION("the previous tick was redelivered") {
+            RequireError(policy.Evaluate(Sample(*initial, 1), *lost), XRErrors::IdentityStale);
+        }
+        RequireError(policy.Evaluate(Sample(*initial, 2), *initial), XRErrors::TrackingSnapshotStale);
+
+        auto held = Sample(*recovered, 2);
+        held.turn = 1;
+        held.move.y = 1;
+        const auto neutral = Motion(policy, held, *recovered);
+        CHECK(neutral.velocityMetersPerSecond == Math::Vec3{});
+        CHECK_FALSE(neutral.heading);
+        RequireError(policy.Evaluate(Sample(*lost, 3), *lost), XRErrors::TrackingSnapshotStale);
+        held.tick = held.sequence = 3;
+        const auto resumed = Motion(policy, held, *recovered);
+        CHECK(resumed.velocityMetersPerSecond == Math::Vec3{0, 0, -3});
+        CHECK_FALSE(resumed.heading);
+    }
+
     TEST_CASE("XR snap and teleport require a release from the current action source", "[xr][locomotion][comfort]") {
         const auto owner = std::make_shared<DestinationOwner>();
         auto policy = Policy({XRTeleportMove{}, XRSnapTurn{0.5F, 0.8F, 0.3F}}, owner);
@@ -747,6 +775,9 @@ namespace {
         const auto current = Tracking(2, Step * 2);
         auto edge = Sample(*current, 2);
         edge.teleportPressed = true;
+        SECTION("the routed action predates the current focused publication") {
+            RequireError(policy.Evaluate(Sample(*initial, 2), *current), XRErrors::TrackingSnapshotStale);
+        }
         SECTION("the input value is malformed") {
             edge.turn = std::numeric_limits<float>::infinity();
             RequireError(policy.Evaluate(edge, *current), XRErrors::OperationInvalid);
