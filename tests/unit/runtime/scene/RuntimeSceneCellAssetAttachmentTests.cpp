@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <utility>
@@ -90,6 +91,7 @@ namespace Horo::Runtime {
             bool ready{true};
             unsigned publications{};
             unsigned shutdowns{};
+            std::function<void()> onValidation;
         };
 
         /** @brief Tracks a detached CPU feature whose readiness can change before the Scene commit. */
@@ -98,6 +100,8 @@ namespace Horo::Runtime {
             explicit FeatureCandidate(AttachmentLifetime &lifetime) : lifetime_(lifetime) {}
 
             Result<void> ValidatePublication() const override {
+                if (lifetime_.onValidation)
+                    lifetime_.onValidation();
                 if (!lifetime_.ready)
                     return Result<void>::Failure(MakeError(W::CellAttachmentErrors::NotReady));
                 return Result<void>::Success();
@@ -242,34 +246,61 @@ namespace Horo::Runtime {
         active->Publish();
         auto pending = owner->Prepare(definition, *fixture.service.ActiveScene()).Value();
 
-        // A separate cache keeps the successor's allocation independent even when content is unchanged.
-        auto successorCache = Assets::AssetPayloadCache::Create(1, 1024 * 1024).Value();
-        const auto successorPin = successorCache->Admit(fixture.pin.Bytes()).Value();
-        context.manifestRevision = IdentityFrom<W::CellAttachmentRevision>(2);
-        auto replacement = manifest(context.manifestRevision);
-        REQUIRE(owner->Replace(context, std::move(replacement), {provider}, {{fixture.dependency.id, successorPin}}).HasValue());
-        W::TestSupport::RequireError(pending->ValidatePublication(), W::CellAttachmentErrors::Stale);
-        auto successor = owner->Prepare(definition, *fixture.service.ActiveScene()).Value();
-        successor->Publish();
-        pending->Publish();
-        CHECK(lifetime.publications == 2);
+        SECTION("Owner cancellation during the final terrain validation rejects the pending publication") {
+            lifetime.onValidation = [&] {
+                owner->RequestCancellation();
+            };
+            W::TestSupport::RequireError(pending->ValidatePublication(), W::CellAttachmentErrors::Closed);
+        }
+        SECTION("Manifest replacement during the final terrain validation rejects the stale publication") {
+            lifetime.onValidation = [&] {
+                context.manifestRevision = IdentityFrom<W::CellAttachmentRevision>(2);
+                REQUIRE(owner->Replace(context, manifest(context.manifestRevision), {provider}, {{fixture.dependency.id, fixture.pin}})
+                            .HasValue());
+            };
+            W::TestSupport::RequireError(pending->ValidatePublication(), W::CellAttachmentErrors::Stale);
+        }
+        SECTION("Retired wrappers release evicted bytes after replacement") {
+            // A separate cache keeps the successor's allocation independent even when content is unchanged.
+            auto successorCache = Assets::AssetPayloadCache::Create(1, 1024 * 1024).Value();
+            const auto successorPin = successorCache->Admit(fixture.pin.Bytes()).Value();
+            context.manifestRevision = IdentityFrom<W::CellAttachmentRevision>(2);
+            auto replacement = manifest(context.manifestRevision);
+            REQUIRE(owner->Replace(context, std::move(replacement), {provider}, {{fixture.dependency.id, successorPin}}).HasValue());
+            W::TestSupport::RequireError(pending->ValidatePublication(), W::CellAttachmentErrors::Stale);
+            auto successor = owner->Prepare(definition, *fixture.service.ActiveScene()).Value();
+            successor->Publish();
+            pending->Publish();
+            CHECK(lifetime.publications == 2);
 
-        const auto retained = fixture.cache->ObserveRetainedPayloadBytes();
-        fixture.cache->Evict(fixture.digest);
-        fixture.pin = {};
-        REQUIRE(retained.Bytes() > 0);
-        active->Shutdown();
-        CHECK(retained.Bytes() > 0);
-        pending->Shutdown();
-        CHECK(retained.Bytes() == 0);
-        pending->Shutdown();
+            const auto retained = fixture.cache->ObserveRetainedPayloadBytes();
+            fixture.cache->Evict(fixture.digest);
+            fixture.pin = {};
+            REQUIRE(retained.Bytes() > 0);
+            active->Shutdown();
+            CHECK(retained.Bytes() > 0);
+            pending->Shutdown();
+            CHECK(retained.Bytes() == 0);
+            pending->Shutdown();
+            pending->Publish();
+            W::TestSupport::RequireError(pending->ValidatePublication(), W::CellAttachmentErrors::Closed);
+            CHECK(lifetime.shutdowns == 2);
+            CHECK(lifetime.publications == 2);
+            REQUIRE(owner->ActiveStatus().size() == 1);
+            CHECK(owner->ActiveStatus().front().reference.revision == context.manifestRevision);
+            successor->Shutdown();
+            CHECK(owner->ActiveStatus().empty());
+            return;
+        }
+
         pending->Publish();
-        W::TestSupport::RequireError(pending->ValidatePublication(), W::CellAttachmentErrors::Closed);
-        CHECK(lifetime.shutdowns == 2);
-        CHECK(lifetime.publications == 2);
+        pending->Shutdown();
+        CHECK(lifetime.publications == 1);
+        CHECK(lifetime.shutdowns == 1);
         REQUIRE(owner->ActiveStatus().size() == 1);
-        CHECK(owner->ActiveStatus().front().reference.revision == context.manifestRevision);
-        successor->Shutdown();
+        CHECK(owner->ActiveStatus().front().reference.revision == revision);
+        active->Shutdown();
+        CHECK(lifetime.shutdowns == 2);
         CHECK(owner->ActiveStatus().empty());
     }
 

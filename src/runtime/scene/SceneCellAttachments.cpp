@@ -123,11 +123,8 @@ namespace Horo::Runtime {
             }
 
             Result<void> ValidatePublication() const override {
-                if (published_ || !state_)
-                    return Result<void>::Failure(MakeError(W::CellAttachmentErrors::Closed));
-                if (state_->closed)
-                    return Result<void>::Failure(
-                        MakeError(state_->replaced ? W::CellAttachmentErrors::Stale : W::CellAttachmentErrors::Closed));
+                if (const auto current = CheckOwner(); current.HasError())
+                    return current;
                 for (const auto &entry : candidates_) {
                     auto &status = status_[entry.status];
                     if (!status.available)
@@ -141,6 +138,9 @@ namespace Horo::Runtime {
                         entry.candidate->Shutdown();
                         entry.candidate.reset();
                     }
+                    // Feature validation or retirement can revoke the captured owner before the aggregate commit.
+                    if (const auto current = CheckOwner(); current.HasError())
+                        return current;
                 }
                 return Result<void>::Success();
             }
@@ -204,6 +204,16 @@ namespace Horo::Runtime {
             }
 
         private:
+            /** @brief Distinguish stale replacement from cancellation at each provider callback boundary. */
+            Result<void> CheckOwner() const {
+                if (published_ || !state_)
+                    return Result<void>::Failure(MakeError(W::CellAttachmentErrors::Closed));
+                if (state_->closed)
+                    return Result<void>::Failure(
+                        MakeError(state_->replaced ? W::CellAttachmentErrors::Stale : W::CellAttachmentErrors::Closed));
+                return Result<void>::Success();
+            }
+
             std::shared_ptr<Detail::SceneCellAttachmentState> state_;
 
             struct Entry final {
