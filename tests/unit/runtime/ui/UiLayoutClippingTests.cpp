@@ -24,6 +24,8 @@ namespace Horo::Runtime::Ui {
 
         struct LayoutEvaluator final : UiLayoutEvaluator {
             UiLogicalRect target;
+            UiLogicalExtent inner;
+            UiLogicalExtent outer;
 
             Result<void> ResolveChildConstraints(const UiLayoutChildConstraintRequest &request,
                                                  const std::span<UiLayoutConstraints> output) const override {
@@ -43,10 +45,10 @@ namespace Horo::Runtime::Ui {
                 for (std::uint32_t index = 0; index < childContent.size(); ++index) {
                     switch (request.element.slot) {
                         case 1:
-                            childContent[index] = {{10, 10}, {100, 100}};
+                            childContent[index] = {{10, 10}, outer};
                             break;
                         case 2:
-                            childContent[index] = {{80, 80}, {80, 80}};
+                            childContent[index] = {{80, 80}, inner};
                             break;
                         case 3:
                             childContent[index] = target;
@@ -72,7 +74,8 @@ namespace Horo::Runtime::Ui {
             UiLayoutClipEngine clipping;
             UiLayoutSnapshot snapshot;
 
-            static Fixture Create(const UiLogicalRect target = {{300, 300}, {20, 20}}) {
+            static Fixture Create(const UiLogicalRect target = {{300, 300}, {20, 20}}, const UiLogicalExtent inner = {80, 80},
+                                  const UiLogicalExtent outer = {100, 100}) {
                 auto allocatorResult = UiElementSlotAllocator::Create(Owner());
                 REQUIRE(allocatorResult.HasValue());
                 auto allocator = std::move(allocatorResult).Value();
@@ -116,6 +119,8 @@ namespace Horo::Runtime::Ui {
                 auto clipping = std::move(clippingResult).Value();
                 LayoutEvaluator evaluator;
                 evaluator.target = target;
+                evaluator.inner = inner;
+                evaluator.outer = outer;
                 const auto layoutResultValue = layout.Update(tree, LayoutRequest(evaluator));
                 REQUIRE(layoutResultValue.HasValue());
                 return Fixture{std::move(tree), std::move(layout), std::move(clipping), std::move(layoutResultValue).Value()};
@@ -269,6 +274,69 @@ namespace Horo::Runtime::Ui {
             CHECK(projection.Value().Scrolls()[0].offset == expected);
         }
 
+        TEST_CASE("Focus reveal preserves scroll offsets when reflow leaves no visible area",
+                  "[runtime_ui][layout][scroll][accessibility]") {
+            UiLogicalRect target{{300, 300}, {20, 20}};
+            UiLogicalExtent inner{80, 80};
+            UiLogicalExtent outer{100, 100};
+            SECTION("target width collapsed") {
+                target.extent.width = 0;
+            }
+            SECTION("target height collapsed") {
+                target.extent.height = 0;
+            }
+            SECTION("inner scroll viewport collapsed") {
+                inner.height = 0;
+            }
+            SECTION("outer scroll viewport collapsed") {
+                outer.width = 0;
+            }
+            auto fixture = Fixture::Create(target, inner, outer);
+            auto descriptors = fixture.Descriptors(UiLayoutOverflowPolicy::Visible);
+            descriptors[1].scrollOffset = {5, 11};
+            descriptors[2].scrollOffset = {17, 23};
+            using enum UiFocusBringIntoViewPolicy;
+            for (const auto policy : {Nearest, Start, Center, End}) {
+                CAPTURE(policy);
+                const auto request = fixture.Bring(policy);
+                const auto before = Horo::Tests::AllocationProbe::Count();
+                const auto projection = fixture.clipping.Update(fixture.tree, fixture.snapshot, {descriptors, request});
+                CHECK(Horo::Tests::AllocationProbe::Count() == before);
+                REQUIRE(projection.HasValue());
+                const auto scrolls = projection.Value().Scrolls();
+                REQUIRE(scrolls.size() == 2);
+                CHECK(scrolls[0].offset == descriptors[1].scrollOffset);
+                CHECK(scrolls[1].offset == descriptors[2].scrollOffset);
+            }
+        }
+
+        TEST_CASE("A collapsed fixed clip prevents inner scrolling without suppressing ordinary offset clamping",
+                  "[runtime_ui][layout][scroll][accessibility]") {
+            auto fixture = Fixture::Create({{300, 300}, {20, 20}}, {80, 80}, {0, 100});
+            auto descriptors = fixture.Descriptors(UiLayoutOverflowPolicy::Visible);
+            descriptors[1].overflow = UiLayoutOverflowPolicy::Clip;
+            descriptors[1].scrollOffset = {};
+            const auto projection =
+                fixture.clipping.Update(fixture.tree, fixture.snapshot, {descriptors, fixture.Bring(UiFocusBringIntoViewPolicy::Nearest)});
+            REQUIRE(projection.HasValue());
+            REQUIRE(projection.Value().Scrolls().size() == 1);
+            CHECK(projection.Value().Scrolls()[0].offset == UiLogicalPoint{});
+        }
+
+        TEST_CASE("A collapsed non-clipping ancestor still allows focused descendants to scroll into view",
+                  "[runtime_ui][layout][scroll][accessibility]") {
+            auto fixture = Fixture::Create({{300, 300}, {20, 20}}, {0, 0});
+            auto descriptors = fixture.Descriptors(UiLayoutOverflowPolicy::Visible);
+            descriptors[1].scrollOffset = {};
+            descriptors[2].overflow = UiLayoutOverflowPolicy::Visible;
+            descriptors[2].scrollOffset = {};
+            const auto projection =
+                fixture.clipping.Update(fixture.tree, fixture.snapshot, {descriptors, fixture.Bring(UiFocusBringIntoViewPolicy::Nearest)});
+            REQUIRE(projection.HasValue());
+            REQUIRE(projection.Value().Scrolls().size() == 1);
+            CHECK(projection.Value().Scrolls()[0].offset == UiLogicalPoint{210, 210});
+        }
+
         TEST_CASE("Bring-into-view alignment policies resolve deterministically", "[runtime_ui][layout][scroll]") {
             struct AlignmentCase final {
                 UiFocusBringIntoViewPolicy policy;
@@ -346,12 +414,13 @@ namespace Horo::Runtime::Ui {
             auto fixture = Fixture::Create();
             auto descriptors = fixture.Descriptors();
             REQUIRE(fixture.clipping.Update(fixture.tree, fixture.snapshot, {descriptors, std::nullopt}).HasValue());
-            const auto before = Horo::Tests::AllocationProbe::Count();
             for (std::uint32_t iteration = 0; iteration < 4; ++iteration) {
+                const auto before = Horo::Tests::AllocationProbe::Count();
                 auto projection = fixture.clipping.Update(fixture.tree, fixture.snapshot, {descriptors, std::nullopt});
+                const auto after = Horo::Tests::AllocationProbe::Count();
                 REQUIRE(projection.HasValue());
+                REQUIRE(after == before);
             }
-            REQUIRE(Horo::Tests::AllocationProbe::Count() == before);
         }
     }  // namespace
 }  // namespace Horo::Runtime::Ui

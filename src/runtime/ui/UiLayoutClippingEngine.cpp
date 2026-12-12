@@ -235,8 +235,15 @@ namespace Horo::Runtime::Ui {
         if (const auto pathResult = BuildRevealPath(target); pathResult.HasError())
             return pathResult;
         auto visible = records[target].arrangement.hitTest;
-        for (std::size_t pathIndex = 1; pathIndex < path.size(); ++pathIndex) {
-            const auto ancestor = path[pathIndex];
+        const auto empty = [](const UiLogicalRect &rect) { return rect.extent.width == 0 || rect.extent.height == 0; };
+        if (empty(visible))
+            return Result<void>::Success();
+        // A collapsed outer clip cannot expose any pixels, even if an inner viewport could scroll to the target.
+        const auto ancestors = std::span{path}.subspan(1);
+        for (const auto ancestor : ancestors)
+            if (request.elements[ancestor].overflow != UiLayoutOverflowPolicy::Visible && empty(viewports[ancestor]))
+                return Result<void>::Success();
+        for (const auto ancestor : ancestors) {
             if (request.elements[ancestor].overflow == UiLayoutOverflowPolicy::Visible)
                 continue;
             if (scrollIndexes[ancestor] != NoIndex) {
@@ -252,7 +259,7 @@ namespace Horo::Runtime::Ui {
             }
             // An outer container cannot reveal any part already hidden by an inner clip.
             visible = UiLayoutClippingInternal::Intersect(visible, viewports[ancestor]);
-            if (visible.extent.width == 0 || visible.extent.height == 0)
+            if (empty(visible))
                 break;
         }
         return Result<void>::Success();
