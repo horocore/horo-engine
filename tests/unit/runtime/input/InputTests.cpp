@@ -1306,13 +1306,16 @@ namespace {
         y.component = 1;
         const std::array actions{ActionDescriptor{move, ActionValueType::Axis2D, contextId, true, {x, y}}};
         REQUIRE(ValidateBindingProfile(actions, {}).IsValid());
-        const auto read = [&](std::vector<InputBinding> bindings, const ModifierState modifiers = {}) {
+        const auto read = [&](std::vector<InputBinding> bindings, const ModifierState modifiers = {}, const bool chord = false) {
             RawInputCollector collector;
             collector.BeginFrame(1);
             collector.SetModifiers(modifiers);
+            collector.SetKey(Key::K, chord);
             const auto pad = collector.ConnectGamepad("stick");
             REQUIRE(collector.SetGamepadAxis(pad, GamepadAxis::LeftX, 1.0F));
             REQUIRE(collector.SetGamepadAxis(pad, GamepadAxis::LeftY, 1.0F));
+            const auto raw = collector.ConnectGamepad("raw", false, 0, 1);
+            REQUIRE(collector.SetRawGamepadAxis(raw, 0, 1.0F));
             InputRouter router;
             REQUIRE(router.SetActionMap({{move, ActionValueType::Axis2D, contextId, false, std::move(bindings)}}).HasValue());
             auto context = router.PushContext(contextId, InputContextKind::Gameplay);
@@ -1336,6 +1339,25 @@ namespace {
             CHECK(read({matching, modified}, modified.requiredModifiers));
             CHECK(validate(matching, modified).IsValid());
         }
+        SECTION("an optional axis cannot contribute to a diagonal without its own deadzone") {
+            for (const auto kind : {BindingControlKind::GamepadAxis, BindingControlKind::RawGamepadAxis}) {
+                CAPTURE(kind);
+                auto gated = y;
+                gated.kind = kind;
+                gated.chord[0] = Key::K;
+                gated.chordSize = 1;
+                gated.deadzone = 0.8F;
+                CHECK_FALSE(read({x, gated}));
+                CHECK_FALSE(read({x, gated}, {}, true));
+                const auto silent = validate(x, gated);
+                CHECK(silent.diagnostics.size() == 1);
+                if (!silent.diagnostics.empty())
+                    CHECK(silent.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+                gated.deadzone = 0.6F;
+                CHECK(read({x, gated}, {}, true));
+                CHECK(validate(x, gated).IsValid());
+            }
+        }
         SECTION("an unconditional radial threshold applies even when its axis scale is zero") {
             auto strict = y;
             strict.deadzone = 0.8F;
@@ -1352,6 +1374,10 @@ namespace {
             strict.chordSize = 1;
             CHECK(read({relaxed, strict}));
             CHECK(validate(relaxed, strict).IsValid());
+            relaxed.chord = strict.chord;
+            relaxed.chordSize = strict.chordSize;
+            CHECK_FALSE(read({relaxed, strict}, {}, true));
+            CHECK_FALSE(validate(relaxed, strict).IsValid());
         }
 
         CHECK_FALSE(read({x}));

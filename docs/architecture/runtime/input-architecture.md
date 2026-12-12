@@ -784,8 +784,9 @@ A required axis needs at least one binding with a nonzero scale. For a 2D
 axis driven entirely by radial gamepad axes, validation also checks that the
 combined deflection can exceed the radial deadzone for at least one exact
 modifier combination. Axes requiring different modifiers cannot form a
-diagonal. Within each combination, an axis without a key chord always
-contributes its deadzone, even at zero scale. Digital actions still
+diagonal. A chord-gated axis can contribute only when its own deadzone
+also applies. Axes requiring a subset of the same keys, including no
+keys, impose their deadzones even at zero scale. Digital actions still
 deliver press and release edges when the scale is zero. The editor clears a
 saved-profile verdict when the router configuration changes.
 
