@@ -311,20 +311,13 @@ Accessibility controls extend semantic mapping, following
 [Input Layer Ownership](./input-layer-ownership.md). No per-key DataBus events are
 published and no raw snapshot is rewritten by an accessibility consumer.
 
-```cpp
-struct AccessibilityControls {
-    bool  allowFullRemapping;
-    bool  enableToggleActions;     // Converts hold-actions into toggle-actions
-    bool  enableStickyKeys;        // Sequential modifier keys instead of simultaneous chords
-    float holdDurationSeconds;     // Adjustable threshold to register a "hold"
-    float repeatDelaySeconds;      // Delay before repeated input begins
-    float repeatRateSeconds;       // Interval for repeating actions
-    bool  enableGyroAim;           // Motion-assisted pointer / aiming
-    float gyroSensitivity;         // Sensitivity multiplier for motion hardware
-    bool  invertXAxis;
-    bool  invertYAxis;
-};
-```
+Schema 2 stores a `BindingAccessibilityPolicy` on each `InputBinding`. The
+`accessibility` object contains `stickyModifiers`, `toggle`, `holdMicroseconds`,
+`repeat`, `repeatDelayMicroseconds` and `repeatIntervalMicroseconds`. Switches
+default to false. The default durations are 0, 400000 and 100000 microseconds,
+respectively. Gyroscope bindings also carry a separate `gyroscope` object.
+See the [binding profile migration guide](../../guides/input-accessibility-binding-migration.md)
+for calibration, validation and schema 1 migration.
 
 #### Invariants (Remapping)
 
@@ -614,7 +607,7 @@ Consumers of a shared preference never register another descriptor for it.
 | `accessibility.colorblind.*` | Backend-neutral visual-settings domain | Render, UI, gameplay |
 | `accessibility.visual.ui.*` | UI visual-settings domain | UI/HUD, semantic contrast query |
 | `accessibility.visual.safety.*` | Backend-neutral visual-settings domain | UI animation, Camera, VFX |
-| `accessibility.input.*` | Input mapping domain | Router/action resolution |
+| `accessibility.input.*` | Reserved for input mapping | Per-binding preferences persist in binding profiles |
 | `accessibility.screen_reader.*` | Platform accessibility domain | Bridge and UI settings |
 | `accessibility.gameplay.*` | Gameplay domain | Tick-boundary assist consumers |
 | `editor.accessibility.*` | Editor diagnostics | Editor tools |
@@ -642,9 +635,6 @@ configuration schema accepts only the canonical visual keys below.
 | `accessibility.colorblind.mode` | `integer` | `0` | `User` | 0 None, 1 Protanopia, 2 Deuteranopia, 3 Tritanopia, 4 Achromatopsia, 5 CustomMatrix |
 | `accessibility.colorblind.severity` | `integer` | `1000` | `User` | Transform strength in thousandths, 0–1000 inclusive |
 | `accessibility.colorblind.custom.mRC` | `integer` | `1000000` on the diagonal, `0` elsewhere | `User` | Nine row-major coefficients in millionths, −4000000 to 4000000 inclusive. Replace R and C with row and column indices 0–2, as in `m01`. |
-| `accessibility.input.sticky_keys` | `bool` | `false` | `User` | Enable sequential modifier chords |
-| `accessibility.input.toggle_actions` | `bool` | `false` | `User` | Enable toggle mode for held actions |
-| `accessibility.input.hold_duration` | `float` | `0.4` | `User` | Hold action duration threshold (seconds) |
 | `accessibility.screen_reader.enabled` | `bool` | `false` | `User` | Master screen reader bridge toggle |
 | `accessibility.visual.ui.ui_scale` | `integer` | `1000` | `User` | UI scale in thousandths, 500–3000 inclusive |
 | `accessibility.visual.ui.high_contrast` | `bool` | `false` | `User` | High contrast UI mode |

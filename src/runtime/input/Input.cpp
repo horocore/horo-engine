@@ -691,6 +691,19 @@ namespace Horo::Input {
                 json["gyroscope"] = Detail::EncodeGyroscopeBinding(binding.gyroscope);
         }
 
+        /** @brief Checks the wire value before rounding can mask an out-of-range binding setting. */
+        float ProfileFloat(const nlohmann::json &json, const char *key, const float fallback, const double minimum, const double maximum) {
+            const auto field = json.find(key);
+            if (field == json.end())
+                return fallback;
+            if (!field->is_number())
+                throw std::invalid_argument("Input binding setting must be numeric.");
+            const double value = field->get<double>();
+            if (!std::isfinite(value) || value < minimum || value > maximum)
+                throw std::invalid_argument("Input binding setting is out of range.");
+            return static_cast<float>(value);
+        }
+
         InputBinding BindingFromJson(const nlohmann::json &json) {
             InputBinding binding;
             binding.kind = static_cast<BindingControlKind>(ProfileInteger(json.at("kind"), Index(BindingControlKind::GyroscopeAxis)));
@@ -699,12 +712,12 @@ namespace Horo::Input {
             binding.gamepadButton = static_cast<GamepadButton>(ProfileInteger(json, "gamepadButton", Index(GamepadButton::Count) - 1));
             binding.gamepadAxis = static_cast<GamepadAxis>(ProfileInteger(json, "gamepadAxis", Index(GamepadAxis::Count) - 1));
             binding.rawControl = static_cast<std::uint16_t>(ProfileInteger(json, "rawControl", 255));
-            binding.scale = json.value("scale", 1.0F);
+            binding.scale = ProfileFloat(json, "scale", 1.0F, std::numeric_limits<float>::lowest(), std::numeric_limits<float>::max());
             binding.component = static_cast<std::uint8_t>(ProfileInteger(json, "component", 1));
             binding.deadzoneKind =
                 static_cast<DeadzoneKind>(ProfileInteger(json, "deadzoneKind", Index(DeadzoneKind::UnipolarFromPositiveOne)));
-            binding.deadzone = json.value("deadzone", 0.0F);
-            binding.digitalThreshold = json.value("digitalThreshold", 0.5F);
+            binding.deadzone = ProfileFloat(json, "deadzone", 0.0F, 0.0, 1.0);
+            binding.digitalThreshold = ProfileFloat(json, "digitalThreshold", 0.5F, 0.0, 1.0);
             if (const auto chord = json.find("chord"); chord != json.end()) {
                 if (!chord->is_array() || chord->size() > binding.chord.size())
                     throw std::invalid_argument("Input binding chord exceeds its supported shape.");

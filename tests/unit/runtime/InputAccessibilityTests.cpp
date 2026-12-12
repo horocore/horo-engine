@@ -99,6 +99,25 @@ namespace Horo::Input {
         REQUIRE(ParseBindingProfile(invalidSchema).HasError());
     }
 
+    TEST_CASE("Accessible bindings validate analog fields before float rounding", "[input][accessibility][profile]") {
+        const auto parse = [](const std::string_view fields) {
+            auto wire = AccessibilityProfileJson(R"({"toggle":true})");
+            wire.insert(wire.find(R"("accessibility":)"), std::string{fields} + ",");
+            return ParseBindingProfile(wire);
+        };
+        for (const auto fields : {R"("digitalThreshold":1.00000001)", R"("digitalThreshold":-1e-70)", R"("deadzone":-1e-70)",
+                                  R"("scale":3.4028235e38)", R"("scale":true)", R"("digitalThreshold":"1")"}) {
+            CAPTURE(fields);
+            CHECK(parse(fields).HasError());
+        }
+        const auto valid = parse(R"("digitalThreshold":1,"deadzone":0,"scale":-0.5)");
+        REQUIRE(valid.HasValue());
+        const auto &binding = valid.Value().overrides.front().bindings.front();
+        CHECK(binding.digitalThreshold == 1.0F);
+        CHECK(binding.scale == -0.5F);
+        CHECK(binding.accessibility.digital.toggle);
+    }
+
     TEST_CASE("Sticky physical overlap and modified digital policies cannot bypass the standard binding conflict validator",
               "[input][accessibility][validation]") {
         InputBinding sticky{.kind = BindingControlKind::Key, .key = Key::K, .requiredModifiers = {.control = true}};
