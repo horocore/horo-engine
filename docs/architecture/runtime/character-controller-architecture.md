@@ -260,8 +260,9 @@ live input could replace an earlier intent. A rejected frame consumes no slot.
 
 For reapplication the coordinator supplies the journal to the ordinary
 `CharacterSceneFixedAccess::Stage` transaction. The exact owner, Physics
-revision, tick, quantum and controller generations must match. A nonempty
-live queue rejects the attempt. During replay the producer fence covers all
+revision, tick, quantum and controller generations must match. The owner discards revoked
+producer requests under the queue lock before checking for competing input.
+Any remaining live command rejects the attempt. During replay the producer fence covers all
 ticks until commit or abort. External Physics queries, platform targets,
 teleports and Animation packets remain separately coordinated inputs.
 The journal holds no producer callbacks or borrowed requests. It grants no

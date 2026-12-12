@@ -227,6 +227,7 @@ namespace Horo::Character::Detail {
         if (const auto targets = ValidatePlatformTargets(impl, input); targets.HasError())
             return targets;
         const auto queueLock = impl.synchronization.LockCommands();
+        DiscardRevokedCommands(impl);
         if (!impl.fastPath.Commands().empty())
             return Result<void>::Failure(MakeError(CharacterErrors::InvalidState, "Movement replay requires an empty live queue."));
         if (commands.size() > impl.settings.Values().work.maximumCommandsPerTick)

@@ -666,6 +666,25 @@ namespace Horo::Character {
                 Access::Commit(world, {1, 2});
                 CHECK(world.PublishedTick().appliedCommands == 1);
             }
+            SECTION("Only live input blocks replay and revoked future commands cannot occupy the queue") {
+                auto cancelled = world.IssueCapability().Value();
+                auto active = world.IssueCapability().Value();
+                REQUIRE(cancelled.QueueMovementCommand(Movement(spawned.controller, 2, 2)).Value().status ==
+                        CharacterCommandAdmissionStatus::Deferred);
+                REQUIRE(active.QueueMovementCommand(first).Value().status == CharacterCommandAdmissionStatus::Deferred);
+                cancelled.Revoke();
+                RequireError(Access::Stage(world, {1, 1}, input), CharacterErrors::InvalidState);
+                CHECK(world.TickStatistics().pendingCommands == 1);
+                active.Revoke();
+                REQUIRE(Access::Stage(world, {1, 2}, input).HasValue());
+                Access::Abort(world, {1, 2});
+                CHECK(world.TickStatistics().pendingCommands == 0);
+                CHECK(world.PublishedTick().completedTick == 0);
+                REQUIRE(Access::Stage(world, {1, 3}, input).HasValue());
+                Access::Commit(world, {1, 3});
+                CHECK(world.PublishedTick().appliedCommands == 1);
+                CHECK(world.PublishedTick().completedTick == 1);
+            }
             SECTION("Mismatched quantum and world identity never stage") {
                 CHECK(Access::Stage(world, {1, 1}, {.delta = Duration::FromNanoseconds(1), .history = journal.get()}).HasError());
                 auto foreign = SpawnedActiveWorldWithController();
