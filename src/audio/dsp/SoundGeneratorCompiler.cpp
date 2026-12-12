@@ -261,6 +261,8 @@ namespace Horo::Audio {
             return Plan::Failure(MakeError(AudioErrors::CookBudgetExceeded));
         try {
             CompiledSoundGenerator plan;
+            plan.asset_ = source.asset;
+            plan.revision_ = source.revision;
             plan.profile_ = profile;
             Bindings bindings;
             Graph graph;

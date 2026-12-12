@@ -125,6 +125,10 @@ namespace Horo::Audio {
          * @return Complete plan or typed failure. Unsupported schema revisions require explicit upstream migration.
          */
         [[nodiscard]] static Result<CompiledSoundGenerator> Compile(const SoundGeneratorSource &source, const GeneratorProfile &profile);
+        /** @brief Read authored identity. @return Pinned procedural asset. */
+        [[nodiscard]] GeneratorAssetId Asset() const noexcept { return asset_; }
+        /** @brief Read exact semantic version. @return Pinned asset revision. */
+        [[nodiscard]] std::uint64_t Revision() const noexcept { return revision_; }
         /** @brief Read ordered instructions. @return Span valid for this plan's lifetime. */
         [[nodiscard]] std::span<const GeneratorInstruction> Instructions() const noexcept { return instructions_; }
         /** @brief Resolve ordered output cells. @return One cell per admitted channel. */
@@ -138,6 +142,8 @@ namespace Horo::Audio {
 
     private:
         CompiledSoundGenerator() = default;
+        GeneratorAssetId asset_;
+        std::uint64_t revision_{};
         GeneratorProfile profile_;
         GeneratorCosts costs_;
         std::vector<GeneratorInstruction> instructions_;

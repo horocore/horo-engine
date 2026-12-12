@@ -40,6 +40,13 @@ namespace Horo::Audio {
     /** @brief Fixed voice execution dispositions. Rejected calls do not advance a slot. */
     enum class GeneratorVoiceStatus : std::uint8_t { Ready, Rendered, Virtual, Stale, Occupied, InvalidBlock, Fault };
 
+    /** @brief One callback result handed to the ordinary control completion queue by the host. */
+    struct GeneratorCompletion final {
+        AudioGeneratorRequest request;
+        std::uint64_t sampleFrame{};
+        GeneratorVoiceStatus status{GeneratorVoiceStatus::InvalidBlock};
+    };
+
     /** @brief Prepare and destroy on control. Start, restart, retire and render belong to one non-reentrant render owner.
      * The host admits live voices and resolves mixer routes before dispatch. It must detach the callback before destruction.
      */
@@ -70,6 +77,12 @@ namespace Horo::Audio {
          * @param voice Exact handle. @return Ready or stale.
          */
         [[nodiscard]] GeneratorVoiceStatus Retire(AudioVoiceHandle voice) noexcept;
+        /** @brief Dispatch once at the exact sample boundary before the corresponding render slice.
+         * @param scope Expected owner and scene. @param clock Current sample timestamp.
+         * @param batch Retained, control-prepared commands. @return Numeric evidence for the entire request.
+         */
+        [[nodiscard]] GeneratorCompletion ApplyBatch(const AudioCommandScope &scope, const AudioSampleClock &clock,
+                                                       const ScheduledAudioCommandBatch &batch) noexcept;
         /** @brief Render with typed events in strictly increasing (frame, instruction) order.
          * @param output Borrowed mixer destination. @param gain Linear trim. @param virtualized Advance silently.
          * @param events Pre-resolved operations for this complete block. The entire batch is rejected on any mismatch.

@@ -61,6 +61,19 @@ namespace Horo::Audio {
                 return Handle(command.voice) && command.parameter.IsValid() && std::isfinite(command.value);
             }
 
+            /** @brief Reject malformed generator identities before plan-specific range checks. */
+            bool operator()(const AudioGeneratorCommand &command) const noexcept {
+                const auto &request = command.request;
+                const auto &control = command.control;
+                if (!Handle(request.voice) || !request.asset.IsValid() || !request.revision || !request.requestId ||
+                    !std::isfinite(control.value))
+                    return false;
+                if (auto *id = std::get_if<AudioParameterId>(&control.target))
+                    return id->IsValid();
+                return std::get<AudioEventId>(control.target).IsValid() && !control.rampFrames &&
+                       (control.value == 0 || control.value == 1);
+            }
+
             /** @brief Check owned automation values without resolving the target or smoothing policy. */
             bool operator()(const AudioAutomateParameterCommand &command) const noexcept {
                 return command.request.address.owner == owner && IsValidAudioAutomationRequest(command.request);

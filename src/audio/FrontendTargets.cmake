@@ -1,6 +1,7 @@
 add_library(HoroAudioFrontend STATIC
         audio/frontend/AudioFrontend.cpp
         audio/frontend/AudioCinematic.cpp
+        audio/frontend/AudioGeneratorControl.cpp
         audio/frontend/AudioFrontendLifecycle.cpp)
 add_library(HoroEngine::AudioFrontend ALIAS HoroAudioFrontend)
 target_compile_features(HoroAudioFrontend PUBLIC cxx_std_20)

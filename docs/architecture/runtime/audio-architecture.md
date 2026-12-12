@@ -1121,6 +1121,18 @@ target starts at the last emitted value. Each frame advances each node once
 and each event is consumed once. Compiler revision 2 charges gate state and
 event validation. Recompile revision 1 plans for scheduled rendering.
 
+`AudioFrontend::PrepareGeneratorBatch` resolves typed parameter and event
+addresses on control against one exact asset revision. It sorts by instruction
+index and rejects duplicate or unknown targets before publishing any value.
+The host retains the complete batch and stages a reference through the
+ordinary scheduled queue. At the matching sample boundary dispatch it to
+`GeneratorVoicePool::ApplyBatch` before rendering the next slice. The returned
+completion identifies the request, frame and disposition. Return it through
+the host's control queue. Request IDs strictly increase for a voice generation,
+including across restarts. A stale voice, clock, scope, revision or repeated
+request cannot change parameters. Contributions use the same numeric schema.
+Rebuild native consumers of the expanded command variant.
+
 Audio control prepares each generator instance outside the callback, pins its
 asset/provider generation, admits declared state/scratch/work/latency/tail/event
 and voice costs, then publishes it through the ordinary voice boundary. The

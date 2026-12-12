@@ -15,6 +15,7 @@
 #include <optional>
 
 namespace Horo::Audio {
+    class CompiledSoundGenerator;
     namespace Internal {
         struct AudioFrontendComposition;
     }
@@ -102,6 +103,16 @@ namespace Horo::Audio {
         AudioFrontend &operator=(const AudioFrontend &) = delete;
         AudioFrontend(AudioFrontend &&) = delete;
         AudioFrontend &operator=(AudioFrontend &&) = delete;
+
+        /** @brief Resolve one atomic producer request against a pinned program on control.
+         * @param plan Compiled program. @param scope Exact voice owner and scene. @param request Stable request identity.
+         * @param values Parameter and gate targets. @param target Exact clock boundary.
+         * @param batch Retain through dispatch and acknowledgement using MakeScheduledAudioBatchCommand.
+         * @return True only after validating every value and assigning the complete batch.
+         */
+        [[nodiscard]] static bool PrepareGeneratorBatch(const CompiledSoundGenerator &plan, const AudioCommandScope &scope,
+                                                         const AudioGeneratorRequest &request, std::span<const AudioGeneratorValue> values,
+                                                         AudioCommandTarget target, ScheduledAudioCommandBatch &batch) noexcept;
 
         /** @brief Starts explicit selected-output acquisition.
          * @param deadline Host monotonic deadline, in the composition's clock domain.

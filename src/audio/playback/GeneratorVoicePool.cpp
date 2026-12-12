@@ -1,5 +1,7 @@
 #include "Horo/Audio/GeneratorVoicePool.h"
 
+#include "Horo/Audio/ScheduledAudioCommandBatch.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -9,7 +11,7 @@ namespace Horo::Audio {
         using Status = GeneratorVoiceStatus;
         struct Slot final {
             std::uint32_t generation{};
-            std::uint64_t seed{}, frame{};
+            std::uint64_t seed{}, frame{}, lastRequest{};
             bool active{};
             std::unique_ptr<std::byte[]> state;
             std::vector<float> cells;
@@ -248,6 +250,7 @@ namespace Horo::Audio {
             return Status::Occupied;
         slot->generation = voice.generation;
         slot->seed = seed;
+        slot->lastRequest = 0;
         Reset(*slot, state_->plan);
         slot->active = true;
         return Status::Ready;
@@ -269,6 +272,50 @@ namespace Horo::Audio {
             return Status::Stale;
         slot->active = false;
         return Status::Ready;
+    }
+
+    /** @copydoc GeneratorVoicePool::ApplyBatch */
+    GeneratorCompletion GeneratorVoicePool::ApplyBatch(const AudioCommandScope &scope, const AudioSampleClock &clock,
+                                                        const ScheduledAudioCommandBatch &batch) noexcept {
+        GeneratorCompletion completion{.sampleFrame = clock.sampleFrame};
+        if (!batch.commandCount || batch.commandCount > MaximumScheduledAudioCommands)
+            return completion;
+        const auto *first = std::get_if<AudioGeneratorCommand>(&batch.commands[0].payload);
+        if (!first)
+            return completion;
+        const auto &request = first->request;
+        completion.request = request;
+        const auto &target = batch.target;
+        if (!state_ ||
+            target.kind != AudioCommandTargetKind::ExactSampleFrame || !target.clockGeneration || !target.discontinuityRevision ||
+            target.sampleFrame != clock.sampleFrame || target.clockGeneration != clock.generation ||
+            target.discontinuityRevision != clock.discontinuityRevision || clock.state != AudioSampleClockState::Running ||
+            clock.owner != scope.owner || !scope.epoch || clock.epoch != scope.epoch || clock.sampleRate != state_->format.sampleRate ||
+            !scope.scene.IsValid() || scope.scene.owner != scope.owner)
+            return completion;
+        auto *slot = state_->Find(request.voice);
+        if (!slot || request.asset != state_->plan.Asset().Asset() || request.revision != state_->plan.Revision() ||
+            request.requestId <= slot->lastRequest) {
+            completion.status = Status::Stale;
+            return completion;
+        }
+        std::array<GeneratorEvent, MaximumScheduledAudioCommands> buffer{};
+        auto events = std::span(buffer).first(batch.commandCount);
+        for (std::size_t i = 0; i < events.size(); ++i) {
+            const auto &item = batch.commands[i];
+            const auto *action = std::get_if<AudioGeneratorCommand>(&item.payload);
+            if (item.scope != scope || !action || action->request != request)
+                return completion;
+            events[i] = {request.voice, slot->frame, action->instruction, action->control.target, action->control.value,
+                         action->control.rampFrames};
+        }
+        if (!ValidEvents(state_->plan, events, request.voice, slot->frame, 1))
+            return completion;
+        for (const auto &event : events)
+            Apply(*slot, state_->plan.Instructions()[event.instruction], event);
+        slot->lastRequest = request.requestId;
+        completion.status = Status::Ready;
+        return completion;
     }
 
     /** @copydoc GeneratorVoicePool::Render */

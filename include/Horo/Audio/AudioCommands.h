@@ -46,6 +46,29 @@ namespace Horo::Audio {
         float value{}; /**< Finite model-owned units; normalization canonicalizes zero/subnormal, not range or gain. */
     };
 
+    /** @brief Numeric generator control. Gates accept binary targets only. */
+    struct AudioGeneratorValue final {
+        std::variant<AudioParameterId, AudioEventId> target;
+        float value{};
+        std::uint32_t rampFrames{};
+    };
+
+    /** @brief One request applies all values at the same sample and returns one completion. */
+    struct AudioGeneratorRequest final {
+        AudioVoiceHandle voice;
+        Assets::AssetId asset;
+        std::uint64_t revision{};
+        std::uint64_t requestId{};
+        bool operator==(const AudioGeneratorRequest &) const = default;
+    };
+
+    /** @brief Control resolves typed IDs to immutable instruction indices before FIFO publication. */
+    struct AudioGeneratorCommand final {
+        AudioGeneratorRequest request;
+        AudioGeneratorValue control;
+        std::uint32_t instruction{};
+    };
+
     /** @brief Sample-clock automation intent; never coalesced across overlap/cancellation boundaries. */
     struct AudioAutomateParameterCommand {
         AudioParameterAutomationRequest request;
@@ -136,7 +159,8 @@ namespace Horo::Audio {
     using AudioCommandPayload = std::variant<AudioCreateVoiceCommand, AudioStartVoiceCommand, AudioStopVoiceCommand,
                                              AudioSetParameterCommand, AudioAutomateParameterCommand, AudioCancelAutomationCommand,
                                              AudioSwapGraphCommand, AudioReleaseResourceCommand, AudioSceneUnloadCommand, AudioResetCommand,
-                                             AudioScheduledBatchCommand, AudioVoiceControlRequest, AudioPublishVoiceStateCommand>;
+                                             AudioScheduledBatchCommand, AudioVoiceControlRequest, AudioPublishVoiceStateCommand,
+                                             AudioGeneratorCommand>;
 
     /** @brief Owned next-buffer-boundary intent; copying retains IDs, not resource lifetime or producer references. */
     struct AudioCommand {
