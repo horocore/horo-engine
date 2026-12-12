@@ -49,7 +49,7 @@ namespace Horo::Input {
             if (!std::isfinite(value))
                 return 0.0F;
             value = Detail::NormalizeAxisRange(value, binding.deadzoneKind);
-            const float deadzone = std::clamp(binding.deadzone, 0.0F, 0.99F);
+            const float deadzone = binding.deadzone;  // Binding validation enforces [0, 1).
             if (binding.deadzoneKind == Threshold)
                 return std::abs(value) >= deadzone ? value : 0.0F;
             if (binding.deadzoneKind == Axial || binding.deadzoneKind == Radial || Detail::IsUnipolarAxisPolicy(binding.deadzoneKind)) {

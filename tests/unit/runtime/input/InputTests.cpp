@@ -858,6 +858,47 @@ namespace {
         REQUIRE((recording.Next() == recording.Frames()[0]));
     }
 
+    TEST_CASE("Gamepad routing honors the complete admitted scalar deadzone range", "[unit][runtime][input]") {
+        const auto policy = GENERATE(DeadzoneKind::Axial, DeadzoneKind::Threshold, DeadzoneKind::UnipolarFromNegativeOne,
+                                     DeadzoneKind::UnipolarFromPositiveOne);
+        const bool raw = policy == DeadzoneKind::UnipolarFromNegativeOne || policy == DeadzoneKind::UnipolarFromPositiveOne;
+        const InputBinding binding{.kind = raw ? BindingControlKind::RawGamepadAxis : BindingControlKind::GamepadAxis,
+                                   .deadzoneKind = policy,
+                                   .deadzone = 255.0F / 256.0F,
+                                   .digitalThreshold = 0.125F};
+        RawInputCollector collector;
+        InputRouter router;
+        const InputContextId contextId{"gameplay"};
+        const ActionId action{"accelerate"};
+        REQUIRE(router.SetActionMap({{action, ActionValueType::Axis1D, contextId, true, {binding}}}).HasValue());
+        auto context = router.PushContext(contextId, InputContextKind::Gameplay);
+        collector.BeginFrame(1);
+        VirtualGamepad pad{collector};
+        const auto id = raw ? collector.ConnectGamepad("unknown", false, 0, 1) : pad.Connect();
+        router.BeginFrame(collector.Commit());
+        REQUIRE(router.AssignGamepad(0, id));
+        const auto sample = [&](const unsigned frame, const float normalized) {
+            collector.BeginFrame(frame);
+            if (raw) {
+                const float axis = normalized * 2.0F - 1.0F;
+                REQUIRE(collector.SetRawGamepadAxis(id, 0, policy == DeadzoneKind::UnipolarFromPositiveOne ? -axis : axis));
+            } else
+                REQUIRE(pad.SetAxis(GamepadAxis::LeftX, normalized));
+            router.BeginFrame(collector.Commit());
+            return router.ReadActionEvidence(context, action, 0);
+        };
+
+        const auto below = sample(2, 127.0F / 128.0F);
+        CHECK(below.value.x == 0.0F);
+        CHECK_FALSE(below.value.pressed);
+        CHECK_FALSE(below.meaningful);
+        const auto full = sample(3, 1.0F);
+        CHECK(full.value.x == 1.0F);
+        CHECK(full.value.pressed);
+        CHECK(full.meaningful);
+        CHECK(sample(4, 127.0F / 128.0F).value.released);
+    }
+
     TEST_CASE("Subframe gamepad taps retain both edges through production routing", "[unit][runtime][input]") {
         RawInputCollector collector;
         InputRouter router;
