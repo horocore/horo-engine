@@ -239,6 +239,45 @@ namespace Horo::XR {
         CHECK_FALSE(contact.Classify(std::array{thumb, index}).has_value());
     }
 
+    TEST_CASE("Direct pinch classification requires a canonical hand observation beyond the two tips", "[xr][hands][gesture]") {
+        HandFixture fixture;
+        auto joints = std::array{Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::ThumbTip),
+                                 Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::IndexProximal),
+                                 Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::IndexTip)};
+        const XRContactPinchGesturePolicy contact;
+        REQUIRE(contact.Classify(joints).has_value());
+        SECTION("duplicate tip with conflicting radius") {
+            joints[1] = joints[0];
+            joints[1].radiusMeters.reset();
+        }
+        SECTION("noncanonical joint order") {
+            std::swap(joints[0], joints[1]);
+        }
+        SECTION("replaced device between the tips") {
+            ++joints[1].device.slot.generation;
+        }
+        SECTION("stale intermediate sample") {
+            joints[1] = Joint(fixture.session, fixture.device.id, XRHandedness::Left, XRHandJoint::IndexProximal, 101);
+        }
+        SECTION("matching devices from a different session than the poses") {
+            for (auto &joint : joints)
+                ++joint.device.session.slot.generation;
+        }
+        SECTION("matching render predictions instead of simulation input") {
+            auto pose = Pose(fixture.session);
+            pose.purpose = XRPosePurpose::PresentationPrediction;
+            pose.time.simulation.reset();
+            pose.time.renderPrediction = Value<XRRenderPredictionTime>(120);
+            for (auto &joint : joints)
+                joint.sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
+        }
+        SECTION("invalid hand identity") {
+            for (auto &joint : joints)
+                joint.hand = XRHandedness::Count;
+        }
+        CHECK_FALSE(contact.Classify(joints).has_value());
+    }
+
     TEST_CASE("Pinch evidence requires a single live meaning for each hand space slot", "[xr][hands][gesture]") {
         HandFixture fixture;
         auto pose = Pose(fixture.session);

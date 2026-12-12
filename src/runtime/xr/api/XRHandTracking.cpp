@@ -41,16 +41,29 @@ namespace Horo::XR {
         std::span<const XRHandJointRecord> joints) const noexcept {
         if (!HandTrackingInternal::ConsistentHandSpaces(joints))
             return std::nullopt;
-        const auto thumb = std::ranges::find(joints, XRHandJoint::ThumbTip, &XRHandJointRecord::joint);
-        const auto index = std::ranges::find(joints, XRHandJoint::IndexTip, &XRHandJointRecord::joint);
-        const auto admitsTip = [&](const auto &joint) {
-            return joint != joints.end() && joint->radiusMeters && *joint->radiusMeters > 0 && joint->sample &&
+        const auto &first = joints.front();
+        if (!first.device.IsValid() || first.device.session != first.sample->Session() ||
+            first.sample->Purpose() != XRPosePurpose::SimulationInput)
+            return std::nullopt;
+
+        const XRHandJointRecord *thumb = nullptr;
+        const XRHandJointRecord *index = nullptr;
+        for (std::size_t i = 0; i < joints.size(); ++i) {
+            const auto &joint = joints[i];
+            if (!ValidJointShape(joint) || joint.device != first.device || joint.hand != first.hand ||
+                joint.sample->Time() != first.sample->Time() || (i > 0 && joints[i - 1].joint >= joint.joint))
+                return std::nullopt;
+            if (joint.joint == XRHandJoint::ThumbTip)
+                thumb = &joint;
+            if (joint.joint == XRHandJoint::IndexTip)
+                index = &joint;
+        }
+        const auto admitsTip = [](const XRHandJointRecord *joint) {
+            return joint && joint->radiusMeters && *joint->radiusMeters > 0 &&
                    joint->sample->Components().confidence == XRTrackingConfidence::High &&
                    joint->sample->Components().positionMeters.validity == XRPoseComponentValidity::Tracked;
         };
         if (!admitsTip(thumb) || !admitsTip(index))
-            return std::nullopt;
-        if (thumb->device != index->device || thumb->hand != index->hand || thumb->sample->Time() != index->sample->Time())
             return std::nullopt;
         const auto &thumbPosition = *thumb->sample->Components().positionMeters.value;
         const auto &indexPosition = *index->sample->Components().positionMeters.value;
