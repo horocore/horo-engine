@@ -158,7 +158,7 @@ TEST_CASE("Asynchronous logger writes structured severity category timestamp and
     {
         const Horo::Log::LogContext request("correlation.id", "request-42", "asset.id", "mesh-7");
         const Horo::Log::LogContext credentials("request.X-API-Key", "private-context-value");
-        const Horo::Log::LogContext gaze("xr.gaze_origin", "private-gaze-origin");
+        const Horo::Log::LogContext gaze("xr.gaze_origin", "private-gaze-origin", "XR.Eye_Gaze.History", "private-eye-history");
         const Horo::Log::LogContext save("save.slot_id", "private-slot-id");
         forwarded = Horo::Log::CaptureLogContext();
     }
@@ -171,6 +171,8 @@ TEST_CASE("Asynchronous logger writes structured severity category timestamp and
             Horo::Telemetry::Field{.key = "detail", .value = std::string{"quote=\" newline=\n"}},
             Horo::Telemetry::Field{.key = "auth.token", .value = std::string{"must-not-persist"}},
             Horo::Telemetry::Field{.key = "auth.privateKey", .value = std::string{"private-field-value"}},
+            Horo::Telemetry::Field{.key = "eyeGazePose", .value = std::string{"private-eye-pose"}},
+            Horo::Telemetry::Field{.key = "xr.eye-gaze.sample_count", .value = std::uint64_t{4}},
             Horo::Telemetry::Field{.key = "xr.camera-frame", .value = std::string{"private-camera-frame"}},
             Horo::Telemetry::Field{.key = "xr.headsetSerial", .value = std::string{"private-headset"}},
             Horo::Telemetry::Field{.key = "xr.anchor.reference", .value = std::string{"private-anchor-ref"}},
@@ -211,6 +213,11 @@ TEST_CASE("Asynchronous logger writes structured severity category timestamp and
     CHECK(log.find(R"("Save.Display_Name":"[REDACTED]")") != std::string::npos);
     CHECK(log.find(R"("save.slot_id":"[REDACTED]")") != std::string::npos);
     CHECK(log.find(R"("xr.frame_count":3)") != std::string::npos);
+    CHECK(log.find(R"("XR.Eye_Gaze.History":"[REDACTED]")") != std::string::npos);
+    CHECK(log.find(R"("eyeGazePose":"[REDACTED]")") != std::string::npos);
+    CHECK(log.find(R"("xr.eye-gaze.sample_count":4)") != std::string::npos);
+    CHECK(log.find("private-eye-history") == std::string::npos);
+    CHECK(log.find("private-eye-pose") == std::string::npos);
     CHECK(log.find("private-gaze-origin") == std::string::npos);
     CHECK(log.find("private-camera-frame") == std::string::npos);
     CHECK(log.find("private-headset") == std::string::npos);
@@ -1394,6 +1401,9 @@ TEST_CASE("Diagnostic bundle redaction recovers a trailing partial record and re
                                 << R"("runtime.save.payload":{"bytes":"private-state"},"XR.Raw_Pose_Samples":["private-pose"],)"
                                 << R"("save.slot_count":4,"Runtime":{"Save":{"payload":{"nested":"nested-save-value"},"slot_count":5}},)"
                                 << R"("XR":{"gaze":[{"origin":"nested-gaze-origin","confidence":"high"}],)"
+                                << R"("eye_gaze":[{"direction":"nested-eye-ray","metadata":{"samples":["private-eye-data"],"count":2,)"
+                                << R"("save":{"slot":"nested-eye-slot"},"xr":{"anchor":{"reference":"nested-eye-ref"}},)"
+                                << R"("accessToken":"nested-eye-secret"}}],"origin":"desktop",)"
                                 << R"("anchor":{"reference":"nested-anchor-ref","status":"localized"}}}})" << '\n'
                                 << partialRecord;
 
@@ -1431,6 +1441,15 @@ TEST_CASE("Diagnostic bundle redaction recovers a trailing partial record and re
     CHECK(extracted.find(R"("reference":"[REDACTED]")") != std::string::npos);
     CHECK(extracted.find(R"("status":"localized")") != std::string::npos);
     CHECK(extracted.find("nested-save-value") == std::string::npos);
+    CHECK(extracted.find(R"("direction":"[REDACTED]")") != std::string::npos);
+    CHECK(extracted.find(R"("samples":"[REDACTED]")") != std::string::npos);
+    CHECK(extracted.find(R"("count":2)") != std::string::npos);
+    CHECK(extracted.find(R"("origin":"desktop")") != std::string::npos);
+    CHECK(extracted.find("nested-eye-slot") == std::string::npos);
+    CHECK(extracted.find("nested-eye-ref") == std::string::npos);
+    CHECK(extracted.find("nested-eye-secret") == std::string::npos);
+    CHECK(extracted.find("nested-eye-ray") == std::string::npos);
+    CHECK(extracted.find("private-eye-data") == std::string::npos);
     CHECK(extracted.find("nested-gaze-origin") == std::string::npos);
     CHECK(extracted.find("nested-anchor-ref") == std::string::npos);
     CHECK(extracted.find("room-point") == std::string::npos);

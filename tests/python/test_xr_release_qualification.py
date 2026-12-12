@@ -455,12 +455,16 @@ def test_one_physical_observation_can_support_multiple_checks_in_the_same_run(re
     assert result.returncode == 0, result.stderr
 
 
-def test_release_rejects_private_mixed_reality_data_without_echoing_it(release):
+@pytest.mark.parametrize("private", [
+    {"XR.Camera_Frame": "private-device-capture"},
+    {"XR": {"eye_gaze": [{"direction": "private-device-capture"}]}},
+])
+def test_release_rejects_private_mixed_reality_data_without_echoing_it(release, private):
     matrix, evidence = release
     row = matrix["tuples"][0]
     record = json.loads((evidence / row["recordSha256"]).read_bytes())
     receipt = json.loads((evidence / record["checks"]["input"]["evidenceSha256"]).read_bytes())
-    observation = {"input": {"observations": [{"XR.Camera_Frame": "private-device-capture"}]}}
+    observation = {"input": {"observations": [private]}}
     receipt["artifactSha256"] = store(evidence, json.dumps(observation).encode())
     record["checks"]["input"]["evidenceSha256"] = store(evidence, json.dumps(receipt).encode())
     row["recordSha256"] = store(evidence, json.dumps(record).encode())

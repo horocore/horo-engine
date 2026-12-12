@@ -220,8 +220,10 @@ level, use `PhysicalDeviceQualification`. Those checks also apply to records
 embedded in a JSON object or array.
 Both checkers reject known private XR fields in structured observations,
 including nested device serial numbers, raw poses, gaze samples, camera frames,
-and room geometry. Export aggregate results and redact sensitive content from
-opaque logs and media before including them as evidence.
+and room geometry. Gaze checks include origin, direction, pose, samples and
+history under both `gaze` and `eye_gaze`, including arrays of gaze records.
+Export aggregate results and redact sensitive content from opaque logs and
+media before including them as evidence.
 The product build, package receipt, smoke summary, and Android or Desktop XR
 preflight receipts cannot serve as physical observations. Use the dedicated
 preflight fields for those receipts.

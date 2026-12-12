@@ -19,6 +19,15 @@ namespace Horo::Diagnostics::Detail {
         return normalized;
     }
 
+    /** @brief Treats the project eye_gaze spelling and the gaze diagnostic family identically. */
+    [[nodiscard]] inline std::string_view CaptureField(std::string_view normalized) noexcept {
+        if (normalized.starts_with("xr"))
+            normalized.remove_prefix(std::string_view{"xr"}.size());
+        if (normalized.starts_with("eyegaze"))
+            normalized.remove_prefix(std::string_view{"eye"}.size());
+        return normalized;
+    }
+
     /** @brief Classifies credentials, Save data and private capture fields at log admission and bundle export. */
     [[nodiscard]] inline bool IsSensitiveKey(const std::string_view key, const std::string_view prefix = {}) {
         if (key.empty())
@@ -40,9 +49,7 @@ namespace Horo::Diagnostics::Detail {
         if (std::ranges::find(privateSaveFields, saveKey) != privateSaveFields.end())
             return true;
 
-        std::string_view captureKey{normalized};
-        if (captureKey.starts_with("xr"))
-            captureKey.remove_prefix(std::string_view{"xr"}.size());
+        const auto captureKey = CaptureField(normalized);
         static constexpr std::array<std::string_view, 25> privateCaptures{"anchorpose",
                                                                           "anchorreference",
                                                                           "cameraframe",
@@ -76,8 +83,25 @@ namespace Horo::Diagnostics::Detail {
         const auto qualified = NormalizeDiagnosticKey(key, prefix);
         if (qualified == "save" || qualified == "runtimesave")
             return "save";
-        static constexpr std::array<std::string_view, 6> xrGroups{"xr", "xranchor", "xrcamera", "xrenvironment", "xrgaze", "xrhand"};
+        static constexpr std::array<std::string_view, 5> xrGroups{"xr", "xranchor", "xrcamera", "xrenvironment", "xrhand"};
         const auto group = std::ranges::find(xrGroups, qualified);
         return group == xrGroups.end() ? std::string_view{} : *group;
     }
+
+    /** @brief Preserve gaze scope through wrappers independently of nested Save and XR field groups. */
+    struct DiagnosticPrivacyScope final {
+        std::string_view prefix{};
+        bool gaze{};
+
+        /** @brief Derives a bounded child scope without retaining JSON keys. */
+        [[nodiscard]] DiagnosticPrivacyScope Child(const std::string_view key) const {
+            const auto normalized = NormalizeDiagnosticKey(key);
+            return {NestedPrivacyPrefix(key, prefix), gaze || CaptureField(normalized) == "gaze"};
+        }
+
+        /** @brief Checks both the original field and any applicable qualified name. */
+        [[nodiscard]] bool Sensitive(const std::string_view key) const {
+            return IsSensitiveKey(key) || (!prefix.empty() && IsSensitiveKey(key, prefix)) || (gaze && IsSensitiveKey(key, "gaze"));
+        }
+    };
 }  // namespace Horo::Diagnostics::Detail

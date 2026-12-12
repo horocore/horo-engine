@@ -66,7 +66,7 @@ OBSERVATION_IDENTITY_FIELDS = {"schemaVersion", "tuple", "provenance"}
 OBSERVATION_KEY_SEPARATORS = str.maketrans("", "", "_-.")
 PRIVATE_XR_OBSERVATION_FIELDS = frozenset({
     "anchortoken", "anchortokens", "cameraframe", "cameraframes", "deviceserial",
-    "environmentgeometry", "gazedirection", "gazehistory", "gazeorigin", "gazesamples",
+    "environmentgeometry", "gazedirection", "gazehistory", "gazeorigin", "gazepose", "gazesamples",
     "handjoints", "headsetserial", "microphonepcm", "planeboundary", "posehistory",
     "rawaudio", "rawcameraframe", "rawcameraframes", "rawpose", "rawposes", "rawposesamples",
     "roomgeometry", "serialnumber", "speechtranscript",
@@ -520,6 +520,17 @@ def physical_check_evidence(root: Path, record: dict, optional: set[str]) -> tup
     return receipt_digests, observations
 
 
+def observation_children(capture: dict, gaze: bool) -> Iterator[tuple[object, bool]]:
+    """Check flat capture names and carry only gaze scope through nested records and arrays."""
+    for key, value in capture.items():
+        field = key.lower().translate(OBSERVATION_KEY_SEPARATORS).removeprefix("xr")
+        if field.startswith("eyegaze"):
+            field = field.removeprefix("eye")
+        private = field in PRIVATE_XR_OBSERVATION_FIELDS or (gaze and "gaze" + field in PRIVATE_XR_OBSERVATION_FIELDS)
+        require(not private, "Physical observation contains a private XR field")
+        yield value, gaze or field == "gaze"
+
+
 def observation_records(data: bytes) -> Iterator[dict]:
     """Read every object in a bounded structured observation."""
     array = data.startswith(b"[")
@@ -534,24 +545,18 @@ def observation_records(data: bytes) -> Iterator[dict]:
     except (ValueError, RecursionError) as error:
         raise ValueError("Invalid physical observation JSON") from error
 
-    pending = [document]
+    pending = [(document, False)]
     while pending:
-        item = pending.pop()
+        item, gaze = pending.pop()
         if isinstance(item, dict):
+            pending.extend(observation_children(item, gaze))
             yield item
-            pending.extend(item.values())
         elif isinstance(item, list):
-            pending.extend(item)
-
-
-def private_xr_observation_key(key: str) -> bool:
-    normalized = key.lower().translate(OBSERVATION_KEY_SEPARATORS).removeprefix("xr")
-    return normalized in PRIVATE_XR_OBSERVATION_FIELDS
+            pending.extend((child, gaze) for child in item)
 
 
 def verify_observation_record(capture: dict, record: dict) -> None:
-    """Check redaction and any embedded qualification claim in the observation."""
-    require(not any(map(private_xr_observation_key, capture)), "Physical observation contains a private XR field")
+    """Check any embedded qualification claim in a privacy-checked observation."""
     # Selection and diagnostic failures can retire the deployment before it publishes device or observation fields.
     qualification = capture.get("qualification")
     deployment = (ANDROID_DEPLOYMENT_HEADER <= capture.keys() and isinstance(qualification, dict)
