@@ -27,7 +27,7 @@ namespace Horo::Physics::Detail {
             const auto found = std::ranges::find_if(world.scene.shapes, [handle](const auto &shape) {
                 return shape.handle == handle;
             });
-            return found == world.scene.shapes.end() ? nullptr : std::to_address(found);
+            return found == world.scene.shapes.end() || found->tile ? nullptr : std::to_address(found);
         }
 
         [[nodiscard]] const CanonicalSceneBodyRecord *FindSceneBody(const CanonicalWorld &world, const BodyHandle handle) {
@@ -580,6 +580,8 @@ namespace Horo::Physics::Detail {
         const auto target = ValidateMutationTarget(canonical, owner, mutation);
         if (target.HasError())
             return Result<PhysicsBodyDescriptor>::Failure(target.ErrorValue());
+        if (!FindSceneShape(canonical, target.Value()->policy.shape))
+            return Result<PhysicsBodyDescriptor>::Failure(MakeError(PhysicsErrors::HandleStale));
         PhysicsBodyDescriptor desired = MergeBodyMutation(target.Value()->policy, mutation);
         if (const auto valid = ValidateMutationPolicy(canonical, owner, *target.Value(), mutation, desired); valid.HasError())
             return Result<PhysicsBodyDescriptor>::Failure(valid.ErrorValue());

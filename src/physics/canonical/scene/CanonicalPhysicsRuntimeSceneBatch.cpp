@@ -175,6 +175,13 @@ namespace Horo::Physics::Detail {
         state_->retirement.retiredNativeBodies = std::move(nativeBodies);
         state_->retirement.retiredNativeConstraints = std::move(nativeConstraints);
         state_->collisionPairs = std::move(pairs);
+        if (!state_->tileTransaction) {
+            for (const auto handle : state_->retirement.retiredShapes) {
+                const auto shape = std::ranges::find(world.scene.shapes, handle, &CanonicalSceneShapeRecord::handle);
+                if (shape != world.scene.shapes.end() && shape->tile)
+                    return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState, "Streamed shapes require a tile receipt."));
+            }
+        }
         state_->retirement.retirementPrepared = true;
         state_->retirement.retirementFailed = false;
         return Result<void>::Success();

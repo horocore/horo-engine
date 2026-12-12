@@ -615,6 +615,34 @@ remaining unactivated requests. A recycled producer slot has a new generation. T
 producer contract complements the aggregate cell receipt. Native resource reclamation and
 safe-point scheduling remain with the Physics execution owner.
 
+### Streamed collision publication
+
+The private `PhysicsStaticTileExecution` consumes an accepted receipt whose
+producer authority matches the active Physics world. The owner resolves the
+exact cache lease and supplies a rigid pose and an ordered Scene collision
+binding. The first implementation accepts verified static triangle meshes
+with up to 256 triangles and 768 vertices. Each triangle has one authored
+subshape and one matching material slot. Native triangle order is private.
+Queries and events recover the corresponding authored evidence from the
+stored ordinal. Heightfields and restart construction profiles require
+separate geometry support and fail admission explicitly.
+
+`Stage` constructs a detached group between joined steps. One world can have
+one pending group. The old version remains queryable while replacement is
+pending. Capacity must cover both the resident group and private candidate.
+The Physics owner rechecks the exact receipt, world publication and cancellation
+at `Publish`. It swaps the group through the existing broadphase barrier,
+invalidates old query and event reads, then acknowledges the operation.
+Only this path may retire the streamed shape. An old copied hit remains
+an owned value with a stale body identity.
+
+An admission failure or an abandoned preparation leaves the accepted request
+available for retry or explicit cancellation. A revoked producer cannot
+commit. World teardown aborts pending storage and releases native shapes
+and their cache pins. A retained command can report its failed publication
+to the original registry. The host retires the registry with its world
+generation and never transfers its producer tokens to another world.
+
 [ADR-144](../../adr/144-destruction-ownership-authority-state-and-runtime-geometry-boundary.md)
 keeps fracture semantics outside Physics. Contacts are bounded tick/generation evidence;
 they cannot mutate health, chunk membership or Scene structure from a solver callback.

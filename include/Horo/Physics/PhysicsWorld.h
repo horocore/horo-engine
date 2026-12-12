@@ -67,6 +67,7 @@ namespace Horo::Physics {
     };
 
     namespace Detail {
+        class PhysicsStaticTileExecution;
         struct CanonicalRetirementSink;
         class PhysicsWorldStateRestartAccess;
     }  // namespace Detail
@@ -183,12 +184,14 @@ namespace Horo::Physics {
      * Reserved handles are not active body bindings until publication.
      */
     class PhysicsSceneBodyPreparation final {
+        friend class Detail::PhysicsStaticTileExecution;
         struct Impl;
 
     public:
         /** @brief Checked construction authority held only by the owning Physics
          * world. */
         class ConstructionKey final {
+            friend class Detail::PhysicsStaticTileExecution;
             friend class PhysicsWorld;
             ConstructionKey() = default;
         };
@@ -791,6 +794,7 @@ namespace Horo::Physics {
 
     private:
         friend struct PhysicsWorldContainmentTestAccess;
+        friend class Detail::PhysicsStaticTileExecution;
         friend class Character::Detail::CharacterSceneFixedAccess;
 
         /** @brief Runs the ordinary joined step with optional preflighted Character input on the owner lane. */

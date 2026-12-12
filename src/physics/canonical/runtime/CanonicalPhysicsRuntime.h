@@ -29,6 +29,12 @@ namespace Horo::Physics::Detail {
     [[nodiscard]] Result<std::uint32_t> ApplyCanonicalPush(CanonicalWorldHandle world, const Character::Detail::CharacterPushFrame &frame,
                                                            std::uint32_t commandLimit, float halfExtent);
 
+    struct StaticTilePlan;
+    struct StaticTileSource;
+    class CanonicalSceneBodyBatch;
+    /** @brief Builds verified static geometry and its retirement closure as one detached batch. */
+    [[nodiscard]] Result<CanonicalSceneBodyBatch> PrepareCanonicalStaticTile(CanonicalWorldHandle world, StaticTilePlan &plan);
+
     struct CanonicalSceneBodyBatchState;
 
     /** @brief Move-only unpublished native batch; destruction aborts on the Physics owner lane. */

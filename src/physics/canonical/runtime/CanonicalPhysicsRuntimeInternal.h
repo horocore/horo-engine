@@ -216,6 +216,7 @@ namespace Horo::Physics::Detail {
 
     struct CanonicalSceneShapeRecord final {
         ShapeHandle handle;
+        std::shared_ptr<const StaticTileSource> tile; /**< Only the tile execution owner may reuse or retire this geometry. */
         JPH::Ref<JPH::Shape> shape;
         std::size_t nativeRequestedBytes{}; /**< Conservative creation+retained-child
                                                native request reservation; not RSS. */

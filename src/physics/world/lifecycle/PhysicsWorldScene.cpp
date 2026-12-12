@@ -1,4 +1,5 @@
 #include "../../PhysicsWorldInternal.h"
+#include "../../internal/PhysicsStaticTileExecution.h"
 #include "../../state/construction/plans/PhysicsStateConstructionPlans.h"
 #include "../settings/PhysicsWorldBindingValidation.h"
 
@@ -88,6 +89,110 @@ namespace Horo::Physics {
     void PhysicsSceneBodyPreparation::Publish() noexcept {
         if (std::this_thread::get_id() == impl_->thread && impl_->batch.Publish())
             impl_->owner->InvalidateQueryEventPublication();
+    }
+
+    namespace {
+        /** @brief Match the exact cache artifact and the authored triangle-to-material table before native allocation. */
+        Result<void> ValidateTilePayload(const Detail::StaticTilePayload &payload, const PhysicsStaticTileContent &content,
+                                         const PhysicsWorldSettings &settings) {
+            if (!payload.lease || !payload.lease.TriangleMesh())
+                return Result<void>::Failure(MakeError(PhysicsErrors::OperationUnsupported));
+            const auto &mesh = *payload.lease.TriangleMesh();
+            const auto &actual = mesh.descriptor;
+            const auto &expected = content.shape;
+            if (actual.asset != expected.asset || actual.subresource != expected.subresource || actual.kind != expected.kind ||
+                actual.cacheKeyDigest != expected.cacheKeyDigest || actual.payloadDigest != expected.payloadDigest ||
+                actual.target != expected.target || mesh.bounds.minimum != content.bounds.minimum ||
+                mesh.bounds.maximum != content.bounds.maximum)
+                return Result<void>::Failure(MakeError(PhysicsErrors::ShapeArtifactInvalid));
+            if (mesh.triangles.size() > 256 || mesh.vertices.size() > 768)
+                return Result<void>::Failure(MakeError(PhysicsErrors::CapacityExceeded));
+            if (mesh.triangles.empty() || mesh.triangles.size() != payload.collision.colliders.size())
+                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
+            for (std::size_t index = 0; index < mesh.triangles.size(); ++index) {
+                const auto &triangle = mesh.triangles[index];
+                const auto &collider = payload.collision.colliders[index];
+                if (collider.subshape != triangle.subshape || collider.localPose != PhysicsPose{} || collider.materials.size() != 1 ||
+                    collider.materials.front().slot != triangle.materialSlot)
+                    return Result<void>::Failure(MakeError(PhysicsErrors::MaterialDescriptorInvalid));
+            }
+            if (const auto valid = ValidatePhysicsPose(payload.pose); valid.HasError())
+                return valid;
+            if (const auto valid = Detail::ValidateWorldOrigin(payload.pose, settings); valid.HasError())
+                return valid;
+            for (const auto vertex : mesh.vertices) {
+                if (!Detail::FitsWorldOrigin(payload.pose.translation + payload.pose.rotation.Rotate(vertex),
+                                             settings.Values().bounds.localHalfExtentMeters))
+                    return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
+            }
+            return Result<void>::Success();
+        }
+    }  // namespace
+
+    /** @copydoc Detail::PhysicsStaticTileExecution::Stage */
+    Result<std::unique_ptr<Detail::PhysicsStaticTileExecution>> Detail::PhysicsStaticTileExecution::Stage(
+        PhysicsWorld &world, const PhysicsStaticTileAdmission &admission, PhysicsStaticTileReceipt receipt,
+        std::optional<StaticTilePayload> payload, CancellationToken lifetime) {
+        using Output = Result<std::unique_ptr<PhysicsStaticTileExecution>>;
+        auto &owner = *world.impl_;
+        if (owner.runtime->ownerThread != std::this_thread::get_id())
+            return Output::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
+        if (owner.state == PhysicsWorldState::ActiveNull)
+            return Output::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
+        if (!owner.HasIdleSolver() || HasPendingCanonicalSceneBodies(owner.native))
+            return Output::Failure(MakeError(PhysicsErrors::InvalidState));
+        if (receipt.producer.world != owner.identity)
+            return Output::Failure(MakeError(PhysicsErrors::HandleWorldMismatch));
+        if (const auto capacity = owner.CheckPublicationRevisionCapacity(); capacity.HasError())
+            return Output::Failure(capacity.ErrorValue());
+        const auto update = admission.ReadPending(receipt);
+        if (update.HasError())
+            return Output::Failure(update.ErrorValue());
+        if (lifetime.IsCancellationRequested())
+            return Output::Failure(MakeError(PhysicsErrors::QueryCancelled));
+        if (payload.has_value() != update.Value().content.has_value())
+            return Output::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
+        if (payload) {
+            if (auto valid = ValidateTilePayload(*payload, *update.Value().content, owner.settings); valid.HasError())
+                return Output::Failure(valid.ErrorValue());
+        }
+        try {
+            StaticTilePlan plan{receipt, update.Value(), std::move(payload)};
+            auto prepared = PrepareCanonicalStaticTile(owner.native, plan);
+            if (prepared.HasError())
+                return Output::Failure(prepared.ErrorValue());
+            auto state = std::make_unique<PhysicsSceneBodyPreparation::Impl>(owner, std::move(prepared).Value());
+            auto batch = std::make_unique<PhysicsSceneBodyPreparation>(PhysicsSceneBodyPreparation::ConstructionKey{}, std::move(state));
+            return Output::Success(std::unique_ptr<PhysicsStaticTileExecution>(
+                new PhysicsStaticTileExecution(receipt, std::move(lifetime), std::move(batch))));
+        } catch (const std::bad_alloc &) {
+            return Output::Failure(MakeError(PhysicsErrors::CapacityExceeded));
+        }
+    }
+
+    /** @copydoc Detail::PhysicsStaticTileExecution::Publish */
+    Result<PhysicsStaticTileReceipt> Detail::PhysicsStaticTileExecution::Publish(PhysicsStaticTileAdmission &admission) {
+        using Output = Result<PhysicsStaticTileReceipt>;
+        if (std::this_thread::get_id() != thread_)
+            return Output::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
+        if (!batch_)
+            return Output::Failure(MakeError(PhysicsErrors::InvalidState));
+        if (const auto pending = admission.ReadPending(receipt_); pending.HasError()) {
+            batch_.reset();
+            return Output::Failure(pending.ErrorValue());
+        }
+        if (const auto valid = batch_->ValidatePublication(); valid.HasError()) {
+            batch_.reset();
+            return admission.Complete(receipt_, PhysicsStaticTileOutcome::Failed);
+        }
+        if (lifetime_.IsCancellationRequested()) {
+            batch_.reset();
+            return admission.Complete(receipt_, PhysicsStaticTileOutcome::Cancelled);
+        }
+        // There is no callback or producer interleaving between the two owner-lane publications.
+        batch_->Publish();
+        batch_.reset();
+        return admission.Complete(receipt_, PhysicsStaticTileOutcome::Applied);
     }
 
     /** @copydoc PhysicsWorld::PrepareSceneBodies */

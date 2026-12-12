@@ -38,6 +38,7 @@ add_library(HoroPhysics STATIC
         physics/model/body/PhysicsBodyDynamics.cpp
         physics/model/identity/PhysicsCapabilities.cpp
         physics/model/body/PhysicsConstraintDescriptor.cpp
+        physics/internal/PhysicsStaticTileExecution.h
         physics/scene/publication/PhysicsStaticTileAdmission.cpp
         physics/model/diagnostics/PhysicsDiagnostics.cpp
         physics/model/diagnostics/PhysicsDebugSnapshot.cpp
