@@ -472,3 +472,94 @@ TEST_CASE("Cloud publication owns the exact validated download through callbacks
     CHECK(fixture.Target(10).generation == header.slotGeneration);
     CHECK(fixture.ExportBytes(10) == candidate);
 }
+
+TEST_CASE("Cloud operations keep their admitted consent when callbacks recycle caller state", "[runtime][save][lifecycle][cloud-staging]") {
+    Fixture fixture;
+    fixture.Import(10);
+    const auto original = fixture.ExportBytes(10);
+    const auto target = fixture.Target(10);
+    const SaveCloudMetadataScope scope{fixture.Access().expected, Id<SaveCloudProviderId>(5), Id<SaveCloudAccountId>(6)};
+    const auto before = fixture.owner->ReadCloudRevision(fixture.Access(), scope).Value();
+    auto metadata = before.Metadata();
+    ++metadata.revision;
+    metadata.records.front().state = SaveCloudGenerationState::Dirty;
+    const auto updated = SaveCloudRevisionSnapshot::Create(before.Index(), scope, metadata).Value();
+    const auto local = ReadOwned(original);
+    auto header = local.Header();
+    header.slotGeneration = Id<SlotGenerationId>(91);
+    header.parentGeneration = target.generation;
+    const ImmutableSaveArchive staged{std::make_shared<const std::vector<std::byte>>(RewriteHeader(local, header))};
+    const SaveCloudObjectRef object{{std::byte{1}}, std::vector<std::byte>{std::byte{2}}};
+
+    SECTION("Reading a legacy catalog retains the original account scope") {
+        auto selected = scope;
+        fixture.host.onBinding = [&] {
+            selected.account = Id<SaveCloudAccountId>(7);
+            return Result<void>::Success();
+        };
+        const auto read = fixture.owner->ReadCloudRevision(fixture.Access(), selected);
+        fixture.host.onBinding = {};
+        REQUIRE(read.HasValue());
+        CHECK(read.Value().Metadata().scope == scope);
+    }
+    SECTION("Publication keeps the original candidate after the caller prepares a different state") {
+        auto pending = updated;
+        fixture.host.onBinding = [&] {
+            pending = before;
+            return Result<void>::Success();
+        };
+        const auto result = fixture.owner->PublishCloudRevision(fixture.Access(), before, pending);
+        fixture.host.onBinding = {};
+        REQUIRE(result.HasValue());
+        fixture.Reopen();
+        CHECK(fixture.owner->ReadCloudRevision(fixture.Access(), scope).Value().Metadata() == updated.Metadata());
+    }
+    SECTION("Replacing an outdated sidecar at lease acquisition cannot refresh the caller's consent") {
+        REQUIRE(fixture.owner->PublishCloudRevision(fixture.Access(), before, updated).HasValue());
+        auto stale = before;
+        fixture.host.onBinding = [&] {
+            stale = updated;
+            return Result<void>::Success();
+        };
+        const auto rejected = [&](const auto &result) {
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == SaveErrors::CloudMetadataStale.code.Value());
+        };
+        SECTION("inspection") {
+            rejected(fixture.owner->InspectCloudDownload(target, stale, staged));
+        }
+        SECTION("application") {
+            rejected(fixture.owner->ApplyCloudDescendant(target, stale, object, staged));
+        }
+        SECTION("sidecar publication") {
+            rejected(fixture.owner->PublishCloudRevision(fixture.Access(), stale, updated));
+        }
+        fixture.host.onBinding = {};
+        CHECK(fixture.owner->ReadCloudRevision(fixture.Access(), scope).Value().Metadata() == updated.Metadata());
+    }
+    SECTION("An outdated generation cannot be refreshed by semantic validation") {
+        auto stale = target;
+        stale.generation = Id<SlotGenerationId>(92);
+        fixture.host.onSemantics = [&] {
+            stale = target;
+        };
+        const auto applied = fixture.owner->ApplyCloudDescendant(stale, before, object, staged);
+        fixture.host.onSemantics = {};
+        REQUIRE(applied.HasError());
+        CHECK(applied.ErrorValue().code.Value() == SaveErrors::SlotCommitGenerationStale.code.Value());
+    }
+    SECTION("Reusing the token variable cannot disconnect the original cancellation source") {
+        CancellationSource stop;
+        auto token = stop.Token();
+        fixture.host.onSemantics = [&] {
+            stop.RequestCancellation();
+            token = {};
+        };
+        const auto cancelled = fixture.owner->ApplyCloudDescendant(target, before, object, staged, token);
+        fixture.host.onSemantics = {};
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == SaveErrors::OperationCancelled.code.Value());
+    }
+    CHECK_FALSE(std::filesystem::exists(fixture.Generation(header.slotGeneration)));
+    CHECK(fixture.ExportBytes(10) == original);
+}

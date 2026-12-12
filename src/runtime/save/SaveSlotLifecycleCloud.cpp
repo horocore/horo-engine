@@ -83,13 +83,18 @@ namespace Horo::Runtime {
             return Result<void>::Success();
         }
 
-        /** @brief Freeze the bounded read before any binding or semantic callback can reuse the producer's staging buffers. */
+        /** @brief Freeze consent and bytes together before binding or semantic callbacks can reuse caller-owned handles. */
         struct StagedCloudDownload final {
+            SaveSlotLifecycleTarget target;
+            SaveCloudRevisionSnapshot expected;
+            CancellationToken cancellation;
             ImmutableSaveArchive candidate;
             std::vector<ImmutableSaveArchive> history;
 
-            StagedCloudDownload(const ImmutableSaveArchive &source, const std::span<const ImmutableSaveArchive> ancestors)
-                : candidate{Copy(source)} {
+            StagedCloudDownload(const SaveSlotLifecycleTarget &selection, const SaveCloudRevisionSnapshot &pair,
+                                const CancellationToken &stop, const ImmutableSaveArchive &source,
+                                const std::span<const ImmutableSaveArchive> ancestors)
+                : target(selection), expected(pair), cancellation(stop), candidate{Copy(source)} {
                 history.reserve(ancestors.size());
                 for (const auto &ancestor : ancestors)
                     history.push_back(Copy(ancestor));
@@ -193,10 +198,12 @@ namespace Horo::Runtime {
         if (scope.localNamespace != access.expected || !scope.IsValid())
             return Response::Failure(MakeError(SaveErrors::CloudMetadataInvalid));
         try {
+            const auto binding = access;
+            const auto selected = scope;
             Operation operation{*state_};
-            if (auto leased = BeginRetention(operation, access); leased.HasError())
+            if (auto leased = BeginRetention(operation, binding); leased.HasError())
                 return Response::Failure(leased.ErrorValue());
-            return ReadPair(operation.catalog, scope);
+            return ReadPair(operation.catalog, selected);
         } catch (const std::bad_alloc &) {
             return Response::Failure(MakeError(SaveErrors::CloudMetadataAllocationFailed));
         }
@@ -208,23 +215,27 @@ namespace Horo::Runtime {
                                                         const SaveCloudRevisionSnapshot &candidate) {
         if (!state_ || !CloudAllowed(state_->policy))
             return Result<void>::Failure(MakeError(SaveErrors::StoragePermissionDenied));
-        const auto &scope = expected.Metadata().scope;
-        if (scope.localNamespace != access.expected)
+        // The binding callback may recycle the caller's snapshot handles. Retain the immutable data through publication.
+        const auto binding = access;
+        const auto prior = expected;
+        const auto next = candidate;
+        const auto &scope = prior.Metadata().scope;
+        if (scope.localNamespace != binding.expected)
             return Result<void>::Failure(MakeError(SaveErrors::CloudMetadataInvalid));
         try {
             Operation operation{*state_};
-            if (auto leased = BeginRetention(operation, access); leased.HasError())
+            if (auto leased = BeginRetention(operation, binding); leased.HasError())
                 return leased;
             auto current = ReadPair(operation.catalog, scope);
             if (current.HasError())
                 return Result<void>::Failure(current.ErrorValue());
-            if (!CanPublish(current.Value(), expected, candidate))
+            if (!CanPublish(current.Value(), prior, next))
                 return Result<void>::Failure(MakeError(SaveErrors::CloudMetadataStale));
-            if (candidate.Metadata() == current.Value().Metadata()) {
+            if (next.Metadata() == current.Value().Metadata()) {
                 // A previous replacement may be visible after its directory sync failed.
                 return operation.catalog.cloud ? state_->storage.SynchronizeLifecycleCatalog() : Result<void>::Success();
             }
-            operation.catalog.cloud = candidate.Metadata();
+            operation.catalog.cloud = next.Metadata();
             return Publish(operation);
         } catch (const std::bad_alloc &) {
             return Result<void>::Failure(MakeError(SaveErrors::CloudMetadataAllocationFailed));
@@ -260,11 +271,12 @@ namespace Horo::Runtime {
         if (const auto pending = CheckCancellation(cancellation); pending.HasError())
             return Response::Failure(pending.ErrorValue());
         try {
-            const StagedCloudDownload staged(archive, ancestors);
+            const StagedCloudDownload staged(target, expected, cancellation, archive, ancestors);
             Operation operation{*state_};
-            if (const auto leased = BeginRetention(operation, target.address.namespaceAccess); leased.HasError())
+            if (const auto leased = BeginRetention(operation, staged.target.address.namespaceAccess); leased.HasError())
                 return Response::Failure(leased.ErrorValue());
-            return ApplyCloudDescendantLocked(operation, target, expected, std::move(object), staged.candidate, cancellation, staged.history);
+            return ApplyCloudDescendantLocked(operation, staged.target, staged.expected, std::move(object), staged.candidate,
+                                              staged.cancellation, staged.history);
         } catch (const std::bad_alloc &) {
             return Response::Failure(MakeError(SaveErrors::CloudMetadataAllocationFailed));
         }
@@ -296,18 +308,18 @@ namespace Horo::Runtime {
         if (const auto pending = CheckCancellation(cancellation); pending.HasError())
             return Response::Failure(pending.ErrorValue());
         try {
-            const StagedCloudDownload staged(archive, ancestors);
+            const StagedCloudDownload staged(target, expected, cancellation, archive, ancestors);
             Operation operation{*state_};
-            if (const auto leased = BeginRetention(operation, target.address.namespaceAccess); leased.HasError())
+            if (const auto leased = BeginRetention(operation, staged.target.address.namespaceAccess); leased.HasError())
                 return Response::Failure(leased.ErrorValue());
-            const auto pair = ReadPair(operation.catalog, scope);
+            const auto pair = ReadPair(operation.catalog, staged.expected.Metadata().scope);
             if (pair.HasError())
                 return Response::Failure(pair.ErrorValue());
-            if (!SamePair(pair.Value(), expected))
+            if (!SamePair(pair.Value(), staged.expected))
                 return Response::Failure(MakeError(SaveErrors::CloudMetadataStale));
-            if (const auto checked = CheckRetentionTarget(operation, target, false); checked.HasError())
+            if (const auto checked = CheckRetentionTarget(operation, staged.target, false); checked.HasError())
                 return Response::Failure(checked.ErrorValue());
-            return InspectCloudDownloadLocked(target, pair.Value(), staged.candidate, cancellation, staged.history);
+            return InspectCloudDownloadLocked(staged.target, pair.Value(), staged.candidate, staged.cancellation, staged.history);
         } catch (const std::bad_alloc &) {
             return Response::Failure(MakeError(SaveErrors::CloudMetadataAllocationFailed));
         }
