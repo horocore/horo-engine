@@ -197,8 +197,6 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(RecordPendingSessionLoss(NativeFrameMetricOutcome::WaitLossPending));
         RecordOutcome(NativeFrameMetricOutcome::WaitCompleted);
         const bool validState = state.type == XR_TYPE_FRAME_STATE && !state.next && state.shouldRender <= XR_TRUE;
-        if (validState && state.predictedDisplayPeriod > 0)
-            metrics_.predictedPeriod.Observe(static_cast<double>(state.predictedDisplayPeriod) / 1'000'000'000.0);
         period_ = validState ? state.predictedDisplayPeriod : 0;
         nativeDisplayTime_ = state.predictedDisplayTime;
         const auto prediction = XRRenderPredictionTime::Create(state.predictedDisplayTime);
@@ -206,6 +204,8 @@ namespace Horo::XR::OpenXRInternal {
         const auto recorded =
             frames_->RecordWaitWithNativePeriod(validState && prediction.HasValue() ? prediction.Value() : XRRenderPredictionTime{},
                                                 validState && state.shouldRender == XR_TRUE, Duration::FromNanoseconds(period_));
+        if (recorded.status == XRFrameStatus::Ok && period_ > 0)
+            metrics_.predictedPeriod.Observe(static_cast<double>(period_) / 1'000'000'000.0);
         return Outcome::Success(recorded);
     }
 

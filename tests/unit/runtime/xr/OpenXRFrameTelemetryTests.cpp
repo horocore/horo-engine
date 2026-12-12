@@ -9,10 +9,14 @@ namespace Horo::Tests::OpenXR {
         FrameMetricRecorder metrics;
         metrics.Start();
         bool waitFailed{};
+        bool invalidPrediction{};
         XrResult endResult = XR_SUCCESS;
         SECTION("successful empty frame") {}
         SECTION("failed wait") {
             waitFailed = true;
+        }
+        SECTION("native wait completes with an invalid prediction") {
+            invalidPrediction = true;
         }
         SECTION("failed end followed by explicit recovery") {
             endResult = XR_ERROR_RUNTIME_FAILURE;
@@ -28,6 +32,13 @@ namespace Horo::Tests::OpenXR {
             if (waitFailed) {
                 fixture.script.waitResult = XR_ERROR_RUNTIME_FAILURE;
                 CHECK(fixture.compositor.Wait().HasError());
+            } else if (invalidPrediction) {
+                fixture.script.prediction = 0;
+                const auto waited = fixture.compositor.Wait();
+                REQUIRE(waited.HasValue());
+                CHECK(waited.Value().status == XRFrameStatus::InvalidInput);
+                REQUIRE(fixture.compositor.Begin(waited.Value().frame).HasValue());
+                fixture.Empty(waited.Value().frame);
             } else {
                 const auto frame = fixture.Begin();
                 if (endFailed) {
@@ -67,7 +78,7 @@ namespace Horo::Tests::OpenXR {
                 CHECK(metrics.sink->records[index].value == Catch::Approx(0.011111111));
             }
         }
-        CHECK(periodObserved == !waitFailed);
+        CHECK(periodObserved == (!waitFailed && !invalidPrediction));
     }
 
     TEST_CASE("Native XR wait and begin only publish their documented outcomes", "[xr][native][telemetry][lifecycle]") {
