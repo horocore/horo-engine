@@ -8,6 +8,7 @@
 #include <mutex>
 #include <semaphore>
 #include <stdexcept>
+#include <stop_token>
 #include <variant>
 
 namespace Horo::Agent {
@@ -96,6 +97,35 @@ namespace Horo::Agent {
         CHECK(fresh->state == State::Ready);
         REQUIRE(fresh->reply);
         CHECK(std::get<ProviderDiscovery>(*fresh->reply).id == "fresh provider");
+    }
+
+    TEST_CASE("Drained turns cannot receive cancellation from a later workspace or shutdown", "[unit][editor][agent][background]") {
+        std::stop_token previous;
+        {
+            BackgroundTurn owner;
+            bool fail = false;
+            SECTION("the provider completed normally before a new turn") {}
+            SECTION("the provider disconnected before shutdown") {
+                fail = true;
+            }
+            REQUIRE(owner.Start(BackgroundTurn::Operation{[&previous, fail](std::stop_token stop) -> BackgroundTurn::Reply {
+                previous = stop;
+                if (fail)
+                    throw std::runtime_error{"disconnected"};
+                return ProviderDiscovery{};
+            }}));
+            const auto result = Await(owner);
+            REQUIRE(result);
+            REQUIRE(result->state == (fail ? State::Failed : State::Ready));
+            CHECK_FALSE(previous.stop_possible());
+            if (!fail) {
+                REQUIRE(owner.Start(BackgroundTurn::Operation{[](std::stop_token) -> BackgroundTurn::Reply {
+                    return ProviderDiscovery{};
+                }}));
+                REQUIRE(Await(owner));
+            }
+        }
+        CHECK_FALSE(previous.stop_requested());
     }
 
     TEST_CASE("Agent completion waits for provider captures to retire on the worker", "[unit][editor][agent][background]") {

@@ -76,10 +76,15 @@ namespace Horo::Agent {
         [[nodiscard]] std::optional<Completion> Poll() {
             if (!Busy() || reply_.wait_for(std::chrono::seconds::zero()) != std::future_status::ready)
                 return std::nullopt;
+            // The promise becomes ready at thread exit. Retire the stop source now so replacing
+            // the jthread or closing the editor cannot cancel an already-drained turn.
+            const bool cancelled = worker_.get_stop_token().stop_requested();
+            worker_.join();
+            worker_ = {};
             auto ready = std::move(reply_);
             if (abandoned_)
                 return Completion{CompletionState::Abandoned, {}};
-            if (worker_.get_stop_token().stop_requested())
+            if (cancelled)
                 return Completion{CompletionState::Cancelled, {}};
             try {
                 return Completion{CompletionState::Ready, ready.get()};
