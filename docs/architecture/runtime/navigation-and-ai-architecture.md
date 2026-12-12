@@ -1518,7 +1518,9 @@ sense, and an insufficient aggregate allowance fails startup before exposing the
 world. A project can explicitly opt into `"scheduling": "rotateUnderBudget"`
 in `native`. That mode admits an oversubscribed population if each individual
 listener fits the Scene limit. The owner rotates service across agent slots and
-across each agent's listeners. Deferred listeners keep their prior observations
+across each agent's listeners. If the first ready listener cannot fit in the
+remaining allowance, cheaper listeners can use the remainder while the deferred
+listener keeps priority on the agent's next turn. Deferred listeners keep their prior observations
 subject to normal expiry and source retirement. Connected hosts receive no native
 Perception grant.
 

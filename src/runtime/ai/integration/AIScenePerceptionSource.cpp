@@ -147,8 +147,10 @@ namespace Horo::AI {
             AiWorkBudget budget{sensing.workUnits};
             std::optional<Error> firstFault;
             bool hasActiveListener = hasGameplayListener;
-            const auto poll = [&sensing, &scene, &spatial, &generation, tick, &budget, &global, rotating, &firstFault,
-                               &hasActiveListener](const std::size_t index) {
+            const auto initialAllowance = global.Remaining();
+            std::optional<std::size_t> firstDeferred;
+            const auto poll = [&sensing, &scene, &spatial, &generation, tick, &budget, &global, rotating, &firstFault, &hasActiveListener,
+                               initialAllowance, &firstDeferred](const std::size_t index) {
                 auto &sense = sensing.senses[index];
                 auto &instance = *sense.instance;
                 const auto &binding = instance.Binding();
@@ -157,6 +159,9 @@ namespace Horo::AI {
                     return Result<void>::Success();
                 }
                 if (rotating && global.Remaining() < Detail::PerceptionSenseWorkUnits(instance.Contract())) {
+                    // A cheaper listener can spend the tail of another agent's turn without displacing the waiting listener.
+                    if (!firstDeferred && global.Remaining() == initialAllowance)
+                        firstDeferred = index;
                     hasActiveListener = true;
                     return Result<void>::Success();
                 }
@@ -178,6 +183,8 @@ namespace Horo::AI {
             };
             if (auto result = PollBudgetOrder(sensing.senses.size(), sensing.nextSense, rotating, global, poll); result.HasError())
                 return result;
+            if (firstDeferred)
+                sensing.nextSense = *firstDeferred;
             if (!hasActiveListener)
                 sensing.suspension = firstFault ? std::move(*firstFault) : MakeError(AIErrors::RuntimeUnavailable);
             auto advanced = sensing.memory.AdvanceTo(tick);

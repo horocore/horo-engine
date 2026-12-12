@@ -809,13 +809,14 @@ namespace Horo::AI {
             }}};
         }
 
-        /** @brief Captures both listener routes independently against the actual provider registrations. */
-        PerceptionDescriptorRegistry WakeSenseRegistry(const std::array<PerceptionSenseRegistration, 2> &registrations,
-                                                       const std::array<PerceptionListenerTypeId, 2> &ids,
+        /** @brief Captures the listener routes independently against the actual provider registrations. */
+        PerceptionDescriptorRegistry WakeSenseRegistry(const std::array<PerceptionSenseRegistration, 3> &registrations,
+                                                       const std::array<PerceptionListenerTypeId, 3> &ids,
                                                        const PerceptionCapabilitySet capabilities) {
-            const std::array senses{registrations[0].contract.sense, registrations[1].contract.sense};
-            const std::array stimuli{registrations[0].contract.stimulus, registrations[1].contract.stimulus};
-            std::array<PerceptionListenerDescriptor, 2> listeners{};
+            const std::array senses{registrations[0].contract.sense, registrations[1].contract.sense, registrations[2].contract.sense};
+            const std::array stimuli{registrations[0].contract.stimulus, registrations[1].contract.stimulus,
+                                     registrations[2].contract.stimulus};
+            std::array<PerceptionListenerDescriptor, 3> listeners{};
             for (std::size_t index = 0; index < listeners.size(); ++index) {
                 listeners[index].identity = ids[index];
                 listeners[index].origin = senses[index].origin;
@@ -854,6 +855,15 @@ namespace Horo::AI {
             authored.descriptor.cookedPlan = plan;
             WakeSenseControl primary;
             WakeSenseControl secondary;
+            WakeSenseControl expensive;
+            enum class BudgetScenario {
+                Full,
+                Rotate,
+                ExpireWhileWaiting,
+                MixedCosts
+            };
+            const auto budgetScenario =
+                GENERATE(BudgetScenario::Full, BudgetScenario::Rotate, BudgetScenario::ExpireWhileWaiting, BudgetScenario::MixedCosts);
             const PerceptionSenseTestSupport::InputFixture native;
             const auto listener = native.binding.listenerType;
             const auto otherListener = MakeIdentity<PerceptionListenerTypeId>(41);
@@ -861,17 +871,29 @@ namespace Horo::AI {
                 authored.agent.controller->requiredCapabilities.Union(AiCapabilitySet::Of(AiCapability::Perception));
             const auto sense = MakeIdentity<SenseTypeId>(20);
             const auto otherSense = MakeIdentity<SenseTypeId>(21);
-            const std::array registrations{RegisterWakeSense(sense, MakeIdentity<StimulusTypeId>(21), native.capabilities, primary),
-                                           RegisterWakeSense(otherSense, MakeIdentity<StimulusTypeId>(22), native.capabilities, secondary)};
+            const auto thirdSense = MakeIdentity<SenseTypeId>(22);
+            const auto thirdListener = MakeIdentity<PerceptionListenerTypeId>(42);
+            std::array registrations{RegisterWakeSense(sense, MakeIdentity<StimulusTypeId>(21), native.capabilities, primary),
+                                     RegisterWakeSense(otherSense, MakeIdentity<StimulusTypeId>(22), native.capabilities, secondary),
+                                     RegisterWakeSense(thirdSense, MakeIdentity<StimulusTypeId>(23), native.capabilities, expensive)};
+            if (budgetScenario == BudgetScenario::MixedCosts) {
+                registrations[1].contract.workUnits = 3;
+                registrations[2].contract.workUnits = 8;
+            }
             auto generation = PerceptionSenseGeneration::Capture(registrations, std::make_shared<std::atomic_bool>(true));
             REQUIRE(generation.HasValue());
-            authored.descriptor.perceptionEndpoints = std::make_shared<const AiControllerPerceptionEndpoints>(
-                AiControllerPerceptionEndpoints{.registry = std::make_shared<const PerceptionDescriptorRegistry>(
-                                                    WakeSenseRegistry(registrations, {listener, otherListener}, native.capabilities)),
-                                                .listeners = {listener, otherListener},
-                                                .sources = {sense, otherSense},
-                                                .decisionWatches = {{Node(2), listener}},
-                                                .blackboardProjection = keys});
+            auto endpoints = AiControllerPerceptionEndpoints{.registry = std::make_shared<const PerceptionDescriptorRegistry>(
+                                                                 WakeSenseRegistry(registrations, {listener, otherListener, thirdListener},
+                                                                                   native.capabilities)),
+                                                             .listeners = {listener, otherListener},
+                                                             .sources = {sense, otherSense},
+                                                             .decisionWatches = {{Node(2), listener}},
+                                                             .blackboardProjection = keys};
+            if (budgetScenario == BudgetScenario::MixedCosts) {
+                endpoints.listeners.push_back(thirdListener);
+                endpoints.sources.push_back(thirdSense);
+            }
+            authored.descriptor.perceptionEndpoints = std::make_shared<const AiControllerPerceptionEndpoints>(std::move(endpoints));
 
             auto malformed = authored.descriptor;
             auto wrongKeys = std::make_shared<AiControllerPerceptionEndpoints>(*malformed.perceptionEndpoints);
@@ -906,14 +928,14 @@ namespace Horo::AI {
                                                                                 .radiusMillimeters = 5000,
                                                                                 .visibleLayers = 1,
                                                                                 .workUnitsPerTick = 100}};
-            enum class BudgetScenario { Full, Rotate, ExpireWhileWaiting };
-            const auto budgetScenario = GENERATE(BudgetScenario::Full, BudgetScenario::Rotate, BudgetScenario::ExpireWhileWaiting);
             if (budgetScenario == BudgetScenario::ExpireWhileWaiting)
                 sensing.execution->memory.memoryDurationSeconds = 0.001;
             if (budgetScenario != BudgetScenario::Full) {
                 sensing.execution->scheduling = AiScenePerceptionScheduling::RotateUnderBudget;
                 sensing.execution->workUnitsPerTick =
                     registrations.front().contract.workUnits + PerceptionSenseGeneration::ValidationWorkUnits + 1;
+                if (budgetScenario == BudgetScenario::MixedCosts)
+                    sensing.execution->workUnitsPerTick = 16;
             }
 
             JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
@@ -959,6 +981,24 @@ namespace Horo::AI {
                 CHECK(fixture.probe.lastResumeReason == AiTaskResumeReason::Event);
                 CHECK(primary.evaluations == 2);
                 CHECK(secondary.evaluations == 0);
+                return;
+            }
+            if (budgetScenario == BudgetScenario::MixedCosts) {
+                // Costs 5, 6 and 11 leave only five units for the second agent on the first three ticks.
+                const auto work = [&] {
+                    return primary.evaluations * 5 + secondary.evaluations * 6 + expensive.evaluations * 11;
+                };
+                for (std::uint64_t tick = 1; tick <= 5; ++tick) {
+                    const auto before = work();
+                    (void)evaluate(tick);
+                    CHECK(work() - before <= sensing.execution->workUnitsPerTick);
+                }
+                CHECK(expensive.evaluations == 2);
+                for (const auto id : {1U, 2U}) {
+                    const auto memory = runtime.ReadPerceptionAtSafePoint(view, *view.Find(Runtime::SceneObjectId{id}));
+                    REQUIRE(memory.HasValue());
+                    CHECK(memory.Value().count == 3);
+                }
                 return;
             }
             if (budgetScenario == BudgetScenario::Rotate) {
