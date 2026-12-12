@@ -603,7 +603,9 @@ add_library(HoroEngine::SaveAutomation ALIAS HoroSaveAutomation)
 target_compile_features(HoroSaveAutomation PUBLIC cxx_std_20)
 target_link_libraries(HoroSaveAutomation PUBLIC HoroEngine::Runtime)
 
-add_library(HoroSaveRepository STATIC EXCLUDE_FROM_ALL runtime/save/SaveRepository.cpp)
+add_library(HoroSaveRepository STATIC EXCLUDE_FROM_ALL
+        runtime/save/SaveRepository.cpp
+        runtime/save/SavePersistentEntity.cpp)
 add_library(HoroEngine::SaveRepository ALIAS HoroSaveRepository)
 target_compile_features(HoroSaveRepository PUBLIC cxx_std_20)
 target_link_libraries(HoroSaveRepository PUBLIC HoroEngine::SaveApi)

@@ -5618,7 +5618,9 @@ add_executable(HoroRuntimeSaveProjectPolicyTests
 )
 target_compile_features(HoroRuntimeSaveProjectPolicyTests PRIVATE cxx_std_20)
 target_link_libraries(HoroRuntimeSaveProjectPolicyTests PRIVATE HoroEngine::Runtime)
-add_executable(HoroRuntimeSaveRepositoryTests unit/runtime/save/SaveRepositoryTests.cpp)
+add_executable(HoroRuntimeSaveRepositoryTests
+        unit/runtime/save/SaveRepositoryTests.cpp
+        unit/runtime/save/SavePersistentEntityTests.cpp)
 target_compile_features(HoroRuntimeSaveRepositoryTests PRIVATE cxx_std_20)
 target_link_libraries(HoroRuntimeSaveRepositoryTests PRIVATE HoroEngine::SaveRepository)
 
