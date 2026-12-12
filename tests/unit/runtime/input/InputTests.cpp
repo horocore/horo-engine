@@ -1180,6 +1180,50 @@ namespace {
         REQUIRE(router.Profile().overrides.front().action == ActionId{"jump"});
     }
 
+    TEST_CASE("Required axes need a binding that can move an analog component", "[unit][runtime][input]") {
+        const InputContextId contextId{"gameplay"};
+        const ActionId action{"move"};
+        for (const auto type : {ActionValueType::Axis1D, ActionValueType::Axis2D}) {
+            CAPTURE(type);
+            const auto component = static_cast<std::uint8_t>(type == ActionValueType::Axis2D);
+            const std::vector muted{KeyBinding(Key::A, 0.0F), KeyBinding(Key::B, -0.0F, component)};
+            InputRouter router;
+            REQUIRE(router.SetActionMap({{action, type, contextId, false, muted}}).HasValue());
+            auto context = router.PushContext(contextId, InputContextKind::Gameplay);
+            RawInputCollector collector;
+            collector.BeginFrame(1);
+            collector.SetKey(Key::A, true);
+            collector.SetKey(Key::B, true);
+            router.BeginFrame(collector.Commit());
+            const auto value = router.ReadActionEvidence(context, action);
+            CHECK(value.value.down);
+            CHECK(value.value.x == 0.0F);
+            CHECK(value.value.y == 0.0F);
+            CHECK_FALSE(value.meaningful);
+
+            const std::array required{ActionDescriptor{action, type, contextId, true, muted}};
+            const auto report = ValidateBindingProfile(required, {});
+            REQUIRE(report.diagnostics.size() == 1);
+            CHECK(report.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+            CHECK(report.diagnostics.front().action == action);
+            const InputBindingProfile restored{.overrides = {{action, {muted.front(), KeyBinding(Key::B, -1.0F, component)}}}};
+            CHECK(ValidateBindingProfile(required, restored).IsValid());
+        }
+    }
+
+    TEST_CASE("A zero scale preserves the press edge of a required digital action", "[unit][runtime][input]") {
+        const InputContextId contextId{"gameplay"};
+        const ActionId action{"jump"};
+        InputRouter router;
+        REQUIRE(router.SetActionMap({{action, ActionValueType::Digital, contextId, true, {KeyBinding(Key::A, 0.0F)}}}).HasValue());
+        auto context = router.PushContext(contextId, InputContextKind::Gameplay);
+        RawInputCollector collector;
+        collector.BeginFrame(1);
+        collector.SetKey(Key::A, true);
+        router.BeginFrame(collector.Commit());
+        CHECK(router.ReadAction(context, action).pressed);
+    }
+
     TEST_CASE("Saved profile validation diagnoses a higher layer without changing live routing", "[unit][runtime][input]") {
         const Horo::Tests::OwnedTestDirectory directory{"horo-input-audit"};
         const BindingProfilePaths paths{directory.Path() / "defaults.json", directory.Path() / "global.json",

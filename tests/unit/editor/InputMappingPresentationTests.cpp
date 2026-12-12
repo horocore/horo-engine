@@ -204,18 +204,16 @@ namespace {
     TEST_CASE("Input Mapping reports required actions missing from a saved profile without applying it", "[editor][input][gui]") {
         MappingFixture fixture;
         fixture.Locale(GENERATE("en-US", "tr-TR"));
-        const Input::ActionId jump{"test.jump"};
-        REQUIRE(fixture.gui.input
-                    .SetActionMap({{jump,
-                                    Input::ActionValueType::Digital,
-                                    Input::InputContextId{"workspace"},
-                                    true,
-                                    {{.kind = Input::BindingControlKind::Key, .key = Input::Key::Space}}}})
-                    .HasValue());
+        const auto type = GENERATE(Input::ActionValueType::Digital, Input::ActionValueType::Axis1D, Input::ActionValueType::Axis2D);
+        const Input::ActionId action{"test.required"};
+        const Input::InputBinding key{.kind = Input::BindingControlKind::Key, .key = Input::Key::Space};
+        REQUIRE(fixture.gui.input.SetActionMap({{action, type, Input::InputContextId{"workspace"}, true, {key}}}).HasValue());
         const auto active = fixture.gui.input.Profile();
         const auto paths = fixture.resolvePaths({});
         REQUIRE(paths.HasValue());
-        const Input::InputBindingProfile saved{.overrides = {{jump, {}}}};
+        Input::InputBindingProfile saved{.overrides = {{action, {}}}};
+        if (type != Input::ActionValueType::Digital)
+            saved.overrides.front().bindings.push_back({.kind = Input::BindingControlKind::Key, .key = Input::Key::A, .scale = 0.0F});
         REQUIRE(Input::SaveBindingProfileAtomically(paths.Value().editorUser, saved).HasValue());
 
         constexpr float Width = 260.0F;
@@ -225,7 +223,9 @@ namespace {
         std::string rendered;
         fixture.Draw(Width, false, &rendered);
         CHECK(rendered.find(kInputMappingTextScope.Text(fixture.gui.localization, "unbound_required_action")) != std::string::npos);
-        CHECK(rendered.find(jump.Value()) != std::string::npos);
+        CHECK(rendered.find(action.Value()) != std::string::npos);
+        CHECK(fixture.gui.input.Profile() == active);
+        CHECK(fixture.gui.input.ReloadProfile(paths.Value()).HasError());
         CHECK(fixture.gui.input.Profile() == active);
         CHECK(Input::LoadBindingProfile(paths.Value().editorUser).Value() == saved);
     }

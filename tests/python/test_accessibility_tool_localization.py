@@ -13,10 +13,14 @@ def test_contrast_tool_copy_is_paired_and_covers_rendered_states() -> None:
                 for locale in ("en-US", "tr-TR")]
     keys = {key.removeprefix(prefix) for key in catalogs[0] if key.startswith(prefix)}
     assert keys == {key.removeprefix(prefix) for key in catalogs[1] if key.startswith(prefix)}
-    source = (ROOT / "src/editor/screens/workspace/panels/accessibility/AccessibilityContrastPanel.cpp").read_text(encoding="utf-8")
-    direct_keys = set(re.findall(r'LocalizedText\((?:context\.)?localization, "([a-z_]+)"\)', source))
-    assert direct_keys <= keys
-    assert {"title", "invalid", "needs_composition", "pass", "fail", "custom", "theme", "large_hint"} <= keys
+    folder = ROOT / "src/editor/screens/workspace/panels/accessibility"
+    view = (folder / "AccessibilityContrastView.cpp").read_text(encoding="utf-8")
+    # Include keys selected by ternaries and history arrays before the lookup.
+    rendered = set(re.findall(r'"([a-z][a-z0-9_]*)"', view))
+    assert {"invalid", "needs_composition", "pass", "fail", "custom", "theme", "large_hint",
+            "controls_focus_history", "controls_history_named", "controls_history_no_focus"} <= rendered
+    assert rendered <= keys
+    assert "title" in keys
     assert {"preview_label", "preview_off", "preview_protanopia", "preview_deuteranopia", "preview_tritanopia",
             "preview_achromatopsia", "preview_unavailable"} <= keys
     assert {"controls_start", "controls_stop", "controls_unavailable", "controls_waiting", "controls_incomplete",

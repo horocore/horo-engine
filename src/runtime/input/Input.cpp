@@ -408,10 +408,14 @@ namespace Horo::Input {
                 (bindings.size() > MaximumAccessibilityBindingsPerAction || action.id.Value().size() > MaximumAccessibilityActionIdBytes))
                 report.diagnostics.emplace_back(InvalidAccessibility, action.id,
                                                 "Accessibility mapping exceeds its bounded action identity or binding inventory.");
-            if (action.required && bindings.empty())
+            // Zero scale suppresses axis values but leaves digital press and release edges intact.
+            const auto contributes = [&action](const InputBinding &binding) {
+                return action.valueType == ActionValueType::Digital || binding.scale != 0.0F;
+            };
+            if (action.required && std::ranges::none_of(bindings, contributes))
                 report.diagnostics.emplace_back(RequiredActionUnbound, action.id,
-                                                std::format("Required action '{}' has no binding in context '{}'.", action.id.Value(),
-                                                            action.context.Value()));
+                                                std::format("Required action '{}' has no effective binding in context '{}'.",
+                                                            action.id.Value(), action.context.Value()));
             for (const InputBinding &binding : bindings) {
                 if (binding.kind == BindingControlKind::GyroscopeAxis && action.valueType == ActionValueType::Digital)
                     report.diagnostics.emplace_back(UnsupportedControl, action.id, "Gyroscope bindings require an analog rate action.");
