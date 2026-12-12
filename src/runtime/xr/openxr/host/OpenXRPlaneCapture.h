@@ -34,7 +34,7 @@ namespace Horo::XR::OpenXRInternal {
 
         /** @brief Copies the currently eligible immutable portable batch.
          * @param scope Exact still-consented scope.
-         * @param now Runtime-clock cutoff used for expiry.
+         * @param now Current runtime-clock cutoff, at or after the last read and producer advance.
          * @return Current complete portable observations or typed absence/staleness. */
         [[nodiscard]] Result<XRPlaneSnapshot> Read(const XRPlaneScope &scope, XRRuntimeTime now) const;
 
@@ -97,6 +97,7 @@ namespace Horo::XR::OpenXRInternal {
         XrSpatialSnapshotEXT snapshot_{XR_NULL_HANDLE};
         XRRuntimeTime lastRequest_;
         XRRuntimeTime lastCutoff_;
+        mutable XRRuntimeTime lastReadAt_;
         std::array<PlaneSlot, XRPlaneSnapshot::MaximumPlanes> slots_{};
         bool explicitlyRevoked_{};
         mutable bool busy_{};

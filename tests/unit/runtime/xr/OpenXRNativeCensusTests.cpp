@@ -932,6 +932,21 @@ namespace Horo::Tests::OpenXR {
             CHECK_FALSE(script.hasSnapshot);
             noPublication(121);
 
+            SECTION("expired geometry cannot be read at an earlier cutoff") {
+                const auto expired = capture.Read(scope, time(142));
+                const auto replayed = capture.Read(scope, time(141));
+                const auto advanced = advance(141);
+                const auto reversed = capture.Read(scope, time(141));
+                const auto current = capture.Read(scope, time(142));
+                REQUIRE(capture.Close().HasValue());
+                RequireFailureIdentity(expired, XRErrors::TrackingSnapshotStale);
+                RequireFailureIdentity(replayed, XRErrors::TimeDomainIncompatible);
+                REQUIRE(advanced.HasValue());
+                CHECK(advanced.Value());
+                RequireFailureIdentity(reversed, XRErrors::TimeDomainIncompatible);
+                REQUIRE(current.HasValue());
+                CHECK(current.Value().SampledAt() == time(141));
+            }
             SECTION("malformed pending poll withdraws preceding geometry and retains its future for cancellation") {
                 script.ready = false;
                 script.malformedPoll = true;

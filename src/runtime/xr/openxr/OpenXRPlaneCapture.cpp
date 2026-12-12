@@ -118,6 +118,7 @@ namespace Horo::XR::OpenXRInternal {
         world_ = world;
         incarnation_ = owner.Value().incarnation;
         lastCutoff_ = now;
+        lastReadAt_ = {};
         auto started = BeginContext(current.Value(), now);
         if (auto withdrawn = CheckWithdrawal(started.HasError() ? &started.ErrorValue() : nullptr))
             started = Result<void>::Failure(std::move(*withdrawn));
@@ -350,6 +351,11 @@ namespace Horo::XR::OpenXRInternal {
             return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::IdentityStale));
         if (!ConsentCurrent())
             return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::PermissionDenied));
+        if (scope != scope_)
+            return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::IdentityStale));
+        if (!now.IsValid() || now < lastCutoff_ || now < lastReadAt_)
+            return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+        lastReadAt_ = now;
         return publication_.Read(scope, now);
     }
 
