@@ -96,10 +96,11 @@ to the guard under `game.example.guard` and supplies the current target
 observation. The beacon publishes
 the target's live entity generation and position after each fixed update.
 The Lua behavior submits one follow request, retains its opaque handle, and
-cancels when the signal stops or its target generation changes. If two distinct
-targets publish on the same channel in one step, the guard stops following.
-Check the channel fields on the beacons. Once only one target reports, the
-guard starts its normal reaction delay again.
+cancels when the signal stops or its target generation changes. The guard
+also stops if one channel reports different targets or conflicting positions
+for the same target within one step. Identical reports count as one observation.
+A target may move between steps. Once the channel reports a single unambiguous
+observation, the guard starts its normal reaction delay again.
 In Editor Play, the guard uses the player's reaction time multiplier to delay
 acquiring a newly observed target. The authored `assist_reaction_seconds`
 field sets the added delay per unit above the neutral multiplier of 1.

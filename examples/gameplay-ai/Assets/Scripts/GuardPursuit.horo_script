@@ -17,6 +17,10 @@ local function same_entity(a, b)
     return a.index == b.index and a.generation == b.generation
 end
 
+local function same_observation(a, b)
+    return same_entity(a, b) and a.x == b.x and a.y == b.y and a.z == b.z
+end
+
 local function on_event(ctx, event)
     if event.type_id ~= "game.example.guard.target" or event.schema_version ~= 1 then
         return
@@ -25,7 +29,7 @@ local function on_event(ctx, event)
     if fields.channel == ctx.fields.get("channel")
         and math.type(fields.index) == "integer" and math.type(fields.generation) == "integer"
         and type(fields.x) == "number" and type(fields.y) == "number" and type(fields.z) == "number" then
-        if observed and not same_entity(observed, fields) then
+        if observed and not same_observation(observed, fields) then
             ambiguous = true
         end
         observed = fields

@@ -7,6 +7,7 @@
 #include "Horo/Gameplay/GameplayFormationMovement.h"
 #include "Horo/Gameplay/GameplayNavigationContext.h"
 #include "Horo/Gameplay/LuaBehavior.h"
+#include "Horo/Gameplay/NativeBehavior.h"
 #include "Horo/Platform/DynamicLibrary.h"
 #include "navigation/NavigationCoordinatorTestFixtures.h"
 #ifdef HORO_TEST_NAVIGATION_DETOUR
@@ -131,6 +132,32 @@ namespace {
         REQUIRE(runtime.HasValue());
         return {std::move(scene), std::move(runtime).Value()};
     }
+
+    /** @brief Reports two positions for one entity for five steps, then repeats one consistent observation. */
+    class ConflictingPositionBeacon final : public IBehaviorInstance {
+    public:
+        void OnFixedUpdate(BehaviorContext &context, FixedDeltaTime) override {
+            if (context.LocalTransform().HasError())
+                return;
+            const auto entity = context.Entity();
+            ++step_;
+            for (const double x : {step_ <= 5 ? 8.0 : 9.0, 9.0}) {
+                GameplayEvent event{GameplayEventTypeId{"game.example.guard.target"},
+                                    1,
+                                    std::nullopt,
+                                    {{"channel", std::string{"test guard"}},
+                                     {"index", static_cast<std::int64_t>(entity.index)},
+                                     {"generation", static_cast<std::int64_t>(entity.generation)},
+                                     {"x", x},
+                                     {"y", 0.0},
+                                     {"z", 9.0}}};
+                CHECK(context.Publish(std::move(event)).HasValue());
+            }
+        }
+
+    private:
+        int step_{};
+    };
 
     /** @brief Places the shipped pursuit behavior and one or two same-channel beacons on root entities. */
     Runtime::RuntimeSceneDefinition GuardPursuitScene(const BehaviorTypeId &pursuit, const BehaviorTypeId &beacon, bool conflict) {
@@ -611,9 +638,11 @@ TEST_CASE("guard pursuit respects fixed-step reaction assists and its existing N
         NoPreferences,
         Delayed,
         NavigationWithheld,
-        ConflictingBeacons
+        ConflictingBeacons,
+        ConflictingPositions
     };
-    const auto mode = GENERATE(Mode::NoPreferences, Mode::Delayed, Mode::NavigationWithheld, Mode::ConflictingBeacons);
+    const auto mode = GENERATE(Mode::NoPreferences, Mode::Delayed, Mode::NavigationWithheld, Mode::ConflictingBeacons,
+                               Mode::ConflictingPositions);
     const GameplayAssistPreferences assists{.reactionTimeMultiplier = 3.0F};
     constexpr FixedDeltaTime delta{0.125};
     Fixture fixture("game.example.guard");
@@ -627,7 +656,9 @@ TEST_CASE("guard pursuit respects fixed-step reaction assists and its existing N
     auto beacon = HoroGeneratedBehaviorDescriptor_GuardTargetBeacon();
     const auto definition = GuardPursuitScene(pursuit, beacon.typeId, mode == Mode::ConflictingBeacons);
     BehaviorRegistry registry;
-    REQUIRE(registry.Register({std::move(beacon), HoroGeneratedBehaviorFactory_GuardTargetBeacon()}).HasValue());
+    const auto factory = mode == Mode::ConflictingPositions ? MakeNativeBehaviorFactoryBinding<ConflictingPositionBeacon>()
+                                                           : HoroGeneratedBehaviorFactory_GuardTargetBeacon();
+    REQUIRE(registry.Register({std::move(beacon), factory}).HasValue());
     REQUIRE(registry.Register(program.Value()->Registration()).HasValue());
     REQUIRE(registry.Freeze().HasValue());
     auto scene = Runtime::RuntimeScene::Create(definition, Runtime::SceneRuntimeId{fixture.binding.scene.Value()});
@@ -645,11 +676,13 @@ TEST_CASE("guard pursuit respects fixed-step reaction assists and its existing N
     const auto tick = [&runtime, &assists, mode, delta] {
         REQUIRE(runtime.Value()->FixedUpdate({}, delta, nullptr, mode == Mode::NoPreferences ? nullptr : &assists).HasValue());
     };
-    if (conflict) {
+    if (conflict || mode == Mode::ConflictingPositions) {
         for (int step = 0; step < 5; ++step) {
             tick();
             REQUIRE(fixture.movement->Status().state == NavigationMovementState::Idle);
         }
+    }
+    if (conflict) {
         const auto other = scene.Value()->View().Find(Runtime::SceneObjectId{3});
         REQUIRE(other);
         Runtime::SceneCommandBuffer remove;
