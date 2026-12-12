@@ -1974,6 +1974,11 @@ namespace Horo::Application::Internal {
             if (live.attachment)
                 return state.PollLiveAttachment();
             const auto parent = state.scene.ActiveScene();
+            // A prepared load owns its original parent incarnation and cannot attach to a future Scene.
+            if (!parent && live.prepared) {
+                const auto &reason = live.demand->IsWithdrawn() ? WS::WorldArtifactErrors::Cancelled : WS::WorldArtifactErrors::Stale;
+                return state.RejectLive(MakeError(reason));
+            }
             if (!parent)
                 return Result<Stage>::Failure(MakeError(WS::WorldArtifactErrors::Stale));
             if (live.prepared)

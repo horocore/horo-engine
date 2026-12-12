@@ -1260,6 +1260,80 @@ namespace Horo::WorldCook {
         }
     }
 
+    TEST_CASE("Mounted prepared asset charges drain when the parent unloads before attachment",
+              "[world_cook][native][mounted_world][live_cell][assets]") {
+        Fixture fixture{false, false};
+        const A::AssetDependency mesh{Asset(8), T::Type("core.mesh")};
+        fixture.inputs.front().source.dependencies = {&mesh, 1};
+        fixture.baseArtifacts.push_back(T::MakePayload(mesh.id, 16));
+        fixture.dependencyArtifacts.push_back({mesh.id, T::DigestOf(fixture.baseArtifacts.front()), 1, {}});
+        fixture.packages = Fixture::Packages(true);
+        const auto published = fixture.Publish();
+        REQUIRE(published.HasValue());
+        REQUIRE(published.Value().publication);
+        const auto release = fixture.Release();
+        const auto identity = fixture.inputs.front().expected;
+        const CommittedWorldInitialCell request{identity.cell, {900}, identity.scene, identity.revision};
+        const auto bytes = fixture.baseArtifacts.front().size();
+        const MountedWorldLiveLimits limits{20'000'000, 1'000'000, 4, 1, bytes, 1};
+        const CommittedWorldSelection selection{release.targetRoot,
+                                                release.target,
+                                                published.Value().publication->manifestDigest,
+                                                release.indexArtifact,
+                                                release.dependencyArtifact,
+                                                Math::WorldCoordinate64::FromMillimeters(0, 0, 0),
+                                                {},
+                                                CommittedWorldLiveSelection{limits, std::nullopt}};
+        JobSystem jobs{JobSystemConfig{1, 4}};
+        A::MemoryAssetProvider provider;
+        A::AssetLoadService loads{jobs, provider};
+        A::AssetRegistry registry;
+        const A::AssetRecord record{mesh.id, mesh.expectedType, ProjectPath::Parse("assets/cell.obj").Value(),
+                                    ProjectPath::Parse("assets/cell.obj.horo").Value()};
+        REQUIRE(registry.Publish({record}).status == A::AssetRegistryBuildStatus::Complete);
+        S::RuntimeSceneService scene{registry, loads, S::RuntimeSceneAssetLimits{}, S::SceneRuntimeId{101}};
+        const auto definition = S::SceneDefinitionBuilder{{99}, {1}}.Build().Value();
+        const HeadlessSceneLoadBoundary boundary{{}, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+        REQUIRE(PrepareHeadlessSceneAtLoadBoundary(scene, definition, boundary).HasValue());
+        auto mount = MountedWorld::Prepare(NativeDurableFileSystem{}, selection, 5, scene).Value();
+        DeterministicClock clock;
+        auto host = S::RuntimeHost::Create(clock).Value();
+        auto driver = std::make_unique<MountedCellDriver>(*mount, scene);
+        auto &progress = *driver;
+        REQUIRE(host->AddParticipant(std::move(driver)).HasValue());
+        REQUIRE(mount->BindLiveCell(host->DispatchSource(), jobs, limits, registry.Snapshot()).HasValue());
+        REQUIRE(host->Startup().HasValue());
+        const auto frame = [&] {
+            clock.Advance(Duration::FromMilliseconds(17));
+            REQUIRE(host->RunFrame().HasValue());
+        };
+        REQUIRE(mount->RequestLiveCell(request).HasValue());
+        frame();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (progress.last.HasValue() && progress.last.Value() == Stage::Loading && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            frame();
+        }
+        REQUIRE(progress.last.HasValue());
+        REQUIRE(progress.last.Value() == Stage::Prepared);
+        REQUIRE(mount->InspectLiveAssetBytes().Value() == bytes);
+
+        progress.advanceMount = false;
+        REQUIRE(scene.QueueUnload().HasValue());
+        frame();
+        REQUIRE_FALSE(scene.ActiveScene());
+        const bool withdraw = GENERATE(false, true);
+        if (withdraw)
+            REQUIRE(mount->WithdrawLiveCell(request.occurrence).HasValue());
+        progress.advanceMount = true;
+        frame();
+        W::TestSupport::RequireError(progress.last, withdraw ? W::WorldArtifactErrors::Cancelled : W::WorldArtifactErrors::Stale);
+        CHECK(mount->InspectLiveAssetBytes().Value() == 0);
+        frame();
+        REQUIRE(progress.last.HasValue());
+        CHECK(progress.last.Value() == Stage::Idle);
+    }
+
     TEST_CASE("Mounted live cells charge one committed allocation and retire it after the last native detach",
               "[world_cook][native][mounted_world][live_cell]") {
         auto runtime = Physics::PhysicsRuntime::Create(Physics::PhysicsRuntimeMode::Canonical);
