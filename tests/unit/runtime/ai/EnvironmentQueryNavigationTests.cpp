@@ -239,6 +239,15 @@ namespace Horo::AI {
             std::array evidence{Examples::GuardCoverObservation{candidates.Value()[1].handle, reachable, hidden},
                                 Examples::GuardCoverObservation{candidates.Value()[0].handle, reachable, hidden}};
 
+            std::array duplicate{evidence[0], evidence[0]};
+            duplicate[1].visibility.filter = true;
+            const auto rejected = Examples::TrySelectGuardCover(cover, view, second, duplicate, contention);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == AIErrors::EnvironmentQueryIdentityConflict.code.Value());
+            const auto stillFree = cover.Score(view, duplicate[0].cover, reachable, hidden, contention);
+            REQUIRE(stillFree.HasValue());
+            CHECK(stillFree.Value().back().filter == true);
+
             const auto winner = Examples::TrySelectGuardCover(cover, view, first, evidence, contention);
             REQUIRE(winner.HasValue());
             REQUIRE(winner.Value());

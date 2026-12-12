@@ -41,7 +41,7 @@ namespace Horo::Examples {
      * @param cover Scene-owned cover inventory.
      * @param scene Current Scene publication on the owner lane.
      * @param guard Exact live guard that will own the reservation.
-     * @param observations Current provider evidence for the captured cover points.
+     * @param observations Current provider evidence with at most one observation per authored cover point.
      * @param contentionStage Distinct scoring stage reserved for cover contention.
      * @return The reserved destination, empty when no candidate qualifies, or a typed stale/invalid result.
      * @details Equal Navigation costs prefer the lower authored cover ID. The caller releases the exact receipt

@@ -4,6 +4,7 @@
 #include "Horo/Math/SceneMath.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace Horo::Examples {
@@ -60,6 +61,14 @@ namespace Horo::Examples {
         using Selection = Result<std::optional<GuardCoverSelection>>;
         if (observations.size() > Gameplay::TacticalCoverRegistry::MaximumPoints)
             return Selection::Failure(MakeError(AI::AIErrors::EnvironmentQueryLimitExceeded));
+        std::array<Gameplay::TacticalCoverId, Gameplay::TacticalCoverRegistry::MaximumPoints> identities;
+        const auto observed = std::span{identities}.first(observations.size());
+        std::ranges::transform(observations, observed.begin(), [](const auto &observation) {
+            return observation.cover.id;
+        });
+        std::ranges::sort(observed);
+        if (std::ranges::adjacent_find(observed) != observed.end())
+            return Selection::Failure(MakeError(AI::AIErrors::EnvironmentQueryIdentityConflict));
         const GuardCoverObservation *best{};
         double bestCost{};
         for (const auto &observation : observations) {
