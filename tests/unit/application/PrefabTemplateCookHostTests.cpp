@@ -390,6 +390,36 @@ TEST_CASE("Host prefab cook preserves portable semantics across targets and prof
     CHECK(retained.Value().manifestDigest == changedProfile.Value().generation.manifestDigest);
 }
 
+TEST_CASE("An empty prefab cook target cannot start a publication attempt or displace a warm generation",
+          "[native][prefab-cook][host][template][target]") {
+    HostFixture fixture;
+    fixture.request.runtimePrefabRoots = {fixture.prefabId};
+    auto host = fixture.MakeHost();
+    const auto first = host.Cook(fixture.request);
+    REQUIRE(first.HasValue());
+
+    auto &assets = fixture.request.assets;
+    const auto target = assets.target;
+    const auto nextPublication = assets.newPublicationOperationId;
+    unsigned attempts{};
+    assets.newPublicationOperationId = [&] {
+        ++attempts;
+        return nextPublication();
+    };
+    assets.target = {};
+    const auto rejected = host.Cook(fixture.request);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == AssetCookTargetErrors::Invalid.code.Value());
+    CHECK(attempts == 0);
+    fixture.AssertRetained(first.Value().generation);
+
+    assets.target = target;
+    const auto retry = host.Cook(fixture.request);
+    REQUIRE(retry.HasValue());
+    CHECK(retry.Value().cacheHits == first.Value().generation.artifactCount);
+    CHECK(retry.Value().generation.manifestDigest == first.Value().generation.manifestDigest);
+}
+
 TEST_CASE("Dynamic template keys bind changed resource cooker settings with identical source and registry inputs",
           "[native][prefab-cook][host][template][cache]") {
     HostFixture fixture;

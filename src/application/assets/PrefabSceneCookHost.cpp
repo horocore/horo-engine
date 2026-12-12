@@ -135,6 +135,8 @@ namespace Horo::Application {
         auto result = [&]() -> Result<Assets::AssetCookReport> {
             if (cancellation.IsCancellationRequested())
                 return Result<Assets::AssetCookReport>::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
+            if (!request.assets.target.IsValid())
+                return Result<Assets::AssetCookReport>::Failure(MakeError(AssetCookTargetErrors::Invalid));
             if (!catalog_ || !request.assets.publicationFiles || !request.assets.newPublicationOperationId ||
                 request.runtimePrefabRoots.size() > request.assets.limits.maximumAssets)
                 return Result<Assets::AssetCookReport>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
