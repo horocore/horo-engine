@@ -929,6 +929,7 @@ horo_configure_target_header_boundary(HoroAudioDsp PUBLIC_HEADERS
 # Resident playback and its explicit host-context lifetime opt-in share this boundary.
 horo_configure_target_header_boundary(HoroAudioPlayback PUBLIC_HEADERS
     Horo/Audio/AudioVoicePlayback.h
+    Horo/Audio/AudioMusicPlaylist.h
     Horo/Audio/AudioRepeatedPlayback.h
 )
 # Voice retirement facts stay with the render owner; frontend snapshots copy them after detachment.

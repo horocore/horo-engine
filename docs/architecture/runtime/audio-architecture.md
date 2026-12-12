@@ -1709,6 +1709,20 @@ discontinuity requires a new timeline and anchor. The mapper admits up to 256
 tempo points and 1024 requested boundaries without changing existing command or
 serialized formats.
 
+`AudioMusicPlaylist` in HoroAudioPlayback renders an ordered list of up to 64
+prepared stereo package streams at the timeline rate. The host resolves encoder
+delay, padding and authored trims to half-open decoded frame intervals and admits
+a distinct seekable stream for each section. Loop passes are runtime policy.
+They use worker-side loop positioning without modifying cooked loop metadata.
+The default joins sections exactly. An explicit outgoing overlap consumes the
+incoming prefix once, with linear gain advancing from 1/N to 1 across N frames.
+Three-way overlaps are rejected. The cursor counts frames across passes within
+one section. Seek repositions both sides of an overlap and preserves pause.
+Insufficient prefetch leaves the unread suffix silent and holds both cursors.
+The host pumps workers, stops failed streams, detaches playback before releasing
+the playlist, then retires the streams. Timeline validation is shared with the
+music clock. Existing command, timeline and serialized layouts are unchanged.
+
 `AudioMusicTransitionScheduler` in HoroAudioCommands adds one control-owned pending
 transition per transport timeline. Existing command and persisted formats are unchanged.
 The Audio owner supplies a nondecreasing window of at most 1024 mapped sample points

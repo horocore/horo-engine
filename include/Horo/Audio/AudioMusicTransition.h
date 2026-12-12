@@ -23,6 +23,13 @@ namespace Horo::Audio {
         std::uint64_t discontinuityRevision{};
         std::uint32_t sampleRate{};
         bool operator==(const AudioMusicTimeline &) const = default;
+
+        /** @brief Check the shared timeline contract. @return True for a coherent scope, clock and transport generation. */
+        [[nodiscard]] bool IsValid() const noexcept {
+            return transport.IsValid() && transport.owner == scope.owner && scope.scene.IsValid() && scope.scene.owner == scope.owner &&
+                   definitionRevision != 0 && scope.epoch != 0 && clockGeneration != 0 && discontinuityRevision != 0 &&
+                   sampleRate != 0 && sampleRate <= MaximumAudioSampleRate;
+        }
     };
 
     /** @brief Exact occurrence identity for retry and cancellation across discontinuities. */

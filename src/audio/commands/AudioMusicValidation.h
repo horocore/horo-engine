@@ -11,10 +11,7 @@ namespace Horo::Audio::Detail {
     inline AudioMusicClockStatus CheckMusicClock(const AudioMusicTimeline &timeline, const AudioSampleClock &clock,
                                                  const std::uint64_t lastFrame) noexcept {
         const auto &scope = timeline.scope;
-        if (!timeline.transport.IsValid() || timeline.transport.owner != scope.owner || !scope.scene.IsValid() ||
-            scope.scene.owner != scope.owner || !timeline.definitionRevision || !scope.epoch || !timeline.clockGeneration ||
-            !timeline.discontinuityRevision || !timeline.sampleRate || timeline.sampleRate > MaximumAudioSampleRate ||
-            !clock.observedAt.clockDomain || clock.state > AudioSampleClockState::Paused)
+        if (!timeline.IsValid() || !clock.observedAt.clockDomain || clock.state > AudioSampleClockState::Paused)
             return AudioMusicClockStatus::InvalidClock;
         if (clock.owner != scope.owner || clock.epoch != scope.epoch || clock.generation != timeline.clockGeneration ||
             clock.discontinuityRevision != timeline.discontinuityRevision || clock.sampleRate != timeline.sampleRate ||
