@@ -88,6 +88,7 @@ namespace Horo::Editor {
         Runtime::Ui::UiLogicalRect bounds;
         Runtime::Ui::UiLayoutMeasurement measurement;
         std::optional<UiCanvasPreviewSurface> surface;
+        Runtime::Ui::UiLogicalRect hitTest{bounds}; /**< Initial layout target including padding and borders, excluding margin. */
     };
 
     /** @brief Advisory about one initial focus participant before runtime target expansion and clipping. */

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <imgui_internal.h>
 #include <limits>
+#include <string_view>
 
 using namespace Horo::Editor;
 using namespace Horo::Editor::Tests::UiCanvasRendering;
@@ -449,6 +450,42 @@ TEST_CASE("Canvas presentation publishes a save intent fenced to the visible doc
     UiCanvasWorkspaceAction inactive;
     CHECK_FALSE(view.Draw(nullptr, inactive));
     CHECK(inactive.kind == UiCanvasActionKind::None);
+}
+
+TEST_CASE("Canvas pointer selection includes the padded target outside its content", "[editor][ui][canvas][render]") {
+    UiRenderHarness harness;
+    auto source = SelectedSource();
+    source.root = source.selection;
+    auto &preview = source.preview.layout.emplace();
+    preview.viewport.pixelExtent = {100, 100};
+    preview.canvas.pixelExtent = preview.viewport.pixelExtent;
+    preview.canvas.logicalExtent = {6400, 6400};
+    SerializedUiId bytes{};
+    bytes.back() = 4;
+    const auto button = UiElementId::Create(bytes).Value();
+    preview.boxes.push_back({.element = button, .bounds = {{3200, 3200}, {1280, 1280}}, .hitTest = {{640, 640}, {5120, 5120}}});
+    UiCanvasDocumentView view{harness.context};
+    for (int frame = 0; frame < 3; ++frame)
+        REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    ImGuiWindow *previewWindow = nullptr;
+    for (auto *window : GImGui->Windows)
+        if (std::string_view{window->Name}.find("/canvas_preview_") != std::string_view::npos)
+            previewWindow = window;
+    REQUIRE(previewWindow);
+    auto &io = ImGui::GetIO();
+    const bool insidePadding = GENERATE(true, false);
+    const float offset = previewWindow->Size.y * (insidePadding ? 0.3F : 0.05F);
+    io.AddMousePosEvent(previewWindow->Pos.x + offset, previewWindow->Pos.y + offset);
+    REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    const auto action = DrawCanvas(view, source);
+    if (insidePadding) {
+        REQUIRE(action.kind == UiCanvasActionKind::Select);
+        CHECK(action.element == button);
+        CHECK(action.document == source.identity.instance);
+    } else {
+        CHECK(action.kind == UiCanvasActionKind::None);
+    }
 }
 
 TEST_CASE("Canvas preview input controls publish combined capabilities and restore device defaults", "[editor][ui][canvas][render]") {

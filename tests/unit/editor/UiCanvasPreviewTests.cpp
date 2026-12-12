@@ -705,6 +705,12 @@ TEST_CASE("Canvas focus target advisories use the initial hit box including padd
     state.userScalePercent = GENERATE(50, 100, 200);
     const auto preview = BuildUiCanvasPreview(source, state, instance);
     REQUIRE(preview.HasValue());
+    const auto &padded = preview.Value().boxes.at(2);
+    CHECK(padded.element == Id<UiElementId>(6));
+    CHECK(padded.bounds.extent == UiLogicalExtent{floor - 8 * unit, floor - 8 * unit});
+    CHECK(padded.hitTest.extent == UiLogicalExtent{floor, floor});
+    CHECK(padded.hitTest.origin.x == padded.bounds.origin.x - 4 * unit);
+    CHECK(padded.hitTest.origin.y == padded.bounds.origin.y - 4 * unit);
     const auto &issues = preview.Value().smallTargets;
     REQUIRE(issues.size() == 2);
     CHECK(issues[0].position == 1);

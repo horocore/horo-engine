@@ -482,6 +482,7 @@ namespace Horo::Editor {
                 if (element.HasError())
                     return Result<UiCanvasPreview>::Failure(element.ErrorValue());
                 auto &box = result.boxes.emplace_back(element.Value().id, record.arrangement.contentBox, record.measurement);
+                box.hitTest = record.arrangement.hitTest;
                 if (!values.paint.empty()) {
                     const auto match = std::ranges::lower_bound(descriptors, record.element, {}, &UiLayoutElementDescriptor::element);
                     if (match == descriptors.end() || match->element != record.element)

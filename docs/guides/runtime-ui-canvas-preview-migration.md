@@ -6,6 +6,12 @@ Desktop (1920x1080, 1x), phone (1170x2532, 3x) and tablet (2048x2732, 2x) eviden
 
 The preview UI scale slider supplies the virtual viewport's user scale from 50% to 300% in five-point steps. Runtime UI combines it with the authored scale during canvas resolution and selects responsive profiles from the resulting logical extent. It leaves physical pixels, text-only scale and the saved document untouched. Editor zoom only magnifies the resulting view.
 
+Pointer selection uses the same initial layout hit box as the size advisory.
+Padding and borders participate. The right and bottom edges are exclusive,
+so adjacent controls do not both own a shared edge. When the selected
+target differs from its content rectangle the preview outlines both.
+Move and resize gestures continue to use content geometry.
+
 Use **Inspect next small focus target** to step through the initial focus order, wrapping to the first flagged item. The inspector compares both dimensions of the layout hit box, including borders and padding, with the product default of 24 DIP. A hidden or disabled branch is excluded by the runtime focus graph. Review the selected element's width, height and padding before editing. This advisory covers all initial focus participants including custom focusable elements. Runtime control expansion, extra hit margins, transforms, scrolling and clipping can still change the presented area. Verify final interaction in the running view.
 
 Turn on **Preview high contrast** to apply the runtime high-contrast layer alongside the authored control states. A loaded theme can change layout as well as color. Select a surface such as a panel to compare the inspector's linear RGBA fill and opacity before and after the change. These values come from the theme projection before compositing. The canvas remains a wireframe. Without a loaded style registry the inspector omits the surface readout. The option belongs to the workspace and leaves the saved document and editor theme unchanged.

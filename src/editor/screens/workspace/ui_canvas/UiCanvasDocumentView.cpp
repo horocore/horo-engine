@@ -329,11 +329,16 @@ namespace Horo::Editor {
                 const float y = point({0, state.horizontalGuides[i]}).y;
                 draw->AddLine({start.x, y}, {start.x + available.x, y}, accent);
             }
+            const auto outline = [&](const Runtime::Ui::UiLogicalRect &bounds, const ImU32 tint) {
+                const auto a = point(bounds.origin);
+                const ImVec2 b{a.x + static_cast<float>(bounds.extent.width) * scale,
+                               a.y + static_cast<float>(bounds.extent.height) * scale};
+                draw->AddRect(a, b, tint);
+            };
             for (const auto &box : preview.boxes) {
-                const auto a = point(box.bounds.origin);
-                const ImVec2 b{a.x + static_cast<float>(box.bounds.extent.width) * scale,
-                               a.y + static_cast<float>(box.bounds.extent.height) * scale};
-                draw->AddRect(a, b, box.element == document.selection ? accent : color);
+                outline(box.bounds, box.element == document.selection ? accent : color);
+                if (box.element == document.selection && box.hitTest != box.bounds)
+                    outline(box.hitTest, accent);
             }
             return {origin, scale};
         }
@@ -443,10 +448,10 @@ namespace Horo::Editor {
         }
         const auto &boxes = document.preview.layout->boxes;
         const auto hit = std::find_if(boxes.rbegin(), boxes.rend(), [&](const auto &box) {
-            const float x = origin.x + static_cast<float>(box.bounds.origin.x) * scale;
-            const float y = origin.y + static_cast<float>(box.bounds.origin.y) * scale;
-            return mouse.x >= x && mouse.y >= y && mouse.x <= x + static_cast<float>(box.bounds.extent.width) * scale &&
-                   mouse.y <= y + static_cast<float>(box.bounds.extent.height) * scale;
+            const float x = origin.x + static_cast<float>(box.hitTest.origin.x) * scale;
+            const float y = origin.y + static_cast<float>(box.hitTest.origin.y) * scale;
+            return mouse.x >= x && mouse.y >= y && mouse.x < x + static_cast<float>(box.hitTest.extent.width) * scale &&
+                   mouse.y < y + static_cast<float>(box.hitTest.extent.height) * scale;
         });
         if (hit == boxes.rend())
             return;
