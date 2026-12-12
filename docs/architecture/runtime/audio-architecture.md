@@ -289,6 +289,14 @@ a bounded admitted resampler plan.
 
 ### Resampler admission and implementation boundary
 
+Hosts may explicitly prepare `SpeakerLayoutConverter` for same-rate mono,
+stereo, 5.1 and 7.1 speaker blocks. Matrix version 1 follows speaker roles
+across channel permutations. A stereo fold weights center and same-side
+surrounds by 1/√2. Mono averages that fold. A 7.1 to 5.1 fold sends each back
+channel to its corresponding side with weight 1/√2. Each row whose absolute
+weights sum above unity is normalized. LFE maps only to LFE. Unmatched
+upmix outputs stay silent. Device negotiation remains explicit.
+
 `HoroAudioApi` owns `AudioResamplerPlan`: immutable control-thread metadata, not a
 device, callback, state allocator or working audio renderer. `Prepare` owns a copy
 of the request and reserves per-instance sample-product, history-byte and

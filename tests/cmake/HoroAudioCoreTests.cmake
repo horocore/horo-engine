@@ -123,6 +123,7 @@ add_executable(HoroCoreAudioDspTests
     support/AllocationProbe.cpp
     unit/runtime/audio/CoreAudioDSPNodeTests.cpp
     unit/runtime/audio/SidechainDuckNodeTests.cpp
+    unit/runtime/audio/SpeakerLayoutConverterTests.cpp
     unit/runtime/audio/CoreStereoSpatialRendererTests.cpp
 )
 target_include_directories(HoroCoreAudioDspTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
