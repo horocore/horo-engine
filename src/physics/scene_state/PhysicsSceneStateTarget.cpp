@@ -42,7 +42,12 @@ namespace Horo::Physics::Detail {
         if (!candidate_->characterBindings_.empty() || candidate_->character_->ActiveControllerCount() != 0)
             return Result<void>::Failure(
                 MakeError(PhysicsErrors::OperationUnsupported, "Canonical Physics Save does not yet own Character continuation."));
-        if (candidate_->character_->PublishedTick().completedTick != candidate_->physics_->PublishedTick().completedTick)
+        const auto &peer = candidate_->character_->Descriptor();
+        const auto &activation = candidate_->evidence_;
+        if (peer.sceneGeneration != scene_.value || peer.physicsWorld != candidate_->physics_->Identity() ||
+            peer.collisionFilterGeneration != activation.collisionFilterGeneration ||
+            peer.originGeneration != activation.originGeneration ||
+            candidate_->character_->PublishedTick().completedTick != candidate_->physics_->PublishedTick().completedTick)
             return Result<void>::Failure(MakeError(PhysicsErrors::QuerySnapshotStale));
         return Result<void>::Success();
     }
