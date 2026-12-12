@@ -170,8 +170,14 @@ layout, codec, page size in bytes, active limits and manifest digest. It
 retains no source pixels, provider or pack bytes. The owner must check
 freshness again before consuming a prepared binding.
 
-A worker completes a move-only reservation against its exact manifest digest,
-coordinate and operation ID. Full Assets loads and page reservations share
+The persistent asset ID and manifest digest identify content. A live
+`PageGenerationId` additionally identifies one opening of the provider.
+Reopening byte-identical content issues a distinct identity. Requests and
+results copy this weak identity without extending the lifetime of the packs.
+A worker completes a move-only reservation against its provider identity,
+coordinate and operation ID. At the owner safe point, `Matches` checks the
+current pending request, provider lifetime and exact decoded byte count
+before accepting the result. Full Assets loads and page reservations share
 one outstanding limit. Decoded pages and whole envelopes have separate byte
 limits. Completing or dropping a handle releases its slot. Shutdown rejects
 new work and invalidates queued reads. Already returned bytes belong to the

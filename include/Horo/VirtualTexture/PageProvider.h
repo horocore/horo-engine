@@ -12,12 +12,38 @@
 #include <atomic>
 
 namespace Horo::VirtualTexture {
+    /** @brief Process-local admission identity. Reopening identical content creates a distinct provider lifetime. */
+    class PageGenerationId final {
+    public:
+        /** @brief An empty identity never authorizes a read. */
+        PageGenerationId() = default;
+        /** @brief Returns the persistent texture identity. */
+        [[nodiscard]] Assets::AssetId Asset() const noexcept { return asset_; }
+        /** @brief Returns the content identity, reusable across provider lifetimes. */
+        [[nodiscard]] Sha256Digest Manifest() const noexcept { return manifest_; }
+        /** @brief Includes the original ownership identity even after its last page lease expires. */
+        [[nodiscard]] bool operator==(const PageGenerationId &other) const noexcept {
+            return asset_ == other.asset_ && manifest_ == other.manifest_ &&
+                   !owner_.owner_before(other.owner_) && !other.owner_.owner_before(owner_);
+        }
+
+    private:
+        friend class PageProvider;
+        PageGenerationId(Assets::AssetId asset, Sha256Digest manifest, const std::shared_ptr<const void> &owner) noexcept
+            : asset_(asset), manifest_(manifest), owner_(owner) {}
+
+        Assets::AssetId asset_{};
+        Sha256Digest manifest_{};
+        std::weak_ptr<const void> owner_;
+    };
+
     /** @brief Exact identity and per-request decoded byte ceiling supplied by the owning scheduler. */
     struct PageReadRequest final {
-        Sha256Digest generation; /**< Complete manifest envelope digest. */
+        PageGenerationId generation;
         PageCoordinate page;
         std::uint64_t operation{}; /**< Nonzero owner-issued ID echoed on completion. */
         std::size_t maximumResultBytes{};
+        bool operator==(const PageReadRequest &) const noexcept = default;
     };
 
     /** @brief Detached page bytes and operation evidence for the owner's final freshness check. */
@@ -36,7 +62,7 @@ namespace Horo::VirtualTexture {
     /** @brief Detached sampling and storage description for a single verified publication. */
     struct TextureDescriptor final {
         ImportPlan image; /**< Geometry, channel layout, sampling settings and immutable target capabilities. */
-        Sha256Digest generation;
+        PageGenerationId generation;
         PageCodec codec;
         std::size_t pageBytes{};
         TextureTier tier;
@@ -113,6 +139,17 @@ namespace Horo::VirtualTexture {
         Open(const Assets::IAssetProvider &published, const PageOpenRequest &request, PageProviderLimits limits,
              const CancellationToken &cancellation = {});
         ~PageProvider() override;
+
+        /** @brief Captures the current read identity without retaining any page bytes. Empty after shutdown. */
+        [[nodiscard]] PageGenerationId Identity() const noexcept;
+
+        /**
+         * @brief Checks a detached worker result immediately before accepting it at the owner's safe point.
+         * @param expected Current request from the owner's pending operation table.
+         * @param result Original completion delivered by the worker.
+         * @return True only for this live provider, exact request and complete page extent.
+         */
+        [[nodiscard]] bool Matches(const PageReadRequest &expected, const PageReadResult &result) const noexcept;
 
         /**
          * @brief Resolves a durable texture slot against the current sealed metadata without source pixels.

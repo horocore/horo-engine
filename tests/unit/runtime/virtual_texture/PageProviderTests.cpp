@@ -26,7 +26,7 @@ namespace Horo::VirtualTexture {
             ProviderFixture() {
                 pixels.back() = std::byte{127};
                 generation = CookPageGeneration(source, 3, profile, options, cache).Value();
-                request = {generation->manifest.digest, {0, 2, 0}, 17, 4096};
+                request = {{}, {0, 2, 0}, 17, 4096};
             }
 
             PageOpenRequest Selection() const {
@@ -44,11 +44,12 @@ namespace Horo::VirtualTexture {
                     published.Insert(pack.id, pack.envelope);
             }
 
-            std::shared_ptr<PageProvider> Create() const {
+            std::shared_ptr<PageProvider> Create() {
                 Assets::MemoryAssetProvider published;
                 Publish(published);
                 auto result = PageProvider::Create(published, generation, limits);
                 REQUIRE(result.HasValue());
+                request.generation = result.Value()->Identity();
                 return std::move(result).Value();
             }
         };
@@ -60,7 +61,7 @@ namespace Horo::VirtualTexture {
         auto handle = provider->BeginRead(fixture.request).Value();
         const auto page = handle.Complete();
         REQUIRE(page.HasValue());
-        CHECK(page.Value().request.generation == fixture.generation->manifest.digest);
+        CHECK(page.Value().request.generation.Manifest() == fixture.generation->manifest.digest);
         CHECK(page.Value().request.operation == 17);
         CHECK(page.Value().request.page == fixture.request.page);
         CHECK(handle.Complete().HasError());
@@ -131,15 +132,15 @@ namespace Horo::VirtualTexture {
         auto pending = provider->BeginRead(fixture.request).Value();
         fixture.pixels.back() = std::byte{23};
         fixture.generation = CookPageGeneration(fixture.source, 3, fixture.profile, fixture.options, fixture.cache).Value();
+        const auto originalRequest = fixture.request;
         auto replacement = fixture.Create();
-        CHECK(replacement->BeginRead(fixture.request).HasError());
+        CHECK(replacement->BeginRead(originalRequest).HasError());
         provider->Shutdown();
         CHECK_FALSE(old.expired());
         CHECK(provider->BeginRead(fixture.request).HasError());
         provider.reset();
         REQUIRE(pending.Complete().HasError());
         CHECK(old.expired());
-        fixture.request.generation = fixture.generation->manifest.digest;
         CHECK(replacement->BeginRead(fixture.request).Value().Complete().Value().bytes.front() == std::byte{23});
     }
 
@@ -253,7 +254,6 @@ namespace Horo::VirtualTexture {
             SECTION("lossless") {}
             auto selection = fixture.Selection();
             read = fixture.request;
-            read.generation = selection.generation;
             std::vector<Assets::AssetArchiveInput> artifacts{{selection.asset, fixture.generation->manifest.envelope}};
             Assets::AssetChunkDefinition chunk{.id = Assets::AssetChunkId::Parse("texture").Value(), .assets = {selection.asset}};
             for (const auto &pack : fixture.generation->packs) {
@@ -271,6 +271,7 @@ namespace Horo::VirtualTexture {
             auto opened = PageProvider::Open(published.Value(), selection, fixture.limits);
             REQUIRE(opened.HasValue());
             provider = std::move(opened).Value();
+            read.generation = provider->Identity();
             for (const auto &artifact : artifacts)
                 CHECK(provider->Load(artifact.id, {}).Value() == artifact.bytes);
         }
@@ -407,7 +408,7 @@ namespace Horo::VirtualTexture {
         const auto description = provider->Describe(slot, TextureTier::Atlas);
         REQUIRE(description.HasValue());
         const auto &descriptor = description.Value();
-        CHECK(descriptor.generation == fixture.generation->manifest.digest);
+        CHECK(descriptor.generation.Manifest() == fixture.generation->manifest.digest);
         fixture.generation.reset();
         provider->Shutdown();
         CHECK(provider->Describe(slot, TextureTier::Atlas).HasError());
@@ -446,5 +447,53 @@ namespace Horo::VirtualTexture {
         SECTION("matching unknown tier") { slot.required = tier = static_cast<TextureTier>(99); }
         REQUIRE(provider->Describe(slot, tier).HasError());
         CHECK(provider->BeginRead(fixture.request).HasValue());
+    }
+
+    TEST_CASE("An identical publication reopened twice never accepts the earlier read identity", "[vtx][provider][identity]") {
+        ProviderFixture fixture;
+        std::weak_ptr<const PageGeneration> leased = fixture.generation;
+        auto initial = fixture.Create();
+        const auto first = fixture.request;
+        CHECK(first.generation.Asset() == fixture.source.asset);
+        auto pending = initial->BeginRead(first).Value();
+        const auto replacement = fixture.Create();
+        CHECK(first.generation.Manifest() == replacement->Identity().Manifest());
+        CHECK(first.generation != replacement->Identity());
+        const auto rejected = replacement->BeginRead(first);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        const auto late = pending.Complete();
+        REQUIRE(late.HasValue());
+        REQUIRE(initial->Matches(first, late.Value()));
+        CHECK_FALSE(replacement->Matches(first, late.Value()));
+        CHECK_FALSE(replacement->Matches(fixture.request, late.Value()));
+        const auto current = replacement->BeginRead(fixture.request).Value().Complete();
+        REQUIRE(current.HasValue());
+        CHECK(replacement->Matches(fixture.request, current.Value()));
+        CHECK(current.Value().bytes == late.Value().bytes);
+        initial->Shutdown();
+        CHECK(initial->Identity() == PageGenerationId{});
+        CHECK_FALSE(initial->Matches(first, late.Value()));
+        initial.reset();
+        replacement->Shutdown();
+        fixture.generation.reset();
+        CHECK(leased.expired());
+        CHECK(first.generation != fixture.request.generation);
+    }
+
+    TEST_CASE("Provider completion matching rejects changed owner evidence and incomplete bytes", "[vtx][provider][identity]") {
+        ProviderFixture fixture;
+        const auto provider = fixture.Create();
+        auto expected = fixture.request;
+        auto result = provider->BeginRead(expected).Value().Complete().Value();
+        REQUIRE(provider->Matches(expected, result));
+        SECTION("operation replaced") { ++expected.operation; }
+        SECTION("page replaced") { --expected.page.x; }
+        SECTION("limit changed") { ++expected.maximumResultBytes; }
+        SECTION("missing identity") { expected.generation = {}; }
+        SECTION("short result") { result.bytes.pop_back(); }
+        SECTION("oversized result") { result.bytes.push_back(std::byte{}); }
+        SECTION("retired") { provider->Shutdown(); }
+        CHECK_FALSE(provider->Matches(expected, result));
     }
 }  // namespace Horo::VirtualTexture

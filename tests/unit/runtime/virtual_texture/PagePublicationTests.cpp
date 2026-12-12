@@ -142,7 +142,7 @@ namespace Horo::VirtualTexture {
         constexpr PageProviderLimits limits{1, 4096, 65536};
         const auto old = PageProvider::Create(original, first, limits);
         REQUIRE(old.HasValue());
-        PageReadRequest request{first->manifest.digest, {0, 0, 0}, 1, 4096};
+        PageReadRequest request{old.Value()->Identity(), {0, 0, 0}, 1, 4096};
         auto read = old.Value()->BeginRead(request).Value();
         project.pixels[0] = std::byte{11};
         ++project.request.sourceRevision;
@@ -161,7 +161,7 @@ namespace Horo::VirtualTexture {
         const auto opened = PageProvider::Create(selected, candidate, limits);
         REQUIRE(opened.HasValue());
         CHECK(opened.Value()->BeginRead(request).HasError());
-        request.generation = candidate->manifest.digest;
+        request.generation = opened.Value()->Identity();
         CHECK(opened.Value()->BeginRead(request).Value().Complete().Value().bytes.front() == std::byte{11});
         CHECK(read.Complete().Value().bytes.front() == std::byte{0});
     }
@@ -203,10 +203,10 @@ namespace Horo::VirtualTexture {
         constexpr PageProviderLimits limits{1, 4096, 65536};
         PageOpenRequest request{initial->manifest.id, initial->manifest.digest, project.options.dependencyFingerprint,
                                 project.profile, project.options.limits, project.options.maximumArtifactBytes};
-        const PageReadRequest read{request.generation, {0, 1, 0}, 1, 4096};
         const Assets::FilesystemAssetProvider original{first.Value().generationRoot};
         auto opened = PageProvider::Open(original, request, limits);
         REQUIRE(opened.HasValue());
+        const PageReadRequest read{opened.Value()->Identity(), {0, 1, 0}, 1, 4096};
         auto pending = opened.Value()->BeginRead(read);
         REQUIRE(pending.HasValue());
         project.pixels[64] = std::byte{23};
@@ -227,7 +227,7 @@ namespace Horo::VirtualTexture {
         REQUIRE(prior.HasValue());
         CHECK(prior.Value().bytes.front() == std::byte{1});
         auto refreshed = read;
-        refreshed.generation = request.generation;
+        refreshed.generation = current.Value()->Identity();
         const auto result = current.Value()->BeginRead(refreshed).Value().Complete();
         REQUIRE(result.HasValue());
         CHECK(result.Value().bytes.front() == std::byte{23});

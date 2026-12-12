@@ -150,6 +150,23 @@ namespace Horo::VirtualTexture {
         }
     }
 
+    /** @copydoc PageProvider::Identity */
+    PageGenerationId PageProvider::Identity() const noexcept {
+        const auto state = state_.load();
+        if (!state || state->closed.load())
+            return {};
+        const auto &manifest = state->generation->manifest;
+        return {manifest.id, manifest.digest, state};
+    }
+
+    /** @copydoc PageProvider::Matches */
+    bool PageProvider::Matches(const PageReadRequest &expected, const PageReadResult &result) const noexcept {
+        const auto state = state_.load();
+        return state && expected.operation && expected == result.request && expected.generation.owner_.lock() == state &&
+               result.bytes.size() == state->generation->encoding.PageBytes() && result.bytes.size() <= expected.maximumResultBytes &&
+               !state->closed.load();
+    }
+
     /** @copydoc PageProvider::Describe */
     Result<TextureDescriptor> PageProvider::Describe(const TextureReference &reference, const TextureTier admitted) const {
         using Return = Result<TextureDescriptor>;
@@ -160,7 +177,8 @@ namespace Horo::VirtualTexture {
         try {
             if (auto match = Detail::MatchTextureReference(reference, generation.image, admitted); match.HasError())
                 return Return::Failure(match.ErrorValue());
-            TextureDescriptor descriptor{generation.image, generation.manifest.digest, generation.encoding.Codec(),
+            const PageGenerationId id{generation.manifest.id, generation.manifest.digest, state};
+            TextureDescriptor descriptor{generation.image, id, generation.encoding.Codec(),
                                          generation.encoding.PageBytes(), admitted, state->limits};
             if (state->closed.load())
                 return Return::Failure(MakeError(PageReadErrors::Closed));
@@ -179,8 +197,8 @@ namespace Horo::VirtualTexture {
         if (cancellation.IsCancellationRequested())
             return Return::Failure(MakeError(ExtractionCancelled));
         const auto &generation = *state->generation;
-        if (!request.operation || request.generation != generation.manifest.digest)
-            return Return::Failure(MakeError(ImportErrors::Stale, "Check the operation ID and manifest digest."));
+        if (!request.operation || request.generation.owner_.lock() != state)
+            return Return::Failure(MakeError(ImportErrors::Stale, "Check the operation ID and live provider identity."));
         if (generation.encoding.PageBytes() > request.maximumResultBytes)
             return Return::Failure(MakeError(ImportErrors::Capacity));
         const auto order = [](PageCoordinate page) { return std::tuple{page.mip, page.y, page.x}; };
