@@ -464,6 +464,66 @@ namespace Horo::Editor {
         CHECK(reloaded.source->Data().objects.front().name == "Disk version");
     }
 
+    TEST_CASE("Late prefab disk checks cannot clear a newer conflict on the same draft", "[editor][prefab][session]") {
+        Fixture fixture;
+        fixture.Rename("Draft");
+        const auto pending = fixture.document->CaptureExternalInspection();
+        const auto clean = ComparePrefabExternal(pending);
+        REQUIRE(clean.HasValue());
+        REQUIRE_FALSE(clean.Value());
+        fixture.project.WriteSource("Changed on disk");
+
+        SECTION("save detects the conflict") {
+            REQUIRE(fixture.document->Save(pending.fence, fixture.project.mutations, fixture.project.files).HasError());
+        }
+        SECTION("explicit inspection detects the conflict") {
+            REQUIRE(fixture.document->InspectExternal().HasValue());
+        }
+        SECTION("a newer comparison has already been acknowledged") {
+            const auto next = fixture.document->CaptureExternalInspection();
+            const auto changed = ComparePrefabExternal(next);
+            REQUIRE(changed.HasValue());
+            REQUIRE(changed.Value());
+            REQUIRE(fixture.document->ObserveExternal(next, changed.Value()));
+            REQUIRE(fixture.document->KeepExternalDraft(next.fence, *changed.Value()).HasValue());
+        }
+
+        const auto before = fixture.document->Snapshot();
+        REQUIRE(before.externalConflict);
+        CHECK_FALSE(fixture.document->ObserveExternal(pending, clean.Value()));
+        const auto after = fixture.document->Snapshot();
+        CHECK(after.externalConflict);
+        CHECK(after.externalComparison == before.externalComparison);
+        CHECK(after.keepExternalDraft == before.keepExternalDraft);
+        CHECK(after.source == pending.draft);
+        CHECK(after.dirty);
+        CHECK(after.canUndo);
+    }
+
+    TEST_CASE("Only the newest prefab disk inspection can publish once", "[editor][prefab][session]") {
+        Fixture fixture;
+        fixture.Rename("Draft");
+        fixture.project.WriteSource("Older disk version");
+        const auto older = fixture.document->CaptureExternalInspection();
+        const auto stale = ComparePrefabExternal(older);
+        REQUIRE(stale.HasValue());
+        REQUIRE(stale.Value());
+
+        fixture.project.WriteSource("Current disk version");
+        const auto current = fixture.document->CaptureExternalInspection();
+        const auto fresh = ComparePrefabExternal(current);
+        REQUIRE(fresh.HasValue());
+        REQUIRE(fresh.Value());
+        CHECK_FALSE(fixture.document->ObserveExternal(older, stale.Value()));
+        CHECK_FALSE(fixture.document->Snapshot().externalConflict);
+        REQUIRE(fixture.document->ObserveExternal(current, fresh.Value()));
+        REQUIRE(fixture.document->KeepExternalDraft(current.fence, *fresh.Value()).HasValue());
+        CHECK_FALSE(fixture.document->ObserveExternal(current, {}));
+        const auto kept = fixture.document->Snapshot();
+        CHECK(kept.externalComparison == fresh.Value());
+        CHECK(kept.keepExternalDraft);
+    }
+
     TEST_CASE("Prefab compares recurring disk bytes against the new draft after source restoration", "[editor][prefab][session]") {
         Fixture fixture;
         const auto accepted = Assets::CaptureAssetSource(fixture.project.directory.path, fixture.project.source,

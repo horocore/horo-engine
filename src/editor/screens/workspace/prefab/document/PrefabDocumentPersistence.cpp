@@ -115,6 +115,8 @@ namespace Horo::Editor {
         auto lease = files.TryAcquireExclusive(lock.Value(), "prefab.source.save");
         if (lease.HasError())
             return Result<Assets::AssetSourcePublication>::Failure(lease.ErrorValue());
+        // Publication checks the disk again and can raise a conflict without changing the draft revision.
+        ++externalObservation_;
         auto published =
             Assets::PublishAssetSource(root_, path_, accepted_, std::as_bytes(std::span(encoded.Value())), lease.Value(), files);
         if (published.HasError()) {
