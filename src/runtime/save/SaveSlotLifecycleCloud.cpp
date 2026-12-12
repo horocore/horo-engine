@@ -1,11 +1,13 @@
-#include "SaveSlotLifecycleInternal.h"
 #include "SaveCloudRevisionMetadataInternal.h"
+#include "SaveSlotLifecycleInternal.h"
 
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <memory>
 #include <new>
 #include <utility>
+#include <vector>
 
 namespace Horo::Runtime {
     namespace {
@@ -80,6 +82,24 @@ namespace Horo::Runtime {
             }
             return Result<void>::Success();
         }
+
+        /** @brief Freeze the bounded read before any binding or semantic callback can reuse the producer's staging buffers. */
+        struct StagedCloudDownload final {
+            ImmutableSaveArchive candidate;
+            std::vector<ImmutableSaveArchive> history;
+
+            StagedCloudDownload(const ImmutableSaveArchive &source, const std::span<const ImmutableSaveArchive> ancestors)
+                : candidate{Copy(source)} {
+                history.reserve(ancestors.size());
+                for (const auto &ancestor : ancestors)
+                    history.push_back(Copy(ancestor));
+            }
+
+        private:
+            static ImmutableSaveArchive Copy(const ImmutableSaveArchive &source) {
+                return {std::make_shared<const std::vector<std::byte>>(*source.bytes)};
+            }
+        };
 
         /** @brief Checks every authenticated edge from the downloaded tip to the selected local generation. */
         Result<void> VerifyCloudAncestors(const SaveCloudPublicationHead &local, const SaveCloudPublicationHead &remote,
@@ -234,16 +254,17 @@ namespace Horo::Runtime {
         if (bound.HasError())
             return Response::Failure(bound.ErrorValue());
         const SaveCloudRevisionMetadataLimits limits;
-        if (object.key.empty() || object.key.size() > limits.maximumObjectKeyBytes || !object.revision ||
-            object.revision->empty() || object.revision->size() > limits.maximumRevisionBytes)
+        if (object.key.empty() || object.key.size() > limits.maximumObjectKeyBytes || !object.revision || object.revision->empty() ||
+            object.revision->size() > limits.maximumRevisionBytes)
             return Response::Failure(MakeError(SaveErrors::CloudMetadataInvalid));
         if (const auto pending = CheckCancellation(cancellation); pending.HasError())
             return Response::Failure(pending.ErrorValue());
         try {
+            const StagedCloudDownload staged(archive, ancestors);
             Operation operation{*state_};
             if (const auto leased = BeginRetention(operation, target.address.namespaceAccess); leased.HasError())
                 return Response::Failure(leased.ErrorValue());
-            return ApplyCloudDescendantLocked(operation, target, expected, std::move(object), archive, cancellation, ancestors);
+            return ApplyCloudDescendantLocked(operation, target, expected, std::move(object), staged.candidate, cancellation, staged.history);
         } catch (const std::bad_alloc &) {
             return Response::Failure(MakeError(SaveErrors::CloudMetadataAllocationFailed));
         }
@@ -275,6 +296,7 @@ namespace Horo::Runtime {
         if (const auto pending = CheckCancellation(cancellation); pending.HasError())
             return Response::Failure(pending.ErrorValue());
         try {
+            const StagedCloudDownload staged(archive, ancestors);
             Operation operation{*state_};
             if (const auto leased = BeginRetention(operation, target.address.namespaceAccess); leased.HasError())
                 return Response::Failure(leased.ErrorValue());
@@ -285,7 +307,7 @@ namespace Horo::Runtime {
                 return Response::Failure(MakeError(SaveErrors::CloudMetadataStale));
             if (const auto checked = CheckRetentionTarget(operation, target, false); checked.HasError())
                 return Response::Failure(checked.ErrorValue());
-            return InspectCloudDownloadLocked(target, pair.Value(), archive, cancellation, ancestors);
+            return InspectCloudDownloadLocked(target, pair.Value(), staged.candidate, cancellation, staged.history);
         } catch (const std::bad_alloc &) {
             return Response::Failure(MakeError(SaveErrors::CloudMetadataAllocationFailed));
         }
@@ -377,6 +399,8 @@ namespace Horo::Runtime {
                                                  cancellation);
             compared.HasError())
             return Response::Failure(compared.ErrorValue());
+        if (auto pending = CheckCancellation(cancellation); pending.HasError())
+            return Response::Failure(pending.ErrorValue());
         if (auto prepared = PrepareRetentionUpdate(operation, target, false); prepared.HasError())
             return Response::Failure(prepared.ErrorValue());
         if (catalog.retired.size() >= state_->policy.maximumSlots)

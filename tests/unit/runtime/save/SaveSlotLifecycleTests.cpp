@@ -1,4 +1,5 @@
 #include "Horo/Foundation/Logging/LogContext.h"
+#include "Horo/Runtime/Save/SaveCloudRevisionMetadata.h"
 #include "SaveSlotLifecycleTestSupport.h"
 
 #include <stdexcept>
@@ -402,4 +403,72 @@ TEST_CASE("Server and malformed host scope policy fail closed before filesystem 
     policy = fixture.policy;
     policy.capabilities = std::numeric_limits<std::uint16_t>::max();
     CHECK(SaveSlotLifecycle::Open(fixture.root, policy, fixture.host).HasError());
+}
+
+TEST_CASE("Cloud publication owns the exact validated download through callbacks and cancellation",
+          "[runtime][save][lifecycle][cloud-staging]") {
+    Fixture fixture;
+    fixture.Import(10);
+    const auto original = fixture.ExportBytes(10);
+    const auto target = fixture.Target(10);
+    const SaveCloudMetadataScope scope{fixture.Access().expected, Id<SaveCloudProviderId>(5), Id<SaveCloudAccountId>(6)};
+    const auto before = fixture.owner->ReadCloudRevision(fixture.Access(), scope).Value();
+    const auto local = ReadOwned(original);
+    auto header = local.Header();
+    header.slotGeneration = Id<SlotGenerationId>(91);
+    header.parentGeneration = target.generation;
+    const auto candidate = RewriteHeader(local, header);
+    auto buffer = std::make_shared<std::vector<std::byte>>(candidate);
+    ImmutableSaveArchive staged{buffer};
+    CancellationSource stop;
+    bool cancelled{};
+    bool inspect{};
+    SECTION("caller replaces its staging handle during semantic validation") {
+        fixture.host.onSemantics = [&] {
+            staged.bytes = std::make_shared<const std::vector<std::byte>>(original);
+        };
+    }
+    SECTION("caller reuses the backing buffer while the local predecessor is verified") {
+        fixture.host.onSemantics = [&] {
+            buffer->back() ^= std::byte{1};
+        };
+    }
+    SECTION("cancellation during semantic validation precedes journal and generation writes") {
+        cancelled = true;
+        fixture.host.onSemantics = [&] {
+            stop.RequestCancellation();
+        };
+    }
+    SECTION("inspection keeps the original candidate across the binding callback") {
+        inspect = true;
+        fixture.host.onBinding = [&] {
+            staged.bytes = std::make_shared<const std::vector<std::byte>>(original);
+            return Result<void>::Success();
+        };
+    }
+    if (inspect) {
+        const auto result = fixture.owner->InspectCloudDownload(target, before, staged);
+        REQUIRE(result.HasValue());
+        CHECK(result.Value().remoteGeneration == header.slotGeneration);
+        CHECK(result.Value().relation == SaveCloudHeadRelation::RemoteAhead);
+        CHECK(fixture.Index().entries == before.Index().entries);
+        return;
+    }
+    const SaveCloudObjectRef object{{std::byte{1}}, std::vector<std::byte>{std::byte{2}}};
+    const auto applied = fixture.owner->ApplyCloudDescendant(target, before, object, staged, stop.Token());
+    fixture.host.onSemantics = {};
+    if (cancelled) {
+        REQUIRE(applied.HasError());
+        CHECK(applied.ErrorValue().code.Value() == SaveErrors::OperationCancelled.code.Value());
+        CHECK_FALSE(std::filesystem::exists(fixture.Generation(header.slotGeneration)));
+        CHECK_FALSE(std::filesystem::exists(fixture.Slots() / ".lifecycle.journal"));
+        CHECK(fixture.ExportBytes(10) == original);
+        CHECK(fixture.owner->ReadCloudRevision(fixture.Access(), scope).Value().Metadata() == before.Metadata());
+        return;
+    }
+    REQUIRE(applied.HasValue());
+    REQUIRE(DiskBytes(fixture.Generation(header.slotGeneration)) == candidate);
+    fixture.Reopen();
+    CHECK(fixture.Target(10).generation == header.slotGeneration);
+    CHECK(fixture.ExportBytes(10) == candidate);
 }
