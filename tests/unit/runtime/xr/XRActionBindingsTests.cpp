@@ -169,6 +169,24 @@ namespace {
         }
     }
 
+    TEST_CASE("XR action names must survive Input profile persistence", "[xr][input][bindings]") {
+        Fixture fixture;
+        const auto assign = [&](const ActionId &id, const InputContextId &context) {
+            fixture.actions[0].action = fixture.registered[0].id = id;
+            fixture.actions[0].context = fixture.registered[0].context = context;
+            fixture.suggestions[0].action = fixture.suggestions[1].action = id;
+        };
+        assign(ActionId{"seç"}, InputContextId{"oyun"});
+        REQUIRE(ResolveXRActionBindings(fixture.Schema(), fixture.controls, fixture.profiles).HasValue());
+        SECTION("truncated action sequence") {
+            assign(ActionId{"se\xc3"}, InputContextId{"oyun"});
+        }
+        SECTION("surrogate in context") {
+            assign(ActionId{"seç"}, InputContextId{"oyun\xed\xa0\x80"});
+        }
+        RequireError(ResolveXRActionBindings(fixture.Schema(), fixture.controls, fixture.profiles), "xr.operation.invalid");
+    }
+
     TEST_CASE("XR hot profile replacement unsupported profile and shutdown commit neutral boundaries", "[xr][input][bindings][lifecycle]") {
         Fixture fixture;
         Neutralizer neutralizer;

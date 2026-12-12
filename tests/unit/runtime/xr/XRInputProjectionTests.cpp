@@ -121,6 +121,9 @@ namespace Horo::XR {
         SECTION("registered action name exceeds the XR schema limit") {
             invalid.bindings.back().action = oversized.id;
         }
+        SECTION("malformed UTF-8 cannot reach the Input registry through a direct plan") {
+            invalid.bindings.back().action = Input::ActionId{"z\xc3"};
+        }
         SECTION("missing action set") {
             invalid.bindings.back().set = {};
         }

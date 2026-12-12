@@ -1,6 +1,7 @@
 #pragma once
 
 /** @file XRBindingValidation.h @brief Shared identity checks for binding resolution and Input projection. */
+#include "Horo/Foundation/Utf8.h"
 #include "Horo/XR/XRActionBindings.h"
 
 #include <algorithm>
@@ -39,7 +40,8 @@ namespace Horo::XR::BindingInternal {
     /** @brief Bounds both names before comparing or copying a resolved schema. */
     [[nodiscard]] inline bool ValidNames(const Input::ActionId &action, const Input::InputContextId &context) noexcept {
         return action.IsValid() && context.IsValid() && action.Value().size() <= XRActionBindingLimits::MaximumNameBytes &&
-               context.Value().size() <= XRActionBindingLimits::MaximumNameBytes;
+               context.Value().size() <= XRActionBindingLimits::MaximumNameBytes && IsValidUtf8ScalarSequence(action.Value()) &&
+               IsValidUtf8ScalarSequence(context.Value());
     }
 
     /** @brief Checks whether the role can own a controller action. */
