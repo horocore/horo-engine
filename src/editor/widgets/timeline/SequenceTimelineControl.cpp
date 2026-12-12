@@ -5,15 +5,48 @@
 #include <algorithm>
 #include <format>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <string>
 
 namespace Horo::Editor::Ui {
     namespace {
+        /** @brief Scrubs the focused lane by whole frames and keeps the new playhead inside the visible interval. */
+        bool ScrubLane(const std::uint64_t duration, SequenceTimelineState &state) {
+            if (duration == 0 || !ImGui::IsItemFocused() || ImGui::GetIO().KeyMods != 0 ||
+                (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0)
+                return false;
+            const auto id = ImGui::GetItemID();
+            for (const auto key : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_Home, ImGuiKey_End})
+                if (ImGui::TestKeyOwner(key, id))
+                    ImGui::SetKeyOwner(key, id);
+
+            const auto previous = state.playhead;
+            if (ImGui::IsKeyPressed(ImGuiKey_Home, ImGuiInputFlags_None, id))
+                state.playhead = 0;
+            else if (ImGui::IsKeyPressed(ImGuiKey_End, ImGuiInputFlags_None, id))
+                state.playhead = duration - 1;
+            else if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, ImGuiInputFlags_Repeat, id) && state.playhead > 0)
+                --state.playhead;
+            else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, ImGuiInputFlags_Repeat, id) && state.playhead < duration - 1)
+                ++state.playhead;
+            else
+                return false;
+
+            const auto span = state.VisibleFrames(duration);
+            const auto start = state.firstFrame;
+            if (state.playhead < start)
+                state.firstFrame = state.playhead;
+            else if (state.playhead - start >= span)
+                state.firstFrame = state.playhead - (span - 1);
+            return state.playhead != previous || state.firstFrame != start;
+        }
+
         /** @brief Draws one bounded lane; source metadata does not contain key times, so none are invented. */
         bool DrawLane(const std::uint64_t duration, SequenceTimelineState &state, const float height) {
             const ImVec2 origin = ImGui::GetCursorScreenPos();
             const float width = std::max(1.0F, ImGui::GetContentRegionAvail().x);
-            ImGui::InvisibleButton("##lane", {width, height});
+            ImGui::InvisibleButton("##lane", {width, height}, ImGuiButtonFlags_EnableNav);
+            const bool changed = ScrubLane(duration, state);
             auto *draw = ImGui::GetWindowDrawList();
             draw->AddRectFilled(origin, {origin.x + width, origin.y + height}, Theme::U32(Theme::Bg2()),
                                 Theme::GetActiveTokens().radii.control);
@@ -29,11 +62,14 @@ namespace Horo::Editor::Ui {
                 const float x = origin.x + static_cast<float>(fraction) * width;
                 draw->AddLine({x, origin.y}, {x, origin.y + height}, Theme::U32(Theme::Accent()), Theme::GetActiveTokens().sizes.uiScale);
             }
+            if (ImGui::IsItemFocused())
+                draw->AddRect(origin, {origin.x + width, origin.y + height}, Theme::U32(Theme::Accent()),
+                              Theme::GetActiveTokens().radii.control, 0, Theme::GetActiveTokens().sizes.uiScale);
             if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
                 state.playhead = state.FrameAt(duration, (ImGui::GetIO().MousePos.x - origin.x) / width);
                 return true;
             }
-            return false;
+            return changed;
         }
 
         /** @brief Draws only delivered track types with vertically scrollable, width-constrained labels. */
