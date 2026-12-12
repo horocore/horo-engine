@@ -55,6 +55,12 @@ namespace Horo::Character::Detail {
         }
     };
 
+    /** @brief Scene-authored ordering key bound to one exact controller generation for this attempt. */
+    struct CharacterPeerBinding final {
+        std::uint64_t stableId{};
+        CharacterControllerHandle controller;
+    };
+
     /** @brief Synchronous input from the paired Scene Physics owner. */
     struct CharacterSceneFixedInput final {
         Duration delta;
@@ -66,6 +72,7 @@ namespace Horo::Character::Detail {
         CancellationToken teleportLifetime;               /**< A revoked source cannot publish its staged placement. */
         bool skipUnavailableTeleport{}; /**< Keep the tick when placement is obstructed or another motion source owns it. */
         const CharacterMovementJournal *history{}; /**< When present, replaces live movement input for this attempt only. */
+        std::span<const CharacterPeerBinding> peers; /**< Optional full roster for the planar peer profile, including stationary members. */
     };
 
     /** @brief Splits the existing command solver from its publication for scheduler-owned composition. */

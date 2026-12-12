@@ -987,6 +987,39 @@ not infer collision layers or query responses from a scene collision profile.
 Application composition may use the adapter with Scene's transform command buffer
 and the existing Gameplay Physics capability; no native API enters those contracts.
 
+## Planar controller pairs
+
+The initial query profile remains independent by default. To enable the
+owner-lane planar pair profile, pass a complete roster in
+`CharacterSceneFixedInput::peers` on every attempt. Scene binds one stable,
+nonzero authored identity to each exact spawned handle and retains that
+mapping across attempts. Character copies the roster and committed poses
+under its registry lock before probing the environment. The snapshot is
+local to the attempted tick. An omitted controller, duplicate ID or handle,
+stale generation or initial penetration rejects the frame without moving
+any participant. Spawn and teleport placement must establish separation
+before enabling this profile.
+
+The profile covers at most 64 upright, gravity-free capsules with horizontal
+intent. Each member keeps its current shape. An idle member still blocks.
+A sorted pass considers each unordered pair once using the constant vertical
+gap between the two capsule axis segments and their relative horizontal
+sweep. The earlier incoming root limits both travel fractions. The smaller
+skin provides stopping clearance. All members apply the minimum fractions
+simultaneously after a pass. At most eight shortening passes run, followed
+by an exact physical-radius check. This costs at most 2,016 pair checks per
+pass and requires fixed stack storage. No controller observes a partially
+committed neighbor.
+
+The ordinary movement solver consumes the shortened velocity for this attempt
+only. A second swept check of the actual start-to-end segments rejects unsafe
+results before publication. A peer stop records a side collision without a
+synthetic Physics body or surface. The profile admits straight planar paths
+only. Vertical movement, platform transport, root motion, shape changes and
+teleport are outside this profile. A failed stage retains queued commands.
+An abort discards the candidate and a retry takes a new immutable snapshot.
+No cross-platform or checkpoint compatibility is implied.
+
 ## Dynamic-Body Visibility And Push
 
 Query visibility, Character-to-body push and body-to-Character reaction are

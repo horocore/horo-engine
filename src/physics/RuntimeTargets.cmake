@@ -30,6 +30,7 @@ add_library(HoroPhysics STATIC
         physics/character/platform/CharacterWorldCarryInternal.h
         physics/character/query/CharacterSweepPlanesInternal.h
         physics/character/runtime/CharacterWorldInternal.h
+        physics/character/runtime/CharacterWorldPeersInternal.h
         physics/character/movement/CharacterWorldPlacementInternal.h
         physics/character/movement/CharacterWorldShapeInternal.h
         physics/character/controller/CharacterWorldSettings.cpp

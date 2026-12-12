@@ -1,5 +1,6 @@
 #include "../movement/CharacterWorldPlacementInternal.h"
 #include "CharacterWorldCommandInternal.h"
+#include "CharacterWorldPeersInternal.h"
 
 #include <chrono>
 #include <exception>
@@ -320,7 +321,8 @@ namespace Horo::Character {
             return merged;
         if (teleport && impl.fastPath.CommandScratch().size() >= impl.settings.Values().work.maximumCommandsPerTick)
             return Result<void>::Failure(MakeError(CharacterErrors::CapacityExceeded));
-        const auto resolved = ResolveCommandFrame(impl, input, attempt.attempt);
+        const auto resolved =
+            source.peers.empty() ? ResolveCommandFrame(impl, input, attempt.attempt) : ResolvePeerFrame(impl, input, attempt, source);
         if (resolved.HasError())
             return Result<void>::Failure(resolved.ErrorValue());
 
