@@ -290,6 +290,7 @@ namespace Horo::AI {
             CancellationSource *revokeAdmission{};
             std::function<void()> onAdmission;
             std::optional<NativeQuery> native;
+            QueryDebugCaptureSettings debugCapture;
             std::shared_ptr<const BlackboardValueAuthorization> outputAuthorization;
 
             explicit QueryTaskHost(Runtime::RuntimeScene &value) : scene(value) {}
@@ -318,7 +319,7 @@ namespace Horo::AI {
                 if (revokeAdmission)
                     revokeAdmission->RequestCancellation();
                 return Result<std::unique_ptr<QueryExecution>>::Success(
-                    MakeExecution(probe, scene, false, false, nullptr, {}, {}, {}, outputAuthorization));
+                    MakeExecution(probe, scene, false, false, nullptr, debugCapture, {}, {}, outputAuthorization));
             }
         };
 
@@ -481,6 +482,54 @@ namespace Horo::AI {
             REQUIRE(started.HasValue());
             CHECK(started.Value() == AiTaskState::Running);
             CHECK(fixture.host.admissions == 2);
+        }
+
+        TEST_CASE("EQS task inspection suppresses point previews when the task capability expires", "[unit][ai][eqs][task][debug]") {
+            QueryTaskFixture fixture;
+            fixture.host.debugCapture = {1, true};
+            const auto tree = fixture.BuildTree(BlackboardValueKind::WorldCoordinate);
+            const auto bound = fixture.Bind(*tree);
+            REQUIRE(bound.HasValue());
+            auto &executor = *bound.Value();
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            const BehaviorTreeEvaluationContext context{fixture.node, tree->Bindings().BindingsForNode(fixture.node), snapshot.Value(), 4};
+            CancellationSource grant;
+            const AiTaskOperationContext operation{.taskDefinition = fixture.task,
+                                                   .task = {fixture.agent.incarnation, {2, 1}},
+                                                   .agent = fixture.agent,
+                                                   .capabilityCancellation = grant.Token()};
+            REQUIRE(executor.Start(context, operation).Value() == AiTaskState::Running);
+            executor.SyncQuery(5);
+            AiWorkBudget budget{32};
+            executor.AdvanceQuery(5, {budget, budget, budget});
+            const QueryFixture source;
+            const auto query = source.Plan(source.Registry()).Id();
+            const auto current = executor.InspectQuery(query, fixture.scene->View());
+            REQUIRE(current);
+            REQUIRE(current->candidates.size() == 1);
+            REQUIRE(current->candidates.front().point);
+
+            enum class Boundary { BeforeRead, DuringRead, AbortDuringRead };
+            const auto boundary = GENERATE(Boundary::BeforeRead, Boundary::DuringRead, Boundary::AbortDuringRead);
+            if (boundary == Boundary::BeforeRead)
+                grant.RequestCancellation();
+            bool validated{};
+            fixture.host.probe.onCurrent = [&] {
+                if (validated)
+                    return;
+                validated = true;
+                CHECK_FALSE(executor.InspectQuery(query, fixture.scene->View()));
+                if (boundary == Boundary::AbortDuringRead)
+                    executor.Abort(operation, AiTaskCancellationReason::Requested);
+                else
+                    grant.RequestCancellation();
+            };
+            CHECK_FALSE(executor.InspectQuery(query, fixture.scene->View()));
+            CHECK(validated == (boundary != Boundary::BeforeRead));
+            if (boundary == Boundary::AbortDuringRead)
+                CHECK(fixture.host.probe.destroyed == 1);
+            CHECK_FALSE(executor.ActiveAgent().IsValid());
         }
 
         TEST_CASE("EQS provider reentry cancels without destroying executing work or publishing the late winner", "[unit][ai][eqs][task]") {

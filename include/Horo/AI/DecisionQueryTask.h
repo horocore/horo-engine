@@ -139,13 +139,13 @@ namespace Horo::AI {
         /** @brief Defers provider destruction until the current synchronous callback returns. */
         class ProviderCall final {
         public:
-            explicit ProviderCall(DecisionQueryTask &owner) noexcept;
+            explicit ProviderCall(const DecisionQueryTask &owner) noexcept;
             ~ProviderCall();
             ProviderCall(const ProviderCall &) = delete;
             ProviderCall &operator=(const ProviderCall &) = delete;
 
         private:
-            DecisionQueryTask &owner_;
+            const DecisionQueryTask &owner_;
         };
 
         /** @brief Transfers a rejected write into the next decision evaluation without failing BlackboardSync. */
@@ -169,7 +169,8 @@ namespace Horo::AI {
         std::uint64_t resolvedTick_{};
         OutputState outputState_{OutputState::Idle};
         bool wakePending_{};
-        bool providerCall_{};
-        bool discardRequested_{};
+        mutable bool providerCall_{};
+        /** @brief Set only by a mutating callback that requests disposal during a provider call. */
+        DecisionQueryTask *pendingDiscard_{};
     };
 }  // namespace Horo::AI

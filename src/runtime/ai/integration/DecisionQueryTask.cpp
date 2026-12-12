@@ -160,28 +160,28 @@ namespace Horo::AI {
         });
     }
 
-    DecisionQueryTask::ProviderCall::ProviderCall(DecisionQueryTask &owner) noexcept : owner_(owner) {
+    DecisionQueryTask::ProviderCall::ProviderCall(const DecisionQueryTask &owner) noexcept : owner_(owner) {
         owner_.providerCall_ = true;
     }
 
     DecisionQueryTask::ProviderCall::~ProviderCall() {
         owner_.providerCall_ = false;
-        if (owner_.discardRequested_)
-            owner_.Discard();
+        if (owner_.pendingDiscard_)
+            owner_.pendingDiscard_->Discard();
     }
 
     bool DecisionQueryTask::InputsCurrent() noexcept {
         const ProviderCall call{*this};
-        return query_->InputsAreCurrent() && !discardRequested_ && !operation_.IsCancellationRequested();
+        return query_->InputsAreCurrent() && !pendingDiscard_ && !operation_.IsCancellationRequested();
     }
 
     void DecisionQueryTask::Discard() noexcept {
         if (providerCall_) {
-            discardRequested_ = true;
+            pendingDiscard_ = this;
             return;
         }
         const ProviderCall call{*this};
-        discardRequested_ = false;
+        pendingDiscard_ = nullptr;
         auto retired = std::move(query_);
         operation_ = {};
         continuation_ = {};
@@ -209,7 +209,7 @@ namespace Horo::AI {
             const auto deadline = context.tick + descriptor_.timeoutTicks;
             auto admitted = host_.Admit(descriptor_, operation, context.tick, deadline);
             // Admission can revoke the task's owner. Release the detached query before retaining any task state.
-            if (discardRequested_ || operation.IsCancellationRequested()) {
+            if (pendingDiscard_ || operation.IsCancellationRequested()) {
                 Discard();
                 return Result<AiTaskState>::Success(AiTaskState::Cancelled);
             }
@@ -228,7 +228,7 @@ namespace Horo::AI {
             query_ = std::move(query);
             return Result<AiTaskState>::Success(AiTaskState::Running);
         } catch (...) {
-            const bool cancelled = discardRequested_ || operation.IsCancellationRequested();
+            const bool cancelled = pendingDiscard_ || operation.IsCancellationRequested();
             Discard();
             if (cancelled)
                 return Result<AiTaskState>::Success(AiTaskState::Cancelled);
@@ -303,7 +303,7 @@ namespace Horo::AI {
 
     /** @copydoc DecisionQueryTask::ActiveAgent */
     AgentHandle DecisionQueryTask::ActiveAgent() const noexcept {
-        return query_ && !discardRequested_ && !operation_.IsCancellationRequested() ? operation_.agent : AgentHandle{};
+        return query_ && !pendingDiscard_ && !operation_.IsCancellationRequested() ? operation_.agent : AgentHandle{};
     }
 
     /** @copydoc DecisionQueryTask::AdvanceQuery */
@@ -319,7 +319,14 @@ namespace Horo::AI {
 
     /** @copydoc DecisionQueryTask::InspectQuery */
     std::optional<QueryDebugSnapshot> DecisionQueryTask::InspectQuery(QueryId query, const Runtime::RuntimeSceneView &scene) const {
-        return query_ && descriptor_.query == query && !providerCall_ ? query_->ReadDebugSnapshot(scene) : std::nullopt;
+        if (providerCall_ || descriptor_.query != query || !ActiveAgent().IsValid())
+            return std::nullopt;
+        const ProviderCall call{*this};
+        auto snapshot = query_->ReadDebugSnapshot(scene);
+        // Provider validation may revoke the task's capability independently of the query's input lease.
+        if (!ActiveAgent().IsValid())
+            return std::nullopt;
+        return snapshot;
     }
 
     /** @copydoc DecisionQueryTask::SyncQuery */
@@ -328,7 +335,7 @@ namespace Horo::AI {
             return;
         const ProviderCall call{*this};
         const bool published = !operation_.IsCancellationRequested() && query_->Sync(tick);
-        if (discardRequested_ || operation_.IsCancellationRequested()) {
+        if (pendingDiscard_ || operation_.IsCancellationRequested()) {
             Discard();
             return;
         }
