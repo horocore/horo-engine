@@ -127,8 +127,8 @@ namespace Horo::Network {
          * @brief Encodes consecutive pending inputs up to the batch bound without retiring them.
          * @param current Current client grant.
          * @param firstTick First still-pending tick to send or resend.
-         * @param output Caller-owned payload destination.
-         * @return Written byte count or typed rejection without partial output.
+         * @param output Caller-owned payload budget. Only complete frames are included, up to the negotiated batch limit.
+         * @return Byte count of the largest fitting packet, or a typed rejection without writing if even one frame cannot fit.
          */
         [[nodiscard]] Result<std::size_t> EncodeBatch(const NetworkInputGrant &current, Input::SimulationTick firstTick,
                                                       std::span<std::byte> output) const;

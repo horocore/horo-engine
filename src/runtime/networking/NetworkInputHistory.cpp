@@ -251,10 +251,11 @@ namespace Horo::Network {
             return Reject<std::size_t>(NetworkErrors::MessageDeliveryExpired);
         if (firstTick > produced_)
             return Reject<std::size_t>(NetworkErrors::MessageDeliveryOutOfOrder);
-        const auto count = std::min(limits_.batch, static_cast<std::size_t>(produced_ - firstTick + 1));
-        const auto size = BatchHeaderBytes + count * FrameBytes;
-        if (output.size() < size)
+        if (output.size() < BatchHeaderBytes + FrameBytes)
             return Reject<std::size_t>(NetworkErrors::MessageEnvelopeCapacityExceeded);
+        const auto capacity = (output.size() - BatchHeaderBytes) / FrameBytes;
+        const auto count = std::min({limits_.batch, capacity, static_cast<std::size_t>(produced_ - firstTick + 1)});
+        const auto size = BatchHeaderBytes + count * FrameBytes;
         WriteHeader(output, grant_, Kind::Batch, firstTick, Sequence(firstTick));
         Put(output, static_cast<std::uint8_t>(count));
         for (std::size_t i = 0; i < count; ++i)

@@ -50,7 +50,9 @@ semantics of the command before applying any authoritative state change.
    to the first granted tick. Every successor advances tick and sequence by one.
    A repeated clock projection creates no extra input.
 2. The client calls `EncodeBatch` with a pending tick. The result contains that
-   tick and its available contiguous successors up to the batch bound. The host
+   tick and as many complete contiguous successors as fit both the caller's
+   payload budget and the batch bound. If a single frame cannot fit, the
+   destination remains unchanged. The host
    may resend any retained suffix after loss. Encoding and transport success
    release no history.
 3. `ReceiveBatch` accepts reordered batches within the forward window. A

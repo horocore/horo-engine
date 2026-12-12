@@ -1,6 +1,7 @@
 #include "Horo/Network/NetworkInputHistory.h"
 #include "NetworkTestUtils.h"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <catch2/catch_test_macros.hpp>
@@ -102,6 +103,46 @@ namespace Horo::Network {
         std::array<std::byte, MaximumNetworkInputPacketBytes> bytes;
         RequireError(link.client.EncodeBatch(link.local, 42, bytes), NetworkErrors::MessageDeliveryExpired);
         REQUIRE(link.Send(43) == newer);
+    }
+
+    TEST_CASE("A lost input remains resendable within one packet budget as later commands queue", "[network][input][resend]") {
+        Link link;
+        REQUIRE(link.client.Record(link.local, Frame(41)).HasValue());
+        const auto lost = link.Send(41);
+        REQUIRE(link.client.Record(link.local, Frame(42)).HasValue());
+        const auto pair = link.Send(41);
+        REQUIRE(pair.size() > lost.size());
+        REQUIRE(link.server.ReceiveBatch(link.remote, link.Send(42)).Value() == 1);
+
+        // A non-integral row budget must produce a complete packet without touching spare bytes.
+        std::vector<std::byte> bytes(pair.size(), std::byte{0xff});
+        const auto untouched = bytes;
+        for (std::size_t budget = 0; budget < pair.size(); ++budget) {
+            CAPTURE(budget);
+            const auto sent = link.client.EncodeBatch(link.local, 41, std::span{bytes}.first(budget));
+            if (budget < lost.size()) {
+                RequireError(sent, NetworkErrors::MessageEnvelopeCapacityExceeded);
+                REQUIRE(bytes == untouched);
+                continue;
+            }
+            REQUIRE(sent.HasValue());
+            REQUIRE(sent.Value() == lost.size());
+            const auto packet = std::span{bytes}.first(sent.Value());
+            REQUIRE(std::ranges::equal(packet, lost));
+            REQUIRE(std::ranges::equal(std::span{bytes}.subspan(sent.Value()), std::span{untouched}.subspan(sent.Value())));
+            REQUIRE(link.server.ReceiveBatch(link.remote, packet).Value() == (budget == lost.size() ? 1U : 0U));
+        }
+        REQUIRE(link.client.EncodeBatch(link.local, 41, bytes).Value() == pair.size());
+        REQUIRE(bytes == pair);
+        REQUIRE(link.server.ReceiveBatch(link.remote, bytes).Value() == 0);
+        REQUIRE(link.server.Consume(link.remote, 41).Value().frame == Frame(41));
+        REQUIRE(link.server.Consume(link.remote, 42).Value().frame == Frame(42));
+        const auto receipt = link.Receipt();
+        const auto ack = link.client.Acknowledge(link.local, receipt).Value();
+        CHECK(ack.sequence == 2);
+        CHECK_FALSE(ack.correctionRequired);
+        RequireError(link.client.Acknowledge(link.local, receipt), NetworkErrors::MessageDeliveryDuplicate);
+        RequireError(link.client.EncodeBatch(link.local, 41, bytes), NetworkErrors::MessageDeliveryExpired);
     }
 
     TEST_CASE("Network input gaps produce neutral commands and a cumulative correction even after ack loss", "[network][input]") {
