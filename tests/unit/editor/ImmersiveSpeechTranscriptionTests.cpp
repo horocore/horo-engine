@@ -809,6 +809,10 @@ namespace Horo::Editor {
                 auto renewed = press;
                 renewed.cutoff.sampledAt = expandedAt;
                 renewed.surfaces->sampledAt = expandedAt;
+                // The original point is still on the wall, but a fresh timestamp cannot make its hit list complete.
+                CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&renewed, 1}, World, expanded.Value()));
+                renewed.surfaces->count = 0;
+                CHECK_FALSE(CollectImmersiveSurfaceHits(std::span{&renewed, 1}, World, expanded.Value()));
                 renewed.surfaces->count = 2;
                 renewed.surfaces->hits[1] = press.surfaces->hits[0];
                 renewed.surfaces->hits[0] = {nearer.id, nearer.classification, 1, {1, 1, 1}};

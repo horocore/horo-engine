@@ -334,7 +334,7 @@ namespace Horo::Editor {
             return true;
         }
 
-        /** @brief Rejects a historical press if the original ray now resolves to different or additional surfaces. */
+        /** @brief Checks the complete ordered plane list even when the press and snapshot share a timestamp. */
         bool MatchesCurrentSurfaces(const XR::XRPlaneSnapshot &current, const Math::Ray &ray,
                                     const ImmersiveSurfaceHits &captured) noexcept {
             try {
@@ -367,8 +367,7 @@ namespace Horo::Editor {
             if (!surfaces || surfaces->scope != result.scope || !ValidSurfaceReceipt(observation, *surfaces, worldGeneration) ||
                 !current.RetainsObservation(surfaces->sampledAt) || !AppendSurfaceHits(result, *surfaces, current.Planes()))
                 return std::nullopt;
-            if (surfaces->sampledAt != current.SampledAt() &&
-                !MatchesCurrentSurfaces(current, std::get<Math::Ray>(observation.candidate.shape), *surfaces))
+            if (!MatchesCurrentSurfaces(current, std::get<Math::Ray>(observation.candidate.shape), *surfaces))
                 return std::nullopt;
             result.hasMissedPress |= surfaces->count == 0;
             result.sampledAt = std::min(result.sampledAt, surfaces->sampledAt);
