@@ -136,6 +136,26 @@ namespace Horo::XR {
                                XRErrors::CoordinateSpaceIncompatible));
     }
 
+    TEST_CASE("XR Stage advice rejects a Local space reusing the View or Stage slot", "[xr][tracking-snapshot][comfort]") {
+        TrackingFixture fixture;
+        const auto head = PoseSample(fixture.session, fixture.sampledAt, XRSpaceKind::Stage);
+        fixture.poses.front().sample = head;
+        const auto snapshot = fixture.Snapshot();
+        const auto cutoff = DescribeXRInteractionCutoff(snapshot);
+        const XRReferenceSpaceSnapshot references{fixture.session, head.Source(), TrackingSpace(fixture.session, XRSpaceKind::Local, 13),
+                                                  head.Target(), XRStageBounds{4, 6}};
+        for (const auto &space : {head.Source(), head.Target()}) {
+            auto conflicting = references;
+            conflicting.local.id = space.id;
+            ++conflicting.local.id.slot.generation;
+            CHECK(HasErrorIdentity(QueryXRStageBoundary(snapshot, cutoff, conflicting, 0.25F), XRErrors::CoordinateSpaceIncompatible));
+            CHECK(HasErrorIdentity(ClassifyXRStageBoundary(head, conflicting, fixture.sampledAt, 0.25F),
+                                   XRErrors::CoordinateSpaceIncompatible));
+        }
+        CHECK(QueryXRStageBoundary(snapshot, cutoff, references, 0.25F).HasValue());
+        CHECK(ClassifyXRStageBoundary(head, references, fixture.sampledAt, 0.25F).HasValue());
+    }
+
     TEST_CASE("XR Stage boundary proximity requires exact current Stage-relative tracking", "[xr][tracking-snapshot][comfort]") {
         TrackingFixture fixture;
         const XRReferenceSpaceSnapshot referenceSpaces{fixture.session, TrackingSpace(fixture.session, XRSpaceKind::View, 11),

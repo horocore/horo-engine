@@ -36,6 +36,10 @@ namespace Horo::XR {
             if (!view.id.IsValid() || view.id.session != cutoff.session || !stage.id.IsValid() || stage.id.session != cutoff.session ||
                 view.kind != XRSpaceKind::View || stage.kind != XRSpaceKind::Stage || view.id.slot.index == stage.id.slot.index)
                 return Reject<XRStageBounds>(XRErrors::CoordinateSpaceIncompatible);
+            const auto &local = referenceSpaces.local.id;
+            if (local.IsValid() && local.session == cutoff.session &&
+                (local.slot.index == view.id.slot.index || local.slot.index == stage.id.slot.index))
+                return Reject<XRStageBounds>(XRErrors::CoordinateSpaceIncompatible);
             if (view.worldOriginRevision != cutoff.origin || stage.worldOriginRevision != cutoff.origin)
                 return Reject<XRStageBounds>(XRErrors::OriginRevisionStale);
             if (!referenceSpaces.stageBounds)
