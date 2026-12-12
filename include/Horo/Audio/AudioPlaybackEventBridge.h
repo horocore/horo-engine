@@ -118,7 +118,9 @@ namespace Horo::Audio {
         AudioPlaybackEventBridge &operator=(const AudioPlaybackEventBridge &) = delete;
 
         /** @brief Schedule one committed occurrence through the ordinary staged batch path.
-         * @param event Owned committed projection. @param correlation Current bounded producer/sample mapping.
+         * @param event Owned committed projection.
+         * @param correlation Current bounded mapping. Running and paused clock observations must not regress,
+         * even when a duplicate or retry does not consume an occurrence.
          * @param storage Fresh host-owned command storage. @param retained Exclusive empty slot at storage.
          * @return Typed result. Retry rejected work before later serials. The last accepted serial is idempotent
          * only for the identical event. Earlier serials are stale. A staged batch stays immutable until acknowledgement.
@@ -139,6 +141,7 @@ namespace Horo::Audio {
         AudioPlaybackLatePolicy late_;
         std::optional<AudioCommittedPlaybackEvent> last_;
         std::uint64_t lastFrame_{};
+        std::uint64_t observedFrame_{};
         std::array<AudioCommittedPlaybackEvent, MaximumAudioPlaybackWindows> windows_{};
         bool closed_{};
     };

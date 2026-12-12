@@ -135,6 +135,56 @@ namespace Horo::Audio {
             CHECK(rig.Read().sequence == 1);
         }
 
+        TEST_CASE("An older running clock cannot replay a paused animation crossing into the past", "[audio][event-bridge]") {
+            for (const auto policy : {AudioPlaybackLatePolicy::Reject, AudioPlaybackLatePolicy::NextBuffer}) {
+                EventRig rig;
+                AudioPlaybackEventBridge bridge{rig.source, rig.expected, rig.staging, policy};
+                const auto earlier = rig.correlation;
+                rig.correlation.clock.sampleFrame = 120'000;
+                rig.correlation.producerNanoseconds = 2'500'000'000;
+                rig.correlation.clock.state = AudioSampleClockState::Paused;
+                CHECK(rig.Submit(bridge).mapping == AudioClockMappingStatus::Paused);
+                const auto paused = rig.correlation;
+                rig.correlation = earlier;
+                const auto stale = rig.Submit(bridge);
+                CHECK(stale.status == Status::Unmapped);
+                CHECK(stale.mapping == AudioClockMappingStatus::StaleClock);
+                CHECK(rig.slots[0].commandCount == 0);
+                CHECK(rig.staging.Pump(1).published == 0);
+
+                rig.correlation = paused;
+                rig.correlation.clock.state = AudioSampleClockState::Running;
+                if (policy == AudioPlaybackLatePolicy::Reject) {
+                    CHECK(rig.Submit(bridge, 2).status == Status::Late);
+                    CHECK(rig.staging.Pump(1).published == 0);
+                } else {
+                    REQUIRE(rig.Submit(bridge, 2).status == Status::ScheduledLate);
+                    CHECK(rig.slots[1].target.kind == AudioCommandTargetKind::NextBufferBoundary);
+                    CHECK(rig.Submit(bridge, 3).status == Status::Duplicate);
+                    CHECK(rig.Read().sequence == 1);
+                }
+            }
+        }
+
+        TEST_CASE("A duplicate notify still observes pause without consuming a later serial", "[audio][event-bridge]") {
+            EventRig rig;
+            AudioPlaybackEventBridge bridge{rig.source, rig.expected, rig.staging};
+            REQUIRE(rig.Submit(bridge).status == Status::Scheduled);
+            const auto earlier = rig.correlation;
+            rig.correlation.clock.state = AudioSampleClockState::Paused;
+            rig.correlation.clock.sampleFrame = 100'000;
+            CHECK(rig.Submit(bridge, 2).status == Status::Duplicate);
+            ++rig.event.serial;
+            ++rig.event.voice.slot;
+            rig.correlation = earlier;
+            CHECK(rig.Submit(bridge, 2).mapping == AudioClockMappingStatus::StaleClock);
+            rig.correlation.clock.sampleFrame = 100'000;
+            REQUIRE(rig.Submit(bridge, 3).status == Status::Scheduled);
+            CHECK(rig.Read().sequence == 1);
+            CHECK(rig.Read().sequence == 2);
+            CHECK(rig.slots[2].target.sampleFrame == 112'000);
+        }
+
         TEST_CASE("Queue pressure leaves notify retryable and unload closes only the bound generation", "[audio][event-bridge]") {
             EventRig rig;
             AudioPlaybackEventBridge bridge{rig.source, rig.expected, rig.staging};

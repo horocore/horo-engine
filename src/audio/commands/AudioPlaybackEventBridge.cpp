@@ -7,6 +7,19 @@ namespace Horo::Audio {
         using Status = AudioPlaybackEventStatus;
         using Phase = AudioPlaybackEventPhase;
 
+        /** @brief A valid pause or retry fences earlier observations independently of the last scheduled target. */
+        AudioClockMappingResult ObserveClock(const AudioClockCorrelationSnapshot &correlation, const AudioClockExpectation &expected,
+                                             const std::uint64_t timestamp, std::uint64_t &observedFrame) noexcept {
+            using enum AudioClockMappingStatus;
+            const auto mapped = MapAudioProducerTimeToSampleFrame(correlation, expected, timestamp);
+            if (mapped.status == Mapped || mapped.status == Paused) {
+                if (correlation.clock.sampleFrame < observedFrame)
+                    return {StaleClock};
+                observedFrame = correlation.clock.sampleFrame;
+            }
+            return mapped;
+        }
+
         /** @brief Accept only the expected typed evidence for the producer kind. */
         bool ValidProducer(const AudioCommittedPlaybackEvent &event) noexcept {
             if (const auto *player = std::get_if<AudioAnimationPlayer>(&event.source.producer))
@@ -79,6 +92,7 @@ namespace Horo::Audio {
         if (!ValidEvent(event) || clock_.owner != source_.scope.owner || clock_.epoch != source_.scope.epoch ||
             late_ > AudioPlaybackLatePolicy::NextBuffer || correlation.clock.state > AudioSampleClockState::Paused)
             return {};
+        const auto mapped = ObserveClock(correlation, clock_, event.producerNanoseconds, observedFrame_);
         if (last_) {
             if (event.serial == last_->serial)
                 return {event == *last_ ? Status::Duplicate : Status::Conflict};
@@ -88,7 +102,6 @@ namespace Horo::Audio {
         AudioCommittedPlaybackEvent *window{};
         if (const auto status = ResolveWindow(windows_, event, window); status != Status::Scheduled)
             return {status};
-        const auto mapped = MapAudioProducerTimeToSampleFrame(correlation, clock_, event.producerNanoseconds);
         if (mapped.status != AudioClockMappingStatus::Mapped)
             return {Status::Unmapped, mapped.status};
         const bool late = mapped.sampleFrame < correlation.clock.sampleFrame;
