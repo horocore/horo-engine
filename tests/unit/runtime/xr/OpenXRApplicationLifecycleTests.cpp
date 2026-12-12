@@ -517,6 +517,41 @@ namespace Horo::Tests::OpenXRApplication {
         CHECK(fixture.script.native.liveInstances == 0);
     }
 
+    TEST_CASE("Application input preparation can retry a denied replacement session on the original instance",
+              "[xr][application][lifecycle]") {
+        ApplicationFixture fixture;
+        fixture.Prepare();
+        REQUIRE(fixture.session->RetirePreparation().HasValue());
+        const auto input = fixture.InputPort();
+        const XR::OpenXRInternal::NativeTrackingSpaceRequest tracking{RequireValue(XR::XRWorldOriginRevision::Create(1)),
+                                                                      XR::XRSpaceKind::Local, Math::Transform{}};
+        const auto prepare = [&] {
+            return fixture.session->PrepareInput(input, fixture.router, *fixture.bindings, tracking);
+        };
+        auto &native = fixture.script.native;
+        native.fail = "session";
+        native.failureResult = XR_ERROR_PERMISSION_INSUFFICIENT;
+        const auto failed = prepare();
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().code.Value() == XR::XRErrors::PermissionDenied.code.Value());
+        CHECK(fixture.session->BorrowPreparation().HasError());
+        CHECK_FALSE(fixture.session->RetainedSession());
+        CHECK(native.liveSessions == 0);
+        CHECK(native.liveInstances == 1);
+        REQUIRE(fixture.session->RetirePreparation().HasValue());
+
+        native.fail = {};
+        REQUIRE(prepare().HasValue());
+        REQUIRE(fixture.session->BorrowPreparation().HasValue());
+        CHECK(native.liveSessions == 1);
+        CHECK(std::ranges::count(native.calls, "instance") == 1);
+        REQUIRE(fixture.session->RetirePreparation().HasValue());
+        CHECK(native.liveSessions == 0);
+        CHECK(native.liveInstances == 1);
+        REQUIRE(fixture.session->Close().HasValue());
+        CHECK(native.liveInstances == 0);
+    }
+
     TEST_CASE("Application native discovery failures preserve verified loader and partial owners for explicit cleanup",
               "[xr][application][lifecycle]") {
         ApplicationFixture fixture;

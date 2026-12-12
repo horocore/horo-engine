@@ -146,7 +146,8 @@ namespace Horo::Application::Internal {
             return current;
         if (input_.native || input_.projection || input_.bindings)
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
-        const auto census = PrepareSession();
+        // Play can replace a retired session, but its renderer still owns the original discovery selection.
+        const auto census = PrepareSession(NativeSessionPreparationScope::Session);
         if (census.HasError())
             return Result<void>::Failure(census.ErrorValue());
         const auto spaces = std::span{census.Value().spaces}.first(census.Value().spaceCount);
