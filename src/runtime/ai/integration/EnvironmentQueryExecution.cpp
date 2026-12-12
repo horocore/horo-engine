@@ -82,6 +82,11 @@ namespace Horo::AI {
             return settings.generatorWorkUnits + settings.maximumCandidates * (1 + std::bit_width(settings.maximumCandidates));
         }
 
+        /** @brief A revoked permission invalidates the entire derived shortlist, including partial results. */
+        [[nodiscard]] bool OutputIsCurrent(const QueryExecutionInputs &inputs) noexcept {
+            return !inputs.outputAuthorization || inputs.outputAuthorization->IsCurrent();
+        }
+
         /** @brief Checks the captured execution identity and adapter before allocating query storage. */
         [[nodiscard]] bool ValidInputs(const QueryExecutionInputs &inputs, const QueryGeneratorProvenance &provenance,
                                        const QueryExecutionSettings &settings) noexcept {
@@ -339,7 +344,7 @@ namespace Horo::AI {
         using Admission = Result<std::unique_ptr<QueryExecution>>;
         if (!source || !ValidInputs(inputs, provenance, settings))
             return Admission::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-        if (inputs.ownerCancellation.IsCancellationRequested() || !inputs.contexts->scene_.IsCurrent())
+        if (inputs.ownerCancellation.IsCancellationRequested() || !inputs.contexts->scene_.IsCurrent() || !OutputIsCurrent(inputs))
             return Admission::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
         if (inputs.contexts->query_ != scoring.query_ || provenance.stage != scoring.generatorStage_ ||
             provenance.generator != scoring.generator_ || provenance.provider != scoring.generatorProvider_ ||
@@ -554,10 +559,10 @@ namespace Horo::AI {
         if (cancelled_ || inputs_.ownerCancellation.IsCancellationRequested())
             return QueryExecutionStatus::Cancelled;
         const auto &scene = inputs_.contexts->scene_;
-        const bool current = !stale_ && scene.IsCurrent() && source_->IsCurrent(inputs_);
+        const bool current = !stale_ && scene.IsCurrent() && OutputIsCurrent(inputs_) && source_->IsCurrent(inputs_);
         if (cancelled_ || inputs_.ownerCancellation.IsCancellationRequested())
             return QueryExecutionStatus::Cancelled;
-        return current && scene.IsCurrent() ? std::nullopt : std::optional{QueryExecutionStatus::StaleInputs};
+        return current && scene.IsCurrent() && OutputIsCurrent(inputs_) ? std::nullopt : std::optional{QueryExecutionStatus::StaleInputs};
     }
 
     /** @brief Retires provider work immediately and preserves the terminal reason for BlackboardSync. */
@@ -775,7 +780,6 @@ namespace Horo::AI {
         snapshot.evaluated = published_ ? result_.evaluated : scores_.size();
         snapshot.invalidCoordinates = result_.invalidCoordinates;
         snapshot.stale = stale_ || !inputs_.contexts->MatchesScene(scene) || !InputsAreCurrent() ||
-                         (inputs_.outputAuthorization && !inputs_.outputAuthorization->IsCurrent()) ||
                          (published_ && result_.status == QueryExecutionStatus::StaleInputs);
         snapshot.stale = snapshot.stale || std::ranges::any_of(snapshot.candidates, [&](const QueryDebugCandidate &candidate) {
             return RetiredActor(items_[candidate.index], scene);

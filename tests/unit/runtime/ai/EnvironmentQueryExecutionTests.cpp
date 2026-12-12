@@ -1000,6 +1000,10 @@ namespace Horo::AI {
             ExpectError(AdmitBuiltinPointQuery(plan.Value(), registry, view, {agent, contexts.Value()}, settings),
                         AIErrors::EnvironmentQueryLimitExceeded);
             settings.maximumCandidates = EnvironmentQuerySchemaLimits::MaximumResults;
+            const auto withdrawn = std::make_shared<BlackboardValueAuthorization>();
+            withdrawn->Revoke();
+            ExpectError(AdmitBuiltinPointQuery(plan.Value(), registry, view, {agent, contexts.Value(), {}, withdrawn}, settings),
+                        AIErrors::EnvironmentQueryContextStale);
             auto execution = AdmitBuiltinPointQuery(plan.Value(), registry, view, {agent, contexts.Value()}, settings);
             REQUIRE(execution.HasValue());
             RunPointQuery(*execution.Value(), 5);
@@ -1721,6 +1725,41 @@ namespace Horo::AI {
             REQUIRE(query->Published()->winners.size() == 1);
             CHECK(query->Published()->winners[0].score.itemIndex == 0);
             CHECK_FALSE(query->Sync(9));
+        }
+
+        TEST_CASE("EQS stops ranking when the derived output permission expires", "[unit][ai][eqs][execution]") {
+            auto scene = MakeScene();
+            const auto authorization = std::make_shared<BlackboardValueAuthorization>();
+            ExecutionProbe probe{.pointCount = EnvironmentQuerySchemaLimits::MaximumResults};
+            auto query = MakeExecution(probe, *scene, false, false, nullptr, {}, {}, {}, authorization);
+            AiWorkBudget budget{65536};
+            REQUIRE_FALSE(query->Sync(5));
+            SECTION("the adapter revokes access before the large candidate reservation") {
+                probe.onCurrent = [&] {
+                    authorization->Revoke();
+                };
+                const auto before = budget.Remaining();
+                query->Advance(5, {budget, budget, budget});
+                CHECK(budget.Remaining() == before);
+                CHECK(probe.generated == 0);
+                REQUIRE(query->Sync(6));
+            }
+            SECTION("a scored prefix cannot survive withdrawal while another candidate is pending") {
+                query->Advance(5, {budget, budget, budget});
+                REQUIRE_FALSE(query->Sync(6));
+                query->Advance(6, {budget, budget, budget});
+                REQUIRE(probe.attempts == 2);
+                authorization->Revoke();
+                REQUIRE(query->Sync(7, true));
+                CHECK(probe.polls == 1);
+                CHECK(probe.cancelled == 1);
+                REQUIRE(query->Published());
+                CHECK(query->Published()->evaluated == 1);
+            }
+            REQUIRE(query->Published());
+            CHECK(query->Published()->status == QueryExecutionStatus::StaleInputs);
+            CHECK(query->Published()->winners.empty());
+            CHECK_FALSE(query->InputsAreCurrent());
         }
 
         TEST_CASE("EQS rechecks partial result authority after retiring outstanding provider work", "[unit][ai][eqs][execution]") {
