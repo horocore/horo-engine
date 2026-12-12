@@ -290,6 +290,40 @@ namespace Horo::Editor {
         CHECK_FALSE(draft.selected.IsValid());
     }
 
+    TEST_CASE("An open Behavior Tree palette admits only descriptor versions its nodes can store", "[unit][editor][decision][palette]") {
+        using namespace AI;
+        using namespace AI::DecisionGraphTestSupport;
+        AuthoringWidgetsFixture fixture;
+        Fixture providers;
+        constexpr std::uint32_t maximum = std::numeric_limits<std::uint16_t>::max();
+        std::array registrations{Registration(providers.probe, 501), Registration(providers.probe, 502)};
+        registrations[0].contract.descriptor.origin.version = maximum;
+        registrations[1].contract.descriptor.origin.version = maximum + 1;
+        const auto generation = DecisionNodeGeneration::Capture(registrations, providers.admission);
+        REQUIRE(generation.HasValue());
+        const auto metadata = DecisionBlackboardProviderMetadata::Capture(*generation.Value());
+        REQUIRE(metadata.HasValue());
+        const auto provider = registrations[0].contract.descriptor.origin.provider;
+        const std::array choices{DecisionTaskChoice{Type(501), provider, maximum, "Tree-compatible task"},
+                                 DecisionTaskChoice{Type(502), provider, maximum + 1, "Wide version task"}};
+        DecisionTaskPaletteCatalog catalog{choices, 4, metadata.Value().get()};
+        DecisionTaskPaletteDraft draft{.selected = Type(502), .catalogRevision = 4};
+        CHECK(fixture.DrawPalette(catalog, draft) == nullptr);
+        CHECK(fixture.labels.Used("workspace.decision_canvas.provider_version_mismatch"));
+
+        draft.verifiedCompatibleOnly = true;
+        CHECK(fixture.DrawPalette(catalog, draft) == nullptr);
+        REQUIRE(draft.visibleTasks.size() == 1);
+        CHECK(draft.visibleTasks.front() == Type(501));
+        draft.selected = Type(501);
+        CHECK(fixture.DrawPalette(catalog, draft) == &choices.front());
+
+        catalog.family = DecisionPlanKind::Utility;
+        draft.selected = Type(502);
+        CHECK(fixture.DrawPalette(catalog, draft) == &choices.back());
+        CHECK(providers.probe.factories == 0);
+    }
+
     TEST_CASE("New Decision graph modal uses the shared palette and rejects incompatible starter tasks",
               "[unit][editor][decision][palette]") {
         using namespace AI;
@@ -845,9 +879,9 @@ namespace Horo::Editor {
         CHECK(fixture.DrawPalette(catalog, draft) == &choices[0]);
         draft.verifiedCompatibleOnly = true;
         CHECK(fixture.DrawPalette(catalog, draft) == &choices[0]);
-        catalog.allowQueryOutput = false;
+        catalog.family = DecisionPlanKind::Utility;
         CHECK(fixture.DrawPalette(catalog, draft) == nullptr);
-        catalog.allowQueryOutput = true;
+        catalog.family = DecisionPlanKind::BehaviorTree;
         catalog.providers = nullptr;
         CHECK(fixture.DrawPalette(catalog, draft) == nullptr);
         CHECK(draft.selected == descriptor.type);

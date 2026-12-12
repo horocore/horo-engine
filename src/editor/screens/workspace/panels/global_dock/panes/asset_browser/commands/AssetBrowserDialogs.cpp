@@ -435,8 +435,7 @@ namespace Horo::Editor {
                 .revision = view.taskCatalogRevision,
                 .providers = view.providers,
                 .schema = schema ? schema->schema.get() : nullptr,
-                .allowQueryOutput = draft.family == AI::DecisionPlanKind::BehaviorTree,
-                .initialFamily = draft.family,
+                .family = draft.family,
             };
             const auto *selected = DrawDecisionTaskPalette(catalog, state.initialTaskPalette, context, textInputOwned);
             const bool queryTask = selected && selected->queryOutput;

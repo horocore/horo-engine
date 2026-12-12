@@ -58,8 +58,7 @@ namespace Horo::Editor {
         std::uint64_t revision{};
         const AI::DecisionBlackboardProviderMetadata *providers{};
         const AI::BlackboardSchema *schema{};
-        bool allowQueryOutput{true};
-        std::optional<AI::DecisionPlanKind> initialFamily; /**< Initial asset creation has no authored query wiring. */
+        AI::DecisionPlanKind family{AI::DecisionPlanKind::BehaviorTree}; /**< Destination for both creation and graph edits. */
     };
 
     /** @brief Owns the search and selection for one Decision task picker. */

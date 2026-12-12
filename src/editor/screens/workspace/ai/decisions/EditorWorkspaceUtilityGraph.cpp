@@ -346,9 +346,10 @@ namespace Horo::Editor {
         }
 
         bool textInputOwned = outCommand.sourceTextInputOwned;
-        const auto *task = DrawDecisionTaskPalette({viewModel.Ai().decisionTaskPaletteChoices, viewModel.availableBehaviorsRevision,
-                                                    viewModel.Ai().decisionProviderMetadata.get(), schema->schema.get(), false},
-                                                   draft.palette, m_context, textInputOwned);
+        const auto *task =
+            DrawDecisionTaskPalette({viewModel.Ai().decisionTaskPaletteChoices, viewModel.availableBehaviorsRevision,
+                                     viewModel.Ai().decisionProviderMetadata.get(), schema->schema.get(), AI::DecisionPlanKind::Utility},
+                                    draft.palette, m_context, textInputOwned);
         if (button("workspace.decision_graph.edit_utility_add_option",
                    task && score && priority && compensation && source.options.size() < AI::UtilitySelector::MaximumOptions)) {
             submit(AddOption, score,
