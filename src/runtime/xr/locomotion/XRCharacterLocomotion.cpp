@@ -94,14 +94,34 @@ namespace Horo::XR {
             capability.Revoke();
         }
 
-        /** @brief Observes ordered tracking independently from command admission and validates the exact owner. */
-        Result<void> ValidateScope(const XRLocomotionScope &scope, const XRTrackingSnapshot &tracking, std::uint64_t assignment) {
-            if (assignment != binding.assignmentRevision || scope.assignmentRevision != assignment || scope.player != binding.player)
+        /** @brief Only the current fixed dispatch can advance the tracking cutoff or queue movement. */
+        static Result<void> ValidateDispatch(const std::shared_ptr<State> &state, const Runtime::FixedStepContext &step,
+                                             std::uint64_t tick) {
+            if (!state || !MatchesDispatch(state->binding.scheduler, step, tick))
                 return Reject<void>(XRErrors::IdentityStale);
-            if (scope.tracking.session != binding.session || scope.tracking != DescribeXRInteractionCutoff(tracking) ||
-                !LocomotionInternal::CurrentOrNewer(scope.tracking, latestCutoff))
+            if (step.cancellation.IsCancellationRequested() || state->lifetime.Token().IsCancellationRequested())
+                return Reject<void>(XRErrors::OperationUnavailable);
+            return Result<void>::Success();
+        }
+
+        /** @brief Records even a neutral policy cutoff so earlier focused input cannot be replayed after loss. */
+        Result<void> ObserveTracking(const XRInteractionCutoff &cutoff, std::uint64_t assignment) {
+            if (assignment != binding.assignmentRevision)
+                return Reject<void>(XRErrors::IdentityStale);
+            if (cutoff.session != binding.session || !LocomotionInternal::CurrentOrNewer(cutoff, latestCutoff))
                 return Reject<void>(XRErrors::TrackingSnapshotStale);
-            latestCutoff = scope.tracking;
+            latestCutoff = cutoff;
+            return Result<void>::Success();
+        }
+
+        /** @brief Requires an exact live source and a focused publication before dispatching a command. */
+        Result<void> ValidateScope(const XRLocomotionScope &scope, const XRTrackingSnapshot &tracking, std::uint64_t assignment) {
+            if (scope.assignmentRevision != assignment || scope.player != binding.player)
+                return Reject<void>(XRErrors::IdentityStale);
+            if (scope.tracking != DescribeXRInteractionCutoff(tracking))
+                return Reject<void>(XRErrors::TrackingSnapshotStale);
+            if (auto observed = ObserveTracking(scope.tracking, assignment); observed.HasError())
+                return observed;
             if (tracking.Focus() != XRTrackingFocusState::Focused || tracking.Visibility() != XRTrackingVisibilityState::Visible ||
                 tracking.State() != XRTrackingState::Active)
                 return Reject<void>(XRErrors::OperationUnavailable);
@@ -237,10 +257,8 @@ namespace Horo::XR {
                                                     std::uint64_t assignmentRevision, const Runtime::FixedStepContext &step,
                                                     std::optional<std::uint64_t> characterTick) {
         const auto state = state_;
-        if (!state || !MatchesDispatch(state->binding.scheduler, step, intent.tick))
-            return Reject<XRLocomotionAdmission>(XRErrors::IdentityStale);
-        if (step.cancellation.IsCancellationRequested() || state->lifetime.Token().IsCancellationRequested())
-            return Reject<XRLocomotionAdmission>(XRErrors::OperationUnavailable);
+        if (auto dispatch = State::ValidateDispatch(state, step, intent.tick); dispatch.HasError())
+            return Submission::Failure(dispatch.ErrorValue());
         if (state->busy)
             return Submission::Success(XRLocomotionAdmission::Busy);
         if (intent.tick <= state->lastTick || intent.sequence <= state->lastSequence)
@@ -283,8 +301,18 @@ namespace Horo::XR {
         const auto opacity = frame.vignetteOpacity;
         if (!std::isfinite(opacity) || opacity < 0.0F || opacity > 1.0F)
             return Reject<XRLocomotionFrameAdmission>(XRErrors::OperationInvalid);
-        if (!frame.intent)
-            return opacity == 0.0F ? Outcome::Success({}) : Reject<XRLocomotionFrameAdmission>(XRErrors::OperationInvalid);
+        if (!frame.intent) {
+            if (opacity != 0.0F)
+                return Reject<XRLocomotionFrameAdmission>(XRErrors::OperationInvalid);
+            const auto state = state_;
+            if (auto dispatch = State::ValidateDispatch(state, step, step.simulationTick); dispatch.HasError())
+                return Outcome::Failure(dispatch.ErrorValue());
+            if (state->busy)
+                return Reject<XRLocomotionFrameAdmission>(XRErrors::OperationUnavailable);
+            if (auto observed = state->ObserveTracking(DescribeXRInteractionCutoff(tracking), assignmentRevision); observed.HasError())
+                return Outcome::Failure(observed.ErrorValue());
+            return Outcome::Success({});
+        }
         if (opacity > 0.0F) {
             const auto *motion = std::get_if<XRLocomotionMotion>(&frame.intent->operation);
             if (!motion || !motion->velocityMetersPerSecond || *motion->velocityMetersPerSecond == Math::Vec3{})

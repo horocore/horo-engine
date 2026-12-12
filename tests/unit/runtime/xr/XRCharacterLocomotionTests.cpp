@@ -323,6 +323,58 @@ namespace {
         }
     }
 
+    TEST_CASE("Neutral XR policy frames retire earlier movement and teleport input without consuming a command",
+              "[xr][character][locomotion][comfort]") {
+        Fixture host;
+        const auto tracking = [&host](XRTrackingFocusState focus, XRTrackingState state, std::uint32_t revision, std::int64_t time) {
+            return std::make_unique<XRTrackingSnapshot>(host.Tracking(focus, state, revision, time));
+        };
+        const auto initial = tracking(XRTrackingFocusState::Focused, XRTrackingState::Active, 3, 123);
+        auto focus = XRTrackingFocusState::Focused;
+        auto state = XRTrackingState::Active;
+        SECTION("Focus loss") {
+            focus = XRTrackingFocusState::Unfocused;
+        }
+        SECTION("Tracking loss") {
+            state = XRTrackingState::TrackingLost;
+        }
+        const auto lost = tracking(focus, state, 4, 124);
+        const auto recovered = tracking(XRTrackingFocusState::Focused, XRTrackingState::Active, 5, 125);
+        auto teleport = std::make_shared<TeleportQueue>();
+        auto adapter = host.Adapter(teleport);
+        auto created =
+            XRLocomotionPolicy::Create({.translation = XRTeleportMove{}}, initial->Session(), Fixture::player, Fixture::revision);
+        REQUIRE(created.HasValue());
+        auto policy = std::move(created).Value();
+        host.Tick([&](const Runtime::FixedStepContext &step) {
+            const XRLocomotionSample sample{.scope = {DescribeXRInteractionCutoff(*lost), Fixture::player, Fixture::revision},
+                                            .tick = step.simulationTick,
+                                            .sequence = step.simulationTick,
+                                            .fixedStepNanoseconds = step.fixedDelta.ToNanoseconds()};
+            const auto neutral = policy.EvaluateFrame(sample, *lost);
+            REQUIRE(neutral.HasValue());
+            REQUIRE_FALSE(neutral.Value().intent);
+            auto forged = step;
+            ++forged.simulationTick;
+            RequireError(adapter.SubmitFrame(neutral.Value(), *lost, Fixture::revision, forged), XRErrors::IdentityStale);
+            RequireError(adapter.SubmitFrame(neutral.Value(), *lost, Fixture::revision + 1, step), XRErrors::IdentityStale);
+            REQUIRE(adapter.SubmitFrame({}, *initial, Fixture::revision, step).HasValue());
+            const auto admitted = adapter.SubmitFrame(neutral.Value(), *lost, Fixture::revision, step);
+            REQUIRE(admitted.HasValue());
+            CHECK_FALSE(admitted.Value().command);
+            CHECK_FALSE(admitted.Value().comfort);
+
+            const XRLocomotionTeleport target{host.Space(XRSpaceKind::World), 17, {2, 3, 4}};
+            RequireError(adapter.Submit(host.Intent(*initial, step, target), *initial, Fixture::revision, step),
+                         XRErrors::TrackingSnapshotStale);
+            const XRLocomotionMotion motion{.velocityMetersPerSecond = Math::Vec3{1, 0, 0}};
+            RequireError(adapter.SubmitFrame({host.Intent(*initial, step, motion), 0.4F}, *initial, Fixture::revision, step),
+                         XRErrors::TrackingSnapshotStale);
+            REQUIRE(adapter.Submit(host.Intent(*recovered, step, target), *recovered, Fixture::revision, step).Value() ==
+                    XRLocomotionAdmission::Queued);
+        });
+    }
+
     TEST_CASE("XR placement and recenter defer to their owners and support capacity retry and shutdown", "[xr][character][locomotion]") {
         Fixture host;
         const auto tracking = host.Tracking();
