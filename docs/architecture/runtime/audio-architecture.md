@@ -1734,6 +1734,20 @@ sample duration and dispatches `ApplyBatch` at the exact boundary.
 `RenderAutomated` applies both lanes in the existing mixer and preserves the
 delayed tail on exit.
 
+`AcousticReflectionRenderer` copies the validated AUD-014.3 path prefix on
+control for one source and listener epoch. Mono wet-only input produces a
+listener-local first-order ACN/SN3D field (W, Y, Z, X) for an identity-orientation
+decoder or matching provider. Mix the direct voice separately. Fractional taps
+interpolate linearly. Early and late gains are independent. Late directionality
+ranges from W only to full projection. Broadband uses middle-band amplitude.
+ThreeBand splits complementary pressure at 250 Hz and the lower of 4 kHz or
+0.45 times the sample rate. Admission checks frames, storage, work and tail
+without dropping paths. The renderer needs no caller scratch and adds no
+algorithmic latency. Drain with silence for at most the longest delay rounded
+up to a frame plus sixteen low crossover time constants for shaped spectra.
+Reset invalidates history in constant time. The host owns epoch publication and
+decoder admission.
+
 `AudioRoomTopology` owns one scene slot on control. A strictly newer full
 revision validates up to 32 rooms and 128 bidirectional portals before replacing
 the current model. Openness times transmission, both in basis points, gives

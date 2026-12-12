@@ -935,6 +935,7 @@ horo_configure_target_header_boundary(HoroAudioDsp PUBLIC_HEADERS
     Horo/Audio/SidechainDuckNode.h
     Horo/Audio/AdvancedAudioDSPNode.h
     Horo/Audio/AmbisonicDecoder.h
+    Horo/Audio/AcousticReflectionRenderer.h
     Horo/Audio/SpatialVoiceProvider.h
     Horo/Audio/AudioSpatialProviderRegistry.h
     Horo/Audio/HrtfVoice.h

@@ -42,6 +42,7 @@ add_library(HoroAudioDsp STATIC
         audio/dsp/SidechainDuckNode.cpp
         audio/dsp/AdvancedAudioDSPNode.cpp
         audio/dsp/AmbisonicDecoder.cpp
+        audio/dsp/AcousticReflectionRenderer.cpp
         audio/dsp/DisjointAudioDSPStorage.h
         audio/dsp/SpatialVoiceProvider.cpp
         audio/dsp/AudioSpatialProviderRegistry.cpp
