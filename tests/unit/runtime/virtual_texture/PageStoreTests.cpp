@@ -1,4 +1,5 @@
 #include "Horo/VirtualTexture/PageStore.h"
+#include "Horo/VirtualTexture/TextureCookInput.h"
 
 #include <algorithm>
 #include <array>
@@ -266,5 +267,125 @@ namespace Horo::VirtualTexture {
         staging.failAt = 0;
         REQUIRE(RecoverPageCache(*expected, fixture.cache, replacement).HasValue());
         CHECK(staging.entries == canonical);
+    }
+
+    namespace {
+        struct ProducerFixture : CookFixture {
+            TextureReference reference{request.asset, Semantic::Mask, AddressMode::Clamp, MipPolicy::FullChain, TextureTier::Atlas};
+            TextureCookRevision base{request.asset, 3, 10, options.dependencyFingerprint};
+            TextureCookRevision next{request.asset, 4, 11, options.dependencyFingerprint};
+
+            Result<TextureCookInput::Lease> Capture(const CancellationToken &stop = {}) const {
+                return TextureCookInput::Capture(request, reference, TextureTier::Atlas, profile, base, stop);
+            }
+        };
+    }  // namespace
+
+    TEST_CASE("Texture producer leases detach source bytes and recook a dirty edge with verified reuse", "[vtx][producer]") {
+        ProducerFixture source;
+        const auto initial = source.Capture().Value();
+        source.pixels.fill(std::byte{123});
+        const auto original = initial->Cook(source.base, source.profile, source.options, source.cache).Value();
+        CookFixture pristine;
+        CHECK(original->manifest.envelope == pristine.Cook().Value()->manifest.envelope);
+
+        auto edited = initial->ReplaceRegion(source.base, source.next, {128, 0, 1, 1, std::span{source.pixels}.last(1)}).Value();
+        source.pixels.fill(std::byte{0});
+        CHECK(initial->Revision() == source.base);
+        CHECK(edited->Revision() == source.next);
+        source.options.previous = original;
+        const auto replacement = edited->Cook(source.next, source.profile, source.options, source.cache).Value();
+        CHECK(replacement->reusedPages > 0);
+        CHECK(replacement->pages[2].receipt.decodedDigest != original->pages[2].receipt.decodedDigest);
+        CHECK(replacement->pages[3].receipt.decodedDigest != original->pages[3].receipt.decodedDigest);
+        CookFixture expected;
+        expected.pixels.back() = std::byte{123};
+        expected.request.sourceRevision = source.next.sourceRevision;
+        const auto full = CookPageGeneration(expected.request, 4, expected.profile, expected.options, expected.cache).Value();
+        CHECK(replacement->manifest.envelope == full->manifest.envelope);
+        REQUIRE(replacement->packs.size() == full->packs.size());
+        for (std::size_t pack = 0; pack < full->packs.size(); ++pack)
+            CHECK(replacement->packs[pack].envelope == full->packs[pack].envelope);
+    }
+
+    TEST_CASE("Texture producer edits preserve exact multi-row RGBA offsets and wrapped borders", "[vtx][producer]") {
+        ProducerFixture source;
+        std::array<std::byte, 3 * 4 * 4> pixels{};
+        source.request.width = 3;
+        source.request.height = 4;
+        source.request.format = PixelFormat::Rgba8;
+        source.request.pixels = pixels;
+        source.request.settings.semantic = source.reference.semantic = Semantic::LinearColor;
+        source.request.settings.address = source.reference.address = AddressMode::Repeat;
+        source.request.settings.border = 1;
+        source.options.maximumRawBytes = 65536;
+        const auto initial = source.Capture().Value();
+        std::array<std::byte, 16> patch{};
+        patch.front() = std::byte{5};
+        patch.back() = std::byte{7};
+        const auto edited = initial->ReplaceRegion(source.base, source.next, {1, 2, 2, 2, patch}).Value();
+        patch.fill(std::byte{0});
+        const auto result = edited->Cook(source.next, source.profile, source.options, source.cache).Value();
+        pixels[28] = std::byte{5};
+        pixels[47] = std::byte{7};
+        source.request.sourceRevision = 4;
+        CookFixture expected;
+        const auto full = CookPageGeneration(source.request, 4, source.profile, source.options, expected.cache).Value();
+        CHECK(result->manifest.envelope == full->manifest.envelope);
+    }
+
+    TEST_CASE("Producer admission requires a current material slot and bounded source evidence", "[vtx][producer]") {
+        ProducerFixture source;
+        CancellationSource stop;
+        SECTION("cancelled") { stop.RequestCancellation(); }
+        SECTION("stale source") { ++source.base.sourceRevision; }
+        SECTION("other asset") { source.base.asset = Assets::AssetId::FromBytes({5}); }
+        SECTION("missing operation") { source.base.operation = 0; }
+        SECTION("missing closure") { source.base.dependencyFingerprint = {}; }
+        SECTION("profile overflow") { --source.profile.maxSourceBytes; }
+        SECTION("unavailable tier") { source.reference.required = TextureTier::Sparse; }
+        SECTION("other material") { source.reference.address = AddressMode::Repeat; }
+        SECTION("unknown source schema") { ++source.request.settings.version; }
+        CHECK(source.Capture(stop.Token()).HasError());
+        CHECK(source.files.stores == 0);
+    }
+
+    TEST_CASE("Rejected texture edits leave their original lease reusable", "[vtx][producer]") {
+        ProducerFixture source;
+        const auto initial = source.Capture().Value();
+        TextureRegionUpdate patch{128, 0, 1, 1, std::span{source.pixels}.last(1)};
+        auto base = source.base;
+        CancellationSource stop;
+        SECTION("cancelled") { stop.RequestCancellation(); }
+        SECTION("superseded base") { ++base.operation; }
+        SECTION("same operation") { source.next.operation = base.operation; }
+        SECTION("same revision") { source.next.sourceRevision = base.sourceRevision; }
+        SECTION("changed material") { source.next.dependencyFingerprint = {}; }
+        SECTION("wrong source") { source.next.asset = {}; }
+        SECTION("empty region") { patch.width = 0; }
+        SECTION("wrapped x") { patch.x = UINT32_MAX; }
+        SECTION("wrapped width") { patch.width = UINT32_MAX; }
+        SECTION("outside image") { patch.y = 1; }
+        SECTION("truncated pixels") { patch.pixels = {}; }
+        SECTION("extra pixels") { patch.pixels = source.pixels; }
+        CHECK(initial->ReplaceRegion(base, source.next, patch, stop.Token()).HasError());
+        CHECK(initial->Cook(source.base, source.profile, source.options, source.cache).HasValue());
+    }
+
+    TEST_CASE("Stale or cancelled texture work cannot populate the cook cache", "[vtx][producer]") {
+        ProducerFixture source;
+        const auto initial = source.Capture().Value();
+        CancellationSource stop;
+        SECTION("cancelled") { stop.RequestCancellation(); }
+        SECTION("newer operation") { ++source.base.operation; }
+        SECTION("source superseded") { ++source.base.sourceRevision; }
+        SECTION("material changed") { source.options.dependencyFingerprint = {}; }
+        SECTION("profile changed") { ++source.profile.revision; }
+        SECTION("limits changed at same revision") { ++source.profile.maxPages; }
+        const auto result = initial->Cook(source.base, source.profile, source.options, source.cache, stop.Token());
+        REQUIRE(result.HasError());
+        const auto &expected = stop.Token().IsCancellationRequested() ? ExtractionCancelled : ImportErrors::Stale;
+        CHECK(result.ErrorValue().code.Value() == expected.code.Value());
+        CHECK(source.files.stores == 0);
     }
 }  // namespace Horo::VirtualTexture

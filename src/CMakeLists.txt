@@ -1781,6 +1781,7 @@ target_link_libraries(HoroVirtualTextureCook PUBLIC HoroEngine::VirtualTextureIm
 add_library(HoroVirtualTextureArtifacts STATIC
         runtime/virtual_texture/PageManifest.cpp
         runtime/virtual_texture/PageStore.cpp
+        runtime/virtual_texture/TextureCookInput.cpp
 )
 add_library(HoroEngine::VirtualTextureArtifacts ALIAS HoroVirtualTextureArtifacts)
 target_compile_features(HoroVirtualTextureArtifacts PUBLIC cxx_std_20)

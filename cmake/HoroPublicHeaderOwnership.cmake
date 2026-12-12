@@ -1483,6 +1483,7 @@ horo_configure_target_header_boundary(HoroVirtualTextureCook PUBLIC_HEADERS
 )
 horo_configure_target_header_boundary(HoroVirtualTextureArtifacts PUBLIC_HEADERS
     Horo/VirtualTexture/PageStore.h
+    Horo/VirtualTexture/TextureCookInput.h
 )
 horo_configure_target_header_boundary(HoroVirtualTexturePublication PUBLIC_HEADERS
     Horo/Application/VirtualTexturePublication.h

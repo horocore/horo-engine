@@ -340,6 +340,23 @@ a detached plan. Source replacement and profile changes require revalidation.
 No source revision, page address, physical resource or residency state is
 serialized. Materials remain responsible for choosing a fallback variant.
 
+## Immutable Generic Producer Inputs
+
+Use `TextureCookInput::Capture` on a worker when a material slot outlives the
+source callback. Supply a stable decoded image for the call, the authored
+`TextureReference`, the admitted tier and the exact operation, source revision
+and dependency fingerprint. Each lease owns one validated image bounded by
+`TargetProfile::maxSourceBytes`. The host budgets concurrently retained leases,
+including both images during an edit.
+
+`ReplaceRegion` creates a new revision from one tightly packed level-zero
+rectangle. Changing the material, settings, dependencies or target requires
+a new capture. Cook regenerates the full mip and border closure, allowing
+the existing store to reuse verified byte-identical pages. A cancelled edit
+leaves the old lease intact. Before publishing, the Assets host must match
+the lease revision and profile to its pending operation and consume that
+operation once. No lease changes an active publication.
+
 ## Producers, Packaging And Servers
 
 [ADR-169: VTX Producer, Terrain, World Streaming, Packaging and Server Ownership](../../adr/169-vtx-producer-terrain-world-streaming-packaging-and-server-ownership.md)

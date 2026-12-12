@@ -46,6 +46,7 @@ namespace Horo::VirtualTexture {
         std::uint64_t maxSourceBytes{};
         std::uint64_t maxPages{}; /**< Includes all mip levels. */
         bool supportsLossless{};
+        bool operator==(const TargetProfile &) const = default;
     };
 
     /** @brief Borrowed decoded source with the source and profile revisions captured at request time. */
