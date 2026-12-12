@@ -4,8 +4,10 @@
 #include "Horo/Prefab/PrefabErrors.h"
 
 #include <algorithm>
+#include <format>
 #include <map>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -37,6 +39,33 @@ namespace Horo::Prefab {
                 return PrefabDependencyKind::NestedPrefab;
             }
             return PrefabDependencyKind::Resource;
+        }
+
+        /** @brief Retains the missing identity for reverse lookup on the last good graph, without publishing partial edges. */
+        Error UnavailableDependency(Assets::AssetId target, const ErrorCodeDescriptor &reason, const PrefabDocumentData *owner = nullptr) {
+            const auto identity = target.ToString();
+            auto message = std::format("{} Asset {}", reason.summary, identity);
+            if (owner) {
+                std::string_view role;
+                switch (DependencyKind(*owner, target)) {
+                    case PrefabDependencyKind::VariantParent:
+                        role = "VariantParent";
+                        break;
+                    case PrefabDependencyKind::NestedPrefab:
+                        role = "NestedPlacement";
+                        break;
+                    case PrefabDependencyKind::Resource:
+                        role = "Resource";
+                        break;
+                }
+                message += std::format(" ({} of {})", role, owner->assetId.ToString());
+            }
+            auto error = MakeError(PrefabErrors::DependencyUnavailable, std::move(message));
+            error.diagnostics.push_back({.code = DiagnosticCode{reason.code.Value()},
+                                         .severity = DiagnosticSeverity::Note,
+                                         .message = std::string{reason.remediationHint},
+                                         .location = {.source = identity}});
+            return error;
         }
 
         /** @brief Charges work before inserting a graph-owned item. */
@@ -98,7 +127,7 @@ namespace Horo::Prefab {
                     return Result<void>::Failure(MakeError(PrefabErrors::DependencyGraphInvalid));
                 const Assets::AssetRecord *record = registry.Find(id);
                 if (record == nullptr)
-                    return Result<void>::Failure(MakeError(PrefabErrors::DependencyUnavailable));
+                    return Result<void>::Failure(UnavailableDependency(id, PrefabErrors::DependencyUnavailable));
                 if (record->type.Value() != PrefabAssetType)
                     return Result<void>::Failure(MakeError(PrefabErrors::DependencyTypeMismatch));
                 if (const auto captured = CaptureNode(nodes, *record, source.sourceRevision, budget); captured.HasError())
@@ -150,13 +179,13 @@ namespace Horo::Prefab {
         Result<PrefabDependencyEdge> CaptureEdge(EdgeCapture &capture, const PrefabDocumentData &document, Assets::AssetId target) {
             const auto *record = capture.registry.Find(target);
             if (!record)
-                return Result<PrefabDependencyEdge>::Failure(MakeError(PrefabErrors::DependencyUnavailable));
+                return Result<PrefabDependencyEdge>::Failure(UnavailableDependency(target, PrefabErrors::DependencyUnavailable, &document));
+            const auto source = capture.sources.find(target);
+            if (record->type.Value() == PrefabAssetType && source == capture.sources.end())
+                return Result<PrefabDependencyEdge>::Failure(UnavailableDependency(target, PrefabErrors::MissingPrefabSource, &document));
             const auto kind = DependencyKind(document, target);
             if (kind != PrefabDependencyKind::Resource && record->type.Value() != PrefabAssetType)
                 return Result<PrefabDependencyEdge>::Failure(MakeError(PrefabErrors::DependencyTypeMismatch));
-            const auto source = capture.sources.find(target);
-            if (record->type.Value() == PrefabAssetType && source == capture.sources.end())
-                return Result<PrefabDependencyEdge>::Failure(MakeError(PrefabErrors::DependencyUnavailable));
             if (kind != PrefabDependencyKind::Resource)
                 if (auto revisions = CaptureEdgeRevisions(capture, document, target, kind, source->second->sourceRevision);
                     revisions.HasError())

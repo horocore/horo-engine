@@ -169,6 +169,65 @@ namespace Horo::Prefab {
             RequireCode(missingRoot.ErrorValue(), PrefabErrors::DependencyUnavailable);
         }
 
+        TEST_CASE("Missing variant bases identify the affected retained graph through deletion and recovery",
+                  "[unit][prefab][dependency][reload]") {
+            const auto outer = Asset(1);
+            const auto variant = Asset(2);
+            const auto base = Asset(3);
+            const auto mesh = Asset(4);
+            const auto unrelated = Asset(5);
+            Assets::AssetRegistry registry;
+            std::vector records{Record(outer, "core.prefab", "assets/outer.prefab"),
+                                Record(variant, "core.prefab", "assets/variant.prefab"),
+                                Record(mesh, "core.mesh", "assets/mesh.obj"),
+                                Record(unrelated, "core.prefab", "assets/unrelated.prefab"),
+                                Record(base, "core.prefab", "assets/base.prefab")};
+            PublishRegistry(registry, records);
+            const std::vector<PrefabDependencySource> sources{{Nested(outer, variant, mesh, Revision(2)), Revision(1)},
+                                                               {Variant(variant, base, Revision(3)), Revision(2)},
+                                                               {Concrete(unrelated), Revision(5)},
+                                                               {Concrete(base), Revision(3)}};
+            const auto retained = BuildPrefabDependencyGraph(registry.Snapshot(), sources, Limits());
+            REQUIRE(retained.HasValue());
+            records.pop_back();
+            auto candidate = sources;
+            const ErrorCodeDescriptor *reason = &PrefabErrors::DependencyUnavailable;
+            SECTION("the provider omitted a registered base") {
+                candidate.pop_back();
+                reason = &PrefabErrors::MissingPrefabSource;
+            }
+            SECTION("the registry and source no longer contain the base") {
+                candidate.pop_back();
+                PublishRegistry(registry, records);
+            }
+            SECTION("the registry dropped a still-captured base") {
+                PublishRegistry(registry, records);
+            }
+            const auto rejected = BuildPrefabDependencyGraph(registry.Snapshot(), candidate, Limits());
+            REQUIRE(rejected.HasError());
+            const auto &error = rejected.ErrorValue();
+            RequireCode(error, PrefabErrors::DependencyUnavailable);
+            REQUIRE(error.diagnostics.size() == 1);
+            const auto &diagnostic = error.diagnostics.front();
+            CHECK(diagnostic.code.Value() == reason->code.Value());
+            CHECK(diagnostic.message == reason->remediationHint);
+            if (candidate.size() < sources.size()) {
+                CHECK(error.message.find("VariantParent") != std::string::npos);
+                CHECK(error.message.find(variant.ToString()) != std::string::npos);
+            }
+            const auto missing = Assets::AssetId::Parse(diagnostic.location.source);
+            REQUIRE(missing.HasValue());
+            CHECK(missing.Value() == base);
+            CHECK(retained.Value().InvalidatedPrefabs(std::array{missing.Value()}) == std::vector{outer, variant, base});
+
+            records.push_back(Record(base, "core.prefab", "assets/moved/base.prefab"));
+            PublishRegistry(registry, records);
+            const auto repaired = BuildPrefabDependencyGraph(registry.Snapshot(), sources, Limits());
+            REQUIRE(repaired.HasValue());
+            CHECK(repaired.Value().RegistryRevision() != retained.Value().RegistryRevision());
+            CHECK(std::ranges::equal(repaired.Value().Edges(), retained.Value().Edges()));
+        }
+
         TEST_CASE("Prefab dependency snapshots survive registry replacement without source document ownership",
                   "[unit][prefab][dependency]") {
             const Assets::AssetId prefab = Asset(1);
