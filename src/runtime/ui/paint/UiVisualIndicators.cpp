@@ -70,17 +70,21 @@ namespace Horo::Runtime::Ui {
                 output[count++] = draw;
             }
 
-            void DrawFocus() noexcept {
+            /** @brief Returns the inset occupied by both borders, reserving room for a minimum badge row when present. */
+            [[nodiscard]] std::int32_t DrawFocus(const std::int32_t rowCells) noexcept {
                 auto [origin, extent] = surface.rect;
-                const auto width = std::min({IndicatorCellMaximum / 2, extent.width / 4, extent.height / 4});
-                if (width == 0)
-                    return;
+                auto width = std::min({IndicatorCellMaximum / 2, extent.width / 4, extent.height / 4});
+                if (rowCells > 0 && extent.width >= rowCells + 4 && extent.height >= BadgeCells + 4)
+                    width = std::min({width, (extent.width - rowCells) / 4, (extent.height - BadgeCells) / 4});
+                if (width <= 0)
+                    return 0;
                 Add(surface.rect, UiBorderDraw{IndicatorBackground, width});
                 origin.x += width;
                 origin.y += width;
                 extent.width -= 2 * width;
                 extent.height -= 2 * width;
                 Add({origin, extent}, UiBorderDraw{IndicatorForeground, width});
+                return 2 * width;
             }
 
             void DrawBadge(const IndicatorShape &shape, const UiLogicalPoint origin, const std::int32_t cell) noexcept {
@@ -118,12 +122,18 @@ namespace Horo::Runtime::Ui {
         if (output.size() < UiVisualIndicatorLimits::Commands)
             return Result<std::size_t>::Failure(MakeError(UiErrors::CapacityExceeded));
         IndicatorWriter writer{surface, output};
-        if (focused)
-            writer.DrawFocus();
-        const auto cell = std::min({IndicatorCellMaximum, extent.width / (badges * BadgeStride + 1), extent.height / 10});
-        if (badges == 0 || cell == 0)
+        const auto rowCells = badges == 0 ? 0 : badges * BadgeStride - 1;
+        const auto inset = focused ? writer.DrawFocus(rowCells) : 0;
+        if (badges == 0)
             return Result<std::size_t>::Success(writer.count);
-        UiLogicalPoint position{static_cast<std::int32_t>(right) - (badges * BadgeStride + 1) * cell, origin.y + 3 * cell};
+        // Keep the preferred size and position wherever the focus outline already clears the badges.
+        const auto cell = std::min({IndicatorCellMaximum, extent.width / (rowCells + 2), extent.height / 10,
+                                    (extent.width - 2 * inset) / rowCells, (extent.height - 2 * inset) / BadgeCells});
+        if (cell == 0)
+            return Result<std::size_t>::Success(writer.count);
+        const auto rightMargin = std::clamp(2 * cell, inset, extent.width - inset - rowCells * cell);
+        const auto topMargin = std::clamp(3 * cell, inset, extent.height - inset - BadgeCells * cell);
+        UiLogicalPoint position{static_cast<std::int32_t>(right) - rightMargin - rowCells * cell, origin.y + topMargin};
         for (const auto &shape : IndicatorShapes) {
             if (state.Contains(UiVisualStateMask{shape.state})) {
                 writer.DrawBadge(shape, position, cell);

@@ -111,6 +111,33 @@ namespace Horo::Runtime::Ui {
         CHECK(std::get<UiSolidDraw>(disabled[1].payload).color == std::get<UiSolidDraw>(selected[1].payload).color);
     }
 
+    TEST_CASE("Compact control badges preserve both focus borders in normal and high contrast styles",
+              "[runtime_ui][accessibility][visual]") {
+        auto states = (UiVisualState::Checked | UiVisualState::Selected) | UiVisualState::Focused | UiVisualState::Pressed |
+                      UiVisualState::Disabled | UiVisualState::Invalid | UiVisualState::Busy;
+        SECTION("Normal") {}
+        SECTION("High contrast") {
+            states = states | UiVisualState::HighContrast;
+        }
+        for (const UiLogicalExtent extent :
+             {UiLogicalExtent{24 * 64, 24 * 64}, UiLogicalExtent{64 * 64, 8 * 64}, UiLogicalExtent{41 * 64, 24 * 64}}) {
+            const UiDrawCommand surface{.rect = {{-256, 512}, extent}, .payload = UiSolidDraw{}};
+            std::array<UiDrawCommand, UiVisualIndicatorLimits::Commands> output;
+            const auto result = ProjectUiVisualIndicators(states, surface, output);
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value() == output.size());
+            const auto &inner = output[1];
+            const auto width = std::get<UiBorderDraw>(inner.payload).width;
+            REQUIRE(width > 0);
+            for (const auto &mark : std::span{output}.subspan(UiVisualIndicatorLimits::FocusCommands)) {
+                CHECK(mark.rect.origin.x >= inner.rect.origin.x + width);
+                CHECK(mark.rect.origin.y >= inner.rect.origin.y + width);
+                CHECK(mark.rect.origin.x + mark.rect.extent.width <= inner.rect.origin.x + inner.rect.extent.width - width);
+                CHECK(mark.rect.origin.y + mark.rect.extent.height <= inner.rect.origin.y + inner.rect.extent.height - width);
+            }
+        }
+    }
+
     TEST_CASE("Visual indicator preparation is bounded and rejects overflowing layout without touching scratch",
               "[runtime_ui][accessibility][visual]") {
         UiDrawCommand surface{.rect = {{0, 0}, {2048, 2048}}, .payload = UiSolidDraw{}};
