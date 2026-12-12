@@ -80,17 +80,21 @@ namespace {
             }};
         }
 
+        /** @brief Locates an active panel or modal child without relying on translated strings. */
+        ImGuiWindow *Window(std::string_view windowPart) {
+            for (auto *window : ImGui::GetCurrentContext()->Windows)
+                if (window->Active && std::string_view{window->Name}.find(windowPart) != std::string_view::npos)
+                    return window;
+            FAIL("Expected navigation widget window was not drawn");
+            return nullptr;
+        }
+
         /** @brief Schedules keyboard/code activation through the real shared widget, using its stable ImGui identity. */
         void Activate(std::string_view windowPart, const std::string &label, const std::string &scope = {}) {
-            for (auto *window : ImGui::GetCurrentContext()->Windows) {
-                if (!window->Active || std::string_view{window->Name}.find(windowPart) == std::string_view::npos)
-                    continue;
-                const auto seed = scope.empty() ? window->IDStack.back() : ImHashStr(scope.c_str(), 0, window->IDStack.back());
-                ImGui::FocusWindow(window);
-                ImGui::ActivateItemByID(ImHashStr(label.c_str(), 0, seed));
-                return;
-            }
-            FAIL("Expected navigation widget window was not drawn");
+            auto *window = Window(windowPart);
+            const auto seed = scope.empty() ? window->IDStack.back() : ImHashStr(scope.c_str(), 0, window->IDStack.back());
+            ImGui::FocusWindow(window);
+            ImGui::ActivateItemByID(ImHashStr(label.c_str(), 0, seed));
         }
 
         void Draw(NavigationTab &tab) {
@@ -149,21 +153,18 @@ namespace {
 namespace {
     /** @brief Exercises explicit selection admission through the actual shared checkbox and validation button. */
     void SelectAndValidate(Harness &harness, NavigationTab &tab, const Navigation::NavigationBakeSurfaceKey &key) {
-        const auto text = [&](const char *suffix) -> const std::string & {
-            return harness.localization.Get("editor", std::string{"workspace.navigation_bake."} + suffix);
-        };
-        harness.Activate("##NavigationBake", text("selection_mode"));
+        harness.Activate("##NavigationBake", "###selection_mode");
         harness.Draw(tab);
         harness.Draw(tab);
         harness.CheckHorizontalBounds();
         // Empty explicit selection disables both admission actions.
-        harness.Activate("##NavigationBake", text("start"));
+        harness.Activate("##NavigationBake", "###start");
         harness.Draw(tab);
         CHECK(harness.starts == 0);
         const auto scope = std::format("{} / {}", Assets::AssetId::FromBytes(key.scope.SceneBytes()).ToString(), key.surface.Value());
-        harness.Activate("##NavigationBake", text("surface_selected"), scope);
+        harness.Activate("##NavigationBake", "###surface_selected", scope);
         harness.Draw(tab);
-        harness.Activate("##NavigationBake", text("validate"));
+        harness.Activate("##NavigationBake", "###validate");
         harness.Draw(tab);
         REQUIRE(harness.starts == 1);
         CHECK(harness.submitted.execution == Navigation::NavigationBakeExecutionMode::ValidateOnly);
@@ -171,6 +172,45 @@ namespace {
         CHECK(*harness.submitted.surfaces == std::vector{key});
     }
 }  // namespace
+
+TEST_CASE("Navigation bake keeps keyboard focus through a locale change", "[editor][gui][navigation][keyboard]") {
+    Harness harness;
+    auto &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    harness.view.catalog = std::make_shared<NavigationBakeCatalog>();
+    NavigationTab tab{harness.Access(), harness.host};
+    PanelContext panel{.dataBus = harness.events, .projectRoot = "/navigation-project"};
+    tab.OnAttach(panel);
+    harness.Draw(tab);
+    harness.Draw(tab);
+    auto *window = harness.Window("##NavigationBake");
+    ImGui::FocusWindow(window);
+    const auto *gui = ImGui::GetCurrentContext();
+    const auto press = [&](ImGuiKey key) {
+        io.AddKeyEvent(key, true);
+        harness.Draw(tab);
+        io.AddKeyEvent(key, false);
+        harness.Draw(tab);
+    };
+    harness.Draw(tab);
+    ImGui::SetNavCursorVisible(true);
+    // Navigate through selection mode and Bake to Validate without invoking either.
+    press(ImGuiKey_DownArrow);
+    press(ImGuiKey_DownArrow);
+    press(ImGuiKey_DownArrow);
+    REQUIRE(gui->NavIdIsAlive);
+    const auto focused = gui->NavId;
+    harness.Locale("tr-TR");
+    harness.Draw(tab);
+    CHECK(gui->NavId == focused);
+    CHECK(gui->NavIdIsAlive);
+    CHECK(gui->NavWindow == window);
+    CHECK(harness.starts == 0);
+    press(ImGuiKey_Space);
+    REQUIRE(harness.starts == 1);
+    CHECK(harness.submitted.execution == Navigation::NavigationBakeExecutionMode::ValidateOnly);
+    tab.OnDetach();
+}
 
 TEST_CASE("Navigation panel is lazy and renders narrow localized operation states without dispatching commands",
           "[editor][gui][navigation][bake]") {
@@ -239,9 +279,6 @@ TEST_CASE("Navigation preparation rejection never replaces its diagnostic with a
 TEST_CASE("Navigation widgets submit exact Scene selection and explicit modal confirmation through host capabilities",
           "[editor][gui][navigation][actions]") {
     Harness harness;
-    const auto text = [&](const char *key) -> const std::string & {
-        return harness.localization.Get("editor", std::string{"workspace.navigation_bake."} + key);
-    };
     auto catalog = std::make_shared<NavigationBakeCatalog>();
     catalog->definition = Assets::AssetId::Parse("12345678-1234-1234-1234-123456789abc").Value();
     const auto surface = Navigation::SurfaceId::Create(18446744073709551614ULL).Value();
@@ -257,26 +294,27 @@ TEST_CASE("Navigation widgets submit exact Scene selection and explicit modal co
     harness.Draw(tab);
     SelectAndValidate(harness, tab, key);
     harness.Draw(tab);
-    harness.Activate("##NavigationBake", text("cancel"));
+    harness.Activate("##NavigationBake", "###cancel");
     harness.Draw(tab);
     REQUIRE(harness.host.HasOpenModal());
     CHECK(harness.cancels == 0);
     harness.DrawModal();
     harness.DrawModal();
-    harness.Activate("##ModalFooter", text("confirm_cancel"));
+    harness.Locale("tr-TR");
+    harness.Activate("##ModalFooter", "###confirm_cancel");
     harness.DrawModal();
     CHECK(harness.cancels == 1);
     CHECK(harness.cancelled == NavigationBakeOperationIdentity{7, 9});
     CHECK_FALSE(harness.host.HasOpenModal());
     harness.view.operation->state = OperationState::Cancelled;
     harness.Draw(tab);
-    harness.Activate("##NavigationBake", text("retry"));
+    harness.Activate("##NavigationBake", "###retry");
     harness.Draw(tab);
     CHECK(harness.retries == 1);
     CHECK(harness.retried == NavigationBakeOperationIdentity{7, 9});
     harness.view.operation->state = OperationState::Succeeded;
     harness.Draw(tab);
-    harness.Activate("##NavigationBake", text("reload"));
+    harness.Activate("##NavigationBake", "###reload");
     harness.Draw(tab);
     CHECK(harness.reloads == 1);
     CHECK(harness.view.opening == 8);

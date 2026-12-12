@@ -18,6 +18,11 @@ namespace Horo::Editor {
             return NavigationTab::kTextScope.Text(context.localization, key);
         }
 
+        /** @brief Keep the focused action stable when the active locale changes. */
+        std::string ControlLabel(const EditorGuiContext &context, const char *key) {
+            return std::format("{}###{}", Text(context, key), key);
+        }
+
         /** @brief Formats localized labels independently of opaque technical values. */
         void Value(const EditorGuiContext &context, const char *key, const std::string &value) {
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(context, key), Theme::Dim(), context.theme.fonts);
@@ -80,7 +85,7 @@ namespace Horo::Editor {
         for (const auto &profile : catalog.profiles)
             Ui::Hint(std::format("{} / {}", profile.id.Value(), profile.displayName).c_str(), fonts);
         Ui::Hint(Text(context, "profiles_hint").c_str(), fonts);
-        (void)Ui::CheckboxControl(Text(context, "selection_mode").c_str(), &selectedOnly_, fonts);
+        (void)Ui::CheckboxControl(ControlLabel(context, "selection_mode").c_str(), &selectedOnly_, fonts);
         Ui::Hint(Text(context, "selected_only").c_str(), fonts);
         if (selectedOnly_)
             DrawSurfaceChoices(catalog, context);
@@ -89,13 +94,14 @@ namespace Horo::Editor {
     /** @copydoc NavigationTab::DrawSurfaceChoices */
     void NavigationTab::DrawSurfaceChoices(const NavigationBakeCatalog &catalog, const EditorGuiContext &context) {
         const auto &fonts = context.theme.fonts;
+        const auto control = ControlLabel(context, "surface_selected");
         for (const auto &surface : catalog.surfaces) {
             bool selected = std::ranges::find(selected_, surface) != selected_.end();
             const auto label =
                 std::format("{} / {}", Assets::AssetId::FromBytes(surface.scope.SceneBytes()).ToString(), surface.surface.Value());
             ImGui::PushID(label.c_str());
             Ui::Hint(label.c_str(), fonts);
-            if (Ui::CheckboxControl(Text(context, "surface_selected").c_str(), &selected, fonts)) {
+            if (Ui::CheckboxControl(control.c_str(), &selected, fonts)) {
                 if (selected)
                     selected_.push_back(surface);
                 else
@@ -149,12 +155,12 @@ namespace Horo::Editor {
         const auto &fonts = context.theme.fonts;
         const bool idle = !view.operation || view.operation->IsTerminal();
         const bool ready = view.catalog && idle && (!selectedOnly_ || !selected_.empty());
-        if (Ui::Button({.label = Text(context, "start").c_str(),
+        if (Ui::Button({.label = ControlLabel(context, "start").c_str(),
                         .enabled = ready && bool(access_.start),
                         .font = fonts.sans,
                         .style = {.width = Ui::StyleWidth::FillAvailable}}))
             StartBake(Navigation::NavigationBakeExecutionMode::BuildAndPublish);
-        if (Ui::Button({.label = Text(context, "validate").c_str(),
+        if (Ui::Button({.label = ControlLabel(context, "validate").c_str(),
                         .variant = Ui::ButtonVariant::Secondary,
                         .enabled = ready && bool(access_.start),
                         .font = fonts.sans,
@@ -168,7 +174,7 @@ namespace Horo::Editor {
     void NavigationTab::DrawReloadAction(const NavigationBakeWorkspaceSnapshot &view, const EditorGuiContext &context) {
         const auto &fonts = context.theme.fonts;
         const bool idle = !view.operation || view.operation->IsTerminal();
-        if (Ui::Button({.label = Text(context, "reload").c_str(),
+        if (Ui::Button({.label = ControlLabel(context, "reload").c_str(),
                         .variant = Ui::ButtonVariant::Secondary,
                         .enabled = idle && bool(access_.reload),
                         .font = fonts.sans,
@@ -188,7 +194,7 @@ namespace Horo::Editor {
         const auto &fonts = context.theme.fonts;
         const bool idle = !view.operation || view.operation->IsTerminal();
         if (view.operation) {
-            if (Ui::Button({.label = Text(context, "retry").c_str(),
+            if (Ui::Button({.label = ControlLabel(context, "retry").c_str(),
                             .variant = Ui::ButtonVariant::Secondary,
                             .enabled = idle && bool(access_.retry),
                             .font = fonts.sans,
@@ -196,7 +202,7 @@ namespace Horo::Editor {
                 const auto result = access_.retry(root_, {view.opening, view.operation->id});
                 error_ = result.HasError() ? std::optional{result.ErrorValue()} : std::nullopt;
             }
-            if (Ui::Button({.label = Text(context, "cancel").c_str(),
+            if (Ui::Button({.label = ControlLabel(context, "cancel").c_str(),
                             .variant = Ui::ButtonVariant::Secondary,
                             .enabled = !idle && bool(access_.cancel),
                             .font = fonts.sans,
