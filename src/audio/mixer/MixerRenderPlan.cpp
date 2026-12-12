@@ -247,6 +247,23 @@ namespace Horo::Audio::MixerDetail {
     }
 
     namespace {
+        /** @brief Reject unprojected targets before snapshot precedence can cancel the current graph's trajectories. */
+        MixerSnapshotStatus CheckSnapshotBindings(const MixerRenderPlan::State &state, const PreparedMixerSnapshot &snapshot) noexcept {
+            const auto &batch = snapshot.batch;
+            if (batch.commandCount == 0 || batch.commandCount > MaximumMixerSnapshotParameters)
+                return MixerSnapshotStatus::InvalidTransition;
+            for (std::uint32_t index = 0; index < batch.commandCount; ++index) {
+                const auto *command = std::get_if<AudioAutomateParameterCommand>(&batch.commands[index].payload);
+                if (!command)
+                    return MixerSnapshotStatus::InvalidTransition;
+                if (std::ranges::none_of(state.projections, [command](const ParameterProjection &projection) {
+                    return projection.binding.address == command->request.address;
+                }))
+                    return MixerSnapshotStatus::InvalidBinding;
+            }
+            return MixerSnapshotStatus::Ok;
+        }
+
         /** @brief Project all admitted physical values before rendering one source-offset sample through the prepared graph. */
         MixerRenderStatus RenderAutomatedSample(MixerRenderPlan::State &state, const std::span<const MixerVoiceInput> voices,
                                                 const AudioPlanarBlockView &output, const AudioParameterAutomation &automation,
@@ -292,6 +309,10 @@ namespace Horo::Audio::MixerDetail {
                          snapshot->batch.target.sampleFrame < context.clock.sampleFrame || snapshot->batch.target.sampleFrame > end)) {
             result.snapshotStatus = MixerSnapshotStatus::InvalidTransition;
             snapshot = nullptr;
+        } else if (snapshot) {
+            result.snapshotStatus = CheckSnapshotBindings(state, *snapshot);
+            if (result.snapshotStatus != MixerSnapshotStatus::Ok)
+                snapshot = nullptr;
         }
         auto clock = context.clock;
         for (std::uint32_t frame = 0; frame < output.validFrames; ++frame) {

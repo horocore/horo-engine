@@ -71,7 +71,7 @@ namespace {
         AudioCommandRecord swap;
         float initialEffect{};
 
-        explicit Fixture(const bool muted = false) {
+        explicit Fixture(const bool muted = false, const bool bindOtherGeneration = false) {
             auto asset = MF::Asset(true);
             asset.buses[1].defaults.muted = muted;
             asset.buses[2].role = MixerBusRole::Return;
@@ -106,6 +106,11 @@ namespace {
                                    .initialValue = index == 2 ? initialEffect : 1.0F,
                                    .maximumSampleDelta = 0.2F};
                 REQUIRE(automation.Bind(bindings[index]) == AudioAutomationStatus::Ok);
+                if (bindOtherGeneration) {
+                    auto other = bindings[index];
+                    ++other.address.bindingGeneration;
+                    REQUIRE(automation.Bind(other) == AudioAutomationStatus::Ok);
+                }
             }
             REQUIRE(automation.Seal() == AudioAutomationStatus::Ok);
             REQUIRE(plan->BindAutomation(bindings).HasValue());
@@ -218,6 +223,35 @@ TEST_CASE("Mixer snapshot failed start admission preserves prior compiled graph 
                               (1 + std::lerp(1.0F, 0.25F, curve));
         CHECK(fixture.output.left[index] == Catch::Approx(expected).margin(3e-6));
     }
+}
+
+TEST_CASE("A snapshot for another graph cannot steal a live transition through extra engine bindings",
+          "[audio][mixer][snapshot][bindings]") {
+    Fixture fixture{false, true};
+    auto active = fixture.Prepare();
+    fixture.Publish();
+    REQUIRE(fixture.Render(0, 11, &active, true).snapshotStatus == MixerSnapshotStatus::Ok);
+
+    auto other = fixture.bindings;
+    for (auto &binding : other)
+        ++binding.address.bindingGeneration;
+    PreparedMixerSnapshot foreign;
+    REQUIRE(PrepareMixerSnapshot(fixture.snapshot, fixture.snapshot.mixer, other,
+                                 {MF::Scope, Target(17), 2, 4, 0, 160, AudioAutomationCurve::Smoothstep},
+                                 foreign) == MixerSnapshotStatus::Ok);
+    const auto rejected = fixture.Render(11, 9, &foreign);
+    REQUIRE(rejected.status == MixerRenderStatus::Rendered);
+    CHECK(rejected.snapshotStatus == MixerSnapshotStatus::InvalidBinding);
+    CHECK(fixture.automation.HasRequest(1));
+    CHECK_FALSE(fixture.automation.HasRequest(4));
+    REQUIRE(fixture.Render(20, 13).status == MixerRenderStatus::Rendered);
+    const auto t = (32.0F - 4.0F) / 160;
+    const auto curve = t * t * (3 - 2 * t);
+    const auto expected = 1.032F * std::lerp(1.0F, 0.5F, curve) * std::lerp(fixture.initialEffect, 0.5F, curve) *
+                          (1 + std::lerp(1.0F, 0.25F, curve));
+    CHECK(fixture.output.left[12] == Catch::Approx(expected).margin(3e-6));
+    auto retry = fixture.Prepare(2, 4, 33);
+    CHECK(fixture.Render(33, 1, &retry).snapshotStatus == MixerSnapshotStatus::Ok);
 }
 
 TEST_CASE("Mixer automation bind and render reject stale identities and mismatched budgets without unsafe projection",
