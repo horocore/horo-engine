@@ -652,6 +652,16 @@ namespace {
         CHECK(host.DocumentTabs().front().identity == original);
     }
 
+    /** @brief Copy the path before Catch can consume a single-pass iterator when formatting successful assertions. */
+    std::filesystem::path OnlyTrashEntry(const std::filesystem::path &trash) {
+        auto entry = std::filesystem::directory_iterator{trash};
+        REQUIRE((entry != std::filesystem::directory_iterator{}));
+        const auto path = entry->path();
+        ++entry;
+        CHECK((entry == std::filesystem::directory_iterator{}));
+        return path;
+    }
+
     TEST_CASE("A confirmed deletion moves only the exact clean source and rolls back a failed move", "[editor][source][review][delete]") {
         struct Files final : TestSupport::NativePublicationFiles {
             bool failAfterCommit{};
@@ -753,9 +763,7 @@ namespace {
             std::ifstream original(native, std::ios::binary);
             CHECK((std::string{std::istreambuf_iterator<char>{original}, {}} == "saved content"));
             REQUIRE(std::filesystem::is_directory(trash));
-            const auto first = std::filesystem::directory_iterator{trash};
-            REQUIRE(first != std::filesystem::directory_iterator{});
-            const auto &entry = first->path();
+            const auto entry = OnlyTrashEntry(trash);
             CHECK(std::filesystem::is_regular_file(entry / "source-review-manifest"));
             CHECK_FALSE(std::filesystem::exists(entry / "payload"));
             return;
@@ -782,9 +790,7 @@ namespace {
             REQUIRE(reviews.Status().audit);
             CHECK(EncodeSourceReviewAudit(*reviews.Status().audit).HasValue());
             REQUIRE(std::filesystem::is_directory(trash));
-            const auto first = std::filesystem::directory_iterator{trash};
-            REQUIRE(first != std::filesystem::directory_iterator{});
-            const auto &item = first->path();
+            const auto item = OnlyTrashEntry(trash);
             const auto payload = item / "payload";
             {
                 std::ifstream saved(payload, std::ios::binary);
@@ -908,15 +914,16 @@ namespace {
             REQUIRE(reviews.Status().feedback != SourceTransactionFeedback::Preparing);
             host.RefreshDocuments();
         };
-        auto expected = SourceTransactionFeedback::Renamed;
-        SECTION("A late portable alias prevents commit") {
+        enum class RenameOutcome {
+            Success,
+            AliasCollision,
+            DirectorySyncFailure
+        };
+        const auto outcome = GENERATE(RenameOutcome::Success, RenameOutcome::AliasCollision, RenameOutcome::DirectorySyncFailure);
+        if (outcome == RenameOutcome::AliasCollision)
             project.Put("other author", "nested/Moved.cpp");
-            expected = SourceTransactionFeedback::Conflict;
-        }
-        SECTION("Directory sync failure rolls back the move and preserves the old tab") {
-            files.failAfterCommit = true;
-            expected = SourceTransactionFeedback::Conflict;
-        }
+        files.failAfterCommit = outcome == RenameOutcome::DirectorySyncFailure;
+        const auto expected = outcome == RenameOutcome::Success ? SourceTransactionFeedback::Renamed : SourceTransactionFeedback::Conflict;
         drain();
         REQUIRE(reviews.Status().feedback == expected);
         CHECK(host.ActiveDocument() == identity.instance);
@@ -1192,9 +1199,7 @@ namespace {
             CHECK_FALSE(open.DocumentRegistry().Find(deletion.Identity().instance));
             CHECK_FALSE(deletion.IsCurrent());
             CHECK_FALSE(std::filesystem::exists(deletedPath));
-            const auto attempt = std::filesystem::directory_iterator{trash};
-            REQUIRE(attempt != std::filesystem::directory_iterator{});
-            std::ifstream file(attempt->path() / "payload", std::ios::binary);
+            std::ifstream file(OnlyTrashEntry(trash) / "payload", std::ios::binary);
             CHECK((std::string{std::istreambuf_iterator<char>{file}, {}} == "remove"));
         }
         const auto undo = [&] {
