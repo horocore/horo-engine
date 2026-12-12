@@ -1665,6 +1665,14 @@ Hosts opt in after publishing a complete autonomous correction. Only extraction
 receives the returned pose. Recreate on role, Scene or admission change. The
 mode header consumer and runtime tests cover this additive presentation API.
 
+## NET-006.8 Optional streaming interest boundary
+
+`HoroEngine::NetworkStreamingInterest` owns `Horo/Network/StreamingInterest.h`.
+Hosts with streamed regions link this adapter for visibility and mapping retirement.
+NetworkRuntime and WorldStreaming retain their independent dependency boundaries.
+Existing non-streaming hosts require no changes. The generated consumer and
+streaming interest tests exercise the opt-in adapter.
+
 ## NET-005.2 Fixed-Tick Alignment Boundary
 
 `HoroEngine::NetworkRuntime` solely owns the additive public

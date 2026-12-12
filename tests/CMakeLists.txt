@@ -616,6 +616,10 @@ target_link_libraries(HoroNetworkInputHistoryContractConsumer PRIVATE HoroEngine
 add_test(NAME HoroNetworkInputHistoryContractConsumer COMMAND HoroNetworkInputHistoryContractConsumer)
 set_tests_properties(HoroNetworkInputHistoryContractConsumer PROPERTIES LABELS "unit;network;headless")
 
+add_executable(HoroNetworkStreamingInterestTests unit/runtime/networking/StreamingInterestTests.cpp)
+target_link_libraries(HoroNetworkStreamingInterestTests PRIVATE HoroEngine::NetworkStreamingInterest)
+horo_register_catch_test(HoroNetworkStreamingInterestTests LABELS "unit;network;headless")
+
 add_executable(HoroNetworkRuntimeTests
         unit/runtime/networking/AdmissionProtectionTests.cpp
         unit/runtime/networking/InboundMessageDispatcherTests.cpp

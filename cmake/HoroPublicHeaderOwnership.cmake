@@ -643,6 +643,9 @@ horo_configure_target_header_boundary(HoroNetworkInputHistory PUBLIC_HEADERS
     Horo/Network/NetworkPredictionDiagnostics.h
     Horo/Network/NetworkInputHistory.h
 )
+horo_configure_target_header_boundary(HoroNetworkStreamingInterest PUBLIC_HEADERS
+    Horo/Network/StreamingInterest.h
+)
 horo_configure_target_header_boundary(HoroNetworkRuntime PUBLIC_HEADERS
     Horo/Network/AdmissionProtection.h
     Horo/Network/NetworkAdmissionController.h
