@@ -7,6 +7,18 @@
 #include <tuple>
 
 namespace Horo::Prefab {
+    namespace {
+        /** @brief Compares an exact integer with finite inclusive bounds even when long double has only binary64 precision. */
+        [[nodiscard]] bool InIntegerRange(const std::int64_t value, const double minimum, const double maximum) noexcept {
+            constexpr double first = -0x1p63;
+            constexpr double pastLast = 0x1p63;
+            if (minimum >= pastLast || maximum < first)
+                return false;
+            return (minimum <= first || value >= static_cast<std::int64_t>(std::ceil(minimum))) &&
+                   (maximum >= pastLast || value <= static_cast<std::int64_t>(std::floor(maximum)));
+        }
+    }  // namespace
+
     /** @copydoc ValidatePrefabInitializationValue */
     Result<void> ValidatePrefabInitializationValue(const CookedPrefabInitialization &declaration,
                                                    const Gameplay::BehaviorFieldValue &value) {
@@ -15,10 +27,11 @@ namespace Horo::Prefab {
             !std::isfinite(declaration.maximum) || declaration.minimum > declaration.maximum)
             return Result<void>::Failure(MakeError(PrefabErrors::AdmissionRejected, "Invalid typed initialization interface."));
         const bool valid = std::visit([&declaration]<typename Value>(const Value &input) {
-            if constexpr (std::is_same_v<Value, double> || std::is_same_v<Value, std::int64_t>) {
-                const auto number = static_cast<long double>(input);
-                return std::isfinite(number) && number >= declaration.minimum && number <= declaration.maximum;
-            } else if constexpr (std::is_same_v<Value, std::string>)
+            if constexpr (std::is_same_v<Value, std::int64_t>)
+                return InIntegerRange(input, declaration.minimum, declaration.maximum);
+            else if constexpr (std::is_same_v<Value, double>)
+                return std::isfinite(input) && input >= declaration.minimum && input <= declaration.maximum;
+            else if constexpr (std::is_same_v<Value, std::string>)
                 return input.size() <= 256;
             else if constexpr (std::is_same_v<Value, Math::Vec2> || std::is_same_v<Value, Math::Vec3>)
                 return Math::IsFinite(input);

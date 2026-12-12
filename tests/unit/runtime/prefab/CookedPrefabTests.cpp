@@ -144,6 +144,43 @@ namespace Horo::Prefab {
         CHECK(std::ranges::equal(parsed.Value().Bytes(), bytes));
     }
 
+    TEST_CASE("Cooked integer defaults respect inclusive bounds independently of long double precision", "[prefab][cooked]") {
+        auto data = Candidate();
+        auto &count = std::get<Gameplay::BehaviorComponent>(data.entities[0].members[1]).fields[2].value;
+        data.initialization.push_back({{1}, {{0}, 1}, 2, PrefabInitializationKind::Integer, true, -0x1p53, 0x1p53});
+        auto &declaration = data.initialization.front();
+        constexpr std::int64_t boundary = std::int64_t{1} << 53;
+        for (const auto value : {-boundary, boundary}) {
+            count = value;
+            const auto parsed = CookedPrefab::Parse(Encoded(data), data.assetId, Limits());
+            REQUIRE(parsed.HasValue());
+            CHECK(parsed.Value().Data() == data);
+        }
+        for (const auto value : {-boundary - 1, boundary + 1}) {
+            count = value;
+            Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::AdmissionRejected);
+        }
+
+        declaration.minimum = -0x1p63;
+        declaration.maximum = 0x1p63;
+        count = std::numeric_limits<std::int64_t>::min();
+        REQUIRE(CookedPrefab::Create(data, Limits()).HasValue());
+        count = std::numeric_limits<std::int64_t>::max();
+        REQUIRE(CookedPrefab::Create(data, Limits()).HasValue());
+        declaration.minimum = 0x1p63;
+        Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::AdmissionRejected);
+
+        declaration.minimum = -0.5;
+        declaration.maximum = 0.5;
+        count = std::int64_t{0};
+        REQUIRE(CookedPrefab::Create(data, Limits()).HasValue());
+        declaration.minimum = 0.5;
+        Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::AdmissionRejected);
+        declaration.minimum = -0.5;
+        declaration.maximum = -0.5;
+        Reject(CookedPrefab::Create(data, Limits()), PrefabErrors::AdmissionRejected);
+    }
+
     TEST_CASE("Cooked prefab admits exact captured payload and table bounds", "[prefab][cooked]") {
         const auto bytes = Encoded();
         PrefabProjectPolicy policy;
