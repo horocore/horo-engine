@@ -351,6 +351,33 @@ namespace Horo::AI {
             CHECK(Publish(async->continuations[2]) == Stale);
         }
 
+        TEST_CASE("A malformed worker failure terminates the task and releases its job reservation", "[unit][ai][bt_async][jobs]") {
+            class MalformedWork final : public IAiTaskJob {
+            public:
+                Result<void> Run(const AiTaskOperationContext &, const CancellationToken &) const override {
+                    return Result<void>::Failure(Error{});
+                }
+            };
+
+            JobSystem jobs({.workerCount = 1, .maxQueuedJobs = 4});
+            Fixture fixture(TaskSequence());
+            fixture.probe->outcome[2] = Running;
+            auto async = std::make_shared<AsyncProbe>();
+            CreateService(*async, jobs, 1);
+            async->work[2] = {std::make_shared<int>(1), std::make_shared<MalformedWork>()};
+            auto instance = Instance(fixture, async);
+            REQUIRE(fixture.Evaluate(*instance, 1) == Running);
+            jobs.Shutdown(ShutdownPolicy::Drain);
+
+            REQUIRE(fixture.Evaluate(*instance, 2) == Failed);
+            CHECK(async->jobs->PendingCount() == 0);
+            CHECK(fixture.probe->starts[3] == 0);
+            const auto outcome = instance->TaskResult(Id(2)).Value();
+            REQUIRE(outcome);
+            REQUIRE(outcome->failure);
+            CHECK(outcome->failure->cause.code.Value() == AIErrors::TaskFailureInvalid.code.Value());
+        }
+
         TEST_CASE("Concurrent detached completions admit one candidate and survive owner destruction", "[unit][ai][bt_async][jobs]") {
             JobSystem jobs({.workerCount = 2, .maxQueuedJobs = 4});
             auto [fixture, async, instance] = StartedTask{};

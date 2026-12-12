@@ -115,10 +115,14 @@ namespace Horo::AI {
                     entry.pending.emplace(AiTaskTerminalResult{.state = AiTaskState::Succeeded});
                 else if (terminal.state == JobState::Cancelled)
                     entry.pending.emplace(AiTaskTerminalResult{.state = AiTaskState::Cancelled, .cancellationReason = entry.cancellation});
-                else
-                    entry.pending.emplace(
-                        AiTaskTerminalResult{.state = AiTaskState::Failed,
-                                             .failure = AiTaskFailureDetail{AiTaskFailureKind::Execution, *terminal.error}});
+                else {
+                    const auto &cause = terminal.error;
+                    auto failure = cause && !cause->domain.Value().empty() && !cause->code.Value().empty()
+                                       ? *cause
+                                       : MakeError(AIErrors::TaskFailureInvalid);
+                    entry.pending.emplace(AiTaskTerminalResult{
+                        .state = AiTaskState::Failed, .failure = AiTaskFailureDetail{AiTaskFailureKind::Execution, std::move(failure)}});
+                }
             }
             const auto published = entry.continuation.PublishTerminal(*entry.pending);
             if (published.HasValue() && published.Value() != AiTaskPublicationDisposition::Contended)
