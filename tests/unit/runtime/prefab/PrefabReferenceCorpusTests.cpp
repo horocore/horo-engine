@@ -105,6 +105,15 @@ namespace Horo::Prefab {
             }
         };
 
+        /** @brief Wraps canonical HPFB bytes for the runtime provider without changing the committed fixtures. */
+        std::vector<std::uint8_t> TemplateEnvelope(const CookedPrefab &cooked) {
+            std::vector<std::uint8_t> payload;
+            payload.reserve(cooked.Bytes().size());
+            for (const auto byte : cooked.Bytes())
+                payload.push_back(std::to_integer<std::uint8_t>(byte));
+            return TestSupport::Envelope(cooked.GetAssetId(), "core.prefab", std::move(payload));
+        }
+
         /** @brief Compares semantic golden identities, ancestry and local transforms independently of wire encoding. */
         void CheckExpansion(const EffectivePrefabCandidate &candidate, const Json &expected) {
             REQUIRE(candidate.Objects().size() == expected.size());
@@ -328,15 +337,77 @@ namespace Horo::Prefab {
         CHECK(std::ranges::equal(saved, cooked.Value().Bytes()));
     }
 
+    TEST_CASE("Committed prefab resources roll back on a stale second artifact and retry in the same slot",
+              "[prefab][corpus][runtime][lifecycle]") {
+        Corpus corpus{true};
+        const auto asset = Test::Asset(3);
+        const auto cooked = corpus.Cook(corpus.Snapshot(), asset);
+        REQUIRE(cooked.HasValue());
+        const auto envelope = TemplateEnvelope(cooked.Value());
+        const PrefabTemplateLoadRequest request{asset, TestSupport::Digest(envelope), TestSupport::Target()};
+        TestSupport::Fixture runtime{{.maximumOutstanding = 1, .maximumConcurrentLoads = 1, .maximumTemplates = 1}};
+        const auto snapshot = corpus.registry.Snapshot();
+        const auto records = snapshot.Records();
+        REQUIRE(runtime.registry.Publish(std::vector<Assets::AssetRecord>(records.begin(), records.end())).status ==
+                Assets::AssetRegistryBuildStatus::Complete);
+        auto &memory = runtime.bytes.Memory();
+        memory.Insert(asset, envelope);
+        memory.Insert(Test::Asset(6), corpus.resource);
+        memory.Insert(Test::Asset(7), TestSupport::Envelope(Test::Asset(7), "core.mesh", {0}));
+
+        auto failed = runtime.provider.LoadAsync(request);
+        REQUIRE(failed.HasValue());
+        runtime.PumpUntil([&] {
+            return runtime.provider.PayloadSnapshot().residentEntries == 2 || failed.Value().State() != PrefabTemplateLoadState::Loading;
+        });
+        REQUIRE(runtime.provider.PayloadSnapshot().residentEntries == 2);
+        runtime.PumpUntil([&] {
+            return failed.Value().State() != PrefabTemplateLoadState::Loading;
+        });
+        REQUIRE(failed.Value().State() == PrefabTemplateLoadState::Failed);
+        const auto rejected = runtime.provider.TakeResult(failed.Value());
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::CorruptedPayload.code.Value());
+        CHECK(runtime.provider.PayloadSnapshot().retainedPayloadBytes == 0);
+        CHECK(runtime.scenes.ActiveScene()->SlotCount() == 0);
+
+        memory.Insert(Test::Asset(7), corpus.secondResource);
+        auto retry = runtime.provider.LoadAsync(request);
+        REQUIRE(retry.HasValue());
+        runtime.PumpUntil([&] {
+            return retry.Value().State() != PrefabTemplateLoadState::Loading;
+        });
+        auto result = runtime.provider.TakeResult(retry.Value());
+        REQUIRE(result.HasValue());
+        auto lease = std::move(result).Value();
+        REQUIRE(lease.Dependencies().size() == 2);
+        CHECK(lease.Dependencies()[0].metadata.id == Test::Asset(6));
+        CHECK(lease.Dependencies()[0].artifact.Digest() == TestSupport::Digest(corpus.resource));
+        CHECK(lease.Dependencies()[1].metadata.id == Test::Asset(7));
+        CHECK(lease.Dependencies()[1].artifact.Digest() == TestSupport::Digest(corpus.secondResource));
+        REQUIRE(runtime.provider.QueuePreparedGroup(lease, std::vector<Runtime::RuntimeComponentSet>(1)).HasValue());
+        runtime.Commit();
+        const auto committed = runtime.scenes.TakeStructuralCommitResult();
+        REQUIRE(committed);
+        REQUIRE(committed->created.size() == 1);
+        const auto retained = runtime.provider.PayloadSnapshot().retainedPayloadBytes;
+        REQUIRE(retained > 0);
+        runtime.provider.Evict(asset);
+        lease = {};
+        CHECK(runtime.provider.PayloadSnapshot().retainedPayloadBytes == retained);
+        Runtime::SceneCommandBuffer removal;
+        removal.Destroy(committed->created.front().entity);
+        REQUIRE(runtime.scenes.QueueStructuralCommands(std::move(removal)).HasValue());
+        runtime.Commit();
+        CHECK(runtime.provider.PayloadSnapshot().retainedPayloadBytes == 0);
+    }
+
     TEST_CASE("Committed prefab reference corpus template publishes through real headless Assets and Scene owners",
               "[prefab][corpus][runtime][lifecycle]") {
         Corpus corpus;
         const auto cooked = corpus.Cook(corpus.Snapshot(), Test::Asset(1));
         REQUIRE(cooked.HasValue());
-        std::vector<std::uint8_t> payload;
-        for (const auto byte : cooked.Value().Bytes())
-            payload.push_back(std::to_integer<std::uint8_t>(byte));
-        const auto envelope = TestSupport::Envelope(Test::Asset(1), "core.prefab", std::move(payload));
+        const auto envelope = TemplateEnvelope(cooked.Value());
         PrefabTemplateProviderLimits providerLimits;
         providerLimits.maximumArtifactBytes = envelope.size();
         TestSupport::Fixture runtime{providerLimits};
