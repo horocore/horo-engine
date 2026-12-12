@@ -386,6 +386,9 @@ namespace Horo::Editor {
         snapshot.instanceObjects.resize(next);
         snapshot.instancePickable.resize(next);
         for (const auto handle : snapshot.creationGhostMeshes) {
+            // A later prefab placement can reuse a primitive first acquired for this review.
+            if (std::ranges::find(snapshot.instances, handle, &EditorViewportInstance::mesh) != snapshot.instances.end())
+                continue;
             std::erase_if(snapshot.meshResources, [handle](const auto &resource) { return resource.handle == handle; });
             std::erase_if(snapshot.meshLeases, [handle](const auto &lease) { return lease.Id() == handle.id; });
         }

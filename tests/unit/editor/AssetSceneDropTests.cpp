@@ -117,6 +117,52 @@ namespace {
         CHECK(cancelled.Value().worldPosition == committed.Value().worldPosition);
     }
 
+    TEST_CASE("Cancelling a scene review keeps shared prefab placement geometry alive until the last preview closes",
+              "[unit][editor][asset-drop][scene-review]") {
+        ExtractedScene scene{false};
+        auto &snapshot = scene.snapshot;
+        const std::array creations{SceneReviewPrimitiveGhost{Runtime::PrimitiveMeshDescriptor{}, {}}};
+        const auto staged = StageEditorViewportSceneReviewGhosts(scene.runtime->View(), {}, creations, scene.cache, snapshot);
+        REQUIRE(staged.HasValue());
+        REQUIRE(staged.Value());
+        REQUIRE(snapshot.instances.size() == 1);
+        REQUIRE(snapshot.meshLeases.size() == 1);
+        const auto handle = snapshot.instances.front().mesh;
+        const Math::Transform placement{.translation = {3, 0, 0}};
+        {
+            PrefabDropGeometry geometry;
+            geometry.leases.push_back(snapshot.meshLeases.front());
+            auto &draw = geometry.instances.emplace_back(snapshot.instances.front());
+            draw.presentation = {};
+            REQUIRE(ApplyPrefabDropPreview(snapshot, geometry, placement).HasValue());
+        }
+        REQUIRE(snapshot.instances.size() == 2);
+        REQUIRE(snapshot.meshResources.size() == 1);
+        REQUIRE(snapshot.View().IsValid());
+
+        SECTION("review dismissed first") {
+            REQUIRE(ClearEditorViewportSceneReviewGhosts(snapshot));
+            REQUIRE(snapshot.instances.size() == 1);
+            CHECK(snapshot.instances.front().mesh == handle);
+            CHECK(snapshot.instances.front().localToWorld == placement.ToMatrix());
+            CHECK(snapshot.creationGhostMeshes.empty());
+            CHECK(snapshot.meshLeases.size() == 1);
+            CHECK(snapshot.View().IsValid());
+            CHECK_FALSE(ClearEditorViewportSceneReviewGhosts(snapshot));
+            REQUIRE(ClearAssetViewportPlacementPreview(snapshot));
+        }
+        SECTION("placement dismissed first") {
+            REQUIRE(ClearAssetViewportPlacementPreview(snapshot));
+            REQUIRE(snapshot.instances.size() == 1);
+            CHECK(snapshot.View().IsValid());
+            REQUIRE(ClearEditorViewportSceneReviewGhosts(snapshot));
+        }
+        CHECK(snapshot.instances.empty());
+        CHECK(snapshot.meshResources.empty());
+        CHECK(snapshot.meshLeases.empty());
+        CHECK(snapshot.creationGhostMeshes.empty());
+    }
+
     TEST_CASE("Asset instantiation is one undoable command with sibling naming and parenting", "[unit][editor][asset-drop]") {
         SceneDocument document;
         EditorHistory history;
