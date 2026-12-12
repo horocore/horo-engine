@@ -4,6 +4,7 @@
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Runtime/Scene/RuntimeSceneCellPayload.h"
+#include "Horo/Runtime/Scene/SceneCellAttachments.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
@@ -85,6 +86,35 @@ namespace Horo::Runtime {
             REQUIRE(service.OnPhase(RuntimePhase::CommitDeferredLifecycleChanges, FrameContext{1, {}, 0, 0, {}, false, {}}).HasValue());
         }
 
+        struct AttachmentLifetime final {
+            bool ready{true};
+            unsigned publications{};
+            unsigned shutdowns{};
+        };
+
+        /** @brief Tracks a detached CPU feature whose readiness can change before the Scene commit. */
+        class FeatureCandidate final : public SceneActivationCandidate {
+        public:
+            explicit FeatureCandidate(AttachmentLifetime &lifetime) : lifetime_(lifetime) {}
+
+            Result<void> ValidatePublication() const override {
+                if (!lifetime_.ready)
+                    return Result<void>::Failure(MakeError(W::CellAttachmentErrors::NotReady));
+                return Result<void>::Success();
+            }
+
+            void Publish() noexcept override {
+                ++lifetime_.publications;
+            }
+
+            void Shutdown() noexcept override {
+                ++lifetime_.shutdowns;
+            }
+
+        private:
+            AttachmentLifetime &lifetime_;
+        };
+
         struct Fixture final {
             Counts counts;
             Assets::AssetRegistry registry;
@@ -123,6 +153,65 @@ namespace Horo::Runtime {
             }
         };
     }  // namespace
+
+    TEST_CASE("Deferred cell feature failure retires an optional candidate once and blocks a required attachment",
+              "[scene][cell_attachment][assets][degradation]") {
+        using enum W::StreamingCellPayloadRequirement;
+        Fixture fixture;
+        const auto world = W::CandidateTestSupport::Manifest();
+        const auto cell = W::CandidateTestSupport::Candidate(world);
+        const auto revision = IdentityFrom<W::CellAttachmentRevision>(1);
+        const auto definition = SceneDefinitionBuilder{{1}, {1}}.Build().Value();
+        const SceneCellAttachmentContext context{definition.Id(), definition.Revision(), cell.Operation(), revision, 1, 1};
+        const auto &row = cell.Payloads()[1];
+        for (const auto policy : {Optional, Required}) {
+            AttachmentLifetime lifetime;
+            AttachmentLifetime sibling;
+            const W::CellAttachmentReference reference{row.provider, fixture.dependency.id, IdentityFrom<W::CellAttachmentSubresource>(1),
+                                                        revision, row.version, policy, fixture.pin.Digest(), fixture.pin.Bytes().size()};
+            auto other = reference;
+            other.subresource = IdentityFrom<W::CellAttachmentSubresource>(2);
+            const std::array references{reference, other};
+            auto manifest = W::CellAttachmentManifest::Create(cell, revision, references, {2, 2 * reference.bytes}).Value();
+            const auto prepare = [&](const W::CellAttachmentReference &item, Assets::AssetPayloadLease, const RuntimeSceneDefinition &,
+                                     RuntimeSceneView) {
+                auto &state = item.subresource == reference.subresource ? lifetime : sibling;
+                return Result<std::unique_ptr<SceneActivationCandidate>>::Success(std::make_unique<FeatureCandidate>(state));
+            };
+            SceneCellAttachmentProvider provider{row.provider, IdentityFrom<W::StreamingRuntimeServiceId>(1),
+                                                   IdentityFrom<W::StreamingRuntimeServiceRevision>(1), row.version, prepare};
+            auto participant = SceneCellAttachmentParticipant::Create(context, std::move(manifest), {provider},
+                                                                       {{reference.asset, fixture.pin}})
+                                   .Value();
+            auto candidate = participant->Prepare(definition, *fixture.service.ActiveScene()).Value();
+            lifetime.ready = false;
+            const auto checked = candidate->ValidatePublication();
+            if (policy == Optional) {
+                REQUIRE(checked.HasValue());
+                CHECK(lifetime.shutdowns == 1);
+                REQUIRE(candidate->ValidatePublication().HasValue());
+                candidate->Publish();
+                const auto status = participant->ActiveStatus();
+                REQUIRE(status.size() == 2);
+                CHECK(status.front().reference == reference);
+                CHECK_FALSE(status.front().available);
+                REQUIRE(status.front().cause.has_value());
+                CHECK(status.front().cause->code.Value() == W::CellAttachmentErrors::NotReady.code.Value());
+                CHECK(status.back().reference == other);
+                CHECK(status.back().available);
+                CHECK_FALSE(status.back().cause.has_value());
+            } else {
+                W::TestSupport::RequireError(checked, W::CellAttachmentErrors::NotReady);
+                CHECK(participant->ActiveStatus().empty());
+            }
+            candidate->Shutdown();
+            CHECK(lifetime.publications == 0);
+            CHECK(lifetime.shutdowns == 1);
+            CHECK(sibling.publications == (policy == Optional ? 1U : 0U));
+            CHECK(sibling.shutdowns == 1);
+            CHECK(participant->ActiveStatus().empty());
+        }
+    }
 
     TEST_CASE("Cell asset attachment rejects invalid prepared resources", "[scene][cell_attachment][assets]") {
         Fixture fixture;

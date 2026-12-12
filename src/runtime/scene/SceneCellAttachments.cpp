@@ -135,8 +135,11 @@ namespace Horo::Runtime {
                     if (const auto valid = entry.candidate->ValidatePublication(); valid.HasError()) {
                         if (status.reference.requirement == W::StreamingCellPayloadRequirement::Required)
                             return valid;
-                        status.available = false;
                         status.cause = valid.ErrorValue();
+                        status.available = false;
+                        // Retire the rejected candidate before the no-fail commit. The unavailable status survives publication.
+                        entry.candidate->Shutdown();
+                        entry.candidate.reset();
                     }
                 }
                 return Result<void>::Success();
@@ -145,12 +148,9 @@ namespace Horo::Runtime {
             void Publish() noexcept override {
                 if (published_ || closed_)
                     return;
-                for (const auto &entry : candidates_) {
-                    if (status_[entry.status].available)
+                for (const auto &entry : candidates_)
+                    if (entry.candidate)
                         entry.candidate->Publish();
-                    else
-                        entry.candidate->Shutdown();
-                }
                 state_->publication->active = std::move(status_);
                 state_->publication->owner = this;
                 published_ = true;
@@ -161,7 +161,8 @@ namespace Horo::Runtime {
                     return;
                 closed_ = true;
                 for (auto iterator = candidates_.rbegin(); iterator != candidates_.rend(); ++iterator)
-                    iterator->candidate->Shutdown();
+                    if (iterator->candidate)
+                        iterator->candidate->Shutdown();
                 candidates_.clear();
                 if (state_->publication->owner == this) {
                     state_->publication->active.clear();
@@ -205,7 +206,7 @@ namespace Horo::Runtime {
             std::shared_ptr<Detail::SceneCellAttachmentState> state_;
 
             struct Entry final {
-                std::unique_ptr<SceneActivationCandidate> candidate;
+                mutable std::unique_ptr<SceneActivationCandidate> candidate;
                 std::size_t status{};
             };
 
