@@ -149,6 +149,7 @@ namespace Horo::Editor::Language {
 }
 
 namespace Horo::Editor {
+    struct EditorPhysicsDebugFrame;
     struct AssetSceneDropRequest;
     class BlackboardSchemaDocument;
     class CollisionProjectSettingsSession;
@@ -456,6 +457,8 @@ namespace Horo::Editor {
 
         /** @brief Borrows the current presentation projection for the lifetime of this workspace. */
         [[nodiscard]] const EditorWorkspaceViewModel &ViewModel() const noexcept;
+        /** @brief Return detached evidence for the visible Physics dock, or absence outside active Play. */
+        [[nodiscard]] std::shared_ptr<const EditorPhysicsDebugFrame> ReadPhysicsDebugger() const;
 
         /** @brief Captures the ordinary Scene selection and its revocable lifetime on the owner lane.
          * @param purpose The immersive Play workflow may capture an empty selection in the active Play scene.

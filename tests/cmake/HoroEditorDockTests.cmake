@@ -30,7 +30,7 @@ target_link_libraries(HoroGlobalDockBuildOutputTests PRIVATE
     HoroEditorGlobalDockBuildOutputInternal HoroEditorPresentationContracts HoroEngine::EditorSettings)
 horo_register_catch_test(HoroGlobalDockBuildOutputTests LABELS "unit;editor;build-output;headless")
 
-add_executable(HoroGlobalDockPreviewPaneTests unit/editor/GlobalDockPreviewPaneTests.cpp)
+add_executable(HoroGlobalDockPreviewPaneTests unit/editor/GlobalDockPreviewPaneTests.cpp unit/editor/PhysicsDebuggerPaneTests.cpp)
 target_include_directories(HoroGlobalDockPreviewPaneTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(HoroGlobalDockPreviewPaneTests PRIVATE
     HoroEditorGlobalDockAudioPaneInternal HoroEditorGlobalDockPerformancePaneInternal HoroEditorGlobalDockPhysicsPaneInternal

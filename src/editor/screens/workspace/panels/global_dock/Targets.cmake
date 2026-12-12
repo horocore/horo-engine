@@ -59,6 +59,11 @@ endforeach()
 add_library(HoroEditorGlobalDockAudioPaneInternal STATIC ${_horo_global_dock_path}/panes/audio/GlobalDockAudioPane.cpp)
 add_library(HoroEditorGlobalDockPerformancePaneInternal STATIC ${_horo_global_dock_path}/panes/performance/GlobalDockPerformancePane.cpp)
 add_library(HoroEditorGlobalDockPhysicsPaneInternal STATIC ${_horo_global_dock_path}/panes/physics/GlobalDockPhysicsPane.cpp)
+target_link_libraries(HoroEditorGlobalDockPhysicsPaneInternal PUBLIC HoroEngine::EditorUiTable)
+set(_horo_physics_presentation "${CMAKE_CURRENT_BINARY_DIR}/internal/physics-presentation")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/physics/debug/PhysicsDebugPresentation.h"
+    "${_horo_physics_presentation}/PhysicsDebugPresentation.h")
+target_include_directories(HoroEditorGlobalDockPhysicsPaneInternal PUBLIC "$<BUILD_INTERFACE:${_horo_physics_presentation}>")
 foreach(pane_target HoroEditorGlobalDockAudioPaneInternal HoroEditorGlobalDockPerformancePaneInternal HoroEditorGlobalDockPhysicsPaneInternal)
     target_compile_features(${pane_target} PUBLIC cxx_std_20)
     target_link_libraries(${pane_target}

@@ -57,3 +57,26 @@ replacement in a different document revision. Use only a `Resolved` result
 and revalidate the returned component generation before editing. A copied
 asset ID still requires a catalog lookup. Neither resolver opens an asset,
 changes the document selection or owns a runtime pointer.
+
+## Physics dock in Play
+
+Open the Physics tab after starting Play with the Canonical solver. The
+desktop Play host copies evidence on demand after the first completed step.
+A paused session reuses the same observation until the world, completed
+tick or publication revision changes. Detaching the pane removes its read
+callback. The UI never retains the simulation or advances it.
+
+Choose a category, then search for a slot and generation such as `12.3`.
+The table uses stable column meanings within each category. Select a row
+to read its complete fields, including values clipped at narrow widths.
+Body identity does not imply a pose, velocity, sleep state or timing.
+An unavailable query or broadphase source does not mean zero hits.
+A maximum of 128 records and one seventh of the global byte allowance
+are reserved per category. Source loss and capture truncation are shown
+separately. A host supplying navigation must drain the request after draw,
+resolve it against the exact table and reject stale identities. The default
+desktop host provides read-only evidence without document navigation.
+
+Rebuild editor panels using `WorkspacePanelContext.h` and Play host
+implementations after adopting the optional debugger callback. The dock
+consumes only the detached presentation and the shared editor table.

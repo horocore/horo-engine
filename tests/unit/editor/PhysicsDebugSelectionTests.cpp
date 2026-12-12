@@ -1,5 +1,7 @@
+#include "../runtime/physics/PhysicsTestUtils.h"
 #include "Horo/Physics/PhysicsErrors.h"
 #include "PhysicsDebugSelection.h"
+#include "PhysicsDebugTable.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
@@ -105,6 +107,65 @@ namespace Horo::Editor {
             REQUIRE_FALSE(selection.asset);
         }
     }  // namespace
+
+    TEST_CASE("Detached Physics pane rows retain exact source ordinals and reject replaced observations", "[editor][physics][debugger]") {
+        Fixture f;
+        const PhysicsDebugTable table(f.Capture());
+        const auto &view = table.Observation();
+        REQUIRE(view);
+        CHECK(view->stamp == PhysicsPaneStamp{f.world.Value(), 3, 5});
+        for (const auto &section : view->sections) {
+            REQUIRE(section.available);
+            REQUIRE(section.rows.size() == 1);
+            REQUIRE(section.rows.front().index == 0);
+        }
+        CHECK(view->sections.front().rows.front().primary == "0.7");
+        CHECK(view->sections.back().rows.front().primary == "1");
+        CHECK(view->sections.back().rows.front().secondary == "2");
+        CHECK(view->sections.back().rows.front().value == "3");
+        PhysicsPaneNavigation request{view, PhysicsPaneCategory::Contact, 0, PhysicsPaneEndpoint::First};
+        REQUIRE(table.Resolve(f.Context(), request).component.value == 32);
+        const PhysicsDebugTable newer(f.Capture());
+        RequireRejected(newer.Resolve(f.Context(), request), Status::Stale);
+        request.index = 1;
+        RequireRejected(table.Resolve(f.Context(), request), Status::Missing);
+        request.category = PhysicsPaneCategory::Count;
+        RequireRejected(table.Resolve(f.Context(), request), Status::Invalid);
+        request.category = PhysicsPaneCategory::Body;
+        request.endpoint = static_cast<PhysicsPaneEndpoint>(255);
+        RequireRejected(table.Resolve(f.Context(), request), Status::Invalid);
+        const PhysicsDebugTable missing(nullptr);
+        CHECK_FALSE(missing.Observation());
+    }
+
+#if HORO_TEST_PHYSICS_NATIVE
+    TEST_CASE("Play Physics reader reuses only a matching publication and withdraws on stop", "[editor][physics][debugger]") {
+        using namespace Physics;
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(915).Value()).HasValue());
+        CHECK_FALSE(CapturePhysicsDebugger(*world, {}));
+        const auto delta = Duration::FromNanoseconds(16'666'667);
+        REQUIRE(world->AdvanceFixedTick({.simulationTick = 1, .sceneGeneration = 1, .fixedDelta = delta}).HasValue());
+        const auto first = CapturePhysicsDebugger(*world, {});
+        REQUIRE(first);
+        REQUIRE(first->observation);
+        CHECK(first->current.tick == 1);
+        CHECK(first->observation->sections.front().available);
+        CHECK(first->observation->sections.front().rows.empty());
+        CHECK_FALSE(first->observation->sections[static_cast<std::size_t>(PhysicsPaneCategory::Query)].available);
+        CHECK(CapturePhysicsDebugger(*world, first) == first);
+        REQUIRE(world->AdvanceFixedTick({.simulationTick = 2, .sceneGeneration = 1, .fixedDelta = delta}).HasValue());
+        const auto second = CapturePhysicsDebugger(*world, first);
+        REQUIRE(second);
+        CHECK(second != first);
+        CHECK(second->current.tick == 2);
+        world->Shutdown();
+        CHECK_FALSE(CapturePhysicsDebugger(*world, second));
+        world.reset();
+        CHECK(first->observation->stamp.tick == 1);
+    }
+#endif
 
     TEST_CASE("Pair navigation requires an explicit endpoint and never falls back from an obsolete collider",
               "[editor][physics][selection]") {

@@ -119,6 +119,11 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc EditorWorkspaceController::ReadPhysicsDebugger */
+    std::shared_ptr<const EditorPhysicsDebugFrame> EditorWorkspaceController::ReadPhysicsDebugger() const {
+        return m_playSession->ReadPhysicsDebugger();
+    }
+
     /** @copydoc EditorWorkspaceController::ViewModel */
     const EditorWorkspaceViewModel &EditorWorkspaceController::ViewModel() const noexcept {
         return *m_viewModel;

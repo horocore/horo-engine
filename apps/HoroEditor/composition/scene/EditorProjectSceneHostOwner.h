@@ -620,6 +620,9 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                 prefab_.services->Quiesce();
         }
 
+        /** @copydoc Editor::EditorPlaySceneHost::ReadPhysicsDebugger */
+        [[nodiscard]] std::shared_ptr<const Editor::EditorPhysicsDebugFrame> ReadPhysicsDebugger() override;
+
         std::optional<Editor::EditorSceneCollisionReceipt> CollisionReceipt() const noexcept override {
             if (std::this_thread::get_id() != ownerLane_ || !physics_)
                 return std::nullopt;
@@ -851,6 +854,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         bool hasActivatedChildren_{};
         Physics::PhysicsSceneActivationAuthority authority_;
         ScenePhysicsHost native_;
+        std::shared_ptr<const Editor::EditorPhysicsDebugFrame> physicsDebugger_; /**< One detached publication, refreshed on demand. */
         std::vector<AI::AiControllerDescriptor> controllers_;
         std::shared_ptr<AI::AiSceneRuntime> ai_;
         struct NpcDialogueState final {

@@ -243,6 +243,10 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             .surfaceEvents = nullptr,
             .networkDebuggerQuery = panelServices_.networkDebuggerQuery,
             .networkDebuggerControl = panelServices_.networkDebuggerControl,
+            .readPhysicsDebugger =
+                [this] {
+            return controller_->ReadPhysicsDebugger();
+        },
             .extensionInspectors = services_.TryGet<Extensions::EditorInspectorHost>(),
             .navigationOverlays = services_.TryGetConst<NavigationViewportAccess>(),
             .extensionViewport = services_.TryGet<Extensions::EditorViewportHost>(),

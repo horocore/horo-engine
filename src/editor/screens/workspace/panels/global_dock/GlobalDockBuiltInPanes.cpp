@@ -205,6 +205,28 @@ namespace Horo::Editor {
             GlobalDockOperationsPane pane_;
         };
 
+        /** @brief Query only while the Physics pane is visible. Detach before the workspace owner retires. */
+        class PhysicsPaneAdapter final : public BuiltInPaneAdapter {
+        public:
+            using BuiltInPaneAdapter::BuiltInPaneAdapter;
+
+            void Attach(PanelContext &context) override {
+                pane_.Attach(context.readPhysicsDebugger);
+            }
+
+            void Detach() override {
+                pane_.Attach({});
+            }
+
+            void Draw(const GlobalDockPaneDrawContext &context) override {
+                GuiLive::Invoke<&GlobalDockPhysicsPane::Draw>(context.gui.theme.liveReload, pane_, context.contentOrigin,
+                                                              context.contentWidth, context.gui);
+            }
+
+        private:
+            GlobalDockPhysicsPane pane_;
+        };
+
         class NetworkPaneAdapter final : public BuiltInPaneAdapter {
         public:
             using BuiltInPaneAdapter::BuiltInPaneAdapter;
@@ -264,7 +286,7 @@ namespace Horo::Editor {
         static_cast<void>(dock.RegisterPane(std::make_unique<OperationsPaneAdapter>(Operations)));
         static_cast<void>(dock.RegisterPane(std::make_unique<McpPaneAdapter>(Mcp, mcpControls)));
         static_cast<void>(dock.RegisterPane(std::make_unique<PaneAdapter<GlobalDockPerformancePane>>(Performance)));
-        static_cast<void>(dock.RegisterPane(std::make_unique<PaneAdapter<GlobalDockPhysicsPane>>(Physics)));
+        static_cast<void>(dock.RegisterPane(std::make_unique<PhysicsPaneAdapter>(Physics)));
         static_cast<void>(dock.RegisterPane(std::make_unique<PaneAdapter<GlobalDockAudioPane>>(Audio)));
         static_cast<void>(dock.RegisterPane(std::make_unique<NetworkPaneAdapter>(Network)));
         return dock;

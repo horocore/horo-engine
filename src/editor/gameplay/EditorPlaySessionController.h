@@ -224,6 +224,14 @@ namespace Horo::Editor {
         [[nodiscard]] EditorPlayQueryInspection InspectQuery(std::optional<EditorPlayQueryInspectionSelection> selection);
         /** @brief Indicates whether legacy viewport extraction is outside the selected Play composition. */
         [[nodiscard]] bool UsesMountedViewport() const noexcept;
+
+        /** @brief Capture only a stable playing or paused session. Transitions withdraw the observation. */
+        [[nodiscard]] std::shared_ptr<const EditorPhysicsDebugFrame> ReadPhysicsDebugger() const {
+            if (!sceneHost_ || (state_ != EditorPlaySessionState::Playing && state_ != EditorPlaySessionState::Paused))
+                return {};
+            return sceneHost_->ReadPhysicsDebugger();
+        }
+
         /** @brief Borrows the actual Play host receipt synchronously; absence never implies no Physics. */
         [[nodiscard]] std::optional<EditorSceneCollisionReceipt> CollisionReceipt() const noexcept;
         [[nodiscard]] const std::optional<Error> &LastError() const noexcept;

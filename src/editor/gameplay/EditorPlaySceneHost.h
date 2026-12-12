@@ -54,6 +54,7 @@ namespace Horo::Runtime {
 }  // namespace Horo::Runtime
 
 namespace Horo::Editor {
+    struct EditorPhysicsDebugFrame;
     class EditorPlaySaveSession;
     inline constexpr std::uint64_t EditorPlayAgentInspectionTickSpacing = 4;
 
@@ -109,6 +110,11 @@ namespace Horo::Editor {
         }
 
         virtual ~EditorPlaySceneHost() = default;
+
+        /** @brief Copies the latest complete Physics publication. Hosts without a solver return absence. */
+        [[nodiscard]] virtual std::shared_ptr<const EditorPhysicsDebugFrame> ReadPhysicsDebugger() {
+            return {};
+        }
 
         /** @brief Whether the actual Play host owns a separate canonical viewport publication. */
         [[nodiscard]] virtual bool UsesMountedViewport() const noexcept {

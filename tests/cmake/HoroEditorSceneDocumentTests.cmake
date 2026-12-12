@@ -44,6 +44,7 @@ add_executable(HoroEditorPhysicsDebugTests
     unit/editor/CharacterDebugGeometryTests.cpp
     support/AllocationProbe.cpp)
 target_compile_features(HoroEditorPhysicsDebugTests PRIVATE cxx_std_20)
+target_compile_definitions(HoroEditorPhysicsDebugTests PRIVATE HORO_TEST_PHYSICS_NATIVE=$<BOOL:${HORO_BUILD_PHYSICS_NATIVE}>)
 target_include_directories(HoroEditorPhysicsDebugTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
 target_link_libraries(HoroEditorPhysicsDebugTests PRIVATE HoroEditorPhysicsDebugInternal)
 horo_register_catch_test(HoroEditorPhysicsDebugTests LABELS "unit;editor;physics;headless")
