@@ -29,7 +29,7 @@ namespace Horo::Editor {
         void Attach(std::function<std::shared_ptr<const EditorPhysicsDebugFrame>()> read) {
             m_read = std::move(read);
             m_source.reset();
-            m_selected.reset();
+            ClearSelection();
             m_rows.clear();
             m_ordinals.clear();
         }
@@ -46,6 +46,14 @@ namespace Horo::Editor {
         int m_category{};
         std::function<std::shared_ptr<const EditorPhysicsDebugFrame>()> m_read;
         std::weak_ptr<const PhysicsDebugPresentation> m_source;
+
+        /** @brief Clear the current row and its cross-tick identity together. */
+        void ClearSelection() noexcept {
+            m_selected.reset();
+            m_controller.reset();
+        }
+
+        std::optional<CharacterPaneKey> m_controller;
         std::optional<std::size_t> m_selected;
         std::vector<Ui::TableRow> m_rows;
         std::vector<std::size_t> m_ordinals;

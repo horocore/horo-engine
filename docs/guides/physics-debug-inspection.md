@@ -80,3 +80,21 @@ desktop host provides read-only evidence without document navigation.
 Rebuild editor panels using `WorkspacePanelContext.h` and Play host
 implementations after adopting the optional debugger callback. The dock
 consumes only the detached presentation and the shared editor table.
+
+## Inspecting a Character during Play
+
+Choose Character controllers in the Physics dock. Select by authored
+object and component or by controller slot and generation. Pause Play
+to keep the selection fixed while reading its last committed movement.
+A single step follows the exact same entity, component and controller
+generations. Replacement, ambiguous identity or filtering the row out
+clears selection. Inspect the source tick, age, probe retention,
+contact loss, support slope and platform body where available.
+
+The inspector accepts at most 64 scene bindings in publication order.
+Rejected and omitted bindings have separate counters. The Character and
+Physics worlds must agree on world identity and completed tick. An idle
+controller may still show older movement. A newly placed controller with
+no movement has no inferred ground, platform or contact state.
+The inspector does not drive time or modify the scene. The Play host
+continues to own pause, step and teardown.

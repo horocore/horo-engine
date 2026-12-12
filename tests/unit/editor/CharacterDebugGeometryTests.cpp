@@ -1,5 +1,6 @@
 #include "AllocationProbe.h"
 #include "CharacterDebugGeometry.h"
+#include "CharacterDebugTable.h"
 #include "Horo/Physics/CharacterWorld.h"
 #include "editor/renderer/grid/ViewportOverlayTriangles.h"
 
@@ -61,7 +62,7 @@ namespace Horo::Editor {
         }
 
         /** @brief Use public Character lifecycle APIs, then discard the world before generating any lines. */
-        C::CharacterDebugSnapshot Capture(Scene scene, bool omit = false, bool idle = false) {
+        C::CharacterDebugSnapshot Capture(Scene scene, bool omit = false, bool idle = false, PhysicsPaneSection *section = nullptr) {
             const auto physics = Physics::PhysicsWorldId::Create(81).Value();
             C::CharacterWorldSettingsDescriptor settings;
             settings.capacities.maximumControllers = 1;
@@ -120,10 +121,78 @@ namespace Horo::Editor {
             }
             const auto capture = world->CaptureDebugSnapshot(request);
             REQUIRE(capture.snapshot.has_value());
-            world->Shutdown();
+            if (section) {
+                const Physics::PhysicsSceneCharacterBinding binding{{17}, {31}, controller, {{owner.sceneGeneration}, {0, 7}}};
+                const PhysicsPaneStamp stamp{physics.Value(), 1, 1};
+                const CharacterPaneSource source{*world, {&binding, 1}};
+                *section = CaptureCharacterPane(source, stamp);
+                CHECK_FALSE(CaptureCharacterPane(source, {physics.Value(), 2, 1}).available);
+                CHECK_FALSE(CaptureCharacterPane(source, {physics.Value() + 1, 1, 1}).available);
+                std::array<Physics::PhysicsSceneCharacterBinding, 65> stale{};
+                stale[0] = binding;
+                stale[1] = binding;
+                ++stale[1].handle.slot.generation;
+                stale[2] = binding;
+                ++stale[2].owner.runtime.value;
+                stale.back() = binding;
+                const auto partial = CaptureCharacterPane({*world, stale}, stamp);
+                REQUIRE(partial.available);
+                CHECK(partial.rows.size() == 1);
+                CHECK(partial.dropped == 63);
+                CHECK(partial.truncated == 1);
+                world->Shutdown();
+                CHECK_FALSE(CaptureCharacterPane(source, stamp).available);
+            } else
+                world->Shutdown();
             return *capture.snapshot;
         }
     }  // namespace
+
+    TEST_CASE("Play Character inspection keeps exact support and rejects stale or excessive bindings",
+              "[editor][character][debugger][play]") {
+        PhysicsPaneSection section;
+        const auto snapshot = Capture(Scene::Platform, false, false, &section);
+        REQUIRE(section.available);
+        REQUIRE(section.rows.size() == 1);
+        const auto &row = section.rows.front();
+        CHECK(row.primary == "17 / 31");
+        CHECK(row.detailKey == "character.grounded");
+        REQUIRE(row.character);
+        const auto key = row.character->key;
+        CHECK(section.FindCharacter(key) == 0);
+        auto replaced = key;
+        ++replaced.entityGeneration;
+        CHECK_FALSE(section.FindCharacter(replaced));
+        replaced = key;
+        ++replaced.generation;
+        CHECK_FALSE(section.FindCharacter(replaced));
+        auto duplicate = section;
+        duplicate.rows.push_back(row);
+        CHECK_FALSE(duplicate.FindCharacter(key));
+        CHECK(row.character->sourceTick == 1);
+        CHECK(row.character->age == 0);
+        CHECK(row.character->platform == "4.2");
+        REQUIRE(snapshot.Locomotion());
+        CHECK(row.character->contacts == snapshot.Locomotion()->movement.contactCount);
+        CHECK(row.character->slopeDegrees == snapshot.Locomotion()->movement.groundSlopeDegrees);
+        CHECK(row.character->probes == snapshot.Probes().size());
+        CHECK(row.character->probeCapacity == snapshot.ProbeRetentionCapacity());
+    }
+
+    TEST_CASE("Play Character inspection shows an idle spawn without claiming ground or contacts", "[editor][character][debugger][play]") {
+        PhysicsPaneSection section;
+        const auto snapshot = Capture(Scene::Spawn, false, true, &section);
+        REQUIRE(section.available);
+        REQUIRE(section.rows.size() == 1);
+        const auto &row = section.rows.front();
+        CHECK(row.detailKey == "character.no_movement");
+        REQUIRE(row.character);
+        CHECK(row.character->sourceTick == snapshot.Identity().sourceTick);
+        CHECK(row.character->age == 1);
+        CHECK_FALSE(row.character->contacts);
+        CHECK_FALSE(row.character->platform);
+        CHECK_FALSE(row.character->slopeDegrees);
+    }
 
     TEST_CASE("Detached Character capsule expands into visible viewport ribbons at multiple pixel scales",
               "[physics][editor][character][geometry][overlay]") {

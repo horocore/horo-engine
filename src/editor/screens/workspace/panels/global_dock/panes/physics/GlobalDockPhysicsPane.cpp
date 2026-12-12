@@ -16,7 +16,8 @@ namespace Horo::Editor {
         using Category = PhysicsPaneCategory;
         using Endpoint = PhysicsPaneEndpoint;
         using Tone = GlobalDockTone;
-        constexpr std::array Categories{"bodies", "shapes", "contacts", "constraints", "broadphase", "queries", "pipeline"};
+        constexpr std::array Categories{"bodies",     "shapes",  "contacts", "constraints",
+                                        "broadphase", "queries", "pipeline", "character.controllers"};
         static_assert(Categories.size() == static_cast<std::size_t>(Category::Count));
 
         /** @brief Resolve against the active catalog, including after a locale switch. */
@@ -35,6 +36,24 @@ namespace Horo::Editor {
             return row.value.empty() ? label : std::format("{} {}", label, row.value);
         }
 
+        /** @brief Keep the age visible even if movement is absent after spawn or teleport. */
+        void DrawCharacterDetails(const CharacterPaneDetails &details, const EditorGuiContext &context) {
+            Line(context, std::format("{} {} · {} {} · {} {}", Label(context, "character.source"), details.sourceTick,
+                                      Label(context, "character.age"), details.age, Label(context, "character.state_revision"),
+                                      details.stateRevision));
+            Line(context, std::format("{} {} / {} (+{})", Label(context, "character.probes"), details.probes, details.probeCapacity,
+                                      details.omittedProbes));
+            if (!details.contacts)
+                return;
+            Line(context, std::format("{} {} (+{})", Label(context, "character.contacts"), *details.contacts, details.omittedContacts));
+            if (details.slopeDegrees)
+                Line(context, std::format("{} {:.3f}°", Label(context, "character.slope"), *details.slopeDegrees));
+            if (details.platform)
+                Line(context, std::format("{} {}", Label(context, "character.platform"), *details.platform));
+            if (details.truncated)
+                Line(context, Label(context, "character.truncated"), Tone::Warning);
+        }
+
         /** @brief Stable column meanings for each category. */
         std::array<const char *, 2> Columns(Category category) {
             switch (category) {
@@ -46,6 +65,8 @@ namespace Horo::Editor {
                     return {"constraint", "bodies"};
                 case Category::Query:
                     return {"body", "shape"};
+                case Category::Character:
+                    return {"character.owner", "character.controller"};
                 case Category::Pipeline:
                     return {"commands", "events"};
                 default:
@@ -76,24 +97,27 @@ namespace Horo::Editor {
                                  {.height = GlobalDockLayout::ControlHeight,
                                   .componentSize = Ui::ComponentSize::Small,
                                   .surface = Ui::ComboControlSurface::BottomDockToolbar}))
-                m_selected.reset();
+                ClearSelection();
             const auto category = static_cast<Category>(m_category);
             const auto frame = m_read ? m_read() : nullptr;
             if (!frame || !frame->observation) {
                 m_source.reset();
-                m_selected.reset();
+                ClearSelection();
                 Line(context, Label(context, "disconnected"));
             } else if (frame->observation->stamp != frame->current || !frame->current.world || !frame->current.tick ||
                        !frame->current.revision) {
-                m_selected.reset();
+                ClearSelection();
                 Line(context, Label(context, "stale"), Tone::Warning);
             } else if (category >= Category::Count || !frame->observation->sections[m_category].available) {
-                m_selected.reset();
+                ClearSelection();
                 Line(context, Label(context, "unavailable"));
             } else {
                 if (m_source.lock() != frame->observation) {
                     m_source = frame->observation;
-                    m_selected.reset();
+                    if (category == Category::Character && m_controller)
+                        m_selected = frame->observation->sections[m_category].FindCharacter(*m_controller);
+                    else
+                        ClearSelection();
                 }
                 DrawRecords(*frame, category, context);
             }
@@ -120,7 +144,8 @@ namespace Horo::Editor {
             const auto matches = [&](std::string_view value) {
                 return GlobalDockContainsCaseInsensitive(value, m_search.data());
             };
-            if (!matches(row.primary) && !matches(row.secondary) && !matches(row.value) && !matches(Label(context, row.detailKey)))
+            if (!matches(row.primary) && !matches(row.secondary) && !matches(row.value) && !matches(Label(context, row.detailKey)) &&
+                !(row.character && row.character->platform && matches(*row.character->platform)))
                 continue;
             const auto slot = m_ordinals.size();
             m_ordinals.push_back(ordinal);
@@ -134,7 +159,7 @@ namespace Horo::Editor {
             visible |= m_selected == ordinal;
         }
         if (!visible)
-            m_selected.reset();
+            ClearSelection();
         if (m_ordinals.empty()) {
             Line(context, Label(context, section.rows.empty() ? "empty" : "no_match"));
             return;
@@ -159,8 +184,12 @@ namespace Horo::Editor {
                               ImGuiWindowFlags_HorizontalScrollbar)) {
             const auto action = Ui::DrawTable({.id = "##PhysicsRecords"}, columns,
                                               std::span<const Ui::TableRow>{m_rows}.first(m_ordinals.size()), context.theme.fonts);
-            if (action.activatedRow && *action.activatedRow < m_ordinals.size())
+            if (action.activatedRow && *action.activatedRow < m_ordinals.size()) {
+                ClearSelection();
                 m_selected = m_ordinals[*action.activatedRow];
+                if (const auto &details = section.rows[*m_selected].character)
+                    m_controller = details->key;
+            }
         }
         ImGui::EndChild();
     }
@@ -171,11 +200,13 @@ namespace Horo::Editor {
             return;
         const auto &selected = frame.observation->sections[static_cast<std::size_t>(category)].rows[*m_selected];
         Line(context, std::format("{} · {} · {}", selected.primary, selected.secondary, Detail(selected, context)), Tone::Accent);
+        if (selected.character)
+            DrawCharacterDetails(*selected.character, context);
         if (Ui::TextLink("PhysicsCloseDetails", Label(context, "close").c_str(), context.theme.fonts.sansCompact, Theme::TextPx::Label())) {
-            m_selected.reset();
+            ClearSelection();
             return;
         }
-        if (!frame.requestedSelection || category == Category::Pipeline)
+        if (!frame.requestedSelection || category == Category::Pipeline || category == Category::Character)
             return;
         const auto action = [&](Endpoint endpoint, const char *label) {
             if (Ui::TextLink(label, Label(context, label).c_str(), context.theme.fonts.sansCompact, Theme::TextPx::Label()))

@@ -46,6 +46,39 @@ namespace Horo::Editor {
         };
     }  // namespace
 
+    TEST_CASE("Physics dock opens Character evidence from the keyboard and retires it on Play stop", "[editor][gui][character][debugger]") {
+        PhysicsPaneFixture fixture;
+        constexpr int ordinal = static_cast<int>(PhysicsPaneCategory::Character);
+        auto &section = fixture.data->sections[ordinal];
+        section.available = true;
+        section.rows = {{0, "619 / 82", "7.54", "character.grounded", {}, CharacterPaneDetails{}}};
+        fixture.Draw();
+        fixture.Draw();
+        ImGuiWindow *panel{};
+        for (auto *window : ImGui::GetCurrentContext()->Windows)
+            if (window->Active && window->ParentWindow && std::string_view{window->ParentWindow->Name} == "Physics preview" &&
+                std::string_view{window->Name}.find("##PhysicsDebugger") != std::string_view::npos)
+                panel = window;
+        REQUIRE(panel);
+        ImGui::FocusWindow(panel);
+        ImGui::ActivateItemByID(ImHashStr("Combo###PhysicsCategory", 0, panel->GetID("PhysicsCategory")));
+        fixture.Draw();
+        fixture.Draw();
+        const auto &popups = ImGui::GetCurrentContext()->OpenPopupStack;
+        REQUIRE(popups.Size == 1);
+        auto *popup = popups.back().Window;
+        REQUIRE(popup);
+        ImGui::FocusWindow(popup);
+        ImGui::ActivateItemByID(ImHashStr("###combo_option_7", 0, popup->GetID(ordinal)));
+        fixture.Draw();
+        const auto output = fixture.Draw();
+        CHECK(output.find("619 / 82") != std::string::npos);
+        CHECK(output.find("7.54") != std::string::npos);
+        CHECK(output.find("120.77") == std::string::npos);
+        fixture.frame.reset();
+        CHECK(fixture.Draw().find("619 / 82") == std::string::npos);
+    }
+
     TEST_CASE("Physics dock withdraws stale rows without polling a detached host", "[editor][gui][physics][debugger]") {
         PhysicsPaneFixture fixture;
         for (const float width : {900.F, 240.F}) {

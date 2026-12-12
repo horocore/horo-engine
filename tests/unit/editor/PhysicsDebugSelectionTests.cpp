@@ -114,15 +114,16 @@ namespace Horo::Editor {
         const auto &view = table.Observation();
         REQUIRE(view);
         CHECK(view->stamp == PhysicsPaneStamp{f.world.Value(), 3, 5});
-        for (const auto &section : view->sections) {
+        REQUIRE_FALSE(view->sections.back().available);
+        for (const auto &section : std::span{view->sections}.first(Physics::PhysicsDebugCategoryCount)) {
             REQUIRE(section.available);
             REQUIRE(section.rows.size() == 1);
             REQUIRE(section.rows.front().index == 0);
         }
         CHECK(view->sections.front().rows.front().primary == "0.7");
-        CHECK(view->sections.back().rows.front().primary == "1");
-        CHECK(view->sections.back().rows.front().secondary == "2");
-        CHECK(view->sections.back().rows.front().value == "3");
+        CHECK(view->sections[static_cast<std::size_t>(PhysicsPaneCategory::Pipeline)].rows.front().primary == "1");
+        CHECK(view->sections[static_cast<std::size_t>(PhysicsPaneCategory::Pipeline)].rows.front().secondary == "2");
+        CHECK(view->sections[static_cast<std::size_t>(PhysicsPaneCategory::Pipeline)].rows.front().value == "3");
         PhysicsPaneNavigation request{view, PhysicsPaneCategory::Contact, 0, PhysicsPaneEndpoint::First};
         REQUIRE(table.Resolve(f.Context(), request).component.value == 32);
         const PhysicsDebugTable newer(f.Capture());

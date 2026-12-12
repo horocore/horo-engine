@@ -1,3 +1,4 @@
+#include "CharacterDebugTable.h"
 #include "EditorProjectSceneHostOwner.h"
 #include "PhysicsDebugTable.h"
 
@@ -14,7 +15,8 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
             return {};
         }
         try {
-            physicsDebugger_ = Editor::CapturePhysicsDebugger(scope.Value().physics, physicsDebugger_);
+            const Editor::CharacterPaneSource characters{scope.Value().character, scope.Value().characterBindings};
+            physicsDebugger_ = Editor::CapturePhysicsDebugger(scope.Value().physics, physicsDebugger_, &characters);
         } catch (const std::bad_alloc &) {
             physicsDebugger_.reset();
         }

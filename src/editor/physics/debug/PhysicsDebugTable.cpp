@@ -1,5 +1,6 @@
 #include "PhysicsDebugTable.h"
 
+#include "CharacterDebugTable.h"
 #include "Horo/Physics/PhysicsWorld.h"
 
 #include <algorithm>
@@ -58,12 +59,13 @@ namespace Horo::Editor {
     namespace {
         constexpr std::array Categories{Category::Body,       Category::Shape, Category::Contact, Category::Constraint,
                                         Category::Broadphase, Category::Query, Category::Pipeline};
-        static_assert(Categories.size() == static_cast<std::size_t>(PhysicsPaneCategory::Count));
+        static_assert(Categories.size() == static_cast<std::size_t>(PhysicsPaneCategory::Character));
         static_assert(Categories.size() == Physics::PhysicsDebugCategoryCount);
     }  // namespace
 
     /** @copydoc PhysicsDebugTable::PhysicsDebugTable */
-    PhysicsDebugTable::PhysicsDebugTable(std::shared_ptr<const Physics::PhysicsDebugSnapshot> snapshot) : source_(std::move(snapshot)) {
+    PhysicsDebugTable::PhysicsDebugTable(std::shared_ptr<const Physics::PhysicsDebugSnapshot> snapshot, PhysicsPaneSection characters)
+        : source_(std::move(snapshot)) {
         if (!source_)
             return;
         auto view = std::make_shared<PhysicsDebugPresentation>();
@@ -79,6 +81,7 @@ namespace Horo::Editor {
             for (const auto &record : records)
                 section.rows.push_back(Describe(record, section.rows.size()));
         }
+        view->sections.back() = std::move(characters);
         observation_ = std::move(view);
     }
 
@@ -91,21 +94,25 @@ namespace Horo::Editor {
         const auto side = static_cast<std::size_t>(request.endpoint);
         if (request.category >= PhysicsPaneCategory::Count || side >= endpoints.size())
             return {PhysicsDebugSelectionStatus::Invalid};
+        if (request.category == PhysicsPaneCategory::Character)
+            return {PhysicsDebugSelectionStatus::Unsupported};
         return ResolvePhysicsDebugSelection(current, *source_, Categories[static_cast<std::size_t>(request.category)], request.index,
                                             endpoints[side]);
     }
 
     /** @copydoc CapturePhysicsDebugger */
     std::shared_ptr<const EditorPhysicsDebugFrame> CapturePhysicsDebugger(const Physics::PhysicsWorld &world,
-                                                                          const std::shared_ptr<const EditorPhysicsDebugFrame> &previous) {
+                                                                          const std::shared_ptr<const EditorPhysicsDebugFrame> &previous,
+                                                                          const CharacterPaneSource *characters) {
         if (world.State() != Physics::PhysicsWorldState::ActiveSolver)
             return {};
         const auto published = world.PublishedTick();
         if (!published.completedTick)
             return {};
         const PhysicsPaneStamp stamp{world.Identity().Value(), published.completedTick, published.publicationRevision};
+        auto observed = characters ? CaptureCharacterPane(*characters, stamp) : PhysicsPaneSection{};
         if (previous && previous->observation && previous->current == stamp && previous->observation->stamp == stamp &&
-            !previous->requestedSelection)
+            !previous->requestedSelection && previous->observation->sections.back() == observed)
             return previous;
         Physics::PhysicsDebugBudget budget;
         budget.maximumPayloadBytes = Physics::MaximumPhysicsDebugPayloadBytes;
@@ -115,7 +122,7 @@ namespace Horo::Editor {
         const auto snapshot = world.CaptureDebugSnapshot(budget);
         if (snapshot.HasError() || !snapshot.Value()->Matches(world.Identity(), published))
             return {};
-        const PhysicsDebugTable table(snapshot.Value());
+        const PhysicsDebugTable table(snapshot.Value(), std::move(observed));
         return std::make_shared<const EditorPhysicsDebugFrame>(EditorPhysicsDebugFrame{table.Observation(), stamp});
     }
 }  // namespace Horo::Editor
