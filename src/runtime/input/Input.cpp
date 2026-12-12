@@ -61,22 +61,22 @@ namespace Horo::Input {
         }
 
         bool IsControlSupported(const InputBinding &binding) noexcept {
+            // Profile storage writes every control field, including the inactive ones after a rebind.
+            if (binding.key >= Key::Count || binding.pointerButton >= PointerButton::Count || binding.gamepadButton >= GamepadButton::Count ||
+                binding.gamepadAxis >= GamepadAxis::Count || binding.rawControl >= 256)
+                return false;
             using enum BindingControlKind;
             switch (binding.kind) {
                 case Key:
-                    return binding.key > Key::Unknown && binding.key < Key::Count;
+                    return binding.key != Key::Unknown;
                 case PointerButton:
-                    return binding.pointerButton < PointerButton::Count;
                 case PointerWheelX:
                 case PointerWheelY:
-                    return true;
                 case GamepadButton:
-                    return binding.gamepadButton < GamepadButton::Count;
                 case GamepadAxis:
-                    return binding.gamepadAxis < GamepadAxis::Count;
                 case RawGamepadButton:
                 case RawGamepadAxis:
-                    return binding.rawControl < 256;
+                    return true;
                 case GyroscopeAxis:
                     return binding.gyroscope.IsValid();
             }

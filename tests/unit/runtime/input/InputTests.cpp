@@ -455,6 +455,44 @@ namespace {
         REQUIRE(LoadBindingProfile(paths.projectUser).Value().overrides.front().bindings.front().kind == BindingControlKind::GamepadButton);
     }
 
+    TEST_CASE("An accessible rebind cannot save inactive control fields that the next session rejects",
+              "[unit][runtime][input][accessibility][profile]") {
+        const Horo::Tests::OwnedTestDirectory directory{"horo-input-rebind-storage"};
+        const BindingProfilePaths paths{{}, {}, directory.Path() / "project.json"};
+        const ActionId action{"jump"};
+        InputRouter router;
+        REQUIRE(router.SetActionMap({{action, ActionValueType::Digital, InputContextId{"game"}, true, {KeyBinding(Key::A)}}}).HasValue());
+        auto binding = KeyBinding(Key::K);
+        binding.accessibility.digital.toggle = true;
+        const auto commit = [&] {
+            return CommitBindingProfileChange(router, paths, BindingProfileScope::ProjectUser, {action, {binding}});
+        };
+        REQUIRE(commit().HasValue());
+        const auto previous = router.Profile();
+        binding.key = Key::J;
+        SECTION("pointer slot") {
+            binding.pointerButton = PointerButton::Count;
+        }
+        SECTION("gamepad button") {
+            binding.gamepadButton = GamepadButton::Count;
+        }
+        SECTION("gamepad axis") {
+            binding.gamepadAxis = GamepadAxis::Count;
+        }
+        SECTION("raw control index") {
+            binding.rawControl = 256;
+        }
+        SECTION("keyboard slot on a gamepad binding") {
+            binding.kind = BindingControlKind::GamepadButton;
+            binding.key = Key::Count;
+        }
+        CHECK(commit().HasError());
+        CHECK(router.Profile() == previous);
+        const auto persisted = LoadBindingProfile(paths.projectUser);
+        REQUIRE(persisted.HasValue());
+        CHECK(persisted.Value() == previous);
+    }
+
     TEST_CASE("Profile conflicts corruption and failed promotion retain the last active bindings", "[unit][runtime][input]") {
         const Horo::Tests::OwnedTestDirectory directory{"horo-input-rollback"};
         const BindingProfilePaths paths{{}, directory.Path() / "editor.json", directory.Path() / "project.json"};
