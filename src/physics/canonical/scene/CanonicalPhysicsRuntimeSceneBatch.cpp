@@ -68,20 +68,32 @@ namespace Horo::Physics::Detail {
         }
 
         /** @brief Reserves native constraint storage without changing membership, order or enabled state. */
-        void ReserveConstraintStorage(CanonicalWorld &world, const std::size_t additions) {
+        void ReserveConstraintStorage(CanonicalWorld &world, const std::size_t finalCount) {
             // Supported capacity-only backend patch: no constraint has been registered or assigned a native index.
             const auto before = world.native.system->GetConstraints();
             std::vector<bool> enabled;
             enabled.reserve(before.size());
             for (const auto &constraint : before)
                 enabled.push_back(constraint->GetEnabled());
-            world.native.system->ReserveConstraints(static_cast<std::uint32_t>(world.scene.constraints.size() + additions));
+            world.native.system->ReserveConstraints(static_cast<std::uint32_t>(finalCount));
             const auto after = world.native.system->GetConstraints();
             assert(before.size() == after.size());
             for (std::size_t index = 0; index < before.size(); ++index) {
                 assert(before[index].GetPtr() == after[index].GetPtr());
                 assert(before[index]->GetEnabled() == enabled[index]);
             }
+        }
+
+        /** @brief Validate ownership and uniqueness before looking up any resident record. */
+        template <typename Handle>
+        Result<void> ValidateRetirementHandles(const std::span<const Handle> handles, const PhysicsWorldId owner) {
+            for (auto current = handles.begin(); current != handles.end(); ++current) {
+                if (const auto valid = ValidatePhysicsHandleOwner(*current, owner); valid.HasError())
+                    return valid;
+                if (std::find(handles.begin(), current, *current) != current)
+                    return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
+            }
+            return Result<void>::Success();
         }
 
         /** @brief Resolves body/shape retirement and its dependent constraints without touching resident tables. */
@@ -137,6 +149,12 @@ namespace Horo::Physics::Detail {
         if (bodies.size() > world.scene.maximumBodies || shapes.size() > world.scene.maximumShapes ||
             constraints.size() > world.scene.maximumConstraints)
             return Result<void>::Failure(MakeError(PhysicsErrors::CapacityExceeded));
+        if (const auto valid = ValidateRetirementHandles(bodies, state_->owner); valid.HasError())
+            return valid;
+        if (const auto valid = ValidateRetirementHandles(shapes, state_->owner); valid.HasError())
+            return valid;
+        if (const auto valid = ValidateRetirementHandles(constraints, state_->owner); valid.HasError())
+            return valid;
         auto retiringBodies = std::vector<BodyHandle>{bodies.begin(), bodies.end()};
         auto retiringShapes = std::vector<ShapeHandle>{shapes.begin(), shapes.end()};
         auto retiringConstraints = std::vector<ConstraintHandle>{constraints.begin(), constraints.end()};
@@ -146,13 +164,6 @@ namespace Horo::Physics::Detail {
         nativeConstraints.reserve(world.scene.constraints.size());
         retiringShapes.reserve(shapes.size() + bodies.size());
         retiringConstraints.reserve(world.scene.constraints.size());
-        if (const auto unique = [](const auto &handles) {
-            for (std::size_t index = 0; index < handles.size(); ++index)
-                if (std::find(handles.begin(), handles.begin() + index, handles[index]) != handles.begin() + index)
-                    return false;
-            return true;
-        }; !unique(retiringBodies) || !unique(retiringShapes) || !unique(retiringConstraints))
-            return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
         if (const auto resolved =
                 ResolveRetirement(world, bodies, retiringBodies, retiringShapes, retiringConstraints, nativeBodies, nativeConstraints);
             resolved.HasError())
@@ -175,7 +186,10 @@ namespace Horo::Physics::Detail {
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
         state_->constraintsFailed = true;
         auto &world = *state_->world;
-        if (descriptors.size() > 256 || descriptors.size() > world.scene.maximumConstraints - world.scene.constraints.size() ||
+        // PrepareRetirement verified a unique subset of residents. Publish removes them before registering additions.
+        const auto retiredCount = state_->retirement.retiredConstraints.size();
+        const auto retainedCount = world.scene.constraints.size() - retiredCount;
+        if (descriptors.size() > 256 || descriptors.size() > world.scene.maximumConstraints - retainedCount ||
             descriptors.size() > std::numeric_limits<std::uint32_t>::max() - world.scene.nextConstraintSlot)
             return Result<void>::Failure(MakeError(PhysicsErrors::CapacityExceeded));
         std::vector<CanonicalSceneConstraintRecord> records;
@@ -191,7 +205,7 @@ namespace Horo::Physics::Detail {
                  std::ranges::find(state_->retirement.retiredBodies, std::get<PhysicsBodyAnchor>(descriptor.second).body) !=
                      state_->retirement.retiredBodies.end()))
                 return Result<void>::Failure(MakeError(PhysicsErrors::HandleStale));
-            auto prepared = PrepareCanonicalConstraintRecord({&world}, state_->owner, descriptor, state_->records);
+            auto prepared = PrepareCanonicalConstraintRecord({&world}, state_->owner, descriptor, state_->records, retiredCount);
             if (prepared.HasError())
                 return Result<void>::Failure(prepared.ErrorValue());
             auto record = std::move(prepared).Value();
@@ -200,7 +214,7 @@ namespace Horo::Physics::Detail {
             native.push_back(record.constraint.GetPtr());
             records.push_back(std::move(record));
         }
-        ReserveConstraintStorage(world, records.size());
+        ReserveConstraintStorage(world, retainedCount + records.size());
         state_->constraints = std::move(records);
         state_->constraintHandles = std::move(handles);
         state_->nativeConstraints = std::move(native);
@@ -223,9 +237,9 @@ namespace Horo::Physics::Detail {
     }
 
     /** @copydoc CanonicalSceneBodyBatch::Publish */
-    void CanonicalSceneBodyBatch::Publish() const noexcept {
+    bool CanonicalSceneBodyBatch::Publish() const noexcept {
         if (!IsPending() || state_->constraintsFailed || state_->retirement.retirementFailed)
-            return;
+            return false;
         auto &world = *state_->world;
         auto &bodies = world.native.system->GetBodyInterface();
         if (!state_->retirement.retiredNativeConstraints.empty())
@@ -271,6 +285,7 @@ namespace Horo::Physics::Detail {
         world.pendingBodyBatch.reset();
         state_->world = nullptr;
         state_->broadphasePrepared = false;
+        return true;
     }
 
     /** @copydoc HasPendingCanonicalSceneBodies */

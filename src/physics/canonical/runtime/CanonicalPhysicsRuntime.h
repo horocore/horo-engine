@@ -47,8 +47,8 @@ namespace Horo::Physics::Detail {
         [[nodiscard]] bool IsPending() const noexcept;
         /** @brief Rechecks native lifetime and exact pending ownership before aggregate publication. */
         [[nodiscard]] Result<void> ValidatePublication() const;
-        /** @brief Publishes a validated fully prepared batch without further allocation. */
-        void Publish() const noexcept;
+        /** @brief Publishes a validated batch without allocation. @return False for a failed or no longer pending batch. */
+        [[nodiscard]] bool Publish() const noexcept;
 
     private:
         std::shared_ptr<CanonicalSceneBodyBatchState> state_;

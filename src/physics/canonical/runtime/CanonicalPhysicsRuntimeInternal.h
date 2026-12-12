@@ -304,11 +304,11 @@ namespace Horo::Physics::Detail {
     [[nodiscard]] Result<CanonicalSceneConstraintRecord> PrepareCanonicalRestartConstraintRecord(CanonicalWorldHandle, PhysicsWorldId,
                                                                                                  const PhysicsConstraintDescriptor &,
                                                                                                  const CanonicalConstraintCreation &);
-    /** @brief Constructs a detached native constraint against resident or staged
-     * body records; never registers it. */
+    /** @brief Constructs a detached constraint, accounting only for verified retirements at the same publication fence. */
     [[nodiscard]] Result<CanonicalSceneConstraintRecord> PrepareCanonicalConstraintRecord(CanonicalWorldHandle world, PhysicsWorldId owner,
                                                                                           const PhysicsConstraintDescriptor &descriptor,
-                                                                                          std::span<const CanonicalSceneBodyRecord> staged);
+                                                                                          std::span<const CanonicalSceneBodyRecord> staged,
+                                                                                          std::size_t retiredCount);
 
     /** @brief Native solver objects retained in dependency order for one world. */
     struct CanonicalWorldNativeState final {

@@ -83,10 +83,8 @@ namespace Horo::Physics {
 
     /** @copydoc PhysicsSceneBodyPreparation::Publish */
     void PhysicsSceneBodyPreparation::Publish() noexcept {
-        if (!impl_->batch.IsPending())
-            return;
-        impl_->batch.Publish();
-        impl_->owner->InvalidateQueryEventPublication();
+        if (std::this_thread::get_id() == impl_->thread && impl_->batch.Publish())
+            impl_->owner->InvalidateQueryEventPublication();
     }
 
     /** @copydoc PhysicsWorld::PrepareSceneBodies */

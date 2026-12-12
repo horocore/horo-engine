@@ -70,9 +70,10 @@ namespace Horo::Physics::Detail {
             return Result<CanonicalConstraintBodies>::Success(CanonicalConstraintBodies{first, second});
         }
 
-        [[nodiscard]] bool HasCanonicalConstraintCapacity(const CanonicalWorld &world) noexcept {
+        /** @brief Retirement refunds resident capacity, never an issued handle identity. */
+        [[nodiscard]] bool HasCanonicalConstraintCapacity(const CanonicalWorld &world, const std::size_t retiredCount) noexcept {
             return world.scene.nextConstraintSlot != std::numeric_limits<std::uint32_t>::max() &&
-                   world.scene.constraints.size() < world.scene.maximumConstraints;
+                   world.scene.constraints.size() - retiredCount < world.scene.maximumConstraints;
         }
 
         [[nodiscard]] Result<void> ValidateCanonicalConstraintLocks(const JPH::BodyLockWrite &firstLock,
@@ -669,12 +670,13 @@ namespace Horo::Physics::Detail {
     namespace {
         Result<CanonicalConstraintBodies> AdmitConstraintRecord(const CanonicalWorldHandle world, const PhysicsWorldId owner,
                                                                 const PhysicsConstraintDescriptor &descriptor,
-                                                                const std::span<const CanonicalSceneBodyRecord> staged) {
+                                                                const std::span<const CanonicalSceneBodyRecord> staged,
+                                                                const std::size_t retiredCount) {
             using Prepared = Result<CanonicalConstraintBodies>;
             if (world.value == nullptr || !owner.IsValid())
                 return Prepared::Failure(MakeError(PhysicsErrors::WorldInvalid));
             const auto &canonical = *static_cast<CanonicalWorld *>(world.value);
-            if (!HasCanonicalConstraintCapacity(canonical))
+            if (!HasCanonicalConstraintCapacity(canonical, retiredCount))
                 return Prepared::Failure(MakeError(PhysicsErrors::CapacityExceeded));
             if (std::holds_alternative<PhysicsBodyAnchor>(descriptor.second) &&
                 descriptor.collisionPolicy == PhysicsJointCollisionPolicy::AllowBetweenBodies)
@@ -689,8 +691,9 @@ namespace Horo::Physics::Detail {
     /** @copydoc PrepareCanonicalConstraintRecord */
     Result<CanonicalSceneConstraintRecord> PrepareCanonicalConstraintRecord(const CanonicalWorldHandle world, const PhysicsWorldId owner,
                                                                             const PhysicsConstraintDescriptor &descriptor,
-                                                                            const std::span<const CanonicalSceneBodyRecord> staged) {
-        auto bodies = AdmitConstraintRecord(world, owner, descriptor, staged);
+                                                                            const std::span<const CanonicalSceneBodyRecord> staged,
+                                                                            const std::size_t retiredCount) {
+        auto bodies = AdmitConstraintRecord(world, owner, descriptor, staged, retiredCount);
         if (bodies.HasError())
             return Result<CanonicalSceneConstraintRecord>::Failure(bodies.ErrorValue());
         return PrepareLockedConstraint(*static_cast<CanonicalWorld *>(world.value), owner, descriptor, bodies.Value());
@@ -699,7 +702,7 @@ namespace Horo::Physics::Detail {
     /** @copydoc CreateCanonicalSceneConstraint */
     Result<ConstraintHandle> CreateCanonicalSceneConstraint(const CanonicalWorldHandle world, const PhysicsWorldId owner,
                                                             const PhysicsConstraintDescriptor &descriptor) {
-        auto prepared = PrepareCanonicalConstraintRecord(world, owner, descriptor, {});
+        auto prepared = PrepareCanonicalConstraintRecord(world, owner, descriptor, {}, 0);
         if (prepared.HasError())
             return Result<ConstraintHandle>::Failure(prepared.ErrorValue());
         return PublishCanonicalConstraintRecord(*static_cast<CanonicalWorld *>(world.value), std::move(prepared).Value());
@@ -724,7 +727,7 @@ namespace Horo::Physics::Detail {
     Result<CanonicalSceneConstraintRecord> PrepareCanonicalRestartConstraintRecord(CanonicalWorldHandle world, PhysicsWorldId owner,
                                                                                    const PhysicsConstraintDescriptor &descriptor,
                                                                                    const CanonicalConstraintCreation &creation) {
-        auto bodies = AdmitConstraintRecord(world, owner, descriptor, {});
+        auto bodies = AdmitConstraintRecord(world, owner, descriptor, {}, 0);
         if (bodies.HasError())
             return Result<CanonicalSceneConstraintRecord>::Failure(bodies.ErrorValue());
         return PrepareLockedConstraint(*static_cast<CanonicalWorld *>(world.value), owner, descriptor, bodies.Value(), &creation);

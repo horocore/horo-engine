@@ -54,7 +54,9 @@ namespace Horo::Physics::Detail {
     }
 
     /** @copydoc CanonicalSceneBodyBatch::Publish */
-    void CanonicalSceneBodyBatch::Publish() const noexcept {}
+    bool CanonicalSceneBodyBatch::Publish() const noexcept {
+        return false;
+    }
 
     /** @copydoc PrepareCanonicalSceneBodies */
     Result<CanonicalSceneBodyBatch> PrepareCanonicalSceneBodies(CanonicalWorldHandle, PhysicsWorldId,

@@ -3,6 +3,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <thread>
 
 namespace Horo::Physics {
 #if HORO_TEST_PHYSICS_NATIVE
@@ -215,6 +216,94 @@ namespace Horo::Physics {
         REQUIRE(replacement.HasValue());
         CHECK(replacement.Value()->Handles().front() != resident);
         CHECK(replacement.Value()->Shapes().front() != shape);
+    }
+
+    TEST_CASE("Constraint reload reuses only the retired capacity at the publication fence", "[physics][native][prefab][retirement]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto settings = Test::SmallWorldSettings().Values();
+        settings.world.capacity.maximumConstraints = 1;
+        auto world = runtime->PrepareWorld(PhysicsWorldSettings::Capture(settings).Value()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8840).Value()).HasValue());
+        PhysicsBodyDescriptor body;
+        body.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        body.motion = PhysicsMotionType::Dynamic;
+        body.mass = PhysicsMass{1.0F};
+        const auto first = world->CreateSceneBody({body}).Value();
+        const auto second = world->CreateSceneBody({body}).Value();
+        PhysicsConstraintDescriptor joint;
+        joint.first.body = first;
+        joint.second = PhysicsBodyAnchor{second, {}};
+        joint.parameters = PhysicsHingeConstraint{};
+        const auto original = world->CreateSceneConstraint(joint).Value();
+        REQUIRE(world->AdvanceFixedTick({.simulationTick = 1, .sceneGeneration = 7, .fixedDelta = Duration::FromNanoseconds(16'666'667)})
+                    .HasValue());
+        const auto before = world->PublishedTick();
+        REQUIRE(before.eventTick == 1);
+        Test::RequireError(world->CreateSceneConstraint(joint), PhysicsErrors::CapacityExceeded);
+
+        auto group = world->PrepareSceneGroup({}, {}).Value();
+        SECTION("Explicit replacement preserves the previous joint until publication") {
+            REQUIRE(group->PrepareRetirement({}, {}, std::array{original}).HasValue());
+            joint.parameters = PhysicsSliderConstraint{};
+            REQUIRE(group->PrepareConstraints(std::array{joint}).HasValue());
+            const auto replacement = group->Constraints().front();
+            REQUIRE(replacement != original);
+            std::thread foreign([&] {
+                group->Publish();
+            });
+            foreign.join();
+            REQUIRE(world->PublishedTick().publicationRevision == before.publicationRevision);
+            REQUIRE(world->ReadSceneJointState(original).Value().kind == PhysicsJointCoordinateKind::AngleRadians);
+            Test::RequireError(world->ReadSceneJointState(replacement), PhysicsErrors::HandleStale);
+            REQUIRE(group->ValidatePublication().HasValue());
+            group->Publish();
+            Test::RequireError(world->ReadSceneJointState(original), PhysicsErrors::HandleStale);
+            REQUIRE(world->ReadSceneJointState(replacement).Value().kind == PhysicsJointCoordinateKind::PositionMeters);
+            Test::RequireError(world->CreateSceneConstraint(joint), PhysicsErrors::CapacityExceeded);
+            REQUIRE(world->PublishedTick().publicationRevision == before.publicationRevision + 1);
+        }
+        SECTION("Failed or cancelled replacement preserves the previous publication") {
+            SECTION("Malformed constraint retirement reports the handle error") {
+                Test::RequireError(group->PrepareRetirement({}, {}, std::array{ConstraintHandle{}}), PhysicsErrors::HandleMalformed);
+            }
+            SECTION("Foreign world retirement reports the exact owner mismatch") {
+                auto foreign = second;
+                foreign.world = PhysicsWorldId::Create(8841).Value();
+                Test::RequireError(group->PrepareRetirement(std::array{foreign}, {}, {}), PhysicsErrors::HandleWorldMismatch);
+            }
+            SECTION("An old constraint generation cannot refund capacity") {
+                auto stale = original;
+                ++stale.slot.generation;
+                Test::RequireError(group->PrepareRetirement({}, {}, std::array{stale}), PhysicsErrors::HandleStale);
+            }
+            SECTION("Retiring a body retires the dependent constraint exactly once") {
+                REQUIRE(group->PrepareRetirement(std::array{second}, {}, {}).HasValue());
+                REQUIRE(group->RetiredConstraints().size() == 1);
+                REQUIRE(group->RetiredConstraints().front() == original);
+                SECTION("A retiring endpoint cannot be rebound") {
+                    Test::RequireError(group->PrepareConstraints(std::array{joint}), PhysicsErrors::HandleStale);
+                }
+                SECTION("A single retirement cannot admit two replacements") {
+                    joint.second = PhysicsWorldAnchor{};
+                    Test::RequireError(group->PrepareConstraints(std::array{joint, joint}), PhysicsErrors::CapacityExceeded);
+                }
+                SECTION("Aborting a valid replacement also preserves the retiring endpoint") {
+                    joint.second = PhysicsWorldAnchor{};
+                    REQUIRE(group->PrepareConstraints(std::array{joint}).HasValue());
+                    REQUIRE(group->ValidatePublication().HasValue());
+                    group.reset();
+                }
+            }
+            if (group) {
+                Test::RequireError(group->ValidatePublication(), PhysicsErrors::InvalidState);
+                group->Publish();
+                group.reset();
+            }
+            REQUIRE(world->PublishedTick().publicationRevision == before.publicationRevision);
+            REQUIRE(world->PublishedTick().eventTick == before.eventTick);
+            REQUIRE(world->ReadSceneJointState(original).HasValue());
+            REQUIRE(world->ReadSceneBodyReconciliation(second).HasValue());
+        }
     }
 
     TEST_CASE("Physics constraint-only groups bind resident bodies and rollback without a fabricated new body",
