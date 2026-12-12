@@ -2694,7 +2694,7 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
     const auto provider = std::ranges::find(choices, providerType, &DecisionTaskChoice::type);
     REQUIRE(provider != choices.end());
     AssetBrowserInteractionSession browser;
-    const auto make = [&](AI::DecisionPlanKind family, const char *name) {
+    const auto make = [&](AI::DecisionPlanKind family, const char *name, double minimum = -3, double maximum = 9) {
         browser.OpenCreateTaskDecision(WorkspacePathText(project.root / "assets"), family,
                                        controller.ViewModel().availableBehaviorsRevision);
         auto &draft = browser.State().createTaskDecision;
@@ -2707,13 +2707,26 @@ TEST_CASE("Behavior Tree and Utility New use the current registered native task 
         if (draft.score) {
             const auto &blackboard = project.Snapshot(controller);
             REQUIRE(blackboard.sourceDigest.has_value());
-            *draft.score = {.key = project.key, .schemaSource = *blackboard.sourceDigest, .minimum = -3, .maximum = 9};
+            *draft.score = {.key = project.key, .schemaSource = *blackboard.sourceDigest, .minimum = minimum, .maximum = maximum};
         }
         auto request = AssetBrowserInteractionSession::ConfirmTaskDecision(draft);
         REQUIRE(request.has_value());
         return ToWorkspaceCommand(std::move(*request));
     };
 
+    SECTION("Utility creation preserves the full finite scalar range") {
+        constexpr auto limit = std::numeric_limits<double>::max();
+        controller.ProcessCommand(make(AI::DecisionPlanKind::Utility, "Full range", -limit, limit));
+        REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());
+        const auto &graphs = controller.ViewModel().Ai().decisionGraphDocuments;
+        REQUIRE(graphs.size() == 1);
+        const auto &utility = std::get<AI::UtilityDecisionSource>(graphs.front().graph->body);
+        REQUIRE(utility.options.size() == 1);
+        REQUIRE(utility.options.front().option.considerations.size() == 1);
+        const auto &score = utility.options.front().option.considerations.front();
+        CHECK(score.minimum == -limit);
+        CHECK(score.maximum == limit);
+    }
     SECTION("both graph kinds publish ordinary paired assets and coexist with the saved Blackboard") {
         controller.ProcessCommand(make(AI::DecisionPlanKind::BehaviorTree, "First tree"));
         REQUIRE(controller.ViewModel().contentBrowserOperationError.empty());

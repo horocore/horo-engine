@@ -1,36 +1,36 @@
 #include "../../docking/WorkspacePathText.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
-#include "Horo/Assets/AssetRegistry.h"
-
-#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
-#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
-#include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
-#include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"
-#include "Horo/Assets/AssetSourcePublication.h"
-#include "Horo/Editor/BlackboardSchemaDocument.h"
-#include "Horo/Editor/SourceFileOpenService.h"
 #include "../AiAssetCreationRequests.h"
 #include "../AuthoredAiSourceInventory.h"
 #include "../queries/EnvironmentQuerySavedSource.h"
 #include "DecisionSaveJournal.h"
 #include "DecisionWorkspaceNavigation.h"
 #include "EditorWorkspaceDecisionAuthoringState.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/AI/AiAssetTypes.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
+#include "Horo/AI/UtilityConsideration.h"
 #include "Horo/Application/DecisionAssetCookHost.h"
 #include "Horo/Application/DecisionCookErrors.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
-#include "Horo/Foundation/Platform.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/BlackboardSchemaDocument.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/PathUtils.h"
+#include "Horo/Foundation/Platform.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
+#include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"
+#include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "graph/DecisionGraphCanvasModel.h"
 #include "graph/DecisionGraphLayout.h"
@@ -42,7 +42,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cmath>
 #include <format>
 #include <functional>
 #include <iterator>
@@ -1066,9 +1065,8 @@ namespace Horo::Editor {
                                                          const InitialUtilityScore &score, const AI::BlackboardSchema &schema,
                                                          const SourceLocation &location) {
             const auto key = std::ranges::find(schema.Keys(), score.key, &AI::BlackboardKeyDescriptor::key);
-            const auto width = score.maximum - score.minimum;
             if (key == schema.Keys().end() || key->kind != AI::BlackboardValueKind::Scalar ||
-                key->cardinality != AI::BlackboardValueCardinality::Scalar || !std::isfinite(width) || width <= 0)
+                key->cardinality != AI::BlackboardValueCardinality::Scalar || !AI::IsValidUtilityRange(score.minimum, score.maximum))
                 return Result<AI::UtilityDecisionSource>::Failure(MakeError(AI::AIErrors::BlackboardValueTypeMismatch));
             const auto root = AI::DecisionNodeId::Create(1).Value();
             const auto option = AI::DecisionNodeId::Create(2).Value();

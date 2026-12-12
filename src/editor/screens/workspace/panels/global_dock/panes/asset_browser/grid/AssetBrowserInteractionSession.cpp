@@ -1,10 +1,10 @@
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
 
-#include "Horo/AI/DecisionPlanCodec.h"
 #include "AssetBrowserPath.h"
+#include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/AI/UtilityConsideration.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <limits>
@@ -94,7 +94,7 @@ namespace Horo::Editor {
                    (!draft.queryOutput || (draft.queryOutput->query.IsValid() && draft.queryOutput->key.IsValid() &&
                                            draft.queryOutput->timeoutTicks != 0 && draft.queryOutput->reviewedSources));
         return draft.family == AI::DecisionPlanKind::Utility && !draft.queryOutput && draft.score && draft.score->key.IsValid() &&
-               std::isfinite(draft.score->maximum - draft.score->minimum) && draft.score->maximum > draft.score->minimum;
+               AI::IsValidUtilityRange(draft.score->minimum, draft.score->maximum);
     }
 
     /** @copydoc AssetBrowserInteractionSession::ConfirmTaskDecision */

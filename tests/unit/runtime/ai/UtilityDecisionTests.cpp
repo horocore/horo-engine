@@ -98,6 +98,14 @@ namespace Horo::AI {
                 options[0].priority = GENERATE(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity());
                 CHECK(UtilitySelector::Capture(fixture.schema, options).HasError());
             }
+            SECTION("nonfinite, equal and reversed endpoints cannot enter a selector") {
+                auto &score = options[0].considerations.front();
+                score.minimum = GENERATE(std::numeric_limits<double>::quiet_NaN(), -std::numeric_limits<double>::infinity(), 1.0, 2.0);
+                CHECK(UtilitySelector::Capture(fixture.schema, options).HasError());
+                score.minimum = 0;
+                score.maximum = std::numeric_limits<double>::infinity();
+                CHECK(UtilitySelector::Capture(fixture.schema, options).HasError());
+            }
             SECTION("equal scores select the lowest stable ID after complete reservation") {
                 const auto selector = UtilitySelector::Capture(fixture.schema, options);
                 REQUIRE(selector.HasValue());
@@ -127,6 +135,51 @@ namespace Horo::AI {
                 CHECK(evidence[0].option == options[1].id);
                 CHECK(evidence[2].option == options[0].id);
             }
+        }
+
+        TEST_CASE("Utility selection preserves full-range and small inverted responses", "[ai][decision-compiler][utility]") {
+            UtilityFixture fixture;
+            const auto source = UtilitySource();
+            const auto &authored = std::get<UtilityDecisionSource>(source.body).options;
+            std::array options{authored[0].option, authored[1].option};
+            auto &forward = options[0].considerations.front();
+            auto &inverse = options[1].considerations.front();
+            double expectedForward{};
+            double expectedInverse{};
+            SECTION("finite endpoints span more than a double width") {
+                constexpr auto limit = std::numeric_limits<double>::max();
+                forward.minimum = inverse.minimum = -limit;
+                forward.maximum = inverse.maximum = limit;
+                const auto position = GENERATE(-1.0, 0.0, 1.0);
+                auto batch = fixture.blackboard->BeginWriteBatch();
+                REQUIRE(batch.HasValue());
+                auto staged = std::move(batch).Value();
+                REQUIRE(staged.Stage({forward.key, BlackboardScalarValue{position * limit}}).HasValue());
+                REQUIRE(fixture.blackboard->CommitAtBlackboardSync(std::move(staged)).HasValue());
+                expectedForward = (position + 1) / 2;
+                expectedInverse = 1 - expectedForward;
+            }
+            SECTION("a tiny positive inverted response beats a zero score") {
+                forward.minimum = 0.25;
+                inverse.minimum = -1e20;
+                inverse.maximum = 0.5;
+                expectedInverse = 0.25 / 1e20;
+            }
+            const auto selector = UtilitySelector::Capture(fixture.schema, options);
+            REQUIRE(selector.HasValue());
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            AiWorkBudget agent{4}, global{4};
+            std::array<UtilityScoreRecord, 4> evidence{};
+            const auto evaluated = selector.Value().Evaluate(snapshot.Value(), fixture.binding.agent, agent, global, evidence);
+            REQUIRE(evaluated.HasValue());
+            REQUIRE(evaluated.Value().selection);
+            CHECK(evaluated.Value().selection->option == (expectedForward >= expectedInverse ? options[0].id : options[1].id));
+            CHECK(evaluated.Value().selection->score == std::max(expectedForward, expectedInverse));
+            CHECK(evidence[0].score == expectedForward);
+            CHECK(evidence[1].score == expectedForward);
+            CHECK(evidence[2].score == expectedInverse);
+            CHECK(evidence[3].score == expectedInverse);
         }
 
         TEST_CASE("Learned Utility waits for the authored selection budget before running inference", "[ai][decision-compiler][utility]") {
