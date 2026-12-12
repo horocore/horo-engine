@@ -85,6 +85,76 @@ namespace Horo::Audio::StreamingTests {
         REQUIRE(service->Retire(handle).HasValue());
     }
 
+    TEST_CASE("Seeking out of a loop cannot stop playback while the target decode is pending", "[unit][audio][streaming][gapless]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        fixture.holdFinalDecode.store(true);
+        auto service = Service(jobs, fixture);
+        auto request = Request();
+        request.decoder.seekable = true;
+        request.underrunPolicy = AudioStreamUnderrunPolicy::StopWithSilence;
+        const auto handle = service->Admit(request).Value();
+        auto port = std::move(service->RenderPort(handle)).Value();
+        REQUIRE(port.RequestPosition(2, {true, 2, 5}));
+        REQUIRE(PumpUntil(*service, handle, 4));
+        REQUIRE(port.RequestPosition(7));
+        REQUIRE(Until([&] {
+            service->Pump();
+            return fixture.finalDecodeEntered.load();
+        }));
+
+        CallbackBlock block;
+        CHECK_FALSE(port.PositionReady());
+        CHECK(service->Snapshot(handle).Value().starvationCause == AudioStreamStarvationCause::Positioning);
+        const auto pending = block.Render(port, 2);
+        CHECK(pending.silentFrames == 2);
+        CHECK_FALSE(pending.stopped);
+        CHECK_FALSE(pending.ended);
+        CHECK_FALSE(port.RequestPosition(0));
+        CHECK(service->Snapshot(handle).Value().underrunCallbacks == 0);
+
+        fixture.holdFinalDecode.store(false);
+        REQUIRE(PumpUntil(*service, handle, 1));
+        REQUIRE(port.PositionReady());
+        const auto final = block.Render(port, 2);
+        CHECK(final.availableFrames == 1);
+        CHECK(final.ended);
+        CHECK_FALSE(final.stopped);
+        CHECK(block.left[0] == 8.0F);
+        CHECK(block.right[0] == 8.0F);
+        CHECK(block.left[1] == 0.0F);
+        CHECK(service->Snapshot(handle).Value().underrunFrames == 0);
+
+        REQUIRE(port.RequestPosition(request.decoder.frameCount));
+        REQUIRE(Until([&] {
+            service->Pump();
+            return port.PositionReady();
+        }));
+        const auto eof = block.Render(port, 2);
+        CHECK(eof.ended);
+        CHECK(eof.silentFrames == 2);
+        CHECK_FALSE(eof.stopped);
+        REQUIRE(service->Retire(handle).HasValue());
+    }
+
+    TEST_CASE("Failed seek decode retains preparation silence until control reconciles", "[unit][audio][streaming][gapless]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        fixture.decodeFailure = true;
+        auto service = Service(jobs, fixture);
+        auto request = Request();
+        request.decoder.seekable = true;
+        const auto handle = service->Admit(request).Value();
+        auto port = std::move(service->RenderPort(handle)).Value();
+        REQUIRE(port.RequestPosition(3));
+        REQUIRE(PumpUntilFailure(*service, handle));
+        CHECK_FALSE(port.PositionReady());
+        CallbackBlock block;
+        CHECK(block.Render(port, 2).silentFrames == 2);
+        CHECK(service->Snapshot(handle).Value().underrunFrames == 0);
+        REQUIRE(service->Retire(handle).HasValue());
+    }
+
     TEST_CASE("Streaming telemetry separates reservation rejection from callback starvation", "[unit][audio][streaming]") {
         JobSystem jobs({.workerCount = 1});
         PackageFixture fixture;

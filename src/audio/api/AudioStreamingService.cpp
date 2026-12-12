@@ -103,19 +103,16 @@ namespace Horo::Audio {
             return Result<void>::Success();
         }
 
-        /** @brief Commit a callback-requested position on the sole worker before acknowledging ring reuse. */
-        Result<void> ApplyPosition(AudioStreamState &state, const CancellationToken &cancellation) {
-            if (const auto target = state.transport.seekTarget.load(); target != std::numeric_limits<std::uint64_t>::max()) {
-                if (auto positioned = state.decoder->Seek(target); positioned.HasError())
-                    return positioned;
-                if (cancellation.IsCancellationRequested() || state.stopped.load())
-                    return JobCancelled();
-                state.transport.produced.store(0);
-                const auto loop = state.transport.requestedLoop.load();
-                state.workerLoop = {loop != 0, static_cast<std::uint32_t>(loop >> 32U), static_cast<std::uint32_t>(loop)};
-                state.transport.seekTarget.store(std::numeric_limits<std::uint64_t>::max());
-                state.transport.positionReady.store(true);
-            }
+        /** @brief Reset the ring on the sole worker while the callback remains in preparation silence. */
+        Result<void> ApplyPosition(AudioStreamState &state, const std::uint64_t target, const CancellationToken &cancellation) {
+            if (auto positioned = state.decoder->Seek(target); positioned.HasError())
+                return positioned;
+            if (cancellation.IsCancellationRequested() || state.stopped.load())
+                return JobCancelled();
+            state.transport.produced.store(0);
+            const auto loop = state.transport.requestedLoop.load();
+            state.workerLoop = {loop != 0, static_cast<std::uint32_t>(loop >> 32U), static_cast<std::uint32_t>(loop)};
+            state.transport.seekTarget.store(std::numeric_limits<std::uint64_t>::max());
             return Result<void>::Success();
         }
 
@@ -166,15 +163,23 @@ namespace Horo::Audio {
                 return JobCancelled();
             if (auto ready = EnsureDecoder(state, source, cancellation); ready.HasError())
                 return ready;
-            if (auto positioned = ApplyPosition(state, cancellation); positioned.HasError())
-                return positioned;
+            const auto target = state.transport.seekTarget.load();
+            const bool repositioning = target != std::numeric_limits<std::uint64_t>::max();
+            if (repositioning) {
+                if (auto positioned = ApplyPosition(state, target, cancellation); positioned.HasError())
+                    return positioned;
+            }
             const std::uint64_t written = state.transport.produced.load(std::memory_order_seq_cst) & CursorMask;
             const auto admitted = DecodeFrames(state, written);
             if (admitted.HasError())
                 return Result<void>::Failure(admitted.ErrorValue());
             if (admitted.Value() == 0)
                 return Result<void>::Success();
-            return DecodePublish(state, written, admitted.Value(), cancellation);
+            auto published = DecodePublish(state, written, admitted.Value(), cancellation);
+            // Only the fill that applied the seek may acknowledge it, after publishing target PCM or EOF.
+            if (repositioning && published.HasValue())
+                state.transport.positionReady.store(true);
+            return published;
         }
 
         /** @brief Checks service storage and join bounds before allocation. */
