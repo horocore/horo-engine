@@ -1,5 +1,5 @@
 #include "EditorInspectionMcpTools.h"
-#include "Horo/Mcp/McpAuthorization.h"
+#include "EditorReviewStaging.h"
 #include "Horo/Mcp/McpErrors.h"
 
 #include <algorithm>
@@ -158,22 +158,10 @@ namespace Horo::Editor {
                     return JsonResult::Failure(updates.ErrorValue());
                 if (context.IsStopRequested())
                     return JsonResult::Failure(MakeError(Mcp::McpErrors::RequestCancelled));
-                auto authorized = [owner = endpoint_, principal = std::weak_ptr<const Mcp::McpAuthority>{context.authority},
-                                   cancellation = context.cancellation] {
-                    const auto current = principal.lock();
-                    const auto workspace = owner.lock();
-                    return !cancellation.IsCancellationRequested() && workspace && !workspace->lifetime.IsCancellationRequested() && current &&
-                           !current->IsStopRequested();
-                };
-                const auto review = endpoint->proposeEdits(observed.Value().scene, {}, {}, updates.Value(), {}, {}, std::move(authorized));
-                if (review.HasError())
-                    return JsonResult::Failure(review.ErrorValue());
-                // Staging can retire the workspace synchronously. Do not advertise a review that already lost its owner.
-                if (endpoint->lifetime.IsCancellationRequested())
-                    return JsonResult::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
-                if (context.IsStopRequested())
-                    return JsonResult::Failure(MakeError(Mcp::McpErrors::RequestCancelled));
-                return JsonResult::Success({{"reviewId", std::to_string(review.Value())}});
+                EditorReviewStaging staging{context};
+                const auto review =
+                    endpoint->proposeEdits(observed.Value().scene, {}, {}, updates.Value(), {}, {}, staging.Approval(endpoint_));
+                return staging.Publish(*endpoint, review);
             }
 
         private:

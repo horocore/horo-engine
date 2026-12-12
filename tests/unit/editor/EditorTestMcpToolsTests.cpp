@@ -7,6 +7,7 @@
 #include "EditorSourceMcpTools.h"
 #include "EditorTestMcpTools.h"
 #include "Horo/Mcp/McpController.h"
+#include "Horo/Mcp/McpErrors.h"
 #include "Horo/Mcp/McpInProcessAdapter.h"
 #include "Horo/Mcp/McpLocalTransport.h"
 
@@ -144,7 +145,7 @@ namespace {
         std::vector<AgentSceneLightUpdate> updates;
         std::function<void(TransformInspectionPage &)> replaceObservation;
         CancellationSource workspaceLifetime;
-        bool retireDuringStaging{};
+        std::function<void()> duringStaging;
         auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
             EditorInspectionCommandEndpoint{.project = "project-one",
                                             .authorizationRevision = 3,
@@ -172,8 +173,8 @@ namespace {
             CHECK(renames.empty());
             updates.assign(lights.begin(), lights.end());
             live = std::move(authorized);
-            if (retireDuringStaging)
-                workspaceLifetime.RequestCancellation();
+            if (duringStaging)
+                duringStaging();
             return Result<std::uint64_t>::Success(71);
         },
                                             .lifetime = workspaceLifetime.Token()});
@@ -256,8 +257,30 @@ namespace {
             return;
         }
 
+        SECTION("a request deadline reached during staging revokes the retained review") {
+            std::vector<McpToolRegistration> tools;
+            AppendEditorViewportTools(endpoint, tools);
+            REQUIRE(tools.size() == 1);
+            auto context = Test::Context({.clientIdentity = "viewport-client",
+                                          .capabilities = grants,
+                                          .projectIdentity = "project-one",
+                                          .authorizationRevision = 3});
+            duringStaging = [&] {
+                REQUIRE(live());
+                context.deadline = std::chrono::steady_clock::time_point::min();
+            };
+            const auto result = tools.front().adapter->Invoke(arguments, context);
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == McpErrors::RequestCancelled.code.Value());
+            CHECK_FALSE(context.cancellation.IsCancellationRequested());
+            CHECK_FALSE(live());
+            return;
+        }
+
         SECTION("retirement during staging withholds the review and prevents registration on the retained endpoint") {
-            retireDuringStaging = true;
+            duringStaging = [&] {
+                workspaceLifetime.RequestCancellation();
+            };
             const auto command = Command("retired-during-staging", "viewport.propose_light_state", arguments);
             Approve(session, command);
             const auto result = Execute(session, command);
