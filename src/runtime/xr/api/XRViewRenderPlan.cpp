@@ -212,7 +212,7 @@ namespace Horo::XR {
             std::size_t index = 0;
             while (index < priorTargets.size()) {
                 const auto &prior = priorTargets[index];
-                const bool differentImageForTarget = prior.target == target.target && prior.image != target.image;
+                const bool differentImageForTarget = prior.target.slot.index == target.target.slot.index && prior.image != target.image;
                 if (const bool duplicateImageLayer = prior.image == target.image && prior.arrayLayer == target.arrayLayer;
                     differentImageForTarget || duplicateImageLayer)
                     return true;

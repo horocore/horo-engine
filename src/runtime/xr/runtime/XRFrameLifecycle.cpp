@@ -155,7 +155,7 @@ namespace Horo::XR {
         for (std::uint32_t index = 0; index < current_.acquiredImages; ++index) {
             const auto &acquired = images_[index];
             if (acquired.target.slot.index == image.target.slot.index &&
-                (acquired.slot.index == image.slot.index || reprojectionImages_[index]))
+                (acquired.target != image.target || acquired.slot.index == image.slot.index || reprojectionImages_[index]))
                 return XRFrameStatus::Duplicate;
         }
         if (current_.acquiredImages >= limits_.maximumImages)

@@ -187,7 +187,7 @@ namespace Horo::XR {
         /**
          * @brief Record one acquired and ready runtime image generation.
          * @param frame Exact located rendering frame.
-         * @param image Exact session-owned image. A second generation of the same target and image slots is a duplicate.
+         * @param image Exact session-owned image. A frame cannot mix generations of one target or reacquire the same image slot.
          * @return Typed order, identity, duplicate, or capacity result.
          */
         [[nodiscard]] XRFrameStatus Acquire(const XRFrameId &frame, const XRSwapchainImageId &image) noexcept;

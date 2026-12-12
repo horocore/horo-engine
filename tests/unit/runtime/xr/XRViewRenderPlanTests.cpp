@@ -183,6 +183,18 @@ namespace Horo::XR {
             RequireFailureIdentity(fixture.TryCreate(policy), XRErrors::ViewPlanInvalid);
         }
 
+        TEST_CASE("Quad view plans reject competing target generations across image slots", "[unit][xr][targets][generation]") {
+            PlanFixture fixture{4};
+            const XRViewAdmissionPolicy policy{.mode = XRViewAdmissionMode::BoundedNView, .maximumViews = 4};
+            auto &target = fixture.targets[3];
+            ++target.target.slot.generation;
+            target.image.target = target.target;
+            ++target.image.slot.index;
+            fixture.acquired[1] = target.image;
+            fixture.acquiredCount = 2;
+            RequireFailureIdentity(fixture.TryCreate(policy), XRErrors::ExternalTargetInvalid);
+        }
+
         TEST_CASE("XR implementation admission rejects unsupported complete configurations without truncation", "[unit][xr][views]") {
             PlanFixture quad{4};
             const auto descriptor = quad.Descriptor();
