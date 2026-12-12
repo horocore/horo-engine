@@ -402,6 +402,56 @@ TEST_CASE("Side dock tabs preserve reference padding height and interaction", "[
     REQUIRE(activeTab == 1);
 }
 
+TEST_CASE("Side dock tabs expose localized selection and support keyboard activation", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    const std::array tabs{"Özellikler", "Sahne##2"};
+    int active = 0;
+    bool disabled = false;
+    bool sceneFocused = false;
+    const auto draw = [&] {
+        ImGui::SetNextWindowPos({0, 0}, ImGuiCond_Always);
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Keyboard dock");
+        ImGui::BeginDisabled(disabled);
+        active = Ui::DrawSideDockTabs(tabs, active, gui.fonts);
+        sceneFocused = ImGui::IsItemFocused();
+        ImGui::EndDisabled();
+        ImGui::End();
+    };
+    for (int frame = 0; frame < 3; ++frame)
+        RenderImGuiFrame(draw);
+    for (int attempt = 0; attempt < 2 && !sceneFocused; ++attempt)
+        PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    CHECK(sceneFocused);
+    const auto before = capture.Frame();
+    REQUIRE(before.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(before.controls.size() == tabs.size());
+    CHECK(before.controls[0].item != before.controls[1].item);
+    for (std::size_t i = 0; i < tabs.size(); ++i) {
+        CHECK(before.controls[i].role == UiAccessibilityRole::TabItem);
+        CHECK(before.Text(before.controls[i].name) == tabs[i]);
+        CHECK(before.controls[i].state.Has(UiAccessibilityStateFlag::Focusable));
+        CHECK(before.controls[i].state.Has(UiAccessibilityStateFlag::Selected) == (i == 0));
+        CHECK(before.controls[i].state.Has(UiAccessibilityStateFlag::Focused) == (i == 1));
+    }
+    REQUIRE(active == 0);
+    PressImGuiKey(*gui.io, ImGuiKey_Enter, draw);
+    REQUIRE(active == 1);
+    disabled = true;
+    RenderImGuiFrame(draw);
+    const auto after = capture.Frame();
+    REQUIRE(after.controls.size() == tabs.size());
+    CHECK_FALSE(after.controls[0].state.Has(UiAccessibilityStateFlag::Selected));
+    CHECK(after.controls[1].state.Has(UiAccessibilityStateFlag::Selected));
+    CHECK(after.controls[1].state.Has(UiAccessibilityStateFlag::Disabled));
+    CHECK_FALSE(after.controls[1].state.Has(UiAccessibilityStateFlag::Focusable));
+}
+
 TEST_CASE("Workspace popup rows keep the design-system menu geometry", "[unit][editor][gui][design-system]") {
     using namespace Horo::Editor;
     using namespace Horo::Editor::Ui;

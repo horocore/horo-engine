@@ -4,8 +4,9 @@ The editor's `GuiScreenHost` owns a bounded observation capture bound explicitly
 to its actual ImGui context. Shared controls submit role, resolved name, typed
 value and current framework state immediately after their real item. The first
 coverage includes buttons, activity/icon buttons, checkboxes, toggles, text
-inputs, text links, theme chips, and dropdown fields/rows. Other shared primitives and raw-widget bypass
-coverage remain pending.
+inputs, text links, theme chips, side dock tabs, and dropdown fields/rows.
+Side dock tabs expose their localized names, selected state and keyboard focus.
+Other shared primitives and raw-widget bypass coverage remain pending.
 
 This implements the design system's baseline metadata seam. These observations
 are distinct from a Runtime UI accessibility snapshot: they have no Runtime UI

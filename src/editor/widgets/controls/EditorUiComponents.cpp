@@ -2047,8 +2047,11 @@ namespace Horo::Editor::Ui {
 
             ImGui::SetCursorScreenPos(tabPosition);
             ImGui::PushID(static_cast<int>(index));
-            if (ImGui::InvisibleButton("##side_dock_tab", {tabWidth, tabHeight}))
+            if (ImGui::InvisibleButton("##side_dock_tab", {tabWidth, tabHeight}, ImGuiButtonFlags_EnableNav))
                 clickedTab = static_cast<int>(index);
+            RecordControlMetadata(UiAccessibilityRole::TabItem, tabs[index],
+                                  active ? UiAccessibilityStateFlag::Selected : UiAccessibilityStateFlag::None, {}, false,
+                                  Detail::EditorControlLabelKind::ResolvedText);
             ImGui::PopID();
 
             const bool hovered = ImGui::IsItemHovered();
