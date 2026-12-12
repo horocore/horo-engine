@@ -44,9 +44,11 @@ namespace Horo::XR::OpenXRInternal {
         }
 
         /** @brief Only a complete creation on a live session may proceed to space publication.
-         * @details Loss-pending calls can write valid handles. Their original owner retains them for teardown.
+         * @details Failed calls leave undefined output. Loss-pending calls can write valid handles for teardown.
          */
-        Result<void> CheckSpaceCreation(const char *phase, const XrResult result, const XrSpace space) {
+        Result<void> CheckSpaceCreation(const char *phase, const XrResult result, XrSpace &space) {
+            if (XR_FAILED(result))
+                space = XR_NULL_HANDLE;
             if (result != XR_SUCCESS)
                 return Result<void>::Failure(SpaceFailure(phase, result));
             if (space == XR_NULL_HANDLE)

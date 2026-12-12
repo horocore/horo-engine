@@ -71,6 +71,7 @@ namespace Horo::Tests::OpenXRAction {
             XrResult boundsResult{XR_SUCCESS};
             unsigned boundsReads{};
             std::optional<std::size_t> loseOnReferenceCall;
+            XrSpace failedSpaceOutput{XR_NULL_HANDLE};
             bool enabled{};
             unsigned suggestedPoseBindings{1};
             std::optional<XrBool32> poseActive;
@@ -370,6 +371,8 @@ namespace Horo::Tests::OpenXRAction {
                     active->tracking.viewSpace = *space;
                 if (info->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_STAGE && active->tracking.stageSpace == XR_NULL_HANDLE)
                     active->tracking.stageSpace = *space;
+            } else {
+                *space = active->tracking.failedSpaceOutput;
             }
             return result;
         }
@@ -396,6 +399,8 @@ namespace Horo::Tests::OpenXRAction {
                     const auto side = info->subactionPath == active->Find("/user/hand/left") ? 0U : 1U;
                     active->tracking.gripSpaces[side] = *space;
                 }
+            } else {
+                *space = active->tracking.failedSpaceOutput;
             }
             return result;
         }

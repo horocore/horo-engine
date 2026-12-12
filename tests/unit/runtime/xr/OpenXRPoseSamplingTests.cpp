@@ -1282,6 +1282,32 @@ namespace Horo::Tests::OpenXRAction {
         CHECK(fixture.actions.script.liveSets == 0);
     }
 
+    TEST_CASE("OpenXR rolls back only acquired spaces when failed creation writes a handle", "[xr][native][spaces]") {
+        TrackingFixture fixture;
+        auto &script = fixture.actions.session.script;
+        auto &tracking = fixture.actions.script.tracking;
+        tracking.failedSpaceOutput = NativeHandle<XrSpace>(301);
+        script.failureResult = XR_ERROR_LIMIT_REACHED;
+        int acquired{};
+        SECTION("reference creation fails before any space exists") {
+            script.fail = "create-reference";
+        }
+        SECTION("action creation returns an alias of the live Local reference") {
+            script.fail = "create-action-space";
+            acquired = 4;
+        }
+
+        const auto prepared = fixture.Prepare(Math::Transform{}, true);
+        REQUIRE(prepared.HasError());
+        CHECK(prepared.ErrorValue().code.Value() == XRErrors::CapacityExceeded.code.Value());
+        CHECK(fixture.actions.owner.References(fixture.actions.session.Request().candidate).HasError());
+        REQUIRE(fixture.actions.owner.Close().HasValue());
+        CHECK(std::ranges::count(script.calls, "destroy-space") == acquired);
+        CHECK(tracking.spaces == 0);
+        CHECK(fixture.actions.script.liveActions == 0);
+        CHECK(fixture.actions.script.liveSets == 0);
+    }
+
     TEST_CASE("OpenXR maps a native reference-space capacity refusal to the XR budget error", "[xr][native][spaces]") {
         TrackingFixture fixture;
         auto &script = fixture.actions.session.script;
