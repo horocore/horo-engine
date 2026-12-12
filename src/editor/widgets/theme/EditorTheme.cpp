@@ -243,7 +243,7 @@ namespace Horo::Editor::Theme {
                 ImVec4{0.529F, 0.525F, 0.518F, 1.0F},   // textDim
                 ImVec4{0.016F, 0.647F, 0.988F, 1.0F},   // actionPrimary
                 ImVec4{0.180F, 0.706F, 0.992F, 1.0F},   // actionPrimaryHover
-                ImVec4{0.000F, 0.500F, 0.820F, 1.0F},   // actionPrimaryActive
+                tokens.colors.actionPrimaryActive,        // Same pressed blue as Horo Dark.
                 ImVec4{0.016F, 0.647F, 0.988F, 0.15F},  // actionPrimarySoft
                 ImVec4{0.373F, 0.722F, 0.541F, 1.0F},   // statusOk
                 ImVec4{0.910F, 0.639F, 0.239F, 1.0F},   // statusWarn
@@ -268,13 +268,13 @@ namespace Horo::Editor::Theme {
                 ImVec4{0.600F, 0.580F, 0.640F, 1.0F},   // textMuted
                 ImVec4{0.361F, 0.349F, 0.400F, 1.0F},   // textDim
                 ImVec4{0.447F, 0.282F, 0.847F, 1.0F},   // actionPrimary
-                ImVec4{0.545F, 0.400F, 0.902F, 1.0F},   // actionPrimaryHover
+                ImVec4{0.510F, 0.360F, 0.880F, 1.0F},   // actionPrimaryHover
                 ImVec4{0.369F, 0.220F, 0.749F, 1.0F},   // actionPrimaryActive
                 ImVec4{0.447F, 0.282F, 0.847F, 0.15F},  // actionPrimarySoft
                 ImVec4{0.373F, 0.722F, 0.541F, 1.0F},   // statusOk
                 ImVec4{0.910F, 0.639F, 0.239F, 1.0F},   // statusWarn
                 ImVec4{0.831F, 0.322F, 0.290F, 1.0F},   // statusError
-                ImVec4{0.020F, 0.075F, 0.110F, 1.0F},   // textOnActionPrimary
+                ImVec4{1.000F, 1.000F, 1.000F, 1.0F},   // textOnActionPrimary
             };
             InstallUnscaledTokens(std::move(tokens));
         }

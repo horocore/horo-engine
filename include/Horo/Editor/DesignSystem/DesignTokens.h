@@ -285,7 +285,7 @@ namespace Horo::Editor::DesignSystem {
                 ImVec4{0.369F, 0.357F, 0.329F, 1.0F},
                 ImVec4{0.016F, 0.647F, 0.988F, 1.0F},
                 ImVec4{0.180F, 0.706F, 0.992F, 1.0F},
-                ImVec4{0.000F, 0.500F, 0.820F, 1.0F},
+                ImVec4{0.000F, 0.525F, 0.820F, 1.0F},
                 ImVec4{0.016F, 0.647F, 0.988F, 0.15F},
                 ImVec4{0.373F, 0.722F, 0.541F, 1.0F},
                 ImVec4{0.910F, 0.639F, 0.239F, 1.0F},

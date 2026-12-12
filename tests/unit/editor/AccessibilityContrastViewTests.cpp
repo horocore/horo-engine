@@ -206,16 +206,25 @@ namespace Horo::Editor {
         CHECK(draw().find("Inspect editor controls") != std::string::npos);
     }
 
-    TEST_CASE("Built-in primary text on opaque editor panels meets standard AA in both theme layers",
+    TEST_CASE("Built-in panel text and primary button labels meet standard AA at rest, on hover and when pressed",
               "[editor][accessibility][contrast][headless][theme]") {
         Tests::HeadlessEditorGuiFixture fixture;
         Theme::RefreshThemeList();
 
         struct RestoreTheme {
+            Theme::VisualPreferences initial{Theme::GetVisualPreferences()};
             ~RestoreTheme() {
+                Theme::ApplyVisualPreferences(initial);
                 Theme::SelectThemeByIndex(0);
             }
         } restore;
+
+        SECTION("Standard palette") {
+            Theme::ApplyVisualPreferences({});
+        }
+        SECTION("High contrast palette") {
+            Theme::ApplyVisualPreferences({.highContrast = true});
+        }
 
         std::size_t checked = 0;
         const auto &themes = Theme::GetThemeList();
@@ -228,6 +237,13 @@ namespace Horo::Editor {
                 const auto result = EvaluateOpaqueContrastPair(Theme::Text(), background, Accessibility::ContrastTextSize::Standard);
                 REQUIRE(result.HasValue());
                 CHECK(result.Value().meetsAA);
+            }
+            for (const ImVec4 fill : {Theme::Accent(), Theme::AccentHover(), Theme::AccentActive()}) {
+                CAPTURE(fill.x, fill.y, fill.z);
+                const auto contrast = EvaluateOpaqueContrastPair(Theme::DarkText(), fill, Accessibility::ContrastTextSize::Standard);
+                REQUIRE(contrast.HasValue());
+                CAPTURE(contrast.Value().ratio);
+                CHECK(contrast.Value().meetsAA);
             }
             const auto native =
                 EvaluateOpaqueContrastPair(ImGui::GetStyleColorVec4(ImGuiCol_Text), ImGui::GetStyleColorVec4(ImGuiCol_WindowBg),

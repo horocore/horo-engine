@@ -363,7 +363,7 @@ namespace Horo::Extensions {
         EditorThemeColor surfaceHover{0.137F, 0.157F, 0.188F, 1.0F};
         EditorThemeColor borderStrong{0.227F, 0.251F, 0.286F, 1.0F};
         EditorThemeColor accentHover{0.180F, 0.706F, 0.992F, 1.0F};
-        EditorThemeColor accentActive{0.000F, 0.500F, 0.820F, 1.0F};
+        EditorThemeColor accentActive{0.000F, 0.525F, 0.820F, 1.0F};
         EditorThemeColor onAccent{0.020F, 0.075F, 0.110F, 1.0F};
         EditorThemeColor overlay{0.000F, 0.000F, 0.000F, 0.55F};
     };
