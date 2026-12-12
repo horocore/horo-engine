@@ -456,6 +456,15 @@ namespace Horo::Network {
         return binding_->InitialClientOwnership(scene, session, object);
     }
 
+    /** @copydoc NetworkModeComposition::CurrentClientOwnership */
+    Result<ReplicationInitialOwnership> NetworkModeComposition::CurrentClientOwnership(Runtime::SceneRuntimeId scene,
+                                                                                       NetworkSessionGeneration session,
+                                                                                       NetworkObjectId object) const {
+        if (!binding_)
+            return Result<ReplicationInitialOwnership>::Failure(MakeError(NetworkErrors::NetworkModeUnavailable));
+        return binding_->CurrentClientOwnership(scene, session, object);
+    }
+
     /** @copydoc NetworkModeComposition::AcquireReplication */
     Result<ReplicationWorldReadLease> NetworkModeComposition::AcquireReplication(const NetworkModeWorldKind world,
                                                                                  const ReplicationWorldWorkRequest &request,

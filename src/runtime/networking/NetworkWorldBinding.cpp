@@ -87,6 +87,14 @@ namespace Horo::Network {
             !DistinctFieldRoute(update.snapshot, update.feature, policy.authoredScene->control, policy.authoredScene->feature) ||
             !DistinctFieldRoute(update.snapshot, update.feature, policy.prefabLifecycle->control, policy.prefabLifecycle->feature))
             return false;
+        if (const auto feature = update.ownershipFeature; feature.IsValid()) {
+            const auto &route = *policy.initialState;
+            const auto codec = codecs.FindCodec(route.control.protocol, route.control.id);
+            if (feature == update.feature || feature == policy.feature || feature == route.feature ||
+                feature == policy.authoredScene->feature || feature == policy.prefabLifecycle->feature || !codec ||
+                codec->maximumPayloadBytes < OwnershipBarrierBytes)
+                return false;
+        }
         constexpr auto minimum = StateCodecDetail::HeaderBytes;
         return update.maximumMessagesPerTick > 0 && update.maximumMessagesPerTick <= InboundDispatchLimits{}.maximumQueuedPackets &&
                update.maximumBytesPerTick >= minimum + MessageEnvelopeFixedHeaderBytes &&
@@ -99,6 +107,8 @@ namespace Horo::Network {
         const auto supports = [features](ProtocolFeatureId feature) {
             return std::ranges::find(features, feature) != features.end();
         };
+        if (policy.stateUpdates && policy.stateUpdates->ownershipFeature.IsValid() && !supports(policy.stateUpdates->ownershipFeature))
+            return false;
         if (!supports(policy.feature) || (policy.authoredScene && !supports(policy.authoredScene->feature)) ||
             (policy.stateUpdates && !supports(policy.stateUpdates->feature)))
             return false;

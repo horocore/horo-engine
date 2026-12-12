@@ -60,7 +60,7 @@ namespace Horo::Network {
                     return Grant::Failure(MakeError(NetworkErrors::AuthenticationRejected));
                 Application::Internal::HeadlessInitialRecipient grant{recipient->second, 9, {}};
                 for (const auto &row : world.Mapping().Entries())
-                    grant.ownership.push_back({row.object, Id<ReplicationRoleRevision>(6), {}});
+                    grant.ownership.push_back({row.object, Id<ReplicationRoleRevision>(owner ? 7 : 6), owner});
                 if (afterResolve)
                     afterResolve();
                 return Grant::Success(std::move(grant));
@@ -68,6 +68,7 @@ namespace Horo::Network {
 
             using Credential = std::pair<AuthenticationResult, NetworkPeerId>;
             std::vector<Credential> credentials;
+            std::optional<NetworkPeerId> owner;
             std::function<void()> afterResolve;
             mutable unsigned resolutions{};
         };
@@ -235,7 +236,8 @@ namespace Horo::Network {
         }
         const auto initialState = std::make_shared<HeadlessInitialStateHost>(authority, delegate, nullptr, nullptr, limits);
         input.initialSceneState = initialState;
-        owners->worldSetup = InitialProductTestSupport::InitialSetup(initialState, streamSnapshots ? initialState : nullptr);
+        owners->worldSetup =
+            InitialProductTestSupport::InitialSetup(initialState, streamSnapshots ? initialState : nullptr, streamSnapshots);
         if (auto &updates = owners->worldSetup.policy.stateUpdates; updates)
             updates->maximumBytesPerTick = 1024;
         std::uint64_t fixedTick{};
@@ -348,14 +350,16 @@ namespace Horo::Network {
         wire.AttachOwner(owners->sessions->WorldBinding());
         const auto binding = wire.binding.lock();
         REQUIRE(binding);
-        const auto admitPeer = [&](ConnectionHandle connection, NetworkOperationGeneration generation, NetworkPeerId recipient) {
+        const auto admitPeer = [&](ConnectionHandle connection, NetworkOperationGeneration generation, NetworkPeerId recipient,
+                                   std::uint64_t at = 22) {
             const auto peer = ModeBindingTests::Negotiating(connection, generation);
             const auto &updates = wire.setup.policy.stateUpdates;
             ModeBindingTests::CompleteAdmission(peer, generation, owners->worldSetup.policy.initialState->feature,
-                                                updates ? updates->feature : ProtocolFeatureId{});
+                                                updates ? updates->feature : ProtocolFeatureId{},
+                                                updates ? updates->ownershipFeature : ProtocolFeatureId{});
             REQUIRE(peer->Authentication());
             authority->credentials.emplace_back(*peer->Authentication(), recipient);
-            REQUIRE(owners->sessions->OnSessionActivated(AdmissionEndpoint::Server, peer, generation, 22).HasValue());
+            REQUIRE(owners->sessions->OnSessionActivated(AdmissionEndpoint::Server, peer, generation, at).HasValue());
             wire.RegisterClient(peer);
             return peer;
         };
@@ -469,6 +473,45 @@ namespace Horo::Network {
             CHECK(persistent.object == initialEntries.front().object);
             CHECK(updates.front().first == peer->Connection());
             CheckCommittedSnapshot(updates.front().second, live, persistent, Id<NetworkPeerId>(71), fixedTick, active);
+
+            // Only a new recipient has a confirmed roster matching the post-despawn world.
+            const auto joined = admitPeer(ConnectionHandle::Create(4, 1).Value(), Session(9), Id<NetworkPeerId>(73), now);
+            std::optional<NetworkInitialStateStamp> fresh;
+            std::vector<ConnectionHandle> proposals;
+            wire.transport.observeSend = [&](ConnectionHandle destination, std::span<const std::byte> payload) {
+                const auto frame = DecodeMessageEnvelope(payload, *wire.setup.codecs).Value();
+                if (frame.message != wire.setup.policy.initialState->control.id)
+                    return;
+                if (frame.payload.size() == 104 && frame.payload.front() == std::byte{0x48}) {
+                    proposals.push_back(destination);
+                    CHECK(frame.payload.back() == std::byte{73});
+                } else if (destination == joined->Connection() && !fresh) {
+                    fresh = ReadNetworkInitialStateStamp(frame.payload).Value();
+                }
+            };
+            owners->onTransportFlush = [&] {
+                REQUIRE(binding->Flush(now).HasValue());
+            };
+            const auto nextFrame = [&] {
+                ++now;
+                owners->sessionSource->Advance(Duration::FromNanoseconds(1));
+                clock.Advance(Duration::FromNanoseconds(16'666'667));
+                REQUIRE(host->RunFrame().HasValue());
+            };
+            for (int i = 0; i < 8 && !fresh; ++i)
+                nextFrame();
+            REQUIRE(fresh);
+            nextFrame();
+            ConfirmInitialManifest(wire, joined->Connection(), *fresh, now);
+            REQUIRE(binding->AdmitWorldDispatch(joined->Connection(), Session(9), *joined, now).HasValue());
+            authority->owner = Id<NetworkPeerId>(73);
+            nextFrame();
+            CHECK(binding->AdmitWorldDispatch(joined->Connection(), Session(9), *joined, now).HasError());
+            nextFrame();
+            owners->onTransportFlush = {};
+            wire.transport.observeSend = {};
+            CHECK(proposals == std::vector<ConnectionHandle>{joined->Connection()});
+            CHECK(binding->AdmitWorldDispatch(peer->Connection(), Session(), *peer, now).HasValue());
         }
 
         const auto committedTick = fixedTick;

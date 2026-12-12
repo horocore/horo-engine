@@ -47,7 +47,7 @@ namespace Horo::Network {
         if (!setup.policy.initialState)
             return true;
         const auto *world = peer.sendsWorld ? worlds.ServerBinding() : worlds.ClientBinding();
-        return world && peer.initial.confirmed && peer.initial.stamp.session == world->worldSession &&
+        return world && !peer.handoff && peer.initial.confirmed && peer.initial.stamp.session == world->worldSession &&
                peer.initial.stamp.authority == world->remoteEpoch;
     }
 
@@ -61,6 +61,8 @@ namespace Horo::Network {
             return RejectInitial(NetworkErrors::GameplayDispatchRejected);
         if (auto active = ValidatePeer(*found->lifecycle, found->generation, context.ownerTick); active.HasError())
             return active;
+        if (message.payload.size() == OwnershipBarrierBytes && message.payload.front() == std::byte{0x48})
+            return AcceptHandoff(*found, message.payload, context);
         if (!found->sendsWorld)
             return ReceiveInitial(*found, message, context);
         return AcceptInitialReceipt(*found, message.payload, context.ownerTick);
@@ -208,6 +210,8 @@ namespace Horo::Network {
     /** @copydoc NetworkWorldBindingController::Impl::QueueInitial */
     Result<void> NetworkWorldBindingController::Impl::QueueInitial(Peer &peer, const NetworkWorldBindingRecord *current,
                                                                    std::uint64_t tick) {
+        if (peer.handoff && !peer.frameBytes && !peer.handoff->sent && (peer.sendsWorld || peer.handoff->applied))
+            return QueueInitialFrame(peer, peer.handoff->wire, tick);
         if (!setup.policy.initialState || peer.frameBytes != 0 || peer.initial.confirmed)
             return Result<void>::Success();
         auto &stream = peer.initial;
@@ -266,6 +270,13 @@ namespace Horo::Network {
     /** @copydoc NetworkWorldBindingController::Impl::CompleteInitialSend */
     void NetworkWorldBindingController::Impl::CompleteInitialSend(Peer &peer) noexcept {
         peer.initialFramePending = false;
+        if (peer.handoff) {
+            if (peer.sendsWorld)
+                peer.handoff->sent = true;
+            else
+                peer.handoff.reset();
+            return;
+        }
         auto &stream = peer.initial;
         if (!peer.sendsWorld) {
             stream.confirmed = true;
@@ -307,6 +318,8 @@ namespace Horo::Network {
         auto updates = PrepareStateUpdates(authority, world, ownership.Value(), tick);
         if (updates.HasError())
             return Result<void>::Failure(updates.ErrorValue());
+        if (auto seeded = SeedClientCohort(peer, ownership.Value(), updates.Value()); seeded.HasError())
+            return seeded;
         // The apply owner can detach the transport synchronously. Keep the inbox alive across that callback.
         auto inbox = std::move(stream.inbox);
         auto applied = inbox->ApplyCompleted(*target.Value().receiver, request, tick);
@@ -346,7 +359,8 @@ namespace Horo::Network {
         for (auto &peer : peers) {
             if (!peer.lifecycle || peer.sendsWorld)
                 continue;
-            if (auto applied = ApplyClientInitial(peer, localSimulationTick, cancellation); applied.HasError() && !stopped && !detached) {
+            auto applied = peer.handoff ? ApplyHandoff(peer, cancellation) : ApplyClientInitial(peer, localSimulationTick, cancellation);
+            if (applied.HasError() && !stopped && !detached) {
                 peer.failure = applied.ErrorValue();
                 Retire(peer, std::max(nowTick, peer.initial.receivedTick));
             }

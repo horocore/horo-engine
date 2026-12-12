@@ -250,6 +250,36 @@ namespace Horo::Application::Internal {
                                       : InitialCapture::Success(std::move(encoded).Value());
         }
 
+        /** @brief Offers one committed role change in exact roster order before resuming the full public Update stream. */
+        UpdateCapture CaptureOwnershipChange(WorldRecord &record, const Net::ReplicationWorldReadLease &world,
+                                             const Net::ReplicationWorldLifecycle &lifecycle, const HeadlessInitialRecipient &grant,
+                                             std::span<const Net::ReplicationInitialOwnership> confirmed) {
+            const auto entries = world.Mapping().Entries();
+            if (entries.size() != confirmed.size())
+                return UpdateCapture::Success(std::nullopt);
+            const Net::ReplicationInitialOwnership *change{};
+            for (std::size_t i{}; i < entries.size(); ++i) {
+                const auto &live = grant.ownership[i];
+                if (entries[i].object != confirmed[i].object)
+                    return UpdateCapture::Success(std::nullopt);
+                if (live == confirmed[i])
+                    continue;
+                if (live.object != confirmed[i].object || live.revision <= confirmed[i].revision ||
+                    (live.autonomousOwner && !live.autonomousOwner->IsValid()))
+                    return UpdateCapture::Failure(MakeError(Net::NetworkErrors::ReplicationRoleTransitionStale));
+                if (!change)
+                    change = &live;
+            }
+            if (!change)
+                return UpdateCapture::Success(std::nullopt);
+            const auto read = OpenCommittedTransformRead(record, world, lifecycle);
+            if (read.HasError())
+                return TransformCaptureFailure<UpdateCapture>(read.ErrorValue());
+            Net::NetworkStateUpdateBatch batch{read.Value().SimulationTick()};
+            batch.ownershipChange = Net::NetworkOwnershipChange{grant.peer, grant.descriptorGeneration, *change};
+            return UpdateCapture::Success(std::move(batch));
+        }
+
         /** @brief Selects current occurrences whose exact role remains covered by the confirmed initial receipt. */
         Result<std::vector<std::size_t>> SelectTransformUpdates(std::span<const Net::NetworkObjectMappingEntry> entries,
                                                                 std::span<const Net::ReplicationInitialOwnership> ownership,
@@ -860,6 +890,11 @@ namespace Horo::Application::Internal {
             auto grant = ResolveAuthorityGrant(*authority_, *record, world, peer);
             if (grant.HasError())
                 return UpdateCapture::Failure(grant.ErrorValue());
+            if (policy.ownershipFeature.IsValid()) {
+                auto change = CaptureOwnershipChange(*record, world, lifecycle, grant.Value(), ownership);
+                if (change.HasError() || change.Value())
+                    return change;
+            }
             const auto maximumRecords =
                 std::min(static_cast<std::size_t>(policy.maximumMessagesPerTick), limits.serializedFields / fieldCount);
             auto selected = SelectTransformUpdates(entries, grant.Value().ownership, ownership, maximumRecords);

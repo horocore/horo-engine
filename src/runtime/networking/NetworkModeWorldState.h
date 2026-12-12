@@ -104,6 +104,8 @@ namespace Horo::Network::Detail {
         /** @brief Installs the validated owner facts after the same initial field transaction succeeds. */
         [[nodiscard]] bool PublishInitialOwnership(NetworkSessionGeneration session, std::vector<ReplicationInitialOwnership> ownership,
                                                    NetworkInitialStateTarget updates = {}) noexcept;
+        /** @brief Retires the prior Update decoder and its pending state before installing a validated replacement. */
+        [[nodiscard]] bool ReplaceUpdates(NetworkSessionGeneration session, NetworkInitialStateTarget &updates) noexcept;
         /** @brief Borrows the incremental receiver only in the exact published client world. */
         [[nodiscard]] const NetworkInitialStateTarget *ClientStateUpdates(NetworkSessionGeneration session) const noexcept;
         /** @brief Looks up a published initial grant only while its exact Scene, session and object remain live. */

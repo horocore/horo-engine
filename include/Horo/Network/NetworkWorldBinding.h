@@ -68,6 +68,7 @@ namespace Horo::Network {
         ChannelId channel;
         std::uint32_t maximumMessagesPerTick{};
         std::size_t maximumBytesPerTick{};
+        ProtocolFeatureId ownershipFeature{}; /**< Optional separately required reliable ownership changes on the initial Control lane. */
     };
 
     /** @brief Host-selected immutable authorization and registry identities, captured before listening. */

@@ -10,6 +10,8 @@ namespace Horo::Network {
         if (auto checked = Reconcile(impl_->nowTick); checked.HasError())
             return checked;
         for (const auto &peer : impl_->peers) {
+            if (peer.lifecycle && peer.handoff)
+                return Result<void>::Failure(MakeError(NetworkErrors::ReplicationInitialStatePending));
             if (peer.lifecycle && peer.sent && peer.sent->kind == NetworkWorldBindingKind::PrepareTravel &&
                 impl_->nowTick < peer.preparedDeadline)
                 return Result<void>::Failure(

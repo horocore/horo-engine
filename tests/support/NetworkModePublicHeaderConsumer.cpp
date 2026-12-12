@@ -26,6 +26,8 @@
 
 #include <type_traits>
 
+static_assert(std::is_same_v<decltype(&Horo::Network::NetworkModeComposition::CurrentClientOwnership),
+                             decltype(&Horo::Network::NetworkModeComposition::InitialClientOwnership)>);
 static_assert(std::is_trivially_copyable_v<Horo::Network::ReplicationOwnershipTransfer>);
 static_assert(std::is_same_v<decltype(&Horo::Network::RpcGameplayDispatch::TransferOwnershipAtSafePoint),
                              Horo::Result<Horo::Network::ReplicationRoleBinding> (Horo::Network::RpcGameplayDispatch::*)(

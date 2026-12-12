@@ -1249,7 +1249,7 @@ accounting are independent of reliable Control. Excess Snapshot packets are
 dropped for that tick without retiring the admitted session.
 
 The authority only sends full Update records after receiving the exact initial
-receipt for that session and world. Updates retain the initial recipient,
+receipt for that session and world. By default updates retain the initial recipient,
 descriptor generation and object ownership, and resolve the exact current
 object generation and schema before sending. The client prepares its
 incremental receiver before initial publication and retains it only if initial
@@ -1257,6 +1257,49 @@ application succeeds. Snapshot decoding only stages state. The structural
 commit phase applies it through the selected owner, and world retirement
 revokes the receiver before mapping teardown. This route does not grant a
 baseline or send state for occurrences absent from the confirmed initial cohort.
+
+### Reliable ownership changes on the full Update route
+
+A host can select a distinct required `ownershipFeature` in
+`NetworkStateUpdatePolicy`. Both peers must negotiate it in addition to the
+initial and Snapshot features. Rebuild consumers of the policy and batch
+structs together. A missing feature keeps the original fixed ownership
+contract. Never infer a transfer from an Update with a different revision.
+
+The public transform host reads the committed recipient grant and offers one
+advanced revision per committed simulation tick in stable roster order.
+`NetworkStateUpdateBatch::ownershipChange` carries a successor **instead of**
+field records. The recipient, descriptor generation and ordered live object
+occurrences must still match the acknowledged cohort. A changed roster needs
+a new initial synchronization to change grants. Existing unchanged grants can
+continue to receive full records after unrelated despawns.
+
+A 104-byte big-endian message uses the already protected, reliable ordered
+initial Control route. Its header contains two bytes `HO`, version 1 and
+kind 0 for proposal or 1 for receipt. The remaining fields in order are
+session, authority epoch, initial tick, previous ownership tick (zero for the
+first change), new committed tick, recipient, descriptor generation, object
+slot, object generation, previous revision and owner, successor revision and
+owner. Object generation occupies four bytes and every other numeric field
+after the header occupies eight. Zero denotes an absent owner.
+
+The authority pauses non-Control dispatch for this peer while the change is
+outstanding. The client validates the exact predecessor and requires a newer
+tick than any staged full record. At the structural safe point it builds a
+detached Update receiver and checks every codec against the replacement
+projection. The old receiver drops queued state during shutdown. No Spawn
+adapter runs again. The client echoes the proposal with only its kind changed
+after publication. Control retries retain the original deadline. The server
+resumes only after the exact echo and subsequent captures still have to match
+the live authority grant. A failed preparation or timeout retires that peer.
+The next Snapshot must be newer than the barrier, even for an unchanged row.
+
+`CurrentClientOwnership` returns the confirmed client projection of a live
+occurrence. `InitialClientOwnership` remains historical. Neither grants
+command authority. Keep RPC, prediction and interest attached to the live
+authority role at commit time, independently of recipient acknowledgement.
+This negotiated extension does not distribute command credentials, migrate
+prediction state, switch descriptors or cover a changing prefab roster.
 
 ### Per-connection acknowledgement and snapshot history
 

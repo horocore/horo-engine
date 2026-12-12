@@ -256,6 +256,7 @@ namespace Horo::Network {
             peer.initial = {};
             peer.travelInitial = {};
             peer.initialUpdateCohort.reset();
+            peer.handoff.reset();
             peer.initialFramePending = false;
             peer.knownPrefabs.clear();
             peer.frameBytes = 0;

@@ -146,13 +146,16 @@ namespace Horo::Network {
             return Result<void>::Failure(MakeError(NetworkErrors::GameplayDispatchRejected));
         const auto identity = ReadFullStateIdentity(message.payload);
         if (!identity || identity->recipient != found->initial.recipient || identity->session != found->initial.stamp.session ||
-            identity->tick <= found->initial.stamp.tick)
+            identity->tick <= std::max(found->initial.stamp.tick, found->ownershipTick))
             return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
         const auto *target = worlds.ClientStateUpdates(identity->session);
         if (!target)
             return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
         const auto receiver = target->receiver;
-        return receiver->HandleAdmitted(context, message);
+        auto result = receiver->HandleAdmitted(context, message);
+        if (result.HasValue() && !stopped && !detached)
+            found->lastUpdateTick = std::max(found->lastUpdateTick, identity->tick);
+        return result;
     }
 
     /** @copydoc NetworkWorldBindingController::Impl::ApplyStateUpdates */
@@ -196,8 +199,10 @@ namespace Horo::Network {
         const auto activePeer = peer.lifecycle;
         const auto cohort = peer.initialUpdateCohort;
         const auto &policy = *setup.policy.stateUpdates;
-        const auto *negotiation = peer.lifecycle->Negotiation();
-        const auto maximumFrame = std::min(negotiation->transport.maximumMessageBytes, transport->Capabilities().maximumMessageBytes);
+        const auto maximum = transport->Capabilities().maximumMessageBytes;
+        if (stopped || detached || !transport || !activePeer->Negotiation())
+            return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeUnavailable));
+        const auto maximumFrame = std::min(activePeer->Negotiation()->transport.maximumMessageBytes, maximum);
         auto captured = Detail::InvokeAdmissionProvider([&] {
             return setup.stateUpdateHost->CaptureUpdates(world.Value().mapping, world.Value().lifecycle, *activePeer, cohort->ownership,
                                                          now, policy);
@@ -211,6 +216,8 @@ namespace Horo::Network {
         const auto &batch = *captured->Value();
         if (batch.simulationTick <= std::max(peer.lastUpdateTick, peer.initial.stamp.tick))
             return Result<void>::Success();
+        if (batch.ownershipChange && !batch.records.empty())
+            return Result<void>::Failure(MakeError(NetworkErrors::ReplicationDescriptorIncompatible));
         if (!MatchesUpdateBatch(batch, policy, world.Value().mapping, *cohort, maximumFrame))
             return Result<void>::Failure(MakeError(NetworkErrors::ReplicationDescriptorIncompatible));
         if (auto admitted = ValidatePeer(*peer.lifecycle, peer.generation, now); admitted.HasError())
@@ -218,6 +225,12 @@ namespace Horo::Network {
         if (!peer.lifecycle->Authentication() || *peer.lifecycle->Authentication() != evidence ||
             !world.Value().mapping.HasCurrentMapping())
             return Result<void>::Failure(MakeError(NetworkErrors::GameplayDispatchRejected));
+        if (batch.ownershipChange) {
+            const auto rows = world.Value().mapping.Mapping().Entries();
+            if (!std::ranges::equal(rows, cohort->ownership, {}, &NetworkObjectMappingEntry::object, &ReplicationInitialOwnership::object))
+                return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+            return StageHandoff(peer, *batch.ownershipChange, batch.simulationTick, now);
+        }
         peer.lastUpdateTick = batch.simulationTick;
         std::vector<std::byte> buffer;
         for (const auto &payload : batch.records) {

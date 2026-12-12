@@ -338,7 +338,9 @@ A duplicate request retains the old expected binding and fails as stale.
 Call `ProjectRecipient` on the committed server binding for each recipient.
 Initial replication and live handoff use the same role projection. The host
 must retire old prediction history and baselines before publishing updates.
-Remote delivery and prediction reset remain host responsibilities. Rebuild
+Enable the [reliable ownership route](networking-architecture.md#reliable-ownership-changes-on-the-full-update-route)
+to refresh a confirmed public transform cohort. The host still supplies the
+committed grants and retires any unbound prediction history. Rebuild
 consumers of the additive Runtime API and follow the
 [RPC wire migration](networking-architecture.md#delivery-semantics-and-backpressure)
 before enabling live transfers.
