@@ -970,6 +970,36 @@ namespace Horo::Tests::OpenXR {
             CHECK_FALSE(script.hasSnapshot);
             noPublication(121);
 
+            SECTION("a foreign read cannot revoke the active grant") {
+                auto foreign = scope;
+                ++foreign.session.slot.generation;
+                RequireFailureIdentity(capture.Read(foreign, time(122)), XRErrors::IdentityStale);
+                CHECK(first.IsAuthorized());
+                CHECK(capture.Read(scope, time(122)).HasValue());
+            }
+            SECTION("a stale native owner at read time withdraws retained geometry before the next scan") {
+                fixture.native.stale = true;
+                const auto stale = capture.Read(scope, time(122));
+                fixture.native.stale = false;
+                RequireFailureIdentity(stale, XRErrors::IdentityStale);
+                CHECK_FALSE(first.IsAuthorized());
+                CHECK(first.Planes().empty());
+                RequireFailureIdentity(capture.Read(scope, time(123)), XRErrors::OperationUnavailable);
+            }
+            SECTION("a read after Play stops withdraws retained geometry before the next scan") {
+                XRFrameLifecycle frames{sessions};
+                OpenXRSessionEvents events{fixture.owner, sessions, frames};
+                REQUIRE(events.Bind({&EventScript::GetProc}, {}).HasValue());
+                EventScript eventScript;
+                eventScript.session = fixture.native.lastSession;
+                EventScript::active = &eventScript;
+                const auto stopped = events.Poll(false);
+                EventScript::active = nullptr;
+                REQUIRE(stopped.HasValue());
+                RequireFailureIdentity(capture.Read(scope, time(122)), XRErrors::PermissionDenied);
+                CHECK_FALSE(first.IsAuthorized());
+                CHECK(first.Planes().empty());
+            }
             SECTION("expired geometry cannot be read at an earlier cutoff") {
                 const auto expired = capture.Read(scope, time(142));
                 const auto replayed = capture.Read(scope, time(141));

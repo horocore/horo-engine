@@ -346,13 +346,17 @@ namespace Horo::XR::OpenXRInternal {
         if (std::this_thread::get_id() != lane_ || busy_)
             return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::OperationIncompatible));
         const ScopedOperation guard{busy_};
-        const auto native = owner_.Borrow(scope.session);
-        if (native.HasError() || native.Value().incarnation != incarnation_)
-            return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::IdentityStale));
-        if (!ConsentCurrent())
-            return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::PermissionDenied));
         if (scope != scope_)
             return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::IdentityStale));
+        const auto native = owner_.Borrow(scope.session);
+        if (native.HasError() || native.Value().incarnation != incarnation_) {
+            publication_.Revoke();
+            return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::IdentityStale));
+        }
+        if (!ConsentCurrent()) {
+            publication_.Revoke();
+            return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::PermissionDenied));
+        }
         if (!now.IsValid() || now < lastCutoff_ || now < lastReadAt_)
             return Result<XRPlaneSnapshot>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         lastReadAt_ = now;

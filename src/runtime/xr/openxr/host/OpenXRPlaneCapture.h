@@ -87,7 +87,7 @@ namespace Horo::XR::OpenXRInternal {
         XRPlaneScope scope_;
         XRPlaneLimits limits_;
         NativePlaneCensus census_;
-        XRPlanePublication publication_;
+        mutable XRPlanePublication publication_; /**< An owner-lane read can discover lost authority and retire retained copies. */
         XrInstance instance_{XR_NULL_HANDLE};
         XrSpace world_{XR_NULL_HANDLE}; /**< Borrowed for the exact grant until native retirement. */
         std::uint64_t incarnation_{};
