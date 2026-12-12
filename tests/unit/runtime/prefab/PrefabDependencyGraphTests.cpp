@@ -332,6 +332,31 @@ namespace Horo::Prefab {
             RequireCode(incomplete.ErrorValue(), PrefabErrors::DependencyUnavailable);
         }
 
+        TEST_CASE("Ambiguous prefab sources take precedence over order-dependent admission errors", "[unit][prefab][dependency]") {
+            const auto owner = Asset(1);
+            const auto base = Asset(2);
+            const auto mesh = Asset(3);
+            Assets::AssetRegistry registry;
+            PublishRegistry(registry, {Record(base, "core.prefab", "assets/prefabs/base.prefab")});
+            PrefabProjectPolicy policy;
+            policy.maximumReferencedAssets = 1;
+            const auto limits = Limits(policy);
+            std::vector<PrefabDependencySource> sources{
+                {Variant(owner, base, Revision(2)), Revision(1)},
+                {Nested(owner, base, mesh, Revision(2)), Revision(3)},
+            };
+
+            // The variant lacks a registry record and the nested source exceeds the captured limit.
+            for (const auto mode : {PrefabSourceRevisionPolicy::RequireExact, PrefabSourceRevisionPolicy::PreserveLayerRebase}) {
+                for (int order = 0; order < 2; ++order) {
+                    const auto rejected = BuildPrefabDependencyGraph(registry.Snapshot(), sources, limits, {}, mode);
+                    REQUIRE(rejected.HasError());
+                    RequireCode(rejected.ErrorValue(), PrefabErrors::DependencyGraphInvalid);
+                    std::ranges::reverse(sources);
+                }
+            }
+        }
+
         TEST_CASE("Prefab dependency graph rejects duplicate sources and exhausts captured work budget transactionally",
                   "[unit][prefab][dependency]") {
             const Assets::AssetId prefab = Asset(1);

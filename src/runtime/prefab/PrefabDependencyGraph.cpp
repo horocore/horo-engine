@@ -95,42 +95,32 @@ namespace Horo::Prefab {
             return true;
         }
 
-        /** @brief Canonicalizes borrowed source identity order before node validation can select a failure. */
-        std::vector<const PrefabDependencySource *> OrderedSources(const std::vector<PrefabDependencySource> &sources) {
-            std::vector<const PrefabDependencySource *> ordered;
-            ordered.reserve(sources.size());
-            for (const auto &source : sources)
-                ordered.push_back(&source);
-            std::ranges::sort(ordered, {}, [](const auto *source) {
-                return source->document.Data().assetId;
-            });
-            return ordered;
-        }
-
         /** @brief Admits source identities in stable order before collecting any semantic edge. */
         [[nodiscard]] Result<void> ValidateAndCaptureNodes(const Assets::AssetRegistrySnapshot &registry,
                                                            const std::vector<PrefabDependencySource> &sources,
                                                            const PrefabLimitProfile &limits, PrefabExpansionBudget &budget,
                                                            SourceMap &sourceById, NodeMap &nodes) {
-            // Each admitted source needs its own node. Reject impossible inventories before allocating sort scratch.
+            // Reject impossible inventories before allocating the ordered source index.
             if (sources.size() > budget.Remaining())
                 return Result<void>::Failure(MakeError(PrefabErrors::WorkBudgetExceeded));
-            for (const auto *entry : OrderedSources(sources)) {
-                const auto &source = *entry;
-                const PrefabDocumentData &document = source.document.Data();
+            // No conflicting document may choose a policy or registry error for the same identity.
+            for (const auto &source : sources)
+                if (!sourceById.try_emplace(source.document.Data().assetId, std::addressof(source)).second)
+                    return Result<void>::Failure(MakeError(PrefabErrors::DependencyGraphInvalid));
+            for (const auto &[id, source] : sourceById) {
+                const PrefabDocumentData &document = source->document.Data();
                 if (document.referencedAssets.size() > limits.Policy().maximumReferencedAssets)
                     return Result<void>::Failure(MakeError(PrefabErrors::ReferenceCountExceeded));
                 if (document.composition && document.composition->nestedPlacements.size() > limits.Policy().maximumDirectNestedPlacements)
                     return Result<void>::Failure(MakeError(PrefabErrors::NestedPlacementCountExceeded));
-                const Assets::AssetId id = document.assetId;
-                if (!RevisionMatchesDocument(source) || !sourceById.try_emplace(id, std::addressof(source)).second)
+                if (!RevisionMatchesDocument(*source))
                     return Result<void>::Failure(MakeError(PrefabErrors::DependencyGraphInvalid));
                 const Assets::AssetRecord *record = registry.Find(id);
                 if (record == nullptr)
                     return Result<void>::Failure(UnavailableDependency(id, PrefabErrors::DependencyUnavailable));
                 if (record->type.Value() != PrefabAssetType)
                     return Result<void>::Failure(MakeError(PrefabErrors::DependencyTypeMismatch));
-                if (const auto captured = CaptureNode(nodes, *record, source.sourceRevision, budget); captured.HasError())
+                if (const auto captured = CaptureNode(nodes, *record, source->sourceRevision, budget); captured.HasError())
                     return captured;
             }
             return Result<void>::Success();
