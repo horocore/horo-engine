@@ -446,6 +446,19 @@ namespace Horo::Runtime::Ui {
             return ArrangeNodes(request, remeasure);
         }
 
+        /** @brief Reuses measurements across reading-direction changes, which only affect arrangement. */
+        void ReuseTopology(const UiLayoutInlineDirection direction) {
+            candidateTree.nodes = activeNodes;
+            candidateTree.children = activeChildren;
+            for (auto &node : candidateTree.nodes) {
+                node.work = {};
+                if (published.inlineDirection != direction) {
+                    node.arrangeDirty = true;
+                    AddCause(node.work, UiLayoutWorkCause::RootInputs);
+                }
+            }
+        }
+
         [[nodiscard]] Result<void> PrepareCandidate(const UiElementTree &tree, const UiLayoutUpdateRequest &request,
                                                     const bool topologyChanged, const bool rootChanged, const bool sourcesChanged) {
             if (topologyChanged) {
@@ -453,10 +466,7 @@ namespace Horo::Runtime::Ui {
                     return topology;
                 MarkAll(UiLayoutWorkCause::Topology);
             } else {
-                candidateTree.nodes = activeNodes;
-                candidateTree.children = activeChildren;
-                for (auto &node : candidateTree.nodes)
-                    node.work = {};
+                ReuseTopology(request.inlineDirection);
             }
             if (rootChanged)
                 MarkAll(UiLayoutWorkCause::RootInputs);
@@ -759,8 +769,7 @@ namespace Horo::Runtime::Ui {
             return Failure<PreparedUpdate>(UiErrors::LayoutSourceStale);
         const bool topologyChanged = owner->activeNodes.empty() || owner->published.sources.tree != request.sources.tree;
         const bool rootChanged = owner->current && (owner->published.rootConstraints != request.rootConstraints ||
-                                                    owner->published.rootContent != request.rootContent ||
-                                                    owner->published.inlineDirection != request.inlineDirection);
+                                                    owner->published.rootContent != request.rootContent);
         const bool sourcesChanged = owner->HasSourceChanges(request, exactInteraction);
         if (!sourcesChanged && owner->invalidations.empty()) {
             owner->current->leases.fetch_add(1);

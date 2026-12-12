@@ -529,9 +529,11 @@ Absolute/anchored elements do not contribute to flex/grid flow but do contribute
 to post-arrange overflow.
 
 Each presentation view supplies its horizontal reading direction. Direction changes
-invalidate retained layout and publish new hit-test geometry with a new interaction
-revision. Right-to-left arrangement reflects eligible child placements and logical
-box edges inside each parent. An element with physical horizontal placement keeps
+invalidate arrangement and publish new hit-test geometry with a new interaction
+revision. A direction change alone reuses intrinsic measurements. Concurrent
+font scaling still remeasures text and its ancestors, while independent images
+retain their metrics. Right-to-left arrangement reflects eligible child placements
+and logical box edges inside each parent. An element with physical placement keeps
 its authored physical alignment. The source and cooked layouts store that opt-out
 as an optional `horizontalPlacement` field. Older layouts default to following the
 view's direction. Published record order remains authored order. The focus graph

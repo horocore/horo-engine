@@ -645,6 +645,11 @@ namespace Horo::Runtime::Ui {
             REQUIRE(baseline.HasValue());
             REQUIRE(baseline.Value().Get(text).Value().measurement.desired.width == 128);
             const auto imageCalls = provider.imageCalls;
+            SECTION("Scale changes in the current reading direction") {}
+            SECTION("Scale and reading direction change together") {
+                request.inlineDirection = UiLayoutInlineDirection::RightToLeft;
+                provider.failImage = true;
+            }
             request.fontScale = {3, 2};
             const auto scaled = engine.Update(tree, request);
             REQUIRE(scaled.HasValue());
@@ -842,6 +847,13 @@ namespace Horo::Runtime::Ui {
             REQUIRE(right.HasValue());
             CHECK(right.Value().Descriptor().inlineDirection == UiLayoutInlineDirection::RightToLeft);
             CHECK(right.Value().Descriptor().interaction > left.Value().Descriptor().interaction);
+            for (const auto element : {root, group, leaf, physical}) {
+                const auto work = right.Value().Get(element).Value().work;
+                CHECK(work.HasCause(UiLayoutWorkCause::RootInputs));
+                CHECK(work.constraintResolutions == 0);
+                CHECK(work.measurements == 0);
+                CHECK(work.arrangements == 1);
+            }
             const auto groupBox = right.Value().Get(group).Value().arrangement.contentBox;
             CHECK(groupBox.origin.x == request.rootContent.extent.width - groupBox.extent.width);
             const auto leafBoxes = right.Value().Get(leaf).Value().arrangement;
