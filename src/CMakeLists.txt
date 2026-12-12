@@ -1739,6 +1739,14 @@ add_library(HoroEngine::VirtualTextureCook ALIAS HoroVirtualTextureCook)
 target_compile_features(HoroVirtualTextureCook PUBLIC cxx_std_20)
 target_link_libraries(HoroVirtualTextureCook PUBLIC HoroEngine::VirtualTextureImport PRIVATE miniz)
 
+add_library(HoroVirtualTextureArtifacts STATIC
+        runtime/virtual_texture/PageManifest.cpp
+        runtime/virtual_texture/PageStore.cpp
+)
+add_library(HoroEngine::VirtualTextureArtifacts ALIAS HoroVirtualTextureArtifacts)
+target_compile_features(HoroVirtualTextureArtifacts PUBLIC cxx_std_20)
+target_link_libraries(HoroVirtualTextureArtifacts PUBLIC HoroEngine::VirtualTextureCook HoroEngine::AssetCookCache)
+
 include(runtime/terrain/SourceTargets.cmake)
 include(runtime/terrain/AuthoringTargets.cmake)
 

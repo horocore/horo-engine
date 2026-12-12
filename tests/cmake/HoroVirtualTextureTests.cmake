@@ -10,3 +10,8 @@ add_executable(HoroVirtualTextureCookTests
 target_compile_features(HoroVirtualTextureCookTests PRIVATE cxx_std_20)
 target_link_libraries(HoroVirtualTextureCookTests PRIVATE HoroEngine::VirtualTextureCook)
 horo_register_catch_test(HoroVirtualTextureCookTests LABELS "unit;assets;headless")
+
+add_executable(HoroVirtualTextureArtifactTests unit/runtime/virtual_texture/PageStoreTests.cpp)
+target_compile_features(HoroVirtualTextureArtifactTests PRIVATE cxx_std_20)
+target_link_libraries(HoroVirtualTextureArtifactTests PRIVATE HoroEngine::VirtualTextureArtifacts)
+horo_register_catch_test(HoroVirtualTextureArtifactTests LABELS "unit;assets;headless")

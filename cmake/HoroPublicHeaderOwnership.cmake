@@ -1423,6 +1423,9 @@ horo_configure_target_header_boundary(HoroVirtualTextureCook PUBLIC_HEADERS
     Horo/VirtualTexture/PageEncoding.h
     Horo/VirtualTexture/PageExtraction.h
 )
+horo_configure_target_header_boundary(HoroVirtualTextureArtifacts PUBLIC_HEADERS
+    Horo/VirtualTexture/PageStore.h
+)
 horo_configure_target_header_boundary(HoroTerrainImport PUBLIC_HEADERS
     Horo/Terrain/FoliageAuthoringSource.h
     Horo/Terrain/TerrainAuthoringSourceCodec.h

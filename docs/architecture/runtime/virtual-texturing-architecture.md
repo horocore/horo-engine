@@ -108,6 +108,26 @@ verified content unit; a pack is the range-addressable Assets storage unit. Page
 not independent authored assets or mutable side files. The manifest is the sole
 membership/order authority and records exact pack/page ranges, costs and digests.
 
+The V1 CPU cook worker returns an immutable `PageGenerationLease`. The
+`core.vtx` root and `core.vtx.pack` artifacts use the generic Assets envelope
+and CacheKeyV2. The host supplies the exact dependency and toolchain fingerprint.
+V1 derives each pack ID from SHA-256 of the fixed domain `horo.vtx.pack.v1`,
+the 16-byte source ID and the little-endian 64-bit pack ordinal. A collision
+within the generation fails the cook. Group size is an explicit key input.
+
+The root payload starts with `HOROVTX1`. Its ten little-endian 32-bit fields are
+version, width, height, page edge, border, semantic, address mode, mip policy,
+codec and pages per pack. Five little-endian 64-bit fields follow for source
+revision, target profile revision, decoded page bytes, pack count and page count.
+Two SHA-256 digests identify effective settings and dependency evidence.
+
+Each 88-byte pack entry contains its ID, cache key, complete envelope digest
+and 64-bit payload length. Each 100-byte page entry carries three 32-bit
+coordinates (mip, column, row), three 64-bit values (pack ordinal, payload
+offset, stored length) and the stored and decoded SHA-256 digests. Ranges
+are contiguous in canonical order. The root is cached last. Individual cache
+writes have no authority to advance the published generation.
+
 Runtime pins an exact published/package generation and requests finite ranges through
 an Assets-owned provider port. Local filesystem, archive, memory/test and future remote
 providers have the same semantics. VTX never constructs paths, asks for an ambient
