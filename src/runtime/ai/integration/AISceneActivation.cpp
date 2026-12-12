@@ -44,6 +44,25 @@ namespace Horo::AI {
         using Detail::FindAgent;
         using Detail::ShutdownStateContents;
 
+        /** @brief Withdraws the exact generation before cancellation callbacks can complete its tasks or replace the Scene. */
+        void StopAgent(std::shared_ptr<Detail::AiSceneRuntimeState> state, AgentRuntimeState &slot, AiAgentActivationState terminal) {
+            AgentRuntimeState detached{.record = slot.record,
+                                       .blackboard = std::move(slot.blackboard),
+                                       .task = std::move(slot.task),
+                                       .sensing = std::move(slot.sensing),
+                                       .cancellation = slot.cancellation};
+            slot.record.state = terminal;
+            slot.record.hasBlackboard = false;
+            slot.record.stagedCapabilities = {};
+            slot.retired = terminal == AiAgentActivationState::Retired;
+            ++state->revision;
+            detached.cancellation.RequestCancellation();
+            // The scheduler and its provider may reenter the host. Only detached storage is safe after this call.
+            if (state->scheduler)
+                static_cast<void>(state->scheduler->Unregister(detached.record.handle));
+            CancelOwnedWork(detached);
+        }
+
         /** @brief Copies the agent record with the task lifecycle's current execution state. */
         [[nodiscard]] AiAgentRuntimeRecord InspectRecord(const AgentRuntimeState &slot) {
             auto record = slot.record;
@@ -640,11 +659,7 @@ namespace Horo::AI {
             return Failure(AIErrors::HandleInvalid, "The AI agent handle is stale or retired.");
         if (slot->record.state == AiAgentActivationState::Disabled)
             return Result<void>::Success();
-        ++active_->revision;
-        if (active_->scheduler)
-            static_cast<void>(active_->scheduler->Unregister(agent));
-        CancelOwnedWork(*slot);
-        slot->record.state = AiAgentActivationState::Disabled;
+        StopAgent(active_, *slot, AiAgentActivationState::Disabled);
         return Result<void>::Success();
     }
 
@@ -656,22 +671,16 @@ namespace Horo::AI {
             return Result<std::size_t>::Failure(MakeError(AIErrors::CanonicalRestoreStale, "The AI mutation revision is exhausted."));
         if (!owner.IsValid() || owner.runtime != active_->binding.scene)
             return Failure<std::size_t>(AIErrors::HandleInvalid, "The AI entity owner is stale or belongs to another scene.");
-        std::size_t retired = 0;
-        const auto [first, last] = active_->agentsByOwner.equal_range(owner);
-        for (auto ownerIt = first; ownerIt != last; ++ownerIt) {
-            AgentRuntimeState &slot = active_->agents[ownerIt->second];
-            if (slot.retired || slot.record.owner != owner)
-                continue;
-            if (active_->scheduler)
-                static_cast<void>(active_->scheduler->Unregister(slot.record.handle));
-            CancelOwnedWork(slot);
-            slot.record.state = AiAgentActivationState::Retired;
-            slot.retired = true;
-            ++retired;
-        }
-        if (retired != 0)
-            ++active_->revision;
-        return Result<std::size_t>::Success(retired);
+        // Scene admission permits only one agent per exact entity generation.
+        const auto found = active_->agentsByOwner.find(owner);
+        if (found == active_->agentsByOwner.end())
+            return Result<std::size_t>::Success(0);
+        auto &slot = active_->agents[found->second];
+        if (slot.retired || slot.record.owner != owner)
+            return Result<std::size_t>::Success(0);
+        active_->agentsByOwner.erase(found);
+        StopAgent(active_, slot, AiAgentActivationState::Retired);
+        return Result<std::size_t>::Success(1);
     }
 
     /** @copydoc AiSceneRuntime::Snapshot */

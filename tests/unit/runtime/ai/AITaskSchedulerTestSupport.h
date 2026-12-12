@@ -21,6 +21,7 @@ namespace Horo::AI::SchedulerTestSupport {
         std::optional<AiTaskContinuation> continuation;
         std::optional<AiWorkerSliceLease> worker;
         std::optional<Error> rejection;
+        std::function<void()> onCancel;
         std::function<void()> onDeadline;
         std::function<void()> onTaskWake;
         mutable std::size_t deadlineReads{}, taskWakeReads{};
@@ -82,6 +83,8 @@ namespace Horo::AI::SchedulerTestSupport {
         void Cancel() noexcept override {
             ++cancelled;
             intents = 0;
+            if (onCancel)
+                onCancel();
         }
 
         std::optional<std::uint64_t> NextFixedWakeTick() const noexcept override {

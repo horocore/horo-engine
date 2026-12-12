@@ -278,6 +278,48 @@ namespace Horo::AI {
             ExpectError(runtime.Find(stale), AIErrors::HandleInvalid);
         }
 
+        TEST_CASE("Agent teardown withdraws task authority before cancellation can replace the Scene",
+                  "[unit][ai][scene][activation][lifetime]") {
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            auto runtime = std::move(AiSceneRuntime::Create()).Value();
+            const auto first = MakeFixture(81, 91, 37, 0);
+            auto firstPublished = Publish(runtime, first);
+            REQUIRE(firstPublished);
+            const auto old = runtime.CapabilityAtSafePoint();
+            const auto agent = old.ResolveAgent(first.agent.agent.agent).Value();
+            const auto lifetime = old.CaptureAgentLifetime(agent).Value();
+            const auto task = runtime.StartTaskAtSafePoint(agent, MakeIdentity<TaskId>(101)).Value();
+            REQUIRE(runtime.ConfigureTaskSchedulerAtSafePoint(jobs).HasValue());
+            const auto executor = std::make_shared<SchedulerTestSupport::Probe>();
+            REQUIRE(runtime.RegisterDecisionAtSafePoint(agent, {}, std::make_shared<int>(1), executor).HasValue());
+
+            const auto replacement = MakeFixture(81, 91, 38, 0);
+            auto next = runtime.PrepareScene(replacement.binding, std::array{replacement.agent}, std::array{replacement.descriptor});
+            REQUIRE(next.HasValue());
+            REQUIRE(next.Value()->ValidatePublication().HasValue());
+            bool cancelled{}, refused{};
+            executor->onCancel = [&] {
+                cancelled = lifetime.IsCancellationRequested();
+                refused = old.CompleteTask(agent, task).HasError();
+                next.Value()->Publish();
+            };
+            SECTION("the owner unloads") {
+                REQUIRE(runtime.RetireOwnerAtSafePoint(first.owner).Value() == 1);
+            }
+            SECTION("the owner is disabled") {
+                REQUIRE(runtime.DisableAtSafePoint(agent).HasValue());
+            }
+            CHECK(cancelled);
+            CHECK(refused);
+            CHECK(executor->cancelled == 1);
+            const auto current = runtime.CapabilityAtSafePoint();
+            const auto live = current.ResolveAgent(first.agent.agent.agent);
+            REQUIRE(live.HasValue());
+            CHECK(live.Value().incarnation == replacement.binding.incarnation);
+            CHECK_FALSE(current.CaptureAgentLifetime(live.Value()).Value().IsCancellationRequested());
+            CHECK(current.CompleteTask(live.Value(), task).HasError());
+        }
+
         TEST_CASE("Root Scene replacement cancels AI work and reconstructs the same authored agent",
                   "[unit][ai][scene][activation][lifetime]") {
             auto fixture = MakeFixture(111, 121, 47, 0);
