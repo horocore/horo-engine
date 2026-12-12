@@ -2,6 +2,7 @@
 #include "Horo/XR/XRErrors.h"
 #include "Horo/XR/XRFeatureNegotiation.h"
 #include "Horo/XR/XRInteraction.h"
+#include "Horo/XR/XRSessionErrors.h"
 #include "Horo/XR/XRSessionLifecycle.h"
 #include "Horo/XR/XRTrackingSnapshot.h"
 #include "editor/modals/xr_setup/XrSetupModal.h"
@@ -434,6 +435,14 @@ namespace {
         SECTION("preflight evidence is stale") {
             guidance = "stale";
             fixture.setup.rejection = &XR::XRErrors::LoaderPreflightStale;
+        }
+        SECTION("the renderer is incompatible with the selected runtime") {
+            guidance = "renderer_incompatible";
+            fixture.setup.rejection = &XR::XRErrors::OperationIncompatible;
+        }
+        SECTION("a previous probe still needs cleanup") {
+            guidance = "cleanup";
+            fixture.setup.rejection = &XR::XRSessionErrors::SetupCleanupPending;
         }
         SECTION("the runtime refuses permission") {
             guidance = "permission_denied";

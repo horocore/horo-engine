@@ -4,6 +4,7 @@
 #include "Horo/Editor/EditorUiModal.h"
 #include "Horo/XR/XRErrors.h"
 #include "Horo/XR/XRFeatureNegotiation.h"
+#include "Horo/XR/XRSessionErrors.h"
 
 #include <array>
 #include <format>
@@ -64,6 +65,8 @@ namespace Horo::Editor {
             const auto hasError = [&error](const ErrorCodeDescriptor &descriptor) {
                 return ErrorChainContains(error, descriptor.domain, descriptor.code);
             };
+            if (hasError(XR::XRSessionErrors::SetupCleanupPending))
+                return Cleanup;
             if (hasError(XR::XRErrors::CapabilityStale) || hasError(XR::XRErrors::IdentityStale) ||
                 hasError(XR::XRErrors::LoaderPreflightStale))
                 return Stale;
@@ -71,6 +74,8 @@ namespace Horo::Editor {
                 return Capacity;
             if (hasError(XR::XRErrors::PermissionDenied))
                 return Permission;
+            if (hasError(XR::XRErrors::OperationIncompatible))
+                return Renderer;
             if (hasError(XR::XRErrors::OperationUnsupported) || hasError(XR::XRErrors::SystemUnsupported))
                 return Unsupported;
             if (hasError(XR::XRErrors::OperationInvalid))
