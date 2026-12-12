@@ -144,6 +144,37 @@ namespace Horo::Tests::OpenXR {
             }
         }
 
+        TEST_CASE("OpenXR cannot resume the previous origin after consuming a malformed recenter notice", "[xr][native][events][spaces]") {
+            EventFixture f;
+            f.script.Push(XR_SESSION_STATE_READY);
+            f.script.Push(XR_SESSION_STATE_VISIBLE);
+            f.script.Push(XR_SESSION_STATE_FOCUSED);
+            REQUIRE(f.events.Poll(true).HasValue());
+            REQUIRE(f.sessions.Snapshot().admitsActions);
+            REQUIRE(f.frames.ReserveWait(f.session).status == XRFrameStatus::Ok);
+
+            XrEventDataReferenceSpaceChangePending change{XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING};
+            change.session = f.script.session;
+            change.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+            change.changeTime = 0;
+            f.script.referenceChange = change;
+            RequireFailureIdentity(f.events.Poll(true), XRErrors::OperationInvalid);
+            CHECK(f.sessions.Snapshot().state == XRSessionState::Lost);
+            CHECK_FALSE(f.sessions.Snapshot().admitsActions);
+            CHECK_FALSE(f.sessions.Snapshot().admitsFrames);
+            CHECK(f.frames.Snapshot().phase == XRFramePhase::WaitReserved);
+
+            const auto polls = f.script.polls;
+            const auto retry = f.events.Poll(true);
+            REQUIRE(retry.HasValue());
+            CHECK(retry.Value().loss == NativeSessionEventLoss::EventHistory);
+            CHECK(f.script.polls == polls);
+            CHECK(f.events.Running());
+            CHECK(f.script.ends == 0);
+            REQUIRE(f.frames.CancelWait() == XRFrameStatus::Ok);
+            CHECK(f.frames.ReserveWait(f.session).status == XRFrameStatus::StaleSession);
+        }
+
         TEST_CASE("OpenXR native event pump begins and ends two epochs on the same session", "[xr][native][events]") {
             EventFixture f;
             for (unsigned cycle = 0; cycle < 2; ++cycle) {

@@ -285,10 +285,14 @@ namespace Horo::XR::OpenXRInternal {
             XrEventDataReferenceSpaceChangePending event;
             std::memcpy(&event, &buffer, sizeof(event));
             if (event.session == session) {
-                native_->RevokeCompositionObservations();
                 auto evidence = ReadReferenceChange(event);
-                if (evidence.HasError())
+                if (evidence.HasError()) {
+                    // The notice was consumed. A later empty poll cannot restore the previous origin.
+                    if (auto lost = RecordLoss(NativeSessionEventLoss::EventHistory); lost.HasError())
+                        return lost;
                     return Result<void>::Failure(evidence.ErrorValue());
+                }
+                native_->RevokeCompositionObservations();
                 if (evidence.Value())
                     observation.referenceChange = evidence.Value();
             }
