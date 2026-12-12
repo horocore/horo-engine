@@ -763,7 +763,9 @@ namespace Horo::Agent {
         if (state > MessageState::Failed || references.size() > state_->limits.referencesPerMessage ||
             !std::ranges::all_of(references, ValidReference) || !ValidUsage(usage))
             return Result<void>::Failure(MakeError(AgentHistoryErrors::Invalid));
-        auto admitted = state_->Admit(AgentHistoryTextKind::AssistantMessage, visibleText, state_->limits.textBytesPerMessage, false);
+        // A terminal answer must satisfy the same display policy as RecordCompleted before it replaces an approved draft.
+        auto admitted = state_->Admit(AgentHistoryTextKind::AssistantMessage, visibleText, state_->limits.textBytesPerMessage,
+                                      state == MessageState::Complete);
         if (admitted.HasError())
             return Result<void>::Failure(admitted.ErrorValue());
         const bool statusOnly = state >= MessageState::Incomplete && visibleText.empty() && references.empty() && usage.inputTokens == 0 &&

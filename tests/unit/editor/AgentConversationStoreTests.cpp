@@ -199,6 +199,44 @@ namespace Horo::Agent {
         CHECK(reopened.Conversations().front().messages.back().state == MessageState::Incomplete);
     }
 
+    TEST_CASE("An empty terminal answer cannot erase the approved draft before recovery", "[unit][agent][conversation_history]") {
+        Project project;
+        AgentHistoryStartedTurn turn;
+        {
+            const auto filter = [](const AgentHistoryTextKind kind, const std::string_view text) {
+                if (kind == AgentHistoryTextKind::AssistantMessage && text == "filtered answer")
+                    return AgentHistoryTextDecision{Security::AgentDataClass::EditorContext, std::string{}};
+                return HistoryFilter(kind, text);
+            };
+            auto store = AgentConversationStore::Open(project.files, project.root, "history-project", filter);
+            const auto started = store.BeginTurn({.title = "Draft", .userText = "Prompt", .now = 1});
+            REQUIRE(started.HasValue());
+            turn = started.Value();
+            const std::array references{AgentHistoryReference{AgentHistoryReferenceKind::ToolCall, 42, 1}};
+            REQUIRE(store.Checkpoint(turn.conversation, turn.response, MessageState::Streaming, "Approved draft", references, {3, 2}, 2)
+                        .HasValue());
+            const auto before = project.Image();
+            RequireError(store.Checkpoint(turn.conversation, turn.response, MessageState::Complete, {}, {}, {}, 3),
+                         AgentHistoryErrors::Invalid);
+            RequireError(store.Checkpoint(turn.conversation, turn.response, MessageState::Complete, "filtered answer", {}, {3, 4}, 4),
+                         AgentHistoryErrors::RejectedText);
+            CHECK(project.Image() == before);
+            CHECK(store.Conversations().front().messages.back().state == MessageState::Streaming);
+        }
+        auto reopened = project.Open();
+        REQUIRE(reopened.Availability() == Availability::Recovered);
+        REQUIRE(reopened.Conversations().size() == 1);
+        const auto &conversation = reopened.Conversations().front();
+        REQUIRE(conversation.messages.size() == 2);
+        const auto &answer = conversation.messages.back();
+        CHECK(answer.id == turn.response);
+        CHECK(answer.state == MessageState::Incomplete);
+        CHECK(answer.text == "Approved draft");
+        CHECK(answer.usage.outputTokens == 2);
+        REQUIRE(answer.references.size() == 1);
+        CHECK(answer.references.front().identity == 42);
+    }
+
     TEST_CASE("Agent history applies the current display policy before restoring or exporting a saved exchange",
               "[unit][agent][conversation_history]") {
         Project project;
