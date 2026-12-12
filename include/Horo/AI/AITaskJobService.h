@@ -99,7 +99,9 @@ namespace Horo::AI {
          * @return Success when absent/already cancelled, or typed invalid-input failure.
          */
         [[nodiscard]] Result<void> Cancel(TaskHandle task, AiTaskCancellationReason reason);
-        /** @brief Processes at most capacity records once; contention retains candidates for the next owner phase. */
+        /** @brief Processes at most capacity records once and cancels work with a retired continuation.
+         * @details A live contended terminal candidate is retained for the next owner phase.
+         */
         void Pump();
         /** @brief Cancels all exact-agent records; running records retain capacity until terminal.
          * @param agent Exact agent generation. @param reason Valid cancellation origin.

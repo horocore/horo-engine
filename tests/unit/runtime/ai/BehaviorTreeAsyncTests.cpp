@@ -496,6 +496,27 @@ namespace Horo::AI {
                 CHECK_FALSE(terminal->cancellationReason);
         }
 
+        TEST_CASE("AI job pump cancels queued work after a task finishes independently", "[unit][ai][bt_async][jobs]") {
+            JobSystem jobs({.workerCount = 0, .maxQueuedJobs = 4});
+            auto [fixture, async, instance] = StartedTask{};
+            CreateService(*async, jobs, 1);
+            const auto continuation = async->continuations[1];
+            auto signals = std::make_shared<WorkSignals>();
+            REQUIRE(async->jobs->Start(continuation, {std::make_shared<int>(1), std::make_shared<Work>(signals)}).HasValue());
+            fixture.probe->outcome[1] = Succeeded;
+            REQUIRE(fixture.Evaluate(*instance, 2) == Succeeded);
+            CHECK_FALSE(continuation.IsCurrent());
+            REQUIRE(async->jobs->PendingCount() == 1);
+
+            async->jobs->Pump();
+            CHECK(async->jobs->PendingCount() == 0);
+            signals->release.release();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            CHECK_FALSE(signals->started.try_acquire());
+            REQUIRE(fixture.Evaluate(*instance, 3) == Succeeded);
+            CHECK(fixture.probe->cleanups[1] == 1);
+        }
+
         TEST_CASE("AI worker cancellation retains its first owner reason through retirement", "[unit][ai][bt_async][jobs]") {
             JobSystem jobs({.workerCount = 1, .maxQueuedJobs = 4});
             auto [fixture, async, instance] = StartedTask{};
