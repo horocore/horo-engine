@@ -92,6 +92,54 @@ TEST_CASE("Reduced decorative route presentation commits without advancing the r
     CHECK(participant.InputEligible(Receipt(entered, 1).view));
 }
 
+TEST_CASE("A paused game keeps menu transitions responsive when reduced motion changes mid-route",
+          "[runtime_ui][animation][integration][routes][accessibility][pause]") {
+    bool decorative{};
+    SECTION("Decorative motion finishes immediately") {
+        decorative = true;
+    }
+    SECTION("Essential feedback keeps its unscaled duration") {}
+    HostFixture fixture{{.routeMotion = true, .decorativeMotion = decorative}};
+    auto &participant = *fixture.participant;
+    auto &control = fixture.host->SimulationControl();
+    const auto policy = control.ReadPolicy();
+    REQUIRE(policy.HasValue());
+    auto pause = control.AcquirePause(RuntimeSimulationPauseReason::Menu, policy.Value());
+    REQUIRE(pause.HasValue());
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    const auto operation = participant.Navigate(UiRouteOperationRequest::Push(Stable<UiRouteId>(9)));
+    REQUIRE(operation.HasValue());
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    const auto entering = Frame(participant);
+    const auto child = CheckEnteringRoute(participant, entering, operation.Value());
+
+    REQUIRE(participant.SetVisualAccessibility({1, false, true}).HasValue());
+    fixture.clock.Advance(Duration::FromMilliseconds(25));
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    auto menu = Frame(participant);
+    REQUIRE(menu.RouteOperation());
+    CHECK(menu.Clocks().domains[static_cast<std::size_t>(UiTimeDomain::Simulation)].delta == UiDuration{});
+    CHECK(menu.Clocks().domains[static_cast<std::size_t>(UiTimeDomain::PresentationUnscaled)].delta == UiDuration{25000000});
+    if (!decorative) {
+        REQUIRE_FALSE(menu.RouteOperation()->terminal);
+        CHECK(menu.Routes().empty());
+        menu = {};
+        fixture.clock.Advance(Duration::FromMilliseconds(75));
+        REQUIRE(fixture.host->RunFrame().HasValue());
+        menu = Frame(participant);
+    }
+    REQUIRE(menu.RouteOperation());
+    REQUIRE(menu.RouteOperation()->terminal);
+    CHECK(menu.RouteOperation()->terminal->outcome == UiRouteOperationOutcome::Committed);
+    REQUIRE(menu.Routes().size() == 1);
+    CHECK(menu.Routes().front().id == child.route);
+    CHECK(fixture.host->Statistics().completedSimulationTick == 0);
+    CHECK_FALSE(participant.InputEligible(Receipt(menu, 2).view));
+    REQUIRE(participant.ApplyPresentation(Receipt(menu, 2)).HasValue());
+    CHECK(participant.InputEligible(Receipt(menu, 2).view));
+    CHECK(entering.Routes().empty());
+}
+
 TEST_CASE("Actual route cancellation keeps the prior stack and rejects late or foreign operation identities",
           "[runtime_ui][animation][integration][routes][cancel]") {
     HostFixture fixture{{.routeMotion = true}};
