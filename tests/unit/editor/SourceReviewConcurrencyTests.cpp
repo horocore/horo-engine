@@ -427,11 +427,16 @@ namespace {
         REQUIRE(QueueSourceReview(policy.Project(), decisions, policy, plan, lifetime.Token(), apply));
         REQUIRE(reviews.Process(apply, open.Documents(), &jobs, project.directory, &files, &open));
         std::optional<std::filesystem::path> occupied;
-        SECTION("Late arrival cancels staging before tab admission") {
+        enum class Destination {
+            Vacant,
+            Occupied,
+            PortableAlias
+        };
+        const auto destination = GENERATE(Destination::Vacant, Destination::Occupied, Destination::PortableAlias);
+        if (destination == Destination::Occupied) {
             project.Put("user file", path.Value().c_str());
             occupied = native;
-        }
-        SECTION("A portable alias created after worker preparation prevents single-file staging") {
+        } else if (destination == Destination::PortableAlias) {
             const auto snapshot = jobs.SnapshotIfChanged(0);
             REQUIRE(snapshot);
             REQUIRE(snapshot->jobs.size() == 1);
@@ -531,6 +536,28 @@ namespace {
             CHECK_FALSE(open.DocumentRegistry().Find(id->instance));
             host.RefreshDocuments();
             CHECK_FALSE(host.ActiveDocument());
+            CHECK_FALSE(std::filesystem::exists(native));
+        }
+        SECTION("Undo cannot discard a different workspace's draft with the same identity and revision") {
+            SourceReviewCommand undo;
+            REQUIRE(reviews.QueueUndo(lifetime.Token(), undo));
+            SourceFileOpenService other{project.directory};
+            const auto authored = other.StageNew(path, "user draft");
+            REQUIRE(authored.HasValue());
+            REQUIRE(authored.Value().Identity() == draft.Identity());
+            REQUIRE(authored.Value().Revision() == draft.Revision());
+            REQUIRE(reviews.Process(undo, other.Documents(), &jobs, project.directory, &files, &other));
+            CHECK(reviews.Status().feedback == SourceTransactionFeedback::Conflict);
+            CHECK(reviews.Status().disposition == SourceReviewDisposition::Applied);
+            CHECK(reviews.Status().canUndo);
+            CHECK(draft.IsCurrent());
+            REQUIRE(reviews.Process(undo, open.Documents(), &jobs, project.directory, &files, &open));
+            CHECK(reviews.Status().disposition == SourceReviewDisposition::Reverted);
+            CHECK_FALSE(draft.IsCurrent());
+            const auto preserved = other.Documents().Snapshot(id->instance);
+            REQUIRE(preserved.HasValue());
+            CHECK(preserved.Value().SharesStateWith(authored.Value()));
+            CHECK(preserved.Value().Text() == "user draft");
             CHECK_FALSE(std::filesystem::exists(native));
         }
         SECTION("A stale undo cannot discard later authored text") {

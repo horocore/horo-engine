@@ -1099,7 +1099,12 @@ namespace Horo::Editor {
         feedback_ = Feedback::Conflict;
         if (!open || !draft_.SharesStateWith(receipt) || !draft_.IsCurrent())
             return;
-        const auto undone = open->CloseDocument(receipt.Identity().instance, true);
+        // Instance numbers can repeat in another workspace. Verify the draft owned by the service that will discard it.
+        const auto instance = receipt.Identity().instance;
+        const auto current = open->Documents().Snapshot(instance);
+        if (current.HasError() || !current.Value().SharesStateWith(receipt))
+            return;
+        const auto undone = open->CloseDocument(instance, true);
         if (undone.HasError()) {
             feedback_ = FailureFeedback(undone.ErrorValue(), Feedback::UndoFailed);
             return;
