@@ -311,7 +311,7 @@ namespace Horo::XR::OpenXRInternal {
             const PassthroughOperation operation{passthroughCall_};
             passthrough_.started = false;
             const auto result = passthrough_.pause(passthrough_.feature);
-            passthrough_.started = XR_FAILED(result);
+            passthrough_.started = result != XR_SUCCESS;
         }
     }
 

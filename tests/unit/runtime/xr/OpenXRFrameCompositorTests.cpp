@@ -336,6 +336,25 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(f.native.owner.StopPassthrough(scope).HasValue());
         }
 
+        TEST_CASE("Passthrough revocation retries an unconfirmed native pause", "[unit][xr][compositor][passthrough]") {
+            if (!NativePassthroughExtensionRequest())
+                SKIP("This test requires the Meta Quest provider.");
+            CompositorFixture f{false, false, false, NativeReprojectionRoute::None, true, 2};
+            const XRPassthroughScope scope{f.session, f.local, IdentityValue<XRPassthroughGrant>(1)};
+            REQUIRE(f.native.owner.StartPassthrough(scope, ApprovedPassthrough).HasValue());
+            f.passthrough.pauseResult = XR_TIMEOUT_EXPIRED;
+            f.native.owner.RevokePassthrough(scope);
+            CHECK(f.native.owner.ReadPassthrough(scope) == NativePassthroughState::Retiring);
+            CHECK(f.passthrough.running);
+            CHECK(f.passthrough.pauses == 1);
+
+            f.passthrough.pauseResult = XR_SUCCESS;
+            REQUIRE(f.native.owner.StopPassthrough(scope).HasValue());
+            CHECK(f.passthrough.pauses == 2);
+            CHECK_FALSE(f.passthrough.running);
+            CHECK_FALSE(f.passthrough.liveFeature);
+        }
+
         TEST_CASE("Passthrough rollback redacts immediately and retains exact teardown debt", "[unit][xr][compositor][passthrough]") {
             if (!NativePassthroughExtensionRequest())
                 SKIP("This test requires the Meta Quest provider.");
