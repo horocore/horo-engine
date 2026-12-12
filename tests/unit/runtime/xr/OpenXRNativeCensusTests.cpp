@@ -756,6 +756,11 @@ namespace Horo::Tests::OpenXR {
             fixture.census.duplicateQuadBlend = true;
             expected = Incompatible;
         }
+        SECTION("permission denial during optional view enumeration does not withdraw stereo") {
+            fixture.census.fail = "quad-views";
+            fixture.census.failureResult = XR_ERROR_PERMISSION_INSUFFICIENT;
+            expected = Denied;
+        }
         SECTION("A native query failure remains distinct from a malformed list") {
             fixture.census.fail = "quad-views";
             expected = Unavailable;
@@ -1602,6 +1607,33 @@ namespace Horo::Tests::OpenXR {
 
         fixture.census.fail = {};
         REQUIRE(fixture.owner.DiscoverSystem(attempt).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(fixture.native.liveInstances == 0);
+    }
+
+    TEST_CASE("OpenXR setup preserves actionable discovery failures and retries on the same instance", "[unit][xr][native][setup]") {
+        CensusFixture fixture;
+        const auto attempt = fixture.preflight.Attempt();
+        REQUIRE(fixture.owner.PrepareDiscovery(fixture.Discovery()).HasValue());
+        const auto reject = [&](std::string_view stage, XrResult failure, const ErrorCodeDescriptor &expected, std::string_view operation) {
+            fixture.census.fail = stage;
+            fixture.census.failureResult = failure;
+            const auto census = fixture.owner.DiscoverSystem(attempt);
+            REQUIRE(census.HasError());
+            CHECK(census.ErrorValue().code.Value() == expected.code.Value());
+            CHECK(census.ErrorValue().message.starts_with(operation));
+            CHECK(census.ErrorValue().message.find(std::to_string(failure)) != std::string::npos);
+            CHECK(fixture.census.calls.back() == stage);
+            CHECK(fixture.native.liveSessions == 0);
+        };
+        reject("system-properties", XR_ERROR_PERMISSION_INSUFFICIENT, XRErrors::PermissionDenied, "xrGetSystemProperties");
+        reject("views", XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED, XRErrors::OperationUnsupported, "xrEnumerateViewConfigurationViews");
+        reject("blend-modes", XR_ERROR_SIZE_INSUFFICIENT, XRErrors::CapacityExceeded, "xrEnumerateEnvironmentBlendModes");
+        reject("configurations", XR_ERROR_RUNTIME_FAILURE, XRErrors::OperationUnavailable, "xrEnumerateViewConfigurations");
+        fixture.census.fail = {};
+        const auto recovered = fixture.owner.DiscoverSystem(attempt);
+        REQUIRE(recovered.HasValue());
+        CHECK(recovered.Value().primaryViewCount == 2);
         REQUIRE(fixture.owner.Close().HasValue());
         CHECK(fixture.native.liveInstances == 0);
     }

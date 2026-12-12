@@ -10,10 +10,27 @@
 
 namespace Horo::XR::OpenXRInternal {
     namespace {
+        /** @brief Keeps actionable setup failures distinct from temporary runtime query failures. */
+        const ErrorCodeDescriptor &QueryError(const XrResult result) noexcept {
+            switch (result) {
+                case XR_ERROR_RUNTIME_UNAVAILABLE:
+                    return XRErrors::RuntimeUnavailable;
+                case XR_ERROR_PERMISSION_INSUFFICIENT:
+                    return XRErrors::PermissionDenied;
+                case XR_ERROR_SIZE_INSUFFICIENT:
+                    return XRErrors::CapacityExceeded;
+                case XR_ERROR_FUNCTION_UNSUPPORTED:
+                case XR_ERROR_FEATURE_UNSUPPORTED:
+                case XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED:
+                    return XRErrors::OperationUnsupported;
+                default:
+                    return XRErrors::OperationUnavailable;
+            }
+        }
+
         /** @brief Preserves native operation and numeric failure evidence at this private discovery boundary. */
         Error QueryFailure(const char *operation, const XrResult result) {
-            return MakeError(result == XR_ERROR_RUNTIME_UNAVAILABLE ? XRErrors::RuntimeUnavailable : XRErrors::OperationUnavailable,
-                             std::format("{} failed; native result={}", operation, static_cast<std::int32_t>(result)));
+            return MakeError(QueryError(result), std::format("{} failed; native result={}", operation, static_cast<std::int32_t>(result)));
         }
 
         /** @brief Resolves an exact instance-scoped official census operation, never an ambient symbol. */
@@ -231,6 +248,8 @@ namespace Horo::XR::OpenXRInternal {
 
         XRCapabilityState QuadEnumerationFailure(const Error &error) noexcept {
             const auto code = error.code.Value();
+            if (code == XRErrors::PermissionDenied.code.Value())
+                return XRCapabilityState::Denied;
             return code == XRErrors::CapacityExceeded.code.Value() || code == XRErrors::OperationInvalid.code.Value() ||
                            code == XRErrors::OperationUnsupported.code.Value()
                        ? XRCapabilityState::Incompatible
@@ -286,7 +305,7 @@ namespace Horo::XR::OpenXRInternal {
                 return {QuadEnumerationFailure(geometry.ErrorValue())};
             const auto blends = Resolve<PFN_xrEnumerateEnvironmentBlendModes>(owner, "xrEnumerateEnvironmentBlendModes");
             if (blends.HasError())
-                return {Unavailable};
+                return {QuadEnumerationFailure(blends.ErrorValue())};
             NativeQuadViewCensus result;
             const auto modes =
                 Enumerate(blends.Value(), "xrEnumerateEnvironmentBlendModes", result.blendModes, owner.instance, owner.system, config);
