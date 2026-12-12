@@ -91,6 +91,14 @@ namespace Horo::Application::Internal {
             }
         };
 
+        /** @brief JSON numeric equality alone accepts floating-point spellings of integer wire versions. */
+        std::uint64_t ReadVersion(const Json &section, const char *key = "schemaVersion") {
+            const auto &version = section.at(key);
+            if (!version.is_number_unsigned())
+                throw InvalidEvidence{};
+            return version.get<std::uint64_t>();
+        }
+
         /** @brief Reads a required nonzero owner identity or publication revision. */
         std::uint64_t ReadIdentity(const Json &field) {
             if (const auto value = ReadHeadlessReplayWord(field); value != 0)
@@ -111,7 +119,8 @@ namespace Horo::Application::Internal {
                 return boundary.profile.coverage;
             });
             const auto expected = EncodeHeadlessReplayManifest(coverage);
-            if (file.at("manifest") != expected.manifest || file.at("recordedBoundaries") != expected.recordedBoundaries)
+            if (!file.at("manifest").at("version").is_number_unsigned() || file.at("manifest") != expected.manifest ||
+                file.at("recordedBoundaries") != expected.recordedBoundaries)
                 throw InvalidEvidence{};
         }
 
@@ -122,7 +131,7 @@ namespace Horo::Application::Internal {
             const auto &schemaVersion = blackboard.at("schemaVersion");
             const auto &instance = blackboard.at("instanceGeneration");
             const auto &outcome = decision.at("outcome");
-            if (decision.at("traceVersion") != AI::DecisionTraceHeader::CurrentVersion || !records.is_array() ||
+            if (ReadVersion(decision, "traceVersion") != AI::DecisionTraceHeader::CurrentVersion || !records.is_array() ||
                 records.size() > AI::DecisionStepTrace::MaximumRecords || !outcome.is_number_unsigned() ||
                 outcome > static_cast<unsigned>(AI::AiTaskState::Cancelled) || !schemaVersion.is_number_unsigned() || schemaVersion == 0 ||
                 schemaVersion > std::numeric_limits<std::uint32_t>::max() || !instance.is_number_unsigned() || instance == 0 ||
@@ -145,8 +154,8 @@ namespace Horo::Application::Internal {
             const auto sceneId = ReadIdentity(file.at("sceneDefinitionId"));
             const auto &scene = file.at("sceneInput");
             const auto &canonical = file.at("canonicalAi");
-            if (scene.at("schemaVersion") != HeadlessSceneInputSchemaVersion ||
-                canonical.at("recordVersion") != AI::AiCanonicalReferenceRecordVersion)
+            if (ReadVersion(scene) != HeadlessSceneInputSchemaVersion ||
+                ReadVersion(canonical, "recordVersion") != AI::AiCanonicalReferenceRecordVersion)
                 throw InvalidEvidence{};
             const auto sceneDigest = ReadHeadlessReplayDigest(scene.at("digest"));
             PortableReplay result{ReadIdentity(file.at("tick")), ReadIdentity(file.at("agentId")), {}};
@@ -163,7 +172,7 @@ namespace Horo::Application::Internal {
         PortableBoundary ReadMotion(const Json &section, const std::string_view recordsKey, AI::AiReplayStamp stamp,
                                     const std::size_t maximum, const std::uint32_t schema = 1) {
             const auto &records = section.at(recordsKey);
-            if (section.at("schemaVersion") != schema || !records.is_array() || records.size() > maximum)
+            if (ReadVersion(section) != schema || !records.is_array() || records.size() > maximum)
                 throw InvalidEvidence{};
             const auto hash = HashJson(records);
             if (hash != ReadHeadlessReplayDigest(section.at("digest")))
@@ -196,7 +205,7 @@ namespace Horo::Application::Internal {
         PortableBoundary ReadQueryBoundary(const Json &section, const AI::AiReplayStamp owner, const std::uint64_t tick,
                                            const AI::AiReplayBoundary boundary) {
             const auto &records = section.at("records");
-            if (section.at("schemaVersion") != 1 || !records.is_array() || records.size() > 32 ||
+            if (ReadVersion(section) != 1 || !records.is_array() || records.size() > 32 ||
                 ReadIdentity(section.at("revision")) != owner.revision)
                 throw InvalidEvidence{};
             for (const auto &record : records) {
@@ -213,7 +222,7 @@ namespace Horo::Application::Internal {
         /** @brief Validates both published path schemas and projects fixed-owner output as an observation. */
         PortableBoundary ReadNavigationBoundary(const Json &section, const std::uint64_t tick) {
             const auto &records = section.at("results");
-            const auto &version = section.at("schemaVersion");
+            const auto version = ReadVersion(section);
             const auto &scope = section.at("scope").get_ref<const std::string &>();
             const bool fixedOwner = version == HeadlessFixedOwnerNavigationSchemaVersion && scope == HeadlessFixedOwnerNavigationScope;
             if (!fixedOwner && (version != HeadlessBestEffortNavigationSchemaVersion || scope != HeadlessBestEffortNavigationScope))
@@ -240,7 +249,7 @@ namespace Horo::Application::Internal {
                 const auto &records = stimuli->at("records");
                 const auto &available = stimuli->at("available");
                 const auto &unresolved = stimuli->at("unresolvedSources");
-                if (stimuli->at("schemaVersion") != HeadlessStimuliSchemaVersion || !records.is_array() ||
+                if (ReadVersion(*stimuli) != HeadlessStimuliSchemaVersion || !records.is_array() ||
                     records.size() > AI::MaximumPerceptionMemoryEntries || !available.is_boolean() || !unresolved.is_number_unsigned() ||
                     unresolved > AI::MaximumPerceptionMemoryEntries - records.size() ||
                     (available == false && (!records.empty() || unresolved != 0)))
@@ -253,7 +262,7 @@ namespace Horo::Application::Internal {
                 const auto &records = gameplay.at("records");
                 const auto &transforms = records.at("transforms");
                 const auto &source = gameplay.at("source");
-                if (gameplay.at("schemaVersion") != 2 || gameplay.at("scope") != "fixed-transform-submissions" ||
+                if (ReadVersion(gameplay) != 2 || gameplay.at("scope") != "fixed-transform-submissions" ||
                     (source != "native" && source != "lua") || !transforms.is_array() || transforms.size() > 64 ||
                     !records.at("callbacks").is_number_unsigned() || !records.at("sceneCommandsQueued").is_boolean())
                     throw InvalidEvidence{};
@@ -278,7 +287,7 @@ namespace Horo::Application::Internal {
             }
             if (file.contains("perceptionInput")) {
                 const auto &input = file.at("perceptionInput");
-                if (input.at("schemaVersion") != 1 || input.at("scope") != "spatial-publication")
+                if (ReadVersion(input) != 1 || input.at("scope") != "spatial-publication")
                     throw InvalidEvidence{};
                 const auto &scene = result.At(SceneInput);
                 result.At(PerceptionInput) = {{AI::AiReplayCoverage::Deterministic, 1, scene.profile.content},

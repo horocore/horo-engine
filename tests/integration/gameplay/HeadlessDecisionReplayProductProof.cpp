@@ -539,6 +539,16 @@ namespace Horo::Application::PrefabAtomicTest {
             writeCandidate();
             expectRejected();
             encoded.at(0)["version"] = 1;
+            for (const auto *path : {"/manifest/version", "/sceneInput/schemaVersion", "/canonicalAi/recordVersion",
+                                     "/decision/traceVersion", "/queryPublication/schemaVersion", "/blackboardSync/schemaVersion"}) {
+                CAPTURE(path);
+                auto &version = encoded.at(0).at(nlohmann::json::json_pointer{path});
+                const auto original = version;
+                version = original.get<double>();
+                writeCandidate();
+                expectRejected();
+                version = original;
+            }
             encoded.at(0)["extra"] = std::string(Internal::MaximumHeadlessReplayEvidenceBytes, 'x');
             writeCandidate();
             expectRejected();
