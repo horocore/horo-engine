@@ -218,6 +218,35 @@ TEST_CASE("Source review shows and navigates only changed bytes in the editing s
     CHECK(fixture.documents.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
 }
 
+TEST_CASE("Inline review navigates adjacent changes that trim to the same caret", "[editor][source][review][keyboard]") {
+    WidgetFixture fixture;
+    const auto source = fixture.Open("code.cpp", "foobar = 1;");
+    const auto overlay = Overlay(source, {{0, "foo", "foo!"}, {3, "bar", "BAR"}, {9, "1", "2"}});
+    const auto changes = overlay.Changes();
+    REQUIRE(changes.size() == 3);
+    REQUIRE(changes[0].begin == changes[1].begin);
+    fixture.first.Publish(source);
+    REQUIRE(fixture.first.PresentReview(overlay));
+
+    const auto navigate = [&](bool forward, std::size_t index) {
+        REQUIRE(fixture.first.NavigateReview(forward));
+        CHECK(fixture.first.Selection().caret == changes[index].begin);
+        CHECK(fixture.first.ReviewReadout() == changes[index].description);
+    };
+    navigate(true, 0);
+    navigate(true, 1);
+    navigate(true, 2);
+    navigate(true, 0);
+    navigate(false, 2);
+    navigate(false, 1);
+    navigate(false, 0);
+    REQUIRE(fixture.first.Select({8, 8}));
+    navigate(false, 1);
+    const auto instance = source.Identity().instance;
+    CHECK(fixture.documents.Documents().Snapshot(instance).Value().SharesStateWith(source));
+    CHECK(fixture.documents.Documents().History(instance).Value().undoEntries == 0);
+}
+
 TEST_CASE("Queued inline review toolbar input does not act on a replacement proposal", "[editor][source][review]") {
     const bool dismiss = GENERATE(false, true);
     CAPTURE(dismiss);

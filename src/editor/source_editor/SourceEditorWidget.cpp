@@ -66,7 +66,7 @@ namespace Horo::Editor {
 
     /** @brief One editor per view; Zep owns its components, callbacks, display and denied filesystem. */
     struct SourceEditorWidget::Storage final {
-        /** @brief A unique, ordered navigation stop borrowing its description from an owned marker. */
+        /** @brief One navigation stop per change, in source order even when trimmed ranges share a start. */
         struct ReviewLocation final {
             std::size_t offset{};
             const Zep::RangeMarker *marker{};
@@ -726,8 +726,7 @@ namespace Horo::Editor {
             marker->SetRange({start, std::max(end, start + 1)});
             const auto *ownedMarker = marker.get();
             state.reviewMarkers.insert(std::move(marker));
-            if (state.reviewLocations.empty() || state.reviewLocations.back().offset != change.begin)
-                state.reviewLocations.push_back({change.begin, ownedMarker});
+            state.reviewLocations.push_back({change.begin, ownedMarker});
         }
         state.reviewStatus = SourceReviewStatus::Ready;
         ++reviewPresentationRevision_;
@@ -772,13 +771,18 @@ namespace Horo::Editor {
         const auto &locations = state.reviewLocations;
         if (ReviewStatus() != SourceReviewStatus::Ready || locations.empty())
             return false;
-        const auto caret = Selection().caret;
-        auto destination = locations.begin();
+        const auto atCaret = std::ranges::equal_range(locations, Selection().caret, {}, &Storage::ReviewLocation::offset);
+        // A trailing insertion and the following replacement can start at the same byte.
+        // Use the selected marker to step between them, otherwise navigate from the caret.
+        const auto selected = std::ranges::find(atCaret, state.reviewReadout, &Storage::ReviewLocation::marker);
+        auto destination = selected;
         if (forward) {
-            const auto next = std::ranges::upper_bound(locations, caret, {}, &Storage::ReviewLocation::offset);
-            destination = next == locations.end() ? locations.begin() : next;
+            if (selected != atCaret.end())
+                ++destination;
+            if (destination == locations.end())
+                destination = locations.begin();
         } else {
-            const auto previous = std::ranges::lower_bound(locations, caret, {}, &Storage::ReviewLocation::offset);
+            const auto previous = selected == atCaret.end() ? atCaret.begin() : selected;
             destination = std::prev(previous == locations.begin() ? locations.end() : previous);
         }
         if (!Select({destination->offset, destination->offset}))
