@@ -182,6 +182,19 @@ namespace Horo::XR {
                 REQUIRE(resources.calls.size() == prepared);
                 resources.cleanupFailed = false;
             }
+            SECTION("a throwing cleanup observer cannot release the old owner before replacement") {
+                resources.drained = true;
+                resources.onRetirement = [] {
+                    throw 1;
+                };
+                RequireFailureIdentity(XRSessionHostControl::Retire(lifecycle, frames, resources, session), XRErrors::OperationUnavailable);
+                CHECK(resources.observations == 1);
+                CHECK(resources.calls.size() == prepared);
+                CHECK(lifecycle.Snapshot().session == session);
+                REQUIRE(lifecycle.AcceptedPlan());
+                CHECK(lifecycle.AcceptedPlan()->Revision() == capabilities.Revision());
+                resources.onRetirement = {};
+            }
             SECTION("lost owner requires cleanup and never revives through Ready") {
                 REQUIRE(lifecycle.ApplyEvent(session, XRSessionEvent::SessionLost).HasValue());
                 RequireFailureIdentity(XRSessionHostControl::Retire(lifecycle, frames, resources, session), XRErrors::OperationUnavailable);

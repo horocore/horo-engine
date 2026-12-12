@@ -23,7 +23,13 @@ namespace Horo::XR::RuntimeInternal {
                                                          state == XRSessionState::Focused || frames.current_.phase != XRFramePhase::Idle)
             return Result<void>::Failure(MakeError(XRSessionErrors::TransitionInvalid));
         const XRSessionLifecycle::ResourceTransition transition{sessions};
-        const auto completed = resources.RetirementComplete(session);
+        auto completed = Result<bool>::Success(false);
+        try {
+            completed = resources.RetirementComplete(session);
+        } catch (...) {
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable,
+                                                   "XR session retirement could not be confirmed. Retry cleanup for the same owner."));
+        }
         if (completed.HasError())
             return Result<void>::Failure(completed.ErrorValue());
         if (!completed.Value() || sessions.destroyed_)
