@@ -268,6 +268,8 @@ namespace Horo::XR::OpenXRInternal {
         if (buffer.type == XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED) {
             XrEventDataSessionStateChanged state;
             std::memcpy(&state, &buffer, sizeof(state));
+            if (state.session == XR_NULL_HANDLE)
+                return RecordLoss(NativeSessionEventLoss::EventHistory);
             if (auto changed = StateChanged(state, session); changed.HasError())
                 return Result<void>::Failure(changed.ErrorValue());
             observation.exitRequested |= state.session == session && state.state == XR_SESSION_STATE_EXITING;
@@ -280,10 +282,14 @@ namespace Horo::XR::OpenXRInternal {
         } else if (buffer.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
             XrEventDataInteractionProfileChanged event;
             std::memcpy(&event, &buffer, sizeof(event));
+            if (event.session == XR_NULL_HANDLE)
+                return RecordLoss(NativeSessionEventLoss::EventHistory);
             observation.bindingsChanged |= event.session == session;
         } else if (buffer.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
             XrEventDataReferenceSpaceChangePending event;
             std::memcpy(&event, &buffer, sizeof(event));
+            if (event.session == XR_NULL_HANDLE)
+                return RecordLoss(NativeSessionEventLoss::EventHistory);
             if (event.session == session) {
                 auto evidence = ReadReferenceChange(event);
                 if (evidence.HasError()) {

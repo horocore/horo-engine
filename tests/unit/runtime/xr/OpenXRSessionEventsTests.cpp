@@ -444,6 +444,20 @@ namespace Horo::Tests::OpenXR {
             SECTION("the runtime reports lost events") {
                 f.script.loseEvents = true;
             }
+            SECTION("a session state change is missing its owner") {
+                f.script.session = XR_NULL_HANDLE;
+                f.script.Push(XR_SESSION_STATE_STOPPING);
+            }
+            SECTION("an interaction profile change is missing its owner") {
+                f.script.session = XR_NULL_HANDLE;
+                f.script.interactionProfileChanged = true;
+            }
+            SECTION("a reference space change is missing its owner") {
+                XrEventDataReferenceSpaceChangePending change{XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING};
+                change.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+                change.changeTime = 350;
+                f.script.referenceChange = change;
+            }
             SECTION("the runtime reports an unknown state for the current session") {
                 f.script.Push(XR_SESSION_STATE_UNKNOWN);
             }
