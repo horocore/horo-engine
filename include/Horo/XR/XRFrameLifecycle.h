@@ -334,6 +334,7 @@ namespace Horo::XR {
         XRViewConfigurationId configuration_{};
         XRCapabilityRevision revision_{};
         XRFrameLimits limits_{};
+        std::uint64_t frameContinuity_{};  // Captured at reservation, before the host may enter a wait.
         XRFrameSnapshot current_{};
         XRFrameId lastEnded_{};
 

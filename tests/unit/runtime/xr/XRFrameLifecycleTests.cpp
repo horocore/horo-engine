@@ -826,6 +826,40 @@ namespace Horo::XR {
             REQUIRE(frames.Snapshot().phase == XRFramePhase::Idle);
         }
 
+        TEST_CASE("A retained session cannot revive a frame reserved before Idle", "[unit][xr][frame][restart]") {
+            NoopResources resources;
+            XRSessionLifecycle sessions{resources};
+            const auto capabilities = Capabilities();
+            const auto session = Activate(sessions, capabilities);
+            XRFrameLifecycle frames{sessions};
+            REQUIRE(frames.BindConfiguration(Configuration(session), capabilities, StereoLimits) == XRFrameStatus::Ok);
+            const auto reservation = frames.ReserveWait(session);
+            REQUIRE(reservation.status == XRFrameStatus::Ok);
+            const bool lateWait = GENERATE(false, true);
+            CAPTURE(lateWait);
+            if (!lateWait)
+                REQUIRE(frames.RecordWait(Prediction(10'000), false).status == XRFrameStatus::Ok);
+
+            REQUIRE(sessions.ApplyEvent(session, XRSessionEvent::Stopping).HasValue());
+            REQUIRE(sessions.ApplyEvent(session, XRSessionEvent::Idle).HasValue());
+            REQUIRE(sessions.ApplyEvent(session, XRSessionEvent::Ready).HasValue());
+            if (lateWait)
+                REQUIRE(frames.RecordWait(Prediction(10'000), false).status == XRFrameStatus::Ok);
+            CHECK(frames.Begin(reservation.frame) == XRFrameStatus::StaleSession);
+            REQUIRE(sessions.ApplyEvent(session, XRSessionEvent::Started).HasValue());
+            CHECK(frames.Begin(reservation.frame) == XRFrameStatus::StaleSession);
+            CHECK(frames.Snapshot().phase == XRFramePhase::Waited);
+            CHECK(frames.ReserveWait(session).status == XRFrameStatus::Duplicate);
+
+            // The fake has no outstanding native work. Only explicit quiescence may retire the wait.
+            frames.ResetAfterQuiescence();
+            REQUIRE(frames.BindConfiguration(Configuration(session), capabilities, StereoLimits) == XRFrameStatus::Ok);
+            const auto fresh = Wait(frames, session, false);
+            CHECK(fresh.sequence > reservation.frame.sequence);
+            REQUIRE(frames.Begin(fresh) == XRFrameStatus::Ok);
+            REQUIRE(frames.End(fresh, 0) == XRFrameStatus::Ok);
+        }
+
         TEST_CASE("XR stopping session may finish an open frame but cannot admit another", "[unit][xr][frame]") {
             NoopResources resources;
             XRSessionLifecycle sessions{resources};

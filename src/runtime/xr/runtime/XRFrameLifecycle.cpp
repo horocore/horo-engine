@@ -69,9 +69,12 @@ namespace Horo::XR {
             return {XRFrameStatus::Unavailable, {}};
         if (current_.phase != XRFramePhase::Idle)
             return {XRFrameStatus::Duplicate, {}};
-        if (nextSequence_ == 0)
+        if (nextSequence_ == 0 || sessions_->frameContinuity_ == 0)
             return {XRFrameStatus::SequenceExhausted, {}};
 
+        if (frameContinuity_ != sessions_->frameContinuity_)
+            previousProjection_.reset();
+        frameContinuity_ = sessions_->frameContinuity_;
         const XRFrameId frame{session, configuration_, revision_, nextSequence_};
         ++nextSequence_;  // Zero after the maximum sequence permanently prevents reuse.
         current_.frame = frame;
@@ -330,7 +333,7 @@ namespace Horo::XR {
         if (!frame.IsValid())
             return XRFrameStatus::InvalidInput;
         const XRSessionSnapshot session = sessions_->Snapshot();
-        if (frame.session != session.session)
+        if (frame.session != session.session || (current_.phase != XRFramePhase::Idle && frameContinuity_ != sessions_->frameContinuity_))
             return XRFrameStatus::StaleSession;
         if (frame.capabilityRevision != session.capabilityRevision || frame.configuration != configuration_ ||
             frame.capabilityRevision != revision_)

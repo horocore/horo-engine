@@ -190,6 +190,7 @@ namespace Horo::XR {
         XRSessionId ownedSession_{};
         XRSessionSnapshot snapshot_{};
         std::optional<XRFeaturePlan> acceptedPlan_;
+        std::uint64_t frameContinuity_{};  // A retained session begins another frame lifetime after Idle.
         std::uint64_t trackingContinuity_{};  // Owner lane; zero means no further cutoffs for this session.
         std::uint32_t lastSessionGeneration_{};
         bool destroyed_{};

@@ -205,6 +205,7 @@ namespace Horo::XR {
         snapshot_.capabilityRevision = admittedPlan.Revision();
         acceptedPlan_ = admittedPlan;
         PublishState(XRSessionState::Ready);
+        frameContinuity_ = 1;
         trackingContinuity_ = 1;
         rollback.Commit();
         return Result<XRSessionId>::Success(candidate);
@@ -276,6 +277,9 @@ namespace Horo::XR {
 
     void XRSessionLifecycle::PublishState(const XRSessionState state) noexcept {
         using enum XRSessionState;
+        // Stopping still permits completing the current frame. Idle ends that obligation's lifetime.
+        if (state == Inactive && state != snapshot_.state && frameContinuity_ != 0)
+            ++frameContinuity_;
         if (state != snapshot_.state && trackingContinuity_ != 0) {
             // Unsigned exhaustion leaves zero, which rejects new cutoffs until a new session is issued.
             ++trackingContinuity_;
