@@ -76,6 +76,10 @@ namespace Horo::Examples {
         const GuardCoverObservation *best{};
         double bestCost{};
         for (const auto &observation : observations) {
+            // Ranking is meaningful only when the same authored stages supplied each candidate's facts.
+            if (observation.reachability.stage != observations.front().reachability.stage ||
+                observation.visibility.stage != observations.front().visibility.stage)
+                return Selection::Failure(MakeError(AI::AIErrors::EnvironmentQuerySchemaInvalid));
             const auto scored =
                 cover.ScoreFor(scene, observation.cover, observation.reachability, observation.visibility, contentionStage, guard);
             if (scored.HasError())

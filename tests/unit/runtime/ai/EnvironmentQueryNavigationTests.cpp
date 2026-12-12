@@ -249,6 +249,16 @@ namespace Horo::AI {
             REQUIRE(stillFree.HasValue());
             CHECK(stillFree.Value().back().filter == true);
 
+            // Both records are individually well-formed, but the cheaper one reverses the query's stage roles.
+            auto mixed = evidence;
+            mixed[1].reachability.stage = sight;
+            mixed[1].reachability.metric = 1.0;
+            mixed[1].visibility.stage = route;
+            QueryTestSupport::ExpectError(Examples::TrySelectGuardCover(cover, view, first, mixed, contention),
+                                          AIErrors::EnvironmentQuerySchemaInvalid);
+            for (const auto &candidate : candidates.Value())
+                CHECK(cover.Score(view, candidate.handle, reachable, hidden, contention).Value().back().filter == true);
+
             const auto winner = Examples::TrySelectGuardCover(cover, view, first, evidence, contention);
             REQUIRE(winner.HasValue());
             REQUIRE(winner.Value());
