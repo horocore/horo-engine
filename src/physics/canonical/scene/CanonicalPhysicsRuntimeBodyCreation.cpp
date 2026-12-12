@@ -290,7 +290,10 @@ namespace Horo::Physics::Detail {
             settings.mAngularDamping = descriptor.body.motionSafety.angularDampingPerSecond;
             settings.mMaxLinearVelocity = descriptor.body.motionSafety.maximumLinearSpeed;
             settings.mMaxAngularVelocity = descriptor.body.motionSafety.maximumAngularSpeed;
-            settings.mAllowedDOFs = ToNativeAllowedDOFs(descriptor.body.motionSafety.lockedAxes);
+            // Static bodies can reserve motion storage, which still needs a nonzero native DOF mask.
+            // A later transition to moving applies the validated replacement locks at the safe point.
+            if (descriptor.body.motion != PhysicsMotionType::Static || descriptor.body.motionSafety.lockedAxes != PhysicsAxisLock::All)
+                settings.mAllowedDOFs = ToNativeAllowedDOFs(descriptor.body.motionSafety.lockedAxes);
             settings.mIsSensor = descriptor.sensor;
             settings.mMotionQuality = quality.Value();
             // Reserve native motion storage for future static -> moving safe-point

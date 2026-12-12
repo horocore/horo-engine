@@ -1,6 +1,7 @@
 #include "Horo/Physics/PhysicsWorld.h"
 #include "PhysicsTestUtils.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <thread>
 
@@ -148,6 +149,38 @@ namespace Horo::Physics {
         REQUIRE(state.pose.translation.x > 0.0F);
         REQUIRE(state.pose.translation.y == 0.0F);
         REQUIRE(world->ReadSceneActivation().Value().staticBodies == 0);
+    }
+
+    TEST_CASE("Fully locked bodies stay static until a moving transition releases an axis", "[physics][native][activation]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(830).Value()).HasValue());
+        PhysicsSceneBodyDescriptor descriptor;
+        descriptor.body.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        descriptor.body.motionSafety.lockedAxes = PhysicsAxisLock::All;
+        descriptor.body.motion = PhysicsMotionType::Kinematic;
+        Test::RequireError(world->CreateSceneBody(descriptor), PhysicsErrors::DescriptorInvalid);
+        descriptor.body.motion = PhysicsMotionType::Dynamic;
+        descriptor.body.mass = PhysicsMass{1.0F};
+        Test::RequireError(world->PrepareSceneBodies(std::array{descriptor}), PhysicsErrors::DescriptorInvalid);
+        REQUIRE(world->ReadSceneActivation().Value().awakeMovingBodies == 0);
+
+        descriptor.body.motion = PhysicsMotionType::Static;
+        descriptor.body.mass = PhysicsNoMass{};
+        const auto body = world->CreateSceneBody(descriptor).Value();
+        REQUIRE(world->ReadSceneBodyPolicy(body).Value().motionSafety.lockedAxes == PhysicsAxisLock::All);
+        auto change = WakeCommand(body, 1);
+        change.bodyMutation->motion = PhysicsMotionType::Dynamic;
+        change.bodyMutation->mass = PhysicsMass{1.0F};
+        Test::RequireError(world->QueueStructuralCommand(change), PhysicsErrors::DescriptorInvalid);
+        REQUIRE(world->ReadSceneActivation().Value().staticBodies == 1);
+        change.bodyMutation->motionSafety = PhysicsMotionSafety{.lockedAxes = PhysicsAxisLock::TranslationX};
+        REQUIRE(world->QueueStructuralCommand(change).HasValue());
+        Tick(*world, 1);
+        const auto current = world->ReadSceneBodyReconciliation(body).Value();
+        CHECK(current.policy.motion == PhysicsMotionType::Dynamic);
+        CHECK(current.policy.motionSafety.lockedAxes == PhysicsAxisLock::TranslationX);
+        CHECK(current.state.linearVelocity.y < 0.0F);
     }
 
     TEST_CASE("Initial sleep rejects unsafe or unknown requests without admitting a body", "[physics][native][activation]") {

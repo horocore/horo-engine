@@ -293,9 +293,6 @@ namespace Horo::Physics::Detail {
             if (desired.motionSafety.maximumDepenetrationSpeed != body.policy.motionSafety.maximumDepenetrationSpeed)
                 return Result<void>::Failure(
                     MakeError(PhysicsErrors::OperationUnsupported, "Per-body depenetration speed cannot be changed by this solver."));
-            if (desired.motion != PhysicsMotionType::Static && desired.motionSafety.lockedAxes == PhysicsAxisLock::All)
-                return Result<void>::Failure(
-                    MakeError(PhysicsErrors::DescriptorInvalid, "A moving body cannot lock all translation and rotation axes."));
             if (const auto mass = PrepareMutationMass(body, *shape, desired); mass.HasError())
                 return Result<void>::Failure(mass.ErrorValue());
             return Result<void>::Success();
