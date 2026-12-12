@@ -324,6 +324,51 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.native.owner.Close().HasValue());
     }
 
+    TEST_CASE("Light startup retires a grant when the authorization callback invalidates the session", "[unit][xr][native][lighting]") {
+        LightFixture fixture;
+        fixture.native.census.lightEstimationSupport = XR_TRUE;
+        fixture.Create();
+        auto &owner = fixture.native.owner;
+        const auto invalidate = [&] {
+            fixture.native.native.stale = true;
+        };
+        bool created = true;
+        SECTION("before estimator creation") {
+            created = false;
+            fixture.native.census.onLightProperties = [&] {
+                fixture.onAuthorize = invalidate;
+            };
+        }
+        SECTION("before estimator publication") {
+            fixture.script.onCreate = [&] {
+                fixture.onAuthorize = invalidate;
+            };
+            fixture.script.failRetirement = GENERATE(false, true);
+        }
+        const auto result = fixture.Start(fixture.scope);
+        REQUIRE(result.HasError());
+        CHECK(ErrorChainContains(result.ErrorValue(), XRErrors::CapabilityStale.domain, XRErrors::CapabilityStale.code));
+        CHECK(fixture.script.createCalls == (created ? 1U : 0U));
+        CHECK(fixture.script.retireCalls == (created ? 1U : 0U));
+        CHECK(fixture.script.live == fixture.script.failRetirement);
+        fixture.onAuthorize = {};
+        fixture.native.census.onLightProperties = {};
+        fixture.script.onCreate = {};
+        fixture.native.native.stale = false;
+        if (fixture.script.failRetirement) {
+            REQUIRE(owner.NeedsLightRetirement(fixture.scope));
+            RequireFailureIdentity(fixture.Advance(100), XRErrors::OperationUnavailable);
+            CHECK(fixture.script.sampleCalls == 0);
+            fixture.script.failRetirement = false;
+            REQUIRE(owner.StopLightEstimation(fixture.scope).HasValue());
+        }
+        RequireFailureIdentity(fixture.Start(fixture.scope), XRErrors::IdentityStale);
+        fixture.scope.grant = IdentityValue<XRLightEstimateGrant>(2);
+        REQUIRE(fixture.Start(fixture.scope).HasValue());
+        REQUIRE(fixture.Advance(100).Value());
+        REQUIRE(owner.Close().HasValue());
+    }
+
     TEST_CASE("Light authorization cannot publish after it invalidates native session admission", "[unit][xr][native][lighting]") {
         LightFixture fixture;
         fixture.native.census.lightEstimationSupport = XR_TRUE;

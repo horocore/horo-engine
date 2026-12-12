@@ -161,7 +161,16 @@ namespace Horo::XR::OpenXRInternal {
             const auto &denied = XRErrors::PermissionDenied;
             const bool nativeDenial = step.HasError() && ErrorChainContains(step.ErrorValue(), denied.domain, denied.code);
             const bool allowed = AllowsLight(authorization, scope) && !light_.withdrawn;
-            if (allowed && !nativeDenial)
+            // The permission callback can invalidate the session while still returning consent.
+            if (allowed && step.HasValue()) {
+                auto current = Validate(scope.session);
+                if (current.HasError()) {
+                    lastLightGrant_ = scope.grant;
+                    RevokeLightEstimation();
+                    return current;
+                }
+            }
+            if (allowed && !light_.withdrawn && !nativeDenial)
                 return step;
             lastLightGrant_ = scope.grant;
             RevokeLightEstimation();
