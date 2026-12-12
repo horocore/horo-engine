@@ -20,17 +20,12 @@ namespace Horo::Editor {
 namespace Horo::Editor::Theme {
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Palette — exact match for the CSS custom properties in the HTML mockups:
-    //   --bg0 #0a0c0f   --bg1 #12151a   --bg2 #181c21   --bg3 #1f242b
-    //   --hover #232830 --bd #2a2f37    --bd2 #3a4049
-    //   --txt #e8e4d9   --mut #9a958a   --dim #5e5b54
-    //   --a #04A5FC     --ok #5fb88a    --warn #e8a33d  --err #d4524a
-    //
+    // Palette values follow the active context and its accessibility settings.
     // These read from the active DesignTokens so theme switching
     // affects all custom-drawn editor UI, not just ImGui native widgets.
     // ─────────────────────────────────────────────────────────────────────────
 
-    /** @brief Returns the active (theme-aware) design token set. */
+    /** @brief Returns the active design tokens. The reference expires with the owning ImGui context. */
     [[nodiscard]] const DesignSystem::DesignTokens &GetActiveTokens();
 
     [[nodiscard]] inline ImVec4 Bg0() {
@@ -433,7 +428,7 @@ namespace Horo::Editor::Theme {
         bool isBuiltIn = true; /**< Whether the entry ships with Horo. */
     };
 
-    /** @brief Returns the list of all discovered themes (built-in + custom). */
+    /** @brief Returns built-in and custom themes for the current context. The reference expires with that context. */
     [[nodiscard]] const std::vector<ThemeEntry> &GetThemeList();
 
     /** @brief Rebuilds builtin themes and scans explicitly supplied UTF-8 resource roots.

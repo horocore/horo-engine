@@ -176,6 +176,61 @@ TEST_CASE("Editor scale follows logical DPI without rescaling the framebuffer or
     CHECK(Theme::TextPx::Label() == originalLabel);
 }
 
+TEST_CASE("Editor accessibility restores the original context after another theme is active", "[unit][editor][gui][theme]") {
+    using namespace Horo::Editor;
+    Tests::HeadlessEditorGuiFixture imgui;
+    auto *const original = ImGui::GetCurrentContext();
+    auto &style = ImGui::GetStyle();
+    Theme::Apply(style);
+    Theme::SelectThemeByIndex(2);
+    const auto background = style.Colors[ImGuiCol_WindowBg].x;
+    Theme::ApplyVisualPreferences({.highContrast = true, .reduceMotion = true});
+    Theme::ApplyUiScale(150, 1.0F);
+    const auto padding = style.FramePadding.x;
+
+    auto *const other = ImGui::CreateContext();
+    ImGui::SetCurrentContext(other);
+    CHECK(Theme::GetActiveTokens().sizes.uiScale == 1.0F);
+    Theme::Apply(ImGui::GetStyle());
+    Theme::ApplyUiScale(75, 1.0F);
+    ImGui::SetCurrentContext(original);
+    CHECK(Theme::GetActiveTokens().sizes.uiScale == 1.5F);
+    CHECK(Theme::GetActiveThemeIndex() == 2);
+    CHECK(Theme::GetVisualPreferences().highContrast);
+    CHECK(Theme::GetActiveTokens().motion.reduceMotion);
+    ImGui::DestroyContext(other);
+    Theme::ApplyVisualPreferences({});
+    Theme::ApplyUiScale(150, 1.0F);
+    CHECK(style.FramePadding.x == padding);
+    CHECK(style.Colors[ImGuiCol_WindowBg].x == background);
+    CHECK(Theme::Bg0().x == background);
+}
+
+TEST_CASE("Editor accessibility reapplies the typography floor when only the default font changes", "[unit][editor][gui][theme]") {
+    using namespace Horo::Editor;
+    Tests::HeadlessEditorGuiFixture imgui;
+    auto &io = ImGui::GetIO();
+    io.Fonts->Clear();
+    ImFontConfig config;
+    config.SizePixels = 24.0F;
+    auto *const large = io.Fonts->AddFontDefault(&config);
+    config.SizePixels = 13.0F;
+    auto *const small = io.Fonts->AddFontDefault(&config);
+    REQUIRE(io.Fonts->Build());
+    io.FontDefault = large;
+    Theme::Apply(ImGui::GetStyle());
+    Theme::ApplyUiScale(75, 1.0F);
+    const auto padding = ImGui::GetStyle().FramePadding.x;
+    CHECK(large->FontSize * io.FontGlobalScale == 18.0F);
+    io.FontDefault = small;
+    Theme::ApplyUiScale(75, 1.0F);
+    CHECK(small->FontSize * io.FontGlobalScale == 16.0F);
+    io.FontDefault = large;
+    Theme::ApplyUiScale(75, 1.0F);
+    CHECK(large->FontSize * io.FontGlobalScale == 18.0F);
+    CHECK(ImGui::GetStyle().FramePadding.x == padding);
+}
+
 TEST_CASE("Startup typography uses the configured font size before the atlas is built", "[unit][editor][gui][theme]") {
     using namespace Horo::Editor;
     Tests::HeadlessEditorGuiFixture imgui;
