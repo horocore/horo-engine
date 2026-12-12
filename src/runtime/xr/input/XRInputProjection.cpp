@@ -1,6 +1,7 @@
 #include "Horo/XR/XRInputProjection.h"
 
 #include "Horo/XR/XRErrors.h"
+#include "XRControllerRole.h"
 
 #include <algorithm>
 #include <bitset>
@@ -47,6 +48,9 @@ namespace Horo::XR {
         for (const auto &binding : plan.bindings) {
             if (binding.role >= XRTrackedDeviceRole::Count || ActionKind(binding.valueType) == XRTrackedActionKind::Count)
                 return Result<XRInputProjection>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+            if (!BindingInternal::Controller(binding.role))
+                return Result<XRInputProjection>::Failure(
+                    MakeError(XRErrors::OperationUnsupported, "XR bindings support explicit controller roles."));
             schemas.push_back({.id = binding.action, .valueType = binding.valueType, .context = binding.context});
         }
         auto registered = port.RegisterSource(schemas);

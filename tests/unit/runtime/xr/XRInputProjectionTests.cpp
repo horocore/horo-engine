@@ -96,6 +96,51 @@ namespace Horo::XR {
         CHECK_FALSE(fixture.router.ReadAction(fixture.context, fixture.action.id).pressed);
     }
 
+    TEST_CASE("XR analog plans require a controller role before reserving an Input source", "[unit][xr][input]") {
+        ProjectionFixture fixture;
+        const Input::ActionDescriptor stick{Input::ActionId{"stick"}, Input::ActionValueType::Axis2D, fixture.action.context};
+        const Input::ActionDescriptor trigger{Input::ActionId{"trigger"}, Input::ActionValueType::Axis1D, fixture.action.context};
+        REQUIRE(fixture.router.SetActionMap({stick, trigger}).HasValue());
+        const auto assigned = fixture.router.ActionCollectionForPlayer(fixture.context, Input::PlayerId{7});
+        REQUIRE(assigned.HasValue());
+        const auto &port = assigned.Value();
+        SECTION("left controller") {}
+        SECTION("right controller") {
+            fixture.device.role = XRTrackedDeviceRole::RightController;
+        }
+        XRResolvedActionBindings plan{1,
+                                      {{stick.id, stick.context, stick.valueType, {1}, fixture.device.role},
+                                       {trigger.id, trigger.context, trigger.valueType, {1}, fixture.device.role}}};
+        for (const auto role : {XRTrackedDeviceRole::Head, XRTrackedDeviceRole::GenericTracker, XRTrackedDeviceRole::LeftHand,
+                                XRTrackedDeviceRole::RightHand}) {
+            CAPTURE(role);
+            plan.bindings.back().role = role;
+            const auto rejected = XRInputProjection::Prepare(port, plan);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == XRErrors::OperationUnsupported.code.Value());
+        }
+        plan.bindings.back().role = fixture.device.role;
+        const auto projection = XRInputProjection::Create(port, fixture.session, plan, 4);
+        REQUIRE(projection.HasValue());
+        const std::array actions{XRTrackedActionRecord{fixture.device.id, 0, XRTrackedActionKind::Vector2, true, -1.0F, 0.5F},
+                                 XRTrackedActionRecord{fixture.device.id, 1, XRTrackedActionKind::Scalar, true, 0.75F, 0}};
+        const auto snapshot = fixture.SnapshotWithActions(actions);
+        fixture.collector.BeginFrame(1);
+        auto opened = port.Begin(fixture.collector.Commit());
+        REQUIRE(opened.HasValue());
+        auto frame = std::move(opened).Value();
+        REQUIRE(projection.Value().Append(*snapshot, fixture.session, fixture.revision, fixture.origin, 4, frame).HasValue());
+        REQUIRE(frame.Commit().HasValue());
+        const auto movement = port.ReadCollectedAxis(stick.id);
+        const auto pressure = port.ReadCollectedAxis(trigger.id);
+        REQUIRE(movement.has_value());
+        REQUIRE(pressure.has_value());
+        CHECK(movement->x == -1.0F);
+        CHECK(movement->y == 0.5F);
+        CHECK(pressure->x == 0.75F);
+        CHECK(pressure->y == 0.0F);
+    }
+
     TEST_CASE("XR projection refuses stale plan and session provenance before any Input candidate escapes", "[unit][xr][input]") {
         ProjectionFixture fixture;
         auto port = fixture.Port();

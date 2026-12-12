@@ -1,11 +1,15 @@
 #include "Horo/XR/XRActionBindings.h"
 
+#include "XRControllerRole.h"
+
 #include <algorithm>
 #include <limits>
 #include <memory>
 
 namespace Horo::XR {
     namespace {
+        using BindingInternal::Controller;
+
         /** @brief Creates a stable XR diagnostic while preserving actionable binding context. */
         Result<void> Invalid(const char *message) {
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid, message));
@@ -14,11 +18,6 @@ namespace Horo::XR {
         /** @brief Rejects semantic conflicts and incompatible persisted overrides. */
         Result<void> Incompatible(const char *message) {
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, message));
-        }
-
-        /** @brief Restricts this initial binding contract to explicit controller roles. */
-        bool Controller(const XRTrackedDeviceRole role) noexcept {
-            return role == XRTrackedDeviceRole::LeftController || role == XRTrackedDeviceRole::RightController;
         }
 
         /** @brief Checks the existing canonical Input action value vocabulary. */
