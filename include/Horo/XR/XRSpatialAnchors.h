@@ -129,7 +129,8 @@ namespace Horo::XR {
 
         /** @brief Atomically activates or replaces the provider and access scope after complete validation.
          * @param scope Admitted target space, provider incarnation and unique host grant. Within a session the provider, origin
-         * and generation of the same space slot cannot regress.
+         * and generation of the same space slot cannot regress. At most XRHardLimits::MaximumSpaces distinct slot indices
+         * can be admitted per session, including previously withdrawn scopes.
          * @param limits Finite host-approved limits.
          * @param support Selected provider's current support and permission evidence.
          * @return Success invalidates old anchors. Failure leaves the old admission intact. */
@@ -172,6 +173,12 @@ namespace Horo::XR {
     private:
         friend class XRAnchorPersistence;
 
+        /** @brief Keeps only identity metadata for each admitted space, never pose or localization data. */
+        struct SpaceStamp final {
+            Horo::Handle<XRSpaceSlotTag> slot;
+            XRSpaceKind kind{};
+        };
+
         struct Slot final {
             XRSpatialAnchorId id;
             XRAnchorObservation observation;
@@ -189,6 +196,7 @@ namespace Horo::XR {
         std::uint64_t continuity_{};
         std::uint32_t lastSlotGeneration_{};
         std::optional<XRAnchorWithdrawal> withdrawal_;
+        std::array<SpaceStamp, XRHardLimits::MaximumSpaces> spaces_{};
         std::array<Slot, MaximumAnchors> slots_{};
     };
 }  // namespace Horo::XR

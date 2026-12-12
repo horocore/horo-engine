@@ -2,6 +2,7 @@
 
 #include "Horo/XR/XRSessionErrors.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -37,16 +38,6 @@ namespace Horo::XR {
             return scope.grant.IsValid() && scope.provider.IsValid() && space.id.IsValid() && space.worldOriginRevision.IsValid() &&
                    space.convention == XRCoordinateConvention::RightHandedYUpNegativeZForward &&
                    (space.kind == XRSpaceKind::Local || space.kind == XRSpaceKind::Stage || space.kind == XRSpaceKind::World);
-        }
-
-        /** @brief A new grant cannot restore a retired producer or an older incarnation of the current space slot. */
-        bool RegressesScope(const XRAnchorScope &candidate, const XRAnchorScope &current) noexcept {
-            if (candidate.space.id.session != current.space.id.session)
-                return false;
-            const auto &next = candidate.space.id.slot;
-            const auto &prior = current.space.id.slot;
-            return candidate.provider < current.provider || candidate.space.worldOriginRevision < current.space.worldOriginRevision ||
-                   (next.index == prior.index && next.generation < prior.generation);
         }
 
         /** @brief Rejects absent, non-finite or unnormalized transforms and payload on location-loss states. */
@@ -97,11 +88,27 @@ namespace Horo::XR {
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
         if (limits.maximumAnchors > MaximumAnchors || lifecycle.trackingContinuity_ == 0)
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
-        if (scope.grant <= scope_.grant || RegressesScope(scope, scope_))
+        const bool sameSession = scope.space.id.session == scope_.space.id.session;
+        if (scope.grant <= scope_.grant ||
+            (sameSession && (scope.provider < scope_.provider || scope.space.worldOriginRevision < scope_.space.worldOriginRevision)))
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         if (const auto available = CheckSupport(support); available.HasError())
             return available;
 
+        // Slot indices are opaque. Keep the highest generation even when a grant temporarily uses another space.
+        const auto slot = scope.space.id.slot;
+        if (!sameSession)
+            spaces_ = {};
+        const auto stamp = std::ranges::find_if(spaces_, [&](const SpaceStamp &prior) {
+            return !prior.slot.IsValid() || prior.slot.index == slot.index;
+        });
+        if (stamp == spaces_.end())
+            return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
+        if (stamp->slot.IsValid() &&
+            (slot.generation < stamp->slot.generation || (slot.generation == stamp->slot.generation && scope.space.kind != stamp->kind)))
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+
+        *stamp = {slot, scope.space.kind};
         slots_ = {};
         scope_ = scope;
         limits_ = limits;

@@ -201,6 +201,52 @@ namespace Horo::XR {
         REQUIRE(fixture.anchors.Activate(fixture.Scope(3), Limits, XRCapabilityState::Available).HasValue());
     }
 
+    TEST_CASE("XR anchor scope retains space generations across intervening grants", "[xr][anchors]") {
+        Fixture fixture;
+        auto first = fixture.Scope();
+        first.space.id.slot = {400, 3};
+        REQUIRE(fixture.anchors.Activate(first, Limits, XRCapabilityState::Available).HasValue());
+        REQUIRE(fixture.anchors.Withdraw(first, XRAnchorWithdrawal::AccessRevoked).HasValue());
+        const auto second = fixture.Scope(2);
+        REQUIRE(fixture.anchors.Activate(second, Limits, XRCapabilityState::Available).HasValue());
+        const auto id = Value(fixture.anchors.Create(second, At(50)));
+        REQUIRE(fixture.anchors.Publish(second, id, Localized(60)).HasValue());
+
+        auto delayed = fixture.Scope(3);
+        delayed.space = first.space;
+        SECTION("an older incarnation of the first space cannot return") {
+            --delayed.space.id.slot.generation;
+        }
+        SECTION("an existing incarnation cannot change space kind") {
+            delayed.space.kind = XRSpaceKind::Stage;
+        }
+        RequireFailureIdentity(fixture.anchors.Activate(delayed, Limits, XRCapabilityState::Available), XRErrors::IdentityStale);
+        CHECK(Value(fixture.anchors.Read(second, id, At(61))).Observation().state == XRAnchorLocalization::Localized);
+        delayed.space.id.slot.generation = 4;
+        REQUIRE(fixture.anchors.Activate(delayed, Limits, XRCapabilityState::Available).HasValue());
+        RequireFailureIdentity(fixture.anchors.Read(second, id, At(62)), XRErrors::IdentityStale);
+    }
+
+    TEST_CASE("XR anchor space history never evicts an admitted slot to make room", "[xr][anchors]") {
+        Fixture fixture;
+        constexpr auto capacity = XRHardLimits::MaximumSpaces;
+        for (std::uint32_t index = 0; index < capacity; ++index) {
+            auto scope = fixture.Scope(index + 1);
+            scope.space.id.slot = {index, 2};
+            REQUIRE(fixture.anchors.Activate(scope, Limits, XRCapabilityState::Available).HasValue());
+        }
+        auto next = fixture.Scope(capacity + 1);
+        next.space.id.slot.index = capacity;
+        RequireFailureIdentity(fixture.anchors.Activate(next, Limits, XRCapabilityState::Available), XRErrors::CapacityExceeded);
+        next.space.id.slot.index = 0;
+        RequireFailureIdentity(fixture.anchors.Activate(next, Limits, XRCapabilityState::Available), XRErrors::IdentityStale);
+        next.space.id.slot.generation = 3;
+        REQUIRE(fixture.anchors.Activate(next, Limits, XRCapabilityState::Available).HasValue());
+
+        fixture.session = fixture.ActivateSession(2);
+        REQUIRE(fixture.anchors.Activate(fixture.Scope(capacity + 2), Limits, XRCapabilityState::Available).HasValue());
+    }
+
     TEST_CASE("XR canonical focus, idle, runtime replacement and shutdown fence live anchors", "[xr][anchors]") {
         Fixture fixture;
         const auto original = fixture.Scope();
