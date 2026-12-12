@@ -97,6 +97,25 @@ namespace Horo::WorldCook::Detail {
             }
             return Result<void>::Success();
         }
+
+        /** @brief Joins verified external envelopes with unique chunk membership for per-cell admission. */
+        Result<ReleaseAssets> IndexReleaseAssets(std::span<Assets::AssetCookManifestEntry> external, const Assets::AssetChunkPlan &plan,
+                                                 const CancellationToken &cancellation) {
+            ReleaseAssets assets;
+            if (external.empty())
+                return Result<ReleaseAssets>::Success(std::move(assets));
+            std::ranges::sort(external, {}, &Assets::AssetCookManifestEntry::assetId);
+            for (const auto &chunk : plan.Chunks()) {
+                if (cancellation.IsCancellationRequested())
+                    return Result<ReleaseAssets>::Failure(MakeError(Errors::Cancelled));
+                for (const auto id : chunk.assets) {
+                    const auto entry = std::ranges::lower_bound(external, id, {}, &Assets::AssetCookManifestEntry::assetId);
+                    if (entry != external.end() && entry->assetId == id)
+                        assets.emplace(id, ReleaseAsset{std::move(entry->assetType), chunk.id});
+                }
+            }
+            return Result<ReleaseAssets>::Success(std::move(assets));
+        }
     }  // namespace
 
     /** @copydoc PrepareInventory */
@@ -183,8 +202,10 @@ namespace Horo::WorldCook::Detail {
     }
 
     /** @copydoc ValidateReleaseCoverage */
-    Result<void> ValidateReleaseCoverage(const SourceCapture &source, const ReleaseCapture &release, const ArtifactViews &artifacts,
-                                         const PublicationLimits &limits, const CancellationToken &cancellation) {
+    Result<ReleaseAssets> ValidateReleaseCoverage(const SourceCapture &source, const ReleaseCapture &release,
+                                                  const ArtifactViews &artifacts, const PublicationLimits &limits,
+                                                  const CancellationToken &cancellation) {
+        using Output = Result<ReleaseAssets>;
         Assets::AssetCookGenerationContents inventory;
         std::size_t total{};
         const auto add = [&](const Assets::AssetId id, const Assets::AssetTypeId &type, const std::span<const std::byte> bytes) {
@@ -196,37 +217,41 @@ namespace Horo::WorldCook::Detail {
             return Result<void>::Success();
         };
         if (auto result = add(release.indexArtifact, release.types.index, artifacts.index); result.HasError())
-            return result;
+            return Output::Failure(result.ErrorValue());
         if (auto result = add(release.dependencyArtifact, release.types.dependencies, artifacts.dependencies); result.HasError())
-            return result;
+            return Output::Failure(result.ErrorValue());
         for (const auto &cell : artifacts.cells) {
             if (cancellation.IsCancellationRequested())
-                return Result<void>::Failure(MakeError(Errors::Cancelled));
+                return Output::Failure(MakeError(Errors::Cancelled));
             if (auto result = add(cell.id, release.types.cell, cell.bytes); result.HasError())
-                return result;
+                return Output::Failure(result.ErrorValue());
         }
+        const auto generated = inventory.entries.size();
         for (const auto &bytes : release.baseArtifacts) {
             if (cancellation.IsCancellationRequested())
-                return Result<void>::Failure(MakeError(Errors::Cancelled));
+                return Output::Failure(MakeError(Errors::Cancelled));
             if (bytes.size() > limits.maximumTotalArtifactBytes - total)
-                return Result<void>::Failure(MakeError(Errors::CapacityExceeded));
+                return Output::Failure(MakeError(Errors::CapacityExceeded));
             auto decoded = Assets::DecodeCookedArtifact(bytes, limits.assets);
             if (decoded.HasError())
-                return Result<void>::Failure(decoded.ErrorValue());
+                return Output::Failure(decoded.ErrorValue());
             if (decoded.Value().target != release.target)
-                return Result<void>::Failure(MakeError(Errors::Stale));
+                return Output::Failure(MakeError(Errors::Stale));
             // The mount excludes generated world roles from its ordinary base asset inventory.
             const auto &type = decoded.Value().type;
             if (type == release.types.index || type == release.types.dependencies || type == release.types.cell)
-                return Result<void>::Failure(MakeError(Errors::Invalid));
+                return Output::Failure(MakeError(Errors::Invalid));
             if (auto result = add(decoded.Value().id, decoded.Value().type, std::as_bytes(std::span{bytes})); result.HasError())
-                return result;
+                return Output::Failure(result.ErrorValue());
             if (auto tiles = ValidateNavigationEnvelope(source, decoded.Value(), inventory.entries.back().artifactHash, limits);
                 tiles.HasError())
-                return tiles;
+                return Output::Failure(tiles.ErrorValue());
         }
         if (auto bindings = ValidateBaseBindings(source, release); bindings.HasError())
-            return bindings;
-        return ValidateInventory(source, release, inventory, limits);
+            return Output::Failure(bindings.ErrorValue());
+        if (auto valid = ValidateInventory(source, release, inventory, limits); valid.HasError())
+            return Output::Failure(valid.ErrorValue());
+
+        return IndexReleaseAssets(std::span{inventory.entries}.subspan(generated), release.packages, cancellation);
     }
 }  // namespace Horo::WorldCook::Detail

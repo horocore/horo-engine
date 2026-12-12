@@ -142,11 +142,10 @@ namespace Horo::WorldCook {
             return Result<void>::Success();
         }
 
-        /** @brief Reconstructs the sole manifest authority and admits the complete hard package closure. */
-        Result<CookedWorldIndexManifest> AdmitManifest(const SourceCapture &source, const ReleaseCapture &release,
-                                                       const ArtifactViews &artifacts, const DecodedWorldIndex &index,
-                                                       const DecodedWorldDependencies &dependencies, const PublicationLimits &limits,
-                                                       const CancellationToken &cancellation) {
+        /** @brief Reconstructs the sole manifest authority from independently verified metadata and hard edges. */
+        Result<CookedWorldIndexManifest> AdmitManifest(const SourceCapture &source, const ArtifactViews &artifacts,
+                                                       const DecodedWorldIndex &index, const DecodedWorldDependencies &dependencies,
+                                                       const PublicationLimits &limits, const CancellationToken &cancellation) {
             auto expectedDependencies = EncodeWorldDependencyArtifact(index, source.assignments, source.placements, source.dependencies,
                                                                       limits.dependencies, cancellation);
             if (expectedDependencies.HasError())
@@ -162,10 +161,6 @@ namespace Horo::WorldCook {
                 return Result<CookedWorldIndexManifest>::Failure(expectedIndex.ErrorValue());
             if (!std::ranges::equal(expectedIndex.Value().bytes, artifacts.index))
                 return Result<CookedWorldIndexManifest>::Failure(MakeError(Errors::Stale));
-            if (auto packages = WorldPackageChunkAssignment::Create(manifest.Value(), release.packages, release.binding,
-                                                                    release.baseManifest, limits.packages);
-                packages.HasError())
-                return Result<CookedWorldIndexManifest>::Failure(packages.ErrorValue());
             return Result<CookedWorldIndexManifest>::Success(std::move(manifest).Value());
         }
 
@@ -191,6 +186,24 @@ namespace Horo::WorldCook {
             return Result<Payloads>::Success(std::move(payloads));
         }
 
+        /** @brief Requires every decoded Scene dependency in the cell's actual hard package closure. */
+        Result<void> CheckCellAssets(const Payloads &payloads, const WorldPackageChunkAssignment &packages,
+                                     const Detail::ReleaseAssets &assets, const CancellationToken &cancellation) {
+            for (std::size_t index = 0; index < payloads.size(); ++index) {
+                if (cancellation.IsCancellationRequested())
+                    return Result<void>::Failure(MakeError(Errors::Cancelled));
+                // Both the decoded payloads and the package assignments follow canonical manifest order.
+                const auto required = packages.Requirements(index);
+                for (const auto &dependency : payloads[index]->Definition().AssetDependencies()) {
+                    const auto found = assets.find(dependency.id);
+                    if (found == assets.end() || found->second.type != dependency.expectedType ||
+                        !std::ranges::binary_search(required, found->second.chunk))
+                        return Result<void>::Failure(
+                            MakeError(Errors::Invalid, "Missing or incompatible cell asset " + dependency.id.ToString()));
+                }
+            }
+            return Result<void>::Success();
+        }
     }  // namespace
 
     /** @copydoc ValidateWorldCookArtifacts */
@@ -204,7 +217,8 @@ namespace Horo::WorldCook {
         if (!source.sourceRevision || !limits.maximumTotalArtifactBytes || !limits.maximumObjectBindings ||
             !limits.semantic.maximumDiagnostics || source.objects.size() > limits.maximumObjectBindings)
             return Result<ValidationReport>::Failure(MakeError(Errors::Invalid));
-        if (auto inventory = Detail::ValidateReleaseCoverage(source, release, artifacts, limits, cancellation); inventory.HasError()) {
+        auto inventory = Detail::ValidateReleaseCoverage(source, release, artifacts, limits, cancellation);
+        if (inventory.HasError()) {
             if (cancellation.IsCancellationRequested())
                 return Result<ValidationReport>::Failure(MakeError(Errors::Cancelled));
             return FindingReport(source, cancellation, inventory.ErrorValue(), "world.build.missing_package_content");
@@ -215,13 +229,19 @@ namespace Horo::WorldCook {
         auto dependencies = DecodeWorldDependencyArtifact(artifacts.dependencies, index.Value(), limits.dependencies, cancellation);
         if (dependencies.HasError())
             return FindingReport(source, cancellation, dependencies.ErrorValue(), "world.build.corrupt_dependencies");
-        auto manifest = AdmitManifest(source, release, artifacts, index.Value(), dependencies.Value(), limits, cancellation);
+        auto manifest = AdmitManifest(source, artifacts, index.Value(), dependencies.Value(), limits, cancellation);
         if (manifest.HasError())
             return FindingReport(source, cancellation, manifest.ErrorValue(), "world.build.invalid_world_artifacts");
+        auto packages = WorldPackageChunkAssignment::Create(manifest.Value(), release.packages, release.binding, release.baseManifest,
+                                                             limits.packages);
+        if (packages.HasError())
+            return FindingReport(source, cancellation, packages.ErrorValue(), "world.build.invalid_world_artifacts");
         auto decodedCells = DecodeWorldCells(source, artifacts, manifest.Value(), limits, cancellation);
         if (decodedCells.HasError())
             return FindingReport(source, cancellation, decodedCells.ErrorValue(), "world.build.corrupt_or_missing_cell");
         const auto &payloads = decodedCells.Value();
+        if (auto required = CheckCellAssets(payloads, packages.Value(), inventory.Value(), cancellation); required.HasError())
+            return FindingReport(source, cancellation, required.ErrorValue(), "world.build.missing_package_content");
         std::vector<Runtime::WorldBuildCell> cells;
         for (const auto &payload : payloads)
             cells.emplace_back(payload->Identity(), std::nullopt);
