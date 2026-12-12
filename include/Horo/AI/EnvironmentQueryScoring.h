@@ -130,7 +130,8 @@ namespace Horo::AI {
 
         /**
          * @brief Sorts caller-owned scores and returns a bounded prefix of eligible candidates.
-         * @param candidates Mutable result scratch. Duplicate or out-of-range indexes are rejected before sorting.
+         * @param candidates Mutable result scratch. Invalid statuses, score keys and duplicate or out-of-range indexes are rejected before
+         * sorting.
          * @param bestCount Desired non-zero maximum winners.
          * @return A borrowed winning prefix or a typed limit/invalid failure.
          */

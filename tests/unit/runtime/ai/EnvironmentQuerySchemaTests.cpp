@@ -262,6 +262,13 @@ namespace Horo::AI {
                         AIErrors::EnvironmentQuerySchemaInvalid);
             std::array duplicate{eligible, eligible};
             ExpectError(scoring.Value().SelectBest(duplicate, 1), AIErrors::EnvironmentQueryIdentityConflict);
+            auto unknown = failed;
+            unknown.status = static_cast<QueryScoreStatus>(255);
+            std::array malformed{unknown, eligible};
+            ExpectError(scoring.Value().SelectBest(malformed, 1), AIErrors::EnvironmentQuerySchemaInvalid);
+            CHECK(malformed.front().itemIndex == unknown.itemIndex);
+            CHECK(malformed.front().status == unknown.status);
+            CHECK(malformed.back().itemIndex == eligible.itemIndex);
         }
 
         TEST_CASE("EQS geometric distances preserve local precision across the canonical world range", "[unit][ai][eqs][scoring]") {

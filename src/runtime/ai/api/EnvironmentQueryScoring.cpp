@@ -280,7 +280,8 @@ namespace Horo::AI {
             return Selection::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
         std::bitset<EnvironmentQuerySchemaLimits::MaximumResults> seen;
         for (const auto &candidate : candidates) {
-            if (candidate.itemIndex >= EnvironmentQuerySchemaLimits::MaximumResults || candidate.scoreKey > ScoreKeyScale)
+            if (candidate.itemIndex >= EnvironmentQuerySchemaLimits::MaximumResults || candidate.scoreKey > ScoreKeyScale ||
+                candidate.status > QueryScoreStatus::InvalidScore)
                 return Selection::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
             if (seen.test(candidate.itemIndex))
                 return Selection::Failure(MakeError(AIErrors::EnvironmentQueryIdentityConflict));
