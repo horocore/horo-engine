@@ -218,7 +218,8 @@ namespace Horo::XR {
         REQUIRE(snapshot.HasValue());
         XRContactPinchGesturePolicy contact;
         const auto before = Tests::AllocationProbe::Count();
-        const auto gestures = DeriveXRHandGestures(snapshot.Value(), fixture.session, descriptor.revision, Origin(), contact);
+        const auto gestures =
+            DeriveXRHandGestures(snapshot.Value(), fixture.session, descriptor.revision, descriptor.worldOriginRevision, contact);
         const auto after = Tests::AllocationProbe::Count();
         REQUIRE(gestures.HasValue());
         CHECK(before == after);

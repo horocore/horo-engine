@@ -108,8 +108,9 @@ namespace Horo::XR::RuntimeInternal {
     TEST_CASE("XRRuntime joins native source observations to the sole device issuer without allocation", "[xr][tracking-owner]") {
         PublicationFixture fixture;
         const std::array sources{fixture.Source(XRTrackedDeviceRole::Head), fixture.Source(XRTrackedDeviceRole::LeftController)};
+        const auto time = fixture.Request().time;
         const auto before = Tests::AllocationProbe::Count();
-        const auto observed = fixture.owner.ObserveSources(fixture.Request().time, sources);
+        const auto observed = fixture.owner.ObserveSources(time, sources);
         const auto after = Tests::AllocationProbe::Count();
         REQUIRE(observed.HasValue());
         CHECK(after == before);
@@ -477,11 +478,9 @@ namespace Horo::XR::RuntimeInternal {
         REQUIRE(fixture.owner.Publish(fixture.Request()).HasValue());
         REQUIRE(fixture.owner.Current() != nullptr);
         const auto revision = fixture.owner.Current()->Revision();
+        bool interrupted = true;
         SECTION("duplicate focus events preserve uninterrupted cutoffs") {
-            REQUIRE(fixture.lifecycle.ApplyEvent(fixture.session, XRSessionEvent::BecameFocused).HasValue());
-            REQUIRE(fixture.owner.Current() != nullptr);
-            CHECK(fixture.owner.Current()->Revision() == revision);
-            return;
+            interrupted = false;
         }
         SECTION("focus loss and return without an intermediate read") {
             REQUIRE(fixture.lifecycle.ApplyEvent(fixture.session, XRSessionEvent::FocusLost).HasValue());
@@ -499,6 +498,11 @@ namespace Horo::XR::RuntimeInternal {
         }
         REQUIRE(fixture.lifecycle.ApplyEvent(fixture.session, XRSessionEvent::BecameFocused).HasValue());
         CHECK(fixture.lifecycle.Snapshot().session == fixture.session);
+        if (!interrupted) {
+            REQUIRE(fixture.owner.Current() != nullptr);
+            CHECK(fixture.owner.Current()->Revision() == revision);
+            return;
+        }
         CHECK(fixture.owner.Current() == nullptr);
         REQUIRE(fixture.owner.Publish(fixture.Request()).HasValue());
         REQUIRE(fixture.owner.Current() != nullptr);
