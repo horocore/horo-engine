@@ -3,6 +3,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace Horo::Input {
     namespace {
@@ -147,20 +148,18 @@ namespace Horo::Input {
         static_cast<void>(fixture.Sample(InputSampleTime{0}, false));
         static_cast<void>(fixture.Sample(InputSampleTime{1}, true));
         REQUIRE(fixture.Sample(InputSampleTime{11}, true).value.down);
-        SECTION("The action is still held when host time disappears") {}
-        SECTION("An unread physical release precedes the missing clock") {
+        const bool unreadRelease = GENERATE(false, true);
+        const bool removed = GENERATE(false, true);
+        CAPTURE(unreadRelease, removed);
+        if (unreadRelease) {
             fixture.Begin(InputSampleTime{12});
             fixture.input.Collector().SetKey(Key::K, false);
             static_cast<void>(fixture.input.CommitFrame());
         }
         fixture.Begin(std::nullopt);
         static_cast<void>(fixture.input.CommitFrame());
-        bool removed = false;
-        SECTION("The existing binding still requires host time") {}
-        SECTION("The old action map is removed before its release is observed") {
+        if (removed)
             REQUIRE(fixture.input.Router().SetActionMap({}).HasValue());
-            removed = true;
-        }
         const auto release = fixture.Read();
         REQUIRE(release.status == ActionReadStatus::ClockUnavailable);
         REQUIRE(release.value.released);
