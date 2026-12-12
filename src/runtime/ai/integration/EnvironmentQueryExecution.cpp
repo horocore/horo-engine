@@ -670,14 +670,7 @@ namespace Horo::AI {
         const auto &generator = retained->generator;
         const auto &admitted = result_.generator;
         if (generator.stage != admitted.stage || generator.generator != admitted.generator || generator.provider != admitted.provider ||
-            retained->generated > items_.size() || retained->evaluated > retained->generated ||
-            retained->winners.size() > retained->evaluated || retained->winners.size() > settings_.bestCount)
-            return false;
-        if (std::ranges::any_of(retained->winners, [&retained](const auto &winner) {
-            const auto &score = winner.score;
-            return score.itemIndex >= retained->evaluated || score.status != QueryScoreStatus::Eligible ||
-                   score.scoreKey > QueryScoringPlan::ScoreKeyScale;
-        }))
+            retained->generated > items_.size() || retained->winners.size() > settings_.bestCount)
             return false;
         // The lookup has revalidated source authority. Keep the new submission's provenance and publication tick.
         result_.generated = retained->generated;

@@ -1144,21 +1144,12 @@ namespace Horo::AI {
             }
             SECTION("retained result exceeds candidate capacity") {
                 incompatible.generated = 10;
+                incompatible.evaluated = 10;
             }
             SECTION("retained result exceeds the shortlist count") {
+                REQUIRE(incompatible.evaluated >= 2);
                 incompatible.winners.push_back(incompatible.winners.front());
-            }
-            SECTION("retained result claims more evaluations than generated items") {
-                incompatible.evaluated = incompatible.generated + 1;
-            }
-            SECTION("retained winner refers to a candidate that was never evaluated") {
-                incompatible.winners.front().score.itemIndex = static_cast<std::uint32_t>(incompatible.evaluated);
-            }
-            SECTION("retained winner failed a mandatory test") {
-                incompatible.winners.front().score.status = QueryScoreStatus::Filtered;
-            }
-            SECTION("retained winner has an out-of-range normalized score") {
-                incompatible.winners.front().score.scoreKey = QueryScoringPlan::ScoreKeyScale + 1;
+                incompatible.winners.back().score.itemIndex = incompatible.winners.front().score.itemIndex == 0 ? 1 : 0;
             }
             SECTION("explicit invalidation isolates pending readers and writers from the new cache generation") {
                 auto writer = admit(tick, 1500, {cache, artifact});
@@ -1474,6 +1465,34 @@ namespace Horo::AI {
                 partial.status = QueryExecutionStatus::PartialSuccess;
                 CHECK_FALSE(cache.Store(scene->View(), inputs, authority, key, partial, tick).Value());
                 CHECK_FALSE(small.Lookup(scene->View(), inputs, authority, key, tick));
+            }
+            SECTION("inconsistent completed snapshots cannot replace a valid entry") {
+                auto invalid = *result;
+                REQUIRE(invalid.winners.size() == 2);
+                SECTION("some generated candidates were never evaluated") {
+                    ++invalid.generated;
+                }
+                SECTION("more evaluations than generated items") {
+                    ++invalid.evaluated;
+                }
+                SECTION("coverage exceeds the hard candidate limit") {
+                    invalid.generated = EnvironmentQuerySchemaLimits::MaximumResults + 1;
+                    invalid.evaluated = invalid.generated;
+                }
+                SECTION("the same candidate won twice") {
+                    invalid.winners.back() = invalid.winners.front();
+                }
+                SECTION("winner refers to a candidate that was never evaluated") {
+                    invalid.winners.front().score.itemIndex = static_cast<std::uint32_t>(invalid.evaluated);
+                }
+                SECTION("winner failed a mandatory test") {
+                    invalid.winners.front().score.status = QueryScoreStatus::Filtered;
+                }
+                SECTION("winner has an out-of-range normalized score") {
+                    invalid.winners.front().score.scoreKey = QueryScoringPlan::ScoreKeyScale + 1;
+                }
+                CHECK_FALSE(cache.Store(scene->View(), inputs, authority, key, invalid, tick).Value());
+                CHECK(cache.Lookup(scene->View(), inputs, authority, key, tick) == retained);
             }
             SECTION("failed storage preserves the retained entry before replacement or eviction") {
                 const bool differentKey = GENERATE(false, true);

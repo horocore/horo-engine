@@ -4,6 +4,7 @@
 #include "QueryCacheEntry.h"
 
 #include <algorithm>
+#include <bitset>
 #include <new>
 #include <ranges>
 #include <tuple>
@@ -54,6 +55,22 @@ namespace Horo::AI {
             return std::ranges::all_of(inputs.contexts->Values(), [&](const auto &context) {
                 return CurrentContext(scene, context.value, key.sharedPointData);
             });
+        }
+
+        /** @brief Checks complete coverage and unique eligible winners before replacing any retained snapshot. */
+        bool CompleteShortlist(const QueryExecutionResult &result) noexcept {
+            if (result.generated > EnvironmentQuerySchemaLimits::MaximumResults || result.evaluated != result.generated ||
+                result.winners.size() > result.evaluated)
+                return false;
+            std::bitset<EnvironmentQuerySchemaLimits::MaximumResults> seen;
+            for (const auto &winner : result.winners) {
+                const auto &score = winner.score;
+                if (score.itemIndex >= result.evaluated || score.status != QueryScoreStatus::Eligible ||
+                    score.scoreKey > QueryScoringPlan::ScoreKeyScale || seen.test(score.itemIndex))
+                    return false;
+                seen.set(score.itemIndex);
+            }
+            return true;
         }
 
         /** @brief Revalidates the entire winner set without changing its rank or coverage. */
@@ -166,7 +183,7 @@ namespace Horo::AI {
             result.mode != QueryExecutionMode::AdaptiveRealtime || result.error || result.publicationTick != tick ||
             result.scene != scene_.RuntimeId() || result.agent != inputs.agent || !IsFor(scene) ||
             !CurrentRequest(scene, inputs, source, key) || generation != generation_ || result.sourceContext.lock() != inputs.contexts ||
-            result.contextRevision != inputs.contexts->Revision() || result.winners.size() > EnvironmentQuerySchemaLimits::MaximumResults ||
+            result.contextRevision != inputs.contexts->Revision() || !CompleteShortlist(result) ||
             !CurrentWinners(scene, result, key.sharedPointData))
             return Output::Success(false);
         const auto contexts = inputs.contexts->Values();
