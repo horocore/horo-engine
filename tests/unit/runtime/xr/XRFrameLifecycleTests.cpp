@@ -642,6 +642,12 @@ namespace Horo::XR {
             REQUIRE(frames.Acquire(frame, Image(foreign, 1)) == XRFrameStatus::StaleSession);
             REQUIRE(frames.Acquire(frame, first) == XRFrameStatus::Ok);
             REQUIRE(frames.Acquire(frame, first) == XRFrameStatus::Duplicate);
+            auto replaced = first;
+            ++replaced.slot.generation;
+            CHECK(frames.Acquire(frame, replaced) == XRFrameStatus::Duplicate);
+            ++replaced.target.slot.generation;
+            CHECK(frames.Acquire(frame, replaced) == XRFrameStatus::Duplicate);
+            CHECK(frames.Snapshot().acquiredImages == 1);
             REQUIRE(frames.Acquire(frame, second) == XRFrameStatus::Ok);
             REQUIRE(frames.Acquire(frame, Image(session, 3)) == XRFrameStatus::CapacityExceeded);
             const std::array partial{first};
