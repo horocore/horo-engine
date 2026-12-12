@@ -97,6 +97,7 @@ add_executable(HoroAudioPlaybackTests
     unit/runtime/audio/AudioMusicPlaylistTests.cpp
     unit/runtime/audio/AudioMusicStemGroupTests.cpp
     unit/runtime/audio/AdaptiveMusicCheckpointTests.cpp
+    unit/runtime/audio/AdaptiveMusicQualificationTests.cpp
     unit/runtime/audio/AudioVoiceCapacityExecutionTests.cpp
     unit/runtime/audio/AudioVoiceVirtualizationTests.cpp
     unit/runtime/audio/AudioVoicePlaybackTestFixture.h
