@@ -1,5 +1,5 @@
-#include "AiSceneTestSupport.h"
 #include "AITaskSchedulerTestSupport.h"
+#include "AiSceneTestSupport.h"
 #include "AllocationProbe.h"
 #include "DecisionGraphCompilerTestSupport.h"
 #include "Horo/AI/AIReplayEvidence.h"
@@ -15,6 +15,7 @@
 #include <array>
 #include <bit>
 #include <catch2/generators/catch_generators.hpp>
+#include <functional>
 #include <thread>
 
 namespace Horo::AI {
@@ -674,6 +675,7 @@ namespace Horo::AI {
             bool sees{true};
             bool fails{};
             std::uint32_t evaluations{};
+            std::function<void()> onEvaluate;
         };
 
         class WakeSense final : public IPerceptionSenseProvider {
@@ -683,6 +685,8 @@ namespace Horo::AI {
             Result<std::size_t> Evaluate(const PerceptionSenseInput &input, std::span<PerceptionSenseSample> output,
                                          AiWorkBudget &budget) override {
                 ++control_.evaluations;
+                if (control_.onEvaluate)
+                    control_.onEvaluate();
                 if (control_.fails)
                     return Result<std::size_t>::Failure(MakeError(AIErrors::PerceptionProviderFailed));
                 for (std::size_t index = 0; index < input.candidates.size(); ++index) {
@@ -807,14 +811,9 @@ namespace Horo::AI {
                                                                                 .visibleLayers = 1,
                                                                                 .workUnitsPerTick = 100}};
             enum class BudgetScenario { Full, Rotate, ExpireWhileWaiting };
-            auto budgetScenario = BudgetScenario::Full;
-            SECTION("two agents with two listeners each share one listener allowance") {
-                budgetScenario = BudgetScenario::Rotate;
-            }
-            SECTION("a watched observation expires on the tick when another agent uses the sensing budget") {
-                budgetScenario = BudgetScenario::ExpireWhileWaiting;
+            const auto budgetScenario = GENERATE(BudgetScenario::Full, BudgetScenario::Rotate, BudgetScenario::ExpireWhileWaiting);
+            if (budgetScenario == BudgetScenario::ExpireWhileWaiting)
                 sensing.execution->memory.memoryDurationSeconds = 0.001;
-            }
             if (budgetScenario != BudgetScenario::Full) {
                 sensing.execution->scheduling = AiScenePerceptionScheduling::RotateUnderBudget;
                 sensing.execution->workUnitsPerTick =
@@ -882,7 +881,15 @@ namespace Horo::AI {
                 }
                 return;
             }
+            std::optional<Result<void>> prematureProjection;
+            primary.onEvaluate = [&] {
+                if (!prematureProjection)
+                    prematureProjection = runtime.PublishPerceptionBlackboardsAtBlackboardSync(view, spatial, 1);
+            };
             CHECK(evaluate(1) == 2);
+            primary.onEvaluate = {};
+            REQUIRE(prematureProjection.has_value());
+            TestSupport::ExpectError(*prematureProjection, AIErrors::SchedulerPhaseInvalid);
             const auto oldBoard = runtime.CaptureDecisionSnapshotAtSafePoint(agent);
             REQUIRE(oldBoard.HasValue());
             const auto oldSources = oldBoard.Value().Read(keys.sources);

@@ -643,7 +643,7 @@ namespace Horo::AI {
         using Admission = Result<bool>;
         if (auto owner = CapabilityAtSafePoint().ValidateAtSafePoint(); owner.HasError())
             return Admission::Failure(owner.ErrorValue());
-        if (active_->pollingPerception)
+        if (active_->processingPerception)
             return Admission::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
         const auto &policy = active_->perceptionExecution;
         if (!policy || !policy->generation->CanAdmit())
@@ -668,7 +668,7 @@ namespace Horo::AI {
         if (!admission.Value())
             return Result<void>::Success();
         const auto state = active_;
-        const PerceptionCallbackScope polling{state->pollingPerception};
+        const PerceptionCallbackScope polling{state->processingPerception};
         const auto &policy = state->perceptionExecution;
         active_->lastPerceptionTick = tick;
         active_->perceptionPollFailure.reset();
@@ -689,6 +689,9 @@ namespace Horo::AI {
         if (const auto owner = capability.ValidateAtSafePoint(); owner.HasError())
             return owner;
         const auto state = active_;
+        if (state->processingPerception)
+            return Result<void>::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
+        const PerceptionCallbackScope projecting{state->processingPerception};
         const auto first = std::ranges::find_if(state->agents, [](const auto &agent) {
             return agent.sensing && agent.sensing->projectionCapacity != 0;
         });

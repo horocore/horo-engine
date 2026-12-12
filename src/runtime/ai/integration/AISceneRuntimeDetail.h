@@ -146,7 +146,7 @@ namespace Horo::AI::Detail {
         bool replacingDecision{};                   /**< Owner-lane fence across replacement provider callbacks. */
         bool closed{};
         bool activatingPerception{}; /**< Owner-lane fence across deferred Perception factory callbacks. */
-        bool pollingPerception{};    /**< A nested callback cannot advance the active owner-lane sensing tick. */
+        bool processingPerception{}; /**< Sensing and Blackboard projection cannot reenter one another through callbacks. */
     };
 
     /** @brief Resolves node declarations to unique admitted listener identities. */
