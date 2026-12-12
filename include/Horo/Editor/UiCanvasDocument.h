@@ -232,7 +232,8 @@ namespace Horo::Editor {
          * @param absoluteProjectRoot Absolute project root owning the source.
          * @param mutations Shared project mutation coordinator.
          * @param files Durable filesystem implementation.
-         * @param overwriteConflict Explicitly replace externally changed bytes when true.
+         * @param overwriteConflict Approve only the exact bytes reported by the latest conflict in this session.
+         * @details Without a prior conflict the accepted source fingerprint still applies. Saving or reloading clears approval.
          * @return Save outcome or a typed persistence error.
          */
         [[nodiscard]] Result<UiCanvasDocumentSaveResult> Save(const std::filesystem::path &absoluteProjectRoot,
@@ -323,6 +324,7 @@ namespace Horo::Editor {
         std::filesystem::path path_;
         std::optional<Runtime::Ui::UiDocument> document_;
         UiCanvasFileFingerprint fingerprint_;
+        std::optional<UiCanvasFileFingerprint> observedConflict_; /**< Separate from the accepted recovery baseline. */
         UiCanvasDocumentStateId currentState_{1};
         UiCanvasDocumentStateId savedState_{1};
         UiCanvasDocumentStateId contentState_{1};

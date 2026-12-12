@@ -201,6 +201,73 @@ TEST_CASE("UI Canvas save detects external changes before replacing bytes", "[un
     REQUIRE_FALSE(session.IsDirty());
 }
 
+TEST_CASE("UI Canvas overwrite consent applies only to the last observed external bytes", "[unit][editor][ui_canvas][persistence]") {
+    TemporaryProject project;
+    NativeDurableFileSystem files;
+    ProjectMutationCoordinator mutations(files);
+    SaveInitialDocument(project, MakeDocument(1), mutations, files);
+    DocumentIdentityRegistry registry;
+    auto session = UiCanvasDocument::Open(OpenIdentity(registry), project.DocumentPath()).Value();
+    REQUIRE(session.Replace(MakeDocument(2)).HasValue());
+    SaveInitialDocument(project, MakeDocument(3), mutations, files);
+
+    SECTION("no conflict has been observed") {
+        const auto first = session.Save(project.Root(), mutations, files, true);
+        REQUIRE(first.HasValue());
+        REQUIRE(first.Value().status == UiCanvasDocumentSaveStatus::Conflict);
+        CHECK(session.IsDirty());
+        CHECK(LoadUiCanvasDocument(project.DocumentPath()).Value().document.Revision().Value() == 3);
+    }
+    SECTION("a second writer replaces the reviewed version before confirmation") {
+        const auto reviewed = session.Save(project.Root(), mutations, files).Value();
+        REQUIRE(reviewed.status == UiCanvasDocumentSaveStatus::Conflict);
+        SaveInitialDocument(project, MakeDocument(4), mutations, files);
+        const auto before = session.CurrentState();
+        const auto changed = session.Save(project.Root(), mutations, files, true);
+        REQUIRE(changed.HasValue());
+        REQUIRE(changed.Value().status == UiCanvasDocumentSaveStatus::Conflict);
+        CHECK(changed.Value().fingerprint != reviewed.fingerprint);
+        CHECK(session.IsDirty());
+        CHECK(session.CurrentState() == before);
+        const auto external = LoadUiCanvasDocument(project.DocumentPath()).Value();
+        CHECK(external.fingerprint == changed.Value().fingerprint);
+        CHECK(external.document.Revision().Value() == 4);
+        const auto confirmed = session.Save(project.Root(), mutations, files, true);
+        REQUIRE(confirmed.HasValue());
+        REQUIRE(confirmed.Value().status == UiCanvasDocumentSaveStatus::Saved);
+        CHECK_FALSE(session.IsDirty());
+        CHECK(LoadUiCanvasDocument(project.DocumentPath()).Value().document.Revision().Value() == 2);
+    }
+}
+
+TEST_CASE("UI Canvas successful save and reload retire previous overwrite consent", "[unit][editor][ui_canvas][persistence]") {
+    TemporaryProject project;
+    NativeDurableFileSystem files;
+    ProjectMutationCoordinator mutations(files);
+    SaveInitialDocument(project, MakeDocument(1), mutations, files);
+    DocumentIdentityRegistry registry;
+    auto session = UiCanvasDocument::Open(OpenIdentity(registry), project.DocumentPath()).Value();
+    REQUIRE(session.Replace(MakeDocument(2)).HasValue());
+    SaveInitialDocument(project, MakeDocument(3), mutations, files);
+    const auto reviewed = session.Save(project.Root(), mutations, files).Value();
+    REQUIRE(reviewed.status == UiCanvasDocumentSaveStatus::Conflict);
+    SECTION("save") {
+        REQUIRE(session.Save(project.Root(), mutations, files, true).Value().status == UiCanvasDocumentSaveStatus::Saved);
+    }
+    SECTION("reload") {
+        SaveInitialDocument(project, MakeDocument(4), mutations, files);
+        REQUIRE(session.Reload(UiCanvasReloadPolicy::DiscardChanges).HasValue());
+    }
+    REQUIRE(session.Replace(MakeDocument(5)).HasValue());
+    SaveInitialDocument(project, MakeDocument(3), mutations, files);
+    const auto stale = session.Save(project.Root(), mutations, files, true);
+    REQUIRE(stale.HasValue());
+    REQUIRE(stale.Value().status == UiCanvasDocumentSaveStatus::Conflict);
+    CHECK(stale.Value().fingerprint == reviewed.fingerprint);
+    CHECK(session.IsDirty());
+    CHECK(LoadUiCanvasDocument(project.DocumentPath()).Value().document.Revision().Value() == 3);
+}
+
 TEST_CASE("UI Canvas save preserves a late external write and rejects reentrant commands", "[unit][editor][ui_canvas][persistence]") {
     TemporaryProject project;
     NativeDurableFileSystem initial;

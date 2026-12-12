@@ -258,8 +258,9 @@ namespace Horo::Editor {
     UiCanvasDocument::UiCanvasDocument(UiCanvasDocument &&other) noexcept
         : history_(std::move(other.history_)), historyCursor_(other.historyCursor_), selection_(other.selection_),
           identity_(std::move(other.identity_)), path_(std::move(other.path_)), document_(std::move(other.document_)),
-          fingerprint_(std::move(other.fingerprint_)), currentState_(other.currentState_), savedState_(other.savedState_),
-          contentState_(other.contentState_), savedContentState_(other.savedContentState_),
+          fingerprint_(std::move(other.fingerprint_)), observedConflict_(std::move(other.observedConflict_)),
+          currentState_(other.currentState_), savedState_(other.savedState_), contentState_(other.contentState_),
+          savedContentState_(other.savedContentState_),
           acceptedRecovery_(std::move(other.acceptedRecovery_)), recoveredState_(other.recoveredState_), closed_(other.closed_) {
         other.document_.reset();
         other.history_.clear();
@@ -279,6 +280,7 @@ namespace Horo::Editor {
         path_ = std::move(other.path_);
         document_ = std::move(other.document_);
         fingerprint_ = std::move(other.fingerprint_);
+        observedConflict_ = std::move(other.observedConflict_);
         currentState_ = other.currentState_;
         savedState_ = other.savedState_;
         contentState_ = other.contentState_;
@@ -336,12 +338,18 @@ namespace Horo::Editor {
         if (closed_ || persisting_)
             return Failure<UiCanvasDocumentSaveResult>(closed_ ? UiCanvasDocumentErrors::Closed : UiCanvasDocumentErrors::Conflict);
         const PersistenceGuard guard(persisting_);
+        const auto &expected = overwriteConflict && observedConflict_ ? *observedConflict_ : fingerprint_;
         const Result<UiCanvasDocumentSaveResult> saved =
             SaveUiCanvasDocument(absoluteProjectRoot, path_, UiCanvasDocumentSnapshot{.document = Document(), .state = currentState_},
-                                 fingerprint_, overwriteConflict, mutations, files);
-        if (saved.HasError() || saved.Value().status != UiCanvasDocumentSaveStatus::Saved)
+                                 expected, false, mutations, files);
+        if (saved.HasError())
             return saved;
+        if (saved.Value().status == UiCanvasDocumentSaveStatus::Conflict) {
+            observedConflict_ = saved.Value().fingerprint;
+            return saved;
+        }
         fingerprint_ = saved.Value().fingerprint;
+        observedConflict_.reset();
         savedState_ = currentState_;
         savedContentState_ = contentState_;
         return saved;
@@ -513,6 +521,7 @@ namespace Horo::Editor {
         historyCursor_ = 0;
         selection_ = {};
         fingerprint_ = std::move(snapshot.fingerprint);
+        observedConflict_.reset();
         return Result<void>::Success();
     }
 
