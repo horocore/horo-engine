@@ -601,6 +601,34 @@ TEST_CASE("An isolated build rejects stale review evidence after configure compl
     CHECK(processes.calls == 1U);
 }
 
+TEST_CASE("Isolated artifact validation rejects source evidence retired during compilation", "[unit][gameplay][build][validation]") {
+    const bool stale = GENERATE(false, true);
+    const bool incompatibleManifest = GENERATE(false, true);
+    TerminalProcessRunner processes{ProcessTerminationReason::Exited};
+    GameplayBuildFixture fixture{processes};
+    auto request = fixture.Request();
+    if (incompatibleManifest) {
+        const auto build = GameplayLocalBuildDirectory(request.projectRoot);
+        std::filesystem::create_directories(build);
+        REQUIRE(static_cast<bool>(std::ofstream{build / "candidate_gameplay_module.json"} << "{}"));
+    }
+    request.validateSources = [stale, &processes](const CancellationToken &) {
+        static const ErrorCodeDescriptor Stale{ErrorDomainId{"validation"}, ErrorCode{"stale_review"}, ErrorSeverity::Warning,
+                                               "The reviewed sources changed."};
+        if (stale && processes.calls.load(std::memory_order_relaxed) == 2)
+            return Result<void>::Failure(MakeError(Stale));
+        return Result<void>::Success();
+    };
+    const auto started = fixture.service.StartIsolated(request, {});
+    REQUIRE(started.HasValue());
+    const auto result = AwaitTerminal(fixture.service, started.Value());
+    REQUIRE(processes.calls == 2U);
+    CHECK(result.state == GameplayBuildState::Failed);
+    REQUIRE(result.error);
+    CHECK(result.error->code.Value() == (stale ? "stale_review" : "validation_failed"));
+    CHECK_FALSE(std::filesystem::exists(request.projectRoot / ".horo/local/gameplay_module.json"));
+}
+
 TEST_CASE("An isolated native failure reports stale approval if source evidence changed during the process", "[unit][gameplay][build]") {
     CompilerDiagnosticProcessRunner processes;
     GameplayBuildFixture fixture{processes};

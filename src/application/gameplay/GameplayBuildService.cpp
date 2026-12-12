@@ -318,7 +318,7 @@ namespace Horo::Application {
             }
         };
 
-        /** @brief Rechecks approved sources before reporting a native process failure. */
+        /** @brief Rechecks approved sources before reporting a native process or artifact validation failure. */
         [[nodiscard]] Result<void> ResolvePhaseFailure(const GameplayBuildService::State::Session &session, const Error &error) {
             const auto &validate = session.request.validateSources;
             if (const auto cancellation = session.cancellation.Token(); validate && !cancellation.IsCancellationRequested()) {
@@ -517,17 +517,17 @@ namespace Horo::Application {
             const std::filesystem::path candidate = buildRoot / "candidate_gameplay_module.json";
             Result<nlohmann::json> manifest = ReadCandidateManifest(candidate);
             if (manifest.HasError())
-                return Result<void>::Failure(manifest.ErrorValue());
+                return ResolvePhaseFailure(*session, manifest.ErrorValue());
             Result<std::filesystem::path> artifact = ValidateCandidateManifest(manifest.Value());
             if (artifact.HasError())
-                return Result<void>::Failure(artifact.ErrorValue());
+                return ResolvePhaseFailure(*session, artifact.ErrorValue());
             const auto &validate = session->request.validateSources;
             if (validate) {
                 if (auto valid = validate(session->cancellation.Token()); valid.HasError())
                     return valid;
             }
             if (Result<void> loaded = ValidateArtifactLoad(artifact.Value(), manifest.Value()); loaded.HasError())
-                return loaded;
+                return ResolvePhaseFailure(*session, loaded.ErrorValue());
 
             Result<std::string> postHash = ComputeInputHash(session->request);
             if (postHash.HasError())
