@@ -1314,6 +1314,17 @@ namespace Horo::Tests::OpenXR {
                 REQUIRE(compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::Rec2020).HasValue());
                 CHECK(script.colorSpace == XR_COLOR_SPACE_REC2020_FB);
             }
+            SECTION("an unconfirmed native function pointer cannot bind frames or set color") {
+                script.unconfirmedDispatch = GENERATE("xrWaitFrame", "xrBeginFrame", "xrEndFrame", "xrSetColorSpaceFB");
+                const auto refused = compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::Rec709);
+                REQUIRE(refused.HasError());
+                CHECK(refused.ErrorValue().message.ends_with(std::to_string(static_cast<std::int32_t>(XR_TIMEOUT_EXPIRED))));
+                CHECK(script.colorSpace == XR_COLOR_SPACE_UNMANAGED_FB);
+                CHECK(compositor.Wait().HasError());
+                script.unconfirmedDispatch = {};
+                REQUIRE(compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::Rec709).HasValue());
+                CHECK(script.colorSpace == XR_COLOR_SPACE_REC709_FB);
+            }
             SECTION("a pending loss or undocumented status cannot bind frames") {
                 script.colorSpaceResult = GENERATE(XR_SESSION_LOSS_PENDING, XR_TIMEOUT_EXPIRED);
                 RequireFailureIdentity(compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::Rec709),

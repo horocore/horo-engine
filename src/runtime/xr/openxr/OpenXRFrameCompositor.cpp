@@ -20,8 +20,8 @@ namespace Horo::XR::OpenXRInternal {
         template <typename T, typename ResolveFunction>
         [[nodiscard]] Result<T> Resolve(const ResolveFunction &getProc, XrInstance instance, const char *name) {
             PFN_xrVoidFunction raw{};
-            if (const XrResult result = getProc(instance, name, &raw); XR_FAILED(result) || !raw)
-                return Result<T>::Failure(NativeError(name, XR_FAILED(result) ? result : XR_ERROR_FUNCTION_UNSUPPORTED));
+            if (const XrResult result = getProc(instance, name, &raw); result != XR_SUCCESS || !raw)
+                return Result<T>::Failure(NativeError(name, result == XR_SUCCESS ? XR_ERROR_FUNCTION_UNSUPPORTED : result));
             return Result<T>::Success(std::bit_cast<T>(raw));
         }
 

@@ -22,6 +22,7 @@ namespace Horo::Tests::OpenXR {
         XrDuration period{11'111'111};
         bool render{true};
         bool missingEnd{};
+        std::string_view unconfirmedDispatch;
         NativeFramePacingPolicy *mutatePacing{};
         std::function<void(XrFrameState &)> onWait;
         std::function<void()> onEnd;
@@ -138,6 +139,8 @@ namespace Horo::Tests::OpenXR {
                 *function = std::bit_cast<PFN_xrVoidFunction>(&End);
             if (std::string_view{name} == "xrSetColorSpaceFB")
                 *function = std::bit_cast<PFN_xrVoidFunction>(&SetColorSpace);
+            if (*function && active->unconfirmedDispatch == name)
+                return XR_TIMEOUT_EXPIRED;
             return *function ? XR_SUCCESS : XR_ERROR_FUNCTION_UNSUPPORTED;
         }
     };
