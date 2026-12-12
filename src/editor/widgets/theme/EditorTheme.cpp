@@ -239,8 +239,8 @@ namespace Horo::Editor::Theme {
                 ImVec4{0.784F, 0.780F, 0.773F, 1.0F},   // border
                 ImVec4{0.659F, 0.655F, 0.647F, 1.0F},   // borderStrong
                 ImVec4{0.125F, 0.129F, 0.137F, 1.0F},   // textPrimary
-                ImVec4{0.400F, 0.396F, 0.388F, 1.0F},   // textMuted
-                ImVec4{0.529F, 0.525F, 0.518F, 1.0F},   // textDim
+                ImVec4{0.333F, 0.329F, 0.322F, 1.0F},   // textMuted
+                ImVec4{0.376F, 0.373F, 0.365F, 1.0F},   // textDim
                 ImVec4{0.016F, 0.647F, 0.988F, 1.0F},   // actionPrimary
                 ImVec4{0.180F, 0.706F, 0.992F, 1.0F},   // actionPrimaryHover
                 tokens.colors.actionPrimaryActive,        // Same pressed blue as Horo Dark.
@@ -266,7 +266,7 @@ namespace Horo::Editor::Theme {
                 ImVec4{0.212F, 0.231F, 0.278F, 1.0F},   // borderStrong
                 ImVec4{0.867F, 0.855F, 0.898F, 1.0F},   // textPrimary
                 ImVec4{0.600F, 0.580F, 0.640F, 1.0F},   // textMuted
-                ImVec4{0.361F, 0.349F, 0.400F, 1.0F},   // textDim
+                ImVec4{0.565F, 0.545F, 0.604F, 1.0F},   // textDim
                 ImVec4{0.447F, 0.282F, 0.847F, 1.0F},   // actionPrimary
                 ImVec4{0.510F, 0.360F, 0.880F, 1.0F},   // actionPrimaryHover
                 ImVec4{0.369F, 0.220F, 0.749F, 1.0F},   // actionPrimaryActive

@@ -258,10 +258,16 @@ namespace Horo::Editor {
                 continue;
             INFO(themes[index].name);
             Theme::SelectThemeByIndex(static_cast<int>(index));
-            for (const ImVec4 background : {Theme::Bg0(), Theme::Bg1(), Theme::Bg2(), Theme::Bg3()}) {
-                const auto result = EvaluateOpaqueContrastPair(Theme::Text(), background, Accessibility::ContrastTextSize::Standard);
-                REQUIRE(result.HasValue());
-                CHECK(result.Value().meetsAA);
+            // Enabled combo rows and menu shortcuts use muted and dim text even on hover.
+            for (const ImVec4 foreground : {Theme::Text(), Theme::Muted(), Theme::Dim()}) {
+                CAPTURE(foreground.x, foreground.y, foreground.z);
+                for (const ImVec4 background : {Theme::Bg0(), Theme::Bg1(), Theme::Bg2(), Theme::Bg3(), Theme::Hover()}) {
+                    CAPTURE(background.x, background.y, background.z);
+                    const auto result = EvaluateOpaqueContrastPair(foreground, background, Accessibility::ContrastTextSize::Standard);
+                    REQUIRE(result.HasValue());
+                    CAPTURE(result.Value().ratio);
+                    CHECK(result.Value().meetsAA);
+                }
             }
             for (const ImVec4 fill : {Theme::Accent(), Theme::AccentHover(), Theme::AccentActive()}) {
                 CAPTURE(fill.x, fill.y, fill.z);
