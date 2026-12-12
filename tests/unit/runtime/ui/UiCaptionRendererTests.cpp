@@ -257,6 +257,41 @@ namespace Horo::Runtime::Ui {
         CHECK(frame.layout.placements[1].bounds.origin.y >= first.origin.y + first.extent.height);
     }
 
+    TEST_CASE("Caption runs must reference a drawable glyph alongside any empty glyphs", "[runtime_ui][captions][render]") {
+        CaptionPaintFixture fixture;
+        fixture.Enqueue();
+        fixture.timeline.BeginFrame(10);
+        REQUIRE(fixture.timeline.Drain(*fixture.queue) == 0);
+        auto renderer = CaptionRenderer::Create({fixture.view, fixture.limits, 2}).Value();
+        std::array glyphs{fixture.glyphs[0], fixture.glyphs[0], fixture.glyphs[0]};
+        glyphs[1].extent.width = 0;
+        glyphs[2].extent.height = 0;
+        std::array runs{fixture.runs[0], fixture.runs[0]};
+        runs[0].firstGlyph = 1;
+        runs[1].firstGlyph = 2;
+        std::array prepared{fixture.Prepare()};
+        prepared[0].glyphs = glyphs;
+        prepared[0].runs = runs;
+        const auto render = [&] {
+            return renderer.Render(fixture.tree, fixture.RenderDescriptor(), {{0, 0}, {1280 * 64, 720 * 64}}, fixture.timeline,
+                                   fixture.appearance, fixture.localization, prepared);
+        };
+
+        // The only drawable glyph lies outside both runs.
+        const auto failed = render();
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().code.Value() == UiErrors::CaptionInvalid.code.Value());
+
+        // Retry the same revision with a whitespace-only first run and a second run containing both ink and whitespace.
+        runs[1].firstGlyph = 0;
+        runs[1].glyphCount = 3;
+        const auto retried = render();
+        REQUIRE(retried.HasValue());
+        CHECK(retried.Value().layout.count == 1);
+        CHECK(retried.Value().snapshot.TextRuns().size() == 2);
+        CHECK(retried.Value().snapshot.Glyphs().size() == 3);
+    }
+
     TEST_CASE("Caption presenter rejects command capacity overflow without partial publication", "[runtime_ui][captions][render]") {
         CaptionPaintFixture fixture;
         fixture.Enqueue();

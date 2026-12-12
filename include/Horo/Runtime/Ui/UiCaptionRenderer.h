@@ -91,6 +91,7 @@ namespace Horo::Runtime::Ui {
         std::vector<UiDrawCommand> commands_;
         std::vector<UiTextRun> runs_;
         std::vector<UiPositionedGlyph> glyphs_;
+        std::vector<std::uint32_t> drawablePrefix_; /**< Per-cue scratch counting drawable glyphs before each index. */
         std::vector<UiRenderResourceReference> resources_;
     };
 }  // namespace Horo::Runtime::Ui

@@ -34,16 +34,27 @@ namespace Horo::Runtime::Ui {
                    static_cast<std::int64_t>(glyph.origin.y) + glyph.extent.height <= extent.height;
         }
 
-        /** @brief Requires valid cue-local ranges and at least one referenced glyph before painting a caption background. */
-        bool HasValidText(const CaptionPaintCue &cue) noexcept {
-            bool hasGlyphs = false;
+        /** @brief Validate every quad and require a positive-area glyph in at least one referenced range. */
+        bool HasValidText(const CaptionPaintCue &cue, const UiLogicalExtent extent, std::span<std::uint32_t> drawablePrefix) noexcept {
+            // A prefix count keeps overlapping and out-of-order runs linear in the supplied glyph and run counts.
+            if (drawablePrefix.size() <= cue.glyphs.size())
+                return false;
+            drawablePrefix[0] = 0;
+            for (std::size_t i = 0; i < cue.glyphs.size(); ++i) {
+                const auto &glyph = cue.glyphs[i];
+                if (!GlyphFits(glyph, extent))
+                    return false;
+                const bool drawable = glyph.extent.width > 0 && glyph.extent.height > 0;
+                drawablePrefix[i + 1] = drawablePrefix[i] + (drawable ? 1U : 0U);
+            }
+            bool hasDrawable = false;
             for (const auto &run : cue.runs) {
                 if (run.fontResource >= cue.resources.size() || run.firstGlyph > cue.glyphs.size() ||
                     run.glyphCount > cue.glyphs.size() - run.firstGlyph)
                     return false;
-                hasGlyphs = hasGlyphs || run.glyphCount != 0;
+                hasDrawable = hasDrawable || drawablePrefix[run.firstGlyph + run.glyphCount] != drawablePrefix[run.firstGlyph];
             }
-            return hasGlyphs;
+            return hasDrawable;
         }
 
         /** @brief Applies only semantic time and caption-owned display preferences, never audio/device/backend state. */
@@ -76,6 +87,7 @@ namespace Horo::Runtime::Ui {
         commands_.reserve(limits.commands);
         runs_.reserve(limits.textRuns);
         glyphs_.reserve(limits.glyphs);
+        drawablePrefix_.resize(static_cast<std::size_t>(limits.glyphs) + 1);
         resources_.reserve(limits.resources);
     }
 
@@ -114,11 +126,7 @@ namespace Horo::Runtime::Ui {
         if (cue.runs.size() >= limits_.commands - commands_.size() || cue.runs.size() > limits_.textRuns - runs_.size() ||
             cue.glyphs.size() > limits_.glyphs - glyphs_.size() || cue.resources.size() > limits_.resources)
             return Result<void>::Failure(MakeError(UiErrors::CapacityExceeded));
-        if (!std::ranges::all_of(cue.glyphs, [&placement](const UiPositionedGlyph &glyph) {
-            return GlyphFits(glyph, placement.bounds.extent);
-        }))
-            return Result<void>::Failure(MakeError(UiErrors::CaptionInvalid));
-        if (!HasValidText(cue))
+        if (!HasValidText(cue, placement.bounds.extent, drawablePrefix_))
             return Result<void>::Failure(MakeError(UiErrors::CaptionInvalid));
         if (auto registered = RegisterFonts(cue.resources); registered.HasError())
             return registered;
