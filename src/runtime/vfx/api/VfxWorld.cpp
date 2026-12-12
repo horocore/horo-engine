@@ -316,7 +316,9 @@ namespace Horo::Vfx {
         data.scene_ = world.scene_.Value();
         data.frame_ = frame;
         data.originRevision_ = revision;
-        if (!world.AppendCpuEmitters(data, origin, report, flashes) || !AppendGpuEmitters(world, data, origin, report, flashes))
+        // Require explicit permission for tagged flashes across fixed, spawned and GPU emitters.
+        const auto policy = flashes == VfxFlashPolicy::Present ? VfxFlashPolicy::Present : VfxFlashPolicy::Suppress;
+        if (!world.AppendCpuEmitters(data, origin, report, policy) || !AppendGpuEmitters(world, data, origin, report, policy))
             return outcome;
         lastFrame_ = frame;
         outcome.snapshot.data_ = *available;
