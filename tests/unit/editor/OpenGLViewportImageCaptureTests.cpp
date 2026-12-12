@@ -2,6 +2,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <memory>
 #include <utility>
 
 namespace {
@@ -25,6 +26,7 @@ namespace {
         GLenum readBuffer{GL_COLOR_ATTACHMENT1};
         GLint packAlignment{4};
         GLenum waitStatus{GL_TIMEOUT_EXPIRED};
+        GLenum framebufferStatus{GL_FRAMEBUFFER_COMPLETE};
         std::array<GLint, 4> region{};
         std::array<std::byte, 16> pixels{};
         unsigned copies{};
@@ -62,7 +64,7 @@ namespace {
         }
 
         static GLenum GLAD_API_PTR CheckFramebuffer(GLenum) {
-            return GL_FRAMEBUFFER_COMPLETE;
+            return current->framebufferStatus;
         }
 
         static void GLAD_API_PTR BindBuffer(GLenum, GLuint name) {
@@ -246,6 +248,46 @@ namespace {
         REQUIRE(resized);
         CHECK(resized->phase == expected);
         CHECK_FALSE(resized->artifact);
+    }
+
+    TEST_CASE("OpenGL viewport failure and resize release the approval callback before later reads", "[editor][opengl][image-capture]") {
+        ScopedCaptureDispatch gl;
+        OpenGLViewportImageCapture capture;
+        const auto authorized = std::make_shared<bool>(true);
+        const auto id = capture.Request({0, 0, 2, 2}, Target, 10, 10, [authorized] {
+            return *authorized;
+        });
+        REQUIRE(id.HasValue());
+        auto expected = EditorViewportImagePhase::Failed;
+        SECTION("incomplete framebuffer") {
+            gl.fake.framebufferStatus = GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+            capture.Advance(Target, 10, 10, false, 20);
+        }
+        SECTION("failed fence") {
+            capture.Advance(Target, 10, 10, false, 20);
+            gl.fake.waitStatus = GL_WAIT_FAILED;
+            capture.Advance(Target, 10, 10, false, std::nullopt);
+        }
+        SECTION("failed frame with a pending copy") {
+            capture.Advance(Target, 10, 10, false, 20);
+            capture.Advance(Target, 10, 10, true, std::nullopt);
+        }
+        SECTION("resize with a pending copy") {
+            capture.Advance(Target, 10, 10, false, 20);
+            capture.Advance(Target, 11, 10, false, std::nullopt);
+            expected = EditorViewportImagePhase::Resized;
+        }
+        CHECK(authorized.use_count() == 1);
+        *authorized = false;
+        gl.fake.waitStatus = GL_ALREADY_SIGNALED;
+        capture.Advance(Target, 10, 10, false, std::nullopt);
+        const auto snapshot = capture.Read(id.Value());
+        REQUIRE(snapshot);
+        CHECK(snapshot->phase == expected);
+        CHECK_FALSE(snapshot->artifact);
+        CHECK(snapshot->publication.expired());
+        CHECK(gl.fake.maps == 0);
+        CHECK(gl.fake.retired == gl.fake.copies);
     }
 
     TEST_CASE("OpenGL viewport capture suppresses copied pixels after retirement", "[editor][opengl][image-capture]") {
