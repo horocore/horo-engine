@@ -24,6 +24,14 @@ namespace Horo::XR::OpenXRInternal {
             return result == XR_SESSION_LOSS_PENDING || result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST;
         }
 
+        /** @brief Count actual runtime responses without recording profile selection or eye coordinates. */
+        NativeSwapchainMetricOutcome FoveationOutcome(const XrResult result) noexcept {
+            using enum NativeSwapchainMetricOutcome;
+            if (result == XR_SUCCESS)
+                return FoveationApplied;
+            return FoveationSessionLost(result) ? FoveationOwnerLost : FoveationFailed;
+        }
+
         /** @brief Maps declared Horo uses without introducing additional native uses. */
         [[nodiscard]] XrSwapchainUsageFlags NativeUsage(const Render::RenderTextureDescriptor &texture,
                                                         const NativeSwapchainRole role) noexcept {
@@ -511,6 +519,7 @@ namespace Horo::XR::OpenXRInternal {
         const XrFoveationApplyInfoHTC info{XR_TYPE_FOVEATION_APPLY_INFO_HTC, nullptr, XR_FOVEATION_MODE_FIXED_HTC,
                                            static_cast<std::uint32_t>(subImages.size()), subImages.data()};
         const auto applied = apply(native.session, &info);
+        RecordOutcome(FoveationOutcome(applied));
         if (applied != XR_SUCCESS) {
             const auto closed = Close();
             if (closed.HasError())
@@ -592,6 +601,7 @@ namespace Horo::XR::OpenXRInternal {
         // A failed native update may have changed runtime state. Keep rollback debt until fixed is positively restored.
         foveationState_ = FoveationState::Applying;
         const auto applied = applyFoveation_(owner.Value().session, &info);
+        RecordOutcome(FoveationOutcome(applied));
         foveationState_ = FoveationState::RestoreRequired;
         if (FoveationSessionLost(applied)) {
             // The loss result can precede its event. Fence the available target until explicit teardown.

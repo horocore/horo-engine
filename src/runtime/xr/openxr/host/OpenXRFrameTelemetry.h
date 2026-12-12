@@ -42,6 +42,9 @@ namespace Horo::XR::OpenXRInternal {
         AcquireLossPending,
         WaitLossPending,
         ReleaseLossPending,
+        FoveationApplied,
+        FoveationFailed,
+        FoveationOwnerLost,
         Count
     };
 

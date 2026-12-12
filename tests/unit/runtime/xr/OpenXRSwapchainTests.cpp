@@ -1,3 +1,4 @@
+#include "OpenXRFrameMetricsTestSupport.h"
 #include "OpenXRSwapchain.h"
 #include "support/OpenXRSwapchainTestSupport.h"
 
@@ -62,6 +63,22 @@ namespace Horo::Tests::OpenXR {
                 return Result<void>::Success();
             }
         };
+
+        NativeSessionPreparation PrepareFoveationSession(Fixture &fixture, std::span<const NativeExtensionRequest> requested) {
+            const auto &preflight = fixture.preflight;
+            const NativeDiscoveryRequest discovery{.selection = {.contractVersion = preflight.ContractVersion(),
+                                                                 .attempt = preflight.Attempt(),
+                                                                 .backend = preflight.Backend(),
+                                                                 .installRecord = preflight.InstallRecord(),
+                                                                 .productProfile = preflight.ProductProfile(),
+                                                                 .admittedLoaderVersions = {{1, 0, 0}, {1, 1, 63}}},
+                                                   .requestedApi = preflight.LoaderApiVersion(),
+                                                   .extensions = requested};
+            const NativeSessionPreparation preparation{preflight, preflight.Attempt()};
+            REQUIRE(fixture.owner.PrepareDiscovery(discovery).HasValue());
+            REQUIRE(fixture.owner.PrepareSession(preparation).HasValue());
+            return preparation;
+        }
 
         struct SwapchainFixture final {
             Fixture session;
@@ -131,19 +148,8 @@ namespace Horo::Tests::OpenXR {
             script.fail = "foveation";
         if (runtime == Runtime::LosesSession)
             script.failure = XR_ERROR_SESSION_LOST;
-        const auto &preflight = fixture.preflight;
         const std::array requested{NativeExtensionRequest{extensions.front()}};
-        const NativeDiscoveryRequest discovery{.selection = {.contractVersion = preflight.ContractVersion(),
-                                                             .attempt = preflight.Attempt(),
-                                                             .backend = preflight.Backend(),
-                                                             .installRecord = preflight.InstallRecord(),
-                                                             .productProfile = preflight.ProductProfile(),
-                                                             .admittedLoaderVersions = {{1, 0, 0}, {1, 1, 63}}},
-                                               .requestedApi = preflight.LoaderApiVersion(),
-                                               .extensions = requested};
-        const NativeSessionPreparation preparation{preflight, preflight.Attempt()};
-        REQUIRE(fixture.owner.PrepareDiscovery(discovery).HasValue());
-        REQUIRE(fixture.owner.PrepareSession(preparation).HasValue());
+        const auto preparation = PrepareFoveationSession(fixture, requested);
         const auto native = fixture.owner.BorrowPreparedSession(preparation);
         REQUIRE(native.HasValue());
         const Render::RenderTextureDescriptor color{.extent = {800, 600},
@@ -288,6 +294,60 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+#if HORO_ENABLE_TELEMETRY
+    TEST_CASE("OpenXR swapchain metrics distinguish native foveation responses without tracking data",
+              "[unit][xr][native][telemetry][foveation]") {
+        using enum NativeSwapchainMetricOutcome;
+        FrameMetricRecorder metrics;
+        metrics.Start();
+        Fixture fixture;
+        SwapchainScript script;
+        ImagePort images;
+        OpenXRSwapchain swapchain{fixture.owner, images, metrics.handles.swapchain};
+        constexpr std::array extensions{std::string_view{XR_HTC_FOVEATION_EXTENSION_NAME}};
+        constexpr std::array requested{NativeExtensionRequest{extensions.front()}};
+        fixture.script.extraExtensions = extensions;
+        ++fixture.script.extensionCount;
+        const auto preparation = PrepareFoveationSession(fixture, requested);
+        constexpr Render::RenderTextureDescriptor color{.extent = {800, 600},
+                                                        .format = Render::RenderTextureFormat::Rgba8Unorm,
+                                                        .layerCount = 2,
+                                                        .usage = Render::RenderTextureUsage::RenderAttachment};
+        constexpr std::array eyes{Render::FramebufferExtent{800, 540}, Render::FramebufferExtent{760, 600}};
+        REQUIRE(swapchain.StageFixedProjection(preparation, color, 37, eyes, &SwapchainScript::GetProc).Value());
+        auto request = fixture.Request();
+        request.extensions = requested;
+        REQUIRE(fixture.owner.Activate(request).HasValue());
+        REQUIRE(swapchain.AdoptFixedProjection({request.candidate, {0, 1}}).HasValue());
+
+        // A no-op restore and a malformed local request must not count as native attempts.
+        REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
+        CHECK(swapchain.SetProjectionFoveation(std::array{Math::Vec2{2, 0}, Math::Vec2{}}).HasError());
+        const std::array centers{Math::Vec2{-0.5F, 0.3F}, Math::Vec2{0.5F, -0.3F}};
+        script.rejectGazeProfile = true;
+        REQUIRE(swapchain.SetProjectionFoveation(centers).HasError());
+        script.rejectGazeProfile = false;
+        REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
+        REQUIRE(swapchain.SetProjectionFoveation(centers).HasValue());
+        script.fail = "foveation";
+        script.failure = XR_SESSION_LOSS_PENDING;
+        REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasError());
+        REQUIRE(swapchain.Close().Value());
+        REQUIRE(fixture.owner.Close().HasValue());
+        metrics.Finish();
+        CHECK(metrics.sink->Total(FoveationApplied) == 3);
+        CHECK(metrics.sink->Total(FoveationFailed) == 1);
+        CHECK(metrics.sink->Total(FoveationOwnerLost) == 1);
+        REQUIRE(metrics.sink->records.size() == script.foveationModes.size());
+        for (const auto &descriptor : metrics.sink->descriptors) {
+            CHECK(descriptor.name == "horo.xr.native_swapchain");
+            REQUIRE(descriptor.dimensions.size() == 1);
+            CHECK(descriptor.dimensions.front().key == "outcome");
+            CHECK(descriptor.maxSeries == static_cast<std::size_t>(NativeSwapchainMetricOutcome::Count));
+        }
+    }
+#endif
+
     TEST_CASE("OpenXR fixed foveation stops native work when its prepared owner goes stale", "[unit][xr][native][swapchain][foveation]") {
         Fixture fixture;
         SwapchainScript script;
@@ -298,18 +358,7 @@ namespace Horo::Tests::OpenXR {
         constexpr std::array requested{NativeExtensionRequest{extension}};
         fixture.script.extraExtensions = extensions;
         ++fixture.script.extensionCount;
-        const auto &preflight = fixture.preflight;
-        const NativeDiscoveryRequest discovery{.selection = {.contractVersion = preflight.ContractVersion(),
-                                                             .attempt = preflight.Attempt(),
-                                                             .backend = preflight.Backend(),
-                                                             .installRecord = preflight.InstallRecord(),
-                                                             .productProfile = preflight.ProductProfile(),
-                                                             .admittedLoaderVersions = {{1, 0, 0}, {1, 1, 63}}},
-                                               .requestedApi = preflight.LoaderApiVersion(),
-                                               .extensions = requested};
-        const NativeSessionPreparation preparation{preflight, preflight.Attempt()};
-        REQUIRE(fixture.owner.PrepareDiscovery(discovery).HasValue());
-        REQUIRE(fixture.owner.PrepareSession(preparation).HasValue());
+        const auto preparation = PrepareFoveationSession(fixture, requested);
         const std::string_view revokeAfter = GENERATE("read-formats", "enumerate", "foveation", "destroy");
         const bool refused = revokeAfter == "foveation" || revokeAfter == "destroy";
         if (refused)
