@@ -1,7 +1,8 @@
 /** @file PlayPreviewTestChild.cpp
- * @brief Native preview fixture. Publishes filesystem evidence, then waits for cancellation or a controlled exit.
+ * @brief Native preview fixture. Publishes filesystem evidence, then waits for cancellation, orderly exit or abrupt termination.
  */
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -46,6 +47,13 @@ namespace {
         while (std::chrono::steady_clock::now() < deadline) {
             if (fs::is_directory("exit-request"))
                 return 0;
+            if (fs::is_directory("crash-request")) {
+                // Terminate only this fixture without unwinding, generating a core or showing a crash dialog.
+#ifndef _WIN32
+                std::raise(SIGKILL);
+#endif
+                std::_Exit(71);
+            }
             std::this_thread::sleep_for(5ms);
         }
         return 5;

@@ -14,6 +14,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <poll.h>
 #include <span>
@@ -291,10 +292,40 @@ namespace Horo {
             return Result<pid_t>::Success(process);
         }
 
+        /** @brief Keep capture descriptors private to the spawning process until the explicit child dup2 actions.
+         * The caller closes every initialized endpoint on partial failure. */
+        [[nodiscard]] bool OpenCapturePipe(std::array<int, 2> &endpoints) noexcept {
+#if defined(__linux__)
+            if (pipe2(endpoints.data(), O_CLOEXEC) != 0)
+                return false;
+#else
+            if (pipe(endpoints.data()) != 0)
+                return false;
+#endif
+            for (int &descriptor : endpoints) {
+#if defined(__linux__)
+                if (descriptor > STDERR_FILENO)
+                    continue;
+#endif
+                // A closed standard stream can otherwise be reused and then closed by our own spawn actions.
+                const int reserved = fcntl(descriptor, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+                if (reserved < 0)
+                    return false;
+                close(descriptor);
+                descriptor = reserved;
+            }
+            return true;
+        }
+
         [[nodiscard]] Result<pid_t> SpawnCapturedProcess(const ExternalProcessRequest &request, std::array<int, 2> &stdoutPipe,
                                                          std::array<int, 2> &stderrPipe, ProcessInputSocket &input,
                                                          const std::optional<int> maintenanceDescriptor) {
-            if (pipe(stdoutPipe.data()) != 0 || pipe(stderrPipe.data()) != 0) {
+#if !defined(__linux__)
+            // Without atomic pipe2, prevent another runner from spawning before both pipes are close-on-exec.
+            static std::mutex captureSpawn;
+            const std::scoped_lock lock{captureSpawn};
+#endif
+            if (!OpenCapturePipe(stdoutPipe) || !OpenCapturePipe(stderrPipe)) {
                 const int failure = errno;
                 for (const int descriptor : {stdoutPipe[0], stdoutPipe[1], stderrPipe[0], stderrPipe[1]})
                     if (descriptor >= 0)
