@@ -70,6 +70,37 @@ namespace Horo::Physics::StateTest {
         CHECK(SamePublication(other->PublishedTick(), before));
     }
 
+    TEST_CASE("A bound Physics build rejects owner rounding drift before stepping and permits an identical retry",
+              "[physics][native][state][fp]") {
+        WorldFixture fixture;
+        static_cast<void>(fixture.Configure());
+        const auto baseline = fixture.Capture();
+        fixture.Advance();
+        const auto expected = fixture.Capture();
+        {
+            auto restore = Take(fixture.world->PrepareStateRestore(baseline));
+            Check(restore.ValidatePublication());
+            restore.Publish();
+        }
+        const auto before = fixture.world->PublishedTick();
+        const auto tick = before.completedTick + 1;
+        CAPTURE(fixture.world->Identity().Value(), tick);
+        {
+            ScopedRounding rounding;
+            REQUIRE(rounding.Changed());
+            const auto foreign = Take(Detail::ReadCanonicalPhysicsStateFpControl());
+            Test::RequireError(fixture.world->ReadReplayConfiguration(), PhysicsErrors::ProfileUnsupported);
+            Test::RequireError(fixture.world->AdvanceFixedTick(
+                                   {.simulationTick = tick, .sceneGeneration = 7, .fixedDelta = Duration::FromNanoseconds(16'666'667)}),
+                               PhysicsErrors::ProfileUnsupported);
+            CHECK(Take(Detail::ReadCanonicalPhysicsStateFpControl()) == foreign);
+        }
+        REQUIRE(SamePublication(fixture.world->PublishedTick(), before));
+        REQUIRE(std::ranges::equal(fixture.Capture()->Bytes(), baseline->Bytes()));
+        fixture.Advance();
+        CHECK(std::ranges::equal(fixture.Capture()->Bytes(), expected->Bytes()));
+    }
+
     TEST_CASE("Real unchanged construction arithmetic admits the same Physics state in another exact-topology owner",
               "[physics][native][state][geometry][fp]") {
         WorldFixture fixture;

@@ -1,4 +1,5 @@
 #include "PhysicsWorldInternal.h"
+#include "state/canonical/abi/CanonicalPhysicsStateFpControl.h"
 #include "state/construction/plans/PhysicsStateConstructionPlans.h"
 #include "world/lifecycle/PhysicsWorldContainmentInternal.h"
 #include "world/settings/PhysicsWorldBindingValidation.h"
@@ -49,6 +50,14 @@ namespace Horo::Physics {
                 return ready;
             if (const auto capacity = impl.CheckPublicationRevisionCapacity(); capacity.HasError())
                 return capacity;
+            if (const auto &build = impl.runtime->stateBuild; build) {
+                const auto control = Detail::ReadCanonicalPhysicsStateFpControl();
+                if (control.HasError())
+                    return Result<void>::Failure(control.ErrorValue());
+                if (control.Value() != build->floatingPoint)
+                    return Result<void>::Failure(MakeError(
+                        PhysicsErrors::ProfileUnsupported, "Fixed tick requires the floating-point controls of the bound Physics build."));
+            }
             if (const auto valid = Detail::ValidateTickInput(impl, input); valid.HasError())
                 return valid;
             return Detail::ValidateSolverJobs(impl.runtime->solverJobs, input.solverJobs);
