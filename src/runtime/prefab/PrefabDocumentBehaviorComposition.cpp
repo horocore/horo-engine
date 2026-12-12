@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <set>
 #include <string>
@@ -61,10 +60,9 @@ namespace Horo::Prefab::Detail {
                 return Result<Gameplay::BehaviorFieldValue>::Success(encoded.get<bool>());
             }
             if (kind.Value() == "int") {
-                if (encoded.is_number_integer())
+                if (encoded.is_number_integer() &&
+                    (!encoded.is_number_unsigned() || std::in_range<std::int64_t>(encoded.get<std::uint64_t>())))
                     return Result<Gameplay::BehaviorFieldValue>::Success(encoded.get<std::int64_t>());
-                if (encoded.is_number_unsigned() && encoded.get<std::uint64_t>() <= std::numeric_limits<std::int64_t>::max())
-                    return Result<Gameplay::BehaviorFieldValue>::Success(static_cast<std::int64_t>(encoded.get<std::uint64_t>()));
                 return Failed<Gameplay::BehaviorFieldValue>(PrefabErrors::DocumentInvalid, "Prefab integer behavior value is malformed.");
             }
             if (kind.Value() == "number") {

@@ -219,6 +219,30 @@ namespace Horo::Prefab {
         REQUIRE(parsed.Data().objects.front().behaviors.back().fields.size() == 8);
     }
 
+    TEST_CASE("Prefab source preserves signed behavior integer limits and rejects overflow", "[unit][prefab][serialization]") {
+        auto data = CanonicalData();
+        constexpr auto minimum = std::numeric_limits<std::int64_t>::min();
+        constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
+        data.objects.front().behaviors.front().fields = {{.name = "maximum", .value = maximum}, {.name = "minimum", .value = minimum}};
+        const auto encoded = SerializeDocument(std::move(data));
+        REQUIRE(encoded.HasValue());
+
+        for (const std::string_view invalid : {"9223372036854775808", "18446744073709551615", "-9223372036854775809"}) {
+            CAPTURE(invalid);
+            const auto malformed = ReplaceFirst(encoded.Value(), std::to_string(maximum), invalid);
+            REQUIRE_FALSE(malformed.empty());
+            const auto rejected = PrefabDocument::Parse(malformed, Limits());
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::DocumentInvalid.code.Value());
+        }
+
+        const auto restored = PrefabDocument::Parse(encoded.Value(), Limits());
+        REQUIRE(restored.HasValue());
+        const auto roundTrip = restored.Value().SerializeCanonical();
+        REQUIRE(roundTrip.HasValue());
+        CHECK(roundTrip.Value() == encoded.Value());
+    }
+
     TEST_CASE("Prefab nested composition serializes and parses as typed AssetId data", "[unit][prefab][serialization]") {
         PrefabDocumentData data = CanonicalData();
         const NestedPrefabPlacement first{.placementLocalId = {7},
