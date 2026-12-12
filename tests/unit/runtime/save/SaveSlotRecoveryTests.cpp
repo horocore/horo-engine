@@ -341,6 +341,28 @@ namespace Horo::Runtime {
             CHECK(confirmationPlan.decisionReason == SaveSlotRecoveryDecisionReason::InterruptedPublicationRequiresConfirmation);
         }
 
+        TEST_CASE("Interrupted publication policy cannot override incompatible current evidence", "[unit][runtime][save][slot-recovery]") {
+            FakeValidator validator;
+            validator.states = {{10, SaveSlotRecoveryValidationState::Incompatible}};
+            const std::vector backups{Artifact(1, 1)};
+            const SaveSlotRecoveryRequest request{.slot = Id<SaveGameSlotId>(4),
+                                                  .trigger = SaveSlotRecoveryTrigger::InterruptedPublication,
+                                                  .current = Artifact(2, 10),
+                                                  .backups = backups};
+            const SaveSlotRecoveryPolicy policy{.automaticPromotion = SaveSlotRecoveryAutomaticPolicy::CorruptOrInterrupted};
+            for (int startup = 0; startup < 2; ++startup) {
+                const auto plan = Build(validator, request, policy);
+                REQUIRE(plan.HasPromotion());
+                CHECK(plan.RequiresUserConfirmation());
+                CHECK(plan.decisionReason == SaveSlotRecoveryDecisionReason::IncompatibleCurrentRequiresConfirmation);
+                CHECK(Sequences(plan.retainedQuarantine) == std::vector<std::uint64_t>{10});
+                CHECK(Sequences(plan.retainedBackups) == std::vector<std::uint64_t>{1});
+                CHECK(plan.cleanup.empty());
+            }
+            validator.states.front().second = SaveSlotRecoveryValidationState::Corrupt;
+            CHECK(Build(validator, request, policy).decision == SaveSlotRecoveryDecision::AutomaticPromotion);
+        }
+
         TEST_CASE("Recovery propagates validator failures and rejects trigger disagreements", "[unit][runtime][save][slot-recovery]") {
             FakeValidator validator;
             const auto current = Artifact(90, 10);

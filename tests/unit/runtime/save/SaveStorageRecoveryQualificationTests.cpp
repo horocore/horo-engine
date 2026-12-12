@@ -1,8 +1,10 @@
+#include "Horo/Runtime/Save/SaveSceneCanonicalState.h"
 #include "Horo/Runtime/Save/SaveSlotIndex.h"
 #include "Horo/Runtime/Save/SaveSlotRecovery.h"
 #include "Horo/Runtime/Save/SaveTestCompositions.h"
 #include "SaveArchiveReaderTestHelpers.h"
 #include "SaveFilesystemTestSupport.h"
+#include "SaveSlotLifecycleTestSupport.h"
 
 #include <array>
 #include <memory>
@@ -114,6 +116,123 @@ namespace Horo::Runtime {
             CHECK(planned.Value().RequiresUserConfirmation());
             CHECK(planned.Value().currentValidation->state == SaveSlotRecoveryValidationState::Incompatible);
             CHECK(storage.Read(header.slot, fixture.bytes.size()).Value() == fixture.bytes);
+        }
+
+        TEST_CASE("Startup excludes internally corrupt backups even when the envelope and trusted catalog agree",
+                  "[save][qualification][recovery]") {
+            const auto compressed = GENERATE(false, true);
+            auto damaged = compressed ? MakeCompressedArchive(std::vector<std::byte>(512, std::byte{1})) : MakeArchive();
+            // The archive was finalized with a wrong decoded digest. Outer integrity alone still passes.
+            damaged.bytes[damaged.chunkEntryOffset + 156] ^= std::byte{1};
+            Rehash(damaged);
+            const auto invalid = AdmitFixture(damaged.bytes);
+            const auto original = MakeArchive();
+            const auto valid = AdmitFixture(original.bytes);
+            const auto slot = valid.Header().slot;
+            const std::array
+                backups{SaveSlotRecoveryArtifact{Catalog(invalid), {std::make_shared<const std::vector<std::byte>>(damaged.bytes)}, 2},
+                        SaveSlotRecoveryArtifact{Catalog(valid), {std::make_shared<const std::vector<std::byte>>(original.bytes)}, 1}};
+            auto policy = UnknownPolicy();
+            policy.archiveVersions.direct.maximum = V<ArchiveFormatVersion>(2);
+            const SaveArchiveRecoveryValidator validator{SaveArchiveReader{}, policy};
+            const SaveSlotRecoveryPlanner planner{validator, {.automaticPromotion = SaveSlotRecoveryAutomaticPolicy::CorruptOrInterrupted}};
+            for (int startup = 0; startup < 2; ++startup) {
+                const auto plan =
+                    planner.Build({.slot = slot, .trigger = SaveSlotRecoveryTrigger::InterruptedPublication, .backups = backups});
+                REQUIRE(plan.HasValue());
+                REQUIRE(plan.Value().promotion);
+                CHECK(plan.Value().promotion->artifact.archive.bytes == backups.back().archive.bytes);
+                REQUIRE(plan.Value().quarantine.size() == 1);
+                const auto &validation = plan.Value().quarantine.front().validation;
+                CHECK(validation.state == SaveSlotRecoveryValidationState::Corrupt);
+                REQUIRE(validation.diagnostic);
+                CHECK(validation.diagnostic->code.Value() == SaveErrors::ArchiveChunkHashMismatch.code.Value());
+                CHECK(plan.Value().cleanup.empty());
+            }
+        }
+
+        TEST_CASE("Schema two recovery verifies the canonical aggregate independently of chunk and archive integrity",
+                  "[save][qualification][recovery]") {
+            const bool wrongState = GENERATE(false, true);
+            const auto header = Header();
+            const auto owner = SaveSceneCanonicalLayoutParticipant();
+            const auto self = SaveSceneCanonicalLayoutRecord();
+            const auto version = V<ParticipantSchemaVersion>(1);
+            const std::array layout{SaveSceneCanonicalLayoutEntry{self, SaveSceneCanonicalRepresentation::Known}};
+            const auto encoded = EncodeSaveSceneCanonicalLayout(layout);
+            REQUIRE(encoded.HasValue());
+            const auto bytes = encoded.Value().Bytes();
+            const std::array records{SaveSceneCanonicalRecord{self, bytes}};
+            const std::array participants{SaveSceneCanonicalParticipant{owner, version, records}};
+            const auto canonical = EncodeSaveSceneCanonicalState(header, participants);
+            REQUIRE(canonical.HasValue());
+            auto hash = ComputeCanonicalStateHash(canonical.Value().Bytes());
+            if (wrongState)
+                hash.value.bytes.front() ^= 1;
+            const SaveGameManifest manifest{V<SaveSchemaVersion>(2), hash, {{owner, version, true, {self}}}};
+            const std::array chunks{
+                PreservedSaveChunk{{self, owner, 0, bytes.size(), bytes.size(), 1, SaveChunkCodec::Raw, ComputeSha256(bytes)},
+                                   {bytes.begin(), bytes.end()}}};
+            const auto file = SaveArchiveContainerWriter::Write(header, manifest, chunks, V<ArchiveFormatVersion>(1));
+            REQUIRE(file.HasValue());
+            const auto admitted = SaveArchiveReader{}.Read(file.Value().Archive().bytes);
+            REQUIRE(admitted.HasValue());
+            auto policy = UnknownPolicy();
+            policy.saveSchemaVersions.direct.maximum = manifest.saveSchemaVersion;
+            policy.participants.front().participant = owner;
+            const SaveArchiveRecoveryValidator validator{SaveArchiveReader{}, policy};
+            const auto result = validator.Validate({Catalog(admitted.Value()), file.Value().Archive(), 1}, header.slot);
+            REQUIRE(result.HasValue());
+            CHECK(result.Value().state == (wrongState ? SaveSlotRecoveryValidationState::Corrupt : SaveSlotRecoveryValidationState::Valid));
+        }
+
+        TEST_CASE("A trusted reader budget cannot label a complete current archive corrupt", "[save][qualification][recovery]") {
+            const auto original = MakeArchive();
+            const auto valid = AdmitFixture(original.bytes);
+            const SaveSlotRecoveryArtifact current{Catalog(valid), {std::make_shared<const std::vector<std::byte>>(original.bytes)}, 1};
+            SaveArchiveReaderLimits limits;
+            limits.maximumReadWorkBytes = original.bytes.size() * 3;
+            const SaveArchiveRecoveryValidator validator{SaveArchiveReader{limits}, UnknownPolicy()};
+            const auto result = validator.Validate(current, valid.Header().slot);
+            REQUIRE(result.HasValue());
+            CHECK(result.Value().state == SaveSlotRecoveryValidationState::Incompatible);
+            REQUIRE(result.Value().diagnostic);
+            CHECK(result.Value().diagnostic->code.Value() == SaveErrors::ArchiveFramingLimitExceeded.code.Value());
+        }
+
+        TEST_CASE("Explicit startup reconciliation verifies lone selected bytes before reporting a clean catalog",
+                  "[save][qualification][filesystem][recovery]") {
+            const auto wrongGeneration = GENERATE(false, true);
+            SaveSlotLifecycleTest::Fixture fixture;
+            const auto selected = fixture.Import(10);
+            const auto generation = fixture.Generation(selected.entry->publication.generation);
+            const auto original = fixture.ExportBytes(10);
+            const auto catalogPath = fixture.Slots() / ".lifecycle.catalog";
+            const auto catalog = SaveSlotLifecycleTest::DiskBytes(catalogPath);
+            auto damaged = original;
+            if (wrongGeneration) {
+                const auto verified = SaveSlotLifecycleTest::ReadOwned(original);
+                auto header = verified.Header();
+                header.slotGeneration = Id<SlotGenerationId>(90);
+                damaged = SaveSlotLifecycleTest::RewriteHeader(verified, header);
+            } else {
+                damaged.resize(damaged.size() / 2);
+            }
+            SaveSlotLifecycleTest::WriteBytes(generation, damaged);
+            for (int startup = 0; startup < 2; ++startup) {
+                fixture.Reopen();
+                const auto result = fixture.owner->Reconcile(fixture.Access());
+                CHECK(result.HasError());
+                CHECK(fixture.host.leases == 0);
+                CHECK(SaveSlotLifecycleTest::DiskBytes(catalogPath) == catalog);
+                CHECK(SaveSlotLifecycleTest::DiskBytes(generation) == damaged);
+            }
+            SaveSlotLifecycleTest::WriteBytes(generation, original);
+            fixture.Reopen();
+            const auto restored = fixture.owner->Reconcile(fixture.Access());
+            REQUIRE(restored.HasValue());
+            CHECK_FALSE(restored.Value());
+            CHECK(fixture.ExportBytes(10) == original);
         }
 
         TEST_CASE("Index reconstruction from native verified archives excludes staging and preserves authoritative bytes",

@@ -1,8 +1,10 @@
 #include "Horo/Runtime/Save/SaveSlotRecovery.h"
 
 #include "Horo/Runtime/Save/SaveErrors.h"
+#include "Horo/Runtime/Save/SaveSceneCanonicalState.h"
 
 #include <algorithm>
+#include <array>
 #include <new>
 #include <string>
 #include <utility>
@@ -25,11 +27,16 @@ namespace Horo::Runtime {
             return value < SaveSlotRecoveryAutomaticPolicy::Count;
         }
 
+        /** @brief Unsupported formats and local read limits cannot prove the current archive corrupt. */
         [[nodiscard]] bool IsIncompatibleArchiveError(const Error &error) noexcept {
-            const auto &code = error.code.Value();
-            return code == SaveErrors::VersionUnsupportedNewer.code.Value() || code == SaveErrors::ArchiveCodecUnsupported.code.Value() ||
-                   code == SaveErrors::ArchiveExtensionInvalid.code.Value() ||
-                   code == SaveErrors::ArchiveIntegrityAlgorithmUnsupported.code.Value();
+            constexpr std::array descriptors{&SaveErrors::VersionUnsupportedNewer,     &SaveErrors::ArchiveCodecUnsupported,
+                                             &SaveErrors::ArchiveExtensionInvalid,     &SaveErrors::ArchiveIntegrityAlgorithmUnsupported,
+                                             &SaveErrors::ArchiveFramingLimitExceeded, &SaveErrors::ArchiveMetadataLimitExceeded,
+                                             &SaveErrors::ArchiveNestingLimitExceeded, &SaveErrors::ArchiveDecompressionLimitExceeded,
+                                             &SaveErrors::CanonicalCodecLimitExceeded};
+            return std::ranges::any_of(descriptors, [&error](const ErrorCodeDescriptor *descriptor) {
+                return error.code.Value() == descriptor->code.Value();
+            });
         }
 
         [[nodiscard]] SaveSlotRecoveryValidation Classified(const SaveSlotRecoveryValidationState state, Error diagnostic) {
@@ -42,10 +49,31 @@ namespace Horo::Runtime {
         }
 
         [[nodiscard]] Result<SaveSlotRecoveryValidation> ClassifyArchiveError(Error error) {
-            return Result<SaveSlotRecoveryValidation>::Success(Classified(IsIncompatibleArchiveError(error)
-                                                                              ? SaveSlotRecoveryValidationState::Incompatible
-                                                                              : SaveSlotRecoveryValidationState::Corrupt,
-                                                                          std::move(error)));
+            // Resource exhaustion cannot establish corruption or authorize an automatic replacement.
+            const auto &code = error.code.Value();
+            if (code == SaveErrors::ArchiveAllocationFailed.code.Value() || code == SaveErrors::CanonicalCodecAllocationFailed.code.Value())
+                return Result<SaveSlotRecoveryValidation>::Failure(std::move(error));
+            const auto state = IsIncompatibleArchiveError(error) ? SaveSlotRecoveryValidationState::Incompatible
+                                                                 : SaveSlotRecoveryValidationState::Corrupt;
+            return Result<SaveSlotRecoveryValidation>::Success(Classified(state, std::move(error)));
+        }
+
+        /** @brief Verifies lazy chunk digests before offering a backup. Schema 2 owns its opaque frame classifications. */
+        [[nodiscard]] Result<void> VerifyRecoveryPayloads(const ValidatedSaveArchive &archive) {
+            if (archive.Manifest().saveSchemaVersion.Value() == SaveSceneCanonicalSchemaVersion) {
+                auto verified = ValidateSaveSceneCanonicalArchive(archive);
+                if (verified.HasError())
+                    return Result<void>::Failure(std::move(verified).ErrorValue());
+                return Result<void>::Success();
+            }
+            for (const auto &entry : archive.Directory().Entries()) {
+                auto decoded = archive.SelectChunk(entry.record);
+                if (decoded.HasError())
+                    return Result<void>::Failure(std::move(decoded).ErrorValue());
+                if (!decoded.Value())
+                    return Result<void>::Failure(MakeError(SaveErrors::ArchiveDirectoryInvalid));
+            }
+            return Result<void>::Success();
         }
 
         [[nodiscard]] bool MatchesCatalog(const ValidatedSaveArchive &archive, const SaveSlotCatalogEntry &metadata) noexcept {
@@ -283,7 +311,8 @@ namespace Horo::Runtime {
             }
 
             plan.promotion = plan.inspectedBackups[validIndices.front()];
-            if (request.trigger == SaveSlotRecoveryTrigger::IncompatibleCurrent) {
+            // An interruption describes the startup event, not the compatibility of the observed current file.
+            if (plan.currentValidation && plan.currentValidation->state == SaveSlotRecoveryValidationState::Incompatible) {
                 plan.decision = SaveSlotRecoveryDecision::UserConfirmationRequired;
                 plan.decisionReason = IncompatibleCurrentRequiresConfirmation;
             } else if (AutomaticAllowed(policy.automaticPromotion, request.trigger)) {
@@ -338,6 +367,9 @@ namespace Horo::Runtime {
                                                           Invalid("Recovery archive is incompatible with the active save policy.")};
                 return Result<SaveSlotRecoveryValidation>::Success(std::move(validation));
             }
+
+            if (auto verified = VerifyRecoveryPayloads(admitted.Value()); verified.HasError())
+                return ClassifyArchiveError(std::move(verified).ErrorValue());
 
             SaveSlotRecoveryValidation validation{.state = SaveSlotRecoveryValidationState::Valid,
                                                   .requiresMigration =

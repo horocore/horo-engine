@@ -162,7 +162,7 @@ namespace Horo::Runtime {
                 return Result<bool>::Failure(MakeError(SaveErrors::StorageResultInvalid));
             if (auto loaded = Load(operation); loaded.HasError())
                 return Result<bool>::Failure(loaded.ErrorValue());
-            return Cleanup(operation);
+            return Cleanup(operation, CleanupReason::Reconciliation);
         } catch (const std::bad_alloc &) {
             return Result<bool>::Failure(MakeError(SaveErrors::StorageAllocationFailed));
         }
