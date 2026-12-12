@@ -334,8 +334,12 @@ namespace Horo::Tests::OpenXR {
             fixture.native.native.stale = true;
         };
         bool created = true;
+        bool queryFailed = false;
         SECTION("before estimator creation") {
             created = false;
+            queryFailed = GENERATE(false, true);
+            if (queryFailed)
+                fixture.native.census.fail = "light-estimation-properties";
             fixture.native.census.onLightProperties = [&] {
                 fixture.onAuthorize = invalidate;
             };
@@ -349,10 +353,13 @@ namespace Horo::Tests::OpenXR {
         const auto result = fixture.Start(fixture.scope);
         REQUIRE(result.HasError());
         CHECK(ErrorChainContains(result.ErrorValue(), XRErrors::CapabilityStale.domain, XRErrors::CapabilityStale.code));
+        if (queryFailed)
+            CHECK(ErrorChainContains(result.ErrorValue(), XRErrors::OperationUnavailable.domain, XRErrors::OperationUnavailable.code));
         CHECK(fixture.script.createCalls == (created ? 1U : 0U));
         CHECK(fixture.script.retireCalls == (created ? 1U : 0U));
         CHECK(fixture.script.live == fixture.script.failRetirement);
         fixture.onAuthorize = {};
+        fixture.native.census.fail = {};
         fixture.native.census.onLightProperties = {};
         fixture.script.onCreate = {};
         fixture.native.native.stale = false;
