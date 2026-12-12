@@ -51,8 +51,10 @@ namespace Horo::Audio {
             return Result<void>::Failure(MakeError(AudioErrors::StreamReadFailed));
         const auto written = state->transport.produced.load();
         const auto buffered = written - state->transport.consumed.load();
-        if (buffered + frames > state->request.ringFrames || frames > CursorMask - written)
+        if (buffered + frames > state->request.ringFrames || frames > CursorMask - written) {
+            state->RecordLiveCapacityRejection(frames);
             return Result<void>::Failure(MakeError(AudioErrors::StreamCapacityExceeded));
+        }
         if (!AudioStreamState::ValidSamples(samples))
             return Result<void>::Failure(MakeError(AudioErrors::StreamReadFailed));
         state->PublishBlock(written, {.frames = static_cast<std::uint32_t>(frames)}, samples);

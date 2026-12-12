@@ -53,8 +53,15 @@ namespace Horo::Audio::StreamingTests {
         const std::array initial{1.0F, -1.0F, 2.0F, -2.0F, 3.0F, -3.0F};
         REQUIRE(service->SubmitLivePcm(handle, initial).HasValue());
         CHECK(service->SubmitLivePcm(handle, initial).HasError());
+        CHECK(service->SubmitLivePcm(handle, std::array{4.0F, -4.0F, 5.0F, -5.0F}).HasError());
         CHECK(service->SubmitLivePcm(handle, std::array{4.0F}).HasError());
         CHECK(service->SubmitLivePcm(handle, std::array{4.0F, std::numeric_limits<float>::infinity()}).HasError());
+        const auto rejected = service->Snapshot(handle).Value();
+        CHECK(rejected.liveCapacityRejectedFrames == 5);
+        CHECK(rejected.bufferedFrames == 3);
+        CHECK(rejected.underrunFrames == 0);
+        CHECK(service->Snapshot().budgetRejections == 1);
+        CHECK_FALSE(service->TakeUnderrunReport(handle, 0, 1).Value().has_value());
         REQUIRE(output.Render(port, 2).availableFrames == 2);
         CHECK(output.left[1] == 2.0F);
         CHECK(output.right[1] == -2.0F);
@@ -70,6 +77,8 @@ namespace Horo::Audio::StreamingTests {
         CHECK(revokedSnapshot.Value().bufferedFrames == 0);
         CHECK(revokedSnapshot.Value().starvationCause == AudioStreamStarvationCause::Stopped);
         CHECK(revokedSnapshot.Value().reservedBytes == 32);
+        CHECK(revokedSnapshot.Value().underrunFrames == 1);
+        CHECK(revokedSnapshot.Value().liveCapacityRejectedFrames == 5);
         const auto revoked = output.Render(port, 4);
         CHECK(revoked.stopped);
         CHECK(revoked.availableFrames == 0);
@@ -83,6 +92,7 @@ namespace Horo::Audio::StreamingTests {
         CHECK(replacement.Value() != handle);
         CHECK(service->SubmitLivePcm(handle, initial).HasError());
         CHECK(service->Snapshot(replacement.Value()).Value().bufferedFrames == 0);
+        CHECK(service->Snapshot(replacement.Value()).Value().liveCapacityRejectedFrames == 0);
     }
 
     TEST_CASE("Streaming service fills from a package worker and callback consumes a bounded wraparound ring", "[unit][audio][streaming]") {

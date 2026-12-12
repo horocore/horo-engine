@@ -193,6 +193,8 @@ namespace Horo::Audio {
         std::uint64_t decodeNanoseconds{};        /**< Saturating cumulative worker Decode time; excludes open/seek and scheduler wait. */
         std::uint64_t fillSubmissionRejections{}; /**< Scheduler overload; no media was dropped or published. */
         AudioStreamStarvationCause starvationCause{}; /**< Current control observation, not retrospective callback causality. */
+        /** @brief Saturating live input frames refused for capacity. Each rejected attempt counts the entire block, including retries. */
+        std::uint64_t liveCapacityRejectedFrames{};
     };
 
     /** @brief Control-owned aggregate reservations and admission rejection counters, retained across stream retirement. */

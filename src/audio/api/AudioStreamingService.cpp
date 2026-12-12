@@ -214,6 +214,11 @@ namespace Horo::Audio {
         }
     }  // namespace
 
+    /** @copydoc AudioStreamState::RecordLiveCapacityRejection */
+    void AudioStreamState::RecordLiveCapacityRejection(const std::uint64_t frames) noexcept {
+        liveCapacityRejectedFrames = SaturatingAdd(liveCapacityRejectedFrames, frames);
+    }
+
     /** @copydoc AudioStreamingService::AudioStreamingService */
     AudioStreamingService::AudioStreamingService(ConstructionKey, JobSystem &jobs, AudioStreamPackageSource source,
                                                  const AudioStreamingLimits limits)
@@ -534,7 +539,8 @@ namespace Horo::Audio {
              state->underrunCallbacks.load(std::memory_order_seq_cst), ready && (publication & EndMarker) != 0, state->failed,
              state->cancelled, stopped, state->failure, state->chargedBytes, state->request.ringFrames, state->decodeNanoseconds.load(),
              state->fillSubmissionRejections,
-             StarvationCause(*state, slots_[handle.slot - 1].fill.has_value(), buffered, (publication & EndMarker) != 0, ready, stopped)});
+             StarvationCause(*state, slots_[handle.slot - 1].fill.has_value(), buffered, (publication & EndMarker) != 0, ready, stopped),
+             state->liveCapacityRejectedFrames});
     }
 
     /** @copydoc AudioStreamingService::Snapshot() const */
