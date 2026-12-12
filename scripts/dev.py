@@ -1631,6 +1631,10 @@ XR_INPUT_EVIDENCE = {
 
 
 XR_FOUNDATION_EVIDENCE = {
+    "session affinity": "HoroXRRuntimeTests::XR session rejects off-thread activation, event, admission and retirement",
+    "frame ordering": "HoroXRRuntimeTests::XR frame gate rejects skipped and duplicate operations without advancing state",
+    "loss retirement": "HoroXRRuntimeTests::XR loss and shutdown invalidate admission and retire exact resources once",
+    "binding retirement": "HoroXRActionBindingTests::XR hot profile replacement unsupported profile and shutdown commit neutral boundaries",
     "public shutdown": "HoroXRFakeRuntimePublicHeaderConsumer",
     "loader lifetime": "HoroXRCoreTests::XR loader preflight revalidation fences replacement and shutdown",
     "owner identity": "HoroXRCoreTests::XR identities preserve exact owner generations and reject replacement",
@@ -1647,6 +1651,12 @@ XR_FOUNDATION_EVIDENCE = {
 }
 
 
+def require_xr_labels(name, labels):
+    """Match complete labels in CTest discovery and any label metadata recorded during execution."""
+    if not isinstance(labels, list) or "headless" not in labels or "xr" not in labels:
+        raise ValueError(f"Missing headless XR labels: {name}")
+
+
 def require_headless_xr(name, properties):
     """Reject disabled tests and registrations outside the headless XR labels."""
     if not isinstance(properties, list) or not all(isinstance(prop, dict) for prop in properties):
@@ -1656,8 +1666,7 @@ def require_headless_xr(name, properties):
     if any(prop.get("name") in ("WILL_FAIL", "PASS_REGULAR_EXPRESSION") and prop.get("value") for prop in properties):
         raise ValueError(f"XR test overrides process exit status: {name}")
     labels = next((prop.get("value") for prop in properties if prop.get("name") == "LABELS"), None)
-    if not isinstance(labels, list) or "headless" not in labels or "xr" not in labels:
-        raise ValueError(f"Missing headless XR labels: {name}")
+    require_xr_labels(name, labels)
 
 
 def xr_registration(test, suites, standalone):
@@ -1721,6 +1730,9 @@ def xr_execution(report, expected):
     if len(results) != len(expected) or {case.get("name") for case in results} != expected:
         raise ValueError("XR execution differs from discovery")
     for case in results:
+        # Older CTest output omits label properties. When present they must agree with discovery.
+        for prop in case.findall("./properties/property[@name='cmake_labels']"):
+            require_xr_labels(case.get("name"), prop.get("value", "").split(";"))
         if case.get("status") != "run" or any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
             raise ValueError(f"XR test did not pass: {case.get('name')}")
 

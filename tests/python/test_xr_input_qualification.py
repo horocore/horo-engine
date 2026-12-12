@@ -16,7 +16,7 @@ def workspace(tmp_path, monkeypatch):
 def reports(required):
     names = [*required.values(), "HoroXRCoreTests::Additional case"]
     discovery = {"tests": [
-        {"name": name, "command": name.split("::", 1),
+        {"name": name, "command": name.replace(",", r"\,").split("::", 1),
          "properties": [{"name": "LABELS", "value": ["headless", "xr"]}]}
         for name in names
     ]}
@@ -126,6 +126,29 @@ def test_missing_foundation_scenario_rejected_even_when_reports_agree(area, caps
     del remaining[area]
     assert verify(*reports(remaining), "qualify-xr-foundation") == 1
     assert area in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("required", [
+    "HoroXRRuntimeTests::XR session rejects off-thread activation, event, admission and retirement",
+    "HoroXRRuntimeTests::XR frame gate rejects skipped and duplicate operations without advancing state",
+    "HoroXRRuntimeTests::XR loss and shutdown invalidate admission and retire exact resources once",
+    "HoroXRActionBindingTests::XR hot profile replacement unsupported profile and shutdown commit neutral boundaries",
+])
+def test_foundation_requires_lifecycle_failures_even_when_both_reports_omit_them(required):
+    remaining = {area: name for area, name in dev.XR_FOUNDATION_EVIDENCE.items() if name != required}
+    assert verify(*reports(remaining), "qualify-xr-foundation") == 1
+
+
+@pytest.mark.parametrize("labels", ["device;xr", "headless", "headless;xr-native", "", None])
+def test_foundation_rejects_junit_labels_that_contradict_discovery(labels):
+    discovery, suite = reports(dev.XR_FOUNDATION_EVIDENCE)
+    properties = ElementTree.SubElement(suite[0], "properties")
+    label = ElementTree.SubElement(properties, "property", name="cmake_labels")
+    if labels is not None:
+        label.set("value", labels)
+    assert verify(discovery, suite, "qualify-xr-foundation") == 1
+    label.set("value", "unit;xr;headless")
+    assert verify(discovery, suite, "qualify-xr-foundation") == 0
 
 
 @pytest.mark.parametrize("name", [
