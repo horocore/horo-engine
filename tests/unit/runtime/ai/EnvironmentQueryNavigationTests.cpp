@@ -259,6 +259,20 @@ namespace Horo::AI {
             for (const auto &candidate : candidates.Value())
                 CHECK(cover.Score(view, candidate.handle, reachable, hidden, contention).Value().back().filter == true);
 
+            // The cheaper point's blocked flag conflicts with its exposure fraction.
+            auto measured = evidence;
+            measured[0].visibility.metric = 0.0;
+            measured[1].reachability.metric = 1.0;
+            for (const auto exposure : {0.25, -0.5, std::numeric_limits<double>::quiet_NaN()}) {
+                measured[1].visibility.metric = exposure;
+                const auto safe = Examples::TrySelectGuardCover(cover, view, first, measured, contention);
+                REQUIRE(safe.HasValue());
+                REQUIRE(safe.Value());
+                CHECK(safe.Value()->reservation.cover == measured[0].cover);
+                CHECK(cover.Score(view, measured[1].cover, reachable, hidden, contention).Value().back().filter == true);
+                REQUIRE(cover.Release(safe.Value()->reservation));
+            }
+
             const auto winner = Examples::TrySelectGuardCover(cover, view, first, evidence, contention);
             REQUIRE(winner.HasValue());
             REQUIRE(winner.Value());

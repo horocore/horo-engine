@@ -87,6 +87,9 @@ namespace Horo::Examples {
             const auto cost = observation.reachability.metric;
             if (!Eligible(scored.Value()) || !cost || !std::isfinite(*cost) || *cost < 0.0)
                 continue;
+            // A supplied exposure fraction must confirm that every ray was blocked.
+            if (observation.visibility.metric.value_or(0.0) != 0.0)
+                continue;
             if (BetterCover(observation, *cost, best, bestCost)) {
                 best = &observation;
                 bestCost = *cost;
