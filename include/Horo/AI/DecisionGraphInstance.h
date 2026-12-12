@@ -237,7 +237,7 @@ namespace Horo::AI {
         [[nodiscard]] TaskId InferUtilityPreference(const LocalPolicyUtilityInput &policy,
                                                     const DecisionGraphStepInput &input) const noexcept;
         /** @brief Prepares Utility action runners with disjoint owner-issued task slots. */
-        [[nodiscard]] Result<void> BuildUtility(std::size_t index);
+        [[nodiscard]] Result<void> BuildUtility(std::size_t index, IDecisionQueryTaskBinder *queryTasks);
         /** @brief Advances one admitted state-machine occurrence and captures its optional step evidence. */
         [[nodiscard]] Result<AiTaskState> AdvanceMachine(std::size_t index);
         [[nodiscard]] Result<AiTaskState> Call(std::size_t parent, DecisionNodeId node, bool entering);

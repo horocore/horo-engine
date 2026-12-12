@@ -1867,12 +1867,38 @@ namespace Horo::AI {
             Sha256Digest queryContent;
         };
 
+        /** @brief Declares the same typed write on every graph family tested below. */
+        DecisionBlackboardRequirement PointOutput(BlackboardKeyId key) {
+            return {.key = key,
+                    .kind = BlackboardValueKind::WorldCoordinate,
+                    .access = BlackboardKeyAccess::ReadWrite,
+                    .source = Location()};
+        }
+
+        /** @brief Binds the authored query to a task with its own execution plan. */
+        DecisionGraphSource PointDecisionSource(DecisionPlanKind family, BlackboardKeyId key, const DecisionNodeContract &contract) {
+            if (family == DecisionPlanKind::Utility) {
+                auto source = UtilitySource();
+                auto &action = std::get<UtilityDecisionSource>(source.body).options.front();
+                action.properties = contract.properties;
+                action.provider.requirements = {PointOutput(key)};
+                return source;
+            }
+            auto task = TreeNode(2, DecisionControlKind::Task);
+            task.properties = contract.properties;
+            task.requirements = {PointOutput(key)};
+            return Tree(11, {TreeNode(1, DecisionControlKind::Root), task}, {Edge(1, 1, 2)});
+        }
+
         /** @brief Admits one reference-free Scene-owned query and its authored cooked decision. */
-        PointDecision PreparePointDecision(Fixture &fixture) {
+        PointDecision PreparePointDecision(Fixture &fixture, DecisionPlanKind family = DecisionPlanKind::BehaviorTree) {
             const auto key = MakeIdentity<BlackboardKeyId>(22);
-            const std::array keys{BlackboardKeyDescriptor{.key = key,
-                                                          .kind = BlackboardValueKind::WorldCoordinate,
-                                                          .presence = BlackboardKeyPresence::Optional}};
+            std::vector<BlackboardKeyDescriptor> keys{
+                {.key = key, .kind = BlackboardValueKind::WorldCoordinate, .presence = BlackboardKeyPresence::Optional}};
+            if (family == DecisionPlanKind::Utility)
+                keys.push_back({.key = MakeIdentity<BlackboardKeyId>(101),
+                                .kind = BlackboardValueKind::Scalar,
+                                .defaultValue = BlackboardValue{BlackboardScalarValue{1.0}}});
             auto schema = BlackboardSchema::Capture({.identity = SchemaId(), .keys = keys});
             REQUIRE(schema.HasValue());
             fixture.schema = std::make_shared<const BlackboardSchema>(std::move(schema).Value());
@@ -1894,18 +1920,34 @@ namespace Horo::AI {
             auto providers = DecisionNodeGeneration::Capture({&registration, 1}, fixture.admission);
             REQUIRE(providers.HasValue());
             fixture.providers = std::move(providers).Value();
-            auto task = TreeNode(2, DecisionControlKind::Task);
-            task.properties = registration.contract.properties;
-            task.requirements = {
-                {.key = key, .kind = BlackboardValueKind::WorldCoordinate, .access = BlackboardKeyAccess::ReadWrite, .source = Location()}};
-            auto graph = Tree(11, {TreeNode(1, DecisionControlKind::Root), task}, {Edge(1, 1, 2)});
+            auto graph = PointDecisionSource(family, key, registration.contract);
             graph.executionTask = MakeIdentity<TaskId>(9000);
-            return {key, fixture.Compile(std::span{&graph, 1}, 11), std::move(queryPlan).Value(), std::move(registry).Value(),
-                    ComputeSha256(std::as_bytes(std::span{cookedQuery.Value()}))};
+            return {key, fixture.Compile(std::span{&graph, 1}, graph.asset.Value()), std::move(queryPlan).Value(),
+                    std::move(registry).Value(), ComputeSha256(std::as_bytes(std::span{cookedQuery.Value()}))};
+        }
+
+        TEST_CASE("Direct state actions reject query bindings before publishing a decision plan", "[unit][ai][decision_reservation][eqs]") {
+            Fixture fixture;
+            const auto prepared = PreparePointDecision(fixture);
+            auto graph = TerminalMachine(11);
+            auto &state = std::get<StateMachineAssetDescriptor>(graph.body).states.front();
+            state.entry = MakeIdentity<TaskId>(5002);
+            state.entryProvider = StateMachineProviderAction{{.id = Node(2),
+                                                              .type = Type(501),
+                                                              .descriptorVersion = {1, 1},
+                                                              .requirements = {PointOutput(prepared.key)},
+                                                              .source = Location()},
+                                                             fixture.providers->Contracts().front().properties};
+            const auto rejected = DecisionGraphCompiler::Compile(graph.asset, std::span{&graph, 1}, fixture.Environment());
+            REQUIRE(rejected.HasValue());
+            CHECK_FALSE(rejected.Value().plan);
+            CHECK(rejected.Value().validation.HasErrors());
+            CHECK(fixture.probe.factories == 0);
         }
 
         TEST_CASE("Cooked Scene query tasks wake on both publication boundaries and inherit agent retirement",
                   "[unit][ai][scene][decision_reservation][scheduler][eqs]") {
+            const auto family = GENERATE(DecisionPlanKind::BehaviorTree, DecisionPlanKind::Utility);
             const bool eventOnly = GENERATE(false, true);
             bool replaceBeforeOutput = false;
             SECTION("current result reaches BlackboardSync") {}
@@ -1913,7 +1955,7 @@ namespace Horo::AI {
                 replaceBeforeOutput = true;
             }
             Fixture fixture;
-            auto preparedDecision = PreparePointDecision(fixture);
+            auto preparedDecision = PreparePointDecision(fixture, family);
             const auto &plan = preparedDecision.decision;
             const auto key = preparedDecision.key;
             auto scene = SceneFixture(fixture, *plan);

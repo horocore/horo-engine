@@ -4,7 +4,7 @@
 
 namespace Horo::AI {
     /** @copydoc DecisionGraphInstance::BuildUtility */
-    Result<void> DecisionGraphInstance::BuildUtility(const std::size_t index) {
+    Result<void> DecisionGraphInstance::BuildUtility(const std::size_t index, IDecisionQueryTaskBinder *queryTasks) {
         const auto &graph = plan_->Graphs()[plan_->Occurrences()[index].plan];
         const auto &utility = *std::get<std::shared_ptr<const CookedUtilityPlan>>(graph.execution);
         auto &state = *occurrences_[index];
@@ -12,7 +12,7 @@ namespace Horo::AI {
         state.utility->actions.reserve(utility.Actions().size());
         std::uint32_t offset{};
         for (const auto &action : utility.Actions()) {
-            auto callbacks = providers_->CreateExecutor(providers_, *action, plan_->Capabilities(), graph.providerProperties, nullptr,
+            auto callbacks = providers_->CreateExecutor(providers_, *action, plan_->Capabilities(), graph.providerProperties, queryTasks,
                                                         &binding_.operation);
             if (callbacks.HasError())
                 return Result<void>::Failure(callbacks.ErrorValue());

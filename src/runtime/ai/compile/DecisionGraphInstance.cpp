@@ -180,7 +180,7 @@ namespace Horo::AI {
                 return Result<void>::Failure(instance.ErrorValue());
             state.tree = std::move(instance).Value();
         } else if (std::holds_alternative<std::shared_ptr<const CookedUtilityPlan>>(graph.execution)) {
-            if (auto built = BuildUtility(index); built.HasError())
+            if (auto built = BuildUtility(index, queryTasks); built.HasError())
                 return built;
         } else {
             auto callbacks = providers_->CreateExecutor(providers_, *graph.bindings, plan_->Capabilities(), graph.providerProperties,
