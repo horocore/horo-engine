@@ -313,7 +313,11 @@ namespace Horo::Agent {
         AgentTurnStatus AppendToolRound(const IAgentTurnTools &tools, ModelRequest &request, ModelMessage message, TurnProgress &progress) {
             try {
                 const auto admission = PrepareTools(request, message, [&](const ModelToolIntent &intent) {
-                    return tools.ValidArguments(intent.argumentsJson) ? Completed : InvalidModelResponse;
+                    const bool valid = tools.ValidArguments(intent.argumentsJson);
+                    // A host validator may retire the turn before the next sibling can be inspected.
+                    if (const auto current = CheckTurnAdmission(progress.stop, progress.context); current != Completed)
+                        return current;
+                    return valid ? Completed : InvalidModelResponse;
                 });
                 if (const auto stopped = progress.stop.Status())
                     return *stopped;
@@ -331,8 +335,9 @@ namespace Horo::Agent {
                         return *stopped;
                     std::string result;
                     const auto state = DispatchTool(tools, intent, progress, result);
-                    if (const auto stopped = progress.stop.Status())
-                        return *stopped;
+                    // Settlement observers run synchronously and can withdraw the context before the next announcement.
+                    if (const auto current = CheckTurnAdmission(progress.stop, progress.context); current != Completed)
+                        return current;
                     if (state != Completed)
                         return state;
                     if (!Charge(progress.remaining.bytes, result))

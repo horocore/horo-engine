@@ -489,10 +489,13 @@ namespace Horo::Agent {
 
             std::stop_source &parent;
             bool cancelDuringAdmission{};
+            bool retireDuringAdmission{};
+            mutable std::size_t inspections{};
             bool failDuringDispatch{};
             mutable std::size_t calls{};
 
             bool ValidArguments(std::string_view) const override {
+                ++inspections;
                 if (cancelDuringAdmission)
                     parent.request_stop();
                 return true;
@@ -519,6 +522,11 @@ namespace Horo::Agent {
             bridge.cancelDuringAdmission = true;
             expectedCalls = 0;
         }
+        SECTION("withdrawal during validation stops before inspecting a sibling") {
+            bridge.retireDuringAdmission = true;
+            expected = AgentTurnStatus::ContextDenied;
+            expectedCalls = 0;
+        }
         SECTION("cancellation during dispatch prevents further tools") {}
         SECTION("presentation exceptions do not change tool settlement") {
             observerThrows = true;
@@ -536,7 +544,9 @@ namespace Horo::Agent {
         model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
             return Emit(sink, {Intent("first"), Intent("second"), {.kind = ModelEventKind::Completed}});
         };
-        AgentTurnRuntime runtime;
+        AgentTurnRuntime runtime{[&] {
+            return !bridge.retireDuringAdmission || bridge.inspections == 0;
+        }};
         std::vector<AgentToolActivity> activity;
         const auto result =
             runtime.Run(model, &bridge, 51, Request(true), {}, parent.get_token(), nullptr, {}, [&](const AgentToolActivity event) {
@@ -548,6 +558,7 @@ namespace Horo::Agent {
         });
         CHECK(result.status == expected);
         CHECK(result.messages.empty());
+        CHECK(bridge.inspections == (bridge.cancelDuringAdmission || bridge.retireDuringAdmission ? 1U : 2U));
         CHECK(bridge.calls == expectedCalls);
         CHECK(model.requests.size() == 1);
         const bool observed = expectedCalls != 0 || cancelAtStart;
@@ -558,6 +569,31 @@ namespace Horo::Agent {
             CHECK(activity.back().ordinal == 1);
             CHECK(activity.back().outcome == expected);
         }
+    }
+
+    TEST_CASE("Editor Agent stops announcing siblings when the settlement observer retires the context", "[agent][turn]") {
+        Model model;
+        model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
+            return Emit(sink, {Intent("first"), Intent("second"), {.kind = ModelEventKind::Completed}});
+        };
+        bool current = true;
+        AgentTurnRuntime runtime{[&] {
+            return current;
+        }};
+        DispatchProbe bridge;
+        std::vector<AgentToolActivity> events;
+        const auto result = runtime.Run(model, &bridge, 52, Request(true), {}, {}, nullptr, {}, [&](AgentToolActivity event) {
+            events.push_back(event);
+            if (event.outcome)
+                current = false;
+        });
+        CHECK(result.status == AgentTurnStatus::ContextDenied);
+        CHECK(result.messages.empty());
+        CHECK(model.requests.size() == 1);
+        CHECK(bridge.calls == 1);
+        REQUIRE(events.size() == 2);
+        CHECK_FALSE(events.front().outcome);
+        CHECK(events.back().outcome == AgentTurnStatus::Completed);
     }
 
     TEST_CASE("Editor Agent reserves conversation space before executing a tool round", "[agent][turn]") {
