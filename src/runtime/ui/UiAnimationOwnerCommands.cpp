@@ -49,10 +49,22 @@ namespace Horo::Runtime::Ui {
                 Overlaps(*definition, storage_->definition.animations[timeline.definition]))
                 return Result<UiAnimationTimelineId>::Failure(MakeError(UiErrors::AnimationConflict));
         }
-        const auto free = std::ranges::find_if(storage_->timelines, [](const auto &timeline) {
-            return (!timeline.occupied || timeline.terminalIssued || timeline.cursor.sample.outcome != UiAnimationOutcome::None) &&
-                   timeline.generation != std::numeric_limits<std::uint32_t>::max();
-        });
+        // A disjoint paint-only timeline must not evict a retained layout endpoint while spare slots exist.
+        // Keep the first recyclable terminal as a fallback when all slots still contribute values.
+        auto free = storage_->timelines.end();
+        for (auto slot = storage_->timelines.begin(); slot != storage_->timelines.end(); ++slot) {
+            if (slot->generation == std::numeric_limits<std::uint32_t>::max())
+                continue;
+            if (slot->occupied && !slot->terminalIssued && slot->cursor.sample.outcome == UiAnimationOutcome::None)
+                continue;
+            if (!slot->occupied || !slot->cursor.sample.contributesValue ||
+                Overlaps(*definition, storage_->definition.animations[slot->definition])) {
+                free = slot;
+                break;
+            }
+            if (free == storage_->timelines.end())
+                free = slot;
+        }
         if (free == storage_->timelines.end())
             return Result<UiAnimationTimelineId>::Failure(MakeError(UiErrors::AnimationStorageExhausted));
         // A new admitted definition explicitly replaces conflicting retained terminal fill; two sampled values must never

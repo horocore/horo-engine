@@ -137,6 +137,34 @@ TEST_CASE("Runtime flash suppression removes tagged styling and keeps timeline e
     CHECK(resumed.Markers().empty());
 }
 
+TEST_CASE("A suppressed paint-only flash preserves the retained layout endpoint",
+          "[runtime_ui][animation][integration][accessibility]") {
+    HostFixture fixture{{.flashTrack = true}};
+    auto &owner = *fixture.participant;
+    REQUIRE(owner.Start(Stable<UiAnimationId>(1)).HasValue());
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    fixture.clock.Advance(Duration::FromMilliseconds(100));
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    const auto completed = Frame(owner);
+    REQUIRE(completed.Timelines().front().playback.outcome == UiAnimationOutcome::Completed);
+    CheckGeometry(completed, 50);
+
+    REQUIRE(owner.SetVisualAccessibility({.revision = 1, .suppressFlash = true}).HasValue());
+    REQUIRE(owner.Start(Stable<UiAnimationId>(4)).HasValue());
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    auto suppressed = Frame(owner);
+    CheckGeometry(suppressed, 50);
+    CHECK(suppressed.Layout().Descriptor().interaction == completed.Layout().Descriptor().interaction);
+    suppressed = {};
+    fixture.clock.Advance(Duration::FromMilliseconds(60));
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    const auto advanced = Frame(owner);
+    REQUIRE(advanced.Markers().size() == 1);
+    CHECK(advanced.Markers().front().marker == Stable<UiAnimationMarkerId>(1));
+    CheckGeometry(advanced, 50);
+    CheckGeometry(completed, 50);
+}
+
 TEST_CASE("Real host animation publishes matching style layout and clipping while retained geometry remains immutable",
           "[runtime_ui][animation][integration]") {
     HostFixture fixture;
