@@ -399,19 +399,25 @@ namespace Horo::Runtime::Ui {
             milliseconds < time_ || samples.size() > MaximumUiInteractionSamples || nextSequence == 0 ||
             nextSequence > std::numeric_limits<std::uint64_t>::max() - 256)
             return Result<UiPointerInteractionResult>::Failure(MakeError(UiErrors::EventDispatchInvalid));
-        // Validate the entire batch before any default runs; coordinates outside the viewport are legal during capture.
-        std::array<ResolvedSample, MaximumUiInteractionSamples> resolved{};
+
+        // A callback can reuse the caller's input buffer. Keep each admitted edge with its resolved hit.
+        struct AdmittedSample final {
+            UiPointerSample input;
+            ResolvedSample resolved;
+        };
+
+        std::array<AdmittedSample, MaximumUiInteractionSamples> admitted{};
         for (std::size_t index = 0; index < samples.size(); ++index) {
             const auto sample = ResolveSample(environment, canvasSpace, samples[index]);
             if (sample.HasError())
                 return Result<UiPointerInteractionResult>::Failure(sample.ErrorValue());
-            resolved[index] = sample.Value();
+            admitted[index] = {samples[index], sample.Value()};
         }
         PumpGuard guard{pumping_};
         time_ = milliseconds;
         UiPointerInteractionResult result;
-        for (std::size_t index = 0; index < samples.size(); ++index) {
-            const auto processed = ProcessSample(environment, resolved[index], samples[index], nextSequence, result);
+        for (const auto &sample : std::span{admitted}.first(samples.size())) {
+            const auto processed = ProcessSample(environment, sample.resolved, sample.input, nextSequence, result);
             if (processed.HasError()) {
                 CancelTransient();
                 return Result<UiPointerInteractionResult>::Failure(processed.ErrorValue());

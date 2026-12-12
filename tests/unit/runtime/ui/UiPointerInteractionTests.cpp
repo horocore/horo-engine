@@ -38,6 +38,8 @@ namespace Horo::Runtime::Ui {
                     return Result<UiEventResponse>::Success({});
                 const auto kind = event.gesture->kind;
                 ++counts[static_cast<std::size_t>(kind)];
+                if (kind == UiGestureKind::Press && pendingSample)
+                    pendingSample->edge = UiPointerEdge::Release;
                 if (kind == failure)
                     return Result<UiEventResponse>::Failure(MakeError(UiErrors::EventDispatchRouteInvalidated));
                 if (interrupt == kind) {
@@ -65,6 +67,7 @@ namespace Horo::Runtime::Ui {
             UiGestureKind prevented{UiGestureKind::Count};
             UiGestureKind failure{UiGestureKind::Count};
             UiGestureKind interrupt{UiGestureKind::Count};
+            UiPointerSample *pendingSample{};
             UiPointerInteraction *interaction{};
             UiPointerCaptureStore *captures{};
             UiElementTree *tree{};
@@ -278,6 +281,19 @@ namespace Horo::Runtime::Ui {
                 REQUIRE(fixture.PumpWorld(resumed, 4).Value().activePointers == 1);
                 CHECK(fixture.observer.Count(UiGestureKind::DragUpdate) == 1);
             }
+        }
+
+        TEST_CASE("World pointer cancellation survives input buffer reuse during press dispatch", "[runtime_ui][pointer][world]") {
+            PointerFixture fixture{true, UiRenderMode::WorldSpace};
+            std::array samples{WorldSample(UiPointerEdge::Press), WorldSample(UiPointerEdge::Cancel)};
+            fixture.observer.pendingSample = &samples.back();
+            const auto result = fixture.PumpWorld(samples, 1);
+            REQUIRE(result.HasValue());
+            CHECK(samples.back().edge == UiPointerEdge::Release);
+            CHECK(result.Value().activePointers == 0);
+            CHECK(fixture.observer.Count(UiGestureKind::Cancel) == 1);
+            CHECK(fixture.observer.Count(UiGestureKind::Release) == 0);
+            CHECK(fixture.observer.Count(UiGestureKind::Tap) == 0);
         }
 
         TEST_CASE("An invalid ray rejects its whole batch before any pointer default", "[runtime_ui][pointer][world]") {
