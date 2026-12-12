@@ -27,13 +27,25 @@ namespace Horo::WorldStreaming {
                     ProjectPath::Parse(source + ".horo").Value()};
         }
 
-        Assets::AssetRegistrySnapshot Registry(const std::span<const Assets::AssetId> ids) {
-            Assets::AssetRegistry registry;
+        /** @brief Publishes the fixture records under a new revision of the specified registry. */
+        Assets::AssetRegistrySnapshot PublishRecords(Assets::AssetRegistry &registry, const std::span<const Assets::AssetId> ids) {
             std::vector<Assets::AssetRecord> records;
             for (std::size_t index{}; index < ids.size(); ++index)
                 records.push_back(Record(ids[index], index));
             REQUIRE(registry.Publish(std::move(records)).status == Assets::AssetRegistryBuildStatus::Complete);
             return registry.Snapshot();
+        }
+
+        Assets::AssetRegistrySnapshot Registry(const std::span<const Assets::AssetId> ids) {
+            Assets::AssetRegistry registry;
+            return PublishRecords(registry, ids);
+        }
+
+        /** @brief Builds the owner's canonical load snapshot at the asset publication boundary. */
+        StreamingCellOperation PreparingLoad(const StreamingCellOperationHandle handle) {
+            const auto operation = StreamingCellOperation::Create(handle, StreamingCellOperationKind::Load).Value();
+            const auto admitted = operation.Advance(handle, StreamingCellOperationTransition::Admit).Value();
+            return admitted.Advance(handle, StreamingCellOperationTransition::BeginPreparation).Value();
         }
 
         StreamingCellAssetRequestContext AssetRequestContext() {
@@ -139,7 +151,7 @@ namespace Horo::WorldStreaming {
         REQUIRE(result.HasValue());
         auto request = std::move(result).Value();
         WaitTerminal(request);
-        auto batch = request.TakeResult();
+        auto batch = request.TakeCurrentResult(AssetRequestContext().request, PreparingLoad(Operation()), fixture.registry);
         REQUIRE(batch.HasValue());
         REQUIRE(batch.Value().request == AssetRequestContext().request);
         REQUIRE(batch.Value().operation == Operation());
@@ -207,6 +219,33 @@ namespace Horo::WorldStreaming {
         const auto result = request.TakeResult();
         REQUIRE(result.HasError());
         REQUIRE(result.ErrorValue().code.Value() != WorldStreamingErrors::CellAssetRequestCancelled.code.Value());
+    }
+
+    TEST_CASE("Cell asset drain retains a later provider failure ahead of sibling cancellation",
+              "[unit][world_streaming][asset_request][failure][cancellation]") {
+        class MixedProvider final : public KnownAssetProvider {
+        public:
+            Result<std::vector<std::uint8_t>> Load(const Assets::AssetId id, const CancellationToken &) const override {
+                if (id == Asset(6))
+                    return Result<std::vector<std::uint8_t>>::Success({6});
+                const auto code = id == Asset(4) ? ErrorCode{"asset.load.cancelled"} : ErrorCode{"asset.provider.failed"};
+                return Result<std::vector<std::uint8_t>>::Failure(
+                    Error{code, ErrorDomainId{"horo.asset"}, ErrorSeverity::Warning, "read failed", {}});
+            }
+        };
+        RequestFixture fixture;
+        MixedProvider provider;
+        JobSystem jobs{JobSystemConfig{1, 8}};
+        Assets::AssetLoadService service{jobs, provider};
+        auto request = RequestStreamingCellAssets(service, fixture.registry, fixture.manifest, fixture.candidate, AssetRequestContext())
+                           .Value();
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        REQUIRE(request.State() == StreamingCellAssetRequestState::Failed);
+        const auto result = request.TakeCurrentResult(AssetRequestContext().request, PreparingLoad(Operation()), Registry(fixture.ids));
+        REQUIRE(result.HasError());
+        REQUIRE(result.ErrorValue().code.Value() == "asset.provider.failed");
+        REQUIRE(request.State() == StreamingCellAssetRequestState::Failed);
+        RequireError(request.TakeResult(), WorldStreamingErrors::CellAssetRequestConsumed);
     }
 
     TEST_CASE("Cell asset request propagates cancellation to every child", "[unit][world_streaming][asset_request][cancellation]") {
@@ -348,6 +387,79 @@ namespace Horo::WorldStreaming {
         };
     }  // namespace
 
+    TEST_CASE("Cell asset publication drains late successes against the current owner exactly once",
+              "[unit][world_streaming][asset_request][stale]") {
+        using namespace WorldStreamingErrors;
+        RequestFixture fixture;
+        Assets::AssetRegistry registry;
+        fixture.registry = PublishRecords(registry, fixture.ids);
+        DelayedProvider provider;
+        LoadHarness loads{provider, 1};
+        ReleaseRead release{provider};
+        auto request = Submit(loads, fixture).Value();
+        WaitForReadSignal(provider.entered);
+        auto current = PreparingLoad(Operation());
+        auto id = AssetRequestContext().request;
+        auto snapshot = registry.Snapshot();
+        RequireError(request.TakeCurrentResult(id, current, snapshot), CellAssetRequestNotReady);
+
+        SECTION("a new cell generation owns the same operation number") {
+            current = PreparingLoad(Operation(IdentityFrom<StreamingGeneration>(2)));
+        }
+        SECTION("the world epoch changed") {
+            auto handle = Operation();
+            handle.fence.epoch = IdentityFrom<PartitionEpoch>(2);
+            current = PreparingLoad(handle);
+        }
+        SECTION("the owner replaced the request within one cell load") {
+            id = IdentityFrom<StreamingCellAssetRequestId>(4);
+        }
+        SECTION("a matching handle is already retiring") {
+            current = current.Advance(Operation(), StreamingCellOperationTransition::Replace).Value();
+        }
+        SECTION("the registry republished the same assets") {
+            snapshot = PublishRecords(registry, fixture.ids);
+            REQUIRE(snapshot.Revision() != fixture.registry.Revision());
+        }
+        SECTION("a replacement registry reused the same revision") {
+            snapshot = Registry(fixture.ids);
+            REQUIRE(snapshot.Revision() == fixture.registry.Revision());
+        }
+
+        provider.release.store(true);
+        WaitTerminal(request);
+        REQUIRE(request.State() == StreamingCellAssetRequestState::Ready);
+        RequireError(request.TakeCurrentResult(id, current, snapshot), CellAssetRequestStale);
+        RequireError(request.TakeResult(), CellAssetRequestConsumed);
+    }
+
+    TEST_CASE("Cell asset publication rejects invalid authority without consuming ready bytes",
+              "[unit][world_streaming][asset_request][lifecycle]") {
+        using namespace WorldStreamingErrors;
+        RequestFixture fixture;
+        Assets::MemoryAssetProvider provider;
+        for (const auto id : fixture.ids)
+            provider.Insert(id, {1});
+        LoadHarness loads{provider, 1};
+        auto request = Submit(loads, fixture).Value();
+        WaitTerminal(request);
+        const auto current = PreparingLoad(Operation());
+        const auto id = AssetRequestContext().request;
+        RequireError(request.TakeCurrentResult({}, current, fixture.registry), CellAssetRequestInvalid);
+        RequireError(request.TakeCurrentResult(id, current, {}), CellAssetRequestInvalid);
+        const auto snapshot = fixture.registry;
+        const auto result = request.TakeCurrentResult(id, current, snapshot);
+        REQUIRE(result.HasValue());
+        REQUIRE(result.Value().assets.size() == fixture.ids.size());
+        RequireError(request.TakeCurrentResult(id, current, snapshot), CellAssetRequestConsumed);
+
+        auto cancelled = Submit(loads, fixture).Value();
+        WaitTerminal(cancelled);
+        REQUIRE(cancelled.RequestCancel().HasValue());
+        const auto retiring = current.Advance(Operation(), StreamingCellOperationTransition::Shutdown).Value();
+        RequireError(cancelled.TakeCurrentResult(id, retiring, snapshot), CellAssetRequestCancelled);
+    }
+
     TEST_CASE("Direction reversal drains actual uncancellable asset work before releasing scheduler capacity",
               "[unit][world_streaming][asset_request][direction][lifecycle]") {
         RequestFixture fixture;
@@ -484,7 +596,9 @@ namespace Horo::WorldStreaming {
                                                   AssetRequestContext(), {package.assignment, package.installed, package.context})
                            .Value();
         WaitTerminal(success);
-        REQUIRE(success.TakeResult().Value().assets.size() == 3);
+        auto batch = success.TakeCurrentResult(AssetRequestContext().request, PreparingLoad(Operation()), package.cell.registry);
+        REQUIRE(batch.HasValue());
+        REQUIRE(batch.Value().assets.size() == 3);
     }
 
     TEST_CASE("Packaged cell reads reject replaced epochs and exact artifact metadata",
