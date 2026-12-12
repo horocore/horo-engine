@@ -88,6 +88,9 @@ namespace Horo::Editor {
                     return Failure<SourceBatchDiskEvidence>(SourceDocumentErrors::Cancelled);
                 if (!source.IsCurrent() || source.ExternalState() != SourceExternalState::InSync)
                     return Failure<SourceBatchDiskEvidence>(SourceDocumentErrors::Stale);
+                // A new draft has no saved base. Even an empty file at its reserved path belongs to another writer.
+                if (source.BaseRevision() == 0)
+                    return Failure<SourceBatchDiskEvidence>(SourceDocumentErrors::SaveConflict);
                 const auto identity = source.Identity();
                 const auto &name = identity.key.source.Value();
                 const auto path = Detail::SourcePath(data->root, identity, data->root / std::u8string{name.begin(), name.end()});

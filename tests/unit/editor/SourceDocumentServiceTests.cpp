@@ -604,6 +604,31 @@ TEST_CASE("Rejected source batches preserve all live buffers and history", "[uni
     CHECK(owner.History(second.Identity().instance).Value().undoEntries == 0);
 }
 
+TEST_CASE("Source batches distinguish a saved empty file from an occupied draft path", "[unit][editor][source][batch]") {
+    SourceProject project;
+    project.Put("");
+    SourceDocumentService owner(project.directory);
+    NativeDurableFileSystem files;
+    const auto saved = owner.Open(project.Identity(), project.directory / "code.cpp").Value();
+    const auto draft = owner.StageNew(project.Identity("new.cpp", 2), project.directory / "new.cpp", "draft").Value();
+    project.Put("", "new.cpp");
+
+    const std::array sources{saved, draft};
+    const std::array edits{SourceBatchEdit{saved, {saved.Revision(), 0, 0, "saved"}},
+                           SourceBatchEdit{draft, {draft.Revision(), 0, 0, "new "}}};
+    ErrorIs(SourceBatchDiskEvidence::Capture(project.directory, sources, files), SourceDocumentErrors::SaveConflict);
+    ErrorIs(owner.EditBatch(edits), SourceDocumentErrors::SaveConflict);
+    CHECK(saved.IsCurrent());
+    CHECK(draft.IsCurrent());
+    CHECK(owner.History(saved.Identity().instance).Value().undoEntries == 0);
+    CHECK(owner.History(draft.Identity().instance).Value().undoEntries == 0);
+    CHECK(std::filesystem::file_size(project.directory / "new.cpp") == 0);
+
+    const auto evidence = SourceBatchDiskEvidence::Capture(project.directory, std::span{sources}.first(1), files);
+    REQUIRE(evidence.HasValue());
+    REQUIRE(owner.EditBatchWithEvidence(std::span{edits}.first(1), evidence.Value(), files).HasValue());
+}
+
 TEST_CASE("An intervening edit blocks group undo without reverting other buffers", "[unit][editor][source][batch]") {
     SourceProject project;
     project.Put("first");

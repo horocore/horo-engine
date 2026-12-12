@@ -188,7 +188,7 @@ namespace Horo::Editor {
 
     /** @copydoc SourceDocumentService::Storage::VerifyBatchBase */
     Result<void> SourceDocumentService::Storage::VerifyBatchBase(const Record &record, const CancellationToken cancellation) const {
-        if (record.root->external != SourceExternalState::InSync || record.root->saveUnconfirmed)
+        if (record.root->draft || record.root->external != SourceExternalState::InSync || record.root->saveUnconfirmed)
             return Failure<void>(SourceDocumentErrors::SaveConflict);
         const auto disk = ReadRecord(record, cancellation);
         if (disk.HasError())
