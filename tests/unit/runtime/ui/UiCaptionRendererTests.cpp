@@ -310,6 +310,37 @@ namespace Horo::Runtime::Ui {
                     .HasError());
     }
 
+    TEST_CASE("Safe-area overflow cannot hide a stale caption element or consume the publication revision",
+              "[runtime_ui][captions][render][safe_area]") {
+        CaptionPaintFixture fixture;
+        fixture.appearance.safeAreaMarginPercent = 0;
+        fixture.Enqueue();
+        fixture.Enqueue({1, 2});
+        fixture.timeline.BeginFrame(10);
+        REQUIRE(fixture.timeline.Drain(*fixture.queue) == 0);
+        auto renderer = CaptionRenderer::Create({fixture.view, fixture.limits, 2}).Value();
+        std::array prepared{fixture.Prepare(), fixture.Prepare({1, 2})};
+        const UiLogicalRect viewport{{0, 0}, prepared[0].measured.extent};
+        const auto render = [&] {
+            return renderer.Render(fixture.tree, fixture.RenderDescriptor(), viewport, fixture.timeline, fixture.appearance,
+                                   fixture.localization, prepared);
+        };
+
+        // Only the first cue fits. The second still needs a current tree handle.
+        ++prepared[1].element.generation;
+        REQUIRE(fixture.tree.Get(prepared[1].element).HasError());
+        const auto failed = render();
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().code.Value() == UiErrors::RenderCommandInvalid.code.Value());
+
+        prepared[1] = fixture.Prepare({1, 2});
+        const auto retried = render();
+        REQUIRE(retried.HasValue());
+        CHECK(retried.Value().layout.count == 1);
+        CHECK(retried.Value().layout.unplaced == 1);
+        CHECK(retried.Value().snapshot.Commands().size() == 2);
+    }
+
     TEST_CASE("Canonical caption paint remains within safe area across reference viewport aspect ratios",
               "[runtime_ui][captions][render][safe_area]") {
         CaptionPaintFixture fixture;

@@ -170,6 +170,9 @@ namespace Horo::Runtime::Ui {
                 });
                 if (text == prepared.end() || text->appearance != appearance || text->localization != localization)
                     return Output::Failure(MakeError(UiErrors::CaptionInvalid));
+                // Unplaced cues emit no draw commands, so extraction cannot validate their retained elements.
+                if (tree.Get(text->element).HasError())
+                    return Output::Failure(MakeError(UiErrors::RenderCommandInvalid));
                 measured[visibleCount++] = text->measured;
             }
         }
