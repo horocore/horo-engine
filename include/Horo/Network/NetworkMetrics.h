@@ -85,15 +85,17 @@ namespace Horo::Network {
         std::array<std::uint64_t, NetworkMetricDropCount> drops{};              /**< Cumulative classified drops. */
         std::array<std::uint64_t, NetworkMetricFailureCount> failures{};        /**< Cumulative terminal failures. */
         std::array<std::uint64_t, NetworkMetricReplicationCount> replication{}; /**< Cumulative committed mapping operations. */
-        std::uint64_t packetsLost{};         /**< Cumulative observed loss, meaningful only when lossAvailable. */
-        std::uint64_t activeConnections{};   /**< Current transport connection gauge. */
-        std::uint64_t rttMilliseconds{};     /**< Mean sample RTT in the current publication window. */
-        std::uint64_t invalidObservations{}; /**< Cumulative rejected enum observations. */
-        bool rttAvailable{};                 /**< Whether the current window had an RTT sample. */
-        bool lossAvailable{};                /**< Whether the source qualifies an actual packet-loss count. */
-        bool saturated{};                    /**< Whether a cumulative count reached its integer ceiling. */
-        bool enabled{};                      /**< Host elected to collect metrics for this owner. */
-        bool closed{};                       /**< Owner was retired after this publication. */
+        std::uint64_t packetsLost{};                               /**< Cumulative observed loss, meaningful only when lossAvailable. */
+        std::uint64_t activeConnections{};                         /**< Current transport connection gauge. */
+        std::uint64_t rttMilliseconds{};                           /**< Mean sample RTT in the current publication window. */
+        std::uint64_t invalidObservations{};                       /**< Cumulative rejected enum observations. */
+        bool rttAvailable{};                                       /**< Whether the current window had an RTT sample. */
+        bool lossAvailable{};                                      /**< Whether the source qualifies an actual packet-loss count. */
+        bool saturated{};                                          /**< Whether a cumulative count reached its integer ceiling. */
+        bool enabled{};                                            /**< Host elected to collect metrics for this owner. */
+        bool closed{};                                             /**< Owner was retired after this publication. */
+        std::array<bool, NetworkMetricQueueCount> queueObserved{}; /**< One flag per supported gauge, including measured zero. */
+        bool activeConnectionsObserved{};                          /**< Distinguishes empty from unobserved. */
     };
 
     /** @brief Fixed-capacity, owner-thread measurement accumulator; never retains peer or payload data. */

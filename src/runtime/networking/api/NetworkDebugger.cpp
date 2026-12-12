@@ -37,6 +37,22 @@ namespace Horo::Network {
             } else
                 Retain(history, record);
         }
+
+        /** @brief Derive a window only when both endpoint snapshots are strictly ordered and unsaturated. */
+        NetworkTrafficWindow Traffic(const NetworkDebuggerSnapshot &previous, const NetworkMetricSnapshot &next,
+                                     std::uint64_t now) noexcept {
+            const auto &prior = previous.metrics;
+            if (!previous.metricNanoseconds || now <= previous.metricNanoseconds || !prior.enabled || !next.enabled || prior.saturated ||
+                next.saturated || next.closed)
+                return {};
+            constexpr auto sent = static_cast<std::size_t>(NetworkMetricDirection::Sent);
+            constexpr auto received = static_cast<std::size_t>(NetworkMetricDirection::Received);
+            constexpr auto wire = static_cast<std::size_t>(NetworkMetricCategory::Transport);
+            if (next.bytes[sent][wire] < prior.bytes[sent][wire] || next.bytes[received][wire] < prior.bytes[received][wire])
+                return {};
+            return {now - previous.metricNanoseconds, next.bytes[sent][wire] - prior.bytes[sent][wire],
+                    next.bytes[received][wire] - prior.bytes[received][wire]};
+        }
     }  // namespace
 
     /** @copydoc NetworkDiagnosticSource::Valid */
@@ -87,7 +103,8 @@ namespace Horo::Network {
 
     /** @copydoc NetworkDebugger::Observe */
     bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkConnectionRecord &record) noexcept {
-        if (!Admits(source) || !record.connection.IsValid() || record.event > NetworkTransportEventKind::Failed)
+        if (!Admits(source) || !record.connection.IsValid() || record.event > NetworkTransportEventKind::Failed ||
+            record.protocol.IsValid() != record.version.IsValid() || (record.protocol.IsValid() && !record.peerSessionGeneration))
             return false;
         Recent(current_.connections, record);
         Capture(NetworkCaptureKind::Connection, record.connection, record.bytes);
@@ -164,7 +181,9 @@ namespace Horo::Network {
                                   const NetworkMetricSnapshot *metrics) noexcept {
         if (std::this_thread::get_id() != owner_ || !current_.attached || source != current_.source || now == 0 ||
             now < current_.publishedNanoseconds || current_.revision == std::numeric_limits<std::uint64_t>::max() ||
-            (metrics && metrics->ownerGeneration != source.session))
+            (metrics &&
+             (metrics->ownerGeneration != source.session || metrics->schemaVersion != current_.metrics.schemaVersion ||
+              !metrics->revision || metrics->revision < current_.metrics.revision || (current_.metrics.closed && !metrics->closed))))
             return false;
         std::scoped_lock lock{mutex_};
         using enum NetworkCaptureAction;
@@ -191,8 +210,11 @@ namespace Horo::Network {
             }
         }
         commandCount_ = 0;
-        if (metrics)
+        if (metrics && current_.enabled && metrics->revision > current_.metrics.revision) {
+            current_.traffic = Traffic(current_, *metrics, now);
             current_.metrics = *metrics;
+            current_.metricNanoseconds = now;
+        }
         current_.publishedNanoseconds = now;
         ++current_.revision;
         published_ = current_;

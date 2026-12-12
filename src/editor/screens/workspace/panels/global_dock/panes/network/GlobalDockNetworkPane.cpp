@@ -65,8 +65,20 @@ namespace Horo::Editor {
                                record.recipient.Value(), Occurrence(record.object), BudgetReason(record.reason, context));
         }
 
+        /** @brief Protocol identity is known only after successful session negotiation. */
+        std::string ProtocolLabel(const Network::NetworkConnectionRecord &record, const EditorGuiContext &context) {
+            if (!record.protocol.IsValid() || !record.version.IsValid())
+                return GlobalDockNetworkPane::kTextScope.Text(context.localization, "unavailable");
+            return std::format("{} / {}.{}", record.protocol.Value(), record.version.major, record.version.minor);
+        }
+
         /** @brief Formats measured bytes without duplicating the event and connection columns. */
         std::string DescribeRecord(const Network::NetworkConnectionRecord &record, const EditorGuiContext &context) {
+            if (record.peerSessionGeneration)
+                return std::format("{} {} · {} {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.session"),
+                                   record.peerSessionGeneration,
+                                   GlobalDockNetworkPane::kTextScope.Text(context.localization, "metric.protocol"),
+                                   ProtocolLabel(record, context));
             return std::format("{}: {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.bytes"), record.bytes);
         }
 
@@ -134,9 +146,28 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc GlobalDockNetworkPane::AttachSources */
+    bool GlobalDockNetworkPane::AttachSources(const std::span<const Endpoint> endpoints) {
+        if (std::ranges::any_of(endpoints, [](const Endpoint &endpoint) {
+            return !endpoint.query;
+        }))
+            return false;
+        if (endpoints.empty()) {
+            Detach();
+            return true;
+        }
+        std::vector<Endpoint> roster(endpoints.begin(), endpoints.end());
+        Attach(endpoints.front().query, endpoints.front().control);
+        endpoints_.swap(roster);
+        return true;
+    }
+
     /** @copydoc GlobalDockNetworkPane::Attach */
     void GlobalDockNetworkPane::Attach(const Application::INetworkDebuggerQuery *query,
                                        Application::INetworkDebuggerControl *control) noexcept {
+        endpoints_.clear();
+        endpointIndex_ = 0;
+        advanceEndpoint_ = false;
         query_ = query;
         control_ = control;
         projection_ = {};
@@ -146,11 +177,7 @@ namespace Horo::Editor {
 
     /** @copydoc GlobalDockNetworkPane::Detach */
     void GlobalDockNetworkPane::Detach() noexcept {
-        query_ = nullptr;
-        control_ = nullptr;
-        projection_ = {};
-        selection_.reset();
-        rowsDirty_ = true;
+        Attach(nullptr, nullptr);
     }
 
     /** @copydoc GlobalDockNetworkPane::StateKey */
@@ -179,6 +206,14 @@ namespace Horo::Editor {
 
     /** @copydoc GlobalDockNetworkPane::Draw */
     void GlobalDockNetworkPane::Draw(const ImVec2 &origin, const float width, const EditorGuiContext &context) {
+        if (advanceEndpoint_) {
+            advanceEndpoint_ = false;
+            endpointIndex_ = (endpointIndex_ + 1) % endpoints_.size();
+            query_ = endpoints_[endpointIndex_].query;
+            control_ = endpoints_[endpointIndex_].control;
+            selection_.reset();
+            rowsDirty_ = true;
+        }
         auto next = query_ ? query_->Query() : Application::NetworkDebuggerProjection{};
         const bool sourceChanged = next.snapshot.source != projection_.snapshot.source;
         rowsDirty_ = rowsDirty_ || sourceChanged || next.snapshot.revision != projection_.snapshot.revision;
@@ -226,6 +261,10 @@ namespace Horo::Editor {
     void GlobalDockNetworkPane::DrawToolbar(const float width, const EditorGuiContext &context) {
         const auto metrics = ResolveGlobalDockPaneMetrics();
         float requiredWidth = metrics.contentPadding * 2;
+        const auto &nextSource = kTextScope.Text(context.localization, "next_source");
+        if (endpoints_.size() > 1)
+            requiredWidth +=
+                MeasureGlobalDockToolbarChip({.id = "NetworkNextSource", .label = nextSource}, context.theme.fonts) + metrics.toolbarGap;
         for (const auto *key : ViewKeys)
             requiredWidth +=
                 MeasureGlobalDockToolbarChip({.id = key, .label = kTextScope.Text(context.localization, key)}, context.theme.fonts) +
@@ -249,6 +288,8 @@ namespace Horo::Editor {
             x += chipWidth + metrics.toolbarGap;
             return clicked;
         };
+        if (endpoints_.size() > 1 && chip({.id = "NetworkNextSource", .label = nextSource}))
+            advanceEndpoint_ = true;
         for (const View view : {View::Capture, View::Connections, View::Replication, View::Rpc, View::Prediction, View::Interest,
                                 View::Divergence, View::Budget}) {
             const auto i = static_cast<std::size_t>(view);
@@ -282,6 +323,50 @@ namespace Horo::Editor {
     void GlobalDockNetworkPane::DrawEvidenceRow(const float width, const EditorGuiContext &context, const std::string &label,
                                                 const std::string &value) const {
         DrawGlobalDockWrappedText(width, std::format("{}: {}", label, value), GlobalDockTone::Neutral, context.theme.fonts);
+    }
+
+    /** @brief Session totals stay independent of the client filter and of pinned historical event details. */
+    void GlobalDockNetworkPane::DrawOverview(float width, const EditorGuiContext &context) const {
+        const auto &s = projection_.snapshot;
+        const auto &m = s.metrics;
+        const auto text = [&](const char *key) -> const std::string & {
+            return kTextScope.Text(context.localization, key);
+        };
+        const auto row = [&](const char *key, const std::string &value) {
+            DrawEvidenceRow(width, context, text(key), value);
+        };
+        const auto &absent = text("unavailable");
+        const auto &source = s.source;
+        if (source.Valid())
+            row("source.identity",
+                std::format("{} / {} / {} / {} | {}", source.process, source.session, source.scene, source.sceneGeneration, s.revision));
+        if (!projection_.metricsFresh) {
+            row("metric.session", m.closed ? text("event.closed") : m.enabled ? text("status.stale") : absent);
+            return;
+        }
+        row("metric.session", std::format("{} {} · {} {} · {} {}", text("metric.active"),
+                                          m.activeConnectionsObserved ? std::to_string(m.activeConnections) : absent, text("metric.rtt"),
+                                          m.rttAvailable && !m.saturated ? std::format("{} ms", m.rttMilliseconds) : absent,
+                                          text("metric.loss"), m.lossAvailable ? std::to_string(m.packetsLost) : absent));
+        const auto &window = s.traffic;
+        if (window.elapsedNanoseconds) {
+            const double seconds = static_cast<double>(window.elapsedNanoseconds) / 1e9;
+            row("metric.window", std::format("{} ns · {} {:.2f} {} · {} {:.2f} {}", window.elapsedNanoseconds, text("metric.send"),
+                                             static_cast<double>(window.sentBytes) / seconds, text("metric.rate"), text("metric.receive"),
+                                             static_cast<double>(window.receivedBytes) / seconds, text("metric.rate")));
+        } else
+            row("metric.window", absent);
+        row("metric.totals", std::format("{} {} · {} {}", text("metric.send"), m.bytes[0][0], text("metric.receive"), m.bytes[1][0]));
+        const auto queue = [&](Network::NetworkMetricQueue kind) {
+            const auto i = static_cast<std::size_t>(kind);
+            return m.queueObserved[i] ? std::to_string(m.queueDepth[i]) : absent;
+        };
+        row("metric.queues", std::format("{} / {} / {}", queue(Network::NetworkMetricQueue::Inbound),
+                                         queue(Network::NetworkMetricQueue::Outbound), queue(Network::NetworkMetricQueue::Completion)));
+        static_assert(Network::NetworkMetricDropCount == 5);
+        row("metric.drops", std::format("{} / {} / {} / {} / {}", m.drops[0], m.drops[1], m.drops[2], m.drops[3], m.drops[4]));
+        if (m.saturated)
+            DrawGlobalDockWrappedText(width, text("metric.saturated"), GlobalDockTone::Neutral, context.theme.fonts);
     }
 
     /** @brief Rebuilds cached presentation only on publication, view, locale or filter changes. */
@@ -411,7 +496,9 @@ namespace Horo::Editor {
             DrawEvidenceRow(width, context, text("column.connection"), RecordConnection(r));
             if constexpr (std::is_same_v<T, Network::NetworkConnectionRecord>) {
                 field("field.bytes", r.bytes);
-                field("field.session", r.peerSessionGeneration);
+                if (r.peerSessionGeneration)
+                    field("field.session", r.peerSessionGeneration);
+                field("metric.protocol", ProtocolLabel(r, context));
                 DrawEvidenceRow(width, context, text("field.admitted"), text(r.gameplayAdmitted ? "value.yes" : "value.no"));
             } else if constexpr (std::is_same_v<T, Network::NetworkReplicationRecord>) {
                 field("field.registered", r.registered);
@@ -476,13 +563,6 @@ namespace Horo::Editor {
         const std::array providerKeys{"provider.unavailable", "provider.deterministic", "provider.native", "provider.other"};
         DrawGlobalDockWrappedText(width, text(providerKeys[static_cast<std::size_t>(projection_.snapshot.provider)]),
                                   GlobalDockTone::Neutral, context.theme.fonts);
-        if (const auto &metrics = projection_.snapshot.metrics; metrics.enabled) {
-            ImGui::Spacing();
-            DrawEvidenceRow(width, context, text("metric.rtt"),
-                            metrics.rttAvailable ? std::format("{} ms", metrics.rttMilliseconds) : text("unavailable"));
-            field("metric.receive", metrics.bytes[1][0]);
-            field("metric.send", metrics.bytes[0][0]);
-        }
         const auto &source = selection_->source;
         DrawEvidenceRow(width, context, text("source.identity"),
                         std::format("{} / {} / {} / {} | {}", source.process, source.session, source.scene, source.sceneGeneration,
@@ -503,6 +583,8 @@ namespace Horo::Editor {
         const float listHeight = selection_ && !sideBySide ? std::max(90.0F * scale, availableHeight * 0.45F) : availableHeight;
         ImGui::SetCursorScreenPos({origin.x + metrics.contentPadding, origin.y + 6.0F * scale});
         ImGui::BeginChild("##NetworkEvidence", {listWidth, listHeight}, false, ImGuiWindowFlags_NoSavedSettings);
+        if (view_ == View::Connections)
+            DrawOverview(listWidth, context);
         (void)DrawHistory(listWidth, context);
         ImGui::EndChild();
         if (selection_) {

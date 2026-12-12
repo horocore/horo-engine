@@ -1313,6 +1313,21 @@ no payload, endpoint, credential, player name or native diagnostics. Explicit
 provider provenance distinguishes deterministic in-memory measurements from native
 transport evidence. The collector never discovers or constructs a backend.
 
+The Connections overview identifies its process, diagnostic session, Scene,
+activation and publication. A host may supply an ordered roster through
+`AttachSources`. It owns each query/control pair until detachment. Switching
+applies on the next frame and clears pinned event details. Filtering a client
+never reattributes session totals to a single connection. The negotiated family
+and version appear only on confirmed session events, independently of admission.
+
+Transport rates use byte differences between two distinct unsaturated metric
+publications and their monotonic observation interval. Duplicate samples and
+capture actions cannot refresh metrics. Older revisions are rejected before
+processing queued actions. RTT is a window mean and loss a cumulative observed
+packet count. Queue and connection gauges distinguish observed zero from absent
+data. Rebuild consumers of the extended in-memory snapshots together. Existing
+single-source hosts keep `Attach`; no protocol or telemetry export format changes.
+
 Hosts may pass a borrowed `NetworkObjectProbe` to `ApplyInterestPolicy` and `Schedule` on the producer
 thread for one exact session, recipient and object occurrence. The probe observes
 the existing decision after admission. Only the first limiting resource is

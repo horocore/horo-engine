@@ -19,6 +19,7 @@ namespace Horo::Application {
     struct NetworkDebuggerProjection final {
         Network::NetworkDebuggerSnapshot snapshot;
         NetworkDebuggerState state{NetworkDebuggerState::Detached};
+        bool metricsFresh{}; /**< Metric age and revision are independent of connection and capture updates. */
     };
 
     /** @brief Read-only capability injected into the Net pane. */

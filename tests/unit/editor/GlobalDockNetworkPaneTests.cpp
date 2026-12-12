@@ -70,7 +70,7 @@ namespace {
             REQUIRE(toolbar);
             float x = toolbar->DC.CursorStartPos.x;
             for (const auto *key : {"trace", "connections", "replication", "rpc", "prediction", "interest", "divergence", "budget"}) {
-                if (target == key)
+                if (target == "next_source" || target == key)
                     break;
                 const std::string full = std::string{"workspace.global_dock.network."} + key;
                 x += MeasureGlobalDockToolbarChip({.id = key, .label = localization.Get("editor", full)}, theme.fonts) +
@@ -233,4 +233,69 @@ TEST_CASE("Budget and divergence views follow exact source and locale", "[unit][
     harness.Draw(pane);
     CHECK(harness.visibleText.find("73569") == std::string::npos);
     CHECK(harness.visibleText.find(harness.localization.Get("editor", "workspace.global_dock.network.unavailable")) != std::string::npos);
+}
+
+TEST_CASE("Connection overview distinguishes measured values from unsupported or stale sources", "[unit][editor][gui][network]") {
+    Harness harness;
+    GlobalDockNetworkPane pane;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(14, 3, true));
+    const auto source = service.Producer().Source();
+    Network::NetworkMetrics metrics{source.session, true};
+    REQUIRE(metrics.Publish());
+    auto first = metrics.Snapshot();
+    REQUIRE(service.Publish(source, &first));
+    REQUIRE(metrics.RecordRttMilliseconds(52));
+    REQUIRE(metrics.RecordRttMilliseconds(30));
+    REQUIRE(metrics.SetQueueDepth(Network::NetworkMetricQueue::Outbound, 75));
+    REQUIRE(metrics.RecordLoss(0));
+    REQUIRE(metrics.RecordDrop(Network::NetworkMetricDrop::Capacity, 17));
+    REQUIRE(metrics.RecordMessage(Network::NetworkMetricDirection::Sent, Network::NetworkMetricCategory::Transport, 1025));
+    REQUIRE(metrics.Publish());
+    auto second = metrics.Snapshot();
+    REQUIRE(service.Publish(source, &second));
+    pane.Attach(&service, nullptr);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "connections");
+    INFO(harness.visibleText);
+    CHECK(harness.visibleText.find("Mean RTT 41 ms") != std::string::npos);
+    CHECK(harness.visibleText.find("Packet loss 0") != std::string::npos);
+    CHECK(harness.visibleText.find("Send 1025") != std::string::npos);
+    CHECK(harness.visibleText.find("17 / 0 / 0 / 0 / 0") != std::string::npos);
+    CHECK(harness.visibleText.find(" / 75 / ") != std::string::npos);
+    CHECK(harness.visibleText.find("B/s") != std::string::npos);
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Ortalama RTT 41 ms") != std::string::npos);
+    harness.Draw(pane, 180);
+    REQUIRE(harness.Toolbar()->ScrollMax.x > 0);
+    Application::NetworkDebuggerService disabled;
+    REQUIRE(disabled.Begin(18, 5, false));
+    Application::NetworkDebuggerService stale{std::chrono::nanoseconds{0}};
+    REQUIRE(stale.Begin(24, 7, true));
+    Network::NetworkMetrics oldMetrics{stale.Producer().Source().session, true};
+    REQUIRE(oldMetrics.RecordRttMilliseconds(77));
+    REQUIRE(oldMetrics.Publish());
+    const auto old = oldMetrics.Snapshot();
+    REQUIRE(stale.Publish(stale.Producer().Source(), &old));
+    const std::array roster{GlobalDockNetworkPane::Endpoint{&service, &service}, GlobalDockNetworkPane::Endpoint{&disabled, nullptr},
+                            GlobalDockNetworkPane::Endpoint{&stale, nullptr}};
+    REQUIRE(pane.AttachSources(roster));
+    const std::array invalid{GlobalDockNetworkPane::Endpoint{}};
+    CHECK_FALSE(pane.AttachSources(invalid));
+    harness.Draw(pane);
+    harness.Draw(pane);
+    for (const auto expected :
+         {Application::NetworkDebuggerState::Disabled, Application::NetworkDebuggerState::Stale, Application::NetworkDebuggerState::Live}) {
+        harness.Click(pane, "next_source");
+        harness.Draw(pane);
+        REQUIRE(pane.Projection().state == expected);
+        CHECK(harness.visibleText.find("77 ms") == std::string::npos);
+        CHECK((harness.visibleText.find("41 ms") != std::string::npos) == (expected == Application::NetworkDebuggerState::Live));
+    }
+    pane.Detach();
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("41 ms") == std::string::npos);
 }

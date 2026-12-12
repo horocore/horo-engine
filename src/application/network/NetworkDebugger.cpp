@@ -51,7 +51,11 @@ namespace Horo::Application {
     /** @copydoc NetworkDebuggerService::Query */
     NetworkDebuggerProjection NetworkDebuggerService::Query() const {
         auto snapshot = producer_.Snapshot();
-        return {snapshot, Assess(snapshot, Now(), staleAfter_)};
+        const auto now = Now();
+        const auto state = Assess(snapshot, now, staleAfter_);
+        const bool fresh = state == NetworkDebuggerState::Live && snapshot.metrics.enabled && snapshot.metricNanoseconds &&
+                           now >= snapshot.metricNanoseconds && now - snapshot.metricNanoseconds <= staleAfter_;
+        return {snapshot, state, fresh};
     }
 
     /** @copydoc NetworkDebuggerService::Request */

@@ -5,6 +5,7 @@
 #include "Horo/Foundation/Sha256.h"
 #include "Horo/Network/NetworkMetrics.h"
 #include "Horo/Network/NetworkTransport.h"
+#include "Horo/Network/ProtocolIdentity.h"
 #include "Horo/Network/ReplicationRoles.h"
 
 #include <array>
@@ -39,6 +40,8 @@ namespace Horo::Network {
         std::uint64_t bytes{};
         std::uint64_t peerSessionGeneration{}; /**< Zero for transport-only evidence. */
         bool gameplayAdmitted{};               /**< True only after the real session owner publishes Active. */
+        ProtocolId protocol{};                 /**< Agreed family only when the session owner confirms negotiation. */
+        ProtocolVersion version{};
     };
 
     /** @brief Actual committed mapping or state-copy totals; never inferred wire replication. */
@@ -169,6 +172,13 @@ namespace Horo::Network {
         Other
     };
 
+    /** @brief Wire-total deltas between distinct publisher revisions. Zero duration means unavailable. */
+    struct NetworkTrafficWindow final {
+        std::uint64_t elapsedNanoseconds{};
+        std::uint64_t sentBytes{};
+        std::uint64_t receivedBytes{};
+    };
+
     /** @brief Complete safe-point copy. Retaining this value never retains a runtime owner or mutable state. */
     struct NetworkDebuggerSnapshot final {
         NetworkDiagnosticSource source{};
@@ -184,6 +194,8 @@ namespace Horo::Network {
         bool attached{}, enabled{}, capturePaused{};
         NetworkDiagnosticHistory<NetworkPredictionDivergence, 32> divergence;
         NetworkDiagnosticHistory<NetworkScheduleRecord, 32> scheduling;
+        std::uint64_t metricNanoseconds{}; /**< First observation of the current metric revision, independent of capture commands. */
+        NetworkTrafficWindow traffic;
     };
     /** @brief Typed command stamped with the immutable projection the user acted on. */
     enum class NetworkCaptureAction : std::uint8_t {

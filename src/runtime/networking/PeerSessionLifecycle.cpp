@@ -19,7 +19,9 @@ namespace Horo::Network {
         else if (state_ == PeerSessionState::Closed || state_ == PeerSessionState::Closing)
             event = NetworkTransportEventKind::Closed;
         (void)debugger_->Observe(diagnosticSource_, NetworkConnectionRecord{connection_, event, 0, sessionGeneration_.Value(),
-                                                                            state_ == PeerSessionState::Active});
+                                                                            state_ == PeerSessionState::Active,
+                                                                            negotiation_ ? negotiation_->protocol : ProtocolId{},
+                                                                            negotiation_ ? negotiation_->version : ProtocolVersion{}});
     }
 
     namespace {
