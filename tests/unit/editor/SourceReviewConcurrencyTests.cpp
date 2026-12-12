@@ -22,6 +22,52 @@ namespace {
     using namespace Horo::Editor::Proposals;
     using Horo::TestSupport::SourceReviewTestWorkspace;
 
+    TEST_CASE("An incremental acceptance cannot silently retain an obsolete reviewed file", "[editor][source][review]") {
+        SourceReviewTestWorkspace workspace;
+        const auto before = workspace.Snapshots();
+        const auto proposal =
+            ChangeSet::Capture(workspace.policy, {"incremental",
+                                                  1,
+                                                  {"provider", "model", "request"},
+                                                  {EditFile{FileBase::Capture(before[0]).Value(), {{0, "base", "first"}}},
+                                                   EditFile{FileBase::Capture(before[1]).Value(), {{0, "base", "second"}}}}})
+                .Value();
+        const std::array observations{SourcePathObservation{workspace.a.key.source, before[0]},
+                                      SourcePathObservation{workspace.b.key.source, before[1]}};
+        const auto plan = PlanWorkspaceEdits(proposal, workspace.policy, observations).Value();
+        ReviewDecisions initial{proposal};
+        REQUIRE(initial.Decide(plan, {0}, ReviewChoice::Accept).HasValue());
+        const auto saved = initial.Encode();
+        auto decisions = ReviewDecisions::Decode(proposal, plan, saved).Value();
+        REQUIRE_FALSE(decisions.CanUndo());
+        const auto changed = workspace.documents.Edit(workspace.a.instance, {before[0].Revision(), 0, 4, "manual"});
+        REQUIRE(changed.HasValue());
+
+        ReviewTarget next{1};
+        SECTION("accept the next file") {}
+        SECTION("accept an individual hunk") {
+            next.hunk = 0;
+        }
+        const auto blocked = decisions.Decide(plan, next, ReviewChoice::Accept);
+        REQUIRE(blocked.HasError());
+        CHECK(blocked.ErrorValue().code.Value() == Errors::StaleBase.code.Value());
+        CHECK(decisions.Encode() == saved);
+        CHECK_FALSE(decisions.CanUndo());
+        CHECK(decisions.State({1}).Value() == ReviewState::Pending);
+
+        REQUIRE(decisions.Decide(plan, {0}, ReviewChoice::Reject).HasValue());
+        REQUIRE(decisions.Decide(plan, next, ReviewChoice::Accept).HasValue());
+        CHECK(decisions.AcceptedFileCount() == 1);
+        CHECK(ReviewDecisions::Decode(proposal, plan, decisions.Encode()).HasValue());
+        REQUIRE(decisions.Undo(plan).Value());
+        CHECK_FALSE(decisions.HasAcceptedChanges());
+        CHECK(decisions.Undo(plan).HasError());
+        const auto after = workspace.Snapshots();
+        CHECK(after[0].SharesStateWith(changed.Value()));
+        CHECK(after[1].SharesStateWith(before[1]));
+        CHECK_FALSE(workspace.reviews.Status().canUndo);
+    }
+
     TEST_CASE("Applied source validation follows exact changed buffers and retires after edits or undo", "[editor][source][review]") {
         SourceReviewTestWorkspace workspace;
         const auto before = workspace.Snapshots();

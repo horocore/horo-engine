@@ -193,10 +193,10 @@ namespace Horo::Editor::Proposals {
             const auto first = target.file.value_or(0);
             const auto end = target.file ? first + 1 : units_.size();
             const auto state = choice == ReviewChoice::Accept ? ReviewState::Accepted : ReviewState::Rejected;
-            for (auto file = first; file < end; ++file)
-                if (choice == ReviewChoice::Accept && !CanAccept(plan, file))
-                    return Fail<void>(Errors::StaleBase);
             SetUnits(std::span{pending}.subspan(first, end - first), target.hunk, state);
+            // Extending an accepted set must be as safe as restoring it. Rejection stays available to remove stale units.
+            if (choice == ReviewChoice::Accept && !AcceptancesCurrent(plan, pending))
+                return Fail<void>(Errors::StaleBase);
             Publish(std::move(pending));
             return Result<void>::Success();
         } catch (const std::bad_alloc &) {
