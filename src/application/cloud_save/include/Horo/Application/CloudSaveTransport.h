@@ -75,6 +75,18 @@ namespace Horo::Application {
         std::size_t maximumEntries{};
     };
 
+    /** @brief Recovery storage and import authority granted for explicit KeepBoth decisions.
+     * @details The host owns the storage root and fixes both retention limits for its lifetime.
+     * Entries are never automatically evicted. Labels are advisory and never used as identities.
+     */
+    struct CloudSaveConflictPolicy final {
+        const ImmutableFileStorage &storage;
+        std::size_t maximumArchiveBytes{};
+        std::size_t maximumEntries{};
+        std::size_t sourceScope{}; /**< Index of the authorized import source in the lifecycle policy. */
+        Runtime::SaveSlotDisplayMetadata display;
+    };
+
     /** @brief A bounded read admitted for one immutable, uncertain upload intent. */
     class CloudSaveUploadProbe final {
     public:
@@ -163,6 +175,21 @@ namespace Horo::Application {
             const PlatformServices::PlatformRequestSnapshot<PlatformServices::CloudBlobReadResult> &completion,
             const CloudSaveImportTarget &target, const CancellationToken &cancellation = {},
             const CloudSaveQuarantinePolicy *quarantine = nullptr) const;
+
+        /** @brief Keeps a conflicting remote publication as a distinct, locally finalized slot.
+         * @param lifecycle Local storage authority. @param download Explicitly selected remote revision.
+         * @param completion Exact terminal observation. @param target Selected local slot and generation.
+         * @param expected Current paired catalog and cloud evidence. @param policy Bounded retention and import grant.
+         * @param cancellation Cooperative stop until the local publication gate.
+         * @return Newly imported or reverified existing copy, or a typed rejection without replacing either head.
+         * @details Runs on the serialized coordinator storage lane. The original remote bytes and provenance
+         * are retained before import and remain recoverable on failure. Retry with a freshly selected catalog.
+         */
+        [[nodiscard]] Result<Runtime::SaveSlotLifecycleResult> KeepBothDownload(
+            Runtime::SaveSlotLifecycle &lifecycle, const CloudSaveDownload &download,
+            const PlatformServices::PlatformRequestSnapshot<PlatformServices::CloudBlobReadResult> &completion,
+            const Runtime::SaveSlotLifecycleTarget &target, const Runtime::SaveCloudRevisionSnapshot &expected,
+            const CloudSaveConflictPolicy &policy, const CancellationToken &cancellation = {}) const;
 
         /** @brief Applies a verified descendant to the same logical slot without rewriting its archive.
          * @param lifecycle Local publication authority. @param download Admitted remote selection.

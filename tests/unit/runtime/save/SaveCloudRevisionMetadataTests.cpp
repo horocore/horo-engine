@@ -1213,6 +1213,128 @@ namespace Horo::Runtime {
                 CHECK(compared.Value().equivalentGameplay);
                 CHECK(fixture.ExportBytes(10) == original);
             }
+            SECTION("Keep both retains a divergent remote branch without replacing or duplicating a publication") {
+                auto sibling = header;
+                sibling.parentGeneration = archive.Header().parentGeneration;
+                auto manifest = archive.Manifest();
+                manifest.canonicalState = CanonicalStateHash{Digest(9)};
+                auto chunk = archive.Directory().Entries().front();
+                const std::vector<std::byte> data(4, std::byte{9});
+                chunk.decodedHash = ComputeSha256(data);
+                const std::array chunks{PreservedSaveChunk{chunk, data}};
+                const auto written = SaveArchiveContainerWriter::Write(sibling, manifest, chunks, archive.Preamble().archiveFormatVersion);
+                REQUIRE(written.HasValue());
+                const std::vector<std::byte> remote{written.Value().Bytes().begin(), written.Value().Bytes().end()};
+                const auto snapshot = observe(remote);
+                const Tests::OwnedTestDirectory directory{"save-cloud-conflict"};
+                auto storage = Platform::CreateNativeImmutableFileStorage(directory.Path(), "evidence");
+                REQUIRE(storage.HasValue());
+                Application::CloudSaveConflictPolicy policy{*storage.Value(), remote.size(), 1, 0, {"Conflict ü"}};
+                const auto keep = [&](const CancellationToken &stop = {}) {
+                    const auto pair = fixture.owner->ReadCloudRevision(fixture.Access(), scope);
+                    REQUIRE(pair.HasValue());
+                    return transport.KeepBothDownload(*fixture.owner, download.Value(), snapshot, fixture.Target(10), pair.Value(),
+                                                      policy, stop);
+                };
+                const auto before = fixture.Index();
+                SECTION("Cancelled, oversized or stale requests cannot create a copy") {
+                    CancellationSource stop;
+                    stop.RequestCancellation();
+                    Cloud::RequireError(keep(stop.Token()), SaveErrors::OperationCancelled);
+                    --policy.maximumArchiveBytes;
+                    Cloud::RequireError(keep(), FileStorageErrors::Capacity);
+                    ++policy.maximumArchiveBytes;
+                    policy.display.summary.assign(SaveSlotMetadataLimits{}.maximumDisplaySummaryBytes + 1, 'x');
+                    Cloud::RequireError(keep(), SaveErrors::SlotDisplayMetadataInvalid);
+                    policy.display.summary.clear();
+                    CHECK(fixture.Index().entries == before.entries);
+                    fixture.Import(10);
+                    Cloud::RequireError(transport.KeepBothDownload(*fixture.owner, download.Value(), snapshot, target,
+                                                                  expected.Value(), policy),
+                                        SaveErrors::CloudMetadataStale);
+                    CHECK_FALSE(std::filesystem::exists(directory.Path() / "evidence" / "conflicts"));
+                }
+                SECTION("A clean attempt or a retry after catalog failure needs only one evidence slot") {
+                    if (GENERATE(false, true)) {
+                        fixture.InjectFailure(SaveSlotLifecycleIoStage::Replace, SaveSlotLifecycleFileKind::Catalog);
+                        REQUIRE(keep().HasError());
+                        fixture.fault.enabled = false;
+                        fixture.Reopen();
+                        REQUIRE(fixture.owner->Reconcile(fixture.Access()).HasValue());
+                        CHECK(fixture.Index().entries == before.entries);
+                    }
+                    const auto preserved = keep();
+                    REQUIRE(preserved.HasValue());
+                    REQUIRE(preserved.Value().entry);
+                    const auto &copy = *preserved.Value().entry;
+                    CHECK(copy.publication.slot != target.address.slot);
+                    CHECK(copy.publication.generation != sibling.slotGeneration);
+                    CHECK(copy.publication.canonicalState == manifest.canonicalState);
+                    CHECK(copy.display == policy.display);
+                    fixture.Reopen();
+                    const auto after = fixture.Index();
+                    REQUIRE(after.entries.size() == before.entries.size() + 1);
+                    CHECK(fixture.ExportBytes(10) == original);
+                    const SaveSlotLifecycleTarget destination{{fixture.Access(), copy.publication.slot}, after.revision,
+                                                              copy.publication.generation};
+                    const auto exported = fixture.owner->ExportVerified(destination, remote.size() + 128);
+                    REQUIRE(exported.HasValue());
+                    const auto copied = SaveSlotLifecycleTest::ReadOwned(*exported.Value().archive.bytes);
+                    CHECK(copied.Header().slot == destination.address.slot);
+                    CHECK(copied.SelectChunk(chunk.record).Value() == data);
+                    const auto repeated = transport.DownloadRevision(33, target.address.slot, revision.Value(), remote.size());
+                    REQUIRE(repeated.HasValue());
+                    const auto &retry = repeated.Value().Request().Handle();
+                    REQUIRE(backend->requests.MarkRunning(retry).HasValue());
+                    REQUIRE(backend->requests.CompleteSuccess(retry, *snapshot.terminal->Value()).HasValue());
+                    const auto observed = backend->requests.Query(retry);
+                    REQUIRE(observed.HasValue());
+                    const auto pair = fixture.owner->ReadCloudRevision(fixture.Access(), scope);
+                    REQUIRE(pair.HasValue());
+                    const auto replay = transport.KeepBothDownload(*fixture.owner, repeated.Value(), observed.Value(),
+                                                                   fixture.Target(10), pair.Value(), policy);
+                    REQUIRE(replay.HasValue());
+                    CHECK(replay.Value().entry == preserved.Value().entry);
+                    CHECK(fixture.Index().revision == after.revision);
+
+                    std::vector<std::filesystem::path> retained;
+                    for (const auto &entry : std::filesystem::recursive_directory_iterator(directory.Path() / "evidence")) {
+                        if (entry.is_regular_file())
+                            retained.push_back(entry.path());
+                    }
+                    REQUIRE(retained.size() == 1);
+                    const auto evidence = SaveSlotLifecycleTest::DiskBytes(retained.front());
+                    REQUIRE(evidence.size() > Sha256Digest{}.bytes.size());
+                    const auto body = std::span{evidence}.first(evidence.size() - Sha256Digest{}.bytes.size());
+                    REQUIRE(body.size() > remote.size() + revision.Value().Bytes().size());
+                    CHECK(std::ranges::equal(body.last(remote.size()), remote));
+                    CHECK(std::ranges::equal(body.first(body.size() - remote.size()).last(revision.Value().Bytes().size()),
+                                             revision.Value().Bytes()));
+
+                    auto overwrite = fixture.Copy(11, 10);
+                    overwrite.destination = destination;
+                    const auto edited = fixture.owner->Execute(overwrite);
+                    REQUIRE(edited.HasValue());
+                    const auto protectedIndex = fixture.Index();
+                    Cloud::RequireError(keep(), SaveErrors::SlotGenerationConflict);
+                    auto damaged = evidence;
+                    damaged.front() ^= std::byte{1};
+                    SaveSlotLifecycleTest::WriteBytes(retained.front(), damaged);
+                    Cloud::RequireError(keep(), SaveErrors::CloudMetadataInvalid);
+                    CHECK(fixture.Index().entries == protectedIndex.entries);
+                    CHECK(fixture.ExportBytes(10) == original);
+                }
+            }
+            SECTION("Keep both requires conflicting ancestry") {
+                const Tests::OwnedTestDirectory directory{"save-cloud-not-conflict"};
+                auto storage = Platform::CreateNativeImmutableFileStorage(directory.Path(), "evidence");
+                REQUIRE(storage.HasValue());
+                const Application::CloudSaveConflictPolicy policy{*storage.Value(), candidate.size(), 1, 0, {"Conflict"}};
+                Cloud::RequireError(transport.KeepBothDownload(*fixture.owner, download.Value(), observe(candidate), target,
+                                                              expected.Value(), policy),
+                                    SaveErrors::SlotCommitGenerationStale);
+                CHECK(fixture.Index().entries == expected.Value().Index().entries);
+            }
             SECTION("A divergent archive leaves both observations intact") {
                 auto divergent = header;
                 divergent.parentGeneration = Id<SlotGenerationId>(91);

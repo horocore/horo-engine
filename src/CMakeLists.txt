@@ -353,6 +353,7 @@ target_link_libraries(HoroSaveReleaseVerification PUBLIC HoroEngine::Runtime Hor
         PRIVATE nlohmann_json::nlohmann_json)
 
 add_library(HoroSaveCloudTransport STATIC
+        application/cloud_save/CloudSaveConflict.cpp
         application/cloud_save/CloudSaveMutationJournal.cpp
         application/cloud_save/CloudSaveTransport.cpp
         application/cloud_save/CloudSaveUpload.cpp)
