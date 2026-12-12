@@ -1,31 +1,15 @@
 #include "Horo/Audio/AdaptiveMusicDefinition.h"
 
+#include "AdaptiveMusicPolicy.h"
 #include "AudioMusicValidation.h"
 
-#include <algorithm>
 #include <cmath>
 
 namespace Horo::Audio {
     namespace {
-        /** @brief Find an authored record by typed identity, independent of vector order. */
-        template <class Rows, class Id> const typename Rows::value_type *Find(const Rows &rows, const Id id) noexcept {
-            using Row = typename Rows::value_type;
-            const auto match = std::ranges::find(rows, id, &Row::id);
-            return match == rows.end() ? nullptr : &*match;
-        }
-
-        /** @brief Check bounded collections without building a mutable lookup table. */
-        bool Unique(const auto &rows) noexcept {
-            for (const auto &row : rows)
-                if (!row.id.IsValid() || Find(rows, row.id) != &row)
-                    return false;
-            return true;
-        }
-
-        /** @brief Accept only finite values inside an admitted parameter interval. */
-        bool InRange(const AdaptiveMusicParameter &parameter, const float value) noexcept {
-            return std::isfinite(value) && parameter.minimum <= value && value <= parameter.maximum;
-        }
+        using MusicPolicy::Find;
+        using MusicPolicy::InRange;
+        using MusicPolicy::Unique;
 
         /** @brief Check the complete group before any transport stream can be resolved. */
         AdaptiveMusicStatus ValidateSegments(const AdaptiveMusicDefinition &definition) noexcept {
@@ -49,31 +33,10 @@ namespace Horo::Audio {
             return Valid;
         }
 
-        /** @brief Check endpoint references, quantization and all conjunctive condition bands. */
+        /** @brief Check endpoints and transport settings alongside the shared parameter contract. */
         bool ValidRule(const AdaptiveMusicDefinition &definition, const AdaptiveMusicRule &rule) noexcept {
-            if (!Find(definition.states, rule.from) || !Find(definition.states, rule.to) || !Detail::ValidMusicTarget(rule.target) ||
-                rule.fallback > AudioMusicFallback::NextBoundary || rule.conditions.size() > definition.parameters.size() ||
-                !Unique(rule.conditions))
-                return false;
-            for (const auto &condition : rule.conditions) {
-                const auto *parameter = Find(definition.parameters, condition.id);
-                if (!parameter || !InRange(*parameter, condition.minimum) || !InRange(*parameter, condition.maximum) ||
-                    condition.minimum > condition.maximum)
-                    return false;
-            }
-            return true;
-        }
-
-        /** @brief Compare the supplied snapshot or its deterministic defaults against every authored interval. */
-        bool Matches(const AdaptiveMusicDefinition &definition, const AdaptiveMusicRule &rule,
-                     const std::span<const AdaptiveMusicValue> values) noexcept {
-            for (const auto &condition : rule.conditions) {
-                const auto *supplied = Find(values, condition.id);
-                const float value = supplied ? supplied->value : Find(definition.parameters, condition.id)->defaultValue;
-                if (value < condition.minimum || value > condition.maximum)
-                    return false;
-            }
-            return true;
+            return Find(definition.states, rule.from) && Find(definition.states, rule.to) && Detail::ValidMusicTarget(rule.target) &&
+                   rule.fallback <= AudioMusicFallback::NextBoundary && MusicPolicy::ValidConditions(definition, rule.conditions);
         }
     }  // namespace
 
@@ -114,19 +77,14 @@ namespace Horo::Audio {
         if (definition.id != request.definition || definition.revision != request.revision)
             return {StaleDefinition};
         const auto *destination = Find(definition.states, request.to);
-        if (!destination || !Find(definition.states, request.from) || values.size() > definition.parameters.size() || !Unique(values))
+        if (!destination || !Find(definition.states, request.from) || !MusicPolicy::ValidValues(definition, values))
             return {InvalidRequest};
-        for (const auto &value : values) {
-            const auto *parameter = Find(definition.parameters, value.id);
-            if (!parameter || !InRange(*parameter, value.value))
-                return {InvalidRequest};
-        }
 
         const AdaptiveMusicRule *best{};
         for (const auto &rule : definition.rules) {
-            if (rule.from != request.from || rule.to != request.to || !Matches(definition, rule, values))
+            if (rule.from != request.from || rule.to != request.to || !MusicPolicy::Matches(definition, rule.conditions, values))
                 continue;
-            if (!best || rule.priority > best->priority || (rule.priority == best->priority && rule.id < best->id))
+            if (MusicPolicy::Preferred(rule, best))
                 best = &rule;
         }
         if (!best)

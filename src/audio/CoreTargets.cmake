@@ -80,6 +80,8 @@ add_library(HoroAudioCommands STATIC
         audio/commands/AudioClock.cpp
         audio/commands/AudioParameterAutomation.cpp
         audio/commands/AdaptiveMusicDefinition.cpp
+        audio/commands/AdaptiveMusicRemix.cpp
+        audio/commands/AdaptiveMusicPolicy.h
         audio/commands/AudioPlaybackEventBridge.cpp
         audio/commands/AudioMusicTransition.cpp
         audio/commands/AudioMusicClock.cpp

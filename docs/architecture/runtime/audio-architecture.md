@@ -1865,6 +1865,18 @@ destination segment, fallback, lead and rule ID. Gameplay or the package
 retains state, values and submission. Audio owns media admission and sample
 scheduling.
 
+`BuildAdaptiveMusicRemix` prepares one complete control-side gain snapshot.
+Each stem requires a separate voice or bus gain before summation. A summed
+`AudioMusicStemGroup` cannot expose individual gains. The host retains all
+physical lanes through mute and release. Defaults and inclusive condition
+bands gate authored gains, optionally scaled by a normalized intensity axis.
+The positive target budget rejects the complete snapshot on overflow. A
+matching timeline and state window must contain all ramps through their
+endpoints. Reconcile retained batches on transition cancellation or replacement.
+Stable stem order assigns contiguous IDs to every linear or smoothstep ramp,
+including mutes. Dispatch via normal retained scheduled commands and
+`AudioParameterAutomation::ApplyBatch` at the exact sample.
+
 `AudioMusicStemGroup` uses one timeline and up to 16 distinct seekable stereo
 streams at its sample rate. Equal-length half-open loop regions may start at
 different trim offsets. All physical stems consume the common readable prefix
