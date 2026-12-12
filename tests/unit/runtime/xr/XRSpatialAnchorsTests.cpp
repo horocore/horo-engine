@@ -104,6 +104,8 @@ namespace Horo::XR {
         const auto expired = Value(fixture.anchors.Read(scope, id, At(81)));
         CHECK(expired.Observation().state == XRAnchorLocalization::Expired);
         CHECK_FALSE(expired.Observation().pose);
+        RequireFailureIdentity(fixture.anchors.Read(scope, id, boundary), XRErrors::TimeDomainIncompatible);
+        CHECK(Value(fixture.anchors.Read(scope, id, At(81))).Observation().state == XRAnchorLocalization::Expired);
 
         REQUIRE(fixture.anchors.Publish(scope, id, {At(82), XRAnchorLocalization::Limited, {}}).HasValue());
         CHECK_FALSE(Value(fixture.anchors.Read(scope, id, At(82))).Observation().pose);

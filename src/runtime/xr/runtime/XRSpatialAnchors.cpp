@@ -145,9 +145,11 @@ namespace Horo::XR {
         const auto found = Find(scope, id);
         if (found.HasError())
             return Outcome::Failure(found.ErrorValue());
-        const auto &current = slots_[found.Value()].observation;
-        if (now < current.sampledAt)
+        const auto &slot = slots_[found.Value()];
+        const auto &current = slot.observation;
+        if (now < current.sampledAt || now < slot.lastReadAt)
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+        slot.lastReadAt = now;
         if (now.Nanoseconds() - current.sampledAt.Nanoseconds() > limits_.maximumSampleAge.ToNanoseconds())
             return Outcome::Success({id, scope, {current.sampledAt, XRAnchorLocalization::Expired, std::nullopt}});
         return Outcome::Success({id, scope, current});

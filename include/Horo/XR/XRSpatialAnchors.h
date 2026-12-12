@@ -155,7 +155,8 @@ namespace Horo::XR {
         /** @brief Reads detached localization evidence while its authority and lifetime are current.
          * @param scope Exact captured scope of the authorized consumer.
          * @param id Exact live anchor to read.
-         * @param now Current runtime clock. Expired data is replaced with an explicit state and no pose.
+         * @param now Current runtime clock, at or after the last read of this anchor. Expired localization carries its state and sample
+         * timestamp.
          * @return Copy of current evidence, or typed invalid, stale, denied or unavailable failure. */
         [[nodiscard]] Result<XRAnchorSnapshot> Read(const XRAnchorScope &scope, const XRSpatialAnchorId &id, XRRuntimeTime now) const;
 
@@ -174,6 +175,7 @@ namespace Horo::XR {
         struct Slot final {
             XRSpatialAnchorId id;
             XRAnchorObservation observation;
+            mutable XRRuntimeTime lastReadAt; /**< Current-clock high-water mark on the session control lane. */
         };
 
         [[nodiscard]] Result<std::shared_ptr<const XRSessionLifecycle>> ResolveLifecycle() const;
