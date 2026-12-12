@@ -2,6 +2,7 @@
 #include "Horo/XR/XRAnchorPersistence.h"
 #include "support/TypedIdentityTestSupport.h"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <functional>
@@ -187,6 +188,19 @@ namespace Horo::XR {
         const auto bytes = capture.Records().front().Segment(0);
         Fixture target{2};
 
+        SECTION("a clock callback cannot replace the requested restore buffer") {
+            std::vector<std::byte> input{bytes.begin(), bytes.end()};
+            target.store->onClock = [&input] {
+                std::ranges::fill(input, std::byte{});
+            };
+            auto staged = Take(target.owner->StageRestore(input));
+            target.store->onClock = {};
+            REQUIRE(input.front() == std::byte{});
+            auto transaction = target.Transaction(std::move(staged.participant));
+            REQUIRE(transaction.Prepare().HasValue());
+            REQUIRE(transaction.Activate(target.Evidence(), *staged.publication).HasValue());
+            CHECK(Take(target.owner->Read()).reference == source.store->entry.reference);
+        }
         SECTION("missing protected lookup") {
             target.store->available = false;
             auto staged = Take(target.owner->StageRestore(bytes));

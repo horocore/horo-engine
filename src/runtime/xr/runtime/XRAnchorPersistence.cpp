@@ -328,15 +328,19 @@ namespace Horo::XR {
     /** @copydoc XRAnchorPersistence::StageRestore */
     Result<XRStagedAnchorRestore> XRAnchorPersistence::StageRestore(const std::span<const std::byte> bytes) {
         using Outcome = Result<XRStagedAnchorRestore>;
-        const auto current = CheckCurrent();
-        if (current.HasError())
-            return Outcome::Failure(current.ErrorValue());
         if (bytes.size() > RecordBytes)
             return Outcome::Failure(MakeError(XRErrors::CapacityExceeded));
         if (!bytes.empty() && bytes.size() != RecordBytes)
             return Outcome::Failure(MakeError(XRErrors::OperationInvalid));
+        // Store callbacks may reuse the caller's save buffer while admitting the restore.
+        std::array<std::byte, RecordBytes> record{};
+        std::ranges::copy(bytes, record.begin());
+        const auto admitted = std::span{record}.first(bytes.size());
+        const auto current = CheckCurrent();
+        if (current.HasError())
+            return Outcome::Failure(current.ErrorValue());
         try {
-            auto receipt = std::make_unique<Restore>(shared_from_this(), bytes);
+            auto receipt = std::make_unique<Restore>(shared_from_this(), admitted);
             auto *publication = receipt->FinalPublication();
             return Outcome::Success({std::move(receipt), publication});
         } catch (const std::bad_alloc &) {
