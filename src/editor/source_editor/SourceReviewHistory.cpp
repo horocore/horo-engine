@@ -1,9 +1,10 @@
 #include "SourceReviewHistory.h"
 
-#include "Horo/Foundation/Platform.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/Platform.h"
 
+#include <algorithm>
 #include <limits>
 #include <new>
 
@@ -78,13 +79,27 @@ namespace Horo::Editor {
             return Output::Success(std::move(history));
         }
 
+        /** @brief Outcome changes must preserve the original application evidence, including its exact source revisions. */
+        bool SameApplication(const Audit &stored, const Audit &candidate) {
+            const auto sameRevision = [](const auto &a, const auto &b) {
+                return a.file == b.file && a.before == b.before && a.after == b.after;
+            };
+            const auto &left = stored.proposal;
+            const auto &right = candidate.proposal;
+            return left.proposalIdentity == right.proposalIdentity && left.revision == right.revision && left.digest == right.digest &&
+                   left.policy == right.policy && left.operationCounts == right.operationCounts &&
+                   stored.decisionDigest == candidate.decisionDigest && stored.choices == candidate.choices &&
+                   std::ranges::equal(stored.revisions, candidate.revisions, sameRevision);
+        }
+
         /** @brief Allocates or reuses only an exact, still-current application sequence. */
         Sequence ClaimSequence(const History &history, const Audit &audit, const std::uint64_t expected) {
+            if (audit.historySequence && audit.historySequence != expected)
+                return Sequence::Failure(MakeError(Assets::AssetSourceErrors::Conflict));
             const auto latest = history.latest ? history.latest->historySequence : 0;
             if (!expected && latest < std::numeric_limits<std::uint64_t>::max())
                 return Sequence::Success(latest + 1);
-            if (history.latest && expected && latest == expected && history.latest->proposal.digest == audit.proposal.digest &&
-                history.latest->decisionDigest == audit.decisionDigest)
+            if (history.latest && expected && latest == expected && SameApplication(*history.latest, audit))
                 return Sequence::Success(expected);
             return Sequence::Failure(MakeError(Assets::AssetSourceErrors::Conflict));
         }

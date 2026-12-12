@@ -335,6 +335,44 @@ namespace {
         CHECK(std::count(std::istreambuf_iterator<char>{stored}, {}, '\n') == 2);
     }
 
+    TEST_CASE("Recovered source history cannot be replayed or reassigned when recording Undo", "[editor][source][review][history]") {
+        SourceReviewTestWorkspace workspace;
+        ProjectMutationCoordinator mutations{workspace.files};
+        const auto &root = workspace.project.directory;
+        REQUIRE(workspace.Process(workspace.Queue("proposal", "reviewed")));
+        workspace.Drain();
+        const auto original = workspace.reviews.Status().audit;
+        REQUIRE(original);
+        REQUIRE(WriteSourceReviewHistory(root, *original, 0, SourceReviewDisposition::Applied, mutations, workspace.files).HasValue());
+        const auto recovered = ReadSourceReviewHistory(root);
+        REQUIRE(recovered.HasValue());
+        REQUIRE(recovered.Value());
+        const auto &record = *recovered.Value();
+        REQUIRE_FALSE(record.revisions.empty());
+        const auto sequence = record.historySequence;
+        auto candidate = record;
+        auto expected = sequence;
+        SECTION("a recovered record is not a new application") {
+            expected = 0;
+        }
+        SECTION("an Undo for a different source revision cannot replace the original evidence") {
+            ++candidate.revisions.front().after;
+        }
+        const auto refused =
+            WriteSourceReviewHistory(root, candidate, expected, SourceReviewDisposition::Reverted, mutations, workspace.files);
+        REQUIRE(refused.HasError());
+        const auto unchanged = ReadSourceReviewHistory(root);
+        REQUIRE(unchanged.HasValue());
+        REQUIRE(unchanged.Value());
+        CHECK(unchanged.Value()->historySequence == sequence);
+        CHECK(unchanged.Value()->disposition == SourceReviewDisposition::Applied);
+        CHECK(unchanged.Value()->revisions.front().after == record.revisions.front().after);
+
+        const auto undo = WriteSourceReviewHistory(root, record, sequence, SourceReviewDisposition::Reverted, mutations, workspace.files);
+        REQUIRE(undo.HasValue());
+        CHECK(undo.Value().sequence == sequence);
+    }
+
     TEST_CASE("Source review history retains bounded records and preserves corrupt evidence", "[editor][source][review][history]") {
         SourceReviewTestWorkspace workspace;
         ProjectMutationCoordinator mutations{workspace.files};
