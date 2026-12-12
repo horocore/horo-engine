@@ -133,6 +133,69 @@ namespace Horo::Physics {
         }
     }
 #if HORO_TEST_PHYSICS_NATIVE
+    TEST_CASE("Fixture surfaces cannot claim an authored collider or invalidate a queued query",
+              "[physics][native][physics-surface][query][fixture-evidence]") {
+        const auto capture = SurfaceCapture();
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings(), SurfaceSimulation(capture)).Value();
+        const auto identity = PhysicsWorldId::Create(831).Value();
+        REQUIRE(world->Activate(identity).HasValue());
+        PhysicsQueryFixtureDescriptor fixture{.shape = PhysicsBoxShape{},
+                                              .layer = SurfaceTestId<CollisionLayerId>(3),
+                                              .profile = SurfaceTestId<CollisionProfileId>(4),
+                                              .channel = SurfaceTestId<PhysicsQueryChannelId>(5),
+                                              .material = ActualPhysicalMaterial(),
+                                              .surface = MakePhysicsSurfaceEvidence(capture, SurfaceTestId<SurfaceMaterialId>(1))};
+        const auto original = world->CreateQueryFixture(fixture);
+        REQUIRE(original.HasValue());
+        SurfaceTick(*world, 1);
+        const auto publication = world->PublishedTick();
+        auto access = world->IssueQueryEventCapability().Value();
+        const PhysicsQueryCommand request{access.Identity(), publication.publicationRevision, SurfaceRay(identity, 0)};
+        auto batch = access.SubmitBatch(std::array{request}).Value();
+
+        fixture.surface->collider = 42;
+        SECTION("Primitive contributor") {
+            fixture.pose.translation.y = 1.F;
+        }
+        SECTION("Direct compound child") {
+            const PhysicsCompoundChild child{.geometry = PhysicsBoxShape{},
+                                             .localPose = {{0, 1, 0}, {}},
+                                             .subshape = PhysicsShapeSubresourceId::FromValue(1),
+                                             .material = fixture.material,
+                                             .layer = fixture.layer,
+                                             .profile = fixture.profile,
+                                             .channel = fixture.channel,
+                                             .surface = fixture.surface};
+            fixture.shape = PhysicsCompoundShapeDescriptor{{child}};
+            fixture.surface.reset();
+            fixture.material.reset();
+        }
+
+        const auto admitted = world->CreateQueryFixture(fixture);
+        CHECK(admitted.HasError());
+        CHECK(world->PublishedTick().publicationRevision == publication.publicationRevision);
+        std::array<PhysicsQueryHit, 1> hits{};
+        const auto immediate = world->Query(request.descriptor, hits);
+        CHECK(immediate.HasValue());
+        REQUIRE(world->ProcessQueryBatch().HasValue());
+        const auto completed = batch.Poll();
+        REQUIRE(completed.HasValue());
+        REQUIRE(completed.Value());
+        REQUIRE(completed.Value()->entries.size() == 1);
+        const auto &retained = completed.Value()->entries.front().hits;
+        REQUIRE(retained.size() == 1);
+        REQUIRE(immediate.HasValue());
+        REQUIRE(immediate.Value().hitCount == 1);
+        CHECK(hits.front().body == original.Value().body);
+        REQUIRE(hits.front().surface);
+        CHECK(retained.front().body == original.Value().body);
+        CHECK(retained.front().surface == hits.front().surface);
+        CHECK(retained.front().collider == 0);
+        Test::RequireError(ValidatePhysicsQueryFixtureDescriptor(fixture, identity), SurfaceErrors::Invalid);
+        Test::RequireError(admitted, SurfaceErrors::Invalid);
+    }
+
     TEST_CASE("Reset rebuilds the native collision and surface bindings from the immutable world capture",
               "[physics][physics-surface][native][lifecycle]") {
         const auto capture = SurfaceCapture();

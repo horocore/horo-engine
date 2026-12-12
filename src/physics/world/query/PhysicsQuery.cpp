@@ -210,27 +210,24 @@ namespace Horo::Physics {
             return Result<void>::Success();
         }
 
-        /** @brief Semantic evidence requires physical support and coherent copied
-         * authoring/generation fields. */
-        bool ValidSurfaceDetails(const PhysicsQueryHit &hit) noexcept {
-            if (!hit.surface)
-                return true;
-            return hit.material.has_value() && hit.surface->surface.IsValid() && hit.surface->catalogRevision != 0 &&
-                   hit.surface->mappingGeneration != 0 && hit.surface->collider == hit.collider;
+        /** @brief Apply the same physical and semantic identity checks before admitting a fixture or publishing a hit.
+         * Source-free fixtures have no Scene collider slot. Their semantic evidence must also use zero. */
+        [[nodiscard]] Result<void> ValidateQueryMaterials(const std::optional<PhysicsQueryMaterial> &material,
+                                                          const std::optional<PhysicsSurfaceEvidence> &surface, std::uint64_t collider) {
+            if (material && (!material->asset.IsValid() || material->assetGeneration == 0 || !material->slot.IsValid()))
+                return Result<void>::Failure(
+                    MakeError(PhysicsErrors::DescriptorInvalid, "Material evidence requires exact asset, generation and slot identity."));
+            if (surface && (!material || !surface->surface.IsValid() || !surface->catalogRevision || !surface->mappingGeneration ||
+                            surface->collider != collider))
+                return Result<void>::Failure(MakeError(SurfaceErrors::Invalid));
+            return Result<void>::Success();
         }
 
         /** @brief Validates optional stable subshape/material evidence. */
         [[nodiscard]] Result<void> ValidateHitDetails(const PhysicsQueryHit &hit) {
             if (hit.subshape.has_value() && !hit.subshape->IsValid())
                 return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "A reported subshape identity must be non-zero."));
-            if (hit.material.has_value() &&
-                (!hit.material->asset.IsValid() || hit.material->assetGeneration == 0 || !hit.material->slot.IsValid()))
-                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid,
-                                                       "Material evidence requires exact asset, generation and slot "
-                                                       "identity."));
-            if (!ValidSurfaceDetails(hit))
-                return Result<void>::Failure(MakeError(SurfaceErrors::Invalid));
-            return Result<void>::Success();
+            return ValidateQueryMaterials(hit.material, hit.surface, hit.collider);
         }
 
         /** @brief Validate exact fixture selectors and the finite response vocabulary.
@@ -250,10 +247,7 @@ namespace Horo::Physics {
         Result<void> ValidateFixtureEvidence(const PhysicsQueryFixtureDescriptor &fixture) {
             if (fixture.subshape && !fixture.subshape->IsValid())
                 return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "Fixture subshape identity must be non-zero."));
-            if (fixture.material &&
-                (!fixture.material->asset.IsValid() || fixture.material->assetGeneration == 0 || !fixture.material->slot.IsValid()))
-                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "Fixture material evidence is incomplete."));
-            return Result<void>::Success();
+            return ValidateQueryMaterials(fixture.material, fixture.surface, 0);
         }
 
         /** @brief Compound contributors own their individual identities and retain
@@ -298,10 +292,8 @@ namespace Horo::Physics {
                 if (static_cast<std::uint8_t>(child.response) > static_cast<std::uint8_t>(PhysicsQueryFixtureResponse::Block))
                     return Result<void>::Failure(
                         MakeError(PhysicsErrors::OperationUnsupported, "Compound child query response is unknown."));
-                if (child.material.has_value() &&
-                    (!child.material->asset.IsValid() || child.material->assetGeneration == 0 || !child.material->slot.IsValid()))
-                    return Result<void>::Failure(
-                        MakeError(PhysicsErrors::DescriptorInvalid, "Compound child material evidence is incomplete."));
+                if (auto valid = ValidateQueryMaterials(child.material, child.surface, 0); valid.HasError())
+                    return valid;
                 identities.push_back(child.subshape.Value());
             }
             std::ranges::sort(identities);
