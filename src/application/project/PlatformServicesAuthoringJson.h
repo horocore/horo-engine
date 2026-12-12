@@ -55,6 +55,9 @@ namespace Horo::Application::PlatformServicesAuthoringJson {
 
     /** @brief Parses bounded JSON while rejecting duplicate members and deep nesting before projection. */
     inline Json Document(const std::string_view source, const std::size_t maximumMembers = 32768) {
+        // The JSON lexer treats a raw NUL as EOF even when more captured bytes follow.
+        if (source.find('\0') != std::string_view::npos)
+            throw std::invalid_argument("raw NUL in JSON document");
         std::vector<std::set<std::string>> keys;
         std::size_t keyCount{};
         const auto callback = [&](const int depth, const Json::parse_event_t event, const Json &value) {
