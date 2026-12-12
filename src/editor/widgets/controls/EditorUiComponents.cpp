@@ -22,6 +22,7 @@
 #include <imgui_internal.h>
 #include <limits>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1573,15 +1574,30 @@ namespace Horo::Editor::Ui {
         InputIntControl(nullptr, id, value, fonts, showSteppers);
     }
 
-    /** @brief Composes native integer editing and repeating buttons so each real child can be observed before EndGroup. */
-    static void DrawIntegerInput(const char *label, const char *id, int *value, const bool showSteppers) {
+    /** @brief Avoid exposing a representative number for mixed selections or a nonfinite model value. */
+    static UiAccessibilityValueInput FloatPropertyValue(const float value, const bool mixed = false) noexcept {
+        if (mixed || !std::isfinite(value))
+            return {};
+        return {.kind = UiAccessibilityValueKind::Number, .number = value};
+    }
+
+    /** @brief Composes native numeric editing and repeating buttons so each real child can be observed before EndGroup. */
+    template <typename Scalar>
+    static void DrawNumericInput(const char *label, const char *id, Scalar *value, const Scalar normalStep, const Scalar fastStep) {
+        constexpr bool floating = std::is_same_v<Scalar, float>;
+        constexpr auto type = floating ? ImGuiDataType_Float : ImGuiDataType_S32;
+        constexpr auto format = floating ? "%.1f" : "%d";
         const auto recordField = [&] {
-            RecordControlMetadata(UiAccessibilityRole::TextField, label ? label : id, UiAccessibilityStateFlag::Editable,
-                                  {.kind = UiAccessibilityValueKind::Integer, .integer = *value}, false,
+            UiAccessibilityValueInput model;
+            if constexpr (floating)
+                model = FloatPropertyValue(*value);
+            else
+                model = {.kind = UiAccessibilityValueKind::Integer, .integer = *value};
+            RecordControlMetadata(UiAccessibilityRole::TextField, label ? label : id, UiAccessibilityStateFlag::Editable, model, false,
                                   label ? Detail::EditorControlLabelKind::ResolvedText : Detail::EditorControlLabelKind::FrameworkLabel);
         };
-        if (!showSteppers) {
-            ImGui::InputInt(id, value, 0, 0);
+        if (normalStep == 0) {
+            ImGui::InputScalar(id, type, value, nullptr, nullptr, format);
             recordField();
             return;
         }
@@ -1591,7 +1607,7 @@ namespace Horo::Editor::Ui {
         ImGui::BeginGroup();
         ImGui::PushID(id);
         ImGui::SetNextItemWidth(std::max(1.0F, ImGui::CalcItemWidth() - 2 * (side + gap)));
-        ImGui::InputInt("", value, 0, 0);
+        ImGui::InputScalar("", type, value, nullptr, nullptr, format);
         const auto field = GImGui->LastItemData;
         const float padding = ImGui::GetStyle().FramePadding.y;
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {padding, padding});
@@ -1599,8 +1615,8 @@ namespace Horo::Editor::Ui {
         const auto step = [&](const char *symbol) {
             ImGui::SameLine(0, gap);
             if (ImGui::Button(symbol, {side, side})) {
-                const int amount = ImGui::GetIO().KeyCtrl ? 4 : 1;
-                ImGui::DataTypeApplyOp(ImGuiDataType_S32, *symbol, value, value, &amount);
+                const auto amount = ImGui::GetIO().KeyCtrl ? fastStep : normalStep;
+                ImGui::DataTypeApplyOp(type, *symbol, value, value, &amount);
                 ImGui::MarkItemEdited(ImGui::GetItemID());
             }
             return GImGui->LastItemData;
@@ -1633,7 +1649,7 @@ namespace Horo::Editor::Ui {
         ImGui::PushItemWidth(-1.0F);
         {
             Theme::ScopedTextStyle ts(fonts.sansCompact, Theme::TextPx::Body(), Theme::FontPx::SansCompact);
-            DrawIntegerInput(label, id, value, showSteppers);
+            DrawNumericInput(label, id, value, showSteppers ? 1 : 0, 4);
         }
         ImGui::PopItemWidth();
         PopControlStyle();
@@ -1642,11 +1658,17 @@ namespace Horo::Editor::Ui {
     // ── InputFloatControl ────────────────────────────────────────────────
 
     void InputFloatControl(const char *id, float *value, const Theme::Fonts &fonts) {
+        InputFloatControl(nullptr, id, value, fonts);
+    }
+
+    void InputFloatControl(const char *label, const char *id, float *value, const Theme::Fonts &fonts) {
+        if (ImGui::GetCurrentWindowRead()->SkipItems)
+            return;
         PushControlStyle();
         ImGui::PushItemWidth(-1.0F);
         {
             Theme::ScopedTextStyle ts(fonts.sansCompact, Theme::TextPx::Body(), Theme::FontPx::SansCompact);
-            ImGui::InputFloat(id, value, 0.1F, 1.0F, "%.1f");
+            DrawNumericInput(label, id, value, 0.1F, 1.0F);
         }
         ImGui::PopItemWidth();
         PopControlStyle();
@@ -2666,13 +2688,6 @@ namespace Horo::Editor::Ui {
     /** @copydoc DrawIntegerPropRow */
     PropertyEditResult DrawIntegerPropRow(const char *label, const char *id, std::int32_t &value, const Theme::Fonts &fonts) {
         return DrawIntegerProperty(label, id, value, ImGuiDataType_S32, fonts, false);
-    }
-
-    /** @brief Avoid exposing a representative number for mixed selections or a nonfinite model value. */
-    static UiAccessibilityValueInput FloatPropertyValue(const float value, const bool mixed = false) noexcept {
-        if (mixed || !std::isfinite(value))
-            return {};
-        return {.kind = UiAccessibilityValueKind::Number, .number = value};
     }
 
     /** @copydoc DrawFloatPropRow */

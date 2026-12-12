@@ -650,6 +650,9 @@ namespace Horo::Editor::Ui {
     /** @brief Float input with shared frame styling. */
     void InputFloatControl(const char *id, float *value, const Theme::Fonts &fonts);
 
+    /** @brief Uses the resolved row label as the accessible name without changing the float field identity. */
+    void InputFloatControl(const char *label, const char *id, float *value, const Theme::Fonts &fonts);
+
     /**
      * @brief Draws a single numeric field with compact in-field increment and decrement actions.
      * @param id Stable control identity.

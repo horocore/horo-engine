@@ -84,8 +84,9 @@ namespace Horo::Editor::SettingsModalInternal {
             profile.maximumQuery.limits.maximumResultPoints = static_cast<std::uint32_t>(points);
             const auto before = profile.maximumQuery.limits.maximumSearchDistanceMeters;
             const auto distance = Text(ctx, "settings.navigation.query_distance");
-            Ui::SettingRow(distance.c_str(), "", ctx.theme.fonts, [&profile, &ctx] {
-                Ui::InputFloatControl("##navigation-distance", &profile.maximumQuery.limits.maximumSearchDistanceMeters, ctx.theme.fonts);
+            Ui::SettingRow(distance.c_str(), "", ctx.theme.fonts, [&profile, &ctx, &distance] {
+                Ui::InputFloatControl(distance.c_str(), "##navigation-distance", &profile.maximumQuery.limits.maximumSearchDistanceMeters,
+                                      ctx.theme.fonts);
             });
             changed |= before != profile.maximumQuery.limits.maximumSearchDistanceMeters;
             for (std::size_t index = 0; index < profile.capabilities.size(); ++index) {

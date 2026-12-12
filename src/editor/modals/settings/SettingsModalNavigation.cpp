@@ -721,8 +721,8 @@ namespace Horo::Editor::SettingsModalInternal {
         SettingRow(captureLabel.c_str(), captureDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &captureLabel]() {
             (void)ToggleControl(captureLabel.c_str(), "capture-stutter", &st.diagnostics.autoCaptureStutter, ctx.theme.fonts);
         });
-        SettingRow(thresholdLabel.c_str(), thresholdDescription.c_str(), ctx.theme.fonts, [&st, &ctx]() {
-            InputFloatControl("##stutter", &st.diagnostics.stutterThresholdMs, ctx.theme.fonts);
+        SettingRow(thresholdLabel.c_str(), thresholdDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &thresholdLabel]() {
+            InputFloatControl(thresholdLabel.c_str(), "##stutter", &st.diagnostics.stutterThresholdMs, ctx.theme.fonts);
         });
     }
 

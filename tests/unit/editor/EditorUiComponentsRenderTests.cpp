@@ -2299,3 +2299,53 @@ TEST_CASE("Integer controls expose the editable field and real step buttons", "[
     for (const auto &control : resolved.controls)
         CHECK(control.state.Has(UiAccessibilityStateFlag::Disabled));
 }
+
+TEST_CASE("Float settings capture exact model values and both native step sizes", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    float value = 3.125F;
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Float controls");
+        Ui::InputFloatControl("Distance##field", &value, gui.fonts);
+        ImGui::End();
+    };
+    RenderImGuiFrame(draw);
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == 3);
+    const auto &field = frame.controls.front();
+    CHECK(frame.Text(field.name) == "Distance");
+    CHECK(field.role == UiAccessibilityRole::TextField);
+    CHECK(field.state.Has(UiAccessibilityStateFlag::Editable));
+    CHECK(field.value.kind == UiAccessibilityValueKind::Number);
+    CHECK(field.value.number == value);
+    const auto click = [&](const std::size_t index, const float expected) {
+        const auto button = capture.Frame().controls[index];
+        CHECK(button.role == UiAccessibilityRole::Button);
+        const auto &bounds = button.bounds;
+        ClickImGuiItem(*gui.io, {(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2}, draw);
+        CHECK(value == expected);
+        REQUIRE(capture.Frame().controls.size() == 3);
+        CHECK(capture.Frame().controls.front().value.number == value);
+    };
+    click(2, value + 0.1F);
+    gui.io->AddKeyEvent(ImGuiMod_Ctrl, true);
+    click(1, value - 1.0F);
+
+    value = std::numeric_limits<float>::quiet_NaN();
+    RenderMetadataFrame([&] {
+        const std::string label{"Eşik##ms"};
+        Ui::SettingRow(label.c_str(), "", gui.fonts, [&] {
+            Ui::InputFloatControl(label.c_str(), "##stutter", &value, gui.fonts);
+        });
+    });
+    const auto resolved = capture.Frame();
+    REQUIRE(resolved.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(resolved.controls.size() == 3);
+    CHECK(resolved.Text(resolved.controls.front().name) == "Eşik##ms");
+    CHECK(resolved.controls.front().value.kind == UiAccessibilityValueKind::None);
+}
