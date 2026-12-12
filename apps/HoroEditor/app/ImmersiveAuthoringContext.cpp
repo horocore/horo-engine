@@ -452,7 +452,8 @@ namespace Horo::Editor {
     std::optional<ImmersiveAgentRequest> ImmersiveAuthoringContext::CapturePlanRequest(const ImmersivePlanningContext &context,
                                                                                        Agent::ModelRequest &&request,
                                                                                        const std::string_view projectIdentity) const {
-        if (Admit(context, ImmersiveRequestKind::Plan) != ImmersiveAdmission::Admitted || !ValidFreshRequest(request, true))
+        if (Admit(context, ImmersiveRequestKind::Plan) != ImmersiveAdmission::Admitted ||
+            (!projectIdentity.empty() && !Agent::IsValidAgentProjectIdentity(projectIdentity)) || !ValidFreshRequest(request, true))
             return std::nullopt;
         return ImmersiveAgentRequest{context, std::move(request), true, std::string{projectIdentity}};
     }
@@ -481,7 +482,7 @@ namespace Horo::Editor {
                                                                                     const std::span<const std::string> approvedTools,
                                                                                     const CancellationToken &approvalLifetime) const {
         const auto &key = context.Identity().commandSession;
-        if (project.empty() || !key.principal || key != session.SessionKey() ||
+        if (!Agent::IsValidAgentProjectIdentity(project) || !key.principal || key != session.SessionKey() ||
             Admit(context, ImmersiveRequestKind::Plan) != ImmersiveAdmission::Admitted)
             return std::nullopt;
         auto source = session.CapturePlanningSource();

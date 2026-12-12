@@ -135,6 +135,17 @@ namespace Horo::Editor {
             CHECK(owner.Admit(*first, ImmersiveRequestKind::Plan) == ImmersiveAdmission::StaleContext);
         }
 
+        TEST_CASE("Immersive planning bounds the project identity before capturing a worker request", "[agent][immersive][turn]") {
+            ImmersiveAuthoringContext owner;
+            const auto context = owner.Publish(Opening(), {});
+            REQUIRE(context);
+            auto request = Prompt();
+            const auto invalid =
+                GENERATE(std::string(257, 'p'), std::string{"project\nother"}, std::string{"invalid\xff"}, std::string(1, '\0'));
+            CHECK_FALSE(owner.CapturePlan(*context, std::move(request), invalid));
+            CHECK(owner.CapturePlan(*context, std::move(request), std::string(256, 'p')));
+        }
+
         TEST_CASE("Immersive planning admits a newly opened saved Scene at revision zero", "[agent][immersive]") {
             ImmersiveAuthoringContext owner;
             auto identity = Opening();
@@ -945,6 +956,7 @@ namespace Horo::Editor {
             const auto foreign = anotherOwner.Publish(Opening(), {});
             REQUIRE(foreign);
             CHECK_FALSE(anotherOwner.CaptureMcpPlan(*foreign, Prompt(), *catalog));
+            CHECK_FALSE(owner.CaptureMcpPlan(*context, Prompt(), *catalog, std::string(257, 'p')));
             CHECK_FALSE(owner.CaptureMcpCatalog(*foreign, tools.registry, capabilities, approved, approval.Token()));
             auto request = owner.CaptureMcpPlan(*context, Prompt(), *catalog);
             auto pending = owner.CaptureMcpPlan(*context, Prompt(), *catalog);

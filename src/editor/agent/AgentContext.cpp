@@ -256,6 +256,11 @@ namespace Horo::Agent {
         }
     }  // namespace
 
+    /** @copydoc IsValidAgentProjectIdentity */
+    bool IsValidAgentProjectIdentity(const std::string_view identity) noexcept {
+        return IsLabel(identity);
+    }
+
     /** @copydoc AgentContextPreview::Capture */
     Result<AgentContextPreview> AgentContextPreview::Capture(const std::span<const AgentContextSelection> selection,
                                                              const AgentContextReaders &readers,
@@ -264,9 +269,9 @@ namespace Horo::Agent {
                                                              const std::uint64_t trustRevision) {
         using Preview = Result<AgentContextPreview>;
         using enum Security::AgentProviderResidence;
-        if (selection.empty() || selection.size() > ContextLimits.maximumContextItems || !IsLabel(context.projectIdentity) ||
-            context.projectGeneration == 0 || requestId == 0 || trustRevision == 0 || (provider != Local && provider != Cloud) ||
-            !readers.redact || !readers.isCurrent)
+        if (selection.empty() || selection.size() > ContextLimits.maximumContextItems ||
+            !IsValidAgentProjectIdentity(context.projectIdentity) || context.projectGeneration == 0 || requestId == 0 ||
+            trustRevision == 0 || (provider != Local && provider != Cloud) || !readers.redact || !readers.isCurrent)
             return Preview::Failure(MakeError(Application::CodeQueryErrors::Invalid));
         try {
             AgentContextPreview preview;
