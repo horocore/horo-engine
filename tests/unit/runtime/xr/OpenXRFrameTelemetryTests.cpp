@@ -58,6 +58,7 @@ namespace Horo::Tests::OpenXR {
         CHECK(metrics.sink->Total(NativeFrameMetricOutcome::WaitCompleted) == (waitFailed ? 0 : 1));
         CHECK(metrics.sink->Total(NativeFrameMetricOutcome::BeginCompleted) == (waitFailed ? 0 : 1));
         CHECK(metrics.sink->Total(NativeFrameMetricOutcome::EndFailed) == (endFailed ? 1 : 0));
+        CHECK(metrics.sink->Total(NativeFrameMetricOutcome::EndRevoked) == 0);
         CHECK(metrics.sink->Total(NativeFrameMetricOutcome::EmptyAccepted) == (!waitFailed && !endFailed ? 1 : 0));
         CHECK(metrics.sink->Total(NativeFrameMetricOutcome::ProjectionAccepted) == 0);
         bool periodObserved{};
@@ -176,6 +177,7 @@ namespace Horo::Tests::OpenXR {
         CHECK(metrics.sink->Total(ProjectionAccepted) == 0);
         CHECK(metrics.sink->Total(EmptyAccepted) == 0);
         CHECK(metrics.sink->Total(EndFailed) == 0);
+        CHECK(metrics.sink->Total(EndRevoked) == 0);
         CHECK(metrics.sink->Total(WaitLossPending) == (lostAtWait ? 1 : 0));
         CHECK(metrics.sink->Total(BeginLossPending) == (lostAtBegin ? 1 : 0));
         CHECK(metrics.sink->Total(EndLossPending) == (!lostAtWait && !lostAtBegin ? 1 : 0));
@@ -208,14 +210,24 @@ namespace Horo::Tests::OpenXR {
             CHECK(fixture.script.ends == 1);
             CHECK_FALSE(fixture.compositor.RetainedFault());
             fixture.native.script.stale = false;
-            fixture.script.onEnd = {};
             CHECK(fixture.compositor.EndProjection(frame, plan, targets).HasError());
+            CHECK(fixture.script.ends == 1);
+
+            const auto empty = fixture.Begin();
+            REQUIRE(fixture.frames.Abort(empty) == XRFrameStatus::Ok);
+            CHECK(fixture.compositor.EndEmpty(empty).HasError());
+            CHECK(fixture.frames.Snapshot().phase == XRFramePhase::Idle);
+            fixture.native.script.stale = false;
+            fixture.script.onEnd = {};
             fixture.Empty(fixture.Begin());
-            CHECK(fixture.script.ends == 2);
+            CHECK(fixture.script.ends == 3);
         }
         metrics.Finish();
         CHECK(metrics.sink->Total(NativeFrameMetricOutcome::ProjectionAccepted) == 0);
         CHECK(metrics.sink->Total(NativeFrameMetricOutcome::EmptyAccepted) == 1);
+        CHECK(metrics.sink->Total(NativeFrameMetricOutcome::EndRevoked) == 2);
+        CHECK(metrics.sink->Total(NativeFrameMetricOutcome::EndFailed) == 0);
+        CHECK(metrics.sink->Total(NativeFrameMetricOutcome::EndLossPending) == 0);
     }
 
     TEST_CASE("Native XR projection cadence samples only consecutive frames of the same view configuration", "[xr][native][telemetry]") {

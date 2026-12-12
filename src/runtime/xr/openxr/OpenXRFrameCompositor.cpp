@@ -773,6 +773,7 @@ namespace Horo::XR::OpenXRInternal {
         if (lossPending)
             return Result<void>::Failure(RecordPendingSessionLoss(NativeFrameMetricOutcome::EndLossPending));
         if (current.HasError()) {
+            RecordOutcome(NativeFrameMetricOutcome::EndRevoked);
             if (passthrough)
                 session_->RevokePassthrough(passthrough->scope);
             return current;

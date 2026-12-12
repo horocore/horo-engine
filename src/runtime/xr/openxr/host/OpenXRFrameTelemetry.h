@@ -27,6 +27,7 @@ namespace Horo::XR::OpenXRInternal {
         WaitLossPending,
         BeginLossPending,
         EndLossPending,
+        EndRevoked, /**< Native end succeeded, but the frame lost host admission during dispatch. */
         Count
     };
 
