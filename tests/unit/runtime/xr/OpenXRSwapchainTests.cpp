@@ -223,6 +223,20 @@ namespace Horo::Tests::OpenXR {
             CHECK(script.foveationModes.back() == XR_FOVEATION_MODE_FIXED_HTC);
             REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
             CHECK(script.foveationModes.size() == 3);
+            SECTION("reusing gaze input during submission cannot suppress the fixed restore") {
+                auto pending = std::optional{centers};
+                script.afterCall = [&](std::string_view operation) {
+                    if (operation == "foveation")
+                        pending.reset();
+                };
+                REQUIRE(swapchain.SetProjectionFoveation(pending).HasValue());
+                script.afterCall = {};
+                REQUIRE_FALSE(pending);
+                CHECK(script.foveationModes.back() == XR_FOVEATION_MODE_CUSTOM_HTC);
+                REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
+                CHECK(script.foveationModes.back() == XR_FOVEATION_MODE_FIXED_HTC);
+                CHECK(script.foveationModes.size() == 5);
+            }
             SECTION("ordinary custom refusal retains fixed fallback") {
                 script.rejectGazeProfile = GENERATE(false, true);
                 if (!script.rejectGazeProfile)

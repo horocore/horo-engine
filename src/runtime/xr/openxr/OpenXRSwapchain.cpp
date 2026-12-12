@@ -567,7 +567,7 @@ namespace Horo::XR::OpenXRInternal {
     }
 
     /** @copydoc OpenXRSwapchain::SetProjectionFoveation */
-    Result<void> OpenXRSwapchain::SetProjectionFoveation(const std::optional<std::array<Math::Vec2, 2>> &centers) {
+    Result<void> OpenXRSwapchain::SetProjectionFoveation(const std::optional<std::array<Math::Vec2, 2>> centers) {
         using Outcome = Result<void>;
         if (auto current = CheckCurrent(); current.HasError())
             return current;

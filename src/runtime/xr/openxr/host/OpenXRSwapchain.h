@@ -328,7 +328,7 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] Result<void> AdoptFixedProjection(const XRSwapchainTargetId &target);
 
         /** @brief Updates the idle stereo color profile, or restores fixed foveation when no gaze centers are authorized. */
-        [[nodiscard]] Result<void> SetProjectionFoveation(const std::optional<std::array<Math::Vec2, 2>> &centers);
+        [[nodiscard]] Result<void> SetProjectionFoveation(std::optional<std::array<Math::Vec2, 2>> centers);
 
         /** @brief Acquires one runtime image; zero native work is allowed when an old acquisition remains open.
          * @return Success or typed failure; successful native acquisition always retains its release obligation. */
