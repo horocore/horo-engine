@@ -856,6 +856,48 @@ namespace Horo::AI {
             CHECK(snapshot.Value().entries[0].lastKnownPosition == newest.location);
         }
 
+        TEST_CASE("Hearing decays after its delivery tick and refreshes only on a new sound", "[unit][ai][perception][hearing]") {
+            Fixture fixture;
+            auto admitted = AIPerceptionMemory::Create(99, fixture.recipient,
+                                                       {.fixedStep = std::chrono::seconds{1}, .decayPerSecond = 0.25, .forgetThreshold = 0.25});
+            REQUIRE(admitted.HasValue());
+            auto memory = std::move(admitted).Value();
+            const auto liveness = PerceptionSceneLiveness(*fixture.scene);
+            std::array records{fixture.Sound(), fixture.Sound()};
+            records[1].delivery.simulationTick = 6;
+            auto &later = std::get<HearingPerceptionEvent>(records[1].delivery.event);
+            later.emittedTick = 6;
+            later.location = Math::WorldCoordinate64::FromMillimeters(500, 0, 0);
+            const auto source = fixture.Capture(records);
+
+            REQUIRE(source.Deliver(0, memory).HasValue());
+            const auto heard = memory.Snapshot(4, liveness);
+            REQUIRE(heard.HasValue());
+            REQUIRE(heard.Value().count == 1);
+            CHECK(heard.Value().entries[0].isCurrentlySensed);
+
+            const auto silent = memory.Snapshot(5, liveness);
+            REQUIRE(silent.HasValue());
+            REQUIRE(silent.Value().count == 1);
+            const auto &last = silent.Value().entries[0];
+            CHECK_FALSE(last.isCurrentlySensed);
+            CHECK(last.confidence == 0.75);
+            CHECK(last.lastKnownPosition == heard.Value().entries[0].lastKnownPosition);
+
+            REQUIRE(source.Deliver(1, memory).HasValue());
+            const auto refreshed = memory.Snapshot(6, liveness);
+            REQUIRE(refreshed.HasValue());
+            REQUIRE(refreshed.Value().count == 1);
+            const auto &current = refreshed.Value().entries[0];
+            CHECK(current.isCurrentlySensed);
+            CHECK(current.firstSensedTick == 4);
+            CHECK(current.confidence == 1.0);
+            CHECK(current.lastKnownPosition == later.location);
+            const auto forgotten = memory.Snapshot(9, liveness);
+            REQUIRE(forgotten.HasValue());
+            CHECK(forgotten.Value().count == 0);
+        }
+
         TEST_CASE("A full Gameplay sensing window bounds noise and ages mixed stimuli deterministically",
                   "[unit][ai][perception][events][qualification]") {
             Fixture fixture;

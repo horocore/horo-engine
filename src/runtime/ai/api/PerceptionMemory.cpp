@@ -79,6 +79,9 @@ namespace Horo::AI {
         for (std::size_t index = 0; index < active.size(); ++index) {
             auto &entry = active[index];
             entry.ageSeconds = AgeSeconds(entry.lastSensedTick);
+            // A sound is a single committed delivery. Only a fresh delivery can keep hearing active on the next tick.
+            if (entry.key.sense == SenseTypeIds::Hearing)
+                entry.isCurrentlySensed = false;
             if (!entry.isCurrentlySensed)
                 entry.confidence = DecayedConfidence(policy_.decayPerSecond, entry.ageSeconds);
             if (entry.ageSeconds >= policy_.memoryDurationSeconds || entry.confidence <= policy_.forgetThreshold)
