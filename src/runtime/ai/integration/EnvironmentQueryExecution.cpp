@@ -406,6 +406,24 @@ namespace Horo::AI {
         result_.error = std::move(error);
     }
 
+    /** @copydoc QueryExecution::ValidateGeneratedItems */
+    Result<void> QueryExecution::ValidateGeneratedItems(const std::span<const QueryGeneratedItem> items) const {
+        if (scoring_.itemKind_ == QueryItemKind::Point && std::ranges::any_of(items, [](const auto &item) {
+            return !std::holds_alternative<Math::WorldCoordinate64>(item);
+        }))
+            return Result<void>::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
+        if (scoring_.itemKind_ == QueryItemKind::Actor) {
+            for (const auto &item : items) {
+                const auto *actor = std::get_if<Runtime::EntityRef>(&item);
+                if (!actor)
+                    return Result<void>::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
+                if (inputs_.contexts->scene_.Get(*actor).HasError())
+                    return Result<void>::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
+            }
+        }
+        return Result<void>::Success();
+    }
+
     /** @brief Captures candidates once into preallocated storage. */
     void QueryExecution::Generate() {
         const QueryGeneratorOutput output{result_.generator, items_.size(), items_};
@@ -416,6 +434,10 @@ namespace Horo::AI {
         }
         if (!MatchesGeneration(generation.Value(), output)) {
             RecordGenerationFailure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
+            return;
+        }
+        if (auto validated = ValidateGeneratedItems(std::span{items_}.first(generation.Value().itemCount)); validated.HasError()) {
+            RecordGenerationFailure(std::move(validated).ErrorValue());
             return;
         }
         result_.generated = generation.Value().itemCount;

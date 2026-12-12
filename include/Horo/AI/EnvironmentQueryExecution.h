@@ -357,6 +357,8 @@ namespace Horo::AI {
         /** @brief Enforces the consecutive owner-tick contract before any deterministic completion can be consumed. */
         void ValidateTickSequence(std::uint64_t tick);
         void Generate();
+        /** @brief Validates the complete built-in candidate batch before dispatch or debug publication. */
+        [[nodiscard]] Result<void> ValidateGeneratedItems(std::span<const QueryGeneratedItem> items) const;
         void RecordGenerationFailure(Error error);
         void RecordTestFailure(std::size_t slot, QueryFailurePhase phase, Error error);
         void StartCandidateTest();

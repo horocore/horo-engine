@@ -2126,6 +2126,48 @@ namespace Horo::AI {
             CHECK(scored->score.status == QueryScoreStatus::InvalidScore);
         }
 
+        TEST_CASE("EQS rejects malformed candidates before testing or debug publication", "[unit][ai][eqs][execution][generator]") {
+            auto scene = MakeScene();
+            const auto actor = *scene->View().Find({2});
+            ExecutionProbe probe;
+            std::unique_ptr<QueryExecution> query;
+            const auto *expected = &AIErrors::EnvironmentQuerySchemaInvalid;
+            SECTION("a point generator returns an actor") {
+                query = MakeExecution(probe, *scene, false, false, nullptr, {2});
+                probe.actor = actor;
+            }
+            SECTION("an actor generator returns points") {
+                probe.actor = actor;
+                query = MakeExecution(probe, *scene, false, false, nullptr, {2});
+                probe.actor.reset();
+            }
+            SECTION("an actor generator returns an entity from a retired generation") {
+                auto stale = actor;
+                ++stale.entity.generation;
+                probe.actor = stale;
+                query = MakeExecution(probe, *scene, false, false, nullptr, {2});
+                expected = &AIErrors::EnvironmentQueryContextStale;
+            }
+
+            AiWorkBudget budget{32};
+            REQUIRE_FALSE(query->Sync(5));
+            query->Advance(5, {budget, budget, budget});
+            REQUIRE(query->Sync(6));
+            CHECK(probe.attempts == 0);
+            const auto *published = query->Published();
+            REQUIRE(published);
+            CHECK(published->status == QueryExecutionStatus::Failed);
+            CHECK(published->generated == 0);
+            CHECK(published->winners.empty());
+            REQUIRE(published->failure);
+            CHECK(published->failure->phase == QueryFailurePhase::Generation);
+            REQUIRE(published->error);
+            CHECK(published->error->code.Value() == expected->code.Value());
+            const auto debug = query->ReadDebugSnapshot(scene->View());
+            REQUIRE(debug);
+            CHECK(debug->candidates.empty());
+        }
+
         TEST_CASE("EQS isolates generator admission and poll exceptions from other queries", "[unit][ai][eqs][execution]") {
             auto scene = MakeScene();
             for (const auto point : {SourceFailure::Generation, SourceFailure::Admission, SourceFailure::Poll, SourceFailure::UnknownPoll,

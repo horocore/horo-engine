@@ -165,8 +165,12 @@ namespace Horo::AI {
         };
         if (rules.size() != static_cast<std::size_t>(std::ranges::count_if(plan.Stages(), isTest)) || tieBreak >= QueryScoreTieBreak::Count)
             return CaptureResult::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
+        const auto *item = registry.Find(plan.ResultSchema().itemType);
+        if (!item)
+            return CaptureResult::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
         QueryScoringPlan captured;
         captured.query_ = plan.Id();
+        captured.itemKind_ = item->kind;
         if (rules.size() + 1 == plan.Stages().size()) {
             const auto &generator = plan.Stages().front();
             if (const auto *descriptor = registry.Find(generator.generator)) {

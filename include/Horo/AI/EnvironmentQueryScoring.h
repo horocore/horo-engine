@@ -168,6 +168,7 @@ namespace Horo::AI {
         QueryStageId generatorStage_;
         QueryGeneratorId generator_;
         QueryProviderId generatorProvider_;
+        QueryItemKind itemKind_{};
         double totalWeight_{};
         std::uint32_t maximumResults_{};
         QueryScoreTieBreak tieBreak_{};
