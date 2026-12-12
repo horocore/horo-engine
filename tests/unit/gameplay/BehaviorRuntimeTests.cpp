@@ -1,3 +1,4 @@
+#include "Horo/Accessibility/VisualAccessibility.h"
 #include "Horo/Gameplay/BehaviorRuntime.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 
@@ -5,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_vector.hpp>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -33,6 +35,7 @@ namespace {
         std::function<void()> onCreate;
         std::function<void()> onEnable;
         std::function<void(const BehaviorContext &)> onFixed;
+        std::function<void(const BehaviorContext &)> onPresentation;
     };
 
     class RecordingBehavior final : public IBehaviorInstance {
@@ -85,8 +88,10 @@ namespace {
             }
         }
 
-        void OnPresentationUpdate(BehaviorContext &, FrameDeltaTime) override {
+        void OnPresentationUpdate(BehaviorContext &context, FrameDeltaTime) override {
             recorder_->calls.emplace_back("presentation");
+            if (recorder_->onPresentation)
+                recorder_->onPresentation(context);
         }
 
         void OnDisable(BehaviorContext &) override {
@@ -155,6 +160,54 @@ namespace {
         return std::move(definition).Value();
     }
 }  // namespace
+
+TEST_CASE("Gameplay withholds malformed color preferences until a valid dispatch", "[gameplay][accessibility]") {
+    using Accessibility::ColorblindMode;
+    struct Query final : Accessibility::IColorAccessibilityQuery {
+        ColorblindMode mode{ColorblindMode::CustomMatrix};
+        float severity{1.0F};
+
+        ColorblindMode GetActiveColorblindMode() const noexcept override {
+            return mode;
+        }
+        float GetColorblindSeverity() const noexcept override {
+            return severity;
+        }
+        bool IsHighContrastEnabled() const noexcept override {
+            return true;
+        }
+    } query;
+    Recorder recorder;
+    auto registry = Registry(recorder);
+    auto scene = RuntimeScene::Create(Definition(), SceneRuntimeId{12});
+    REQUIRE(scene.HasValue());
+    auto runtime = BehaviorRuntime::Create(*scene.Value(), registry);
+    REQUIRE(runtime.HasValue());
+    std::vector<bool> observed;
+    recorder.onFixed = recorder.onPresentation = [&](const BehaviorContext &context) {
+        const auto *color = context.ColorAccessibility();
+        observed.push_back(color != nullptr);
+    };
+    const auto dispatch = [&] {
+        REQUIRE(runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, nullptr, &query).HasValue());
+        runtime.Value()->PresentationUpdate(FrameDeltaTime{}, &query);
+    };
+    dispatch();
+    SECTION("unknown mode") {
+        query.mode = static_cast<ColorblindMode>(255);
+    }
+    SECTION("nonfinite severity") {
+        query.severity = std::numeric_limits<float>::quiet_NaN();
+    }
+    SECTION("out-of-range severity") {
+        query.severity = 1.01F;
+    }
+    dispatch();
+    query.mode = ColorblindMode::None;
+    query.severity = 0.0F;
+    dispatch();
+    CHECK(observed == std::vector<bool>{true, true, false, false, true, true});
+}
 
 TEST_CASE("Gameplay assist changes during a callback reach every behavior on the next tick", "[gameplay][accessibility]") {
     Recorder recorder;

@@ -1,9 +1,20 @@
 #include "BehaviorRuntimeRestoreInternal.h"
+#include "Horo/Accessibility/VisualAccessibility.h"
 
 #include <map>
 #include <tuple>
 
 namespace Horo::Gameplay {
+    namespace {
+        /** @brief Keeps invalid optional host preferences out of both native and Lua callbacks without blocking dispatch. */
+        const Accessibility::IColorAccessibilityQuery *AdmittedColorQuery(const Accessibility::IColorAccessibilityQuery *query) noexcept {
+            if (!query || query->GetActiveColorblindMode() > Accessibility::ColorblindMode::CustomMatrix)
+                return nullptr;
+            const auto severity = query->GetColorblindSeverity();
+            return severity >= 0.0F && severity <= 1.0F ? query : nullptr;
+        }
+    }  // namespace
+
     BehaviorRuntime::BehaviorRuntime(std::shared_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
 
     /** @copydoc BehaviorRuntime::Create */
@@ -113,9 +124,10 @@ namespace Horo::Gameplay {
         // A callback can change the host's storage. Every behavior must observe the same tick-start values.
         const auto preferences = assists ? *assists : GameplayAssistPreferences{};
         const auto *const tickView = assists ? &preferences : nullptr;
+        const auto *const colorView = AdmittedColorQuery(colorAccessibility);
         Runtime::SceneCommandBuffer commands;
         for (std::size_t index = 0; index < impl_->instances.size(); ++index)
-            if (auto updated = RunFixedInstance(index, input, delta, commands, evidence, tickView, colorAccessibility); updated.HasError())
+            if (auto updated = RunFixedInstance(index, input, delta, commands, evidence, tickView, colorView); updated.HasError())
                 return updated;
         return impl_->CommitFixedCommands(std::move(commands), evidence);
     }
@@ -163,12 +175,13 @@ namespace Horo::Gameplay {
         }
         if (impl_->inactive || impl_->shutdown || impl_->structuralPending)
             return;
+        const auto *const colorView = AdmittedColorQuery(colorAccessibility);
         Runtime::SceneCommandBuffer rejectedCommands;
         for (Impl::Instance &instance : impl_->instances) {
             if (!instance.component.enabled)
                 continue;
             Impl::ContextBackend backend{*impl_, instance, {}, rejectedCommands, false};
-            backend.colorAccessibility = colorAccessibility;
+            backend.colorAccessibility = colorView;
             BehaviorContext context{backend};
             instance.implementation->OnPresentationUpdate(context, delta);
         }

@@ -116,6 +116,7 @@ namespace Horo::Gameplay {
          * @param evidence Optional fresh diagnostic storage, valid only for this call. Ignore it on failure.
          * @param assists Optional desired preferences from the host's authoritative snapshot for this dispatch.
          * @param colorAccessibility Optional immutable color preferences borrowed for the complete dispatch.
+         *        Unknown modes and non-normalized severity withhold the query without blocking gameplay.
          * @return Success or a lifecycle/callback error. */
         [[nodiscard]] Result<void> FixedUpdate(std::span<const GameplayInputAction> input, FixedDeltaTime delta,
                                                BehaviorFixedEvidence *evidence = nullptr,
@@ -123,7 +124,8 @@ namespace Horo::Gameplay {
                                                const Accessibility::IColorAccessibilityQuery *colorAccessibility = nullptr) const;
         /** @brief Runs presentation-only callbacks without committing simulation mutation.
          * @param delta Current presentation frame delta.
-         * @param colorAccessibility Optional immutable color preferences borrowed for this presentation dispatch. */
+         * @param colorAccessibility Optional immutable color preferences borrowed for this presentation dispatch.
+         *        Unknown modes and non-normalized severity withhold the query without blocking presentation. */
         void PresentationUpdate(FrameDeltaTime delta, const Accessibility::IColorAccessibilityQuery *colorAccessibility = nullptr) const;
         /** @brief Enables or disables one attachment with exact lifecycle transitions.
          * @param instance Exact attachment identity. @param enabled Desired enablement. @return Success or a typed failure. */
