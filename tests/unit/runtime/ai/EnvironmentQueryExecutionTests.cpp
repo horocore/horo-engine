@@ -39,6 +39,7 @@ namespace Horo::AI {
         enum class SourceFailure {
             None,
             Generation,
+            IncompleteGeneration,
             Admission,
             Poll,
             UnknownPoll,
@@ -102,7 +103,8 @@ namespace Horo::AI {
                     return Result<QueryGenerationResult>::Success({.provenance = output.provenance, .itemCount = 1});
                 }
                 REQUIRE(probe_.pointCount <= output.items.size());
-                for (std::size_t index = 0; index < probe_.pointCount; ++index)
+                const auto written = probe_.failure == SourceFailure::IncompleteGeneration ? 1U : probe_.pointCount;
+                for (std::size_t index = 0; index < written; ++index)
                     output.items[index] = Math::WorldCoordinate64::FromMillimeters(static_cast<std::int64_t>(index + 1), 0, 0);
                 return Result<QueryGenerationResult>::Success({.provenance = output.provenance, .itemCount = probe_.pointCount});
             }
@@ -2370,6 +2372,10 @@ namespace Horo::AI {
             ExecutionProbe probe;
             std::unique_ptr<QueryExecution> query;
             const auto *expected = &AIErrors::EnvironmentQuerySchemaInvalid;
+            SECTION("a point generator reports an unwritten slot as a second point") {
+                probe.failure = SourceFailure::IncompleteGeneration;
+                query = MakeExecution(probe, *scene, false, false, nullptr, {2});
+            }
             SECTION("a point generator returns an actor") {
                 query = MakeExecution(probe, *scene, false, false, nullptr, {2});
                 probe.actor = actor;

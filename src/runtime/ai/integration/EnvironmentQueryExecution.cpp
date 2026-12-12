@@ -268,12 +268,14 @@ namespace Horo::AI {
     QueryExecution::QueryExecution(QueryExecutionInputs inputs, const QueryGeneratorProvenance provenance, QueryScoringPlan scoring,
                                    const QueryExecutionSettings settings, std::unique_ptr<IQueryExecutionSource> source)
         : inputs_(std::move(inputs)), scoring_(std::move(scoring)), settings_(settings), source_(std::move(source)),
-          items_(settings.maximumCandidates), result_{.agent = inputs_.agent,
-                                                      .scene = inputs_.contexts->Scene(),
-                                                      .contextRevision = inputs_.contexts->Revision(),
-                                                      .sourceContext = inputs_.contexts,
-                                                      .generator = provenance,
-                                                      .requiresOutputAuthorization = inputs_.outputAuthorization != nullptr} {
+          // A default point is a valid world origin. Unwritten slots must fail candidate validation.
+          items_(settings.maximumCandidates, Runtime::EntityRef{}),
+          result_{.agent = inputs_.agent,
+                  .scene = inputs_.contexts->Scene(),
+                  .contextRevision = inputs_.contexts->Revision(),
+                  .sourceContext = inputs_.contexts,
+                  .generator = provenance,
+                  .requiresOutputAuthorization = inputs_.outputAuthorization != nullptr} {
         samples_.resize(scoring_.stages_.size());
         testOrder_.resize(samples_.size());
         std::iota(testOrder_.begin(), testOrder_.end(), std::size_t{0});
