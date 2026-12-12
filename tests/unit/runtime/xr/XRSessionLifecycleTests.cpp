@@ -81,8 +81,10 @@ namespace Horo::XR {
             Result<bool> RetirementComplete(const XRSessionId &session) const override {
                 REQUIRE(session == retiring);
                 ++observations;
-                if (onRetirement)
+                if (onRetirement) {
                     onRetirement();
+                    CHECK(session == retiring);
+                }
                 if (cleanupFailed)
                     return Result<bool>::Failure(MakeError(XRErrors::RuntimeUnavailable));
                 return Result<bool>::Success(drained);
@@ -181,6 +183,18 @@ namespace Horo::XR {
                 REQUIRE(lifecycle.AcceptedPlan());
                 REQUIRE(resources.calls.size() == prepared);
                 resources.cleanupFailed = false;
+            }
+            SECTION("reusing the host request cannot change the generation being observed") {
+                auto request = session;
+                resources.onRetirement = [&] {
+                    ++request.slot.generation;
+                };
+                RequireFailureIdentity(XRSessionHostControl::Retire(lifecycle, frames, resources, request), XRErrors::OperationUnavailable);
+                resources.onRetirement = {};
+                CHECK(request != session);
+                CHECK(lifecycle.Snapshot().session == session);
+                RequireFailureIdentity(XRSessionHostControl::Retire(lifecycle, frames, resources, request), XRErrors::IdentityStale);
+                CHECK(resources.observations == 1);
             }
             SECTION("a throwing cleanup observer cannot release the old owner before replacement") {
                 resources.drained = true;

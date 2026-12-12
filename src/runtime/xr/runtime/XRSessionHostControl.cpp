@@ -25,7 +25,7 @@ namespace Horo::XR::RuntimeInternal {
         const XRSessionLifecycle::ResourceTransition transition{sessions};
         auto completed = Result<bool>::Success(false);
         try {
-            completed = resources.RetirementComplete(session);
+            completed = resources.RetirementComplete(sessions.ownedSession_);
         } catch (...) {
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable,
                                                    "XR session retirement could not be confirmed. Retry cleanup for the same owner."));
