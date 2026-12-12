@@ -433,6 +433,9 @@ namespace Horo::Character::Detail {
                 MakeError(CharacterErrors::PlacementInvalid, "Movement result changed the controller up axis."));
         if (const auto valid = ValidateCharacterMovementResult(result, descriptor); valid.HasError())
             return Result<CharacterMovementResult>::Failure(valid.ErrorValue());
+        if (input.observer.movementResult && result.rootMotion && !PreservesRootEndpoint(command.rootMotion->delta, *result.rootMotion))
+            return Result<CharacterMovementResult>::Failure(
+                MakeError(CharacterErrors::RequestInvalid, "Root feedback does not preserve the requested endpoint."));
         return FinalizeMovementResult(impl, std::move(result), previous.position);
     }
 

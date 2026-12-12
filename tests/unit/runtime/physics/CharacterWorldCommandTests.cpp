@@ -290,6 +290,58 @@ namespace Horo::Character {
             REQUIRE(Math::LengthSquared(forward.movement.achievedVelocityMetersPerSecond) <= 72.0F + 1.0e-4F);
         }
 
+        TEST_CASE("Character rejects incomplete observer root feedback without consuming the admitted source",
+                  "[physics][character][root-motion][root-feedback]") {
+            auto spawned = SpawnedActiveWorldWithController();
+            auto &world = *spawned.world;
+            const auto before = world.ControllerTransform(spawned.controller).Value();
+            const auto yaw = Math::Quaternion::FromAxisAngle({0, 1, 0}, Math::Pi / 2.F);
+            auto request = Movement(spawned.controller, 1, 1);
+            request.rootMotion = CharacterRootMotionIntent{{7, 11},
+                                                           {{2, 0, 0}, yaw},
+                                                           CharacterRootTranslation::Override,
+                                                           CharacterRootRotation::Override};
+            const CharacterRootMotionFeedback valid{request.rootMotion->source, {{1, 0, 0}, yaw}, {{0, 0, 1}, {0, 0, 0, -1}}};
+            auto feedback = valid;
+            auto &remaining = feedback.remaining;
+            SECTION("Remainder lost") {
+                remaining.translation = {};
+            }
+            SECTION("Remainder supplied in the starting frame instead of the applied frame") {
+                remaining.translation = {1, 0, 0};
+            }
+            SECTION("Unexpected residual rotation") {
+                remaining.rotation = yaw;
+            }
+            const auto resolve = [](void *context, const CharacterMovementRequest &command,
+                                    const CharacterTransformPublication &previous) noexcept {
+                const auto &motion = *static_cast<const CharacterRootMotionFeedback *>(context);
+                CharacterMovementResult result{.controller = command.controller,
+                                               .tick = command.tick,
+                                               .sequence = command.sequence,
+                                               .finalPosition = previous.position + motion.applied.translation,
+                                               .finalHeading = motion.applied.rotation,
+                                               .rootMotion = motion};
+                return Result<CharacterMovementResult>::Success(result);
+            };
+            const CharacterTickObserver observer{.context = &feedback, .movementResult = resolve};
+            REQUIRE(world.QueueMovementCommand(request).HasValue());
+            RequireError(world.AdvanceFixedTick(FixedTick(1, observer)), CharacterErrors::RequestInvalid);
+            CHECK(world.PublishedTick().completedTick == 0);
+            CHECK(world.ControllerTransform(spawned.controller).Value().publicationRevision == before.publicationRevision);
+            CHECK(world.ControllerLocomotionSnapshot(spawned.controller).HasError());
+
+            request.tick = 2;
+            request.sequence = 2;
+            feedback = valid;
+            REQUIRE(world.QueueMovementCommand(request).HasValue());
+            REQUIRE(world.AdvanceFixedTick(FixedTick(2, observer)).HasValue());
+            const auto committed = world.ControllerLocomotionSnapshot(spawned.controller).Value();
+            REQUIRE(committed.movement.rootMotion);
+            CHECK(committed.movement.rootMotion->source == request.rootMotion->source);
+            CHECK(committed.movement.rootMotion->remaining.translation == valid.remaining.translation);
+        }
+
         TEST_CASE("Character reports attributed root travel through the actual capsule wall sweep", "[physics][character][root-motion]") {
             auto spawned = SpawnedActiveWorldWithController();
             SweepProbe probe;

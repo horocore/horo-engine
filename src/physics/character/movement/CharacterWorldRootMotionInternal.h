@@ -2,6 +2,9 @@
 
 #include "CharacterWorldSweepInternal.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace Horo::Character::Detail {
     /** @brief Resolved intent after selecting the actual heading and translation basis. */
     struct CharacterRootMotionPlan final {
@@ -41,6 +44,23 @@ namespace Horo::Character::Detail {
         if (plan.rotate)
             plan.twist = CharacterRootTwist(intent.delta.rotation, plan.basis.Inverse().Rotate(carried.up));
         return plan;
+    }
+
+    /** @brief Recompose validated host evidence in the starting frame. Opposite quaternion signs encode the same rotation. */
+    [[nodiscard]] inline bool PreservesRootEndpoint(const CharacterRootDelta &requested,
+                                                    const CharacterRootMotionFeedback &feedback) noexcept {
+        const auto &applied = feedback.applied;
+        const auto &remaining = feedback.remaining;
+        const auto endpoint = applied.translation + applied.rotation.Rotate(remaining.translation);
+        const auto &translation = requested.translation;
+        const float scale = std::max({1.F, std::abs(translation.x), std::abs(translation.y), std::abs(translation.z)});
+        if (!Math::NearlyEqual(endpoint, translation, scale * Math::DefaultEpsilon))
+            return false;
+        const auto rotation = (applied.rotation * remaining.rotation).Normalized();
+        const auto &target = requested.rotation;
+        const Math::Vec4 actual{rotation.x, rotation.y, rotation.z, rotation.w};
+        const Math::Vec4 expected{target.x, target.y, target.z, target.w};
+        return Math::NearlyEqual(actual, expected) || Math::NearlyEqual(actual, -expected);
     }
 
     /** @brief Converts the attributed world sweep displacement back to the source frame. */
