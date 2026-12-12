@@ -415,6 +415,32 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.script.destroys == 1);
     }
 
+    TEST_CASE("OpenXR drains an image whose ready wait loses render admission", "[unit][xr][native][swapchain]") {
+        SwapchainFixture fixture;
+        fixture.Create();
+        REQUIRE(fixture.owner.Acquire().HasValue());
+        const auto revokeSession = GENERATE(false, true);
+        fixture.script.afterCall = [&](const std::string_view operation) {
+            if (operation == "wait") {
+                fixture.session.script.stale = revokeSession;
+                fixture.images.stale = !revokeSession;
+            }
+        };
+
+        const auto waited = fixture.owner.Wait(0);
+        REQUIRE(waited.HasError());
+        CHECK(waited.ErrorValue().code.Value() == XRErrors::CapabilityStale.code.Value());
+        CHECK(fixture.owner.Phase() == NativeSwapchainPhase::Ready);
+        fixture.session.script.stale = false;
+        fixture.images.stale = false;
+        CHECK(fixture.owner.Import().HasError());
+        REQUIRE(fixture.owner.Close().Value());
+        CHECK(fixture.images.imports == 0);
+        CHECK(std::ranges::count(fixture.script.calls, "wait") == 1);
+        CHECK(fixture.script.releases == 1);
+        CHECK(fixture.script.destroys == 1);
+    }
+
     TEST_CASE("Definitive OpenXR swapchain loss fences image work until explicit destruction", "[unit][xr][native][swapchain]") {
         const std::string_view operation = GENERATE("acquire", "wait", "release");
         const auto loss = GENERATE(XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST);

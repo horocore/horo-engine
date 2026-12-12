@@ -673,6 +673,13 @@ namespace Horo::XR::OpenXRInternal {
             return Result<bool>::Failure(RecordImageFailure(NativeSwapchainMetricOutcome::WaitFailed, "wait swapchain image", result));
         RecordOutcome(NativeSwapchainMetricOutcome::WaitReady);
         phase_ = NativeSwapchainPhase::Ready;
+        if (!closing_) {
+            if (auto current = CheckCurrent(); current.HasError()) {
+                // A finished native wait can still be released after render admission is withdrawn.
+                closing_ = true;
+                return Result<bool>::Failure(std::move(current).ErrorValue());
+            }
+        }
         return Result<bool>::Success(true);
     }
 
