@@ -500,6 +500,8 @@ namespace Horo::Runtime::Ui {
             return Failure<UiAccessibilitySnapshot>(UiErrors::AccessibilityLifecycleUnavailable);
         if (const auto validation = storage_->PrepareReading(tree, descriptor, projection); validation.HasError())
             return Result<UiAccessibilitySnapshot>::Failure(validation.ErrorValue());
+        if (const auto exposure = storage_->ValidateFocusExposure(focusOrder); exposure.HasError())
+            return Result<UiAccessibilitySnapshot>::Failure(exposure.ErrorValue());
         const UiAccessibilityProjection reading{storage_->readingScratch};
         auto slot = storage_->TryAcquire();
         if (!slot)

@@ -156,6 +156,40 @@ namespace Horo::Runtime::Ui {
             REQUIRE(first.FocusOrder().size() == 2);
         }
 
+        TEST_CASE("Graph extraction validates noncurrent targets in the final reading index", "[runtime_ui][accessibility][focus]") {
+            auto tree = MakeTree();
+            auto graph = Focus(tree);
+            auto extractor = MakeExtractor(tree, 2);
+            ProjectionFixture fixture;
+            // Put the focused button before the slider in input order but after it in retained reading order.
+            std::swap(fixture.nodes[2], fixture.nodes[3]);
+            auto &slider = fixture.nodes[3];
+            slider.name = {};
+            const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View(), graph);
+            REQUIRE(first.HasValue());
+            using enum UiAccessibilityExposure;
+            for (const auto exposure : {Hidden, Covered, Suppressed, Suspended}) {
+                CAPTURE(exposure);
+                slider.exposure = exposure;
+                RequireError(extractor.Extract(tree, Descriptor(tree, 2), fixture.View(), graph), UiErrors::AccessibilityStateInvalid);
+            }
+            slider.exposure = UiAccessibilityExposure::Offscreen;
+            const auto next = Descriptor(tree, 2);
+            accessibilityAllocations.store(0);
+            const auto accepted = extractor.Extract(tree, next, fixture.View(), graph);
+            const auto allocations = accessibilityAllocations.load();
+            REQUIRE(accepted.HasValue());
+            CHECK(allocations == 0);
+            const auto &snapshot = accepted.Value();
+            REQUIRE(snapshot.FocusOrder().size() == 2);
+            const auto id = snapshot.Find(slider.element).Value();
+            CHECK(snapshot.FocusOrder()[1] == id);
+            const auto node = snapshot.Get(id).Value();
+            CHECK(node.exposure == UiAccessibilityExposure::Offscreen);
+            CHECK(snapshot.Text(node.name) == "Volume");
+            CHECK(first.Value().Get(id).Value().exposure == UiAccessibilityExposure::Visible);
+        }
+
         TEST_CASE("Focus order capacity failure leaves caller output unchanged", "[runtime_ui][accessibility][focus]") {
             auto tree = MakeTree();
             auto graph = Focus(tree);

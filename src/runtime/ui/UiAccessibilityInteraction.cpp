@@ -1,5 +1,4 @@
 #include "Horo/Runtime/Ui/UiErrors.h"
-#include "UiAccessibilityReading.h"
 #include "UiAccessibilityStorage.h"
 
 #include <algorithm>
@@ -72,19 +71,20 @@ namespace Horo::Runtime::Ui {
             }
             return Result<void>::Success();
         }
-
-        /** @brief Rejects graph targets excluded by inherited or modal semantic exposure. */
-        Result<void> ValidateFocusExposure(const std::span<const UiFocusTarget> order,
-                                           const std::span<const UiAccessibilityNodeInput> reading) {
-            for (const auto &target : order) {
-                const auto found = std::ranges::find(reading, target.id, &UiAccessibilityNodeInput::element);
-                if (found == reading.end() ||
-                    (found->exposure != UiAccessibilityExposure::Visible && found->exposure != UiAccessibilityExposure::Offscreen))
-                    return Result<void>::Failure(MakeError(UiErrors::AccessibilityStateInvalid));
-            }
-            return Result<void>::Success();
-        }
     }  // namespace
+
+    /** @copydoc UiAccessibilityExtractor::Storage::ValidateFocusExposure */
+    Result<void> UiAccessibilityExtractor::Storage::ValidateFocusExposure(const std::span<const UiFocusTarget> order) const {
+        for (const auto &target : order) {
+            const auto index = AccessibilityInternal::FindProjectionIndex(lookupScratch, target.id);
+            if (index >= readingScratch.size())
+                return Result<void>::Failure(MakeError(UiErrors::AccessibilityStateInvalid));
+            const auto exposure = readingScratch[index].exposure;
+            if (exposure != UiAccessibilityExposure::Visible && exposure != UiAccessibilityExposure::Offscreen)
+                return Result<void>::Failure(MakeError(UiErrors::AccessibilityStateInvalid));
+        }
+        return Result<void>::Success();
+    }
 
     /** @copydoc UiAccessibilityExtractor::Extract */
     Result<UiAccessibilitySnapshot> UiAccessibilityExtractor::Extract(const UiElementTree &tree,
@@ -109,14 +109,6 @@ namespace Horo::Runtime::Ui {
         if (const auto applied = ApplyTargets(tree, targets, modal, storage_->lookupScratch, storage_->focusProjectionScratch);
             applied.HasError())
             return Result<UiAccessibilitySnapshot>::Failure(applied.ErrorValue());
-        // Validate exposure after inherited/modal policy, before acquiring or publishing any immutable slot.
-        if (const auto reading =
-                AccessibilityInternal::BuildReadingProjection(tree, {storage_->focusProjectionScratch, modal}, storage_->lookupScratch,
-                                                              storage_->preorderScratch, storage_->readingScratch);
-            reading.HasError())
-            return Result<UiAccessibilitySnapshot>::Failure(reading.ErrorValue());
-        if (const auto exposure = ValidateFocusExposure(targets, storage_->readingScratch); exposure.HasError())
-            return Result<UiAccessibilitySnapshot>::Failure(exposure.ErrorValue());
         auto result = ExtractPrepared(tree, descriptor, {storage_->focusProjectionScratch, modal}, targets, &state.Value());
         if (result.HasError())
             return result;

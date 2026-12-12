@@ -66,6 +66,9 @@ namespace Horo::Runtime::Ui {
         [[nodiscard]] Result<void> PrepareReading(const UiElementTree &tree, const UiAccessibilitySnapshotDescriptor &source,
                                                   const UiAccessibilityProjection &projection);
 
+        /** @brief Checks graph participants against the prepared reading index after inherited and modal filtering. */
+        [[nodiscard]] Result<void> ValidateFocusExposure(std::span<const UiFocusTarget> order) const;
+
         explicit Storage(const UiAccessibilityExtractorDescriptor &source);
 
         std::shared_ptr<UiAccessibilitySnapshot::Storage> TryAcquire() noexcept;
