@@ -18,6 +18,38 @@ namespace {
     using namespace Horo;
     using namespace Horo::Editor;
 
+    /** @brief Supplies independent session and storage consent states without a physical runtime. */
+    struct AnchorConsent final : IEditorXrSpatialAnchorPreview, IEditorXrAnchorStorageConsent {
+        EditorXrSpatialAnchorState spatial{};
+        EditorXrAnchorStorageState storage{};
+
+        EditorXrSpatialAnchorState ReadSpatialAnchorState() const override {
+            return spatial;
+        }
+
+        EditorXrAnchorStorageState ReadAnchorStorageState() const override {
+            return storage;
+        }
+
+        Result<void> ArmSpatialAnchor() override {
+            spatial = EditorXrSpatialAnchorState::Armed;
+            return Result<void>::Success();
+        }
+
+        Result<void> ArmAnchorStorage() override {
+            storage = EditorXrAnchorStorageState::Armed;
+            return Result<void>::Success();
+        }
+
+        void RevokeSpatialAnchor() noexcept override {
+            spatial = EditorXrSpatialAnchorState::Ready;
+        }
+
+        void RevokeAnchorStorage() noexcept override {
+            storage = EditorXrAnchorStorageState::Ready;
+        }
+    };
+
     /** @brief Records the cold commands submitted through the production modal's setup port. */
     struct SetupPort final : IEditorXrSetup {
         EditorXrSetupReport report;
@@ -26,6 +58,16 @@ namespace {
         const ErrorCodeDescriptor *rejection{};
         unsigned refreshes{};
         unsigned requests{};
+
+        AnchorConsent anchors;
+
+        IEditorXrSpatialAnchorPreview *SpatialAnchorPreview() noexcept override {
+            return &anchors;
+        }
+
+        IEditorXrAnchorStorageConsent *AnchorStorageConsent() noexcept override {
+            return &anchors;
+        }
 
         EditorXrSetupReport ReadSetup() const noexcept override {
             return report;
@@ -94,6 +136,26 @@ namespace {
             static_cast<void>(Draw());
         }
     };
+
+    TEST_CASE("XR Setup withholds anchor controls until the host supplies valid permission states", "[editor][xr][setup]") {
+        SetupFixture fixture;
+        auto &anchors = fixture.setup.anchors;
+        anchors.spatial = static_cast<EditorXrSpatialAnchorState>(255);
+        anchors.storage = static_cast<EditorXrAnchorStorageState>(255);
+        const auto invalid = fixture.Draw();
+        CHECK(invalid.find(fixture.Label("anchor_rejected")) != std::string::npos);
+        CHECK(invalid.find(fixture.Label("anchor_storage_rejected")) != std::string::npos);
+        for (const auto *key : {"anchor_allow", "anchor_revoke", "anchor_storage_allow", "anchor_storage_revoke"})
+            CHECK(invalid.find(fixture.Label(key)) == std::string::npos);
+
+        anchors.spatial = EditorXrSpatialAnchorState::Ready;
+        anchors.storage = EditorXrAnchorStorageState::Granted;
+        const auto current = fixture.Draw();
+        CHECK(current.find(fixture.Label("anchor_rejected")) == std::string::npos);
+        CHECK(current.find(fixture.Label("anchor_storage_rejected")) == std::string::npos);
+        CHECK(current.find(fixture.Label("anchor_allow")) != std::string::npos);
+        CHECK(current.find(fixture.Label("anchor_storage_revoke")) != std::string::npos);
+    }
 
     TEST_CASE("XR Setup queues and cancels only its exact session test", "[editor][xr][setup]") {
         SetupFixture fixture;
