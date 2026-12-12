@@ -724,17 +724,33 @@ namespace Horo::Application {
             return Response::Success({});
         }
 
+        // A read may confirm an earlier commit after reconnect even if the new binding no longer allows conditional writes.
+        const auto writeLimit = frontend_->CloudWriteByteLimit(subject_);
+        if (writeLimit.HasError())
+            return Response::Failure(writeLimit.ErrorValue());
+        const auto &upload = *mutation.intent_.upload;
+        if (upload.size > writeLimit.Value())
+            return Response::Failure(MakeError(CloudObjectErrors::PayloadTooLarge));
         const auto current = lifecycle.ReadCloudRevision(access, scope_);
         if (current.HasError())
             return Response::Failure(current.ErrorValue());
         const auto *selected = FindUploadSelection(mutation, current.Value());
         if (!selected || !CanApplyUpload(*selected, mutation.key_, mutation.intent_.revision))
             return Response::Failure(MakeError(Runtime::SaveErrors::CloudMetadataStale));
+        // Clean binds this exact immutable generation to the old revision. A reused token cannot prove an unchanged head.
+        if (selected->state == Runtime::SaveCloudGenerationState::Clean) {
+            const auto *read = completion.terminal->Value();
+            if (!read || read->head.sizeBytes != upload.size)
+                return Response::Failure(MakeError(CloudObjectErrors::IntegrityMismatch));
+            const auto &digest = read->head.transportDigest;
+            if ((digest ? *digest : ComputeSha256(read->bytes.Bytes())) != upload.digest)
+                return Response::Failure(MakeError(CloudObjectErrors::IntegrityMismatch));
+        }
         const Runtime::SaveSlotLifecycleTarget target{
             .address = {.namespaceAccess = access, .slot = selected->slot},
             .catalogRevision = current.Value().Index().revision,
             .generation = selected->generation};
-        auto retry = RestageUpload(lifecycle, target, mutation, probe.maximumBytes_, cancellation);
+        auto retry = RestageUpload(lifecycle, target, mutation, writeLimit.Value(), cancellation);
         if (retry.HasError())
             return Response::Failure(retry.ErrorValue());
         return Response::Success({.retry = std::move(retry).Value()});
