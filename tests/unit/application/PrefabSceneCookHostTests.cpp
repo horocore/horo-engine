@@ -11,6 +11,7 @@
 #include "Horo/Packages/PackageRequest.h"
 #include "Horo/Prefab/CookedPrefab.h"
 #include "Horo/Prefab/PrefabDocument.h"
+#include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Release/ReleaseCandidatePublisher.h"
 #include "Horo/Release/ReleaseCandidateVerification.h"
 #include "Horo/Runtime/Ui/UiErrors.h"
@@ -816,6 +817,57 @@ TEST_CASE("Player release archives an admitted model and rejects revoked task de
     fixture.AssertRetained(active.Value());
 }
 
+namespace {
+    /** @brief Exercises chunk dependencies against the same immutable release receipt as the promotion check. */
+    void CheckReleaseChunkDependencies(HostFixture &fixture, const Release::ReleaseCookedPayload &cooked,
+                                       const AssetCookGeneration &frozen, const AssetId dependency) {
+        const auto prepare = [&](const AssetChunkPlan &plan) {
+            return PreparePrefabReleaseContent(fixture.files, cooked, frozen.target, plan, fixture.request.runtimePrefabRoots);
+        };
+        // A package can contain every byte yet still lose its mesh when an unrelated optional chunk is unmounted.
+        AssetChunkDefinition base{.id = AssetChunkId::Parse("base").Value(),
+                                  .kind = AssetChunkKind::Base,
+                                  .assets = {fixture.sceneId, fixture.prefabId}};
+        const AssetChunkDefinition resources{.id = AssetChunkId::Parse("resources").Value(),
+                                             .kind = AssetChunkKind::Optional,
+                                             .assets = {dependency}};
+        const auto disconnected = AssetChunkPlan::Create(std::array{base, resources});
+        REQUIRE(disconnected.HasValue());
+        const auto rejected = prepare(disconnected.Value());
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == Prefab::PrefabErrors::DependencyUnavailable.code.Value());
+        fixture.AssertRetained(frozen);
+
+        base.dependencies = {resources.id};
+        const auto connected = AssetChunkPlan::Create(std::array{base, resources});
+        REQUIRE(connected.HasValue());
+        CHECK(prepare(connected.Value()).HasValue());
+
+        auto delayed = resources;
+        delayed.mountPriority = 1;
+        const auto reversed = AssetChunkPlan::Create(std::array{base, delayed});
+        REQUIRE(reversed.HasValue());
+        CHECK(prepare(reversed.Value()).HasError());
+
+        base.assets = {fixture.sceneId};
+        AssetChunkDefinition templates{.id = AssetChunkId::Parse("templates").Value(),
+                                       .kind = AssetChunkKind::Optional,
+                                       .assets = {fixture.prefabId},
+                                       .dependencies = {resources.id}};
+        base.dependencies = {templates.id};
+        const auto transitive = AssetChunkPlan::Create(std::array{resources, templates, base});
+        REQUIRE(transitive.HasValue());
+        CHECK(prepare(transitive.Value()).HasValue());
+
+        base.assets = {fixture.sceneId, dependency};
+        base.dependencies.clear();
+        templates.dependencies.clear();
+        const auto sharedBase = AssetChunkPlan::Create(std::array{templates, base});
+        REQUIRE(sharedBase.HasValue());
+        CHECK(prepare(sharedBase.Value()).HasValue());
+    }
+}  // namespace
+
 TEST_CASE("Player release verifies prefab archive digests and promotes only the staged bytes", "[native][prefab-cook][host][release]") {
     using namespace Release;
     HostFixture fixture;
@@ -850,6 +902,7 @@ TEST_CASE("Player release verifies prefab archive digests and promotes only the 
     const auto prepare = [&](const AssetChunkPlan &selected, std::span<const AssetId> roots, const CancellationToken &cancellation = {}) {
         return PreparePrefabReleaseContent(fixture.files, cooked.Value(), frozen.Value().target, selected, roots, {}, cancellation);
     };
+    CheckReleaseChunkDependencies(fixture, cooked.Value(), frozen.Value(), dependency);
     CHECK(prepare(incomplete.Value(), fixture.request.runtimePrefabRoots).HasError());
     CHECK(prepare(chunks.Value(), {}).HasError());
     CancellationSource stop;
