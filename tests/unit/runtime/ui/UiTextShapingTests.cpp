@@ -237,6 +237,29 @@ namespace Horo::Runtime::Ui {
         REQUIRE(rtlShape.Runs().front().script == RequireValue(UiTextScript::Create("Latn")));
     }
 
+    TEST_CASE("Bidi isolates retain source ranges without requiring font coverage or adding width", "[runtime_ui][text][fallback]") {
+        const auto face = LoadFont(6, "assets/fonts/ibm-plex-mono/IBMPlexMono-Regular.ttf");
+        constexpr std::string_view isolated = "X\xe2\x81\xa7Y\xe2\x81\xa9Z";  // RLI, PDI
+        constexpr std::array policies{UiMissingGlyphPolicy::FailStrict, UiMissingGlyphPolicy::OmitWithAdvance,
+                                      UiMissingGlyphPolicy::Replacement};
+        for (const auto policy : policies) {
+            CAPTURE(policy);
+            auto shaper = MakeShaper(Chain(std::array{face}, policy));
+            const auto plain = RequireValue(shaper.Shape(Request("XYZ")));
+            const auto shape = RequireValue(shaper.Shape(Request(isolated)));
+            REQUIRE(shape.IsValid());
+            CHECK(shape.Metrics().advance == plain.Metrics().advance);
+            const auto clusters = shape.Clusters();
+            REQUIRE(clusters.size() == 5);
+            for (const auto index : {1U, 3U}) {
+                CHECK_FALSE(clusters[index].missing);
+                CHECK(clusters[index].byteStart == clusters[index - 1].byteEnd);
+                CHECK(clusters[index].byteEnd == clusters[index].byteStart + 3);
+                CHECK(clusters[index].advance == UiLogicalPoint{});
+            }
+        }
+    }
+
     TEST_CASE("Runtime UI missing-glyph policies and lifecycle preserve typed outcomes", "[runtime_ui][text][lifecycle]") {
         const auto face = LoadFont(5, "assets/fonts/ibm-plex-mono/IBMPlexMono-Regular.ttf");
         const std::string unsupported{"\xF4\x8F\xBF\xBF", 4};
