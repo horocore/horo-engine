@@ -145,8 +145,8 @@ namespace Horo::XR::OpenXRInternal {
     }  // namespace
 
     /** @copydoc OpenXRNativeSession::StartLightEstimation */
-    Result<void> OpenXRNativeSession::StartLightEstimation(const XRLightEstimateScope &scope, const XRLightEstimateLimits &limits,
-                                                            const NativeLightAuthorization &authorization) {
+    Result<void> OpenXRNativeSession::StartLightEstimation(const XRLightEstimateScope scope, const XRLightEstimateLimits limits,
+                                                           const NativeLightAuthorization authorization) {
         if (controlThread_ != std::this_thread::get_id() || lightCall_ || passthroughCall_ || retirementCall_)
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
         if (light_.handle != XR_NULL_HANDLE)
@@ -225,8 +225,8 @@ namespace Horo::XR::OpenXRInternal {
     }
 
     /** @copydoc OpenXRNativeSession::AdvanceLightEstimation */
-    Result<bool> OpenXRNativeSession::AdvanceLightEstimation(const XRLightEstimateScope &scope, XrSpace world, XRRuntimeTime now,
-                                                              const NativeLightAuthorization &authorization) {
+    Result<bool> OpenXRNativeSession::AdvanceLightEstimation(const XRLightEstimateScope scope, XrSpace world, XRRuntimeTime now,
+                                                             const NativeLightAuthorization authorization) {
         using Outcome = Result<bool>;
         if (const auto access = CheckLightAccess(scope); access.HasError())
             return Outcome::Failure(access.ErrorValue());
@@ -301,8 +301,8 @@ namespace Horo::XR::OpenXRInternal {
     }
 
     /** @copydoc OpenXRNativeSession::ReadLightEstimation */
-    Result<XRLightEstimate> OpenXRNativeSession::ReadLightEstimation(const XRLightEstimateScope &scope, XRRuntimeTime now,
-                                                                      const NativeLightAuthorization &authorization) {
+    Result<XRLightEstimate> OpenXRNativeSession::ReadLightEstimation(const XRLightEstimateScope scope, XRRuntimeTime now,
+                                                                     const NativeLightAuthorization authorization) {
         using Outcome = Result<XRLightEstimate>;
         if (const auto access = CheckLightAccess(scope); access.HasError())
             return Outcome::Failure(access.ErrorValue());

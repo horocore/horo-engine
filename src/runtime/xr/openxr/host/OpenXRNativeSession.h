@@ -455,8 +455,8 @@ namespace Horo::XR::OpenXRInternal {
          * @return Success, or typed capability, permission, identity, resource or validation failure.
          * @pre App must check focus and actual OS clearance and provide a fresh grant on the native control lane.
          */
-        [[nodiscard]] Result<void> StartLightEstimation(const XRLightEstimateScope &scope, const XRLightEstimateLimits &limits,
-                                                        const NativeLightAuthorization &authorization);
+        [[nodiscard]] Result<void> StartLightEstimation(XRLightEstimateScope scope, XRLightEstimateLimits limits,
+                                                        NativeLightAuthorization authorization);
         /** @brief Samples one bounded native result after the minimum cadence.
          * @param scope Exact still-approved scope. @param world Synchronous borrow of the same calibrated World child.
          * @param now Current runtime-clock cutoff for request, admission and freshness.
@@ -464,15 +464,15 @@ namespace Horo::XR::OpenXRInternal {
          * @return True for a new publication, false for cadence or the same provider update, or a typed failure.
          * @pre The application must suspend this producer and retire the grant on focus loss, origin replacement or privacy revocation.
          */
-        [[nodiscard]] Result<bool> AdvanceLightEstimation(const XRLightEstimateScope &scope, XrSpace world, XRRuntimeTime now,
-                                                          const NativeLightAuthorization &authorization);
+        [[nodiscard]] Result<bool> AdvanceLightEstimation(XRLightEstimateScope scope, XrSpace world, XRRuntimeTime now,
+                                                          NativeLightAuthorization authorization);
         /** @brief Copies current estimate evidence without calling the native feature.
          * @param scope Exact still-approved scope. @param now Cutoff in the same runtime clock.
          * @param authorization Live approval, checked even when no estimate is cached.
          * @return Current estimate, or a typed denied, stale, incompatible or unavailable result.
          */
-        [[nodiscard]] Result<XRLightEstimate> ReadLightEstimation(const XRLightEstimateScope &scope, XRRuntimeTime now,
-                                                                  const NativeLightAuthorization &authorization);
+        [[nodiscard]] Result<XRLightEstimate> ReadLightEstimation(XRLightEstimateScope scope, XRRuntimeTime now,
+                                                                  NativeLightAuthorization authorization);
         /** @brief Checks whether withdrawal left a native handle to retire for this exact scope.
          * @param scope Exact candidate or previously active light grant.
          * @return True only on the owner lane for an inactive estimator still retained for destruction.

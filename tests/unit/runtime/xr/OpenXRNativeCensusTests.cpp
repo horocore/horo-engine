@@ -358,6 +358,64 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.native.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR light callbacks cannot substitute the admitted grant, cadence or permission source", "[unit][xr][native][lighting]") {
+        LightFixture fixture;
+        fixture.native.census.lightEstimationSupport = XR_TRUE;
+        fixture.Create();
+        auto &owner = fixture.native.owner;
+        auto request = fixture.scope;
+        const auto replaceGrant = [&] {
+            request.grant = IdentityValue<XRLightEstimateGrant>(2);
+        };
+        SECTION("startup retains the validated scope and sampling interval") {
+            auto limits = fixture.limits;
+            fixture.native.census.onLightProperties = [&] {
+                replaceGrant();
+                limits.minimumUpdateInterval = {};
+            };
+            REQUIRE(owner.StartLightEstimation(request, limits, fixture.Authorization()).HasValue());
+            REQUIRE(fixture.Advance(100).Value());
+            CHECK_FALSE(fixture.Advance(101).Value());
+            CHECK(fixture.script.sampleCalls == 1);
+            RequireFailureIdentity(fixture.Read(request, 101), XRErrors::IdentityStale);
+        }
+        SECTION("a native callback cannot relabel a sample with another grant") {
+            REQUIRE(fixture.Start(fixture.scope).HasValue());
+            fixture.script.onSample = replaceGrant;
+            REQUIRE(owner.AdvanceLightEstimation(request, fixture.script.expectedSpace, LightFixture::Time(100), fixture.Authorization())
+                        .Value());
+            const auto observed = fixture.Read(100);
+            REQUIRE(observed.HasValue());
+            CHECK(observed.Value().scope == fixture.scope);
+        }
+        SECTION("the original permission source can withdraw consent during sampling or reading") {
+            REQUIRE(fixture.Start(fixture.scope).HasValue());
+            auto permission = fixture.Authorization();
+            const auto replacePermission = [&] {
+                fixture.lightPermitted = false;
+                permission = {nullptr, [](void *, const XRLightEstimateScope &) noexcept {
+                    return true;
+                }};
+            };
+            const auto now = LightFixture::Time(100);
+            SECTION("native sample callback") {
+                fixture.script.onSample = replacePermission;
+                RequireFailureIdentity(owner.AdvanceLightEstimation(request, fixture.script.expectedSpace, now, permission),
+                                       XRErrors::PermissionDenied);
+                fixture.script.onSample = {};
+            }
+            SECTION("cached read session check") {
+                REQUIRE(fixture.Advance(100).Value());
+                fixture.native.fence.onValidate = replacePermission;
+                const auto read = owner.ReadLightEstimation(request, now, permission);
+                fixture.native.fence.onValidate = {};
+                RequireFailureIdentity(read, XRErrors::PermissionDenied);
+            }
+            CHECK(owner.NeedsLightRetirement(fixture.scope));
+        }
+        REQUIRE(owner.Close().HasValue());
+    }
+
     TEST_CASE("An out-of-order light request still withdraws a revoked grant", "[unit][xr][native][lighting]") {
         LightFixture fixture;
         fixture.native.census.lightEstimationSupport = XR_TRUE;
