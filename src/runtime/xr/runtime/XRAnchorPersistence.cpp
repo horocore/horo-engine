@@ -171,7 +171,19 @@ namespace Horo::XR {
                 return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
             if (expectedRevision_ == std::numeric_limits<std::uint64_t>::max())
                 return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
-            candidate_ = AtTime(*candidate_, now.Value());
+            auto candidate = AtTime(*candidate_, now.Value());
+            if (candidate.reference) {
+                const auto lookup = Resolve(now.Value());
+                if (lookup.HasError())
+                    return Result<void>::Failure(lookup.ErrorValue());
+                const auto current = owner_->CheckCurrent();
+                if (current.HasError())
+                    return Result<void>::Failure(current.ErrorValue());
+                if (owner_->revision_ != expectedRevision_)
+                    return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+                candidate = AtTime(lookup.Value(), current.Value());
+            }
+            candidate_ = candidate;
             armed_ = true;
             return Result<void>::Success();
         }

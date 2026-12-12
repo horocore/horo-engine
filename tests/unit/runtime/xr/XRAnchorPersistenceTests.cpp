@@ -3,6 +3,7 @@
 #include "support/TypedIdentityTestSupport.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <functional>
 
 namespace Horo::XR {
@@ -192,6 +193,22 @@ namespace Horo::XR {
             CHECK(Take(target.owner->Read()).status == XRDurableAnchorStatus::Missing);
             CHECK(target.store->lookups == 1);
         }
+        SECTION("a lookup that changes after preparation cannot publish its old reference") {
+            const bool removed = GENERATE(false, true);
+            auto staged = Take(target.owner->StageRestore(bytes));
+            auto transaction = target.Transaction(std::move(staged.participant));
+            REQUIRE(transaction.Prepare().HasValue());
+            REQUIRE(target.store->lookups == 1);
+            if (removed)
+                target.store->available = false;
+            else
+                ++target.store->entry.expiresAtUnixSeconds;
+            REQUIRE(transaction.Activate(target.Evidence(), *staged.publication).HasValue());
+            const auto loaded = Take(target.owner->Read());
+            CHECK(loaded.status == (removed ? XRDurableAnchorStatus::Missing : XRDurableAnchorStatus::Stale));
+            CHECK_FALSE(loaded.reference);
+            CHECK(target.store->lookups == 2);
+        }
         SECTION("expired lookup bypasses the provider entirely") {
             target.store->now = target.store->entry.expiresAtUnixSeconds;
             auto staged = Take(target.owner->StageRestore(bytes));
@@ -239,6 +256,12 @@ namespace Horo::XR {
         SECTION("failed provider lookup retains its typed reason and rolls back before publishing") {
             fixture.store->resolveFault = &XRErrors::CapacityExceeded;
             RequireFailureIdentity(transaction.Prepare(), XRErrors::CapacityExceeded);
+            CHECK(Take(fixture.owner->Read()).reference == fixture.store->entry.reference);
+        }
+        SECTION("a failed final lookup leaves the previous durable reference active") {
+            REQUIRE(transaction.Prepare().HasValue());
+            fixture.store->resolveFault = &XRErrors::CapacityExceeded;
+            RequireFailureIdentity(transaction.Activate(fixture.Evidence(), *staged.publication), XRErrors::CapacityExceeded);
             CHECK(Take(fixture.owner->Read()).reference == fixture.store->entry.reference);
         }
         SECTION("access withdrawn by the clock callback blocks a previously recorded reference") {
