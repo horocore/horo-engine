@@ -18,6 +18,14 @@ namespace Horo::Audio {
 
         using Storage = std::unique_ptr<std::byte, StorageDelete>;
 
+        /** @brief One precharged planar delay. Reset invalidates history without clearing the ring. */
+        struct Delay final {
+            std::size_t offset{};
+            std::uint32_t frames{};
+            std::uint32_t cursor{};
+            std::uint32_t primed{};
+        };
+
         /** @brief Fixed storage and immutable descriptor for one prepared insert. */
         struct Insert final {
             MixerEffectDescriptor effect; /**< Retained stable identity and authored parameters, independent of asset lifetime. */
@@ -26,6 +34,7 @@ namespace Horo::Audio {
             std::vector<AudioDSPParameterValue> parameters;
             std::optional<std::size_t> detectorBus; /**< Earlier bus in the same execution order. */
             std::size_t stateOffset{};
+            Delay alignMain, alignDetector, bypass;
         };
 
         /** @brief Callback-exclusive prepared bus bindings; pointer arrays never resize after compilation. */
@@ -37,6 +46,7 @@ namespace Horo::Audio {
             std::vector<Insert> inserts;
             float gain{1.0F}; /**< Callback value, separate from the immutable compiled fader descriptor. */
             bool muted{};
+            Delay direct;
         };
 
         /** @brief Fixed 48 kHz analysis state owned by one prepared graph generation. */
@@ -59,6 +69,7 @@ namespace Horo::Audio {
         struct RouteState final {
             float gain{1.0F};
             MixerRouteKind kind{MixerRouteKind::Primary};
+            Delay compensation;
         };
 
         /** @brief Control-resolved physical cells; every pointer belongs to this retained plan generation. */
@@ -111,6 +122,7 @@ namespace Horo::Audio {
         std::size_t metadataBytes{};
         std::uint64_t sampleOperations{};
         bool automationBound{};
+        std::uint64_t drainFrames{};
 
         AudioMemoryHandle handle; /**< Assigned once before release-publication, never changed while visible. */
         std::uint64_t sequence{};

@@ -55,6 +55,7 @@ namespace Horo::Audio {
         std::size_t maximumScratchBytes{MaximumAudioDSPScratchBytes};
         std::uint64_t maximumSampleOperations{64U * 1024U * 1024U};
         std::optional<MixerMeterTap> meter{}; /**< Disabled by default. Storage and processing count toward plan limits. */
+        std::uint32_t maximumLatencyFrames{}; /**< Zero rejects latency. Positive values opt into bounded path compensation. */
         bool operator==(const MixerCompileProfile &) const = default;
     };
 
@@ -89,6 +90,8 @@ namespace Horo::Audio {
         std::uint32_t incomingCount{};
         std::size_t preFaderOffset{};
         std::size_t postFaderOffset{};
+        std::uint32_t latencyFrames{}; /**< Aligned direct-input to output delay, including inserts and detector dependencies. */
+        std::uint64_t tailFrames{}; /**< Conservative extra silent-input frames after latency for this signal path. */
     };
 
     /** @brief Canonical incoming route; matching layouts are required until explicit conversion exists. */
@@ -117,7 +120,7 @@ namespace Horo::Audio {
         /** @brief Read immutable admitted callback block bound on control. @return Maximum frames per block. */
         [[nodiscard]] std::uint32_t MaximumFrames() const noexcept;
         /** @brief Copies the algorithmic DSP latency guaranteed by the graph compiler.
-         * @return Delay in frames at SampleRate(); plans requiring compensation cannot be compiled.
+         * @return Aligned master delay in frames at SampleRate().
          */
         [[nodiscard]] std::uint32_t DspLatencyFrames() const noexcept;
         /** @brief Return canonical topological buses. @return Borrow valid through plan retirement. */
@@ -154,7 +157,7 @@ namespace Horo::Audio {
      * @param profile Explicit format and bounded resource limits.
      * @param factory Control-only DSP construction port; null admits only effect-free graphs.
      * @return Owned prepared plan or typed failure; no invalid/partial plan escapes.
-     * Matching layouts, single-main-input/output inserts and zero-latency nodes are supported.
+     * Matching layouts and one main input/output per insert are required. Latency compensation is opt-in.
      * One required sidechain may read a matching post-fader tap. Cyclic dependencies fail compilation. Insert tails are bounded
      * by the DSP declaration and cancelled on graph replacement; no implicit migration/overlap occurs.
      * Disabled routes remain structurally validated but are omitted from execution.
@@ -193,6 +196,7 @@ namespace Horo::Audio {
         std::uint64_t acknowledgedSequence{};
         bool commandRejected{}; /**< Independent command failure does not hide a simultaneous render fault. */
         MixerSnapshotStatus snapshotStatus{MixerSnapshotStatus::Ok}; /**< Optional snapshot admission, independent of rendered signal. */
+        std::uint64_t drainFrames{}; /**< Upper bound on silent input needed to retire latency and tails after the last voice block. */
         std::optional<MixerMeterReading> meter{}; /**< Latest 100 ms window completed in this block, if any. */
     };
 

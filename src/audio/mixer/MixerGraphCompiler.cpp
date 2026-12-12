@@ -9,8 +9,6 @@
 
 namespace Horo::Audio {
     namespace {
-        constexpr std::uint32_t AdmittedDspLatencyFrames = 0;  // Compensation requires a dedicated graph contract.
-
         /** @brief Preserve a stable graph error with off-callback boundary context. */
         Result<void> Invalid(const char *reason) {
             return Result<void>::Failure(MakeError(AudioErrors::GraphBuildFailed, reason));
@@ -26,7 +24,8 @@ namespace Horo::Audio {
         bool ValidDimensions(const MixerCompileProfile &p) noexcept {
             return p.sampleRate >= MinimumAudioSampleRate && p.sampleRate <= MaximumAudioSampleRate &&
                    ValidateAudioChannelLayout(ViewAudioChannelLayout(p.outputLayout)) && p.maximumFrames != 0 &&
-                   p.maximumFrames <= MaximumAudioCallbackFrames && p.maximumVoices != 0 && p.maximumVoices <= MaximumAudioHandleSlots;
+                   p.maximumFrames <= MaximumAudioCallbackFrames && p.maximumVoices != 0 && p.maximumVoices <= MaximumAudioHandleSlots &&
+                   p.maximumLatencyFrames <= MaximumAudioDSPLatencyFrames;
         }
 
         /** @brief Admit caller-lowered routing and memory ceilings before checked reservation arithmetic. */
@@ -206,8 +205,8 @@ namespace Horo::Audio {
                 return Invalid("Mixer insert requires unsupported ports or same-block control dependencies.");
             if (!CompatiblePorts(d, format, frames))
                 return Invalid("Mixer insert format or frame bound differs from its bus.");
-            if (d.latencyFrames != AdmittedDspLatencyFrames || !d.supportsReset || (bypassed && !d.supportsBypass))
-                return Invalid("Mixer insert requires unavailable latency compensation, reset or bypass.");
+            if (!d.supportsReset || (bypassed && !d.supportsBypass))
+                return Invalid("Mixer insert requires unavailable reset or bypass.");
             return Result<void>::Success();
         }
 
@@ -312,6 +311,70 @@ namespace Horo::Audio {
             return Result<void>::Success();
         }
 
+        /** @brief Reserve disjoint history once. Callback work depends on block length, never on delay length. */
+        Result<void> PlanDelay(MixerRenderPlan::State &s, MixerDetail::Delay &delay, const std::uint32_t frames,
+                               const std::size_t channels, std::uint64_t &work) {
+            if (frames == 0)
+                return Result<void>::Success();
+            auto offset = Reserve(s, frames * channels * sizeof(AudioSample));
+            if (offset.HasError())
+                return Result<void>::Failure(offset.ErrorValue());
+            delay = {.offset = offset.Value(), .frames = frames};
+            return ChargeWork(work, 8ULL * channels * s.profile.maximumFrames, s.profile);
+        }
+
+        /** @brief Align the insert's main and detector taps, preserving declared latency through dry bypass. */
+        Result<void> PlanInsertTiming(MixerRenderPlan::State &s, MixerCompiledBus &bus, MixerDetail::Insert &insert,
+                                      std::uint64_t &work) {
+            const auto channels = bus.layout.orderedChannels.size();
+            if (insert.detectorBus) {
+                const auto &source = s.buses[*insert.detectorBus];
+                const auto aligned = std::max(bus.latencyFrames, source.latencyFrames);
+                auto &delay = bus.latencyFrames < aligned ? insert.alignMain : insert.alignDetector;
+                const auto frames = aligned - std::min(bus.latencyFrames, source.latencyFrames);
+                if (auto result = PlanDelay(s, delay, frames, channels, work); result.HasError())
+                    return result;
+                bus.latencyFrames = aligned;
+            }
+            const auto latency = insert.descriptor.latencyFrames;
+            if (latency > s.profile.maximumLatencyFrames - bus.latencyFrames)
+                return Invalid("Mixer insert exceeds the admitted path latency.");
+            bus.latencyFrames += latency;
+            if (insert.effect.bypassed)
+                return PlanDelay(s, insert.bypass, latency, channels, work);
+            bus.tailFrames += insert.descriptor.tailFrames;
+            return Result<void>::Success();
+        }
+
+        /** @brief Walk the canonical DAG once. The longest arrival sets the common time for each pull. */
+        Result<void> PlanTiming(MixerRenderPlan::State &s, std::uint64_t &work) {
+            for (std::size_t index = 0; index < s.buses.size(); ++index) {
+                auto &bus = s.buses[index];
+                auto &processing = s.processing[index];
+                const auto channels = bus.layout.orderedChannels.size();
+                const auto end = bus.firstIncoming + bus.incomingCount;
+                for (auto i = bus.firstIncoming; i < end; ++i) {
+                    const auto &source = s.buses[s.routes[i].sourceBus];
+                    bus.latencyFrames = std::max(bus.latencyFrames, source.latencyFrames);
+                    bus.tailFrames = std::max(bus.tailFrames, source.tailFrames);
+                }
+                if (bus.role != MixerBusRole::Return) {
+                    if (auto result = PlanDelay(s, processing.direct, bus.latencyFrames, channels, work); result.HasError())
+                        return result;
+                }
+                for (auto i = bus.firstIncoming; i < end; ++i) {
+                    const auto frames = bus.latencyFrames - s.buses[s.routes[i].sourceBus].latencyFrames;
+                    if (auto result = PlanDelay(s, s.routeState[i].compensation, frames, channels, work); result.HasError())
+                        return result;
+                }
+                for (auto &insert : processing.inserts) {
+                    if (auto result = PlanInsertTiming(s, bus, insert, work); result.HasError())
+                        return result;
+                }
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Bind pointer arrays to fixed aligned storage and prepare nodes without publishing partial state. */
         Result<void> PrepareStorage(MixerRenderPlan::State &s) {
             if (s.scratchBytes > s.profile.maximumScratchBytes)
@@ -393,6 +456,8 @@ namespace Horo::Audio {
             }
             if (const Result<void> routes = BuildRoutes(s, asset, work); routes.HasError())
                 return routes;
+            if (auto timing = PlanTiming(s, work); timing.HasError())
+                return timing;
             s.metadataBytes = s.routeState.capacity() * sizeof(MixerDetail::RouteState);
             if (s.profile.meter) {
                 if (auto meter = PrepareMeter(s, work); meter.HasError())
@@ -453,7 +518,7 @@ namespace Horo::Audio {
 
     /** @copydoc MixerRenderPlan::DspLatencyFrames */
     std::uint32_t MixerRenderPlan::DspLatencyFrames() const noexcept {
-        return AdmittedDspLatencyFrames;
+        return state_->buses.back().latencyFrames;
     }
 
     /** @copydoc MixerRenderPlan::Buses */

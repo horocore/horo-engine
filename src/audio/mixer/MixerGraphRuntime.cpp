@@ -1,5 +1,6 @@
 #include "MixerPlanState.h"
 
+#include <algorithm>
 #include <atomic>
 #include <limits>
 #include <utility>
@@ -193,6 +194,17 @@ namespace Horo::Audio {
                 else
                     *meter = {};
             }
+            auto &state = *s.active->state_;
+            if (result.status == Rendered) {
+                const auto &master = state.buses.back();
+                if (!voices.empty())
+                    state.drainFrames = master.latencyFrames + master.tailFrames;
+                else
+                    state.drainFrames -= std::min<std::uint64_t>(state.drainFrames, output.validFrames);
+            } else if (result.status == DSPFault) {
+                state.drainFrames = 0;
+            }
+            result.drainFrames = state.drainFrames;
             result.generation = s.active->Identity().generation;
         } else {
             MixerDetail::Silence(output);

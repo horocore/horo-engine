@@ -843,13 +843,22 @@ limits bound schema sizes, frames, voice count, fan-in/out, aligned backing stor
 scratch and declared callback work before preparation succeeds.
 
 Inserts admit matching semantic layouts, one main input/output, an optional
-second port for a required sidechain signal and zero declared latency. Conversion,
-auxiliary ports, other control dependencies and latency compensation fail explicitly. An explicit control-only factory translates persisted effects into owned
+second port for a required sidechain signal and zero declared latency by
+default. Set `maximumLatencyFrames` to admit bounded cumulative latency.
+Compilation aligns parallel routes, direct input and detector signals at each
+join and charges delay lines to storage and work budgets. A bypassed insert
+copies the main input and the host preserves its declared delay. Active nodes
+own their declared delay. `DspLatencyFrames()` reports the master delay.
+Conversion, auxiliary ports and other control dependencies fail explicitly.
+An explicit control-only factory translates persisted effects into owned
 prepared `IAudioDSPNode` strategies and declares bounded operations per frame;
 returned nodes retain their provider/code leases. A missing factory never silently
 skips an authored effect. Bounded insert history survives ordinary blocks; graph
 replacement and shutdown explicitly cancel that generation's tails, with no
-implicit overlap, migration or compensation. Pause suppresses direct voice input
+implicit overlap or migration. For natural completion, render with no voices
+until `drainFrames` reaches zero. This conservative bound includes serial
+tails and the longest aligned path. DSP faults invalidate all delay history.
+Pause suppresses direct voice input
 but preserves routing; the voice owner remains responsible for paused clocks.
 
 `MixerGraphRuntime` retains at most one active and one pending plan, with a combined
