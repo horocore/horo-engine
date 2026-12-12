@@ -323,6 +323,35 @@ namespace Horo::AI {
             CHECK(fixture.probe->handles[2] == handle);
         }
 
+        TEST_CASE("Retiring a tree executor exposes the cancelled plan until teardown completes", "[unit][ai][bt_runtime]") {
+            using enum BehaviorTreeOperation;
+            using enum AiTaskState;
+            Fixture fixture({Node(1, Sequence, {2}), Node(2, Task)});
+            fixture.probe->outcome[2] = Running;
+            auto instance = fixture.Instance();
+            REQUIRE(fixture.Evaluate(*instance, 1) == Running);
+
+            fixture.nodes = {Node(1, Task)};
+            auto candidate = fixture.Plan();
+            auto replacement = std::make_shared<BehaviorTreeTestSupport::Probe>();
+            AiTaskState retiringRoot = Running;
+            fixture.probe->onDestroy = [&] {
+                retiringRoot = instance->RootStatus();
+            };
+            const auto result = instance->Replace(candidate, std::make_unique<Executor>(replacement));
+            fixture.probe->onDestroy = {};
+
+            REQUIRE(result.HasValue());
+            CHECK_FALSE(result.Value());
+            CHECK(retiringRoot == Cancelled);
+            CHECK(fixture.probe->aborts[2] == 1);
+            CHECK(fixture.probe->cleanups[2] == 1);
+            CHECK(instance->RootStatus() == Idle);
+            ExpectError(instance->Status(Id(2)), AIErrors::BehaviorTreeTopologyInvalid);
+            CHECK(fixture.Evaluate(*instance, 2) == Succeeded);
+            CHECK(replacement->starts[1] == 1);
+        }
+
         TEST_CASE("Prepared executor replacement restarts compatible plans without copying opaque provider state",
                   "[unit][ai][bt_runtime]") {
             using enum BehaviorTreeOperation;

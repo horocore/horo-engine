@@ -62,6 +62,7 @@ namespace Horo::AI::BehaviorTreeTestSupport {
         std::atomic_bool *withdrawOnResume{};
         AiTaskContinuation *captureContinuation{};
         std::function<void()> onSupportsSubplans;
+        std::function<void()> onDestroy;
         bool invalidOutput{};
 
         Probe() {
@@ -80,6 +81,8 @@ namespace Horo::AI::BehaviorTreeTestSupport {
 
         ~Executor() override {
             ++probe_->destroyed;
+            if (probe_->onDestroy)
+                probe_->onDestroy();
         }
 
         void Pump() noexcept override {

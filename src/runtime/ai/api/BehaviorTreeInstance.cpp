@@ -651,12 +651,13 @@ namespace Horo::AI {
             auto frames = std::make_unique<Frame[]>(candidate->Depth());
             auto mailbox = std::make_shared<Detail::AiTaskMailbox>(candidate->TaskSlots());
             CancelRange(0, AiTaskCancellationReason::PlanReplaced);
+            // Retire the host adapter while the old plan and its indexed state still agree.
+            if (replacementExecutor)
+                executor_ = std::move(replacementExecutor);
             states_ = std::move(states);
             services_ = std::move(services);
             frames_ = std::move(frames);
             mailbox_ = std::move(mailbox);
-            if (replacementExecutor)
-                executor_ = std::move(replacementExecutor);
             plan_ = std::move(candidate);
             replacementTick_ = tick_;
             return Result<bool>::Success(false);
