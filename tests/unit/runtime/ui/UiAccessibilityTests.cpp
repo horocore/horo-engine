@@ -274,6 +274,49 @@ namespace Horo::Runtime::Ui {
             }
         }
 
+        TEST_CASE("Semantic focus cannot be assigned to disabled or inactive controls",
+                  "[runtime_ui][accessibility][validation][focus]") {
+            using enum UiAccessibilityStateFlag;
+            using enum UiAccessibilityExposure;
+            ProjectionFixture fixture;
+            auto &slider = fixture.nodes[2];
+            slider.state = Focusable | Focused | Disabled;
+            RequireError(ValidateUiAccessibilityNodeInput(slider), UiErrors::AccessibilityStateInvalid);
+            slider.state = Focusable | Focused;
+            for (const auto exposure : {Hidden, Covered, Suppressed, Suspended}) {
+                CAPTURE(exposure);
+                slider.exposure = exposure;
+                RequireError(ValidateUiAccessibilityNodeInput(slider), UiErrors::AccessibilityStateInvalid);
+            }
+            slider.exposure = Offscreen;
+            CHECK(ValidateUiAccessibilityNodeInput(slider).HasValue());
+        }
+
+        TEST_CASE("Hidden focus is rejected before filtering and the corrected projection can reuse its revision",
+                  "[runtime_ui][accessibility][validation][focus]") {
+            auto tree = MakeTree();
+            auto extractor = MakeExtractor(tree);
+            ProjectionFixture fixture;
+            const auto prior = extractor.Extract(tree, Descriptor(tree), fixture.View());
+            REQUIRE(prior.HasValue());
+            auto &slider = fixture.nodes[2];
+            slider.state = UiAccessibilityStateFlag::Focusable | UiAccessibilityStateFlag::Focused;
+            SECTION("the focused control itself is hidden") {
+                slider.exposure = UiAccessibilityExposure::Hidden;
+            }
+            SECTION("a hidden ancestor conceals the focused control") {
+                fixture.nodes[0].exposure = UiAccessibilityExposure::Hidden;
+            }
+            const auto descriptor = Descriptor(tree, 2);
+            RequireError(extractor.Extract(tree, descriptor, fixture.View()), UiErrors::AccessibilityStateInvalid);
+            fixture.nodes[0].exposure = UiAccessibilityExposure::Visible;
+            slider.exposure = UiAccessibilityExposure::Offscreen;
+            const auto corrected = extractor.Extract(tree, descriptor, fixture.View());
+            REQUIRE(corrected.HasValue());
+            CHECK(corrected.Value().Nodes()[2].state.Has(UiAccessibilityStateFlag::Focused));
+            CHECK_FALSE(prior.Value().Nodes()[2].state.Has(UiAccessibilityStateFlag::Focused));
+        }
+
         TEST_CASE("Single node accessibility validation rejects malformed label declarations before projection",
                   "[runtime_ui][accessibility][validation][labels]") {
             ProjectionFixture fixture;

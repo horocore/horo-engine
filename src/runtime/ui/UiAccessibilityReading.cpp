@@ -36,6 +36,8 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
         UiAccessibilityExposure Exposure(const UiElementTree &tree, UiElementHandle parent, UiAccessibilityExposure exposure,
                                          const UiAccessibilityProjection &projection, const ProjectionLookup lookup) {
             using enum UiAccessibilityExposure;
+            if (exposure == Hidden)
+                return Hidden;
             while (parent.IsValid()) {
                 const auto ancestor = tree.Get(parent).Value();
                 if (const auto index = FindProjectionIndex(lookup, ancestor.id); index != std::numeric_limits<std::size_t>::max()) {
@@ -48,12 +50,6 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
                 parent = ancestor.parent;
             }
             return exposure;
-        }
-
-        /** @brief Rejects focus that contradicts readable but disabled/inactive semantics. */
-        bool InvalidFocus(const UiAccessibilityNodeInput &node) noexcept {
-            return node.state.Has(UiAccessibilityStateFlag::Focused) &&
-                   (node.state.Has(UiAccessibilityStateFlag::Disabled) || IsInactive(node.exposure));
         }
 
         /** @brief Checks inclusive retained ancestry within the tree's admitted depth bound. */
@@ -69,10 +65,18 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
         /** @brief Applies the inclusive modal fence without removing outside diagnostic semantics. */
         void ApplyModalExposure(const UiElementTree &tree, const UiElementHandle element, const UiElementHandle root,
                                 UiAccessibilityNodeInput &node) {
-            if (root.IsValid() && !WithinModal(tree, element, root))
+            if (node.exposure != UiAccessibilityExposure::Hidden && root.IsValid() && !WithinModal(tree, element, root))
                 node.exposure = UiAccessibilityExposure::Covered;
         }
     }  // namespace
+
+    /** @copydoc InvalidFocus */
+    bool InvalidFocus(const UiAccessibilityNodeInput &node) noexcept {
+        using enum UiAccessibilityStateFlag;
+        return node.state.Has(Focused) &&
+               (!node.state.Has(Focusable) || node.state.Has(Disabled) || node.exposure == UiAccessibilityExposure::Hidden ||
+                IsInactive(node.exposure));
+    }
 
     /** @copydoc ValidateInputBounds */
     Result<void> ValidateInputBounds(const UiAccessibilityProjection &projection, const UiAccessibilityLimits &limits) {
@@ -106,15 +110,12 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
             if (index == std::numeric_limits<std::size_t>::max())
                 continue;
             auto node = projection.nodes[index];
-            if (node.exposure == UiAccessibilityExposure::Hidden)
-                continue;
             node.exposure = Exposure(tree, record.parent, node.exposure, projection, lookup);
-            if (node.exposure == UiAccessibilityExposure::Hidden)
-                continue;
             ApplyModalExposure(tree, handle, projection.modalRoot, node);
             if (InvalidFocus(node))
                 return Result<void>::Failure(MakeError(UiErrors::AccessibilityStateInvalid));
-            reading.push_back(node);
+            if (node.exposure != UiAccessibilityExposure::Hidden)
+                reading.push_back(node);
         }
         return Result<void>::Success();
     }

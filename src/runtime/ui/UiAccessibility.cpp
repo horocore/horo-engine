@@ -222,7 +222,7 @@ namespace Horo::Runtime::Ui {
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);
             if (node.state.Has(UiAccessibilityStateFlag::HasPopup) && !AllowsPopup(node.role))
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);
-            if (node.state.Has(UiAccessibilityStateFlag::Focused) && !node.state.Has(UiAccessibilityStateFlag::Focusable))
+            if (AccessibilityInternal::InvalidFocus(node))
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);
             if (node.state.Has(UiAccessibilityStateFlag::Invalid) && node.error.kind == UiAccessibilityErrorKind::None)
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);
