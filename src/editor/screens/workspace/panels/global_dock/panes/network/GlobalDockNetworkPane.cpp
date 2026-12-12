@@ -15,6 +15,8 @@
 
 namespace Horo::Editor {
     namespace {
+        constexpr std::array PreviewKeys{"preview.clear", "preview.congested", "preview.blackout"};
+        static_assert(PreviewKeys.size() == static_cast<std::size_t>(Application::NetworkPreviewAction::Count));
         constexpr std::array ViewKeys{"connections", "replication", "rpc",    "prediction", "interest",
                                       "trace",       "divergence",  "budget", "rpc_log"};
 
@@ -302,6 +304,12 @@ namespace Horo::Editor {
                 MeasureGlobalDockToolbarChip({.id = key, .label = kTextScope.Text(context.localization, key), .icon = Ui::UiIcon::Pause},
                                              context.theme.fonts) +
                 metrics.toolbarGap;
+        auto *preview = endpoints_.empty() ? nullptr : endpoints_[endpointIndex_].preview;
+        if (preview)
+            for (const auto *key : PreviewKeys)
+                requiredWidth +=
+                    MeasureGlobalDockToolbarChip({.id = key, .label = kTextScope.Text(context.localization, key)}, context.theme.fonts) +
+                    metrics.toolbarGap;
         const float height = metrics.toolbarHeight + (requiredWidth > width ? ImGui::GetStyle().ScrollbarSize : 0.0F);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {metrics.contentPadding, (metrics.toolbarHeight - metrics.controlHeight) * 0.5F});
         ImGui::BeginChild("##NetworkToolbar", {width, height}, false,
@@ -327,6 +335,18 @@ namespace Horo::Editor {
                 view_ = static_cast<View>(i);
                 selection_.reset();
                 rowsDirty_ = true;
+            }
+        }
+        if (preview) {
+            const auto status = preview->Status();
+            const auto &snapshot = projection_.snapshot;
+            const bool unavailable = projection_.state != Application::NetworkDebuggerState::Live ||
+                                     snapshot.provider != Network::NetworkDiagnosticProvider::Deterministic || !status.enabled ||
+                                     status.pending || status.source != snapshot.source || !status.connection.IsValid();
+            for (std::size_t index = 0; index < PreviewKeys.size(); ++index) {
+                const auto *key = PreviewKeys[index];
+                if (chip({.id = key, .label = kTextScope.Text(context.localization, key), .disabled = unavailable}))
+                    (void)preview->Submit(snapshot.source, snapshot.revision, static_cast<Application::NetworkPreviewAction>(index));
             }
         }
         const bool disabled = !control_ || projection_.state != Application::NetworkDebuggerState::Live;
@@ -368,6 +388,19 @@ namespace Horo::Editor {
         if (source.Valid())
             row("source.identity",
                 std::format("{} / {} / {} / {} | {}", source.process, source.session, source.scene, source.sceneGeneration, s.revision));
+        if (!endpoints_.empty() && endpoints_[endpointIndex_].preview) {
+            const auto status = endpoints_[endpointIndex_].preview->Status();
+            const auto &audit = status.audit;
+            if (status.source == source && audit.size && audit.size <= audit.records.size()) {
+                const auto &last = audit.records[audit.size - 1];
+                constexpr std::array outcomes{"preview.denied", "preview.queued", "preview.applied", "preview.failed"};
+                const auto preset = static_cast<std::size_t>(last.action);
+                const auto outcome = static_cast<std::size_t>(last.outcome);
+                if (preset < PreviewKeys.size() && outcome < outcomes.size())
+                    row("preview.status", std::format("{}:{} · {} · {}", status.connection.Slot(), status.connection.Generation(),
+                                                      text(PreviewKeys[preset]), text(outcomes[outcome])));
+            }
+        }
         if (!projection_.metricsFresh) {
             row("metric.session", m.closed ? text("event.closed") : m.enabled ? text("status.stale") : absent);
             return;

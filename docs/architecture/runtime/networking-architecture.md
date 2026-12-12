@@ -1313,6 +1313,35 @@ no payload, endpoint, credential, player name or native diagnostics. Explicit
 provider provenance distinguishes deterministic in-memory measurements from native
 transport evidence. The collector never discovers or constructs a backend.
 
+#### Authorized link previews
+
+`INetworkPreviewControl` is a separate, optional application capability. A
+read-only debugger and the standard capture controls cannot change transport
+conditions. The Net pane exposes preset actions only on a host-supplied endpoint.
+The console host must separately register `NetworkConsolePreviewDescriptor`
+and `BindNetworkConsolePreview` with the audited owner-thread executor. No
+default catalog or product launch path opts in.
+
+Use `net.debug_status` to obtain the exact process, session, scene, generation
+and revision. The command accepts those five positive Int64 arguments in that
+order, followed by `clear`, `congested` or `blackout`. For example,
+`net.preview_link 7 3 12 4 91 congested` requests congestion for that publication
+alone. Only Editor and Development registries with developer permission and
+audit admission accept it. Successful submission means queued. The owner
+revalidates the grant and the publication before applying the preset.
+
+`HoroNetworkPreviewControlInternal` exists only in testing builds. A host pins
+one isolated simulated Preview link, maps its scope to the debugger's process
+and session, and constructs the control for that activation. Consume at most one
+request before the next network tick with `ApplyPending`. A successful call
+already advances the scenario. Otherwise handle the error without advancing a
+replacement link. Publish fresh evidence before submitting again. The owner
+retains only the last 16 audit outcomes. Revoke before unbinding or replacing
+any dependency. No replay seed, transport capacity, endpoint or credentials are
+accepted through the commands.
+
+#### Published evidence
+
 An independent 64-event RPC log records registered peer receipts, gameplay
 execution and retirement. Global size, session and thread guards still run before
 instrumentation. The registered peer supplies sender identity and direction.

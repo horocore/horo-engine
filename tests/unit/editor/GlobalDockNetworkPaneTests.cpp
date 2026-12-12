@@ -361,3 +361,60 @@ TEST_CASE("RPC log filters safe identities and outcomes across locale and source
     CHECK(harness.visibleText.find("Yinelenen çağrı") == std::string::npos);
     CHECK(pane.Projection().state == Application::NetworkDebuggerState::Disabled);
 }
+
+TEST_CASE("Preview chips submit only against the authorized live application source", "[unit][editor][gui][network]") {
+    struct Preview final : Application::INetworkPreviewControl {
+        Application::NetworkPreviewStatus status;
+        std::uint64_t revision{};
+        std::uint64_t submissions{};
+
+        Application::NetworkPreviewStatus Status() const override {
+            return status;
+        }
+
+        bool Submit(Network::NetworkDiagnosticSource source, std::uint64_t stamp, Application::NetworkPreviewAction action) override {
+            CHECK(source == status.source);
+            CHECK(action == Application::NetworkPreviewAction::Clear);
+            status.pending = true;
+            status.audit.records[0] = {stamp, action, Application::NetworkPreviewOutcome::Queued};
+            status.audit.size = 1;
+            revision = stamp;
+            ++submissions;
+            return true;
+        }
+    } preview;
+
+    Harness harness;
+    GlobalDockNetworkPane pane;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(7, 8, true, Network::NetworkDiagnosticProvider::Deterministic));
+    preview.status.source = service.Producer().Source();
+    preview.status.connection = Network::ConnectionHandle::Create(0, 1).Value();
+    REQUIRE(service.Publish(preview.status.source));
+    const std::array endpoints{GlobalDockNetworkPane::Endpoint{&service, nullptr, &preview}};
+    REQUIRE(pane.AttachSources(endpoints));
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "preview.clear");
+    CHECK(preview.submissions == 0);
+    preview.status.enabled = true;
+    harness.Click(pane, "preview.clear");
+    REQUIRE(preview.submissions == 1);
+    CHECK(preview.revision == service.Query().snapshot.revision);
+    harness.Click(pane, "preview.clear");
+    CHECK(preview.submissions == 1);
+    harness.Click(pane, "connections");
+    CHECK(harness.visibleText.find("Pending owner approval") != std::string::npos);
+    preview.status.pending = false;
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Draw(pane, 180);
+    CHECK(harness.Toolbar()->ScrollMax.x > 0);
+    REQUIRE(service.Begin(7, 9, true, Network::NetworkDiagnosticProvider::Deterministic));
+    REQUIRE(service.Publish(service.Producer().Source()));
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "preview.clear");
+    CHECK(preview.submissions == 1);
+    pane.Detach();
+}

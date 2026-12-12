@@ -596,11 +596,12 @@ add_test(NAME HoroPlayTopologyPublicHeaderConsumer COMMAND HoroPlayTopologyPubli
 
 add_executable(HoroNetworkDebuggerTests
     support/AllocationProbe.cpp
+    unit/runtime/networking/NetworkPreviewControlTests.cpp
     unit/runtime/networking/NetworkPredictionDiagnosticsTests.cpp
     unit/runtime/networking/NetworkDebuggerTests.cpp
 )
 target_include_directories(HoroNetworkDebuggerTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
-target_link_libraries(HoroNetworkDebuggerTests PRIVATE HoroEngine::NetworkInputHistory)
+target_link_libraries(HoroNetworkDebuggerTests PRIVATE HoroEngine::NetworkInputHistory HoroNetworkPreviewControlInternal)
 target_link_libraries(HoroNetworkDebuggerTests PRIVATE HoroEngine::NetworkDebuggerApplication HoroEngine::NetworkRuntime HoroEngine::NetworkTransportNull HoroEngine::NetworkChaosHarness)
 horo_register_catch_test(HoroNetworkDebuggerTests LABELS "unit;network;debugger;headless")
 add_executable(HoroNetworkDebuggerPublicHeaderConsumer support/NetworkDebuggerPublicHeaderConsumer.cpp)

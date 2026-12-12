@@ -22,6 +22,52 @@ namespace Horo::Application {
         bool metricsFresh{}; /**< Metric age and revision are independent of connection and capture updates. */
     };
 
+    /** @brief Closed link simulation actions. No general transport or player mutation capability. */
+    enum class NetworkPreviewAction : std::uint8_t {
+        Clear,
+        Congested,
+        Blackout,
+        Count
+    };
+    /** @brief A queued request has no effect until checked by the owner at the network safe point. */
+    enum class NetworkPreviewOutcome : std::uint8_t {
+        Denied,
+        Queued,
+        Applied,
+        Failed
+    };
+
+    /** @brief Redacted local audit record. Revision identifies the immutable publication acted upon. */
+    struct NetworkPreviewAudit final {
+        std::uint64_t revision{};
+        NetworkPreviewAction action{};
+        NetworkPreviewOutcome outcome{};
+        std::uint64_t tick{};
+    };
+
+    /** @brief Fixed metadata for one explicitly selected isolated preview. */
+    struct NetworkPreviewStatus final {
+        Network::NetworkDiagnosticSource source;
+        Network::ConnectionHandle connection;
+        bool enabled{};
+        bool pending{};
+        Network::NetworkDiagnosticHistory<NetworkPreviewAudit, 16> audit;
+    };
+
+    /** @brief Optional application capability shared by host-authorized preview surfaces. Absent by default. */
+    class INetworkPreviewControl {
+    public:
+        virtual ~INetworkPreviewControl() = default;
+        /** @brief Copy the authorization and bounded audit for one preview only. @return Immutable status. */
+        [[nodiscard]] virtual NetworkPreviewStatus Status() const = 0;
+        /** @brief Submit one preset against exact current evidence. Does not advance a transport.
+         * @param source Pinned process, session and scene activation.
+         * @param revision Pinned debugger publication.
+         * @param action Closed preset selection.
+         * @return True only if admitted to the owner queue. */
+        [[nodiscard]] virtual bool Submit(Network::NetworkDiagnosticSource source, std::uint64_t revision, NetworkPreviewAction action) = 0;
+    };
+
     /** @brief Read-only capability injected into the Net pane. */
     class INetworkDebuggerQuery {
     public:

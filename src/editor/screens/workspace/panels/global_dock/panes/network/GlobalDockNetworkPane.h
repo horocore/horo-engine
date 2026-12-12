@@ -31,6 +31,7 @@ namespace Horo::Editor {
         struct Endpoint final {
             const Application::INetworkDebuggerQuery *query{};
             Application::INetworkDebuggerControl *control{};
+            Application::INetworkPreviewControl *preview{};
         };
 
         /** @brief Bind an ordered preview roster. A source change takes effect on the next frame.
