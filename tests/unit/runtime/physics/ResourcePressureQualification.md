@@ -5,8 +5,9 @@ Run in a native headless build. The optional tick count accepts decimal integers
 
 ```sh
 cmake -S . -B build/check -DBUILD_TESTING=ON -DHORO_BUILD_PHYSICS_NATIVE=ON
-cmake --build build/check --target HoroPhysicsTests HoroPhysicsNativeBoundaryTests
-build/check/tests/HoroPhysicsTests '[physics][pressure],[physics][jobs],[physics][budget],[physics][events][projection]'
+cmake --build build/check --target HoroPhysicsTests HoroPhysicsCollisionTests HoroPhysicsNativeBoundaryTests
+build/check/tests/HoroPhysicsTests '[physics][pressure],[physics][jobs],[physics][events][projection]'
+build/check/tests/HoroPhysicsCollisionTests '[physics][budget]'
 HORO_PHYSICS_SOAK_TICKS=36000 build/check/tests/HoroPhysicsTests '[physics][pressure][tick]'
 build/check/tests/HoroPhysicsNativeBoundaryTests '[physics][native][lifecycle]'
 ```
