@@ -1815,7 +1815,16 @@ namespace Horo::AI {
                                                     1,
                                                     std::make_unique<ExecutionSource>(other)}};
             const QueryExecutionInputs inputs{{AiRuntimeIncarnation::Create(7).Value(), {1, 1}}, contexts.Value()};
-            auto query = AdmitPreparedPointQuery(plan, registry, inputs, {0, 10, 2, 1, 1, false, {2, true}}, tests);
+            const QueryExecutionSettings settings{0, 10, 2, 1, 1, false, {2, true}};
+            auto excessive = settings;
+            excessive.maximumCandidates = EnvironmentQuerySchemaLimits::MaximumResults + 1;
+            ExpectError(AdmitPreparedPointQuery(plan, registry, inputs, excessive, tests), AIErrors::EnvironmentQueryLimitExceeded);
+            ExpectError(AdmitPreparedPointQuery(plan, registry, inputs, settings, tests, static_cast<QueryExecutionMode>(255)),
+                        AIErrors::EnvironmentQuerySchemaInvalid);
+            REQUIRE(tests[0].source);
+            REQUIRE(tests[1].source);
+
+            auto query = AdmitPreparedPointQuery(plan, registry, inputs, settings, tests);
             REQUIRE(query.HasValue());
             for (std::uint64_t tick = 1; tick <= 5; ++tick) {
                 if (query.Value()->Sync(tick))

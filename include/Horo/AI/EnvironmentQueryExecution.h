@@ -151,6 +151,7 @@ namespace Horo::AI {
 
     /** @brief Admits one point query using all declared provider tests.
      * @param tests Owned stage preparations. The first source generates the common point batch; later sources only test it.
+     * @details The caller's candidate ceiling and timing mode are validated before the providers' narrower limits are applied.
      */
     [[nodiscard]] Result<std::unique_ptr<QueryExecution>> AdmitPreparedPointQuery(
         const EnvironmentQueryPlan &plan, const QuerySchemaRegistry &registry, QueryExecutionInputs inputs, QueryExecutionSettings settings,

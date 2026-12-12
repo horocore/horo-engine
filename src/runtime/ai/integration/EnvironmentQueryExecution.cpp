@@ -264,6 +264,10 @@ namespace Horo::AI {
         using Admission = Result<std::unique_ptr<QueryExecution>>;
         if (tests.empty() || tests.size() >= EnvironmentQuerySchemaLimits::Stages)
             return Admission::Failure(MakeError(AIErrors::EnvironmentQueryStageUnsupported));
+        if (mode != QueryExecutionMode::AdaptiveRealtime && mode != QueryExecutionMode::DeterministicWorkUnits)
+            return Admission::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
+        if (settings.maximumCandidates > EnvironmentQuerySchemaLimits::MaximumResults)
+            return Admission::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
         const auto generator = tests.front().generator;
         settings.generatorWorkUnits = tests.front().generationWorkUnits;
         settings.testWorkUnits = tests.front().testWorkUnits;
