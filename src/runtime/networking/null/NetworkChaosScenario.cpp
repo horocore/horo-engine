@@ -148,19 +148,39 @@ namespace Horo::Network {
         }
     }  // namespace
 
+    /** @copydoc NetworkConditionPreset::Replacement */
+    Result<TransportImpairmentScenarioV1> NetworkConditionPreset::Replacement(const TransportImpairmentScenarioV1 &current) const {
+        if (current.revision == std::numeric_limits<std::uint64_t>::max())
+            return Fail<TransportImpairmentScenarioV1>(NetworkErrors::TransportGenerationExhausted);
+        auto next = current;
+        ++next.revision;
+        next.latencyTicks = latencyTicks;
+        next.jitterTicks = jitterTicks;
+        next.lossPerTenThousand = lossPerTenThousand;
+        next.duplicatePerTenThousand = duplicatePerTenThousand;
+        next.reorderPerTenThousand = reorderPerTenThousand;
+        next.bandwidthBytesPerTick = bandwidthBytesPerTick;
+        if (current.contractVersion != 1 || current.revision == 0 || current.seed == 0 || current.maximumFragmentBytes == 0 ||
+            !ValidReplacement(current, next))
+            return Fail<TransportImpairmentScenarioV1>(NetworkChaosErrors::Invalid);
+        return Result<TransportImpairmentScenarioV1>::Success(next);
+    }
+
     NetworkChaosScenario::NetworkChaosScenario(const NetworkChaosScenarioDescriptor &descriptor, DeterministicTransport transport) noexcept
         : descriptor_(descriptor), transport_(std::move(transport)) {
         std::ranges::copy(descriptor.topology, topology_.begin());
         std::ranges::copy(descriptor.timeline, timeline_.begin());
         std::ranges::copy(descriptor.checkpoints, checkpoints_.begin());
         RebindViews();
+        if (descriptor_.profile == NetworkChaosProfile::Preview && descriptor_.topology.size() == 1)
+            previewConnection_ = topology_.front();
     }
 
     NetworkChaosScenario::NetworkChaosScenario(NetworkChaosScenario &&other) noexcept
         : descriptor_(other.descriptor_), transport_(std::move(other.transport_)), topology_(other.topology_), timeline_(other.timeline_),
           checkpoints_(other.checkpoints_), disconnected_(other.disconnected_), pendingRestarts_(other.pendingRestarts_),
-          restarted_(other.restarted_), evidence_(other.evidence_), nextAction_(other.nextAction_), nextCheckpoint_(other.nextCheckpoint_),
-          stalled_(other.stalled_), terminal_(other.terminal_) {
+          restarted_(other.restarted_), previewConnection_(other.previewConnection_), evidence_(other.evidence_),
+          nextAction_(other.nextAction_), nextCheckpoint_(other.nextCheckpoint_), stalled_(other.stalled_), terminal_(other.terminal_) {
         RebindViews();
         other.terminal_ = true;
     }
@@ -238,6 +258,7 @@ namespace Horo::Network {
             return Fail<void>(NetworkChaosErrors::Invalid);
         if (const auto closed = transport_.Close(action.connection); closed.HasError())
             return Result<void>::Failure(closed.ErrorValue());
+        previewConnection_ = {};
         restarted_[index] = {};
         if (action.kind == NetworkChaosActionKind::Restart)
             pendingRestarts_[index] = {action.connection, action.connection.NextGeneration().Value()};
@@ -262,6 +283,8 @@ namespace Horo::Network {
             // Open clears the transport's terminal slot. Its real event must already be in this or an earlier drain.
             if (const auto opened = transport_.Open(pending.next); opened.HasError())
                 return opened;
+            if (descriptor_.profile == NetworkChaosProfile::Preview && descriptor_.topology.size() == 1)
+                previewConnection_ = pending.next;
             restarted_[index] = pending;
             pendingRestarts_[index] = {};
         }
@@ -316,6 +339,36 @@ namespace Horo::Network {
         return advanced;
     }
 
+    /** @copydoc NetworkChaosScenario::AdvancePreview */
+    Result<std::size_t> NetworkChaosScenario::AdvancePreview(const NetworkPreviewConditionGrant &grant,
+                                                             const NetworkPreviewConditionCommand &command,
+                                                             const std::span<DeterministicTransportEvent> output) {
+        if (terminal_)
+            return Fail<std::size_t>(NetworkErrors::TransportShuttingDown);
+        if (!previewConnection_.IsValid() || grant.scope != descriptor_.scope || grant.connection != previewConnection_)
+            return Fail<std::size_t>(NetworkChaosErrors::Disabled);
+        if (command.scope != grant.scope || command.connection != grant.connection || command.expectedRevision != descriptor_.revision)
+            return Fail<std::size_t>(NetworkChaosErrors::StaleScope);
+        if (command.tick != evidence_.tick + 1 || command.tick >= descriptor_.durationTicks ||
+            output.size() < descriptor_.maximumEventsPerTick || nextAction_ != descriptor_.timeline.size() ||
+            nextCheckpoint_ != descriptor_.checkpoints.size())
+            return Fail<std::size_t>(NetworkChaosErrors::Invalid);
+
+        const auto &current = transport_.Descriptor().scenario;
+        constexpr auto lastRevision = std::numeric_limits<std::uint64_t>::max();
+        if (nextAction_ == timeline_.size() || descriptor_.revision == lastRevision)
+            return Fail<std::size_t>(NetworkErrors::TransportBudgetCapacityExceeded);
+
+        const auto next = command.preset.Replacement(current);
+        if (next.HasError())
+            return Result<std::size_t>::Failure(next.ErrorValue());
+
+        timeline_[nextAction_] = {command.tick, NetworkChaosActionKind::Impairment, {}, next.Value()};
+        descriptor_.timeline = {timeline_.data(), nextAction_ + 1};
+        ++descriptor_.revision;
+        return Advance(command.scope, command.tick, output);
+    }
+
     /** @copydoc NetworkChaosScenario::RestartedConnection */
     Result<ConnectionHandle> NetworkChaosScenario::RestartedConnection(const NetworkChaosScope scope,
                                                                        const ConnectionHandle previous) const {
@@ -337,6 +390,7 @@ namespace Horo::Network {
             return Fail<std::size_t>(NetworkErrors::TransportShuttingDown);
         const auto closed = transport_.Close(connection);
         if (closed.HasValue()) {
+            previewConnection_ = {};
             const auto index = TopologyIndex(connection);
             if (index != descriptor_.topology.size()) {
                 restarted_[index] = {};

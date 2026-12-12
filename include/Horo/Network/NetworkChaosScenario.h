@@ -37,6 +37,50 @@ namespace Horo::Network {
         constexpr auto operator<=>(const NetworkChaosScope &) const noexcept = default;
     };
 
+    /** @brief Inert built-in or custom condition values. The session owns seed, revisions, storage and all capacity limits. */
+    struct NetworkConditionPreset final {
+        std::uint32_t latencyTicks{};
+        std::uint32_t jitterTicks{};
+        std::uint16_t lossPerTenThousand{};
+        std::uint16_t duplicatePerTenThousand{};
+        std::uint16_t reorderPerTenThousand{};
+        std::uint32_t bandwidthBytesPerTick{};
+
+        /** @brief Resolve these conditions into the next complete impairment for a planned or live change.
+         * @param current Active scenario with host-pinned seed and fragment storage.
+         * @return Validated replacement or typed malformed-input or revision-exhaustion failure. */
+        [[nodiscard]] Result<TransportImpairmentScenarioV1> Replacement(const TransportImpairmentScenarioV1 &current) const;
+    };
+
+    namespace NetworkConditionPresets {
+        /** @brief Restore unimpaired delivery for future sends. */
+        inline constexpr NetworkConditionPreset Clear{};
+        /** @brief Exercise a constrained link with variable delay and occasional loss, duplicates and reordering. */
+        inline constexpr NetworkConditionPreset Congested{.latencyTicks = 5,
+                                                          .jitterTicks = 2,
+                                                          .lossPerTenThousand = 300,
+                                                          .duplicatePerTenThousand = 50,
+                                                          .reorderPerTenThousand = 100,
+                                                          .bandwidthBytesPerTick = 1024};
+        /** @brief Drop every new message without disconnecting the link. */
+        inline constexpr NetworkConditionPreset Blackout{.lossPerTenThousand = 10'000};
+    }  // namespace NetworkConditionPresets
+
+    /** @brief Current authorization supplied independently by the preview owner. An empty grant denies live edits. */
+    struct NetworkPreviewConditionGrant final {
+        NetworkChaosScope scope{};
+        ConnectionHandle connection{};
+    };
+
+    /** @brief Request to adopt one complete preset at the next owner-thread network tick. */
+    struct NetworkPreviewConditionCommand final {
+        NetworkChaosScope scope{};
+        ConnectionHandle connection{};
+        std::uint64_t expectedRevision{}; /**< Current replay descriptor revision, independent of the impairment revision. */
+        std::uint64_t tick{};
+        NetworkConditionPreset preset{};
+    };
+
     /** @brief Closed timeline actions; no scripts, callbacks or native backend controls. */
     enum class NetworkChaosActionKind : std::uint8_t {
         Impairment,
@@ -124,6 +168,17 @@ namespace Horo::Network {
         [[nodiscard]] Result<std::size_t> Advance(NetworkChaosScope scope, std::uint64_t tick,
                                                   std::span<DeterministicTransportEvent> output);
 
+        /** @brief Append a live impairment to a single-link Preview replay and advance its next tick.
+         * All preplanned actions and checkpoints must have completed. Rejection preserves tick, revision and pending work.
+         * Admitted edits append to the bounded timeline, increment the descriptor revision and affect only future sends.
+         * @param grant Current owner authorization, never read from the command or the preset.
+         * @param command Exact link, scope, revision, next tick and requested condition values.
+         * @param output Event storage satisfying the same lifetime and bounds as Advance.
+         * @return Event count or a typed disabled, stale, invalid, exhausted or terminal failure. */
+        [[nodiscard]] Result<std::size_t> AdvancePreview(const NetworkPreviewConditionGrant &grant,
+                                                         const NetworkPreviewConditionCommand &command,
+                                                         std::span<DeterministicTransportEvent> output);
+
         /** @brief Returns the owner-issued replacement only after old disconnect drainage and successful Open.
          * @param scope Exact pinned host/session correlation. @param previous Exact retired occurrence.
          * @return Replacement connection or typed stale, pending, closed or shutdown denial. Never grants session authentication. */
@@ -140,7 +195,8 @@ namespace Horo::Network {
         [[nodiscard]] std::size_t Shutdown() noexcept;
         /** @brief Returns optional sanitized cumulative evidence; disabled recording returns zeroes. @return Local counters. */
         [[nodiscard]] NetworkChaosEvidence Evidence() const noexcept;
-        /** @brief Returns the copied immutable replay input. @return Valid for this owner's lifetime. */
+        /** @brief Returns copied replay input including any accepted live edits.
+         * @return Valid for this owner's lifetime. Copy the descriptor to pin the current replay prefix. */
         [[nodiscard]] const NetworkChaosScenarioDescriptor &Descriptor() const noexcept;
 
         NetworkChaosScenario(NetworkChaosScenario &&other) noexcept;
@@ -170,6 +226,7 @@ namespace Horo::Network {
         std::array<ConnectionHandle, 16> disconnected_{};
         std::array<PendingRestart, 16> pendingRestarts_{};
         std::array<PendingRestart, 16> restarted_{};
+        ConnectionHandle previewConnection_{}; /**< Only an active, isolated preview link may accept live commands. */
         NetworkChaosEvidence evidence_{};
         std::size_t nextAction_{};
         std::size_t nextCheckpoint_{};

@@ -243,9 +243,15 @@ Checkpoint mismatch terminates and discards the remaining run. Optional evidence
 contains only local ticks and aggregate action/fragment/disconnect/checkpoint
 counts; disabling this evidence does not disable expected-checkpoint validation.
 The immutable copied topology, seed and timeline remain available to the test
-owner for replay. No payload, endpoint, account or secret is captured. Editor
-preset storage, live command authorization and condition-simulator widgets remain
-the separate NET-008.6 workflow; this core does not implement or complete it.
+owner for replay. No payload, endpoint, account or secret is captured.
+
+Simulated links reserve bytes for each fragment and duplicate before propagation.
+Loopback ignores impairment. After planned actions and checkpoints finish, a
+single-link preview can append one bounded preset change per tick. The owner
+must supply a fresh grant for the active scope and generation. Revision and tick
+checks precede mutation. The replay records the effective impairment and omits
+the grant. Editor controls, persistence and preview orchestration remain open
+under NET-008.6 and NET-008.4.
 
 ### 4. `HoroEngine::NetworkTransportGNS`
 
