@@ -97,27 +97,30 @@ namespace Horo::Physics::Detail {
         }
 
         /** @brief Resolves body/shape retirement and its dependent constraints without touching resident tables. */
-        Result<void> ResolveRetirement(const CanonicalWorld &world, const std::span<const BodyHandle> bodies,
-                                       const std::vector<BodyHandle> &retiringBodies, std::vector<ShapeHandle> &retiringShapes,
+        Result<void> ResolveRetirement(const CanonicalWorld &world, const std::span<const CanonicalSceneBodyRecord> stagedBodies,
+                                       const std::span<const BodyHandle> retiringBodies, std::vector<ShapeHandle> &retiringShapes,
                                        std::vector<ConstraintHandle> &retiringConstraints, std::vector<JPH::BodyID> &nativeBodies,
                                        std::vector<JPH::Constraint *> &nativeConstraints) {
-            for (const auto handle : bodies) {
+            // PrepareSceneBodies can transfer a resident root directly to a staged replacement endpoint.
+            const auto stillReferenced = [&](const ShapeHandle shape) {
+                return std::ranges::any_of(stagedBodies, [&](const auto &body) {
+                    return body.policy.shape == shape;
+                }) || std::ranges::any_of(world.scene.bodies, [&](const auto &body) {
+                    return body.policy.shape == shape && std::ranges::find(retiringBodies, body.handle) == retiringBodies.end();
+                });
+            };
+            for (const auto handle : retiringBodies) {
                 const auto found = std::ranges::find(world.scene.bodies, handle, &CanonicalSceneBodyRecord::handle);
                 if (found == world.scene.bodies.end())
                     return Result<void>::Failure(MakeError(PhysicsErrors::HandleStale));
                 nativeBodies.push_back(found->nativeBody);
                 const auto root = found->policy.shape;
-                const bool shared = std::ranges::any_of(world.scene.bodies, [&](const auto &body) {
-                    return body.policy.shape == root && std::ranges::find(retiringBodies, body.handle) == retiringBodies.end();
-                });
-                if (!shared && std::ranges::find(retiringShapes, root) == retiringShapes.end())
+                if (!stillReferenced(root) && std::ranges::find(retiringShapes, root) == retiringShapes.end())
                     retiringShapes.push_back(root);
             }
             for (const auto handle : retiringShapes) {
                 if (std::ranges::find(world.scene.shapes, handle, &CanonicalSceneShapeRecord::handle) == world.scene.shapes.end() ||
-                    std::ranges::any_of(world.scene.bodies, [&](const auto &body) {
-                    return body.policy.shape == handle && std::ranges::find(retiringBodies, body.handle) == retiringBodies.end();
-                }))
+                    stillReferenced(handle))
                     return Result<void>::Failure(MakeError(PhysicsErrors::HandleStale));
             }
             for (const auto &constraint : world.scene.constraints) {
@@ -164,8 +167,8 @@ namespace Horo::Physics::Detail {
         nativeConstraints.reserve(world.scene.constraints.size());
         retiringShapes.reserve(shapes.size() + bodies.size());
         retiringConstraints.reserve(world.scene.constraints.size());
-        if (const auto resolved =
-                ResolveRetirement(world, bodies, retiringBodies, retiringShapes, retiringConstraints, nativeBodies, nativeConstraints);
+        if (const auto resolved = ResolveRetirement(world, state_->records, retiringBodies, retiringShapes, retiringConstraints,
+                                                    nativeBodies, nativeConstraints);
             resolved.HasError())
             return resolved;
         auto pairs = RetainedCollisionPairs(world, retiringConstraints);

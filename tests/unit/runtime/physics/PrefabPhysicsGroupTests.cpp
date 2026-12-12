@@ -308,6 +308,53 @@ namespace Horo::Physics {
         CHECK(replacement.Value()->Shapes().front() != shape);
     }
 
+    TEST_CASE("A rebuilt joint keeps the replacement endpoint's resident shape until final retirement",
+              "[physics][native][prefab][retirement]") {
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(8842).Value()).HasValue());
+        PhysicsSceneBodyDescriptor endpoint;
+        endpoint.body.shape = world->CreateSceneShape(PhysicsBoxShape{}).Value();
+        endpoint.body.motion = PhysicsMotionType::Dynamic;
+        endpoint.body.mass = PhysicsMass{1};
+        const auto original = world->CreateSceneBody(endpoint).Value();
+        PhysicsConstraintDescriptor hinge;
+        hinge.first.body = original;
+        hinge.parameters = PhysicsHingeConstraint{};
+        const auto previous = world->CreateSceneConstraint(hinge).Value();
+        auto replacement = world->PrepareSceneBodies(std::array{endpoint}).Value();
+        REQUIRE(replacement->Handles().size() == 1);
+        const auto next = replacement->Handles().front();
+        SECTION("Explicit shape retirement conflicts with the detached endpoint and cancels the group") {
+            Test::RequireError(replacement->PrepareRetirement(std::array{original}, std::array{endpoint.body.shape}, {}),
+                               PhysicsErrors::HandleStale);
+            Test::RequireError(replacement->ValidatePublication(), PhysicsErrors::InvalidState);
+            replacement.reset();
+            REQUIRE(world->ReadSceneJointState(previous).HasValue());
+            Test::RequireError(world->ReadSceneBodyReconciliation(next), PhysicsErrors::HandleStale);
+        }
+        SECTION("Implicit root ownership transfers to the replacement without leaking the shape") {
+            REQUIRE(replacement->PrepareRetirement(std::array{original}, {}, {}).HasValue());
+            hinge.first.body = next;
+            REQUIRE(replacement->PrepareConstraints(std::array{hinge}).HasValue());
+            REQUIRE(replacement->ValidatePublication().HasValue());
+            REQUIRE(replacement->Constraints().size() == 1);
+            const auto current = replacement->Constraints().front();
+            replacement->Publish();
+            Test::RequireError(world->ReadSceneJointState(previous), PhysicsErrors::HandleStale);
+            REQUIRE(world->ReadSceneJointState(current).HasValue());
+
+            auto removal = world->PrepareSceneGroup({}, {}).Value();
+            REQUIRE(removal->PrepareRetirement(std::array{next}, {}, {}).HasValue());
+            REQUIRE(removal->RetiredConstraints().size() == 1);
+            REQUIRE(removal->RetiredConstraints().front() == current);
+            REQUIRE(removal->ValidatePublication().HasValue());
+            removal->Publish();
+            Test::RequireError(world->ReadSceneJointState(current), PhysicsErrors::HandleStale);
+            Test::RequireError(world->CreateSceneBody(endpoint), PhysicsErrors::HandleStale);
+        }
+    }
+
     TEST_CASE("Constraint reload reuses only the retired capacity at the publication fence", "[physics][native][prefab][retirement]") {
         auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
         auto settings = Test::SmallWorldSettings().Values();
