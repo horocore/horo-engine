@@ -3,6 +3,9 @@
 #include "PhysicsStateWorldTestSupport.h"
 #include "PredictionTransportTestSupport.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace Horo::Network {
     namespace {
         using Physics::StateTest::Take;
@@ -356,6 +359,16 @@ namespace Horo::Network {
         const auto hash = ComputeSha256(confirmed->Bytes());
         const auto predicted = Take(link.history->Inspect(link.scope, 6));
         REQUIRE(predicted.hash != hash);
+        // This fixture declares the complete checkpoint as one field with the horizontal error of body 700 in metres.
+        const auto horizontal = [](const Physics::PhysicsStateSnapshotLease &snapshot) {
+            const auto bodies = snapshot->Solver().bodies;
+            const auto body = std::ranges::find(bodies, 700, &Physics::PhysicsStateBody::id);
+            REQUIRE(body != bodies.end());
+            return static_cast<double>(body->centerOfMass[0]);
+        };
+        const auto error =
+            static_cast<std::uint64_t>(std::llround(1'000'000.0 * std::abs(horizontal(link.fixture.Capture()) - horizontal(confirmed))));
+        REQUIRE(error > 0);
         auto scenario = transport.Descriptor().scenario;
         ++scenario.revision;
         scenario.lossPerTenThousand = 0;
@@ -382,10 +395,71 @@ namespace Horo::Network {
         const auto expected = ComputeSha256(Take(authority->CaptureState())->Bytes());
         REQUIRE(ComputeSha256(link.Bytes()) != expected);
         const NetworkPhysicsCorrection correction{link.scope, ack, hash, confirmed->Bytes()};
-        const auto report = Take(link.history->Reconcile(link.scope, *link.fixture.world, 1, correction));
+        constexpr NetworkDiagnosticSource source{2, 7, 5, 7};
+        NetworkDebugger debugger;
+        REQUIRE(debugger.Begin(source, true));
+        NetworkPredictionDiagnostics diagnostics{debugger, link.local};
+        NetworkPhysicsDiagnosticTarget target{diagnostics, Take(FieldId::Create(23)), 0, error};
+        bool admit = true;
+        SECTION("An active canonical descriptor records the confirmed mismatch") {}
+        SECTION("An invalid interval cannot delay or prevent correction") {
+            target.previousSequence = 1;
+            admit = false;
+        }
+        CancellationSource stop;
+        stop.RequestCancellation();
+        RequireError(link.history->Reconcile(link.scope, *link.fixture.world, 1, correction, stop.Token(), &target),
+                     NetworkErrors::ReplicationWorldCancelled);
+        REQUIRE(debugger.Publish(source, 1));
+        REQUIRE(debugger.Snapshot().divergence.size == 0);
+        const auto report = Take(link.history->Reconcile(link.scope, *link.fixture.world, 2, correction, {}, &target));
         CHECK(report.outcome == NetworkPhysicsRecovery::Published);
         CHECK(report.commands == 2);
         CHECK(link.fixture.world->PublishedTick().publicationRevision == paused.publicationRevision + 1);
         CHECK(ComputeSha256(link.Bytes()) == expected);
+        REQUIRE(debugger.Publish(source, 2));
+        const auto snapshot = debugger.Snapshot();
+        REQUIRE(snapshot.divergence.size == (admit ? 1 : 0));
+        if (admit) {
+            const auto &record = snapshot.divergence.records.front();
+            CHECK(record.comparison ==
+                  NetworkPredictionComparison{6, target.field, NetworkPredictionCategory::Physics, predicted.hash, hash, error});
+            CHECK(record.firstSequence == 1);
+            CHECK(record.lastSequence == 1);
+            CHECK(record.latestMissingTick == 6);
+            CHECK(record.schema == link.local.binding.schema);
+        }
+    }
+
+    TEST_CASE("An exact current correction retains only redacted field evidence beyond stream teardown",
+              "[network][prediction][debugger]") {
+        PredictionWorld link(ReplayLimits());
+        auto &world = *link.fixture.world;
+        const auto initial = link.fixture.Capture();
+        link.fixture.Advance();
+        const auto authoritative = link.Bytes();
+        auto restore = Take(world.PrepareStateRestore(initial));
+        Physics::StateTest::Check(restore.ValidatePublication());
+        restore.Publish();
+        PredictMovement(link, 6);
+        const auto predicted = Take(link.history->Inspect(link.scope, 6));
+        const NetworkPhysicsCorrection correction{link.scope, link.Missing(6), ComputeSha256(authoritative), authoritative};
+        REQUIRE(correction.hash != predicted.hash);
+        constexpr NetworkDiagnosticSource source{2, 7, 5, 7};
+        NetworkDebugger debugger;
+        REQUIRE(debugger.Begin(source, true));
+        const NetworkPredictionDiagnostics diagnostics{debugger, link.local};
+        // This fixture's field uses the absolute X velocity difference of the assigned movement command.
+        const NetworkPhysicsDiagnosticTarget target{diagnostics, Take(FieldId::Create(24)), 0, 250'000};
+        REQUIRE(Take(link.history->RestoreCurrent(link.scope, world, correction, {}, &target)).hash == predicted.hash);
+        link.history->Shutdown();
+        REQUIRE(link.client->Shutdown().HasValue());
+        REQUIRE(debugger.Publish(source, 1));
+        const auto saved = debugger.Snapshot();
+        REQUIRE(saved.divergence.size == 1);
+        CHECK(saved.divergence.records.front().comparison == NetworkPredictionComparison{6, target.field,
+                                                                                         NetworkPredictionCategory::Physics, predicted.hash,
+                                                                                         correction.hash, target.correctionMicrounits});
+        CHECK(link.Bytes() == authoritative);
     }
 }  // namespace Horo::Network

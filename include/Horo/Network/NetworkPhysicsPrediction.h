@@ -5,7 +5,7 @@
  * @brief Optional checkpoint adapter for a single complete, independently qualified Physics prediction world.
  */
 
-#include "Horo/Network/NetworkInputHistory.h"
+#include "Horo/Network/NetworkPredictionDiagnostics.h"
 #include "Horo/Physics/PhysicsWorld.h"
 
 namespace Horo::Network {
@@ -66,6 +66,18 @@ namespace Horo::Network {
         std::size_t bytes{};
     };
 
+    /**
+     * @brief Optional local observer of one correction, borrowed only until the joined call returns.
+     * @pre The host must map a real descriptor field whose canonical value is this complete world snapshot.
+     * Supply its already measured absolute error at the confirmed tick. Omit if the schema has no such field.
+     */
+    struct NetworkPhysicsDiagnosticTarget final {
+        const NetworkPredictionDiagnostics &collector;
+        FieldId field;
+        std::uint64_t previousSequence{};     /**< Previous cumulative decision, zero at stream start. */
+        std::uint64_t correctionMicrounits{}; /**< Magnitude in millionths of the field's declared unit. */
+    };
+
     /** @brief Host-authenticated authoritative state. The digest is an integrity check, never an authentication mechanism. */
     struct NetworkPhysicsCorrection final {
         NetworkPhysicsScope scope;
@@ -113,11 +125,13 @@ namespace Horo::Network {
          * @param world Exact prediction world, unchanged since capture.
          * @param correction Authenticated immutable bytes and matching input receipt.
          * @param cancellation Owner cancellation gate.
+         * @param diagnostics Optional local field mapping. Diagnostic refusal never affects publication.
          * @return Pre-correction evidence, or an error without changing the live world.
          */
         [[nodiscard]] Result<NetworkPhysicsEvidence> RestoreCurrent(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
                                                                     const NetworkPhysicsCorrection &correction,
-                                                                    const CancellationToken &cancellation = {});
+                                                                    const CancellationToken &cancellation = {},
+                                                                    const NetworkPhysicsDiagnosticTarget *diagnostics = nullptr);
 
         /** @brief Stage an authoritative cut plus exactly the unacknowledged commands and publish only the final tick.
          * @pre No external effects or state-dependent command mapping may participate.
@@ -126,11 +140,13 @@ namespace Horo::Network {
          * @param frame Positive monotonic host frame ordinal. At most one replay attempt is charged per frame.
          * @param correction Authenticated owner bytes and latest matching receipt.
          * @param cancellation Owner cancellation gate.
+         * @param diagnostics Optional local field mapping. Diagnostic refusal never affects publication.
          * @return Published work or a terminal recovery reason requiring a fresh full resync. Errors never publish partial state.
          */
         [[nodiscard]] Result<NetworkPhysicsReplayReport> Reconcile(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
                                                                    std::uint64_t frame, const NetworkPhysicsCorrection &correction,
-                                                                   const CancellationToken &cancellation = {});
+                                                                   const CancellationToken &cancellation = {},
+                                                                   const NetworkPhysicsDiagnosticTarget *diagnostics = nullptr);
 
         /** @brief Release every retained lease at the owner safe point. The input owner remains independent. */
         void Shutdown() noexcept;

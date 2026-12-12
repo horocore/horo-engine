@@ -177,3 +177,15 @@ retention, one publication and byte-hash equality at tick 8. The host supplies
 the confirmed snapshot through a local immutable lease. This exercises
 same-build owner replay, without qualifying a state transfer protocol,
 different platforms or multi-provider games.
+
+### Correction diagnostics
+
+A host that declares the complete canonical snapshot as a field can supply
+`NetworkPhysicsDiagnosticTarget` on either correction path. It binds a local
+observer, that field ID, the preceding cumulative sequence and an absolute
+error already measured for the confirmed tick in the field's declared unit.
+Omit the target when the descriptor has no matching field. The adapter compares
+existing SHA-256 values after publication. It skips equal or superseded
+predictions. No observer retains the borrowed bytes or checkpoint leases.
+A cancelled, rejected or over-budget candidate emits no observation. A stale
+debugger or inconsistent sequence cannot change the correction decision.

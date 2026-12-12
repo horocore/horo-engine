@@ -16,6 +16,16 @@ namespace Horo::Network {
         using PositionResult = Result<NetworkPredictionPosition>;
         using Snapshot = Result<Physics::PhysicsStateSnapshotLease>;
 
+        /** @brief Project only committed mismatch evidence. Never expose a lease or replay a diagnostic decision into the world. */
+        void ObservePublished(const NetworkPhysicsDiagnosticTarget *target, const NetworkPhysicsCorrection &correction,
+                              const NetworkPhysicsEvidence &prediction) noexcept {
+            if (!target || prediction.tick != correction.receipt.throughTick || prediction.hash == correction.hash)
+                return;
+            const NetworkPredictionComparison comparison{prediction.tick, target->field,   NetworkPredictionCategory::Physics,
+                                                         prediction.hash, correction.hash, target->correctionMicrounits};
+            static_cast<void>(target->collector.Observe(correction.scope.grant, target->previousSequence, correction.receipt, comparison));
+        }
+
         /** @brief Claim and publish on the joined owner fence without intervening calls to the host. */
         Result<void> Publish(Result<Physics::PhysicsStateRestoreCandidate> staged) {
             if (staged.HasError())
@@ -189,7 +199,8 @@ namespace Horo::Network {
 
     /** @copydoc NetworkPhysicsPrediction::RestoreCurrent */
     Evidence NetworkPhysicsPrediction::RestoreCurrent(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
-                                                      const NetworkPhysicsCorrection &correction, const CancellationToken &cancellation) {
+                                                      const NetworkPhysicsCorrection &correction, const CancellationToken &cancellation,
+                                                      const NetworkPhysicsDiagnosticTarget *diagnostics) {
         auto decoded = Decode(current, world, correction, cancellation);
         if (decoded.HasError())
             return Evidence::Failure(decoded.ErrorValue());
@@ -199,6 +210,7 @@ namespace Horo::Network {
         auto published = Publish(world.PrepareStateRestore(std::move(decoded).Value(), cancellation));
         if (published.HasError())
             return Evidence::Failure(published.ErrorValue());
+        ObservePublished(diagnostics, correction, evidence);
         corrected_ = latest_;
         Clear();
         return Evidence::Success(evidence);
@@ -206,7 +218,8 @@ namespace Horo::Network {
 
     /** @copydoc NetworkPhysicsPrediction::Reconcile */
     Replay NetworkPhysicsPrediction::Reconcile(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world, std::uint64_t frame,
-                                               const NetworkPhysicsCorrection &correction, const CancellationToken &cancellation) {
+                                               const NetworkPhysicsCorrection &correction, const CancellationToken &cancellation,
+                                               const NetworkPhysicsDiagnosticTarget *diagnostics) {
         if (!limits_.replay)
             return Replay::Failure(MakeError(NetworkErrors::ReplicationDescriptorIncompatible));
         const auto first = correction.receipt.throughTick;
@@ -244,6 +257,8 @@ namespace Horo::Network {
         auto published = Publish(std::move(staged));
         if (published.HasError())
             return Replay::Failure(published.ErrorValue());
+        if (first > superseded_)
+            ObservePublished(diagnostics, correction, slots_[first % limits_.checkpoints].evidence);
         corrected_ = first;
         superseded_ = latest_;
         publication_ = world.PublishedTick().publicationRevision;
