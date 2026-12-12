@@ -678,6 +678,7 @@
     "workspace.game.simulator_unavailable": {"text": "Simulator view unavailable: start Play or restore focus and head tracking."},
     "workspace.xr_simulator.title": {"text": "XR Simulator"},
     "workspace.xr_simulator.evidence": {"text": "Simulator — synthetic development evidence. No headset/runtime qualification."},
+    "workspace.xr_simulator.error": {"text": "XR Simulator reported an error."},
     "workspace.xr_simulator.inactive": {"text": "Launch with --xr-simulator and --xr-tracking-root, open the sample project, then start Play."},
     "workspace.xr_simulator.start": {"text": "Start Play"},
     "workspace.xr_simulator.run": {"text": "Resume Play"},

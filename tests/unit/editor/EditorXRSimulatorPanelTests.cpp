@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <imgui_internal.h>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace {
@@ -57,11 +58,17 @@ namespace {
                                                      "assets/localization/editor/en-US.json"));
         }
 
-        XRSimulatorPlayAction Draw(const EditorPlayState playState) {
+        XRSimulatorPlayAction Draw(const EditorPlayState playState, std::string *drawnText = nullptr) {
             gui.imgui.BeginFrame();
             ImGui::SetNextWindowSize({580, 720});
             ImGui::Begin("XR Simulator Panel", nullptr, ImGuiWindowFlags_NoSavedSettings);
+            if (drawnText)
+                ImGui::LogToBuffer();
             const auto action = view.Draw(playState, gui.context);
+            if (drawnText) {
+                *drawnText = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                ImGui::LogFinish();
+            }
             ImGui::End();
             gui.imgui.EndFrame();
             return action;
@@ -115,6 +122,47 @@ TEST_CASE("XR simulator requests a Play step only after the current session acce
         CHECK(command.kind == XRSimulatorCommandKind::Step);
         CHECK(command.expectedSession == session);
     }
+}
+
+TEST_CASE("XR simulator preserves localized feedback for a rejected control without detail", "[editor][xr][simulator][render]") {
+    SimulatorPanelFixture fixture;
+    REQUIRE(fixture.gui.localization.Prepare(LocaleTag{"en-US"}));
+    REQUIRE(fixture.gui.localization.ActivatePrepared());
+    const auto port = std::make_shared<RecordingSimulator>();
+    port->snapshot.available = true;
+    port->snapshot.state.session.session = {{XR::XRRuntimeGeneration::Create(1).Value(), {2, 1}}, {3, 5}};
+    XRSimulatorModel model{port};
+    fixture.view.Attach(&model, {});
+    REQUIRE(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    port->reject = true;
+    fixture.Activate("step");
+    REQUIRE(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    REQUIRE(port->commands.size() == 1);
+
+    std::string text;
+    fixture.Draw(EditorPlayState::Paused, &text);
+    CHECK(text.find("XR Simulator reported an error.") != std::string::npos);
+    const auto &code = XR::XRSimulatorErrors::CaptureUnavailable.code.Value();
+    CHECK(text.find(code) != std::string::npos);
+    REQUIRE(
+        fixture.gui.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/tr-TR.json"));
+    REQUIRE(fixture.gui.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(fixture.gui.localization.ActivatePrepared());
+    fixture.Draw(EditorPlayState::Paused, &text);
+    CHECK(text.find("XR Simülatörü bir hata bildirdi.") != std::string::npos);
+    CHECK(text.find(code) != std::string::npos);
+
+    SECTION("a successful retry clears the rejection") {
+        port->reject = false;
+        fixture.Activate("step");
+        REQUIRE(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::Step);
+    }
+    SECTION("a replacement session does not inherit the rejection") {
+        ++port->snapshot.state.session.session.slot.generation;
+    }
+    fixture.Draw(EditorPlayState::Paused, &text);
+    CHECK(text.find("XR Simülatörü bir hata bildirdi.") == std::string::npos);
+    CHECK(text.find(code) == std::string::npos);
 }
 
 TEST_CASE("XR simulator authors Aim separately from the controller Grip", "[editor][xr][simulator][render]") {

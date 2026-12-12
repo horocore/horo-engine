@@ -55,6 +55,10 @@ namespace Horo::Editor {
         [[nodiscard]] XRSimulatorPlayAction Draw(EditorPlayState playState, const EditorGuiContext &context);
 
     private:
+        /** @brief Drops any retained operation feedback. */
+        void ClearStatus();
+        /** @brief Preserves a failure even when its optional detail is empty. */
+        void ReportError(const Error &error);
         /** @brief Retains the result message for presentation. */
         void ResultMessage(const Result<void> &result);
         /** @brief Draws the current Play controls and returns the selected action. */
@@ -84,7 +88,9 @@ namespace Horo::Editor {
         std::weak_ptr<IXRSimulatorArtifacts> artifacts_;
         std::array<char, 256> importPath_{};
         std::array<char, 96> captureName_{};
+        XR::XRSessionId statusSession_{};
         std::string status_;
+        bool hasError_{};
         int selectedJoint_{};
     };
 }  // namespace Horo::Editor

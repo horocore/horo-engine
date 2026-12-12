@@ -678,6 +678,7 @@
     "workspace.game.simulator_unavailable": {"text": "Simülatör görünümü kullanılamıyor: Oynat seçin veya odağı ve baş izlemeyi geri getirin."},
     "workspace.xr_simulator.title": {"text": "XR Simülatörü"},
     "workspace.xr_simulator.evidence": {"text": "Simülatör — sentetik geliştirme verisi. Başlık/çalışma zamanı doğrulaması değildir."},
+    "workspace.xr_simulator.error": {"text": "XR Simülatörü bir hata bildirdi."},
     "workspace.xr_simulator.inactive": {"text": "--xr-simulator ve --xr-tracking-root ile başlatın, örnek projeyi açın ve Oynat seçin."},
     "workspace.xr_simulator.start": {"text": "Oynat"},
     "workspace.xr_simulator.run": {"text": "Oynatmaya devam et"},
