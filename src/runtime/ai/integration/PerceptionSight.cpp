@@ -475,6 +475,9 @@ namespace Horo::AI {
         if (result.pending || !listenerType.IsValid() || result.count > result.observations.size())
             return Result<void>::Failure(MakeError(AIErrors::PerceptionSpatialInvalid));
         const auto observations = std::span{result.observations}.first(result.count);
+        // Empty scans still advance memory, but have no source through which Allows can check listener retirement.
+        if (observations.empty() && filtering.ListenerPosition(result.listener).HasError())
+            return Result<void>::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         for (const auto &entry : observations) {
             if (scene.Get(entry.source).HasError() || !filtering.Allows(result.listener, entry.source, SenseTypeIds::Sight))
                 return Result<void>::Failure(MakeError(AIErrors::PerceptionEventFiltered));

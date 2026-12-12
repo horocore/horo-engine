@@ -58,6 +58,44 @@ namespace Horo::AI {
             CHECK_FALSE(retired.Value().observations[0].visible);
         }
 
+        TEST_CASE("Empty sight scans age memory only while the Gameplay listener is live", "[unit][ai][sight][lifetime]") {
+            SightScene scene;
+            CancellationSource lifetime;
+            auto listener = scene.spatial->Inputs().listeners.front();
+            listener.ownerCancellation = lifetime.Token();
+            const auto view = scene.scene->View();
+            const auto spatial = RequireFixtureValue(scene.broadphase.Publish(view, ++scene.revision, std::span{&listener, 1}, {}),
+                                                     "publish a listener without sight candidates");
+            const AgentHandle agent{AiRuntimeIncarnation::Create(9).Value(), {1, 1}};
+            auto memory = RequireFixtureValue(AIPerceptionMemory::Create(77, agent), "create listener memory");
+            const auto type = PerceptionListenerTypeId::Create(1).Value();
+            const PerceptionMemoryKey key{type, SenseTypeIds::Sight, StimulusTypeIds::Visual, ProjectPerceptionSource(scene.target)};
+            REQUIRE(memory.Observe({.key = key}, 1).HasValue());
+
+            PerceptionSight sight;
+            const Physics::PhysicsQueryEventCapability unavailable;
+            PerceptionSightBudget budget{.simulationTick = 10'000};
+            const auto result = RequireFixtureValue(sight.Begin(view, *spatial, unavailable, Frame(scene.listener), {}, budget),
+                                                    "complete an empty sight scan");
+            REQUIRE(result.count == 0);
+            REQUIRE_FALSE(result.pending);
+            SECTION("an active listener expires the old observation") {
+                REQUIRE(StagePerceptionSightAtSensePoll(view, *spatial, result, type, memory).HasValue());
+                CHECK(memory.StoredCount() == 0);
+            }
+            SECTION("retirement between capture and staging preserves the prior tick and observation") {
+                lifetime.RequestCancellation();
+                REQUIRE(view.Get(scene.listener).HasValue());
+                REQUIRE(spatial->ReadAuthorization()->IsCurrent());
+                const auto staged = StagePerceptionSightAtSensePoll(view, *spatial, result, type, memory);
+                REQUIRE(staged.HasError());
+                CHECK(staged.ErrorValue().code.Value() == AIErrors::PerceptionSpatialStale.code.Value());
+                const auto prior = memory.Find(key, 1, PerceptionSceneLiveness(*scene.scene));
+                REQUIRE(prior.HasValue());
+                CHECK(prior.Value().has_value());
+            }
+        }
+
 #if HORO_TEST_PHYSICS_NATIVE
         TEST_CASE("Sight batches canonical LOS and distinguishes overlap from blocking occlusion", "[unit][ai][sight][canonical]") {
             SightScene scene;
