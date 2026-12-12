@@ -90,6 +90,18 @@ arithmetic means. sRGB channels use a fixed 16-bit linear-light table and neares
 inverse lookup. Tangent normals use signed RGB sums normalized to unit length
 before quantization, with positive Z as the fallback for exact cancellation.
 
+`PageEncoding::Resolve` selects raw storage or zlib-wrapped DEFLATE at level 6
+for the exact target. Unsupported lossless requests fail. The effective settings
+digest includes the schema, source revision, image semantics and dimensions,
+filter and page geometry, profile limits and revision, target name, codec,
+algorithm version and encoder version. The Assets host combines this digest with
+the source, metadata, dependencies and toolchain when constructing the cook key.
+
+Encoding and decoding use disjoint, caller-owned staging. Stored length and
+digest are checked before decoding. The decoder requires complete consumption of
+the encoded stream and validates the exact raw page size and digest before the
+caller may publish a result. Receipts belong to the selected generation.
+
 One immutable cooked generation contains a root manifest and canonically ordered,
 bounded page-pack artifacts. A logical page is the independently requested and
 verified content unit; a pack is the range-addressable Assets storage unit. Pages are

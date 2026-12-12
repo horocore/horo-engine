@@ -1,9 +1,9 @@
 #include "Horo/VirtualTexture/PageExtraction.h"
 
 #include "MipFilter.h"
+#include "PageStorage.h"
 
 #include <algorithm>
-#include <functional>
 #include <limits>
 
 namespace Horo::VirtualTexture {
@@ -16,13 +16,6 @@ namespace Horo::VirtualTexture {
                                                   .deprecatedBy = std::nullopt};
 
     namespace {
-        /** @brief Avoids relational comparisons between pointers to unrelated allocations. */
-        bool Overlaps(std::span<const std::byte> left, std::span<const std::byte> right) noexcept {
-            const std::less<const std::byte *> before;
-            return !left.empty() && !right.empty() && before(left.data(), right.data() + right.size()) &&
-                   before(right.data(), left.data() + left.size());
-        }
-
         /** @brief Maps borders and the unused interior of a partial page to the same image domain. */
         std::size_t Address(const std::int64_t coordinate, const std::int64_t size, const AddressMode mode) noexcept {
             if (mode == AddressMode::Clamp)
@@ -84,7 +77,7 @@ namespace Horo::VirtualTexture {
         const auto &layout = measured.Value();
         if (output.size() < layout.outputBytes || scratch.size() < layout.scratchBytes)
             return Result<PageLayout>::Failure(MakeError(ImportErrors::Capacity, "Reserve the measured page and mip storage."));
-        if (Overlaps(output, request.pixels) || Overlaps(scratch, request.pixels) || Overlaps(output, scratch))
+        if (Detail::Overlaps(output, request.pixels) || Detail::Overlaps(scratch, request.pixels) || Detail::Overlaps(output, scratch))
             return Result<PageLayout>::Failure(MakeError(ImportErrors::InvalidSource, "Source, output and scratch must be disjoint."));
 
         Detail::Level level{request.pixels, request.width, request.height, request.format == PixelFormat::R8 ? 1U : 4U};
