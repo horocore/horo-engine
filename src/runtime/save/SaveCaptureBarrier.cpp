@@ -274,6 +274,28 @@ namespace Horo::Runtime {
         }
     }
 
+    /** @copydoc SaveCaptureBarrier::CheckQuiescenceDeadline */
+    Result<void> SaveCaptureBarrier::CheckQuiescenceDeadline(const OperationId operation) {
+        if (const auto owner = ValidateOwner(); owner.HasError())
+            return owner;
+        if (snapshot_.operation != operation || snapshot_.state != SaveBarrierState::Pending)
+            return Failure<void>(SaveErrors::OperationInvalid);
+        capturing_ = true;
+        const CaptureScope scope(capturing_);
+        ++snapshot_.revision;
+        try {
+            MeasureElapsed();
+        } catch (...) {
+            snapshot_.state = SaveBarrierState::Failed;
+            snapshot_.reason = SaveBarrierReason::CaptureFailure;
+            return Failure<void>(SaveErrors::LifecycleCallbackFailed);
+        }
+        if (snapshot_.elapsed < policy_.quiesceTimeout)
+            return Result<void>::Success();
+        ApplyFailure(SaveBarrierReason::Timeout);
+        return Failure<void>(SaveErrors::OperationDeadlineExceeded);
+    }
+
     /** @copydoc SaveCaptureBarrier::CaptureAtSafePoint */
     Result<SaveCaptureBarrierOutcome> SaveCaptureBarrier::CaptureAtSafePoint(const RuntimePhase phase,
                                                                              const SaveRuntimeGeneration generation,
@@ -282,13 +304,9 @@ namespace Horo::Runtime {
                                                                              const RuntimeSaveCaptureLimits &limits) {
         if (const auto validation = ValidateCapture(phase, generation, provenance, participants); validation.HasError())
             return Result<SaveCaptureBarrierOutcome>::Failure(validation.ErrorValue());
-        MeasureElapsed();
-        ++snapshot_.revision;
         snapshot_.epoch = provenance.epoch;
-        if (snapshot_.elapsed >= policy_.quiesceTimeout) {
-            ApplyFailure(SaveBarrierReason::Timeout);
-            return Outcome({}, MakeError(SaveErrors::OperationDeadlineExceeded));
-        }
+        if (auto deadline = CheckQuiescenceDeadline(snapshot_.operation); deadline.HasError())
+            return Outcome({}, std::move(deadline).ErrorValue());
         if (!IsReady(provenance.epoch))
             return Outcome();
         return CaptureReady(provenance, std::move(participants), limits);

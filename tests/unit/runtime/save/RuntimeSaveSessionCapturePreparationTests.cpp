@@ -274,6 +274,42 @@ namespace Horo::Runtime {
             CHECK(fixture.writer->commits == 0);
         }
 
+        TEST_CASE("Unready replacement evidence cannot extend an already started quiescence deadline",
+                  "[save][session][preparation][deadline]") {
+            PreparationFixture fixture;
+            const auto initial = fixture.provenance;
+            auto preparation = std::make_shared<OwnerPreparation>([&](const RuntimeSaveCapturePreparationContext &) {
+                auto evidence = fixture.Evidence();
+                evidence.ready = initial == fixture.provenance;
+                fixture.preparedKeys = fixture.currentKeys;
+                return Result<RuntimeSaveCapturePreparationEvidence>::Success(evidence);
+            });
+            const auto mutation = Take(fixture.barrier->BeginMutation(fixture.owners[2]));
+            const auto request = fixture.Save(preparation);
+            REQUIRE(fixture.Pump().HasValue());
+            REQUIRE(Take(fixture.barrier->Snapshot()).state == SaveBarrierState::Pending);
+            REQUIRE(fixture.barrier->EndMutation(mutation, fixture.provenance.epoch).HasValue());
+            fixture.MutateKeys();
+            fixture.clock.now = Duration::FromMilliseconds(99);
+            REQUIRE(fixture.Pump().HasValue());
+            CHECK_FALSE(request.Operation().Snapshot()->IsTerminal());
+            CHECK(fixture.captures == 0);
+            fixture.clock.now = Duration::FromMilliseconds(100);
+            const auto expired = fixture.Pump();
+            REQUIRE(expired.HasError());
+            CHECK(expired.ErrorValue().code.Value() == SaveErrors::OperationDeadlineExceeded.code.Value());
+            CHECK(request.Operation().Snapshot()->state == SaveOperationState::Failed);
+            CHECK(request.Operation().Snapshot()->commit == SaveOperationCommitOutcome::NotCommitted);
+            CHECK(fixture.captures == 0);
+            CHECK(fixture.writer->commits == 0);
+            REQUIRE(fixture.session->Acknowledge().HasValue());
+            CHECK(Take(fixture.barrier->Snapshot()).state == SaveBarrierState::Idle);
+            const auto retry = fixture.Save(fixture.Preparation());
+            fixture.Finish(retry);
+            CHECK(retry.Operation().Snapshot()->state == SaveOperationState::Completed);
+            CHECK(fixture.writer->commits == 1);
+        }
+
         TEST_CASE("Legacy Save requests quiescence immediately and preserves its admission-time deadline",
                   "[save][session][preparation][legacy][deadline]") {
             PreparationFixture fixture;
