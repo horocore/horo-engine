@@ -14,6 +14,19 @@ namespace Horo::XR::OpenXRInternal {
     struct NativeFeatureProviderIssuer final {};
 
     namespace {
+        /** @brief Keeps host validation failures inside the same result contract before and after publication. */
+        Result<void> ValidateHost(const IOpenXRCompositionFence &fence, IOpenXRGraphicsBinding &graphics, const XRSessionId session,
+                                  const XRLoaderPreflightSnapshot &preflight, const XRFeaturePlan &plan) {
+            try {
+                auto current = fence.Validate(session, preflight, plan);
+                if (current.HasError())
+                    return current;
+                return graphics.Validate(session);
+            } catch (...) {
+                return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "OpenXR host validation threw"));
+            }
+        }
+
         /** @brief Keeps an owner-lane reservation active through nested calls and exception unwinding. */
         class OwnerCallScope final {
         public:
@@ -434,9 +447,7 @@ namespace Horo::XR::OpenXRInternal {
                 ValidateXRFeaturePlan(request.plan, request.capabilities, candidate.system, request.capabilities.Revision());
             featureStatus != XRFeatureNegotiationStatus::Ok)
             return Result<void>::Failure(FeaturePlanError(featureStatus));
-        admitted = fence_->Validate(candidate, request.preflight, request.plan);
-        if (admitted.HasValue())
-            admitted = graphics_->Validate(candidate);
+        admitted = ValidateHost(*fence_, *graphics_, candidate, request.preflight, request.plan);
         if (admitted.HasValue() && candidate != request.candidate)
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         return admitted;
@@ -811,8 +822,7 @@ namespace Horo::XR::OpenXRInternal {
         if (!retainedPreflight_ || !retainedPlan_)
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         const OwnerCallScope scope{validatingOwner_};
-        const auto current = fence_->Validate(session, *retainedPreflight_, *retainedPlan_);
-        return current.HasError() ? current : graphics_->Validate(session);
+        return ValidateHost(*fence_, *graphics_, session, *retainedPreflight_, *retainedPlan_);
     }
 
     /** @copydoc OpenXRNativeSession::Session */

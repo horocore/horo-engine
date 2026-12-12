@@ -1237,6 +1237,33 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.script.enabledExtensions.size() == 1);
     }
 
+    TEST_CASE("OpenXR host validation exceptions leave creation and active borrows retryable", "[unit][xr][native]") {
+        Fixture fixture;
+        const auto request = fixture.Request();
+        const auto fail = [] {
+            throw 1;
+        };
+        SECTION("before native creation") {
+            fixture.fence.onValidate = fail;
+            RequireFailureIdentity(fixture.owner.Create(request), XRErrors::OperationUnavailable);
+            CHECK(fixture.script.liveInstances == 0);
+            CHECK(fixture.script.liveSessions == 0);
+            fixture.fence.onValidate = {};
+            REQUIRE(fixture.owner.Create(request).HasValue());
+        }
+        SECTION("while borrowing the active owner") {
+            REQUIRE(fixture.owner.Create(request).HasValue());
+            fixture.fence.onValidate = fail;
+            RequireFailureIdentity(fixture.owner.Borrow(request.candidate), XRErrors::OperationUnavailable);
+            CHECK(fixture.script.liveSessions == 1);
+            fixture.fence.onValidate = {};
+        }
+        REQUIRE(fixture.owner.Borrow(request.candidate).HasValue());
+        REQUIRE(fixture.owner.Close().HasValue());
+        CHECK(fixture.script.liveInstances == 0);
+        CHECK(fixture.script.liveSessions == 0);
+    }
+
     TEST_CASE("OpenXR invalid graphics binding and host exception roll back the instance", "[unit][xr][native]") {
         Fixture fixture;
         SECTION("native type mismatch") {
