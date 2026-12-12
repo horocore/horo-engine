@@ -96,7 +96,9 @@ A host that supplies snapshots directly must also retain that interruption
 when focus returns in the same frame. Rebuild consumers of `RawInputSnapshot`.
 Runtime UI cancels pending pointer gestures and keyboard drag alternatives
 before interpreting another activation. A fresh action in a subsequent
-frame starts with no pending drop.
+frame starts with no pending drop. Collected actions commit neutral values
+on an interrupted frame. Player ports remain ineligible for that frame, so
+a held XR action can generate a fresh edge on the next focused commit.
 
 ## Event Collection
 

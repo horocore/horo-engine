@@ -16,6 +16,11 @@ namespace Horo::Input {
             return Result<Value>::Failure(MakeError(Errors::CollectionInvalid));
         }
 
+        /** @brief A focus gain cannot authorize collected actions from an interrupted frame. */
+        [[nodiscard]] bool UninterruptedFocus(const RawInputSnapshot &raw) noexcept {
+            return raw.window.focused && !raw.focusLostThisFrame;
+        }
+
         [[nodiscard]] bool ValidValue(const CollectedActionValue &value, const ActionValueType type) noexcept {
             return std::isfinite(value.x) && std::isfinite(value.y) && std::abs(value.x) <= 1.0F && std::abs(value.y) <= 1.0F &&
                    (type == ActionValueType::Axis2D || value.y == 0.0F) &&
@@ -241,7 +246,7 @@ namespace Horo::Input {
         const auto &router = *owner->router;
         return configuration_ == router.impl_->configurationRevision && owner->AssignmentCurrent(assignment_) &&
                (!device_ || (router.Snapshot().FindGamepad(*device_) && router.PlayerForGamepad(*device_) == player_)) &&
-               !router.impl_->bindingCaptureTerminal && router.impl_->ContextEligible(context_);
+               UninterruptedFocus(router.Snapshot()) && !router.impl_->bindingCaptureTerminal && router.impl_->ContextEligible(context_);
     }
 
     /** @copydoc InputActionCollection::ReadPlayerAssignmentRevision */
@@ -448,7 +453,7 @@ namespace Horo::Input {
         if (auto frame = owner->ValidateFrame(serial_); frame.HasError())
             return frame;
         auto *raw = owner->candidate;
-        owner->CommitValues(raw->window.focused);
+        owner->CommitValues(UninterruptedFocus(*raw));
         owner->router->CommitRawFrame(*raw);
         serial_ = 0;
         return Result<void>::Success();

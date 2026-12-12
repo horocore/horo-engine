@@ -136,9 +136,17 @@ namespace {
     TEST_CASE("Fixed ticks receive only committed controller movement from a simulator replay",
               "[xr][simulator][bindings][gameplay]") {
         BoundHost host;
-        auto cancelled = host.Controls();
-        cancelled.actions[0].x = -1.0F;
-        const std::array steps{cancelled, host.Controls()};
+        enum class CutoffMode {
+            Cancel,
+            LoseFocus,
+            RecoverInFrame,
+            Commit
+        };
+        const auto interrupted = GENERATE(CutoffMode::Cancel, CutoffMode::LoseFocus, CutoffMode::RecoverInFrame);
+        CAPTURE(interrupted);
+        auto first = host.Controls();
+        first.actions[0].x = -1.0F;
+        const std::array steps{first, host.Controls()};
         const auto scenario = XRSimulatorScenario::Create({.steps = steps, .bindings = host.Fingerprint()});
         REQUIRE(scenario.HasValue());
         REQUIRE(host.runtime->LoadScenario(scenario.Value()).HasValue());
@@ -152,13 +160,17 @@ namespace {
         const auto projection = XRInputProjection::Create(port.Value(), session, *host.candidate->Current(), revision);
         REQUIRE(projection.HasValue());
         Input::GameplayInputFrameBuilder commands{host.action.id, {}, {}, {}};
-        const auto collect = [&](const Input::FrameNumber serial, const bool commit) {
+        const auto collect = [&](const Input::FrameNumber serial, const CutoffMode mode) {
             const auto tick = host.runtime->Tick(Cutoff(serial));
             REQUIRE(tick.HasValue());
             REQUIRE(tick.Value().consumed);
             const auto *snapshot = host.runtime->Tracking();
             REQUIRE(snapshot);
             host.collector.BeginFrame(serial);
+            if (mode == CutoffMode::LoseFocus || mode == CutoffMode::RecoverInFrame)
+                host.collector.SetWindowState({.focused = false});
+            if (mode == CutoffMode::RecoverInFrame || mode == CutoffMode::Commit)
+                host.collector.SetWindowState({.focused = true});
             const auto &raw = host.collector.Commit();
             auto opened = port.Value().Begin(raw);
             REQUIRE(opened.HasValue());
@@ -167,18 +179,20 @@ namespace {
                         .Append(*snapshot, session, snapshot->Revision(), snapshot->WorldOriginRevision(), revision, frame)
                         .HasValue());
             CHECK_FALSE(port.Value().ReadCollectedAxis(host.action.id).has_value());
-            if (commit) {
-                REQUIRE(frame.Commit().HasValue());
-            } else {
+            if (mode == CutoffMode::Cancel) {
                 REQUIRE(frame.Cancel().HasValue());
                 host.router.BeginFrame(raw);
+            } else {
+                REQUIRE(frame.Commit().HasValue());
+                CHECK(port.Value().RoutingEligible() == (mode == CutoffMode::Commit));
+                CHECK(port.Value().ReadCollectedAxis(host.action.id).has_value() == (mode == CutoffMode::Commit));
             }
             commands.Capture(host.router, host.context, player);
         };
 
-        collect(1, false);
+        collect(1, interrupted);
         CHECK(commands.Consume(41) == Input::GameplayInputFrame{.tick = 41});
-        collect(2, true);
+        collect(2, CutoffMode::Commit);
         // Exhaust the replay before the fixed update. Only the committed typed command may supply movement.
         const auto exhausted = host.runtime->Tick(Cutoff(3));
         REQUIRE(exhausted.HasValue());
