@@ -628,6 +628,33 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.script.destroys == 1);
     }
 
+    TEST_CASE("OpenXR confirms release without publishing a compositor receipt after revocation", "[unit][xr][native][swapchain]") {
+        SwapchainFixture fixture;
+        fixture.Create();
+        const auto previous = fixture.Import();
+        fixture.images.complete = true;
+        const auto revokeSession = GENERATE(false, true);
+        fixture.script.onRelease = [&] {
+            fixture.session.script.stale = revokeSession;
+            fixture.images.stale = !revokeSession;
+        };
+
+        REQUIRE(fixture.owner.PollRelease().Value());
+        CHECK(fixture.owner.Phase() == NativeSwapchainPhase::Available);
+        CHECK(fixture.script.releases == 1);
+        fixture.session.script.stale = false;
+        fixture.images.stale = false;
+        fixture.script.onRelease = {};
+        CHECK(fixture.owner.BorrowReleased(previous.image).HasError());
+
+        const auto next = fixture.Import();
+        REQUIRE(fixture.owner.PollRelease().Value());
+        CHECK(fixture.owner.BorrowReleased(next.image).HasValue());
+        CHECK(fixture.script.releases == 2);
+        REQUIRE(fixture.owner.Close().Value());
+        CHECK(fixture.script.releases == 2);
+    }
+
     TEST_CASE("OpenXR drains a native acquisition revoked before image publication", "[unit][xr][native][swapchain]") {
         SwapchainFixture fixture;
         fixture.Create();

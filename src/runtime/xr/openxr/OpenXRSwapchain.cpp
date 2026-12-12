@@ -731,13 +731,18 @@ namespace Horo::XR::OpenXRInternal {
             if (result == XR_SUCCESS)
                 RecordOutcome(NativeSwapchainMetricOutcome::ReleaseCompleted);
         }
-        releasedImage_ = lost_ || imageProtocolFault_ || result == XR_SESSION_LOSS_PENDING ? XRSwapchainImageId{} : acquisition_.image;
+        const auto released = acquisition_.image;
+        releasedImage_ = {};
         acquisition_ = {};
         retireRequested_ = false;
         phase_ = NativeSwapchainPhase::Available;
         if (result == XR_SESSION_LOSS_PENDING)
             return Result<bool>::Failure(
                 RecordPendingSessionLoss(NativeSwapchainMetricOutcome::ReleaseLossPending, "release swapchain image"));
+        // Confirm cleanup independently of whether this release can authorize compositor submission.
+        if (released.IsValid() && CheckCurrent().HasValue() && phase_ == NativeSwapchainPhase::Available &&
+            request_.target == released.target && generation_ == released.slot.generation)
+            releasedImage_ = released;
         return Result<bool>::Success(true);
     }
 
