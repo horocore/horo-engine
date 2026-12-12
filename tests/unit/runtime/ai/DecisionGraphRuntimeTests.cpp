@@ -1,4 +1,5 @@
 #include "DecisionGraphCompilerTestSupport.h"
+#include "Horo/AI/AIReplayEvidence.h"
 
 #include <algorithm>
 #include <catch2/generators/catch_generators.hpp>
@@ -60,6 +61,65 @@ namespace Horo::AI {
             CHECK(terminal.state == AiTaskState::Succeeded);
             CHECK(trace.DroppedRecords() == 0);
             CheckTraceReplay(sources, trace, {});
+        }
+
+        TEST_CASE("Decision replay locates the first changed operation in the original trace", "[ai][decision-graph-runtime][replay]") {
+            Fixture fixture;
+            auto source = TransitionChain(1);
+            auto &machine = std::get<StateMachineAssetDescriptor>(source.body);
+            const std::array events{MakeIdentity<StateMachineEventId>(1)};
+            // External events apply only to the first transition of a step.
+            auto alternative = machine.transitions.front();
+            alternative.id = Node(500);
+            alternative.event = events.front();
+            alternative.priority = 1;
+            machine.transitions.push_back(alternative);
+            const auto plan = fixture.Compile(std::span{&source, 1}, 1);
+
+            AiReplayManifest manifest;
+            manifest.decisionSubject = MakeIdentity<AgentId>(1);
+            manifest.boundaries[static_cast<std::size_t>(AiReplayBoundary::Decision)] = {AiReplayCoverage::Deterministic,
+                                                                                         DecisionTraceHeader::CurrentVersion,
+                                                                                         plan->Digest()};
+            const auto capture = [&](DecisionStepTrace &trace, std::span<const StateMachineEventId> input, bool cancel = false) {
+                auto instance = fixture.Instance(plan);
+                const auto snapshot = fixture.blackboard->Snapshot();
+                REQUIRE(snapshot.HasValue());
+                if (cancel)
+                    fixture.cancellation.RequestCancellation();
+                REQUIRE(instance->StepWithTrace({1, fixture.binding, snapshot.Value(), input}, trace).HasValue());
+                AiReplayTick tick{.tick = 1};
+                tick.decision =
+                    AiReplayDecisionObservation{manifest.decisionSubject, fixture.binding, snapshot.Value().CapturedRevision(), &trace};
+                return tick;
+            };
+            DecisionStepTrace baseline, candidate;
+            const std::array recorded{capture(baseline, {})};
+            const auto compare = [&](const AiReplayTick &tick) {
+                const auto difference = CompareAiReplayEvidence(manifest, recorded, manifest, std::span{&tick, 1});
+                REQUIRE(difference.HasValue());
+                REQUIRE(difference.Value());
+                CHECK(difference.Value()->boundary == AiReplayBoundary::Decision);
+                return difference.Value()->decisionRecordIndex;
+            };
+            SECTION("a different committed edge reaches the same terminal state") {
+                const auto index = compare(capture(candidate, events));
+                REQUIRE(index == 0);
+                CHECK(baseline.Header().outcome == candidate.Header().outcome);
+                CHECK(baseline.Records()[*index].node == Node(200));
+                CHECK(candidate.Records()[*index].node == alternative.id);
+            }
+            SECTION("cancelled evaluation has no first record") {
+                CHECK(compare(capture(candidate, {}, true)) == 0);
+                CHECK(candidate.Records().empty());
+            }
+            SECTION("different owner generation with identical operations has no record mismatch") {
+                ++fixture.binding.schemaGeneration;
+                auto replacement = BlackboardInstance::Create(fixture.binding, fixture.schema);
+                REQUIRE(replacement.HasValue());
+                fixture.blackboard = std::move(replacement).Value();
+                CHECK_FALSE(compare(capture(candidate, {})));
+            }
         }
 
         TEST_CASE("Decision traces retain an initially terminal HSM leaf after its path closes", "[ai][decision-graph-runtime][trace]") {
