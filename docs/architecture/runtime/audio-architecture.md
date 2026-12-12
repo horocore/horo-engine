@@ -1656,6 +1656,14 @@ on control. The host resolves the material type and pins the table during
 queries. Providers copy bands off callback without allocation and discard
 invalid or stale generations. The record excludes Physics state and generations.
 
+`AudioRaycastOcclusion` provides the single-segment baseline on a non-rendering
+control owner. The acoustic ledger selects candidates by priority and budget.
+The host invokes `QueryPhysics` once during its approved query phase. Coincident
+endpoints are clear. On the next control update, missing or mismatched responses
+expire and follow the configured hold and neutral fallback. The adapter exposes
+a smoothed linear gain and the last accepted material reference for control
+extraction. A new source or listener generation cannot inherit the prior hit.
+
 Occlusion, obstruction, and diffraction are not computed by the audio runtime.
 Packages may provide an occlusion service that runs during scene extraction or a
 non-real-time audio update phase:
