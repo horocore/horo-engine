@@ -92,6 +92,40 @@ namespace Horo::Physics::StateTest {
         CHECK(SamePublication(fixture.world->PublishedTick(), edited));
     }
 
+    TEST_CASE("Real Physics restore rechecks pending scene retirement before swapping the native owner",
+              "[physics][native][state][retirement]") {
+        WorldFixture fixture;
+        static_cast<void>(fixture.Configure());
+        auto checkpoint = fixture.Capture();
+        fixture.Advance();
+        const auto current = fixture.world->PublishedTick();
+        auto restore = Take(fixture.world->PrepareStateRestore(checkpoint));
+        const auto body = fixture.bodies[1].body;
+        auto group = Take(fixture.world->PrepareSceneGroup({}, {}));
+        Check(group->PrepareRetirement(std::array{body}, {}, {}));
+        Test::RequireError(restore.ValidatePublication(), PhysicsErrors::InvalidState);
+        CHECK(SamePublication(fixture.world->PublishedTick(), current));
+        REQUIRE(fixture.world->ReadSceneBodyReconciliation(body).HasValue());
+        Check(group->ValidatePublication());
+
+        SECTION("Aborting the group permits a fresh validation of the same restore") {
+            group.reset();
+            Check(restore.ValidatePublication());
+            restore.Publish();
+            CHECK(fixture.world->PublishedTick().completedTick == checkpoint->World().completedTick);
+            CHECK(fixture.world->PublishedTick().publicationRevision == current.publicationRevision + 1);
+            REQUIRE(fixture.world->ReadSceneBodyReconciliation(body).HasValue());
+        }
+        SECTION("Publishing the group permanently invalidates the old restore") {
+            group->Publish();
+            const auto retired = fixture.world->PublishedTick();
+            REQUIRE(retired.publicationRevision == current.publicationRevision + 1);
+            Test::RequireError(restore.ValidatePublication(), PhysicsErrors::CapabilityStale);
+            CHECK(SamePublication(fixture.world->PublishedTick(), retired));
+            Test::RequireError(fixture.world->ReadSceneBodyReconciliation(body), PhysicsErrors::HandleStale);
+        }
+    }
+
     TEST_CASE("Real Physics snapshot slots reject capacity without overwriting old leases and recycle only after their readers drop",
               "[physics][native][state][slots]") {
         WorldFixture fixture;

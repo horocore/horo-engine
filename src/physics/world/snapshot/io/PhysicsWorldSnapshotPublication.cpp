@@ -13,6 +13,9 @@ namespace Horo::Physics::Detail {
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (world->stepping || world->commandCount != 0 || world->queryBatch.pending)
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
+        // A retirement-only group still borrows this native owner even when the topology fingerprint is unchanged.
+        if (HasPendingCanonicalSceneBodies(world->native))
+            return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState, "Finish or abort the pending scene group first."));
         return Result<void>::Success();
     }
 
