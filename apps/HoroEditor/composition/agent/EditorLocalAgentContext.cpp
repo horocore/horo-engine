@@ -202,8 +202,12 @@ namespace Horo::Editor {
                                                                                       std::shared_ptr<Security::SecureRandomSource> entropy,
                                                                                       std::stop_token stop) {
         using namespace Agent;
-        if (!snapshot.document || !snapshot.observation)
+        if (!snapshot.document || !snapshot.observation || snapshot.lifetime == CancellationToken{} ||
+            project.cancellation == CancellationToken{})
             return Result<EditorLocalAgentContext>::Failure(MakeError(Application::CodeQueryErrors::Invalid));
+        // The shared diagnostic query also serves build output, whose row limit is higher.
+        if (snapshot.messages.size() > AgentEditorDiagnosticsSnapshot::MaximumMessages)
+            return Result<EditorLocalAgentContext>::Failure(MakeError(Application::CodeQueryErrors::Capacity));
         auto current = [lifetime = snapshot.lifetime] {
             return !lifetime.IsCancellationRequested();
         };

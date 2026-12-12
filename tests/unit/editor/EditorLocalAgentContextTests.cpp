@@ -603,6 +603,35 @@ namespace Horo::Editor {
         CHECK(model.sent.front().text == text);
     }
 
+    TEST_CASE("Editor diagnostic attachments require both owners and respect the document message limit",
+              "[unit][agent][context][mcp][editor_diagnostics]") {
+        CancellationSource report;
+        CancellationSource workspace;
+        Platform::ProjectReadContext project{"project", 3, workspace.Token(), std::chrono::steady_clock::now() + std::chrono::minutes{1}};
+        AgentEditorDiagnosticsSnapshot snapshot{.document = 70, .observation = 2, .lifetime = report.Token()};
+        snapshot.messages.assign(AgentEditorDiagnosticsSnapshot::MaximumMessages, "Invalid edge");
+        const auto prepare = [&] {
+            return EditorLocalAgentContext::PrepareEditorDiagnostics(snapshot, project, 51, std::make_shared<Mcp::Test::Entropy>(), {});
+        };
+        SECTION("the report cannot be retired") {
+            snapshot.lifetime = {};
+        }
+        SECTION("the workspace cannot be retired") {
+            project.cancellation = {};
+        }
+        SECTION("one extra diagnostic still fits the shared build query budget") {
+            REQUIRE(prepare().HasValue());
+            snapshot.messages.emplace_back("Additional finding");
+            const auto oversized = prepare();
+            REQUIRE(oversized.HasError());
+            CHECK(oversized.ErrorValue().code.Value() == Application::CodeQueryErrors::Capacity.code.Value());
+            return;
+        }
+        const auto missingOwner = prepare();
+        REQUIRE(missingOwner.HasError());
+        CHECK(missingOwner.ErrorValue().code.Value() == Application::CodeQueryErrors::Invalid.code.Value());
+    }
+
     TEST_CASE("Active editor diagnostics remain scoped to the reviewed report and its owner witness",
               "[unit][agent][context][mcp][editor_diagnostics]") {
         CancellationSource report;
