@@ -163,7 +163,8 @@ namespace Horo::XR {
             composed.positionMeters = ComposeVector(first.positionMeters, second.positionMeters, second.orientation);
             if (const auto orientationValidity = CombinedValidity(first.orientation.validity, second.orientation.validity);
                 orientationValidity != XRPoseComponentValidity::Invalid) {
-                composed.orientation = {.value = *second.orientation.value * *first.orientation.value, .validity = orientationValidity};
+                const auto rotation = (*second.orientation.value * *first.orientation.value).Normalized();
+                composed.orientation = {.value = rotation, .validity = orientationValidity};
             }
             composed.linearVelocityMetersPerSecond = ComposeLinearVelocity(first, second);
             composed.angularVelocityRadiansPerSecond =

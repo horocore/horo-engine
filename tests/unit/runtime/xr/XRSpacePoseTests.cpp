@@ -264,6 +264,26 @@ namespace Horo::XR {
         REQUIRE(composed.Value().Time() == first.Value().Time());
     }
 
+    TEST_CASE("XR coordinate composition keeps admitted rotations normalized", "[unit][xr][space-pose]") {
+        const auto session = Session();
+        const auto origin = MakeGeneration<XRWorldOriginRevision>(9);
+        auto firstDescriptor = Descriptor(session);
+        firstDescriptor.components.orientation = Tracked(Math::Quaternion{0, 0, 0, 1.00004F});
+        auto secondDescriptor = firstDescriptor;
+        secondDescriptor.source = firstDescriptor.target;
+        secondDescriptor.target = Space(session, XRSpaceKind::World, 3);
+        const auto first = XRPoseSample::Create(firstDescriptor, session, origin);
+        const auto second = XRPoseSample::Create(secondDescriptor, session, origin);
+        REQUIRE(first.HasValue());
+        REQUIRE(second.HasValue());
+        const std::array chain{first.Value(), second.Value()};
+        const auto composed = ComposeXRSpaceTransforms(chain, session, origin);
+        REQUIRE(composed.HasValue());
+        CHECK(composed.Value().Components().orientation.value == Math::Quaternion::Identity());
+        CHECK(composed.Value().Components().orientation.validity == XRPoseComponentValidity::Tracked);
+        CHECK(composed.Value().Time() == first.Value().Time());
+    }
+
     TEST_CASE("XR coordinate chains reject gaps time conflicts and bounded overflow", "[unit][xr][space-pose]") {
         const auto session = Session();
         const auto origin = MakeGeneration<XRWorldOriginRevision>(9);
