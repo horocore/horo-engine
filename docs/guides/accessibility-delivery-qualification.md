@@ -408,8 +408,14 @@ remain pending.
 `UiAccessibilityReviewLog` is an independent opt-in 64-record journal, not a speech
 queue or native adapter. Text recording requires separate consent, oversized text
 is omitted whole and policy changes scrub old rows. It consumes the exact adopted
-publisher storage lease; equal numeric revisions are insufficient. It never
-acknowledges speech. Extension forms already export accessible metadata; that
+publisher storage lease; equal numeric revisions are insufficient. Announcement
+rows include occurrence ID and priority even with text capture disabled. If a
+semantic delta overflows, record the journal before acknowledging speech to
+include pending occurrences from that revision in FIFO order. Older queued
+occurrences are excluded. Recording never acknowledges speech. Rebuild consumers
+of `UiAccessibilityReviewEntry` and `UiAccessibilityReviewLog` for the added fields.
+
+Extension forms already export accessible metadata; that
 does not supply default metadata for all built-in shared controls.
 
 The editor Contrast Checker's opt-in control inspection shows the last 12

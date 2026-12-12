@@ -20,13 +20,16 @@ namespace Horo::Runtime::Ui {
 
         /** @brief Copies one validated event under the journal's text disclosure policy. */
         UiAccessibilityReviewEntry BuildEntry(const UiAccessibilitySnapshot &snapshot, const UiAccessibilityChangePublisher &publisher,
-                                              const UiAccessibilityChange &change, const bool captureText) {
+                                              const UiAccessibilityChange &change, const bool captureText,
+                                              const UiAccessibilityAnnouncement *retained = nullptr) {
             UiAccessibilityReviewEntry entry{.instance = snapshot.Descriptor().instance,
                                              .canvas = snapshot.Descriptor().canvas,
                                              .revision = publisher.Revision(),
                                              .kind = change.kind,
                                              .node = change.node,
-                                             .properties = change.properties};
+                                             .properties = change.properties,
+                                             .announcement = change.announcement,
+                                             .policy = change.policy};
             std::string_view text;
             if (change.kind != UiAccessibilityChangeKind::Removed && change.node.IsValid()) {
                 const auto node = snapshot.Get(change.node).Value();
@@ -42,7 +45,7 @@ namespace Horo::Runtime::Ui {
             }
             if (captureText) {
                 if (change.kind == UiAccessibilityChangeKind::Announcement)
-                    text = publisher.Text(change.text);
+                    text = retained ? publisher.AnnouncementText(retained->cursor) : publisher.Text(change.text);
                 CopyText(text, entry.text, entry.textBytes, entry.textOmitted);
             }
             return entry;
@@ -108,7 +111,21 @@ namespace Horo::Runtime::Ui {
         }
         for (const auto &change : changes)
             Append(BuildEntry(snapshot, publisher, change, captureText_), current);
-        return Result<std::size_t>::Success(changes.size());
+        auto observed = changes.size();
+        if (publisher.Status() == UiAccessibilityChangeStatus::Resynchronize) {
+            // Overflow suppresses previews. Older queued occurrences belong to earlier publications.
+            for (const auto &event : publisher.Announcements()) {
+                if (event.revision != current.revision || event.state != UiAccessibilityAnnouncementState::Pending)
+                    continue;
+                const UiAccessibilityChange preview{.kind = UiAccessibilityChangeKind::Announcement,
+                                                     .node = event.node,
+                                                     .announcement = event.id,
+                                                     .policy = event.policy};
+                Append(BuildEntry(snapshot, publisher, preview, captureText_, &event), current);
+                ++observed;
+            }
+        }
+        return Result<std::size_t>::Success(observed);
     }
 
     /** @copydoc UiAccessibilityReviewLog::Size */

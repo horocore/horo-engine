@@ -112,6 +112,73 @@ namespace Horo::Runtime::Ui {
         REQUIRE(log.Entry(0) == nullptr);
     }
 
+    TEST_CASE("Accessibility QA preserves announcement identity and priority without text consent",
+              "[runtime_ui][accessibility][review]") {
+        auto tree = MakeTree();
+        auto extractor = MakeExtractor(tree);
+        ProjectionFixture fixture;
+        const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
+        const std::array events{
+            UiAccessibilityAnnouncementInput{{11}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Polite, {"Ready", {}}},
+            UiAccessibilityAnnouncementInput{{12}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Assertive, {"Busy", {}}}};
+        for (const auto budget : {1U, 8U}) {
+            auto publisher = MakePublisher(tree, {.changes = budget});
+            REQUIRE(publisher.Publish(first, events).HasValue());
+            UiAccessibilityReviewLog log;
+            log.SetEnabled(true);
+            const auto offset = budget == 1 ? 1U : 4U;
+            REQUIRE(log.Record(first, publisher).Value() == offset + events.size());
+            for (std::size_t index = 0; index < events.size(); ++index) {
+                const auto *entry = log.Entry(offset + index);
+                REQUIRE(entry);
+                CHECK(entry->announcement == events[index].id);
+                CHECK(entry->policy == events[index].policy);
+                CHECK(entry->Name().empty());
+                CHECK(entry->Text().empty());
+            }
+        }
+    }
+
+    TEST_CASE("Accessibility QA records only newly retained announcements when the semantic delta overflows",
+              "[runtime_ui][accessibility][review]") {
+        auto tree = MakeTree();
+        auto extractor = MakeExtractor(tree);
+        auto publisher = MakePublisher(tree, {.changes = 1});
+        ProjectionFixture fixture;
+        const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
+        std::array events{UiAccessibilityAnnouncementInput{{1}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Polite,
+                                                           {"Ready", {}}}};
+        REQUIRE(publisher.Publish(first, events).HasValue());
+        REQUIRE(publisher.Status() == UiAccessibilityChangeStatus::Resynchronize);
+        UiAccessibilityReviewLog log;
+        log.SetEnabled(true, true);
+        REQUIRE(log.Record(first, publisher).Value() == 2);
+        CHECK(log.Entry(0)->kind == UiAccessibilityChangeKind::Resynchronize);
+        CHECK(log.Entry(1)->kind == UiAccessibilityChangeKind::Announcement);
+        CHECK(log.Entry(1)->Text() == "Ready");
+
+        fixture.nodes[0].name = {"New menu", UiAccessibilityTextSource::ResolvedMessage};
+        const auto second = extractor.Extract(tree, Descriptor(tree, 2), fixture.View()).Value();
+        events[0].id = {2};
+        events[0].text.text = "Busy";
+        REQUIRE(publisher.Publish(second, events).HasValue());
+        REQUIRE(publisher.Status() == UiAccessibilityChangeStatus::Resynchronize);
+        const auto before = accessibilityAllocations.load();
+        const auto recorded = log.Record(second, publisher);
+        const auto after = accessibilityAllocations.load();
+        CHECK(before == after);
+        REQUIRE(recorded.Value() == 2);
+        CHECK(log.Entry(3)->Name() == "New menu");
+        CHECK(log.Entry(3)->Text() == "Busy");
+        CHECK(log.Record(second, publisher).Value() == 0);
+        REQUIRE(publisher.Announcements().size() == 2);
+        REQUIRE(publisher.Acknowledge(publisher.Announcements().back().cursor).HasValue());
+        CHECK(log.Entry(1)->Text() == "Ready");
+        CHECK(log.Entry(3)->Text() == "Busy");
+        log.Clear();
+        CHECK(log.Record(second, publisher).Value() == 1);
+    }
+
     TEST_CASE("Accessibility QA journal overwrites only diagnostics within its fixed capacity", "[runtime_ui][accessibility][review]") {
         auto tree = MakeTree();
         auto extractor = MakeExtractor(tree, 3);
