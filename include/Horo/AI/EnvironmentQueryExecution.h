@@ -272,7 +272,8 @@ namespace Horo::AI {
     /** @brief Scene-owner execution of one admitted tactical query with at most one retained provider result.
      * @details Admit during AiDecisionEvaluate, then call Sync and Advance on later ticks in that order.
      * The caller owns scheduling across queries and issues fresh allowances once per tick. Destruction,
-     * cancellation and publication all run on the same owner lane.
+     * cancellation and publication all run on the same owner lane. Reentrant Sync and Advance calls during
+     * those phases are ignored. Provider callbacks can still request cancellation.
      */
     class QueryExecution final {
     public:
@@ -401,6 +402,7 @@ namespace Horo::AI {
         std::uint64_t lastAdvance_{};
         std::size_t nextTest_{};
         std::size_t testWorkUnits_{1};
+        bool inPhase_{};
         bool generated_{};
         bool pending_{};
         bool cancelled_{};

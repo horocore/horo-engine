@@ -16,6 +16,23 @@
 
 namespace Horo::AI {
     namespace {
+        /** @brief Prevents provider callbacks from advancing the owner clock, including during nested cancellation. */
+        class QueryPhaseGuard final {
+        public:
+            explicit QueryPhaseGuard(bool &active) noexcept : active_(active), previous_(std::exchange(active, true)) {}
+
+            ~QueryPhaseGuard() {
+                active_ = previous_;
+            }
+
+            QueryPhaseGuard(const QueryPhaseGuard &) = delete;
+            QueryPhaseGuard &operator=(const QueryPhaseGuard &) = delete;
+
+        private:
+            bool &active_;
+            bool previous_;
+        };
+
         /** @brief Bounds native diagnostic reads before constructing their owned representation. */
         std::string_view ExceptionText(const std::exception &error) noexcept {
             const char *text = error.what();
@@ -394,8 +411,10 @@ namespace Horo::AI {
 
     /** @brief Revokes accepted work before terminal publication or adapter destruction. */
     void QueryExecution::StopTest() noexcept {
-        if (std::exchange(pending_, false))
+        if (std::exchange(pending_, false)) {
+            const QueryPhaseGuard guard{inPhase_};
             source_->CancelTest();
+        }
     }
 
     void QueryExecution::RecordGenerationFailure(Error error) {
@@ -501,6 +520,7 @@ namespace Horo::AI {
     void QueryExecution::Advance(const std::uint64_t tick, const QueryExecutionBudget budget) {
         if (!CanAdvance(tick))
             return;
+        const QueryPhaseGuard guard{inPhase_};
         lastAdvance_ = tick;
         if (StopIfInvalidated())
             return;
@@ -526,7 +546,7 @@ namespace Horo::AI {
 
     /** @copydoc QueryExecution::CanAdvance */
     bool QueryExecution::CanAdvance(const std::uint64_t tick) const noexcept {
-        return !published_ && !cancelled_ && !result_.error && !pending_ && tick == lastSync_ && tick > lastAdvance_;
+        return !inPhase_ && !published_ && !cancelled_ && !result_.error && !pending_ && tick == lastSync_ && tick > lastAdvance_;
     }
 
     /** @brief Gives cancellation precedence when the adapter revokes authority during its input check. */
@@ -616,8 +636,9 @@ namespace Horo::AI {
 
     /** @copydoc QueryExecution::Sync */
     bool QueryExecution::Sync(const std::uint64_t tick, const bool finishEarly) {
-        if (published_ || tick <= settings_.submittedTick || tick <= lastSync_)
+        if (inPhase_ || published_ || tick <= settings_.submittedTick || tick <= lastSync_)
             return false;
+        const QueryPhaseGuard guard{inPhase_};
         ValidateTickSequence(tick);
         lastSync_ = tick;
         if (const auto reason = InputInvalidation())

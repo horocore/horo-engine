@@ -1737,7 +1737,18 @@ namespace Horo::AI {
             probe.ready = false;
 
             auto expected = QueryExecutionStatus::PartialSuccess;
+            bool nestedPublication{};
             SECTION("retirement preserves current input authority") {}
+            SECTION("retirement cannot admit another provider request before publication") {
+                probe.onCancel = [&] {
+                    query->Advance(7, {budget, budget, budget});
+                };
+            }
+            SECTION("retirement cannot publish a nested deadline result") {
+                probe.onCancel = [&] {
+                    nestedPublication = query->Sync(8);
+                };
+            }
             SECTION("provider input becomes stale during retirement") {
                 expected = QueryExecutionStatus::StaleInputs;
                 probe.onCancel = [&] {
@@ -1757,12 +1768,44 @@ namespace Horo::AI {
                 };
             }
             REQUIRE(query->Sync(7, true));
+            CHECK_FALSE(nestedPublication);
             REQUIRE(query->Published());
+            CHECK(query->Published()->publicationTick == 7);
+            CHECK(probe.attempts == 2);
             CHECK(query->Published()->evaluated == 1);
             CHECK(query->Published()->status == expected);
             CHECK(query->Published()->winners.size() == (expected == QueryExecutionStatus::PartialSuccess ? 1 : 0));
             CHECK_FALSE(query->Sync(8));
             CHECK(probe.cancelled == 1);
+        }
+
+        TEST_CASE("EQS cancellation publishes only on the next owner sync despite provider reentry", "[unit][ai][eqs][execution]") {
+            auto scene = MakeScene();
+            ExecutionProbe probe;
+            auto query = MakeExecution(probe, *scene);
+            bool nestedPublication{};
+            const auto trySync = [&] {
+                nestedPublication = query->Sync(8);
+            };
+            SECTION("during provider admission") {
+                probe.onTestStart = trySync;
+            }
+            SECTION("during explicit cancellation") {
+                probe.onCancel = trySync;
+            }
+            AiWorkBudget budget{32};
+            REQUIRE_FALSE(query->Sync(5));
+            query->Advance(5, {budget, budget, budget});
+            query->Cancel();
+            CHECK_FALSE(nestedPublication);
+            CHECK_FALSE(query->Published());
+            REQUIRE(query->Sync(6));
+            REQUIRE(query->Published());
+            CHECK(query->Published()->publicationTick == 6);
+            CHECK(query->Published()->status == QueryExecutionStatus::Cancelled);
+            CHECK_FALSE(query->Sync(7));
+            CHECK(probe.cancelled == 1);
+            CHECK(probe.polls == 0);
         }
 
         TEST_CASE("EQS retains pending work and retires it exactly once on cancellation or staleness", "[unit][ai][eqs][execution]") {
