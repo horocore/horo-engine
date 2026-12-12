@@ -243,7 +243,7 @@ namespace Horo::AI {
             PopulationProbes probes;
             auto snapshot = population.runtime.Snapshot();
             REQUIRE(snapshot.HasValue());
-            REQUIRE(snapshot.Value().Agents().size() == Population::Count);
+            REQUIRE(snapshot.Value().Agents().size() == population.agents.size());
             for (const auto &agent : snapshot.Value().Agents()) {
                 auto probe = std::make_shared<SchedulerTestSupport::Probe>();
                 probe->remaining = 3;
@@ -313,6 +313,54 @@ namespace Horo::AI {
             for (const auto &probe : probes)
                 CHECK(probe->cancelled == 1);
             ExpectError(population.runtime.TaskSchedulerAtSafePoint(), AIErrors::RuntimeUnavailable);
+            jobs.Shutdown(ShutdownPolicy::Drain);
+        }
+
+        TEST_CASE("AI reference population shutdown retires pending intents and unscheduled agents before dispatch",
+                  "[ai][qualification][scale][lifecycle]") {
+            const AiTaskSchedulerSettings settings{.mode = AiSchedulingMode::BestEffort};
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            Population population{settings.maximumAgents};
+            REQUIRE(population.runtime.ConfigureTaskSchedulerAtSafePoint(jobs, settings).HasValue());
+            auto image = std::make_shared<int>(1);
+            const std::weak_ptr<int> registeredImage = image;
+            const auto probes = RegisterPopulationDecisions(population, image);
+            image.reset();
+            REQUIRE_FALSE(registeredImage.expired());
+
+            const auto capability = population.runtime.CapabilityAtSafePoint();
+            const auto snapshot = population.runtime.Snapshot();
+            REQUIRE(snapshot.HasValue());
+            const auto agents = snapshot.Value().Agents();
+            std::vector<TaskHandle> tasks;
+            tasks.reserve(agents.size());
+            for (const auto &agent : agents) {
+                const auto task = capability.StartTask(agent.handle, {.task = MakeIdentity<TaskId>(41)});
+                REQUIRE(task.HasValue());
+                tasks.push_back(task.Value());
+            }
+
+            const auto scheduler = population.runtime.TaskSchedulerAtSafePoint();
+            REQUIRE(scheduler.HasValue());
+            const auto evaluated = scheduler.Value()->EvaluateAtDecision(1);
+            REQUIRE(evaluated.HasValue());
+            REQUIRE(evaluated.Value().evaluated == settings.evaluationsPerTick);
+            REQUIRE(evaluated.Value().evaluated < agents.size());
+            const auto pending = std::accumulate(probes.begin(), probes.end(), std::size_t{}, [](const auto total, const auto &probe) {
+                return total + probe->intents;
+            });
+            REQUIRE(pending == settings.evaluationsPerTick);
+
+            population.runtime.BeginShutdown();
+            population.runtime.BeginShutdown();
+            CHECK(registeredImage.expired());
+            ExpectError(population.runtime.TaskSchedulerAtSafePoint(), AIErrors::RuntimeUnavailable);
+            for (std::size_t index = 0; index < agents.size(); ++index) {
+                CHECK(probes[index]->cancelled == 1);
+                CHECK(probes[index]->intents == 0);
+                CHECK(probes[index]->committed == 0);
+                ExpectError(capability.CompleteTask(agents[index].handle, tasks[index]), AIErrors::RuntimeUnavailable);
+            }
             jobs.Shutdown(ShutdownPolicy::Drain);
         }
 
