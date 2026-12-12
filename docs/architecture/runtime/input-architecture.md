@@ -347,6 +347,9 @@ context or binding revision, a backwards sample clock, an assignment change in t
 captured player scope or withdrawal of a collected source clears the previous
 capture before sampling the new frame. An unrelated player's reassignment
 preserves pending edges when the captured scope and its sources stay valid.
+Pointer loss, including removal and reconnection within one frame, withdraws
+queued pointer presses and repeats. Independent edges survive even when a
+pointer binding activated the same action. Ordinary releases preserve taps.
 A cutoff with no samples from a previously contributing source withdraws its
 gameplay authority for that cutoff. A valid sample reporting a released control
 preserves an earlier tap until the next tick. The same registration can resume

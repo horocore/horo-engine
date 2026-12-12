@@ -780,6 +780,14 @@ namespace Horo::Input {
         void CommitRawFrame(const RawInputSnapshot &snapshot);
         /** @brief Neutralizes terminal rebinding delivery before the capture owner releases its context. */
         void FinishBindingCapture() noexcept;
+        /** @brief Tracks activations independent of the pointer, even for simultaneous bindings. */
+        struct IndependentEdges {
+            bool pressed{};
+            bool repeated{};
+        };
+        /** @brief Resolves once through the consumption ledger, optionally retaining non-pointer edges for fixed ticks. */
+        [[nodiscard]] ActionEvidence ResolveAction(const InputContextToken &context, const ActionId &actionId,
+                                                   std::optional<PlayerId> player, IndependentEdges *independent);
         friend class IInputCaptureOwner;
         friend class InputContextToken;
         friend class PointerCaptureToken;
@@ -910,6 +918,8 @@ namespace Horo::Input {
          *          A new context, binding configuration or player scope clears pending edges before
          *          sampling the new snapshot. Reversed sample time, changes to that scope's keyboard or
          *          gamepad assignment and withdrawal of a collected source also clear pending edges.
+         *          Pointer device loss withdraws queued pointer activations while preserving independent
+         *          activations of the same or other actions.
          *          A missing timed sample clock or mapping capacity failure clears the complete pending
          *          projection. LastCaptureStatus preserves that failure until a new snapshot is captured.
          *          Call once per committed snapshot after all higher-priority input consumers have run.
@@ -961,10 +971,18 @@ namespace Horo::Input {
         float moveY_{0.0F};
         float lookX_{0.0F};
         float lookY_{0.0F};
-        bool pendingJump_{false};
-        bool pendingInteract_{false};
+        /** @brief Coalesces activation edges independently of held axes and terminal releases. */
+        struct PendingActivations {
+            bool jump{};
+            bool interact{};
+            bool move{};
+            /** @brief Queues motion presses and both press and repeat edges for discrete commands. */
+            void Include(InputRouter::IndependentEdges movement, InputRouter::IndependentEdges jumping,
+                         InputRouter::IndependentEdges interaction) noexcept;
+        };
+        PendingActivations pending_{};
+        PendingActivations nonPointer_{};
         bool moveDown_{false};
-        bool pendingMovePressed_{false};
         bool pendingMoveReleased_{false};
     };
 

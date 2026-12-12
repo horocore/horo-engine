@@ -11,6 +11,60 @@ namespace {
         return InputBinding{.kind = BindingControlKind::Key, .key = key, .scale = scale, .component = component};
     }
 
+    TEST_CASE("Pointer interruption withdraws only pending pointer commands before the next tick",
+              "[unit][runtime][input][accessibility]") {
+        const bool repeat = GENERATE(false, true);
+        const bool keyboardJump = GENERATE(false, true);
+        const bool disconnect = GENERATE(false, true);
+        CAPTURE(repeat, keyboardJump, disconnect);
+        InputService input;
+        const InputContextId play{"play"};
+        InputBinding pointer{.kind = BindingControlKind::PointerButton, .pointerButton = PointerButton::Primary};
+        pointer.accessibility.digital = {.repeat = true, .repeatDelayMicroseconds = 50, .repeatIntervalMicroseconds = 20};
+        const InputBinding wheel{.kind = BindingControlKind::PointerWheelY};
+        REQUIRE(input.Router()
+                    .SetActionMap({{ActionId{"move"}, ActionValueType::Axis2D, play, true, {wheel}},
+                                   {ActionId{"jump"}, ActionValueType::Digital, play, true, {pointer, KeyBinding(Key::J)}},
+                                   {ActionId{"interact"}, ActionValueType::Digital, play, true, {KeyBinding(Key::K)}}})
+                    .HasValue());
+        auto context = input.Router().PushContext(play, InputContextKind::Gameplay);
+        GameplayInputFrameBuilder builder{ActionId{"move"}, ActionId{"look"}, ActionId{"jump"}, ActionId{"interact"}};
+        const auto capture = [&] {
+            static_cast<void>(input.CommitFrame());
+            builder.Capture(input.Router(), context);
+            REQUIRE(builder.LastCaptureStatus() == ActionReadStatus::Resolved);
+            input.Router().EndFrame();
+        };
+        input.BeginFrame(1, InputSampleTime{0});
+        capture();
+        if (repeat) {
+            input.BeginFrame(2, InputSampleTime{10});
+            input.Collector().SetPointerButton(PointerButton::Primary, true);
+            capture();
+            REQUIRE(builder.Consume(1).jumpPressed);
+        }
+        input.BeginFrame(3, InputSampleTime{60});
+        input.Collector().SetPointerButton(PointerButton::Primary, true);
+        input.Collector().AddPointerWheel(0.0F, 1.0F);
+        input.Collector().SetKey(Key::J, keyboardJump);
+        input.Collector().SetKey(Key::K, true);
+        capture();  // No fixed tick before the next sample.
+        input.BeginFrame(4, InputSampleTime{61});
+        if (disconnect) {
+            input.Collector().SetWindowState({.pointerDeviceAvailable = false});
+            input.Collector().SetWindowState({.pointerDeviceAvailable = true});
+        }
+        input.Collector().SetPointerButton(PointerButton::Primary, false);
+        input.Collector().SetKey(Key::J, false);
+        input.Collector().SetKey(Key::K, false);
+        capture();
+        const auto frame = builder.Consume(2);
+        CHECK(frame.jumpPressed == (keyboardJump || !disconnect));
+        CHECK(frame.movePressed == !disconnect);
+        CHECK(frame.interactPressed);
+        CHECK(builder.Consume(3) == GameplayInputFrame{.tick = 3});
+    }
+
     TEST_CASE("Assigned gyro look rates reach fixed tick commands and recording without presentation integration",
               "[unit][runtime][input][gyroscope]") {
         RawInputCollector collector;

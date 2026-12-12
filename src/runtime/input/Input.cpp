@@ -1531,6 +1531,7 @@ namespace Horo::Input {
             bool &radial2D;
             float &radialDeadzone;
             ActionEvidence &evidence;
+            ActionValue pointerEdges{};
             // Keep finite float contributions wide until every source has joined, then saturate once.
             double x{};
             double y{};
@@ -1577,6 +1578,7 @@ namespace Horo::Input {
             if (!ownsKeyboard && Detail::RequiresKeyboardMouse(binding))
                 return;
 
+            auto &edges = Detail::RequiresPointer(binding) ? target.pointerEdges : target.value;
             const Detail::AccessibilityMappingKey mappingKey{context, impl.accessibilityActions[actionIndex], bindingIndex, player};
             std::optional<GamepadDeviceId> preferred;
             if (accessible && transaction)
@@ -1593,7 +1595,7 @@ namespace Horo::Input {
                 const auto interpreted = transaction->Process(mappingKey, binding, sample);
                 evaluated.state = interpreted.button;
                 evaluated.axis = interpreted.button.down ? 1.0F : 0.0F;
-                target.value.repeated = target.value.repeated || interpreted.repeated;
+                edges.repeated = edges.repeated || interpreted.repeated;
             }
             const auto state = evaluated.state;
             const float resolvedAxis =
@@ -1611,7 +1613,7 @@ namespace Horo::Input {
             } else
                 target.x += axis;
             target.value.down = target.value.down || state.down;
-            target.value.pressed = target.value.pressed || state.pressed;
+            edges.pressed = edges.pressed || state.pressed;
             target.value.released = target.value.released || state.released;
         }
     }  // namespace
@@ -1624,6 +1626,14 @@ namespace Horo::Input {
     /** @copydoc InputRouter::ReadActionEvidence */
     ActionEvidence InputRouter::ReadActionEvidence(const InputContextToken &context, const ActionId &actionId,
                                                    const std::optional<PlayerId> player) {
+        return ResolveAction(context, actionId, player, nullptr);
+    }
+
+    /** @copydoc InputRouter::ResolveAction */
+    ActionEvidence InputRouter::ResolveAction(const InputContextToken &context, const ActionId &actionId,
+                                              const std::optional<PlayerId> player, IndependentEdges *independent) {
+        if (independent)
+            *independent = {};
         ActionEvidence evidence;
         impl_->lastActionStatus = ActionReadStatus::Unavailable;
         ActionValue &value = evidence.value;
@@ -1698,6 +1708,10 @@ namespace Horo::Input {
                 contextEntry->sticky.Consume();
         }
         impl_->collection->Accumulate(context.token_, actionIndex, player, value);
+        if (independent)
+            *independent = {value.pressed, value.repeated};
+        value.pressed = value.pressed || target.pointerEdges.pressed;
+        value.repeated = value.repeated || target.pointerEdges.repeated;
         FinalizeAction(target);
         impl_->lastActionStatus = evidence.status;
         return evidence;
@@ -1933,10 +1947,14 @@ namespace Horo::Input {
             return;
         }
         RefreshSourceOwnership(router, context, player);
-        const ActionEvidence move = router.ReadActionEvidence(context, move_, player);
+        if (!snapshot.HasContinuousPointerDevice())
+            pending_ = nonPointer_;
+        InputRouter::IndependentEdges movement, jumping, interaction;
+        const ActionEvidence move = router.ResolveAction(context, move_, player, &movement);
         const ActionEvidence look = router.ReadActionEvidence(context, look_, player);
-        const ActionEvidence jump = router.ReadActionEvidence(context, jump_, player);
-        const ActionEvidence interact = router.ReadActionEvidence(context, interact_, player);
+        const ActionEvidence jump = router.ResolveAction(context, jump_, player, &jumping);
+        const ActionEvidence interact = router.ResolveAction(context, interact_, player, &interaction);
+        nonPointer_.Include(movement, jumping, interaction);
         LatchActions(move, look, jump, interact);
     }
 
@@ -1959,6 +1977,15 @@ namespace Horo::Input {
         capturedSources_ = sources;
     }
 
+    /** @copydoc GameplayInputFrameBuilder::PendingActivations::Include */
+    void GameplayInputFrameBuilder::PendingActivations::Include(const InputRouter::IndependentEdges movement,
+                                                                const InputRouter::IndependentEdges jumping,
+                                                                const InputRouter::IndependentEdges interaction) noexcept {
+        move = move || movement.pressed;
+        jump = jump || jumping.pressed || jumping.repeated;
+        interact = interact || interaction.pressed || interaction.repeated;
+    }
+
     /** @copydoc GameplayInputFrameBuilder::LatchActions */
     void GameplayInputFrameBuilder::LatchActions(const ActionEvidence &move, const ActionEvidence &look, const ActionEvidence &jump,
                                                  const ActionEvidence &interact) noexcept {
@@ -1974,10 +2001,9 @@ namespace Horo::Input {
         moveY_ = move.value.y;
         lookX_ = look.value.x;
         lookY_ = look.value.y;
-        pendingJump_ = pendingJump_ || jump.value.pressed || jump.value.repeated;
-        pendingInteract_ = pendingInteract_ || interact.value.pressed || interact.value.repeated;
+        pending_.Include({move.value.pressed}, {jump.value.pressed, jump.value.repeated},
+                         {interact.value.pressed, interact.value.repeated});
         moveDown_ = move.value.down;
-        pendingMovePressed_ = pendingMovePressed_ || move.value.pressed;
         pendingMoveReleased_ = pendingMoveReleased_ || move.value.released;
     }
 
@@ -1988,15 +2014,9 @@ namespace Horo::Input {
 
     /** @copydoc GameplayInputFrameBuilder::Consume */
     GameplayInputFrame GameplayInputFrameBuilder::Consume(const SimulationTick tick) noexcept {
-        return GameplayInputFrame{tick,
-                                  moveX_,
-                                  moveY_,
-                                  lookX_,
-                                  lookY_,
-                                  std::exchange(pendingJump_, false),
-                                  std::exchange(pendingInteract_, false),
-                                  moveDown_,
-                                  std::exchange(pendingMovePressed_, false),
+        nonPointer_ = {};
+        const auto edges = std::exchange(pending_, PendingActivations{});
+        return GameplayInputFrame{tick, moveX_, moveY_, lookX_, lookY_, edges.jump, edges.interact, moveDown_, edges.move,
                                   std::exchange(pendingMoveReleased_, false)};
     }
 
@@ -2015,10 +2035,9 @@ namespace Horo::Input {
         moveY_ = 0.0F;
         lookX_ = 0.0F;
         lookY_ = 0.0F;
-        pendingJump_ = false;
-        pendingInteract_ = false;
+        pending_ = {};
+        nonPointer_ = {};
         moveDown_ = false;
-        pendingMovePressed_ = false;
         pendingMoveReleased_ = false;
     }
 
