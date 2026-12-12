@@ -251,11 +251,11 @@ namespace Horo::AI {
     /**
      * @brief Single-owner scene admission policy; Foundation remains the only worker scheduler.
      * @details All methods and destruction run serially on the simulation owner. Composition/registration allocate
-     * bounded storage; tick sorting and callbacks allocate no scheduler storage. Best-effort priority, overdue age and
-     * persistent AgentId define order; starvation promotion is explicit and deferred wakes remain coalesced. Deterministic
-     * mode reserves every registration's complete per-tick allowances, evaluates every active registration in stable
-     * AgentId order each consecutive tick and rejects worker submission. Best-effort workers publish through the
-     * existing continuation mailbox and terminal authority. JobSystem must outlive the service and drain image pins.
+     * bounded storage; tick sorting and callbacks allocate no scheduler storage. Best-effort priority, age within the
+     * current phase and persistent AgentId define order; starvation promotion is explicit and deferred wakes remain coalesced.
+     * Deterministic mode reserves every registration's complete per-tick allowances, evaluates every active registration in stable AgentId
+     * order each consecutive tick and rejects worker submission. Best-effort workers publish through the existing continuation mailbox and
+     * terminal authority. JobSystem must outlive the service and drain image pins.
      */
     class AiTaskScheduler final {
         class ConstructionKey final {
@@ -465,9 +465,10 @@ namespace Horo::AI {
         [[nodiscard]] Entry Detach(Entry &entry) noexcept;
         /** @brief Checks aggregate full-rate admission. @param policy New registration limits. @return Whether all agents fit. */
         [[nodiscard]] bool FitsDeterministic(const AiAgentSchedulePolicy &policy) const noexcept;
-        /** @brief Compares stable priority, age and persistent identity. @param a Left slot. @param b Right slot.
+        /** @brief Compares stable priority, phase-local age and persistent identity. @param a Left slot. @param b Right slot.
+         * @param decisionPhase Whether to compare pending evaluations instead of ready intents.
          * @return Whether the left slot precedes the right. */
-        [[nodiscard]] bool Before(const Entry &a, const Entry &b) const noexcept;
+        [[nodiscard]] bool Before(const Entry &a, const Entry &b, bool decisionPhase) const noexcept;
         /** @brief Validates the complete exact-generation relevance batch before any facts are stored. */
         [[nodiscard]] Result<void> ValidateRelevanceUpdates(std::span<const AiDecisionRelevanceUpdate> updates);
         /** @brief Applies promotions and stable demotions before any worker publication for the tick. */
@@ -479,7 +480,7 @@ namespace Horo::AI {
         /** @brief Resolves periodic cadence; zero means external events only or suspension. */
         [[nodiscard]] std::uint64_t PeriodicInterval(const Entry &entry) const noexcept;
         /** @brief Builds stable priority/age/identity order into reserved storage. */
-        void Order(bool admitReactiveWakes);
+        void Order(bool decisionPhase);
         /** @brief Admits eligible timer and mailbox wakes at the frozen decision boundary. */
         void AdmitReactiveWakes(Entry &entry) noexcept;
         /** @brief Runs an eligible entry without charging a held generation or losing its wake. */

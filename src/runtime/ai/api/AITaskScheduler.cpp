@@ -785,7 +785,7 @@ namespace Horo::AI {
     }
 
     /** @copydoc AiTaskScheduler::Order */
-    void AiTaskScheduler::Order(const bool admitReactiveWakes) {
+    void AiTaskScheduler::Order(const bool decisionPhase) {
         order_.clear();
         for (std::size_t i = 0; i < entries_.size(); ++i) {
             auto &entry = entries_[i];
@@ -798,13 +798,13 @@ namespace Horo::AI {
                     entry.waitingSince = entry.nextTick;
                 entry.pending.polling = true;
             }
-            if (admitReactiveWakes)
+            if (decisionPhase)
                 AdmitReactiveWakes(entry);
             if (entry.pending.Any() || entry.intents)
                 order_.push_back(i);
         }
-        std::ranges::sort(order_, [this](const auto lhs, const auto rhs) {
-            return Before(entries_[lhs], entries_[rhs]);
+        std::ranges::sort(order_, [this, decisionPhase](const auto lhs, const auto rhs) {
+            return Before(entries_[lhs], entries_[rhs], decisionPhase);
         });
     }
 
@@ -826,21 +826,21 @@ namespace Horo::AI {
     }
 
     /** @copydoc AiTaskScheduler::Before */
-    bool AiTaskScheduler::Before(const Entry &a, const Entry &b) const noexcept {
+    bool AiTaskScheduler::Before(const Entry &a, const Entry &b, const bool decisionPhase) const noexcept {
         if (settings_.mode == AiSchedulingMode::Deterministic)
             return a.identity < b.identity;
-        const auto aSince = a.intents ? std::min(a.waitingSince, a.intentSince) : a.waitingSince;
-        const auto bSince = b.intents ? std::min(b.waitingSince, b.intentSince) : b.waitingSince;
-        const bool aStarved = (a.pending.Any() || a.intents) && report_.tick - aSince >= settings_.starvationTicks;
-        if (const bool bStarved = (b.pending.Any() || b.intents) && report_.tick - bSince >= settings_.starvationTicks;
-            aStarved != bStarved)
+        const auto aSince = decisionPhase ? a.waitingSince : a.intentSince;
+        const auto bSince = decisionPhase ? b.waitingSince : b.intentSince;
+        const bool aStarved = report_.tick - aSince >= settings_.starvationTicks;
+        const bool bStarved = report_.tick - bSince >= settings_.starvationTicks;
+        if (aStarved != bStarved)
             return aStarved;
         if (aStarved && aSince != bSince)
             return aSince < bSince;
         if (a.policy.priority != b.policy.priority)
             return a.policy.priority > b.policy.priority;
-        if (a.waitingSince != b.waitingSince)
-            return a.waitingSince < b.waitingSince;
+        if (aSince != bSince)
+            return aSince < bSince;
         return a.identity < b.identity;
     }
 

@@ -324,6 +324,31 @@ namespace Horo::AI {
             CHECK(urgent->evaluations == 2);
         }
 
+        TEST_CASE("AI dispatch starvation measures how long the intent has been ready", "[unit][ai][scheduler]") {
+            Harness h({.evaluationsPerTick = 2, .commandsPerTick = 1, .starvationTicks = 1, .mode = AiSchedulingMode::BestEffort});
+            const auto urgent = h.Register(0, {.priority = AiTaskPriority::Urgent, .intervalTicks = 10, .commandsPerTick = 1});
+            const auto olderIntent = h.Register(1, {.priority = AiTaskPriority::Background, .intervalTicks = 10, .commandsPerTick = 1});
+            const auto delayedDecision = h.Register(2, {.intervalTicks = 10, .commandsPerTick = 1});
+
+            REQUIRE(h.scheduler->EvaluateAtDecisionWithPausedAgent(1, h.Handle(2)).HasValue());
+            REQUIRE(h.scheduler->CommitAtIntentDispatch(1).HasValue());
+            REQUIRE(urgent->committed == 1);
+            REQUIRE(olderIntent->intents == 1);
+            REQUIRE(delayedDecision->evaluations == 0);
+
+            REQUIRE(h.scheduler->EvaluateAtDecision(2).HasValue());
+            REQUIRE(delayedDecision->intents == 1);
+            const auto dispatch = h.scheduler->CommitAtIntentDispatch(2);
+            REQUIRE(dispatch.HasValue());
+            CHECK(dispatch.Value().commands == 1);
+            CHECK(olderIntent->committed == 1);
+            CHECK(delayedDecision->committed == 0);
+
+            REQUIRE(h.scheduler->EvaluateAtDecision(3).HasValue());
+            REQUIRE(h.scheduler->CommitAtIntentDispatch(3).HasValue());
+            CHECK(delayedDecision->committed == 1);
+        }
+
         TEST_CASE("AI same tick calls and wake floods cannot replenish work or grow admission", "[unit][ai][scheduler]") {
             Harness h({.maximumAgents = 1,
                        .evaluationsPerTick = 1,
