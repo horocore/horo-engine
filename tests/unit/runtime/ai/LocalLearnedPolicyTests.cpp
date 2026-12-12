@@ -3,6 +3,7 @@
 #include "Horo/AI/LocalLearnedPolicy.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <limits>
 
 namespace Horo::AI {
     namespace {
@@ -258,6 +259,56 @@ namespace Horo::AI {
             CHECK(rejected.status == expected);
             CHECK_FALSE(rejected.task.IsValid());
             CHECK(slot.Consume(moved, fixture.identity, model, tasks, 8).status == LocalPolicyStatus::Consumed);
+        }
+
+        TEST_CASE("Local policy admits the largest tensor with exact budget and wide integer scores", "[ai][local-policy]") {
+            constexpr auto featureCount = LocalLearnedPolicy::MaximumFeatures;
+            constexpr auto rowCount = LocalLearnedPolicy::MaximumRows;
+            constexpr auto workUnits = featureCount + rowCount * (featureCount + 1);
+            constexpr auto high = std::numeric_limits<std::int16_t>::max();
+            constexpr auto low = std::numeric_limits<std::int16_t>::min();
+            const Fixture fixture;
+            std::array<LocalPolicyFeatureId, featureCount> features;
+            std::array<LocalPolicyFeature, featureCount> inputs;
+            for (std::size_t index = 0; index < featureCount; ++index) {
+                features[index] = Id<LocalPolicyFeatureId>(index + 1);
+                inputs[index] = {features[index], high};
+            }
+            std::array<std::int16_t, featureCount> positive, negative;
+            positive.fill(high);
+            negative.fill(low);
+            std::array<LocalPolicyRowSource, rowCount> rows;
+            AiCapabilityDescriptorRegistry registry;
+            for (std::size_t index = 0; index < rowCount; ++index) {
+                const auto task = Id<TaskId>(index + 1);
+                REQUIRE(registry.Register({task}).HasValue());
+                const auto &weights = index + 1 == rowCount ? positive : negative;
+                rows[index] = {task, 0, weights};
+            }
+            const auto tasks = registry.Freeze();
+            const LocalPolicySource source{fixture.model, 1, fixture.targets, features, rows};
+            LocalPolicyCookTarget target{fixture.target, true, sizeof(LocalLearnedPolicy), workUnits - 1};
+            const auto rejected = LocalLearnedPolicy::Cook(source, target, tasks);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == AIErrors::SchedulerBudgetExhausted.code.Value());
+
+            target.maximumWorkUnits = workUnits;
+            const auto cooked = LocalLearnedPolicy::Cook(source, target, tasks);
+            REQUIRE(cooked.HasValue());
+            const auto &model = cooked.Value();
+            CHECK(model.RequiredWork() == workUnits);
+            AiWorkBudget shortBudget{workUnits - 1};
+            auto deferred = model.Infer(fixture.identity, fixture.target, model.Digest(), 1, inputs, 8, shortBudget);
+            CHECK(deferred.Status() == LocalPolicyStatus::BudgetExhausted);
+            CHECK(shortBudget.Remaining() == workUnits - 1);
+
+            AiWorkBudget budget{workUnits};
+            auto proposal = model.Infer(fixture.identity, fixture.target, model.Digest(), 1, inputs, 8, budget);
+            LocalPolicyRequestSlot slot{fixture.identity};
+            const auto outcome = slot.Consume(proposal, fixture.identity, model, tasks, 8);
+            CHECK(outcome.status == LocalPolicyStatus::Proposed);
+            CHECK(outcome.task == rows.back().task);
+            CHECK(budget.Remaining() == 0);
         }
 
         TEST_CASE("Local policy uses stable task identity for equal integer scores", "[ai][local-policy]") {
