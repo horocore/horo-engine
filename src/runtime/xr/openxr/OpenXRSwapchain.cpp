@@ -758,6 +758,9 @@ namespace Horo::XR::OpenXRInternal {
             if (result == XR_SUCCESS)
                 RecordOutcome(NativeSwapchainMetricOutcome::ReleaseCompleted);
         }
+        // Ready images can be returned without import on an aborted frame. Only a completed
+        // renderer retirement can issue a receipt for compositor submission.
+        const bool rendererRetired = phase_ == NativeSwapchainPhase::Retiring;
         const auto released = acquisition_.image;
         releasedImage_ = {};
         acquisition_ = {};
@@ -767,7 +770,7 @@ namespace Horo::XR::OpenXRInternal {
             return Result<bool>::Failure(
                 RecordPendingSessionLoss(NativeSwapchainMetricOutcome::ReleaseLossPending, "release swapchain image"));
         // Confirm cleanup independently of whether this release can authorize compositor submission.
-        if (released.IsValid() && CheckCurrent().HasValue() && phase_ == NativeSwapchainPhase::Available &&
+        if (rendererRetired && released.IsValid() && CheckCurrent().HasValue() && phase_ == NativeSwapchainPhase::Available &&
             request_.target == released.target && generation_ == released.slot.generation)
             releasedImage_ = released;
         return Result<bool>::Success(true);
@@ -783,7 +786,7 @@ namespace Horo::XR::OpenXRInternal {
         if (auto thread = CheckThread(); thread.HasError())
             return Result<bool>::Failure(thread.ErrorValue());
         using enum NativeSwapchainPhase;
-        if (phase_ == Empty || phase_ == Available || phase_ == Closing)
+        if (phase_ != Acquired && phase_ != Ready && phase_ != Imported && phase_ != Retiring)
             return Result<bool>::Failure(MakeError(XRErrors::OperationIncompatible));
         if (imageProtocolFault_ && !closing)
             return Result<bool>::Failure(MakeError(XRErrors::OperationUnavailable));

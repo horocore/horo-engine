@@ -179,6 +179,11 @@ namespace Horo::Tests::OpenXR {
         REQUIRE(fixture.owner.Activate(request).HasValue());
         const XRSwapchainTargetId target{request.candidate, {.index = 0, .generation = 1}};
         if (staged.Value()) {
+            const auto premature = swapchain.PollRelease();
+            REQUIRE(premature.HasError());
+            CHECK(premature.ErrorValue().code.Value() == XRErrors::OperationIncompatible.code.Value());
+            CHECK(swapchain.Phase() == NativeSwapchainPhase::Prepared);
+            CHECK(script.releases == 0);
             CHECK(script.fixedFoveationSession == native.Value().session);
             CHECK(script.creates == 1);
             for (std::size_t eye = 0; eye < eyes.size(); ++eye) {
@@ -679,6 +684,32 @@ namespace Horo::Tests::OpenXR {
         CHECK(fixture.images.imports == 0);
         REQUIRE(fixture.owner.PollRelease().Value());
         CHECK(fixture.script.releases == 1);
+    }
+
+    TEST_CASE("OpenXR release without a renderer import cannot authorize compositor submission", "[unit][xr][native][swapchain]") {
+        SwapchainFixture fixture;
+        fixture.Create();
+        REQUIRE(fixture.owner.Acquire().HasValue());
+        REQUIRE(fixture.owner.Wait(0).Value());
+        const XRSwapchainImageId image{fixture.request.target, {.index = fixture.script.imageIndex, .generation = 1}};
+        REQUIRE(fixture.owner.ValidateAcquisition(image).HasValue());
+        SECTION("frame cancelled before import") {}
+        SECTION("renderer declined import") {
+            fixture.images.rejectImport = true;
+            REQUIRE(fixture.owner.Import().HasError());
+            fixture.images.rejectImport = false;
+        }
+        REQUIRE(fixture.owner.PollRelease().Value());
+        CHECK(fixture.script.releases == 1);
+        CHECK(fixture.images.retirements == 0);
+        CHECK(fixture.owner.BorrowReleased(image).HasError());
+
+        const auto next = fixture.Import();
+        fixture.images.complete = true;
+        REQUIRE(fixture.owner.PollRelease().Value());
+        CHECK(fixture.owner.BorrowReleased(next.image).HasValue());
+        CHECK(fixture.owner.BorrowReleased(image).HasError());
+        CHECK(fixture.script.releases == 2);
     }
 
     TEST_CASE("OpenXR drains renderer registrations revoked during import", "[unit][xr][native][swapchain]") {
