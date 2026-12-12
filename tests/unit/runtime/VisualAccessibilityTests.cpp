@@ -7,12 +7,15 @@
 
 namespace Horo::Accessibility {
     namespace {
-        ConfigurationSchema ColorSchema() {
+        ConfigurationSchema ColorSchema(const bool validate = true) {
             ConfigurationSchema schema;
             const auto contribution = MakeColorAccessibilityContribution();
             REQUIRE(contribution.ownerPrefix == "accessibility.colorblind");
-            for (const auto &setting : contribution.settings)
+            for (auto setting : contribution.settings) {
+                if (!validate)
+                    setting.validation = {};
                 REQUIRE(schema.Register(setting).HasValue());
+            }
             REQUIRE(schema
                         .Register({SettingKey{"accessibility.visual.ui.high_contrast"}, SettingValueType::Boolean, false,
                                    SettingScope::User, ReloadPolicy::NextFrame, SettingSensitivity::Public, std::nullopt})
@@ -46,10 +49,49 @@ namespace Horo::Accessibility {
         REQUIRE(first.Value().GetActiveColorblindMode() == ColorblindMode::None);
         REQUIRE_FALSE(first.Value().IsHighContrastEnabled());
         request.user.emplace(SettingKey{"accessibility.colorblind.custom.m00"}, ConfigurationInputValue{std::int64_t{4000001}, {}});
-        const auto malformed = ConfigurationResolver::Resolve(schema, request, 3);
+        const auto rejected = ConfigurationResolver::Resolve(schema, request, 3);
+        REQUIRE(rejected.HasError());
+        REQUIRE(rejected.ErrorValue().code.Value() == "configuration.resolution_failed");
+        // A host can supply a schema without the domain validators. Capture must still defend the query boundary.
+        const auto malformed = ConfigurationResolver::Resolve(ColorSchema(false), request, 3);
         REQUIRE(malformed.HasValue());
-        REQUIRE(ColorAccessibilitySnapshot::Capture(malformed.Value()).HasError());
+        const auto invalid = ColorAccessibilitySnapshot::Capture(malformed.Value());
+        REQUIRE(invalid.HasError());
+        REQUIRE(invalid.ErrorValue().code.Value() == VisualAccessibilityErrors::InvalidSettings.code.Value());
         REQUIRE(second.Value().Revision() == 2);
+    }
+
+    TEST_CASE("Color settings reject invalid drafts before publishing a new revision", "[accessibility][configuration]") {
+        ConfigurationService service{ColorSchema()};
+        const auto initial = service.Snapshot();
+        const SettingKey mode{"accessibility.colorblind.mode"};
+        const SettingKey severity{"accessibility.colorblind.severity"};
+        const SettingKey first{"accessibility.colorblind.custom.m00"};
+        const SettingKey last{"accessibility.colorblind.custom.m22"};
+        const auto custom = static_cast<std::int64_t>(ColorblindMode::CustomMatrix);
+        ConfigurationDraft draft{.baseRevision = initial.Revision(),
+                                 .proposedValues = {{mode, custom}, {severity, std::int64_t{1000}},
+                                                    {first, std::int64_t{-4000000}}, {last, std::int64_t{4000000}}},
+                                 .source = ConfigurationSource::User};
+        const auto reject = [&](const SettingKey &key, const std::int64_t value) {
+            auto invalid = draft;
+            invalid.proposedValues.at(key) = value;
+            REQUIRE(service.Commit(invalid).HasError());
+            REQUIRE(service.Snapshot().Revision() == initial.Revision());
+        };
+        reject(mode, -1);
+        reject(mode, custom + 1);
+        reject(severity, -1);
+        reject(severity, 1001);
+        reject(first, -4000001);
+        reject(last, 4000001);
+
+        REQUIRE(service.Commit(draft).HasValue());
+        const auto captured = ColorAccessibilitySnapshot::Capture(service.Snapshot());
+        REQUIRE(captured.HasValue());
+        REQUIRE(captured.Value().GetActiveColorblindMode() == ColorblindMode::CustomMatrix);
+        REQUIRE(captured.Value().Settings().custom.values.front() == -4.0F);
+        REQUIRE(captured.Value().Settings().custom.values.back() == 4.0F);
     }
 
     TEST_CASE("Color accessibility transforms preserve identity endpoints and admit bounded custom transforms", "[accessibility][color]") {

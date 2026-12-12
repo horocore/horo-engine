@@ -2,6 +2,18 @@
 
 namespace Horo::Accessibility {
     namespace {
+        constexpr std::int64_t SeverityScale = 1000;
+        constexpr std::int64_t CoefficientScale = 1000000;
+
+        /** @brief Shares fixed-point bounds between configuration admission and host-supplied snapshot checks. */
+        constexpr SettingIntegerRange ColorRange(const std::size_t index) noexcept {
+            if (index == 0)
+                return {0, static_cast<std::int64_t>(ColorblindMode::CustomMatrix)};
+            if (index == 1)
+                return {0, SeverityScale};
+            return {-4 * CoefficientScale, 4 * CoefficientScale};
+        }
+
         /** @brief Initializes inert key metadata during composition; subsequent snapshot projection does not allocate keys. */
         const std::array<SettingKey, 12> &Keys() {
             static const std::array<SettingKey, 12>
@@ -23,14 +35,15 @@ namespace Horo::Accessibility {
         for (std::size_t i = 0; i < 11; ++i) {
             std::int64_t value = 0;
             if (i == 1)
-                value = 1000;
+                value = SeverityScale;
             else if (i >= 2 && (i - 2) % 4 == 0)
-                value = 1000000;
+                value = CoefficientScale;
             contribution.settings.push_back(
                 {keys[i], SettingValueType::Integer, value, SettingScope::User, ReloadPolicy::NextFrame, SettingSensitivity::Public,
                  ConfigurationSourcePolicy{ConfigurationSourceMask::User | ConfigurationSourceMask::Session |
                                                ConfigurationSourceMask::Invocation | ConfigurationSourceMask::PackagedProfile,
-                                           false}});
+                                           false},
+                 false, ColorRange(i)});
         }
         return contribution;
     }
@@ -42,21 +55,18 @@ namespace Horo::Accessibility {
         for (std::size_t i = 0; i < values.size(); ++i) {
             const auto *entry = snapshot.FindResolved(keys[i]);
             const auto *value = entry ? std::get_if<std::int64_t>(&entry->value) : nullptr;
-            if (value == nullptr)
+            const auto range = ColorRange(i);
+            if (value == nullptr || *value < range.minimum || *value > range.maximum)
                 return Result<ColorAccessibilitySnapshot>::Failure(MakeError(VisualAccessibilityErrors::InvalidSettings));
             values[i] = *value;
         }
         const auto *contrastEntry = snapshot.FindResolved(keys.back());
         const auto *contrast = contrastEntry ? std::get_if<bool>(&contrastEntry->value) : nullptr;
-        if (contrast == nullptr || values[0] < 0 || values[0] > static_cast<std::int64_t>(ColorblindMode::CustomMatrix) || values[1] < 0 ||
-            values[1] > 1000)
+        if (contrast == nullptr)
             return Result<ColorAccessibilitySnapshot>::Failure(MakeError(VisualAccessibilityErrors::InvalidSettings));
-        ColorblindSettings settings{static_cast<ColorblindMode>(values[0]), static_cast<float>(values[1]) / 1000, {}};
-        for (std::size_t i = 0; i < settings.custom.values.size(); ++i) {
-            if (values[i + 2] < -4000000 || values[i + 2] > 4000000)
-                return Result<ColorAccessibilitySnapshot>::Failure(MakeError(VisualAccessibilityErrors::InvalidSettings));
-            settings.custom.values[i] = static_cast<float>(values[i + 2]) / 1000000;
-        }
+        ColorblindSettings settings{static_cast<ColorblindMode>(values[0]), static_cast<float>(values[1]) / SeverityScale, {}};
+        for (std::size_t i = 0; i < settings.custom.values.size(); ++i)
+            settings.custom.values[i] = static_cast<float>(values[i + 2]) / CoefficientScale;
         return Result<ColorAccessibilitySnapshot>::Success(ColorAccessibilitySnapshot{std::move(snapshot), settings, *contrast});
     }
 
