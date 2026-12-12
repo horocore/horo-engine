@@ -204,7 +204,8 @@ namespace Horo::Audio {
             }
             return Result<AudioStereoSpatialTarget>::Success(target);
         }
-        if (!listener || !ValidMotion(source.motion) || !ValidMotion(listener->motion) || !ValidSettings(settings))
+        if (!listener || source.identity.context != listener->identity.context || !ValidMotion(source.motion) ||
+            !ValidMotion(listener->motion) || !ValidSettings(settings))
             return Result<AudioStereoSpatialTarget>::Failure(MakeError(AudioErrors::ResamplerInvalid));
         const auto separation = Separate(source.motion.current.position, listener->motion.current.position);
         const auto right = listener->motion.current.orientation.Rotate({1.0F, 0.0F, 0.0F});

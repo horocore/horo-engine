@@ -258,6 +258,8 @@ namespace Horo::Audio {
             scene.settings.maximumDistance = -1;
             auto renderer = Renderer(2);
             REQUIRE(renderer.Update(scene.source, nullptr, scene.settings).HasValue());
+            ++scene.listener.identity.context.generation;
+            scene.Update(renderer);
             Buffers buffers;
             buffers.left.fill(2);
             buffers.right.fill(-3);
@@ -265,6 +267,50 @@ namespace Horo::Audio {
             CHECK(buffers.outputLeft[0] == 2.0F);
             CHECK(buffers.outputRight[0] == -3.0F);
             CHECK(renderer.Target().pitch == 1.0);
+        }
+
+        TEST_CASE("A foreign listener cannot reset a spatial voice across a one-frame boundary", "[audio][spatial][core]") {
+            Scene scene;
+            scene.source.motion.current.position = {-1, 0, 0};
+            auto renderer = Renderer();
+            scene.Update(renderer);
+            const auto prior = renderer.Target();
+            Buffers buffers;
+            buffers.left[0] = 0.25F;
+            buffers.left[1] = 0.75F;
+            const auto first = buffers.Run(renderer, 1, 2, 1);
+            REQUIRE(first.consumed == 2);
+            REQUIRE(first.produced == 1);
+            REQUIRE(buffers.outputLeft[0] == 0.25F);
+
+            auto &context = scene.listener.identity.context;
+            SECTION("Runtime replacement") {
+                context.owner = AudioRuntimeId::Create(2).Value();
+            }
+            SECTION("Different scene") {
+                ++context.slot;
+            }
+            SECTION("Reused scene slot") {
+                ++context.generation;
+            }
+            scene.listener.motion.current.position = {-2, 0, 0};
+            CHECK(PrepareAudioStereoSpatialTarget(scene.source, &scene.listener, scene.settings, 1).HasError());
+            CHECK(renderer.Update(scene.source, &scene.listener, scene.settings).HasError());
+            CHECK(renderer.Target().matrix == prior.matrix);
+
+            // The previous scene's look-ahead frame still belongs to the active pair.
+            buffers.left[0] = 0.125F;
+            REQUIRE(buffers.Run(renderer, 1, 1, 1).produced == 1);
+            CHECK(buffers.outputLeft[0] == 0.75F);
+            CHECK(buffers.outputRight[0] == 0.0F);
+
+            // A complete replacement pair starts from fresh PCM on the opposite side.
+            scene.source.identity.context = context;
+            scene.Update(renderer);
+            buffers.left[0] = 0.5F;
+            REQUIRE(buffers.Run(renderer, 1, 2, 1).produced == 1);
+            CHECK(buffers.outputLeft[0] == 0.0F);
+            CHECK(buffers.outputRight[0] == 0.5F);
         }
 
         TEST_CASE("Malformed spatial updates and overlapping buffers reject transactionally", "[audio][spatial][core]") {

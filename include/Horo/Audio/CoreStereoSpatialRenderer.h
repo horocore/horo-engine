@@ -57,7 +57,8 @@ namespace Horo::Audio {
     /**
      * @brief Evaluate copied scene motion on control, without scene queries or backend selection.
      * @param source Immutable extracted source; gain must be finite in [0,16], pitch positive and at most 8.
-     * @param listener Selected listener, required for 3D; ignored for 2D. Weight is applied by the owning listener mix.
+     * @param listener Selected listener in the source scene context for 3D, ignored for 2D.
+     * Weight is applied by the owning listener mix.
      * @param settings Source policy.
      * @param channels Exactly one canonical Mono plane or two ordered Stereo planes.
      * @return Prepared target or ResamplerInvalid; no state or activation side effects.
@@ -96,7 +97,7 @@ namespace Horo::Audio {
         /**
          * @brief Prepare and apply one copied scene update at an exclusive control/quiescent boundary.
          * @param source Source snapshot.
-         * @param listener Explicit selected listener or null for 2D.
+         * @param listener Selected listener sharing the exact source scene context for 3D, ignored for 2D.
          * @param settings Spatial policy.
          * @return Success or typed rejection; failure leaves phase, target and ramps unchanged.
          * @details New identities reset stream history and initialize gains immediately. Changed teleport revisions
