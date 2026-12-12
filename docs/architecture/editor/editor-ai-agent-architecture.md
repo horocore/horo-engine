@@ -1579,6 +1579,13 @@ ImGui frame and the editor's configured panel registration and poll path.
 | AI disabled | 5.2 µs | 0 | 0 |
 | Local-only chat visible | 55.3 µs | 48 | 0 |
 
+On Linux x86-64 with GCC 14.2 in Release, the median of five run means was
+7.8 µs with AI disabled and 91.5 µs with local-only chat visible. With a
+2 KiB unsent draft, the hidden panel measured 7.7 µs and the reopened panel
+91.9 µs. The fixture verified the draft after reopening. Peak new live C++
+storage was 41 bytes in both visible cases and zero otherwise. All four
+cases retained zero new bytes after the measured frames.
+
 Frame time is descriptive and varies with the build and host load. The
 allocation probe measures C++ requests and retained C++ allocations in the
 sample window. Whole-editor CPU and resident memory require a separate process

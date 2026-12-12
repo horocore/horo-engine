@@ -1178,19 +1178,12 @@ namespace {
         CHECK(visible.requestedBytes <= 256 * frames);
     }
 
-    TEST_CASE("Disabled and local-only agent frames do not retain idle allocations", "[editor][agent][gui][performance]") {
+    /** @brief Measures settled frames only. Dock transitions, input and ImGui text logging stay outside the probes. */
+    void CheckIdleFrameAllocations(LocalAgentFixture &fixture, const bool show) {
         using namespace Horo::Tests::AllocationProbe;
-        const bool enabled = GENERATE(false, true);
-        LocalAgentFixture fixture{"en-US", {}, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, enabled};
-        const auto &right = fixture.panels.GetPanelsForArea(WorkspaceDockArea::Right);
-        REQUIRE(right.size() == (enabled ? 1U : 0U));
-        fixture.Draw(420);
-        CHECK((fixture.ChatWindow() != nullptr) == enabled);
-        const auto ui = fixture.DrawnText();
-        CHECK((ui.find("Local-only AI mode.") != std::string::npos) == enabled);
-        CHECK(ui.find("Use a cloud model") == std::string::npos);
+        const bool visible = show && fixture.agent.panel;
         for (int warmup = 0; warmup < 12; ++warmup)
-            fixture.Draw(420);
+            fixture.Draw(420, show);
 
         constexpr std::size_t frames = 120;
         Measurement requests;
@@ -1202,18 +1195,59 @@ namespace {
             ScopedLiveMeasurement liveProbe{storage};
             const auto start = std::chrono::steady_clock::now();
             for (std::size_t frame = 0; frame < frames; ++frame)
-                fixture.Draw(420);
+                fixture.Draw(420, show);
             elapsed = std::chrono::steady_clock::now() - start;
             requests = allocationProbe.Snapshot();
             retained = liveProbe.Snapshot();
         }
         const auto meanFrameMicroseconds = std::chrono::duration<double, std::micro>{elapsed}.count() / frames;
-        CAPTURE(enabled, frames, meanFrameMicroseconds, requests.requests, requests.requestedBytes,
-                retained.liveBytes, retained.peakBytes);
+        CAPTURE(show, visible, frames, meanFrameMicroseconds, requests.requests, requests.requestedBytes, retained.liveBytes,
+                retained.peakBytes);
         CHECK_FALSE(retained.incomplete);
         CHECK(retained.liveBytes == 0);
-        CHECK(requests.requests <= (enabled ? 4 * frames : 0));
-        CHECK(requests.requestedBytes <= (enabled ? 256 * frames : 0));
+        CHECK(requests.requests <= (visible ? 4 * frames : 0));
+        CHECK(requests.requestedBytes <= (visible ? 256 * frames : 0));
+    }
+
+    TEST_CASE("Disabled and local-only agent frames do not retain idle allocations", "[editor][agent][gui][performance]") {
+        const bool enabled = GENERATE(false, true);
+        LocalAgentFixture fixture{"en-US", {}, {}, {.policy = EditorModelProviderPolicy::LocalOnly}, enabled};
+        const auto &right = fixture.panels.GetPanelsForArea(WorkspaceDockArea::Right);
+        REQUIRE(right.size() == (enabled ? 1U : 0U));
+        fixture.Draw(420);
+        CHECK((fixture.ChatWindow() != nullptr) == enabled);
+        const auto ui = fixture.DrawnText();
+        CHECK((ui.find("Local-only AI mode.") != std::string::npos) == enabled);
+        CHECK(ui.find("Use a cloud model") == std::string::npos);
+        CheckIdleFrameAllocations(fixture, true);
+    }
+
+    TEST_CASE("Local-only chat returns to idle allocation budgets with an unsent draft after hiding and reopening",
+              "[editor][agent][gui][performance]") {
+        LocalAgentFixture fixture{"en-US", {}, {}, {.policy = EditorModelProviderPolicy::LocalOnly}};
+        auto &host = fixture.tabHost;
+        const auto id = fixture.agent.panel->GetId();
+        REQUIRE(host.OpenPanel(id, "workspace.right").Succeeded());
+        fixture.Draw(420);
+        const std::string draft(2048, 'x');
+        fixture.Enter("##Prompt", draft.c_str());
+        REQUIRE_FALSE(fixture.gui.input.IsContextActive(fixture.workspace));
+
+        REQUIRE(host.ClosePanel(id).Succeeded());
+        fixture.agent.panel->OnPresentationHidden(fixture.command);
+        fixture.InputFrame(2);
+        CheckIdleFrameAllocations(fixture, false);
+        CHECK_FALSE(fixture.ChatWindow());
+        CHECK(fixture.gui.input.IsContextActive(fixture.workspace));
+
+        REQUIRE(host.OpenPanel(id, "workspace.left").Succeeded());
+        fixture.InputFrame(3);
+        CheckIdleFrameAllocations(fixture, true);
+        fixture.Activate("##Prompt", true);
+        REQUIRE(fixture.ChatWindow());
+        const auto *input = ImGui::GetInputTextState(fixture.ChatWindow()->GetID("##Prompt"));
+        REQUIRE(input);
+        CHECK(std::string_view{input->TextA.Data} == draft);
     }
 
     TEST_CASE("Local chat owns keyboard input only while its text field is presented", "[editor][agent][gui]") {
