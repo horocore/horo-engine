@@ -1768,6 +1768,17 @@ independent of input order and runtime generations. Validation and probe reads
 require a trusted digest and matching provider, version and platform. The host
 owns geometry extraction and cache persistence.
 
+`AudioAcousticGeometry` reconciles a complete set of host-resolved dependencies
+against a room revision and provider generation. Increment the geometry revision
+even across unload. Include affected neighbours in changed bake identities.
+Unchanged regions retain their leases and pending tickets. Invalid edits close
+admission and removal releases resources. Each installation checks the exact
+artifact and region. The host pairs the prepared resource with its verified
+bytes. Dynamic blockers and pending bakes allow only fresh direct occlusion.
+Project each joined response before `AdvanceAudioAcousticPaths` to cancel stale
+values and arrivals. Recheck `IsCurrent` before staging, discard prior paths on
+invalidation, retire on unload and retain dispatch pins until work has joined.
+
 `AudioAcousticQueryLedger::Advance` adds an opt-in batch policy. Choose the
 scalar contract or batch updates for a ledger's lifetime. Each control update
 settles results from the preceding update and releases expired requests before
