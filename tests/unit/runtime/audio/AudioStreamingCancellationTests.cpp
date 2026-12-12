@@ -1,5 +1,6 @@
 #include "AllocationProbe.h"
 #include "AudioStreamingTestFixture.h"
+#include "Horo/Audio/AudioExtensionLifetime.h"
 
 namespace Horo::Audio::StreamingTests {
     TEST_CASE("Streaming service cancellation joins package open and releases worker ownership", "[unit][audio][streaming]") {
@@ -97,7 +98,11 @@ namespace Horo::Audio::StreamingTests {
         PackageFixture fixture;
         fixture.holdOpen.store(true);
         fixture.ignoreCancellation.store(true);
-        auto service = Service(jobs, fixture, {2, 1, 1U << 20U, 1});
+        auto lifetime = AudioExtensionLifetime::Create(9, std::make_shared<int>(17)).Value();
+        auto created = AudioStreamingService::Create(jobs, {BorrowedCallbackContext{&fixture}, &Open, lifetime.Pin(9).Value()},
+                                                     {2, 1, 1U << 20U, 1});
+        REQUIRE(created.HasValue());
+        auto service = std::move(created).Value();
         const auto handle = service->Admit(Request()).Value();
         service->Pump();
         REQUIRE(Until([&] {
@@ -105,6 +110,7 @@ namespace Horo::Audio::StreamingTests {
         }));
         const auto first = service->Shutdown();
         CHECK(first.HasError());
+        CHECK(lifetime.TryUnload(9) == AudioExtensionUnload::InUse);
         CHECK(service->Snapshot(handle).HasValue());
         CHECK(service->Admit(Request(2)).HasError());
         fixture.holdOpen.store(false);
@@ -113,6 +119,7 @@ namespace Horo::Audio::StreamingTests {
         }));
         CHECK(service->Snapshot(handle).HasError());
         CHECK(service->Shutdown().HasValue());
+        CHECK(lifetime.TryUnload(9) == AudioExtensionUnload::Retired);
     }
 
     TEST_CASE("Streaming starvation recovers and cancellation interrupts an active decoder before release", "[unit][audio][streaming]") {

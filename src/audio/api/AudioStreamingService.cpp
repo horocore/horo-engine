@@ -232,7 +232,7 @@ namespace Horo::Audio {
     /** @copydoc AudioStreamingService::Create */
     Result<std::unique_ptr<AudioStreamingService>> AudioStreamingService::Create(JobSystem &jobs, AudioStreamPackageSource source,
                                                                                  const AudioStreamingLimits limits) {
-        if (!source.context.IsValid() || source.open == nullptr)
+        if (!source.context.IsValid() || source.open == nullptr || (source.ownerLease && source.ownerLease.use_count() == 0))
             return Result<std::unique_ptr<AudioStreamingService>>::Failure(MakeError(AudioErrors::StreamCapacityExceeded));
         return CreateService(jobs, std::move(source), limits);
     }
@@ -286,7 +286,7 @@ namespace Horo::Audio {
         if (!old || !slots_[previous.slot - 1].CanReplace())
             return Result<AudioStreamHandle>::Failure(MakeError(AudioErrors::HandleStale));
         if (old->request.asset != request.asset || old->request.decoder.outputFormat != request.decoder.outputFormat ||
-            !source.context.IsValid() || source.open == nullptr || !source.ownerLease)
+            !source.context.IsValid() || source.open == nullptr || !source.ownerLease || source.ownerLease.use_count() == 0)
             return Result<AudioStreamHandle>::Failure(MakeError(AudioErrors::CookPayloadInvalid));
         auto admitted = AdmitWithSource(request, std::move(source));
         if (admitted.HasValue()) {
@@ -483,8 +483,10 @@ namespace Horo::Audio {
             auto *state = selected->state.get();
             JobDescriptor descriptor;
             descriptor.parentCancellation = state->cancellation.Token();
-            auto submitted = jobs_.SubmitResult(descriptor, [state, source = state->source](const CancellationToken &token) {
-                return Fill(*state, source, token);
+            // The slot owns the immutable provider through terminal completion and decoder destruction.
+            // A separate lease in the job functor could outlive Wait and release the provider on a worker.
+            auto submitted = jobs_.SubmitResult(descriptor, [state](const CancellationToken &token) {
+                return Fill(*state, state->source, token);
             });
             if (submitted.HasError()) {
                 state->fillSubmissionRejections = SaturatingAdd(state->fillSubmissionRejections);
@@ -599,6 +601,7 @@ namespace Horo::Audio {
             }
         }
         shutdownComplete_ = true;
+        source_ = {};  // Every decoder has released its session and every worker has joined.
         return Result<void>::Success();
     }
 }  // namespace Horo::Audio

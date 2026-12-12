@@ -365,6 +365,7 @@ namespace Horo::Audio {
                                                                                           std::uint64_t minimumIntervalFrames);
         /**
          * @brief Stops admission, cancels and joins all jobs after backend callback detachment.
+         * @details Releases the source lease only after every stream retires. Failed shutdown retains it for retry.
          * @pre The host has proved every borrowed render port quiescent.
          * @return Success or bounded join interruption. The host must retry or follow the process-fatal
          * retention policy before destroying an incompletely shut down service.

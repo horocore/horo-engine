@@ -49,3 +49,37 @@ Run `HoroAudioMixerTests "[plugin]"` for trust, table, resource, preparation,
 rollback, callback and retirement tests. The test module runs in process
 without device access. Allocation counters and debug safety hooks cover the
 instrumented calls only. They cannot prove an arbitrary native module safe.
+
+## Hot reload and the unload barrier
+
+Create an `AudioExtensionLifetime` on control with a nonzero, non-reused host
+activation number and the host's owning module lease. All consumers of the
+same executable code must share its ownership token. Independent ownership
+tokens cannot witness each other's retirement. Move the initial lease into
+the barrier and obtain pins through `Pin(activation)`. Use a successful pin
+as `AudioDSPApproval::moduleLease`, `AudioStreamPackageSource::ownerLease` or
+`AudioSpatialRegistration::acousticOwner` as applicable. A rejected pin ends
+admission. Do not retry with a borrowed pointer.
+
+Prepare replacements while the old activation can still serve requests.
+A failed candidate leaves the previous catalog and running graph intact.
+Use the normal mixer swap and stream staging protocols. Discard abandoned
+candidates, including any uncommitted stream jobs and detached mixer plans.
+For a retiring activation, close owner-specific admission and call
+`TryUnload(activation)` to stop issuing new pins. Drop control-side copies of
+the approval and provider bindings once no new work can start.
+
+- A graph swap remains pinned through final callback use and control-side
+  `Reconcile`. On shutdown, call `CompleteShutdown` only with actual detachment
+  evidence. Closing transport or consuming a swap command is insufficient.
+- For streams, cancel and join the workers. Release retained ports after
+  callback detachment. Retry an interrupted `Retire` or `Shutdown`. The service
+  releases its initial source binding after successful shutdown.
+- Remove the exact spatial generation and detach voice processors. Join
+  acoustic query jobs and drop their leases before completing removal.
+
+Retry on control after these barriers. `Stale` leaves the active generation
+unchanged. `InUse` requires the host to keep code loaded. `Retired` confirms
+that all users of the shared token have released it. The extension host still
+owns the final package unload decision under ADR-069. A timeout or lost
+callback acknowledgement never authorizes forced unloading.

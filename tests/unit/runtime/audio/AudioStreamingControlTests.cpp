@@ -1,6 +1,7 @@
 #include "AllocationProbe.h"
 #include "AudioStreamState.h"
 #include "AudioStreamingTestFixture.h"
+#include "Horo/Audio/AudioExtensionLifetime.h"
 
 #include <limits>
 
@@ -562,6 +563,71 @@ namespace Horo::Audio::StreamingTests {
             CHECK(service->Snapshot().reservedBytes == 0);
             CHECK(request.decoder.outputFormat.layout.orderedChannels.size() == 2);
         }
+        CHECK(fixture.opens.load() == 0);
+    }
+
+    TEST_CASE("Stream module release waits for callback port detachment and decoder release", "[audio][streaming][unload]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        auto lifetime = AudioExtensionLifetime::Create(7, std::make_shared<int>(17)).Value();
+        auto created = AudioStreamingService::Create(jobs, {BorrowedCallbackContext{&fixture}, &Open, lifetime.Pin(7).Value()});
+        REQUIRE(created.HasValue());
+        auto service = std::move(created).Value();
+        const auto stream = service->Admit(Request()).Value();
+        REQUIRE(PumpUntil(*service, stream, 4));
+        {
+            auto port = service->RetainedRenderPort(stream);
+            REQUIRE(port.HasValue());
+            REQUIRE(service->Shutdown().HasError());
+            CHECK(fixture.releases.load() == 0);
+            CHECK(lifetime.TryUnload(7) == AudioExtensionUnload::InUse);
+            CHECK(lifetime.Pin(7).HasError());
+        }
+        REQUIRE(service->Shutdown().HasValue());
+        CHECK(fixture.releases.load() == 1);
+        CHECK(lifetime.TryUnload(7) == AudioExtensionUnload::Retired);
+        REQUIRE(service->Shutdown().HasValue());
+    }
+
+    TEST_CASE("Discarding a staged decoder releases only its own activation", "[audio][streaming][reload][unload]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture old, replacement;
+        auto service = Service(jobs, old);
+        const auto stream = service->Admit(Request()).Value();
+        REQUIRE(PumpUntil(*service, stream, 4));
+        auto lifetime = AudioExtensionLifetime::Create(8, std::make_shared<int>(18)).Value();
+        const auto staged = service->StageReplacement(stream, {BorrowedCallbackContext{&replacement}, &Open, lifetime.Pin(8).Value()},
+                                                      Request());
+        REQUIRE(staged.HasValue());
+        REQUIRE(PumpUntil(*service, staged.Value(), 4));
+        REQUIRE(service->RenderPort(staged.Value()).HasError());
+        REQUIRE(service->Stop(staged.Value()).HasValue());
+        CHECK(lifetime.TryUnload(8) == AudioExtensionUnload::InUse);
+        REQUIRE(service->Retire(staged.Value()).HasValue());
+        CHECK(replacement.releases.load() == 1);
+        CHECK(lifetime.TryUnload(8) == AudioExtensionUnload::Retired);
+        CHECK(old.releases.load() == 0);
+        {
+            auto original = service->RetainedRenderPort(stream);
+            REQUIRE(original.HasValue());
+            CallbackBlock output;
+            CHECK(output.Render(original.Value(), 4).availableFrames == 4);
+        }
+        REQUIRE(service->Retire(stream).HasValue());
+        CHECK(old.releases.load() == 1);
+    }
+
+    TEST_CASE("Stream providers reject non-owning aliases before initial and replacement admission", "[audio][streaming][unload]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        const std::shared_ptr<const void> alias{std::shared_ptr<const void>{}, &fixture};
+        const AudioStreamPackageSource unowned{BorrowedCallbackContext{&fixture}, &Open, alias};
+        REQUIRE(AudioStreamingService::Create(jobs, unowned).HasError());
+        auto service = Service(jobs, fixture);
+        const auto stream = service->Admit(Request()).Value();
+        REQUIRE(service->StageReplacement(stream, unowned, Request()).HasError());
+        CHECK(service->Snapshot().activeStreams == 1);
+        REQUIRE(service->Retire(stream).HasValue());
         CHECK(fixture.opens.load() == 0);
     }
 

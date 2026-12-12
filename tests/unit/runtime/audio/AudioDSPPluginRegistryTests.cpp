@@ -1,4 +1,5 @@
 #include "Horo/Audio/AudioDSPPluginRegistry.h"
+#include "Horo/Audio/AudioExtensionLifetime.h"
 #include "Horo/Audio/Internal/AudioCallbackSafetyHooks.h"
 #include "MixerTestFixture.h"
 
@@ -90,6 +91,98 @@ namespace {
             return registry.Register(approval, module, entries, asset, identity, profile);
         }
     };
+
+    TEST_CASE("Extension unload waits for all module owners across activation generations", "[audio][plugin][unload]") {
+        auto module = std::make_shared<int>(17);
+        std::shared_ptr<const void> alias{std::shared_ptr<const void>{}, module.get()};
+        CHECK(AudioExtensionLifetime::Create(0, module).HasError());
+        CHECK(AudioExtensionLifetime::Create(1, {}).HasError());
+        CHECK(AudioExtensionLifetime::Create(1, alias).HasError());
+        auto first = AudioExtensionLifetime::Create(1, module).Value();
+        auto second = AudioExtensionLifetime::Create(2, std::move(module)).Value();
+        auto moved = std::move(first);
+        CHECK(first.TryUnload(1) == AudioExtensionUnload::Stale);
+        CHECK(first.Pin(1).HasError());
+        CHECK(moved.TryUnload(2) == AudioExtensionUnload::Stale);
+        CHECK(moved.Pin(2).HasError());
+        {
+            auto pin = moved.Pin(1);
+            REQUIRE(pin.HasValue());
+            CHECK(moved.TryUnload(1) == AudioExtensionUnload::InUse);
+            CHECK(moved.Pin(1).HasError());
+        }
+        CHECK(moved.TryUnload(1) == AudioExtensionUnload::InUse);
+        CHECK(second.TryUnload(2) == AudioExtensionUnload::Retired);
+        CHECK(moved.TryUnload(1) == AudioExtensionUnload::Retired);
+        CHECK(moved.TryUnload(1) == AudioExtensionUnload::Retired);
+    }
+
+    TEST_CASE("DSP reload holds the old module through graph swap acknowledgement and control retirement", "[audio][plugin][unload]") {
+        Candidate candidate;
+        auto lifetime = AudioExtensionLifetime::Create(2, std::move(candidate.approval.moduleLease)).Value();
+        candidate.approval.moduleLease = lifetime.Pin(2).Value();
+        auto first = candidate.Register();
+        REQUIRE(first.HasValue());
+        auto plan = std::move(first).Value();
+        MF::Signal signal(plan, 0.25F);
+        auto &runtime = *signal.publication.runtime;
+        REQUIRE(signal.AdoptAndRender().status == MixerRenderStatus::Rendered);
+        REQUIRE(runtime.Reconcile().generation == 1);
+
+        candidate.module.activation = 3;
+        ++candidate.module.artifactDigest[0];
+        candidate.approval = {candidate.module, true, std::make_shared<int>(18)};
+        candidate.identity = MF::Identity(2);
+        candidate.identity.catalogRevision = 3;
+        candidate.entries[0].contribution = 72;
+        observed.rejectPreparation = 2;
+        REQUIRE(candidate.Register().HasError());
+        CHECK(candidate.registry.Find(candidate.entries.front().effect) == 71);
+        REQUIRE(runtime.Render(MF::Scope, nullptr, signal.voices, signal.output.View()).status == MixerRenderStatus::Rendered);
+        CHECK(std::abs(signal.output.left.front() - 0.5F) < 2e-6F);
+
+        auto replacement = candidate.Register();
+        REQUIRE(replacement.HasValue());
+        CHECK(candidate.registry.Find(candidate.entries.front().effect) == 72);
+        CHECK_FALSE(candidate.registry.Revoke(2));
+        CHECK(lifetime.TryUnload(2) == AudioExtensionUnload::InUse);
+        auto next = std::move(replacement).Value();
+        const auto swap = MF::Publish(runtime, signal.publication.staging, next);
+        CHECK(lifetime.TryUnload(2) == AudioExtensionUnload::InUse);
+        signal.voices[0].graphGeneration = 2;
+        REQUIRE(runtime.Render(MF::Scope, &swap, signal.voices, signal.output.View()).generation == 2);
+        CHECK(observed.destroys == 0);
+        CHECK(lifetime.TryUnload(2) == AudioExtensionUnload::InUse);
+        REQUIRE(runtime.Reconcile().generation == 2);
+        CHECK(observed.destroys == 1);
+        CHECK_FALSE(observed.releasedEarly);
+        CHECK(lifetime.TryUnload(2) == AudioExtensionUnload::Retired);
+        observed.module = candidate.approval.moduleLease;
+        MF::ShutDown(runtime, signal.output);
+    }
+
+    TEST_CASE("DSP shutdown keeps unacknowledged callback work pinned until detachment", "[audio][plugin][unload]") {
+        Candidate candidate;
+        auto lifetime = AudioExtensionLifetime::Create(2, std::move(candidate.approval.moduleLease)).Value();
+        candidate.approval.moduleLease = lifetime.Pin(2).Value();
+        auto registered = candidate.Register();
+        REQUIRE(registered.HasValue());
+        candidate.approval.moduleLease.reset();
+        auto plan = std::move(registered).Value();
+        auto runtime = MF::Runtime();
+        auto staging = MF::Staging();
+        const auto pending = MF::Publish(*runtime, staging, plan);
+        REQUIRE(pending.sequence != 0);
+        REQUIRE(candidate.registry.Revoke(2));
+        runtime->Close();
+        CHECK(runtime->CompleteShutdown(MF::Scope, false) == MixerRenderStatus::InvalidCommand);
+        CHECK(lifetime.TryUnload(2) == AudioExtensionUnload::InUse);
+        CHECK(observed.destroys == 0);
+        REQUIRE(runtime->CompleteShutdown(MF::Scope, true) == MixerRenderStatus::Quiesced);
+        CHECK(observed.destroys == 1);
+        CHECK_FALSE(observed.releasedEarly);
+        CHECK(lifetime.TryUnload(2) == AudioExtensionUnload::Retired);
+    }
 
     TEST_CASE("DSP registration rejects missing authority and incompatible tables before module execution", "[audio][mixer][plugin]") {
         Candidate candidate;

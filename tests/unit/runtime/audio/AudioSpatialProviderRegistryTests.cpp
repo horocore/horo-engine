@@ -1,4 +1,5 @@
 #include "AllocationProbe.h"
+#include "Horo/Audio/AudioExtensionLifetime.h"
 #include "Horo/Audio/AudioSpatialProviderRegistry.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -88,6 +89,8 @@ namespace Horo::Audio {
         SpatialFixture f;
         f.RequireAcoustics();
         std::weak_ptr<const void> owner = f.offer.acousticOwner;
+        auto lifetime = AudioExtensionLifetime::Create(1, std::move(f.offer.acousticOwner)).Value();
+        f.offer.acousticOwner = lifetime.Pin(1).Value();
         {
             REQUIRE(f.registry.Register(f.offer, f.profile).HasValue());
             auto job = f.registry.PinAcoustics(1);
@@ -120,6 +123,7 @@ namespace Horo::Audio {
                 REQUIRE(left[0] == 0.25F);
                 REQUIRE(right[0] == 0.5F);
                 REQUIRE(f.registry.Remove(1) == SpatialRemoval::Pending);
+                CHECK(lifetime.TryUnload(1) == AudioExtensionUnload::InUse);
                 left[0] = 9;
                 REQUIRE_FALSE(voice.ProcessHrtf(in, out, {}).accepted);
                 REQUIRE(left[0] == 9);
@@ -129,9 +133,11 @@ namespace Horo::Audio {
             }
             REQUIRE(f.registry.Remove(1) == SpatialRemoval::Pending);
             REQUIRE_FALSE(owner.expired());
+            CHECK(lifetime.TryUnload(1) == AudioExtensionUnload::InUse);
         }
         REQUIRE(f.registry.Remove(1) == SpatialRemoval::Removed);
         REQUIRE(owner.expired());
+        CHECK(lifetime.TryUnload(1) == AudioExtensionUnload::Retired);
         f.RequireAcoustics();
         REQUIRE(f.registry.Register(f.offer, f.profile).HasError());
         ++f.offer.generation;
