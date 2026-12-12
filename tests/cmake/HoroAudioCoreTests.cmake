@@ -111,6 +111,7 @@ add_executable(HoroAudioVoiceRenderTests
     unit/runtime/audio/AudioVoiceRenderRuntimeTests.cpp
     unit/runtime/audio/AudioVoiceRenderStreamTests.cpp
     unit/runtime/audio/AudioVoiceRenderNullTests.cpp
+    unit/runtime/audio/AudioSoakTests.cpp
     unit/runtime/audio/AudioVoiceRenderTestFixture.h)
 target_include_directories(HoroAudioVoiceRenderTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 target_compile_features(HoroAudioVoiceRenderTests PRIVATE cxx_std_20)
