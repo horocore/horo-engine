@@ -67,11 +67,12 @@ namespace Horo::AI {
                 case UtilityResponseCurve::Power:
                     return std::pow(value, consideration.parameter);
                 case UtilityResponseCurve::Logistic: {
-                    const auto logistic = [&consideration](const double position) {
-                        return 1 / (1 + std::exp(-consideration.parameter * (position - 0.5)));
-                    };
-                    const auto bottom = logistic(0);
-                    return std::clamp((logistic(value) - bottom) / (logistic(1) - bottom), 0.0, 1.0);
+                    // Normalize the lower half directly. Symmetry gives an exact midpoint tie, and expm1
+                    // preserves small positive responses that subtracting two sigmoid samples would lose.
+                    const auto half = consideration.parameter / 2;
+                    const auto x = consideration.parameter * std::min(value, 1 - value);
+                    const auto lower = std::expm1(x) / (std::expm1(half) * (1 + std::exp(x - half)));
+                    return value <= 0.5 ? lower : 1 - lower;
                 }
                 case UtilityResponseCurve::Step:
                     return value >= consideration.parameter ? 1 : 0;

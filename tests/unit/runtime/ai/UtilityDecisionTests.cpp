@@ -137,6 +137,43 @@ namespace Horo::AI {
             }
         }
 
+        TEST_CASE("Logistic scoring preserves midpoint ties and distinguishes a positive response from zero",
+                  "[ai][decision-compiler][utility]") {
+            UtilityFixture fixture;
+            const auto source = UtilitySource();
+            const auto &authored = std::get<UtilityDecisionSource>(source.body).options;
+            std::array options{authored[1].option, authored[0].option};
+            auto &logistic = options[0].considerations.front();
+            auto &linear = options[1].considerations.front();
+            logistic.curve = UtilityResponseCurve::Logistic;
+            logistic.invert = false;
+            logistic.parameter = GENERATE(1.0, 4.0, 6.0, 64.0);
+            bool midpoint = true;
+            SECTION("both curves at the midpoint use the lowest stable ID") {
+                linear.maximum = logistic.maximum = 0.5;
+            }
+            SECTION("a low nonzero sigmoid response beats the lower ID") {
+                midpoint = false;
+                linear.minimum = 0.25;
+                logistic.maximum = 1e20;
+            }
+            const auto selector = UtilitySelector::Capture(fixture.schema, options);
+            REQUIRE(selector.HasValue());
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            AiWorkBudget agent{4}, global{4};
+            std::array<UtilityScoreRecord, 4> evidence{};
+            const auto result = selector.Value().Evaluate(snapshot.Value(), fixture.binding.agent, agent, global, evidence);
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value().selection);
+            CHECK(result.Value().selection->option == (midpoint ? options[1].id : options[0].id));
+            REQUIRE(evidence[2].score);
+            CHECK(*evidence[2].score > 0);
+            CHECK(evidence[3].score == evidence[2].score);
+            if (midpoint)
+                CHECK(evidence[2].score == 0.5);
+        }
+
         TEST_CASE("Utility selection preserves full-range and small inverted responses", "[ai][decision-compiler][utility]") {
             UtilityFixture fixture;
             const auto source = UtilitySource();
