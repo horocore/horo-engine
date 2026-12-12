@@ -1750,6 +1750,28 @@ a fresh transaction, not a half-old/half-new binding.
 consistency and recovery contract for optional persistent server worlds. Ordinary
 local profiles and checkpoint captures remain independent of repository services.
 
+The optional `HoroEngine::SaveRepository` target links only `HoroEngine::SaveApi`.
+Its null composition rejects admission. Its deterministic memory adapter owns
+one server partition and provides volatile receipts. The host resolves account
+and character permissions before calling this trusted boundary. Never route a
+client request directly to it. Run the memory adapter on an owner lane outside
+frame-sensitive work. A production adapter must schedule storage work separately.
+
+Submit records in strict key order, with the current writer epoch, expected head
+and a stable mutation ID. Keep the ticket with the issuing instance. Pump
+`AdvanceOne` and consume each result once via `Take`. On uncertain delivery,
+submit the original mutation ID to query the receipt. An unknown ID leaves the
+outcome uncertain. An exact retry returns the prior committed revision. A
+different request with the same ID fails. Checkpoints are create-only markers
+for independently retained evidence. Their presence alone does not certify a
+backup. Pages require their original revision. Restart the scan after a change.
+
+Fence the observed head before transferring writer ownership. Close stops
+admission and the host drains all remaining results. The reference adapter
+retains receipts for its entire lifetime and rejects further writes at capacity.
+It cannot recover receipts after process loss. Durable providers require
+separate recovery, retention and failover qualification under ADR-183.
+
 The host owns one `CloudSaveConflictPresenter` per review surface. Publish a new
 status whenever a binding, policy, provider observation or catalog changes. Only
 the immutable `CloudSavePanelView` goes to the panel. Local and remote generation,

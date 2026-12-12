@@ -5618,6 +5618,10 @@ add_executable(HoroRuntimeSaveProjectPolicyTests
 )
 target_compile_features(HoroRuntimeSaveProjectPolicyTests PRIVATE cxx_std_20)
 target_link_libraries(HoroRuntimeSaveProjectPolicyTests PRIVATE HoroEngine::Runtime)
+add_executable(HoroRuntimeSaveRepositoryTests unit/runtime/save/SaveRepositoryTests.cpp)
+target_compile_features(HoroRuntimeSaveRepositoryTests PRIVATE cxx_std_20)
+target_link_libraries(HoroRuntimeSaveRepositoryTests PRIVATE HoroEngine::SaveRepository)
+
 add_executable(HoroRuntimeSaveTestCompositionsTests
         unit/runtime/save/SaveTestCompositionsTests.cpp
 )
@@ -6787,6 +6791,7 @@ set(HORO_CATCH_TEST_TARGETS
         HoroRuntimeSaveSlotRecoveryTests
         HoroRuntimeSaveSafePointCoordinatorTests
         HoroRuntimeSaveProjectPolicyTests
+        HoroRuntimeSaveRepositoryTests
         HoroRuntimeSaveTestCompositionsTests
         HoroRuntimeSceneTests
         HoroRuntimeSavedSceneBootstrapTests
