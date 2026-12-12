@@ -137,6 +137,8 @@ namespace Horo::AI {
                     staged.state = AiAgentActivationState::Degraded;
                 return Result<Detail::RestoreAgent>::Success(std::move(staged));
             }
+            if (const auto current = Detail::ValidateCurrentCookedDecisions({&destination, 1}); current.HasError())
+                return Result<Detail::RestoreAgent>::Failure(current.ErrorValue());
             if (!destination.schema || !staged.replacementSchema.IsValid())
                 return Result<Detail::RestoreAgent>::Failure(MakeError(AIErrors::CanonicalSchemaUnsupported));
             const auto required = source.controller->authored.requiredCapabilities;
@@ -371,6 +373,11 @@ namespace Horo::AI {
                 return Result<void>::Failure(MakeError(AIErrors::CanonicalRestoreStale));
             if (const auto valid = ValidateOwner(staged.scene, slot->record); valid.HasError())
                 return valid;
+            // Provider retirement does not advance the Scene revision captured during staging.
+            if (agent.state == AiAgentActivationState::Active) {
+                if (const auto current = Detail::ValidateCurrentCookedDecisions({slot, 1}); current.HasError())
+                    return current;
+            }
         }
         // All allocations and fallible checks finish before the first live mutation.
         if (active_->scheduler) {
