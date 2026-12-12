@@ -587,6 +587,16 @@ cleanup and shutdown can observe only immutable payload segments and stable capt
 provenance. No borrowed span, mutable runtime pointer or module-owned container
 allocator crosses the safe-point boundary.
 
+Large canonical record owners can migrate from eager copies to `SaveWorldSnapshot`
+without changing the archive or sink contract. Prepare the complete ordered page
+table once, then publish sorted replacements after mutation jobs join for each
+tick. Empty replacements evict pages. Recreate the owner on scene replacement.
+At the barrier, pass `Pin(context.provenance)` to `WriteImmutable` only on success.
+An unavailable generation or full pin ledger defers capture or fails it explicitly.
+The owner budgets payload bytes for all worker generations plus live and staged
+roots, with metadata independently bounded by page count and generation count.
+Workers can outlive owner shutdown and release pins by dropping detached snapshots.
+
 ### Save-safe quiescence authority
 
 `SaveCaptureBarrier` supplies the bounded SAV-005.3 owner-thread authority before

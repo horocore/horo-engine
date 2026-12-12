@@ -516,6 +516,7 @@ add_library(HoroRuntime STATIC
         runtime/save/SaveSlotLifecycleCloud.cpp
         runtime/save/SaveParticipation.cpp
         runtime/save/SaveCaptureSnapshot.cpp
+        runtime/save/SaveWorldSnapshot.cpp
         runtime/save/RuntimeSaveSession.cpp
         runtime/save/RuntimeSaveSessionHandoff.cpp
         runtime/save/SaveRestoreTransaction.cpp

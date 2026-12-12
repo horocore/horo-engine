@@ -4969,6 +4969,7 @@ horo_register_catch_test(HoroRuntimeSaveSessionTests LABELS "unit;runtime;save")
 add_executable(HoroRuntimeSaveCaptureSnapshotTests
         support/AllocationProbe.cpp
         unit/runtime/save/SaveCaptureSnapshotTests.cpp
+        unit/runtime/save/SaveWorldSnapshotTests.cpp
         unit/runtime/save/SaveCaptureSnapshotEdgeTests.cpp
         unit/runtime/save/SaveGameplayPersistenceTests.cpp
         unit/runtime/save/SaveGameplayPersistenceLifetimeTests.cpp
