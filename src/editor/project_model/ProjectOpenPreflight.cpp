@@ -1,6 +1,7 @@
 #include "Horo/Editor/ProjectOpenPreflight.h"
 
 #include "Horo/Application/ProjectMigrationCatalog.h"
+#include "src/application/project/ProjectErrors.h"
 
 #include <utility>
 
@@ -31,7 +32,9 @@ namespace Horo::Editor {
                                               .recovery = transactions_.InspectPendingRecovery(projectRoot)};
         if (snapshot.recovery.action != MigrationRecoveryAction::None) {
             snapshot.compatibility.status = RecoveryRequired;
-            snapshot.compatibility.diagnostic = snapshot.recovery.diagnostic;
+            // A valid pending journal can describe a recovery action without carrying a failure of its own.
+            snapshot.compatibility.diagnostic = snapshot.recovery.diagnostic.value_or(
+                MakeError(ProjectErrors::MigrationRecoveryFailed, "Pending migration recovery blocks project preflight."));
             return snapshot;
         }
         if ((snapshot.compatibility.status == MigrationPathMissing || snapshot.compatibility.status == AutomaticMigrationRequired) &&
