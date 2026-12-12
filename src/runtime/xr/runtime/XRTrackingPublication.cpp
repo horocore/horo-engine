@@ -6,6 +6,25 @@
 
 namespace Horo::XR::RuntimeInternal {
     namespace {
+        constexpr std::size_t MaximumSources = 7;  // Head, two Grip/Aim pairs and two Palms.
+
+        /** @brief Keeps a session space slot bound to a single live generation and meaning throughout one cutoff. */
+        struct CutoffSpaces final {
+            std::array<const XRCoordinateSpace *, 2 * (MaximumSources + XRHandTrackingHardLimits::MaximumJoints)> slots{};
+            std::size_t count{};
+
+            /** @brief Borrows only validated packet fields until the synchronous check finishes. */
+            bool Admit(const XRCoordinateSpace &space) noexcept {
+                for (const auto *prior : std::span{slots}.first(count))
+                    if (prior->id.slot.index == space.id.slot.index)
+                        return *prior == space;
+                if (count == slots.size())
+                    return false;
+                slots[count++] = &space;
+                return true;
+            }
+        };
+
         bool IsHand(const XRTrackedDeviceRole role) noexcept {
             return role == XRTrackedDeviceRole::LeftHand || role == XRTrackedDeviceRole::RightHand;
         }
@@ -221,6 +240,24 @@ namespace Horo::XR::RuntimeInternal {
             return Result<void>::Success();
         }
 
+        /** @brief Checks cross-device space consistency and exact joint time after per-device snapshot validation. */
+        Result<void> ValidatePublishedSamples(const XRTrackingSnapshot &snapshot, const XRTimeEvidence &time) {
+            CutoffSpaces spaces;
+            const auto compatible = [&spaces](const XRPoseSample &sample) {
+                return spaces.Admit(sample.Source()) && spaces.Admit(sample.Target());
+            };
+            for (const auto &pose : snapshot.Poses())
+                if (!compatible(pose.sample))
+                    return Result<void>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
+            for (const auto &joint : snapshot.HandJoints()) {
+                if (joint.sample->Time() != time)
+                    return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+                if (!compatible(*joint.sample))
+                    return Result<void>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Checks the publication cutoff against the current owner lifecycle and origin. */
         bool ValidPublicationCutoff(const TrackingPublicationRequest &request, const XRSessionSnapshot &lifecycle,
                                     const XRWorldOriginRevision origin, const std::uint64_t revision) noexcept {
@@ -314,7 +351,6 @@ namespace Horo::XR::RuntimeInternal {
             return admitted;
         if (!ValidSimulationTime(time) || time.runtimeSample < lastRuntimeSample_ || *time.simulation < lastSimulationSample_)
             return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
-        constexpr std::size_t MaximumSources = 7;
         if (sources.size() > MaximumSources || hands.size() > XRHandTrackingHardLimits::MaximumHands ||
             hands.size() > MaximumSources - sources.size())
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
@@ -322,6 +358,12 @@ namespace Horo::XR::RuntimeInternal {
             return valid;
         if (auto valid = ValidateHandSourceEvidence(time, sources, hands, session_, origin_); valid.HasError())
             return valid;
+        CutoffSpaces spaces;
+        const auto compatible = [&spaces](const auto &source) {
+            return spaces.Admit(source.pose.source) && spaces.Admit(source.pose.target);
+        };
+        if (!std::ranges::all_of(sources, compatible) || !std::ranges::all_of(hands, compatible))
+            return Result<void>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
         if (auto admitted = AdmitSources(sources, hands); admitted.HasError())
             return admitted;
         const auto prepared = PrepareDeviceUpdates(sources, hands, Devices());
@@ -416,10 +458,8 @@ namespace Horo::XR::RuntimeInternal {
                                                     session_, origin_);
         if (candidate.HasError())
             return Result<void>::Failure(candidate.ErrorValue());
-        if (std::ranges::any_of(candidate.Value().HandJoints(), [&](const XRHandJointRecord &joint) {
-            return joint.sample->Time() != request.time;
-        }))
-            return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+        if (auto samples = ValidatePublishedSamples(candidate.Value(), request.time); samples.HasError())
+            return samples;
         current_.emplace(std::move(candidate).Value());
         lastRuntimeSample_ = request.time.runtimeSample;
         lastSimulationSample_ = *request.time.simulation;

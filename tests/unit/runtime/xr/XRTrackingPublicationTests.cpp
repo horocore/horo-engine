@@ -420,6 +420,62 @@ namespace Horo::XR::RuntimeInternal {
         CHECK(fixture.owner.Devices().back() == nextHand);
     }
 
+    TEST_CASE("XRRuntime rejects conflicting space slots across devices before reconnect or publication",
+              "[xr][tracking-owner][hotplug]") {
+        PublicationFixture fixture{true};
+        auto request = fixture.Request();
+        const auto head = fixture.Source(XRTrackedDeviceRole::Head);
+        const auto grip = fixture.Source(XRTrackedDeviceRole::LeftController);
+        TrackingHandSourceEvidence hand{XRHandedness::Left, XRHandJoint::IndexTip, grip.pose, true};
+        hand.pose.source.id.slot.index = 3;
+        const auto retired = fixture.owner.ObserveDevice(grip.role, XRTrackedDeviceState::Disconnected, fixture.capabilities);
+        REQUIRE(retired.HasValue());
+        REQUIRE(fixture.owner.Publish(request).HasValue());
+
+        std::array sources{head, grip};
+        const auto hands = std::span{&hand, 1};
+        const bool joint = GENERATE(false, true);
+        CAPTURE(joint);
+        auto &conflict = joint ? hand.pose : sources.back().pose;
+        ++conflict.target.id.slot.generation;
+        const auto observation = fixture.owner.ObserveSources(request.time, sources, hands);
+        REQUIRE(observation.HasError());
+        CHECK(observation.ErrorValue().code.Value() == XRErrors::CoordinateSpaceIncompatible.code.Value());
+        CHECK_FALSE(fixture.owner.Current());
+        REQUIRE(fixture.owner.Devices().size() == 1);
+        CHECK(fixture.owner.Devices().front().id == retired.Value());
+        CHECK(fixture.owner.Devices().front().state == XRTrackedDeviceState::Disconnected);
+
+        conflict.target = head.pose.target;
+        REQUIRE(fixture.owner.ObserveSources(request.time, sources, hands).HasValue());
+        const auto devices = fixture.owner.Devices();
+        REQUIRE(devices.size() == 3);
+        CHECK(devices[0].id.slot.generation == retired.Value().slot.generation + 1);
+        std::array poses{TrackingPoseEvidence{devices[0].id, grip.kind, grip.pose},
+                         TrackingPoseEvidence{devices[1].id, head.kind, head.pose}};
+        const auto tip = XRPoseSample::Create(hand.pose, fixture.session, request.origin);
+        REQUIRE(tip.HasValue());
+        const std::array joints{XRHandJointRecord{devices[2].id, hand.hand, hand.joint, tip.Value(), 0.01F}};
+        request.poses = poses;
+        if (joint)
+            request.handJoints = joints;
+        auto &aliased = poses[1].pose.source;
+        const auto original = aliased;
+        aliased.id = joint ? hand.pose.source.id : grip.pose.source.id;
+        const auto rejected = fixture.owner.Publish(request);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::CoordinateSpaceIncompatible.code.Value());
+        CHECK_FALSE(fixture.owner.Current());
+
+        aliased = original;
+        const auto before = Tests::AllocationProbe::Count();
+        const auto published = fixture.owner.Publish(request);
+        CHECK(Tests::AllocationProbe::Count() == before);
+        REQUIRE(published.HasValue());
+        REQUIRE(fixture.owner.Current());
+        CHECK(fixture.owner.Current()->Sequence() == 2);
+    }
+
     TEST_CASE("XRRuntime rejects older observations before reconnecting a device", "[xr][tracking-owner]") {
         using enum XRTrackedDeviceRole;
         PublicationFixture fixture;

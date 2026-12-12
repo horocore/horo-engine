@@ -50,11 +50,15 @@ namespace Horo::XR {
             return found == devices.end() ? nullptr : std::to_address(found);
         }
 
-        /** @brief Palm and joint samples share their hand's space. The joint enum identifies the anatomical point. */
-        XRSpaceId HandSpace(const XRTrackedDeviceRecord &device) noexcept {
-            // View, Local and the four controller routes own the first six of the simulator's eight spaces.
-            const auto slot = device.role == XRTrackedDeviceRole::LeftHand ? 7U : 8U;
-            return {device.id.session, {slot, device.id.slot.generation}};
+        /** @brief Assigns stable route slots before observation. Palm and joint samples share their hand's space. */
+        std::uint32_t SourceSlot(const XRTrackedDeviceRole role, const XRTrackedPoseKind kind) noexcept {
+            using enum XRTrackedDeviceRole;
+            if (role == Head)
+                return 1U;
+            if (role == LeftHand || role == RightHand)
+                return role == LeftHand ? 7U : 8U;
+            const auto first = role == RightController ? 5U : 3U;  // Local owns slot 2.
+            return first + (kind == XRTrackedPoseKind::Aim ? 1U : 0U);
         }
 
         XRFakeActionKind FakeKind(const XRTrackedActionKind kind) noexcept {
@@ -151,6 +155,7 @@ namespace Horo::XR {
             const auto &source = step.sources[index];
             sources[index] = {source.role, source.kind, SourceActive(source),
                               Pose(source.pose, session, time, simulationTime, false, source.role == XRTrackedDeviceRole::Head)};
+            sources[index].pose.source.id.slot.index = SourceSlot(source.role, source.kind);
         }
         if (auto observed = host.ObserveSources(session, {outcome.actionSampleTime, simulationTime, {}},
                                                 std::span{sources}.first(step.sourceCount));
@@ -174,15 +179,8 @@ namespace Horo::XR {
             if (!device || source.state != XRTrackedDeviceState::Tracked)
                 continue;
             auto pose = sources[index].pose;
-            using enum XRTrackedDeviceRole;
-            if (source.role == LeftController || source.role == RightController) {
-                constexpr std::uint32_t firstControllerPoseSlot = 3;  // View and Local own slots 1 and 2.
-                const auto handOffset = source.role == RightController ? 2U : 0U;
-                const auto poseOffset = source.kind == XRTrackedPoseKind::Aim ? 1U : 0U;
-                pose.source.id.slot = {firstControllerPoseSlot + handOffset + poseOffset, device->id.slot.generation};
-            } else if (source.role == LeftHand || source.role == RightHand) {
-                pose.source.id = HandSpace(*device);
-            }
+            if (source.role != XRTrackedDeviceRole::Head)
+                pose.source.id.slot.generation = device->id.slot.generation;
             poses[count++] = {device->id, source.kind, pose};
         }
         std::array<XRTrackedActionRecord, XRFakeLimits::MaximumActions> actions{};
@@ -229,7 +227,7 @@ namespace Horo::XR {
             if (!device)
                 return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
             auto pose = Pose(joint.pose, session, time, simulationTime, false, false);
-            pose.source.id = HandSpace(*device);
+            pose.source.id.slot = {SourceSlot(role, XRTrackedPoseKind::Palm), device->id.slot.generation};
             const auto sample = XRPoseSample::Create(pose, session, origin);
             if (sample.HasError())
                 return Result<void>::Failure(sample.ErrorValue());
