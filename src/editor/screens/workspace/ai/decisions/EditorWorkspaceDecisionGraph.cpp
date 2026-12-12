@@ -863,9 +863,8 @@ namespace Horo::Editor {
             const auto receiver = std::ranges::find(tree.nodes, move.parent, &AI::BehaviorTreeNode::id);
             if (donor == tree.nodes.end() || receiver == tree.nodes.end() || receiver->kind != AI::BehaviorTreeNodeKind::Composite)
                 return invalid();
-            const auto output = std::ranges::find(receiver->pins, AI::BehaviorTreePinDirection::Output, &AI::BehaviorTreePin::direction);
-            if (output == receiver->pins.end() || output->id != move.output ||
-                std::ranges::count(receiver->pins, AI::BehaviorTreePinDirection::Output, &AI::BehaviorTreePin::direction) != 1)
+            const auto output = std::ranges::find(receiver->pins, move.output, &AI::BehaviorTreePin::id);
+            if (output == receiver->pins.end() || output->direction != AI::BehaviorTreePinDirection::Output)
                 return invalid();
 
             const auto donorChildren = std::ranges::count(tree.edges, donor->id, &AI::BehaviorTreeEdge::sourceNode);

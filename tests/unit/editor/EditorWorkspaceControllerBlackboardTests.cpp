@@ -4447,10 +4447,14 @@ TEST_CASE("Behavior Tree canvas connects an existing branch to a different compo
         Room,
         Full,
         MaximumOrder,
+        SecondOutput,
     };
-    const auto receiverCase = GENERATE(ReceiverCase::Room, ReceiverCase::Full, ReceiverCase::MaximumOrder);
+    const auto receiverCase = GENERATE(ReceiverCase::Room, ReceiverCase::Full, ReceiverCase::MaximumOrder, ReceiverCase::SecondOutput);
     auto receiverNode = composite(4, DecisionControlKind::Selector, "Receiver");
     receiverNode.maximumChildren = receiverCase == ReceiverCase::Full ? 1 : 3;
+    const auto receiverPin = BehaviorTreePinId::Create(receiverCase == ReceiverCase::SecondOutput ? 99 : 9).Value();
+    if (receiverCase == ReceiverCase::SecondOutput)
+        receiverNode.pins.push_back({receiverPin, BehaviorTreePinDirection::Output, BehaviorTreePinCardinality::Multiple});
     const auto receiverOrder = receiverCase == ReceiverCase::MaximumOrder ? BehaviorTreeAssetHardLimits::ChildrenPerNode : 0;
     auto graph = Tree(11,
                       {TreeNode(1, DecisionControlKind::Root), composite(2, DecisionControlKind::Sequence, "Outer"),
@@ -4488,7 +4492,7 @@ TEST_CASE("Behavior Tree canvas connects an existing branch to a different compo
         REQUIRE(found != snapshot.pins.end());
         return *found;
     };
-    const auto &receiver = pin(4, true);
+    const auto receiver = GraphPinView{Node(4), receiverPin.Value(), true};
     const auto &branch = pin(5, false);
     const auto movingLink = std::ranges::find(snapshot.links, std::uint64_t{30}, &GraphLinkView::authoredId);
     REQUIRE(movingLink != snapshot.links.end());
@@ -4516,7 +4520,7 @@ TEST_CASE("Behavior Tree canvas connects an existing branch to a different compo
     CHECK(reparent->reparent->edge == BehaviorTreeEdgeId::Create(30).Value());
     CHECK(reparent->reparent->input == BehaviorTreePinId::Create(10).Value());
     CHECK(reparent->reparent->parent == BehaviorTreeNodeId::Create(4).Value());
-    CHECK(reparent->reparent->output == BehaviorTreePinId::Create(9).Value());
+    CHECK(reparent->reparent->output == receiverPin);
     const auto before = document.graph;
     const auto change = [&](const BehaviorTreeEditRequest &edit) {
         controller.ProcessCommand({.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree,
@@ -4532,6 +4536,8 @@ TEST_CASE("Behavior Tree canvas connects an existing branch to a different compo
     };
     auto wrongPin = *reparent;
     wrongPin.reparent->output = BehaviorTreePinId::Create(7).Value();
+    reject(wrongPin);
+    wrongPin.reparent->output = BehaviorTreePinId::Create(pin(4, false).authoredPin).Value();
     reject(wrongPin);
     const auto orphansDonor = connect(pin(3, true), pin(7, false));
     REQUIRE(orphansDonor);
@@ -4557,9 +4563,11 @@ TEST_CASE("Behavior Tree canvas connects an existing branch to a different compo
         for (const auto &old : priorTree.Edges()) {
             const auto found = std::ranges::find(tree.Edges(), old.id, &BehaviorTreeEdge::id);
             REQUIRE(found != tree.Edges().end());
-            if (old.id == reparent->reparent->edge)
-                CHECK(*found == Edge(30, 4, 5, order));
-            else if (old.id == BehaviorTreeEdgeId::Create(40).Value())
+            if (old.id == reparent->reparent->edge) {
+                auto expected = Edge(30, 4, 5, order);
+                expected.sourcePin = receiverPin;
+                CHECK(*found == expected);
+            } else if (old.id == BehaviorTreeEdgeId::Create(40).Value())
                 CHECK(*found == Edge(40, 4, 7, 1 - order));
             else
                 CHECK(*found == old);
