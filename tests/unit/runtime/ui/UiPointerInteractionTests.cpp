@@ -236,6 +236,25 @@ namespace Horo::Runtime::Ui {
                 for (auto &edge : tap)
                     edge.button = UiPointerButton::Secondary;
             }
+            SECTION("a missed press breaks the tap sequence") {
+                const std::array miss{WorldSample(UiPointerEdge::Press, 3), WorldSample(UiPointerEdge::Release, 3)};
+                REQUIRE(fixture.PumpWorld(miss, 2).Value().activePointers == 0);
+            }
+            SECTION("a prevented press breaks the tap sequence") {
+                fixture.observer.prevented = UiGestureKind::Press;
+                REQUIRE(fixture.PumpWorld(tap, 2).Value().activePointers == 0);
+                fixture.observer.prevented = UiGestureKind::Count;
+            }
+            SECTION("a drag breaks the tap sequence only on its own controller") {
+                std::array drag{WorldSample(UiPointerEdge::Press), WorldSample(UiPointerEdge::Move, 1),
+                                WorldSample(UiPointerEdge::Release, 1)};
+                doubleTap = GENERATE(false, true);
+                if (doubleTap)
+                    for (auto &edge : drag)
+                        edge.pointer = other;
+                REQUIRE(fixture.PumpWorld(drag, 2).Value().activePointers == 0);
+                CHECK(fixture.observer.Count(UiGestureKind::DragBegin) == 1);
+            }
             SECTION("tracking loss after release disarms the previous source") {
                 REQUIRE(fixture.PumpWorld({&lost, 1}, 2).HasValue());
             }
@@ -252,6 +271,18 @@ namespace Horo::Runtime::Ui {
             REQUIRE(fixture.PumpWorld(tap, 3).HasValue());
             CHECK(fixture.observer.Count(UiGestureKind::Tap) == (doubleTap ? 1U : 2U));
             CHECK(fixture.observer.Count(UiGestureKind::DoubleTap) == (doubleTap ? 1U : 0U));
+        }
+
+        TEST_CASE("A prevented world double tap cannot reuse the first tap", "[runtime_ui][pointer][world]") {
+            PointerFixture fixture{true, UiRenderMode::WorldSpace};
+            const std::array tap{WorldSample(UiPointerEdge::Press), WorldSample(UiPointerEdge::Release)};
+            REQUIRE(fixture.PumpWorld(tap, 1).HasValue());
+            fixture.observer.prevented = UiGestureKind::DoubleTap;
+            REQUIRE(fixture.PumpWorld(tap, 2).Value().defaultPrevented);
+            fixture.observer.prevented = UiGestureKind::Count;
+            REQUIRE(fixture.PumpWorld(tap, 3).HasValue());
+            CHECK(fixture.observer.Count(UiGestureKind::DoubleTap) == 1);
+            CHECK(fixture.observer.Count(UiGestureKind::Tap) == 2);
         }
 
         TEST_CASE("World pointer capture recognizes angled movement on a distant canvas", "[runtime_ui][pointer][world]") {
