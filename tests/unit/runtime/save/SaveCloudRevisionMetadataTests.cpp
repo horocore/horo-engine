@@ -171,10 +171,10 @@ namespace Horo::Runtime {
             REQUIRE(read.HasValue());
             REQUIRE(write.HasValue());
             REQUIRE(deleted.HasValue());
-            CHECK(listed.Value().operation == 20);
-            CHECK(read.Value().operation == 21);
-            CHECK(write.Value().operation == 22);
-            CHECK(deleted.Value().operation == 23);
+            CHECK(listed.Value().Operation() == 20);
+            CHECK(read.Value().Operation() == 21);
+            CHECK(write.Value().Operation() == 22);
+            CHECK(deleted.Value().Operation() == 23);
             REQUIRE(backend->lastCloudList);
             REQUIRE(backend->lastCloudList->prefix);
             REQUIRE(backend->lastCloudRead);
@@ -201,8 +201,8 @@ namespace Horo::Runtime {
             CHECK(backend->lastCloudDelete->expectedRevision == revision);
             CHECK(std::ranges::equal(backend->lastCloudWrite->mutation.bytes, std::as_bytes(std::span{mutation.Bytes()})));
             CHECK(backend->lastCloudDelete->mutation.bytes.back() == std::byte{10});
-            CHECK(frontend.RequestCancel(write.Value().handle).HasValue());
-            CHECK(backend->requests.Query(write.Value().handle).Value().cancellationRequested);
+            CHECK(frontend.RequestCancel(write.Value().Handle()).HasValue());
+            CHECK(backend->requests.Query(write.Value().Handle()).Value().cancellationRequested);
 
             OperationId reported{};
             auto subscription = transport.OnComplete(
@@ -214,9 +214,9 @@ namespace Horo::Runtime {
             auto head = *commit.committedObject;
             head.key = backend->lastCloudRead->key;
             const auto subject = *session.Subject();
-            REQUIRE(backend->requests.MarkRunning(read.Value().handle).HasValue());
+            REQUIRE(backend->requests.MarkRunning(read.Value().Handle()).HasValue());
             REQUIRE(backend->requests
-                        .CompleteSuccess(read.Value().handle.Id(), read.Value().handle.Generation(),
+                        .CompleteSuccess(read.Value().Handle().Id(), read.Value().Handle().Generation(),
                                          Cloud::CloudBlobReadResult{subject, subject.SessionGeneration(), std::move(head), intent.bytes})
                         .HasValue());
             CHECK(reported == 0);
@@ -233,10 +233,12 @@ namespace Horo::Runtime {
             const auto deleteObserver = transport.OnComplete(deleted.Value(), onFailure);
             REQUIRE(listObserver.HasValue());
             REQUIRE(deleteObserver.HasValue());
-            REQUIRE(backend->requests.MarkRunning(listed.Value().handle).HasValue());
-            REQUIRE(backend->requests.MarkRunning(deleted.Value().handle).HasValue());
-            REQUIRE(backend->requests.CompleteFailure(listed.Value().handle, MakeError(Cloud::CloudObjectErrors::PartialTransfer)).HasValue());
-            REQUIRE(backend->requests.CompleteFailure(deleted.Value().handle, MakeError(Cloud::CloudObjectErrors::PreconditionFailed)).HasValue());
+            REQUIRE(backend->requests.MarkRunning(listed.Value().Handle()).HasValue());
+            REQUIRE(backend->requests.MarkRunning(deleted.Value().Handle()).HasValue());
+            REQUIRE(backend->requests.CompleteFailure(listed.Value().Handle(), MakeError(Cloud::CloudObjectErrors::PartialTransfer))
+                        .HasValue());
+            REQUIRE(backend->requests.CompleteFailure(deleted.Value().Handle(), MakeError(Cloud::CloudObjectErrors::PreconditionFailed))
+                        .HasValue());
             CHECK(failed.empty());
             CHECK(backend->requests.DispatchCompletions() == 2);
             CHECK(failed == std::vector<OperationId>{20, 23});
@@ -248,6 +250,43 @@ namespace Horo::Runtime {
             const auto create = transport.DispatchMutation(24, durableCreate.Value(), intent.bytes);
             REQUIRE(create.HasValue());
             CHECK(std::holds_alternative<Cloud::CloudCreateIfAbsent>(backend->lastCloudWrite->precondition));
+        }
+
+        TEST_CASE("Save transport restricts completion to the admitting profile and session on a shared frontend",
+                  "[unit][save][cloud-transport][frontend]") {
+            auto backend = std::make_shared<Cloud::RoutingBackend>();
+            const auto session = Cloud::Session();
+            auto frontend = CloudFrontend(backend, session);
+            const auto owner = BoundTransport(frontend, session);
+            const auto request = owner.Read(21, Id<SaveGameSlotId>(1), 3);
+            REQUIRE(request.HasValue());
+
+            auto otherUser = Scope();
+            std::get<UserProfileOwner>(otherUser.localNamespace.owner).user = Id<LocalUserStorageId>(9);
+            const auto unexpected = [](OperationId, const auto &) { FAIL("Foreign observer received the result"); };
+            for (const auto &scope : {otherUser, Scope(8), Scope(4, 5, 8)}) {
+                const auto foreign = BoundTransport(frontend, session, scope);
+                Cloud::RequireError(foreign.OnComplete(request.Value(), unexpected), SaveErrors::NamespaceStale);
+            }
+            const auto rebound = BoundTransport(frontend, session, Scope(), 2);
+            Cloud::RequireError(rebound.OnComplete(request.Value(), unexpected), SaveErrors::NamespaceStale);
+            const auto stale = BoundTransport(frontend, Cloud::Session({7}, {4}));
+            Cloud::RequireError(stale.OnComplete(request.Value(), unexpected), Cloud::RequestErrors::Stale);
+
+            OperationId reported{};
+            const auto observer = owner.OnComplete(request.Value(), [&](const OperationId operation, const auto &snapshot) {
+                REQUIRE(snapshot.state == Cloud::PlatformRequestState::Cancelled);
+                reported = operation;
+            });
+            REQUIRE(observer.HasValue());
+            const auto &handle = request.Value().Handle();
+            REQUIRE(backend->requests.MarkRunning(handle).HasValue());
+            REQUIRE(frontend.RequestCancel(handle).HasValue());
+            REQUIRE(backend->requests.CompleteCancelled(handle, MakeError(Cloud::RequestErrors::Cancelled)).HasValue());
+            CHECK(reported == 0);
+            CHECK(backend->requests.DispatchCompletions() == 1);
+            CHECK(reported == 21);
+            CHECK(backend->requests.DispatchCompletions() == 0);
         }
 
         TEST_CASE("Save transport key is portable across devices and fenced by typed partition authority",
@@ -395,7 +434,7 @@ namespace Horo::Runtime {
             REQUIRE(retried.HasValue());
             REQUIRE(resumedBackend->lastCloudWrite);
             const auto &retry = *resumedBackend->lastCloudWrite;
-            CHECK(retried.Value().operation == 21);
+            CHECK(retried.Value().Operation() == 21);
             CHECK(retry.subject == *resumedSession.Subject());
             original.subject = *resumedSession.Subject();
             CHECK(Cloud::SameCloudWriteIntent(retry, original));
@@ -493,18 +532,34 @@ namespace Horo::Runtime {
             REQUIRE(request.HasValue());
             REQUIRE(backend->lastCloudWrite);
             const auto completion = Cloud::TestSupport::CloudCommit(*backend->lastCloudWrite);
-            const auto observed = ObserveWrite(*backend, request.Value().handle, completion);
+            const auto observed = ObserveWrite(*backend, request.Value().Handle(), completion);
 
             auto foreignBackend = std::make_shared<Cloud::RoutingBackend>();
             auto foreignFrontend = CloudFrontend(foreignBackend, session, payload.size());
             const auto foreignTransport = BoundTransport(foreignFrontend, session, scope, fixture.Access().expectedRevision);
             const auto other = foreignTransport.DispatchMutation(3, staged.Value().mutation, staged.Value().bytes);
             REQUIRE(other.HasValue());
-            CHECK(other.Value().handle.Id() == observed.id);
-            CHECK(other.Value().handle.Generation() == observed.generation);
+            CHECK(other.Value().Handle().Id() == observed.id);
+            CHECK(other.Value().Handle().Generation() == observed.generation);
             Cloud::RequireError(foreignTransport.PublishUploadConfirmation(*fixture.owner, fixture.Access(), staged.Value().mutation,
                                                                            other.Value(), observed),
                                 Cloud::RequestErrors::Stale);
+
+            // The portable remote key deliberately excludes the installation-local user identity.
+            auto otherUser = scope;
+            std::get<UserProfileOwner>(otherUser.localNamespace.owner).user = Id<LocalUserStorageId>(9);
+            auto sibling = BoundTransport(frontend, session, otherUser, fixture.Access().expectedRevision);
+            const auto siblingJournal = NativeJournal(directory, sibling);
+            const auto siblingMutation = siblingJournal.Store(staged.Value().mutation.Intent());
+            REQUIRE(siblingMutation.HasValue());
+            const auto siblingRequest = sibling.DispatchMutation(3, siblingMutation.Value(), staged.Value().bytes);
+            REQUIRE(siblingRequest.HasValue());
+            REQUIRE(backend->lastCloudWrite->key == completion.key);
+            const auto siblingResult = ObserveWrite(*backend, siblingRequest.Value().Handle(), completion);
+            Cloud::RequireError(transport.PublishUploadConfirmation(*fixture.owner, fixture.Access(), staged.Value().mutation,
+                                                                   siblingRequest.Value(), siblingResult),
+                                SaveErrors::NamespaceStale);
+            CHECK(fixture.Index().revision == originalIndex.revision);
 
             const auto index = fixture.Index();
             const auto current = SaveCloudRevisionSnapshot::Create(index, scope, Metadata(index, scope));
@@ -575,7 +630,7 @@ namespace Horo::Runtime {
             const auto write = *backend->lastCloudWrite;
             const auto probe = transport.ProbeUpload(2, staged.Value().mutation);
             REQUIRE(probe.HasValue());
-            const auto &handle = probe.Value().Request().handle;
+            const auto &handle = probe.Value().Request().Handle();
             REQUIRE(backend->lastCloudRead);
             CHECK(backend->lastCloudRead->key == write.key);
             CHECK(backend->lastCloudRead->maximumBytes == payload.size());
@@ -629,7 +684,7 @@ namespace Horo::Runtime {
                 CHECK(retry.mutation.Intent().mutation == staged.Value().mutation.Intent().mutation);
                 CHECK(std::ranges::equal(retry.bytes.Bytes(), payload));
                 CHECK(fixture.owner->ReadCloudRevision(fixture.Access(), scope).Value().Metadata() == before.Value().Metadata());
-                REQUIRE(transport.DispatchMutation(probe.Value().Request().operation, retry.mutation, retry.bytes).HasValue());
+                REQUIRE(transport.DispatchMutation(probe.Value().Request().Operation(), retry.mutation, retry.bytes).HasValue());
                 CHECK(backend->lastCloudWrite->mutation == write.mutation);
                 CHECK(std::holds_alternative<Cloud::CloudCreateIfAbsent>(backend->lastCloudWrite->precondition));
                 REQUIRE(fixture.owner->Execute(fixture.Copy(11, 10)).HasValue());
@@ -638,7 +693,7 @@ namespace Horo::Runtime {
             SECTION("An unrelated request's missing result cannot permit a retry") {
                 const auto unrelated = transport.Read(4, staged.Value().mutation.Intent().slot, payload.size());
                 REQUIRE(unrelated.HasValue());
-                const auto &other = unrelated.Value().handle;
+                const auto &other = unrelated.Value().Handle();
                 REQUIRE(backend->requests.MarkRunning(other).HasValue());
                 REQUIRE(backend->requests.CompleteFailure(other, MakeError(Cloud::CloudObjectErrors::NotFound)).HasValue());
                 const auto snapshot = backend->requests.Query(other);
@@ -687,7 +742,7 @@ namespace Horo::Runtime {
             REQUIRE(request.HasValue());
             REQUIRE(backend->lastCloudWrite);
             const auto committed = Cloud::TestSupport::CloudCommit(*backend->lastCloudWrite);
-            const auto observed = ObserveWrite(*backend, request.Value().handle, committed);
+            const auto observed = ObserveWrite(*backend, request.Value().Handle(), committed);
             REQUIRE(transport.PublishUploadConfirmation(*fixture.owner, fixture.Access(), initial.Value().mutation, request.Value(), observed)
                         .HasValue());
             auto replacementIntent = initial.Value().mutation.Intent();
@@ -697,7 +752,7 @@ namespace Horo::Runtime {
             REQUIRE(replacement.HasValue());
             const auto probe = transport.ProbeUpload(3, replacement.Value());
             REQUIRE(probe.HasValue());
-            const auto &handle = probe.Value().Request().handle;
+            const auto &handle = probe.Value().Request().Handle();
             REQUIRE(backend->requests.MarkRunning(handle).HasValue());
 
             SECTION("The old revision with identical bytes permits only the original replace") {
@@ -743,7 +798,7 @@ namespace Horo::Runtime {
             const auto download = transport.DownloadRevision(31, remoteSlot, revision.Value(), payload.size() + 128);
             REQUIRE(download.HasValue());
             REQUIRE(backend->lastCloudRead);
-            const auto &handle = download.Value().Request().handle;
+            const auto &handle = download.Value().Request().Handle();
             REQUIRE(backend->requests.MarkRunning(handle).HasValue());
             const auto subject = *session.Subject();
             const auto completeRead = [&](const auto &readHandle, const std::vector<std::byte> &archive,
@@ -801,8 +856,8 @@ namespace Horo::Runtime {
                 const auto replacement = BoundTransport(replacementFrontend, session, scope, fixture.Access().expectedRevision);
                 const auto fresh = replacement.DownloadRevision(31, remoteSlot, revision.Value(), payload.size() + 128);
                 REQUIRE(fresh.HasValue());
-                CHECK(fresh.Value().Request().handle.Id() == old.id);
-                CHECK(fresh.Value().Request().handle.Generation() == old.generation);
+                CHECK(fresh.Value().Request().Handle().Id() == old.id);
+                CHECK(fresh.Value().Request().Handle().Generation() == old.generation);
                 Cloud::RequireError(replacement.ImportDownload(*fixture.owner, download.Value(), old, target), Cloud::RequestErrors::Stale);
                 Cloud::RequireError(replacement.ImportDownload(*fixture.owner, fresh.Value(), old, target), Cloud::RequestErrors::Stale);
                 CHECK(fixture.Index().entries == before.entries);
@@ -823,7 +878,7 @@ namespace Horo::Runtime {
 
                 const auto fresh = replacement.DownloadRevision(31, remoteSlot, revision.Value(), payload.size());
                 REQUIRE(fresh.HasValue());
-                const auto &freshHandle = fresh.Value().Request().handle;
+                const auto &freshHandle = fresh.Value().Request().Handle();
                 REQUIRE(backend->requests.MarkRunning(freshHandle).HasValue());
                 const auto current = completeRead(freshHandle, payload, revision.Value());
                 REQUIRE(replacement.ImportDownload(*fixture.owner, fresh.Value(), current, reboundTarget).HasValue());
@@ -903,7 +958,7 @@ namespace Horo::Runtime {
                 REQUIRE(nextRevision.HasValue());
                 const auto second = transport.DownloadRevision(32, remoteSlot, nextRevision.Value(), payload.size());
                 REQUIRE(second.HasValue());
-                const auto &secondHandle = second.Value().Request().handle;
+                const auto &secondHandle = second.Value().Request().Handle();
                 REQUIRE(backend->requests.MarkRunning(secondHandle).HasValue());
                 const auto different = completeRead(secondHandle, damaged, nextRevision.Value());
                 const auto full = transport.ImportDownload(*fixture.owner, second.Value(), different, target, {}, &policy);
@@ -963,7 +1018,7 @@ namespace Horo::Runtime {
             auto remoteRevision = baseline.Value();
             std::optional<Cloud::CloudBlobReadResult> selected;
             const auto commit = [&](Cloud::RoutingBackend &device, const auto &request, const Cloud::CloudBlobWriteRequest &write) {
-                const auto &handle = request.handle;
+                const auto &handle = request.Handle();
                 REQUIRE(device.requests.MarkRunning(handle).HasValue());
                 const auto &condition = std::get<Cloud::CloudMatchProviderRevision>(write.precondition);
                 if (condition.revision != remoteRevision) {
@@ -980,7 +1035,7 @@ namespace Horo::Runtime {
             commit(*secondBackend, right.Value(), rightWrite);
             REQUIRE(selected);
             CHECK(std::ranges::equal(selected->bytes.Bytes(), firstBytes));
-            const auto rejected = secondBackend->requests.Query(right.Value().handle);
+            const auto rejected = secondBackend->requests.Query(right.Value().Handle());
             REQUIRE(rejected.HasValue());
             Cloud::RequireError(second.PublishUploadConfirmation(*fixture.owner, fixture.Access(), stagedSecond.Value().mutation,
                                                                   right.Value(), rejected.Value()),
@@ -990,7 +1045,7 @@ namespace Horo::Runtime {
             REQUIRE(expected.HasValue());
             const auto refresh = second.RefreshForInspection(2, secondTarget.address.slot, maximumBytes);
             REQUIRE(refresh.HasValue());
-            const auto &handle = refresh.Value().Request().handle;
+            const auto &handle = refresh.Value().Request().Handle();
             REQUIRE(secondBackend->requests.MarkRunning(handle).HasValue());
             REQUIRE(secondBackend->requests.CompleteSuccess(handle.Id(), handle.Generation(), *selected).HasValue());
             const auto observed = secondBackend->requests.Query(handle);
@@ -1039,7 +1094,7 @@ namespace Horo::Runtime {
             const auto download = transport.DownloadRevision(32, target.address.slot, revision.Value(), candidate.size() + 128);
             REQUIRE(download.HasValue());
             REQUIRE(backend->lastCloudRead);
-            const auto &handle = download.Value().Request().handle;
+            const auto &handle = download.Value().Request().Handle();
             REQUIRE(backend->requests.MarkRunning(handle).HasValue());
             const auto subject = *session.Subject();
             const auto observe = [&](const std::vector<std::byte> &payload) {

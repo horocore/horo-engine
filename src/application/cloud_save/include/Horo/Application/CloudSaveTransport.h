@@ -18,11 +18,26 @@
 #include <utility>
 
 namespace Horo::Application {
-    /** @brief The exact platform request admitted for one owning Save operation. */
-    template <typename T> struct CloudSaveRequest final {
-        OperationId operation;                              /**< Save owner's correlation identity. */
-        PlatformServices::PlatformRequestHandle<T> handle; /**< Frontend-issued cancellation and completion identity. */
-        std::uint64_t bindingRevision{};                    /**< Local profile revision captured at admission. */
+    /** @brief Move-only admission keeping the frontend handle and its issuing Save context inseparable. */
+    template <typename T> class CloudSaveRequest final {
+    public:
+        /** @brief Returns the original Save operation correlation identity. */
+        [[nodiscard]] OperationId Operation() const noexcept { return operation_; }
+        /** @brief Returns the frontend-issued cancellation and observation handle. */
+        [[nodiscard]] const PlatformServices::PlatformRequestHandle<T> &Handle() const noexcept { return handle_; }
+
+    private:
+        friend class CloudSaveTransport;
+        CloudSaveRequest(OperationId operation, PlatformServices::PlatformRequestHandle<T> handle, Sha256Digest partition,
+                         std::uint64_t bindingRevision, PlatformServices::PlatformSubjectHandle subject) noexcept
+            : operation_(operation), handle_(std::move(handle)), partition_(partition), bindingRevision_(bindingRevision),
+              subject_(subject) {}
+
+        OperationId operation_;
+        PlatformServices::PlatformRequestHandle<T> handle_;
+        Sha256Digest partition_;
+        std::uint64_t bindingRevision_;
+        PlatformServices::PlatformSubjectHandle subject_;
     };
 
     /** @brief An exact cloud selection or an inspection-only read of the current remote head. */
@@ -33,11 +48,10 @@ namespace Horo::Application {
 
     private:
         friend class CloudSaveTransport;
-        CloudSaveDownload(Sha256Digest partition, Runtime::SaveGameSlotId slot,
+        CloudSaveDownload(Runtime::SaveGameSlotId slot,
                           std::optional<PlatformServices::ProviderObjectRevision> revision,
                           PlatformServices::CloudBlobReadRequest read,
                           CloudSaveRequest<PlatformServices::CloudBlobReadResult> admission);
-        Sha256Digest partition_;
         Runtime::SaveGameSlotId slot_;
         std::optional<PlatformServices::ProviderObjectRevision> revision_;
         PlatformServices::CloudBlobReadRequest read_;
@@ -72,12 +86,10 @@ namespace Horo::Application {
     private:
         friend class CloudSaveTransport;
         CloudSaveUploadProbe(CloudSaveDurableMutation mutation,
-                             PlatformServices::PlatformSubjectHandle subject,
                              std::uint64_t maximumBytes,
                              CloudSaveRequest<PlatformServices::CloudBlobReadResult> request);
 
         CloudSaveDurableMutation mutation_;
-        PlatformServices::PlatformSubjectHandle subject_;
         std::uint64_t maximumBytes_;
         CloudSaveRequest<PlatformServices::CloudBlobReadResult> request_;
     };
@@ -204,13 +216,13 @@ namespace Horo::Application {
             const CloudSaveRequest<T> &request,
             std::type_identity_t<std::function<void(OperationId, const PlatformServices::PlatformRequestSnapshot<T> &)>> observer) const {
             using Response = Result<PlatformServices::PlatformRequestSubscription>;
-            if (request.operation == 0 || !observer)
+            if (!observer)
                 return Response::Failure(MakeError(Runtime::SaveErrors::OperationInvalid));
-            if (request.bindingRevision != bindingRevision_)
-                return Response::Failure(MakeError(Runtime::SaveErrors::NamespaceStale));
+            if (const auto *error = RequestBindingError(request))
+                return Response::Failure(MakeError(*error));
             return frontend_->OnCloudComplete(
-                request.handle,
-                [operation = request.operation, observer = std::move(observer)](const auto &snapshot) { observer(operation, snapshot); });
+                request.Handle(),
+                [operation = request.Operation(), observer = std::move(observer)](const auto &snapshot) { observer(operation, snapshot); });
         }
 
         /** @brief Prepares a sidecar candidate from exact provider commit evidence.
@@ -259,6 +271,20 @@ namespace Horo::Application {
 
     private:
         friend class CloudSaveMutationJournal;
+        /** @brief Binds a successful frontend submission to its immutable Save operation context. */
+        template <typename T, typename Submit>
+        [[nodiscard]] Result<CloudSaveRequest<T>> Admit(OperationId operation, Submit submit) const;
+
+        /** @brief Checks local and remote ownership before handling any result, including failures without a payload. */
+        template <typename T>
+        [[nodiscard]] const ErrorCodeDescriptor *RequestBindingError(const CloudSaveRequest<T> &request) const noexcept {
+            if (request.bindingRevision_ != bindingRevision_ || request.partition_ != journalPartition_)
+                return &Runtime::SaveErrors::NamespaceStale;
+            if (request.subject_ != subject_)
+                return &PlatformServices::RequestErrors::Stale;
+            return nullptr;
+        }
+
         /** @brief Derives the versioned opaque key for one typed slot inside this authenticated partition. */
         [[nodiscard]] Result<PlatformServices::CloudSaveObjectKey> Key(Runtime::SaveGameSlotId slot) const;
         /** @brief Checks that a selected revision is still attributed to this exact account binding. */
