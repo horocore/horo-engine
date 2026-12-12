@@ -163,6 +163,7 @@ namespace Horo::XR {
 
         XRInteractionCandidates result;
         result.cutoff_ = cutoff;
+        XRSimulationTime simulation;
         for (const auto &probe : probes) {
             const auto sample = ResolvePose(snapshot, cutoff, probe);
             if (sample.HasError())
@@ -171,6 +172,10 @@ namespace Horo::XR {
                 return Reject<XRInteractionCandidates>(XRErrors::OperationUnsupported);
             if (result.count_ != 0 && sample.Value().Target() != result.values_.front().space)
                 return Reject<XRInteractionCandidates>(XRErrors::CoordinateSpaceIncompatible);
+            const auto time = *sample.Value().Time().simulation;
+            if (result.count_ != 0 && time != simulation)
+                return Reject<XRInteractionCandidates>(XRErrors::TimeDomainIncompatible);
+            simulation = time;
             const auto shape = MakeGeometry(sample.Value(), probe);
             if (shape.HasError())
                 return Outcome::Failure(shape.ErrorValue());

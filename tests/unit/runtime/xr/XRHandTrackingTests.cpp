@@ -364,7 +364,7 @@ namespace Horo::XR {
         CHECK(ErrorIs(BuildXRInteractionCandidates(sample.Value(), stale, probes), XRErrors::TrackingSnapshotStale));
     }
 
-    TEST_CASE("One interaction batch cannot combine separate World spaces from the same cutoff", "[xr][interaction]") {
+    TEST_CASE("One interaction batch requires a common World space and simulation time across hands", "[xr][interaction]") {
         HandFixture fixture;
         auto right = fixture.device;
         ++right.id.slot.index;
@@ -373,12 +373,18 @@ namespace Horo::XR {
         std::array joints{fixture.joints.front(), Joint(fixture.session, right.id, XRHandedness::Right, XRHandJoint::IndexTip)};
         auto pose = Pose(fixture.session);
         pose.target.kind = XRSpaceKind::World;
-        for (auto &joint : joints) {
-            const auto sample = XRPoseSample::Create(pose, fixture.session, Origin());
-            REQUIRE(sample.HasValue());
-            joint.sample = sample.Value();
+        joints.front().sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
+        const ErrorCodeDescriptor *expected{};
+        SECTION("both hands share the same cutoff") {}
+        SECTION("separate World spaces") {
             ++pose.target.id.slot.index;
+            expected = &XRErrors::CoordinateSpaceIncompatible;
         }
+        SECTION("same runtime sample at different simulation cutoffs") {
+            pose.time.simulation = Value<XRSimulationTime>(101);
+            expected = &XRErrors::TimeDomainIncompatible;
+        }
+        joints.back().sample = XRPoseSample::Create(pose, fixture.session, Origin()).Value();
         auto descriptor = fixture.Descriptor();
         descriptor.devices = devices;
         descriptor.handJoints = joints;
@@ -391,6 +397,12 @@ namespace Horo::XR {
                                                    XRTrackingConfidence::High}};
         CHECK(BuildXRInteractionCandidates(snapshot.Value(), cutoff, std::span{probes}.first(1)).HasValue());
         CHECK(BuildXRInteractionCandidates(snapshot.Value(), cutoff, std::span{probes}.last(1)).HasValue());
-        CHECK(ErrorIs(BuildXRInteractionCandidates(snapshot.Value(), cutoff, probes), XRErrors::CoordinateSpaceIncompatible));
+        const auto batch = BuildXRInteractionCandidates(snapshot.Value(), cutoff, probes);
+        if (expected)
+            CHECK(ErrorIs(batch, *expected));
+        else {
+            REQUIRE(batch.HasValue());
+            CHECK(batch.Value().Candidates().size() == probes.size());
+        }
     }
 }  // namespace Horo::XR
