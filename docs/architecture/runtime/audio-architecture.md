@@ -1734,6 +1734,16 @@ sample duration and dispatches `ApplyBatch` at the exact boundary.
 `RenderAutomated` applies both lanes in the existing mixer and preserves the
 delayed tail on exit.
 
+The AUD-014.7 headless qualification scene combines a cooked one-room probe,
+a two-room portal and a synthetic single-edge diffraction response. It checks
+in-flight room edits, a dynamic blocker, insufficient delay budgets and missed
+or late results. At 48 kHz, the 1 ms arrival fits 4096 renderer bytes, 160/192
+scalar work units per frame and 49/540 tail frames for Broadband/ThreeBand.
+Stereo decode and automated direct and wet buses bound adjacent sample changes
+to 1/128 for a constant 1/8 source, including provider loss. The checks cover
+Audio payloads and the reference scene. Platform package loading, physical
+diffraction accuracy, CPU timing on target devices and listening remain external.
+
 `AcousticReflectionRenderer` copies the validated AUD-014.3 path prefix on
 control for one source and listener epoch. Mono wet-only input produces a
 listener-local first-order ACN/SN3D field (W, Y, Z, X) for an identity-orientation
