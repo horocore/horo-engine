@@ -221,7 +221,11 @@ namespace Horo::AI {
 
         [[nodiscard]] QueryCacheKey Key(QueryId query) const noexcept {
             // Native lattice and distance kernels only read the cooked plan and captured point contexts.
-            return {query, artifact, parameters, {}, true};
+            return {.query = query,
+                    .artifact = artifact,
+                    .canonicalInputs = parameters,
+                    .completeFootprint = true,
+                    .sharedPointData = true};
         }
     };
 
@@ -571,12 +575,11 @@ namespace Horo::AI {
     bool QueryExecution::Sync(const std::uint64_t tick, const bool finishEarly) {
         if (published_ || tick <= settings_.submittedTick || tick <= lastSync_)
             return false;
-        const bool firstSync = lastSync_ == 0;
         ValidateTickSequence(tick);
         lastSync_ = tick;
         if (const auto reason = InputInvalidation())
             Publish(*reason);
-        else if (firstSync && tick <= settings_.deadlineTick && TryPublishCached())
+        else if (cache_ && !generated_ && !result_.error && tick <= settings_.deadlineTick && TryPublishCached())
             return true;
         else if (const auto status = TerminalAt(tick, finishEarly))
             Publish(*status);

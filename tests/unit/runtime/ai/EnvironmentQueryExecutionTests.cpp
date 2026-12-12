@@ -1013,6 +1013,8 @@ namespace Horo::AI {
             Sha256Digest artifact{};
             artifact.bytes[0] = 1;
             const AgentHandle agent{AiRuntimeIncarnation::Create(7).Value(), {1, 1}};
+            const AgentHandle peer{agent.incarnation, {2, 1}};
+            auto requester = agent;
             auto admit = [&](std::uint64_t tick, std::int64_t x, const BuiltinPointQueryReuse &reuse, const std::size_t candidates = 9,
                              CancellationToken cancellation = {}, QueryDebugCaptureSettings debug = {}) {
                 auto source = Source(view);
@@ -1021,7 +1023,7 @@ namespace Horo::AI {
                 QueryContextCapture capture;
                 auto contexts = capture.Capture(plan, registry, providers, view, source);
                 REQUIRE(contexts.HasValue());
-                auto execution = AdmitBuiltinPointQuery(plan, registry, view, {agent, contexts.Value(), std::move(cancellation)},
+                auto execution = AdmitBuiltinPointQuery(plan, registry, view, {requester, contexts.Value(), std::move(cancellation)},
                                                         {.submittedTick = tick,
                                                          .deadlineTick = tick + 40,
                                                          .maximumCandidates = candidates,
@@ -1032,12 +1034,30 @@ namespace Horo::AI {
                 return std::move(execution).Value();
             };
             auto original = admit(4, 1200, {cache, artifact});
+            requester = peer;
+            auto waiting = admit(4, 1200, {cache, artifact});
+            REQUIRE_FALSE(waiting->Sync(5));
+            AiWorkBudget empty{0};
+            waiting->Advance(5, {empty, empty, empty});
+            CHECK_FALSE(waiting->Published());
+
             RunPointQuery(*original, 5);
             const auto *published = original->Published();
             REQUIRE(published);
             REQUIRE(published->status == QueryExecutionStatus::Completed);
             REQUIRE(published->winners.size() == 1);
             const auto tick = published->publicationTick;
+            REQUIRE(waiting->Sync(tick));
+            const auto *shared = waiting->Published();
+            REQUIRE(shared);
+            CHECK(shared->agent == peer);
+            CHECK(shared->sourceContext.lock() != published->sourceContext.lock());
+            CHECK(shared->status == QueryExecutionStatus::Completed);
+            CHECK(shared->publicationTick == tick);
+            REQUIRE(shared->winners.size() == 1);
+            CHECK(shared->winners.front().item == published->winners.front().item);
+
+            requester = agent;
             auto hit = admit(tick, 1200, {cache, artifact});
             REQUIRE(hit->Sync(tick + 1));
             const auto *reused = hit->Published();

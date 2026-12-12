@@ -300,6 +300,7 @@ namespace Horo::AI {
          * @param tick Current simulation tick. @param finishEarly Explicit early finish request.
          * @return Whether this call published the terminal result.
          * @details Poll exceptions cancel the accepted request and publish a query-local typed failure.
+         * Adaptive point queries can reuse a matching result while waiting for their first generation budget.
          */
         [[nodiscard]] bool Sync(std::uint64_t tick, bool finishEarly = false);
         /** @brief Requests cancellation. Accepted work is revoked immediately on the owner lane. */
