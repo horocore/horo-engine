@@ -29,7 +29,7 @@ namespace Horo::XR::OpenXRInternal {
             for (auto record = records.rbegin(); record != records.rend(); ++record) {
                 if (record->native == XR_NULL_HANDLE)
                     continue;
-                if (const auto result = destroy(record->native); XR_FAILED(result))
+                if (const auto result = destroy(record->native); result != XR_SUCCESS)
                     return Result<void>::Failure(NativeFailure(phase, result));
                 record->native = XR_NULL_HANDLE;
             }

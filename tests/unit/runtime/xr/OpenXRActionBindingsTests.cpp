@@ -154,6 +154,7 @@ namespace {
     TEST_CASE("OpenXR failed action retirement closes admission and retains handles for explicit retry", "[xr][openxr][actions]") {
         ActionFixture fixture;
         REQUIRE(fixture.Create().HasValue());
+        fixture.session.script.failureResult = GENERATE(XR_ERROR_RUNTIME_FAILURE, XR_TIMEOUT_EXPIRED);
         SECTION("An action failure retains the action and its parent") {
             fixture.session.script.fail = "destroy-action";
             REQUIRE(fixture.owner.Close().HasError());
@@ -334,6 +335,12 @@ namespace {
         CHECK(fixture.script.liveActions == 2);
         CHECK(fixture.owner.ApplyHaptic(session, LeftVibration.role, Pulse).HasError());
         native.stopResult = XR_SUCCESS;
+        fixture.session.script.fail = "destroy-action";
+        fixture.session.script.failureResult = XR_TIMEOUT_EXPIRED;
+        CHECK(fixture.owner.Close().HasError());
+        CHECK(native.stops == 3);
+        CHECK(fixture.script.liveActions == 2);
+        fixture.session.script.fail = {};
         REQUIRE(fixture.owner.Close().HasValue());
         CHECK(native.stops == 3);
         CHECK(fixture.script.liveActions == 0);

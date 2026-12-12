@@ -289,7 +289,7 @@ namespace Horo::XR::OpenXRInternal {
             if (action.native == XR_NULL_HANDLE)
                 continue;
             const auto result = dispatch_.destroyAction(action.native);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(HapticFailure("destroy vibration action", result));
             action.native = XR_NULL_HANDLE;
         }

@@ -93,6 +93,25 @@ namespace Horo::Tests::OpenXRAction {
 
     }  // namespace
 
+    TEST_CASE("OpenXR retains pose and gaze actions when destruction is unconfirmed", "[xr][native][poses]") {
+        const bool gaze = GENERATE(false, true);
+        TrackingFixture fixture;
+        REQUIRE(fixture.Prepare(std::nullopt, false, gaze ? std::optional{XRActionSetId{1}} : std::nullopt).HasValue());
+        fixture.Activate(gaze ? 4 : 3);
+        const auto count = fixture.actions.script.liveActions;
+        REQUIRE(count == (gaze ? 3 : 2));
+        fixture.actions.session.script.fail = "destroy-action";
+        fixture.actions.session.script.failureResult = XR_TIMEOUT_EXPIRED;
+        CHECK(fixture.actions.owner.Close().HasError());
+        CHECK(fixture.actions.script.tracking.spaces == 0);
+        CHECK(fixture.actions.script.liveActions == count);
+        CHECK(fixture.actions.script.liveSets == 1);
+        fixture.actions.session.script.fail = {};
+        REQUIRE(fixture.actions.owner.Close().HasValue());
+        CHECK(fixture.actions.script.liveActions == 0);
+        CHECK(fixture.actions.script.liveSets == 0);
+    }
+
     TEST_CASE("OpenXR gaze requires a separate route and a fresh supported sample", "[xr][native][poses][gaze]") {
         TrackingFixture fixture;
         bool consent = true;

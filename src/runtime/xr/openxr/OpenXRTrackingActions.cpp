@@ -174,7 +174,7 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRActionBindings::Tracking::ClosePoseActions(const TrackingContext &context) {
         if (gazeAction != XR_NULL_HANDLE) {
             const auto result = context.DispatchTable().destroyAction(gazeAction);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(PoseActionFailure("destroy gaze action", result));
             gazeAction = XR_NULL_HANDLE;
         }
@@ -182,7 +182,7 @@ namespace Horo::XR::OpenXRInternal {
             if (action->native == XR_NULL_HANDLE)
                 continue;
             const auto result = context.DispatchTable().destroyAction(action->native);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(PoseActionFailure("destroy pose action", result));
             action->native = XR_NULL_HANDLE;
         }
