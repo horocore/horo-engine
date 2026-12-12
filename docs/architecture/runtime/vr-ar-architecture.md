@@ -1630,7 +1630,11 @@ qualification, not estimated as a speed improvement. This trades fixed value/cop
 for absence of per-sample heap storage; no measured throughput claim is made.
 
 `HoroXRInputBindings::XRInputProjection` registers only the exact existing resolved schemas
-through the host-bound Input collection port, then validates the current snapshot,
+through the host-bound Input collection port. Hosts constructing plans directly
+must supply nonzero action-set, resolved profile and physical-control IDs. Use
+`ResolveXRActionBindings` to obtain them. The projection checks the distinct set
+and profile limits and rejects conflicts before reserving an Input source.
+At the frame cutoff it validates the current snapshot,
 session, origin and binding revision before staging a whole scalar contribution. The
 application alone commits at the existing input cutoff. Invalid/missing XR input leaves
 an empty contribution for that source, preserving valid physical input. Rebinding must

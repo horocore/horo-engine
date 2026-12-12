@@ -54,8 +54,7 @@ namespace Horo::XR {
 
         /** @brief Checks finite product action contracts and native grouping limits. */
         Result<void> ValidateActions(const XRActionBindingSchema &schema) {
-            std::array<XRActionSetId, XRActionBindingLimits::MaximumSets> sets{};
-            std::size_t setCount = 0;
+            BindingInternal::SetBudget sets;
             for (std::size_t index = 0; index < schema.actions.size(); ++index) {
                 const auto &action = schema.actions[index];
                 if (const auto registered = std::ranges::find(schema.registeredActions, action.action, &Input::ActionDescriptor::id);
@@ -71,19 +70,15 @@ namespace Horo::XR {
                 if (std::ranges::find(schema.actions.first(index), action.action, &XRActionDeclaration::action) !=
                     schema.actions.first(index).end())
                     return Incompatible("XR semantic action declarations must be unique; declare one explicit controller role per action.");
-                if (std::find(sets.begin(), sets.begin() + setCount, action.set) == sets.begin() + setCount) {
-                    if (setCount == sets.size())
-                        return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded, "XR action-set capacity exceeded."));
-                    sets[setCount++] = action.set;
-                }
+                if (!sets.Admit(action.set))
+                    return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded, "XR action-set capacity exceeded."));
             }
             return Result<void>::Success();
         }
 
         /** @brief Checks exact catalog identities and duplicate profile/role/control facts. */
         Result<void> ValidateCatalog(const std::span<const XRProfileControl> catalog) {
-            std::array<XRInteractionProfileId, XRActionBindingLimits::MaximumProfiles> profiles{};
-            std::size_t profileCount = 0;
+            BindingInternal::ProfileBudget profiles;
             for (std::size_t index = 0; index < catalog.size(); ++index) {
                 const auto &control = catalog[index];
                 if (control.profile.value == 0 || control.control.value == 0 || !Controller(control.role) || !ValueType(control.valueType))
@@ -92,11 +87,8 @@ namespace Horo::XR {
                     return previous.profile == control.profile && previous.control == control.control && previous.role == control.role;
                 }))
                     return Incompatible("XR catalog contains duplicate profile/role/control facts.");
-                if (std::find(profiles.begin(), profiles.begin() + profileCount, control.profile) == profiles.begin() + profileCount) {
-                    if (profileCount == profiles.size())
-                        return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded, "XR interaction-profile capacity exceeded."));
-                    profiles[profileCount++] = control.profile;
-                }
+                if (!profiles.Admit(control.profile))
+                    return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded, "XR interaction-profile capacity exceeded."));
             }
             return Result<void>::Success();
         }
@@ -239,9 +231,7 @@ namespace Horo::XR {
                                                                   "compatible generic fallback or repair bindings."));
                 continue;
             }
-            if (std::ranges::any_of(result.bindings, [&](const XRResolvedActionBinding &previous) {
-                return previous.context == binding->context && previous.role == binding->role && previous.control == binding->control;
-            }))
+            if (BindingInternal::Conflicts(result.bindings, *binding))
                 return Result<XRResolvedActionBindings>::Failure(
                     MakeError(XRErrors::OperationIncompatible, "XR actions in the same Input context conflict on one physical control."));
             result.bindings.push_back(std::move(*binding));

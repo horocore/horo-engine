@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace Horo::XR {
     namespace {
@@ -24,7 +25,9 @@ namespace Horo::XR {
                                                 .context = action.context,
                                                 .valueType = action.valueType,
                                                 .set = {1},
-                                                .role = XRTrackedDeviceRole::LeftController}}};
+                                                .role = XRTrackedDeviceRole::LeftController,
+                                                .profile = {1},
+                                                .control = {1}}}};
             XRTrackedDeviceRecord device{.id = {session, {1, 1}},
                                          .role = XRTrackedDeviceRole::LeftController,
                                          .state = XRTrackedDeviceState::TrackingLost};
@@ -97,7 +100,7 @@ namespace Horo::XR {
         CHECK_FALSE(fixture.router.ReadAction(fixture.context, fixture.action.id).pressed);
     }
 
-    TEST_CASE("XR projection rejects ambiguous action indices before registering the source", "[unit][xr][input]") {
+    TEST_CASE("XR projection rejects ambiguous or incomplete bindings before registering the source", "[unit][xr][input]") {
         ProjectionFixture fixture;
         const Input::ActionDescriptor first{Input::ActionId{"accept"}, Input::ActionValueType::Digital, fixture.action.context};
         const auto limit = XRActionBindingLimits::MaximumNameBytes;
@@ -105,7 +108,9 @@ namespace Horo::XR {
         const Input::ActionDescriptor oversized{Input::ActionId{std::string(limit + 1, 'z')}, first.valueType, first.context};
         REQUIRE(fixture.router.SetActionMap({first, last, oversized}).HasValue());
         const auto port = fixture.Port();
-        XRResolvedActionBindings plan{1, {{first.id, first.context, first.valueType, {1}}, {last.id, last.context, last.valueType, {1}}}};
+        XRResolvedActionBindings plan{1,
+                                      {{first.id, first.context, first.valueType, {1}, fixture.device.role, {1}, {1}},
+                                       {last.id, last.context, last.valueType, {1}, fixture.device.role, {1}, {2}}}};
         auto invalid = plan;
         SECTION("same-kind bindings in reverse order would route a press to a different action") {
             std::swap(invalid.bindings.front(), invalid.bindings.back());
@@ -116,6 +121,21 @@ namespace Horo::XR {
         SECTION("registered action name exceeds the XR schema limit") {
             invalid.bindings.back().action = oversized.id;
         }
+        SECTION("missing action set") {
+            invalid.bindings.back().set = {};
+        }
+        SECTION("missing resolved profile") {
+            invalid.bindings.back().profile = {};
+        }
+        SECTION("missing physical control") {
+            invalid.bindings.back().control = {};
+        }
+        SECTION("fallback and direct bindings claim the same physical control") {
+            auto &collision = invalid.bindings.back();
+            collision.profile = {2};
+            collision.fallback = true;
+            collision.control = invalid.bindings.front().control;
+        }
         const auto rejected = XRInputProjection::Prepare(port, invalid);
         REQUIRE(rejected.HasError());
         CHECK(rejected.ErrorValue().code.Value() == XRErrors::TrackingSnapshotInvalid.code.Value());
@@ -125,6 +145,34 @@ namespace Horo::XR {
         fixture.CommitProjection(1, port, valid.Value());
         CHECK(fixture.router.ReadAction(fixture.context, first.id).pressed);
         CHECK_FALSE(fixture.router.ReadAction(fixture.context, last.id).down);
+    }
+
+    TEST_CASE("XR projection enforces distinct identity budgets before reserving input", "[unit][xr][input]") {
+        ProjectionFixture fixture;
+        constexpr auto sets = XRActionBindingLimits::MaximumSets;
+        constexpr auto profiles = XRActionBindingLimits::MaximumProfiles;
+        std::vector<Input::ActionDescriptor> actions;
+        XRResolvedActionBindings plan{1, {}};
+        for (std::uint32_t index = 0; index < profiles + 1; ++index) {
+            const Input::ActionId id{"action" + std::to_string(1000 + index)};
+            actions.push_back({id, fixture.action.valueType, fixture.action.context});
+            plan.bindings.push_back({id, fixture.action.context, fixture.action.valueType,
+                                     {static_cast<std::uint32_t>(index % sets + 1)}, fixture.device.role,
+                                     {static_cast<std::uint32_t>(index % profiles + 1)}, {index + 1}});
+        }
+        REQUIRE(fixture.router.SetActionMap(actions).HasValue());
+        const auto port = fixture.Port();
+        auto invalid = plan;
+        SECTION("one set beyond capacity") {
+            invalid.bindings.back().set = {sets + 1};
+        }
+        SECTION("one profile beyond capacity") {
+            invalid.bindings.back().profile = {profiles + 1};
+        }
+        const auto rejected = XRInputProjection::Prepare(port, invalid);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::CapacityExceeded.code.Value());
+        REQUIRE(XRInputProjection::Prepare(port, plan).HasValue());
     }
 
     TEST_CASE("XR analog plans require a controller role before reserving an Input source", "[unit][xr][input]") {
@@ -140,8 +188,8 @@ namespace Horo::XR {
             fixture.device.role = XRTrackedDeviceRole::RightController;
         }
         XRResolvedActionBindings plan{1,
-                                      {{stick.id, stick.context, stick.valueType, {1}, fixture.device.role},
-                                       {trigger.id, trigger.context, trigger.valueType, {1}, fixture.device.role}}};
+                                      {{stick.id, stick.context, stick.valueType, {1}, fixture.device.role, {1}, {1}},
+                                       {trigger.id, trigger.context, trigger.valueType, {1}, fixture.device.role, {1}, {2}}}};
         for (const auto role : {XRTrackedDeviceRole::Head, XRTrackedDeviceRole::GenericTracker, XRTrackedDeviceRole::LeftHand,
                                 XRTrackedDeviceRole::RightHand}) {
             CAPTURE(role);

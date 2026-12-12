@@ -45,6 +45,8 @@ namespace Horo::XR {
             return Result<XRInputProjection>::Failure(MakeError(XRErrors::CapacityExceeded));
         std::vector<Input::ActionDescriptor> schemas;
         schemas.reserve(plan.bindings.size());
+        BindingInternal::SetBudget sets;
+        BindingInternal::ProfileBudget profiles;
         for (const auto &binding : plan.bindings) {
             // The snapshot carries binding indices. Reordering here would silently change their meaning.
             if (!BindingInternal::ValidNames(binding.action, binding.context) ||
@@ -56,6 +58,14 @@ namespace Horo::XR {
             if (!BindingInternal::Controller(binding.role))
                 return Result<XRInputProjection>::Failure(
                     MakeError(XRErrors::OperationUnsupported, "XR bindings support explicit controller roles."));
+            if (!binding.set.value || !binding.profile.value || !binding.control.value)
+                return Result<XRInputProjection>::Failure(
+                    MakeError(XRErrors::TrackingSnapshotInvalid, "Resolved XR bindings require set, profile and control identities."));
+            if (!sets.Admit(binding.set) || !profiles.Admit(binding.profile))
+                return Result<XRInputProjection>::Failure(MakeError(XRErrors::CapacityExceeded));
+            if (BindingInternal::Conflicts(std::span{plan.bindings}.first(schemas.size()), binding))
+                return Result<XRInputProjection>::Failure(
+                    MakeError(XRErrors::TrackingSnapshotInvalid, "XR bindings conflict on a physical control in one Input context."));
             schemas.push_back({.id = binding.action, .valueType = binding.valueType, .context = binding.context});
         }
         auto registered = port.RegisterSource(schemas);
