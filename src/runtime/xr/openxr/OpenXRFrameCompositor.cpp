@@ -744,9 +744,9 @@ namespace Horo::XR::OpenXRInternal {
         if (dispatched.HasError())
             return Result<void>::Failure(dispatched.ErrorValue());
         const auto result = dispatched.Value();
-        RecordProjectionInterval(projection && result == XR_SUCCESS);
         const bool lossPending = result == XR_SESSION_LOSS_PENDING;
         if (result != XR_SUCCESS && !lossPending) {
+            RecordProjectionInterval(false);
             RecordOutcome(NativeFrameMetricOutcome::EndFailed);
             ownerLoss_ = ClassifyOwnerLoss(result);
             fault_ = passthrough && (result == XR_ERROR_NOT_PERMITTED_PASSTHROUGH_FB || result == XR_ERROR_PERMISSION_INSUFFICIENT)
@@ -754,19 +754,24 @@ namespace Horo::XR::OpenXRInternal {
                          : NativeError("end frame", result);
             return Result<void>::Failure(*fault_);
         }
-        if (!lossPending)
+        const auto current = lossPending ? Result<void>::Success() : ValidateFrame(frame);
+        const bool accepted = !lossPending && current.HasValue();
+        RecordProjectionInterval(projection && accepted);
+        if (accepted)
             metrics_.RecordAcceptedEnd(projection);
         metrics_.frameDepth.Observe(0);
-        // A grace-period end clears the native call obligation without publishing projection history.
-        if (lossPending && projection)
+        // Native end clears the call obligation even when this frame cannot supply projection history.
+        if (!accepted && projection)
             static_cast<void>(frames_->Abort(frame));
-        const auto ended = projection && !lossPending ? frames_->EndProjection(frame, *projection) : frames_->End(frame, 0);
+        const auto ended = projection && accepted ? frames_->EndProjection(frame, *projection) : frames_->End(frame, 0);
         nativeFrame_ = {};
         begun_ = false;
         period_ = 0;
         nativeDisplayTime_ = 0;
         if (lossPending)
             return Result<void>::Failure(RecordPendingSessionLoss(NativeFrameMetricOutcome::EndLossPending));
+        if (current.HasError())
+            return current;
         return ended == XRFrameStatus::Ok ? Result<void>::Success() : Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
     }
 

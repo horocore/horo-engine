@@ -181,6 +181,43 @@ namespace Horo::Tests::OpenXR {
         CHECK(metrics.sink->Total(EndLossPending) == (!lostAtWait && !lostAtBegin ? 1 : 0));
     }
 
+    TEST_CASE("Native XR projection end clears ownership without accepting a revoked frame", "[xr][native][telemetry]") {
+        FrameMetricRecorder metrics;
+        metrics.Start();
+        {
+            CompositorFixture fixture;
+            REQUIRE(fixture.compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::RuntimeDefault, metrics.handles)
+                        .HasValue());
+            const auto frame = fixture.Begin();
+            const auto image = fixture.Acquire(frame);
+            const auto plan = fixture.Plan(frame, image);
+            const std::array submitted{image};
+            REQUIRE(fixture.frames.Submit(frame, submitted) == XRFrameStatus::Ok);
+            fixture.images.complete = true;
+            REQUIRE(fixture.color.PollRelease().Value());
+            REQUIRE(fixture.frames.Release(frame, image) == XRFrameStatus::Ok);
+            const std::array targets{NativeProjectionTarget{&fixture.color, image}};
+            fixture.script.onEnd = [&] {
+                fixture.native.script.stale = true;
+            };
+
+            const auto revoked = fixture.compositor.EndProjection(frame, plan, targets);
+            REQUIRE(revoked.HasError());
+            CHECK(revoked.ErrorValue().code.Value() == XRErrors::CapabilityStale.code.Value());
+            CHECK(fixture.frames.Snapshot().phase == XRFramePhase::Idle);
+            CHECK(fixture.script.ends == 1);
+            CHECK_FALSE(fixture.compositor.RetainedFault());
+            fixture.native.script.stale = false;
+            fixture.script.onEnd = {};
+            CHECK(fixture.compositor.EndProjection(frame, plan, targets).HasError());
+            fixture.Empty(fixture.Begin());
+            CHECK(fixture.script.ends == 2);
+        }
+        metrics.Finish();
+        CHECK(metrics.sink->Total(NativeFrameMetricOutcome::ProjectionAccepted) == 0);
+        CHECK(metrics.sink->Total(NativeFrameMetricOutcome::EmptyAccepted) == 1);
+    }
+
     TEST_CASE("Native XR projection cadence samples only consecutive frames of the same view configuration", "[xr][native][telemetry]") {
         FrameMetricRecorder metrics;
         metrics.Start(256);
