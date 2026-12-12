@@ -128,8 +128,8 @@ namespace Horo::XR {
         XRSpatialAnchors &operator=(const XRSpatialAnchors &) = delete;
 
         /** @brief Atomically activates or replaces the provider and access scope after complete validation.
-         * @param scope Admitted current target space, provider incarnation and unique host grant. The origin cannot regress within a
-         * session.
+         * @param scope Admitted target space, provider incarnation and unique host grant. Within a session the provider, origin
+         * and generation of the same space slot cannot regress.
          * @param limits Finite host-approved limits.
          * @param support Selected provider's current support and permission evidence.
          * @return Success invalidates old anchors. Failure leaves the old admission intact. */
