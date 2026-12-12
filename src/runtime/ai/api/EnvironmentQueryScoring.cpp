@@ -191,6 +191,13 @@ namespace Horo::AI {
         if (weight.HasError())
             return CaptureResult::Failure(weight.ErrorValue());
         captured.totalWeight_ = weight.Value();
+        // Normalize subnormal weights before multiplying by scores, which could round away the contribution.
+        if (std::fpclassify(captured.totalWeight_) == FP_SUBNORMAL) {
+            for (auto &stage : captured.stages_)
+                if (stage.rule.score)
+                    stage.rule.score->weight /= captured.totalWeight_;
+            captured.totalWeight_ = 1;
+        }
         return CaptureResult::Success(std::move(captured));
     }
 

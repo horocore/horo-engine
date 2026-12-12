@@ -232,6 +232,29 @@ namespace Horo::AI {
             CHECK(repeated.Value()[1].itemIndex == 2);
         }
 
+        TEST_CASE("EQS normalizes scores and stage contributions for subnormal weights", "[unit][ai][eqs][scoring]") {
+            const Fixture fixture;
+            const auto registry = fixture.Registry();
+            const auto asset = EnvironmentQueryAsset::Capture(fixture.Asset());
+            REQUIRE(registry.HasValue());
+            REQUIRE(asset.HasValue());
+            const auto plan = EnvironmentQueryPlan::Compile(asset.Value(), registry.Value());
+            REQUIRE(plan.HasValue());
+            const auto stage = plan.Value().Stages()[1].id;
+            const QueryScoreRule rule{.stage = stage, .score = QueryScoreRange{.weight = std::numeric_limits<double>::denorm_min()}};
+            const auto scoring =
+                QueryScoringPlan::Capture(plan.Value(), registry.Value(), std::span{&rule, 1}, QueryScoreTieBreak::StableIndex);
+            REQUIRE(scoring.HasValue());
+
+            const QueryTestSample sample{.stage = stage, .metric = 0.25};
+            const auto evaluated = scoring.Value().Evaluate(0, 0, std::span{&sample, 1});
+            CHECK(evaluated.status == QueryScoreStatus::Eligible);
+            CHECK(evaluated.scoreKey == 250'000);
+            const auto described = scoring.Value().DescribeSample(sample);
+            REQUIRE(described);
+            CHECK(described->contribution == 0.25);
+        }
+
         TEST_CASE("EQS filter-only scoring retains typed mandatory test rejection evidence", "[unit][ai][eqs][scoring]") {
             const Fixture fixture;
             const auto registry = fixture.Registry();
