@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -77,6 +78,36 @@ class PerceptionSenseGeneratorTests(unittest.TestCase):
         self.assertIn(".perceptionSenseCount = 0", text)
         self.assertIn(".perceptionSenses = nullptr", text)
         self.assertIn(".decisionNodeCount = 1", text)
+
+    def test_revision_publication_failure_restores_the_original_bundle(self) -> None:
+        replace = Path.replace
+
+        def fail_revision(path: Path, destination: Path) -> Path:
+            if destination == self.revision:
+                raise PermissionError("revision is busy")
+            return replace(path, destination)
+
+        for existing in (False, True):
+            with self.subTest(existing=existing):
+                if existing:
+                    self.generate('HORO_AI_SENSE(Previous, "6")\n')
+                before = {path: path.read_bytes() for path in self.root.iterdir() if path != self.source}
+                with mock.patch.object(Path, "replace", fail_revision):
+                    with self.assertRaisesRegex(PermissionError, "revision is busy"):
+                        self.generate('HORO_AI_SENSE(Updated, "8")\nHORO_AI_NODE(Node, "2")\n')
+                after = {path: path.read_bytes() for path in self.root.iterdir() if path != self.source}
+                self.assertEqual(before, after)
+
+    def test_bundle_outputs_cannot_replace_authored_sources(self) -> None:
+        authored = 'HORO_AI_SENSE(Original, "6")\n'
+        for output, revision in ((self.source, self.revision), (self.output, self.source)):
+            with self.subTest(output=output):
+                self.source.write_text(authored, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "input source"):
+                    GENERATOR.generate_bundle(output, revision, self.root, "game.sense.tests", "sense-fingerprint", [self.source])
+                self.assertEqual(self.source.read_text(encoding="utf-8"), authored)
+                self.assertFalse(self.output.exists())
+                self.assertFalse(self.revision.exists())
 
 
 if __name__ == "__main__":

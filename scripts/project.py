@@ -3620,11 +3620,28 @@ def confined_output(root: pathlib.Path, path: pathlib.Path) -> pathlib.Path:
     return canonical_path
 
 
-def write_atomic(path: pathlib.Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(content, encoding="utf-8")
-    temporary.replace(path)
+def publish_gameplay_bundle(output: Path, content: str, revision_output: Path, revision: int) -> None:
+    """Stage both outputs on their destination volumes and undo a failed revision publication."""
+    for path in (output, revision_output):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    with (tempfile.TemporaryDirectory(dir=output.parent) as source_stage,
+          tempfile.TemporaryDirectory(dir=revision_output.parent) as revision_stage):
+        source = Path(source_stage) / "bundle.cpp"
+        stamp = Path(revision_stage) / "bundle.revision"
+        source.write_text(content, encoding="utf-8")
+        stamp.write_text(f"{revision}\n", encoding="utf-8")
+        previous = Path(source_stage) / "previous.cpp"
+        if output.exists():
+            shutil.copy2(output, previous)
+        source.replace(output)
+        try:
+            stamp.replace(revision_output)
+        except OSError:
+            if previous.exists():
+                previous.replace(output)
+            else:
+                output.unlink()
+            raise
 
 
 def generated_storage(annotations: list[tuple[str, str, pathlib.Path]]) -> str:
@@ -3814,6 +3831,8 @@ def generate_bundle(
     if generated_output == generated_revision:
         raise ValueError("generated source and revision outputs must be distinct")
     sources = read_sources(source_paths)
+    if any(source in (generated_output, generated_revision) for source, _, _ in sources):
+        raise ValueError("generated output must not replace an input source")
     annotations = [
         (symbol, type_id, source)
         for source, text, _ in sources
@@ -3824,8 +3843,8 @@ def generate_bundle(
     nodes = decision_node_annotations(sources)
     senses = perception_sense_annotations(sources)
     revision = descriptor_revision(module_id, annotations, [record[2] for record in sources])
-    write_atomic(generated_output, generated_source(module_id, fingerprint, revision, annotations, nodes, senses))
-    write_atomic(generated_revision, f"{revision}\n")
+    content = generated_source(module_id, fingerprint, revision, annotations, nodes, senses)
+    publish_gameplay_bundle(generated_output, content, generated_revision, revision)
 
 
 def gameplay_main(argv=None) -> int:
