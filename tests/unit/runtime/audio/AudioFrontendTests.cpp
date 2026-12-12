@@ -1,11 +1,110 @@
 #include "AudioFrontendTestFixture.h"
 #include "Horo/Editor/AudioEditorDocument.h"
 
+#include <atomic>
+#include <thread>
+
 namespace Horo::Tests::VoiceRenderFixture {
     namespace {
         Editor::DocumentIdentity Document() {
             return {{Editor::DocumentKind::Asset, Editor::SourceDocumentId::Parse("audio/preview.horoaudio").Value()},
                     Editor::DocumentInstanceId::Create(1).Value()};
+        }
+
+        TEST_CASE("Meter reads remain coherent while the callback replaces unread pages", "[audio][frontend][meter]") {
+            const MixerMeterTap tap{IdOf<AudioBusId>(2), MixerSendTap::PostFader};
+            PreviewRig rig(16, AudioLatencyProfile::Balanced, 1, AudioBackendKind::NullAudio, tap);
+            rig.Activate();
+            rig.Control(AudioVoiceControl::Start);
+            REQUIRE(rig.frontend->Pump({1, 1'000'000'000}).HasValue());
+            std::atomic<bool> done{};
+            bool rendered = true;
+            constexpr unsigned Windows = 40;
+            std::jthread callback([&] {
+                for (unsigned block = 1; block < Windows * 300; ++block)
+                    rendered &= rig.output->null->AdvanceCallback().HasValue();
+                done.store(true);
+            });
+            bool coherent = true;
+            std::uint64_t last{};
+            MixerMeterReading reading;
+            do {
+                if (rig.frontend->ReadMixerMeter(Identity(1), reading)) {
+                    coherent &= reading.tap == tap && reading.endFrame >= last && reading.endFrame % 4800 == 0;
+                    coherent &= reading.samplePeak > 0 && reading.rms > 0;
+                    last = reading.endFrame;
+                }
+                std::this_thread::yield();
+            } while (!done.load());
+            callback.join();
+            CHECK(rendered);
+            CHECK(coherent);
+            REQUIRE(rig.frontend->ReadMixerMeter(Identity(1), reading));
+            CHECK(reading.endFrame == Windows * 4800);
+        }
+
+        TEST_CASE("Frontend publishes only complete meter windows from the acknowledged graph", "[audio][frontend][meter]") {
+            auto profile = MixerFixture::Profile();
+            profile.meter = MixerMeterTap{IdOf<AudioBusId>(2), MixerSendTap::PostFader};
+            PreviewRig rig(16, AudioLatencyProfile::Balanced, 1, AudioBackendKind::NullAudio, profile.meter);
+            auto &frontend = *rig.frontend;
+            MixerMeterReading reading;
+            reading.endFrame = 17;
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(0), reading));
+            rig.Activate();
+            rig.Control(AudioVoiceControl::Start);
+            const auto pump = [&] { REQUIRE(frontend.Pump({1, 1'000'000'000}).HasValue()); };
+            const auto render = [&](const unsigned blocks) {
+                bool ok = true;
+                const auto allocations = AllocationProbe::Count();
+                const auto frees = AllocationProbe::FreeCount();
+                for (unsigned i = 0; i < blocks; ++i)
+                    ok &= rig.output->null->AdvanceCallback().HasValue();
+                const auto allocated = AllocationProbe::Count() - allocations;
+                const auto released = AllocationProbe::FreeCount() - frees;
+                REQUIRE(ok);
+                CHECK(allocated == 0);
+                CHECK(released == 0);
+            };
+            pump();
+            render(298);
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(1), reading));
+            CHECK(reading.endFrame == 17);
+            render(1);
+            REQUIRE(frontend.ReadMixerMeter(Identity(1), reading));
+            CHECK(reading.tap == *profile.meter);
+            CHECK(reading.endFrame == 4800);
+            CHECK(reading.samplePeak > 0);
+            auto stale = Identity(1);
+            ++stale.assetRevision;
+            CHECK_FALSE(frontend.ReadMixerMeter(stale, reading));
+            stale = Identity(1);
+            ++stale.epoch;
+            CHECK_FALSE(frontend.ReadMixerMeter(stale, reading));
+            render(900);
+            REQUIRE(frontend.ReadMixerMeter(Identity(1), reading));
+            CHECK(reading.endFrame == 19200);
+            CHECK(reading.momentaryLufs.has_value());
+
+            auto asset = Asset();
+            asset.buses[1].defaults.muted = true;
+            auto next = Plan(asset, 2, nullptr, profile);
+            REQUIRE(frontend.PublishMixerReload(next, Identity(2), 1, 0).status == AudioCommandStagingStatus::Ok);
+            pump();
+            render(299);
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(1), reading));
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(2), reading));
+            pump();
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(2), reading));
+            CHECK(reading.endFrame == 19200);
+            render(1);
+            REQUIRE(frontend.ReadMixerMeter(Identity(2), reading));
+            CHECK(reading.endFrame == 4800);
+            CHECK(reading.samplePeak == 0);
+            CHECK_FALSE(reading.momentaryLufs.has_value());
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(1), reading));
+            frontend.Close();
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(2), reading));
         }
 
         TEST_CASE("Frontend gain and mute edits follow the playing voice only after a compatible staged swap",

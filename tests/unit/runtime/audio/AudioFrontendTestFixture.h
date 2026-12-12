@@ -29,6 +29,7 @@ namespace Horo::Tests::VoiceRenderFixture {
             bool foreignOpenedClock{};
             bool estimateAdapterLatency{};
             std::size_t callbackEntries{};
+            std::uint64_t lastCallbackStart{};
 
             AudioBackendKind Kind() const noexcept override {
                 return reportedKind;
@@ -99,6 +100,7 @@ namespace Horo::Tests::VoiceRenderFixture {
             static Audio::Backend::RenderResult Process(void *context, const Audio::Backend::RenderInvocation &invocation) noexcept {
                 auto &self = *static_cast<CapturingOutput *>(context);
                 ++self.callbackEntries;
+                self.lastCallbackStart = invocation.startedAt.nanoseconds;
                 const auto rendered = self.port.process(self.port.context, invocation);
                 bool silent = true;
                 self.left.fill(0.0F);
@@ -155,14 +157,18 @@ namespace Horo::Tests::VoiceRenderFixture {
             std::unique_ptr<AudioFrontend> frontend;
 
             explicit PreviewRig(const std::uint32_t period = 16, const AudioLatencyProfile profile = AudioLatencyProfile::Balanced,
-                                const std::uint64_t formatRevision = 1, const AudioBackendKind reportedKind = AudioBackendKind::NullAudio) {
+                                const std::uint64_t formatRevision = 1, const AudioBackendKind reportedKind = AudioBackendKind::NullAudio,
+                                const std::optional<MixerMeterTap> meter = std::nullopt) {
                 auto backend = std::make_unique<CapturingOutput>();
                 output = backend.get();
                 output->reportedKind = reportedKind;
                 auto candidate = Output(std::move(backend), period, profile, formatRevision);
                 auto voice = AudioVoiceRenderRuntime::CreateResident(registry, samples.Source(), Playback(), Descriptor());
                 REQUIRE(voice.HasValue());
-                Internal::AudioFrontendResources resources{Scope, Staging(), std::move(voice).Value(), Runtime(), Plan(Asset()), Request()};
+                auto mixer = MixerFixture::Profile();
+                mixer.meter = meter;
+                Internal::AudioFrontendResources resources{Scope, Staging(), std::move(voice).Value(), Runtime(mixer),
+                                                           Plan(Asset(), 1, nullptr, mixer), Request()};
                 auto created = Internal::AudioFrontendComposition::Create(resources, candidate);
                 REQUIRE(created.HasValue());
                 frontend = std::move(created).Value();
@@ -177,7 +183,7 @@ namespace Horo::Tests::VoiceRenderFixture {
                     return;
                 frontend->Close();
                 for (std::size_t step = 0; step < 16 && frontend->Snapshot().phase != AudioFrontendPhase::Closed; ++step) {
-                    (void)frontend->Pump({1, 1'000'000'000});
+                    (void)frontend->Pump({1, output->lastCallbackStart + 1'000'000'000});
                     (void)output->null->AdvanceControl();
                     const auto phase = output->null->State();
                     if (phase == Audio::Backend::NullAudioBackendState::Priming ||

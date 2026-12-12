@@ -81,7 +81,7 @@ namespace Horo::Audio {
             if (std::holds_alternative<AudioSwapGraphCommand>(record.command.payload)) {
                 swap = record;
                 if (record.sequence == pendingGraph.sequence)
-                    renderedGraph = pendingGraph.generation;
+                    renderedGraph = pendingGraph.identity;
             } else {
                 const ErrorCodeDescriptor *error{};
                 if (!Dispatch(record, invocation.sampleFrame, error))
@@ -93,10 +93,13 @@ namespace Horo::Audio {
         std::array<MixerVoiceInput, 1> input{voice.input};
         // PublishReload proves identical ordered bus IDs, layouts and routes. Only the original pinned voice may follow it.
         if (input.front().graphGeneration == voiceGraph)
-            input.front().graphGeneration = renderedGraph;
+            input.front().graphGeneration = renderedGraph.generation;
         const std::span<const MixerVoiceInput> inputs =
             voice.input.voice.IsValid() ? std::span<const MixerVoiceInput>{input} : std::span<const MixerVoiceInput>{};
         const auto mixed = owned.mixer->Render(owned.scope, swap.has_value() ? &*swap : nullptr, inputs, invocation.output);
+        // A swap or fault invalidates the last window even before the replacement has collected 100 ms of samples.
+        if (mixed.meter || swap || mixed.status != MixerRenderStatus::Rendered)
+            meter.Publish(renderedGraph, mixed);
         owned.voice->EndBlock();
         for (std::size_t index = 0; index < completedCount; ++index)
             CompleteOperation(completed[index].first, completed[index].second);
@@ -226,8 +229,19 @@ namespace Horo::Audio {
         auto &owned = *state_->resources;
         const auto admitted = owned.mixer->PublishReload(plan, current, owned.staging, sourceGeneration, fadeFrames);
         if (admitted.status == AudioCommandStagingStatus::Ok)
-            state_->pendingGraph = {admitted.sequence, current.generation};
+            state_->pendingGraph = {admitted.sequence, current};
         return admitted;
+    }
+
+    /** @copydoc AudioFrontend::ReadMixerMeter */
+    bool AudioFrontend::ReadMixerMeter(const MixerPlanIdentity &identity, MixerMeterReading &output) const noexcept {
+        if (state_->phase != AudioFrontendPhase::Active || identity.generation == 0 || identity.generation != state_->reconciledGraph)
+            return false;
+        const auto &page = state_->meter.Latest();
+        if (page.identity != identity || !page.reading)
+            return false;
+        output = *page.reading;
+        return true;
     }
 
     /** @copydoc AudioFrontend::Transport */
@@ -349,7 +363,7 @@ namespace Horo::Audio {
             std::unique_ptr<AudioFrontend> owner{new AudioFrontend(std::move(state))};  // NOSONAR - Friend-only construction.
             owner->state_->maximumFrames = resources.plan->MaximumFrames();
             owner->state_->voiceGraph = resources.plan->Identity().generation;
-            owner->state_->renderedGraph = owner->state_->voiceGraph;
+            owner->state_->renderedGraph = resources.plan->Identity();
             owner->state_->mixerDspLatency = {resources.plan->DspLatencyFrames(), resources.plan->SampleRate()};
             owner->state_->resamplerLookAhead = resources.voice->ResamplerLookAhead();
             owner->state_->voiceIdentity = resources.voice->Voice();

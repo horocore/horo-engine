@@ -18,6 +18,7 @@ namespace Horo::Audio {
     class CompiledSoundGenerator;
     class MixerRenderPlan;
     struct MixerPlanIdentity;
+    struct MixerMeterReading;
     namespace Internal {
         struct AudioFrontendComposition;
     }
@@ -167,6 +168,13 @@ namespace Horo::Audio {
          */
         [[nodiscard]] AudioCommandAdmission PublishMixerReload(std::unique_ptr<MixerRenderPlan> &plan, const MixerPlanIdentity &current,
                                                                std::uint64_t sourceGeneration, std::uint32_t fadeFrames) noexcept;
+
+        /** @brief Copy the latest complete 100 ms window for a reconciled mixer generation on the control thread.
+         * @param identity Pinned graph, including runtime, epoch and document revision. Retired graphs are rejected.
+         * @param output Unchanged on failure. Slow readers skip intermediate windows without blocking the callback.
+         * @return True when a matching measurement exists. A reload starts with an empty measurement history.
+         */
+        [[nodiscard]] bool ReadMixerMeter(const MixerPlanIdentity &identity, MixerMeterReading &output) const noexcept;
         /** @brief Copies and acknowledges completed operations on control, without allocation.
          * @param output Caller storage; at most 64 results are copied per call.
          * @return Number of results copied. Results remain retained on saturation; native resources

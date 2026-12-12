@@ -37,13 +37,40 @@ namespace Horo::Audio {
         std::optional<AudioOpenedOutputTiming> outputTiming; /**< Control-owned admitted Open facts for this epoch. */
         AudioTimingFrames mixerDspLatency;
         std::uint64_t voiceGraph{}; /**< Immutable routing generation pinned during voice preparation. */
-        std::uint64_t renderedGraph{}; /**< Callback-owned after startup. */
+        MixerPlanIdentity renderedGraph; /**< Callback-owned after startup. */
         std::uint64_t reconciledGraph{}; /**< Control-owned completed generation. */
         // Written before staging.Pump publishes the swap. Reconcile fences reuse until the callback has consumed it.
         struct PendingGraph final {
             std::uint64_t sequence{};
-            std::uint64_t generation{};
+            MixerPlanIdentity identity;
         } pendingGraph;
+        /** @brief Single callback writer and serialized owner reader exchange complete meter windows. */
+        struct MeterMailbox final {
+            struct Page final {
+                MixerPlanIdentity identity;
+                std::optional<MixerMeterReading> reading;
+            };
+            static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+            static constexpr std::uint32_t Published = 4;
+            std::array<Page, 3> pages{};
+            std::uint32_t writer{1};
+            std::atomic<std::uint32_t> exchange{2};
+            std::uint32_t reader{};
+
+            /** @brief Release the completed page and reuse only a skipped or reader-released page. */
+            void Publish(const MixerPlanIdentity &identity, const MixerRenderResult &result) noexcept {
+                const bool valid = result.status == MixerRenderStatus::Rendered && result.generation == identity.generation;
+                pages[writer] = {identity, valid ? result.meter : std::nullopt};
+                writer = exchange.exchange(writer | Published) & ~Published;
+            }
+
+            /** @brief Only the owner clears Published. A racing writer can only replace it with a newer complete page. */
+            const Page &Latest() noexcept {
+                if (exchange.load() & Published)
+                    reader = exchange.exchange(reader) & ~Published;
+                return pages[reader];
+            }
+        } meter;
         AudioTimingFrames resamplerLookAhead;
         std::atomic<const ErrorCodeDescriptor *> callbackFailure{};
         enum class OperationStatus : std::uint8_t {

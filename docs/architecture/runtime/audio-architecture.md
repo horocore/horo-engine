@@ -896,6 +896,18 @@ the new target on the last requested frame, up to one maximum callback size.
 A second reload ramps from the current amplitude. Displaced owners retire on
 control after acknowledgement.
 
+`AudioFrontend::PublishMixerReload` submits compatible fader edits through
+the same control staging queue as the initial graph. Only the original voice
+binding follows these swaps, because the compatibility check preserves bus
+identity and ordering. The owner observes the adopted generation after
+`Pump` reconciles the completed block.
+
+`AudioFrontend::ReadMixerMeter` reads the most recent complete window for the
+exact plan identity. The callback and the single control reader exchange three
+fixed pages. A slow reader can miss intermediate windows. A graph change or
+render fault clears the previous reading, and a failed read leaves the caller's
+destination unchanged.
+
 `MixerGraphRuntime` retains at most one active and one pending plan, with a combined
 backing-byte budget. The control owner submits the existing `AudioSwapGraphCommand`
 through scene-gated `AudioCommandStaging`. The host dispatcher passes its consumed
