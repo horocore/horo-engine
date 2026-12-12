@@ -1,6 +1,7 @@
 #include "Horo/VirtualTexture/PageProviderSlot.h"
 #include "PageProviderFixture.h"
 
+#include <algorithm>
 #include <mutex>
 #include <new>
 
@@ -123,5 +124,92 @@ namespace Horo::VirtualTexture::Tests {
         const auto &reason = script.count > script.steps.size() ? ImportErrors::Capacity : ImportErrors::Stale;
         CHECK(ErrorChainContains(result.ErrorValue(), reason.domain, reason.code));
         CHECK(replay.trace.count == 0);
+    }
+
+    TEST_CASE("Texture provider churn retires every held page under an exact two-generation budget",
+              "[vtx][provider][churn]") {
+        ProviderFixture fixture;
+        constexpr std::size_t edge = 1024;
+        constexpr std::size_t page = 64;
+        constexpr std::size_t across = edge / page;
+        constexpr std::size_t pages = across * across;
+        constexpr std::size_t slots = 4;
+        fixture.limits.maximumOutstanding = slots;
+        fixture.profile.maxDimension = edge;
+        fixture.profile.maxSourceBytes = edge * edge;
+        fixture.profile.maxPages = pages;
+        fixture.source.width = fixture.source.height = edge;
+        fixture.source.settings.mips = MipPolicy::BaseOnly;
+        fixture.options.maximumRawBytes = edge * edge;
+        fixture.options.maximumArtifactBytes = 2 * edge * edge;
+        fixture.options.pagesPerPack = 32;
+        std::vector<std::byte> pixels(edge * edge);
+        fixture.source.pixels = pixels;
+        std::array<Assets::MemoryAssetProvider, 2> publications;
+        std::array<PageOpenRequest, 2> selections;
+        for (std::size_t variant = 0; variant < publications.size(); ++variant) {
+            for (std::size_t i = 0; i < pixels.size(); ++i) {
+                const auto index = i / edge / page * across + (i % edge) / page;
+                pixels[i] = static_cast<std::byte>(index ^ variant);
+            }
+            const auto revision = ++fixture.source.sourceRevision;
+            fixture.generation = CookPageGeneration(fixture.source, revision, fixture.profile, fixture.options, fixture.cache).Value();
+            REQUIRE(fixture.generation->pages.size() == pages);
+            REQUIRE(fixture.generation->packs.size() == 8);
+            fixture.Publish(publications[variant]);
+            selections[variant] = fixture.Selection();
+        }
+
+        PageProviderSlot slot{fixture.source.asset, fixture.limits,
+                              selections[0].maximumGenerationBytes + selections[1].maximumGenerationBytes};
+        std::optional<PageReadHandle> retired;
+        std::optional<PageReadResult> old;
+        std::uint64_t operation{};
+        for (std::size_t epoch = 0; epoch < 8; ++epoch) {
+            const auto variant = epoch % publications.size();
+            const auto &selection = selections[variant];
+            ScriptedPublication trace{publications[variant]};
+            auto candidate = slot.Begin(selection).Value();
+            REQUIRE(candidate.Prepare(trace).HasValue());
+            const auto identity = slot.Commit(std::move(candidate), selection).Value();
+            REQUIRE(trace.trace.count == 9);
+            const auto active = slot.Current();
+            if (retired) {
+                REQUIRE(slot.Begin(selection).HasError());
+                REQUIRE(retired->Complete().HasError());
+                REQUIRE_FALSE(active->Matches(old->request, *old));
+            }
+            for (std::size_t batch = 0; batch < pages; batch += slots) {
+                std::array<std::optional<PageReadHandle>, slots> reads;
+                std::array<PageReadRequest, slots> requests;
+                for (std::size_t i = 0; i < slots; ++i) {
+                    // A stride coprime to 256 traverses each page once in a discontinuous order.
+                    const auto index = ((batch + i) * 113 + epoch) % pages;
+                    const PageCoordinate coordinate{0, static_cast<std::uint32_t>(index % across),
+                                                    static_cast<std::uint32_t>(index / across)};
+                    requests[i] = {identity, coordinate, ++operation, page * page};
+                    reads[i] = active->BeginRead(requests[i]).Value();
+                }
+                auto overflow = requests.front();
+                overflow.operation = ++operation;
+                const auto denied = active->BeginRead(overflow);
+                REQUIRE(denied.HasError());
+                REQUIRE(denied.ErrorValue().code.Value() == PageReadErrors::Busy.code.Value());
+                for (std::size_t i = slots; i-- > 0;) {
+                    auto result = reads[i]->Complete().Value();
+                    REQUIRE(active->Matches(requests[i], result));
+                    const auto coordinate = requests[i].page;
+                    const auto value = static_cast<std::byte>((coordinate.y * across + coordinate.x) ^ variant);
+                    REQUIRE(std::ranges::all_of(result.bytes, [value](std::byte pixel) { return pixel == value; }));
+                    old = std::move(result);
+                }
+            }
+            REQUIRE(trace.trace.count == 9);
+            retired = active->BeginRead({identity, {}, ++operation, page * page}).Value();
+        }
+        slot.Shutdown();
+        CHECK_FALSE(slot.Drained());
+        CHECK(retired->Complete().HasError());
+        CHECK(slot.Drained());
     }
 }  // namespace Horo::VirtualTexture::Tests
