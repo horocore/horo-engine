@@ -41,6 +41,14 @@ def has_default(env, dump, key, expected):
     return False
 
 
+def recording_default_cleared(env, dump):
+    """Check that the input still exists while the recording default is absent."""
+    graph = read_graph(env, dump)
+    present = any(node.get("info", {}).get("props", {}).get("node.name") == "horo-test-mic-a" for node in graph)
+    return present and not any(entry.get("key") == "default.audio.source"
+                               for node in graph for entry in node.get("metadata", []))
+
+
 def add_default_device(env, logs, tools, label, priority, capture=False):
     _, _, client, dump, _ = tools
     media = "Audio/Source/Virtual" if capture else "Audio/Sink"
@@ -102,6 +110,7 @@ def main():
                 # CMake resolves the executable. The arguments and private runtime are fixture-owned.
                 subprocess.run([tools[-1], "-d", "0"],  # nosec B603
                                env=env, stdout=logs, stderr=logs, check=True, timeout=3)
+                wait_for(lambda: recording_default_cleared(env, tools[3]), "recording default was not cleared")
                 (root / "capture-default-cleared").touch()
                 wait_for((root / "capture-default-unavailable").exists, "cleared metadata retained the recording default")
                 remove_device(env, logs, tools, "horo-test-mic-a")
@@ -109,6 +118,17 @@ def main():
                 wait_for(lambda: has_default(env, tools[3], "default.audio.sink", "horo-test-a"),
                          "private session manager did not restore the playback default")
                 (root / "capture-changed").touch()
+                wait_for((root / "manager-ready").exists, "capture replacement was not observed")
+                stop(manager)
+                (root / "manager-stopped").touch()
+                wait_for((root / "manager-unavailable").exists, "removed metadata retained the input default")
+                manager = subprocess.Popen([tools[1]], env=env, stdout=logs, stderr=logs)
+                processes.append(manager)
+                wait_for(lambda: has_default(env, tools[3], "default.audio.source", "horo-test-mic-a"),
+                         "restarted session manager did not restore the recording default")
+                wait_for(lambda: has_default(env, tools[3], "default.audio.sink", "horo-test-a"),
+                         "restarted session manager did not restore the playback default")
+                (root / "manager-restarted").touch()
                 wait_for(lambda: (root / "switch-ready").exists(), "initial output did not reach native rendering")
                 add_default_device(env, logs, tools, "horo-test-b", 2000)
                 (root / "default-changed").touch()

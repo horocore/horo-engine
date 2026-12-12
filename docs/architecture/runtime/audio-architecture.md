@@ -2696,6 +2696,13 @@ invalidates the unconsumed suffix. Later periods observe the
 latched fault before interleaving samples again. Control can still obtain
 the final quiescence acknowledgement and retire the epoch.
 
+Detached PipeWire capture discovery refreshes the metadata subscription on
+control. A removed default publisher withdraws both role bindings while live
+device identities remain valid. A replacement publisher must supply its own
+defaults. The private daemon test restarts only the session manager before
+testing server loss, and checks that default changes do not fabricate device
+removal or alias an explicit recording selection.
+
 `HORO_ENABLE_PIPEWIRE_DAEMON_TESTS` runs the native lifecycle against a
 private PipeWire daemon, WirePlumber and a virtual sink. The test retires and
 restarts the daemon, checks old callback detachment and verifies a new

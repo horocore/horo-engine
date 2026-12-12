@@ -175,6 +175,37 @@ namespace Horo::Audio::Backend {
             CHECK(next.Value().defaultChanges[1]->current == replacement.id);
         }
 
+        /** @brief Remove only the metadata publisher. Virtual devices and the server remain alive. */
+        void VerifyMetadataRestart(AudioBackend &backend, const std::filesystem::path &control) {
+            const auto prior = backend.DiscoverCapture();
+            REQUIRE(prior.HasValue());
+            const auto &before = prior.Value().snapshot;
+            const auto role = AudioDefaultDeviceRole::Multimedia;
+            const auto selected = ResolveAudioCaptureDevice(before, role);
+            REQUIRE(selected.status == AudioDeviceResolutionStatus::Resolved);
+            std::ofstream(control / "manager-ready").put('\n');
+            WaitForGraphChange(control / "manager-stopped");
+            const auto missing = backend.DiscoverCapture();
+            REQUIRE(missing.HasValue());
+            CHECK(missing.Value().snapshot.devices == before.devices);
+            CHECK(missing.Value().changes.empty());
+            CHECK(ResolveAudioCaptureDevice(missing.Value().snapshot, role).status == AudioDeviceResolutionStatus::Unavailable);
+            CHECK(ResolveAudioCaptureDevice(missing.Value().snapshot, selected.device).device == selected.device);
+            REQUIRE(missing.Value().defaultChanges[1]);
+            CHECK(missing.Value().defaultChanges[1]->previous == selected.device);
+            CHECK_FALSE(missing.Value().defaultChanges[1]->current);
+            std::ofstream(control / "manager-unavailable").put('\n');
+            WaitForGraphChange(control / "manager-restarted");
+            const auto resumed = backend.DiscoverCapture();
+            REQUIRE(resumed.HasValue());
+            CHECK(resumed.Value().snapshot.devices == before.devices);
+            CHECK(resumed.Value().changes.empty());
+            REQUIRE(resumed.Value().defaultChanges[1]);
+            CHECK_FALSE(resumed.Value().defaultChanges[1]->previous);
+            CHECK(resumed.Value().defaultChanges[1]->current == selected.device);
+            CHECK(ResolveAudioCaptureDevice(resumed.Value().snapshot, role).device == selected.device);
+        }
+
         /** @brief Verifies the actual PipeWire recorder default and removal before opening playback. */
         void VerifyCaptureRefresh(AudioBackend &backend, const std::filesystem::path &control) {
             const auto first = backend.DiscoverCapture();
@@ -198,7 +229,14 @@ namespace Horo::Audio::Backend {
 
             std::ofstream(control / "capture-ready").put('\n');
             WaitForGraphChange(control / "capture-default-cleared");
-            const auto cleared = backend.DiscoverCapture();
+            // The metadata publisher runs on a different client. Its command can return before
+            // this client's subscription sees the change. Inspect the first complete new revision.
+            auto cleared = backend.DiscoverCapture();
+            const auto deadline = Clock::now() + 2s;
+            while (cleared.HasValue() && cleared.Value().snapshot.revision == before.revision && Clock::now() < deadline) {
+                std::this_thread::sleep_for(2ms);
+                cleared = backend.DiscoverCapture();
+            }
             REQUIRE(cleared.HasValue());
             CHECK(cleared.Value().snapshot.revision > before.revision);
             CHECK(cleared.Value().snapshot.devices == before.devices);
@@ -231,6 +269,7 @@ namespace Horo::Audio::Backend {
         CHECK(probe.backend == AudioBackendKind::PipeWire);
         CHECK(probe.availability == AudioBackendAvailability::Available);
         VerifyCaptureRefresh(*backend, control);
+        VerifyMetadataRestart(*backend, control);
 
         RenderTrace oldTrace;
         const auto before = OpenAvailable(*backend, 48000, 1);

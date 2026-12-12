@@ -176,7 +176,7 @@ namespace Horo::Audio::Backend {
                 if (const auto connected = Connect(); connected.HasError())
                     return Output::Failure(connected.ErrorValue());
                 Lock lock(loop_);
-                if (!Roundtrip() || captureOverflow_ || !cookieKnown_)
+                if (!Roundtrip() || !RefreshCaptureDefaults() || captureOverflow_ || !cookieKnown_)
                     return Output::Failure(MakeError(AudioErrors::DeviceUnavailable, "PipeWire recording discovery did not complete"));
                 AudioCaptureDeviceSnapshot candidate{.owner = config_.owner, .backend = Kind(), .revision = capture_.revision};
                 std::vector<CaptureBinding> bindings;
@@ -249,11 +249,7 @@ namespace Horo::Audio::Backend {
                     pw_stream_destroy(stream_);
                     stream_ = nullptr;
                 }
-                if (metadata_) {
-                    spa_hook_remove(&metadataListener_);
-                    pw_proxy_destroy(reinterpret_cast<pw_proxy *>(metadata_));
-                    metadata_ = nullptr;
-                }
+                ReleaseDefaultMetadata();
                 if (registryObject_) {
                     spa_hook_remove(&registryListener_);
                     pw_proxy_destroy(reinterpret_cast<pw_proxy *>(registryObject_));
@@ -276,8 +272,6 @@ namespace Horo::Audio::Backend {
                 // server/serial against fresh native discovery; closing is not device removal.
                 nodes_ = {};
                 sources_ = {};
-                defaultMetadata_ = {};
-                defaultSourceMetadata_ = {};
                 cookieKnown_ = false;
                 selectedSerial_.clear();
                 render_ = {};
@@ -343,6 +337,8 @@ namespace Horo::Audio::Backend {
             pw_core *core_{};
             pw_registry *registryObject_{};
             pw_metadata *metadata_{};
+            std::uint32_t metadataGlobal_{PW_ID_ANY};
+            bool refreshingDefaults_{};
             pw_stream *stream_{};
             spa_hook coreListener_{}, registryListener_{}, metadataListener_{}, streamListener_{};
             NativeAudioRenderPort render_;
@@ -726,11 +722,48 @@ namespace Horo::Audio::Backend {
                 const char *name = spa_dict_lookup(&properties, PW_KEY_METADATA_NAME);
                 if (!name || std::strcmp(name, "default") != 0)
                     return;
+                BindDefaultMetadata(id);
+            }
+
+            /** @brief A property may disappear without a removal event on an existing subscription.
+             * Refresh only during detached capture discovery. Wait for the initial properties of the current publisher.
+             */
+            bool RefreshCaptureDefaults() {
+                if (!metadata_)
+                    return true;
+                const auto id = metadataGlobal_;
+                const auto playback = defaultMetadata_;
+                ReleaseDefaultMetadata();
+                BindDefaultMetadata(id);
+                refreshingDefaults_ = true;
+                const bool complete = metadata_ && Roundtrip();
+                refreshingDefaults_ = false;
+                if (playback != defaultMetadata_)
+                    ++changes_;
+                return complete;
+            }
+
+            /** @brief Subscribe to the current metadata global on the loop owner. */
+            void BindDefaultMetadata(std::uint32_t id) noexcept {
                 metadata_ =
                     static_cast<pw_metadata *>(pw_registry_bind(registryObject_, id, PW_TYPE_INTERFACE_Metadata, PW_VERSION_METADATA, 0));
                 static const pw_metadata_events events{.version = PW_VERSION_METADATA_EVENTS, .property = Metadata};
-                if (metadata_)
+                if (metadata_) {
+                    metadataGlobal_ = id;
                     pw_metadata_add_listener(metadata_, &metadataListener_, &events, this);
+                }
+            }
+
+            /** @brief Withdraw both role bindings when the session manager leaves, retaining the server's devices. */
+            void ReleaseDefaultMetadata() noexcept {
+                if (metadata_) {
+                    spa_hook_remove(&metadataListener_);
+                    pw_proxy_destroy(reinterpret_cast<pw_proxy *>(metadata_));
+                    metadata_ = nullptr;
+                }
+                metadataGlobal_ = PW_ID_ANY;
+                defaultMetadata_ = {};
+                defaultSourceMetadata_ = {};
             }
 
             /** @brief Copies one live native node into its bounded direction-specific inventory. */
@@ -755,6 +788,11 @@ namespace Horo::Audio::Backend {
 
             static void Removed(void *data, const std::uint32_t id) noexcept {
                 auto &self = *static_cast<PipeWireDriver *>(data);
+                if (self.metadata_ && self.metadataGlobal_ == id) {
+                    self.ReleaseDefaultMetadata();
+                    ++self.changes_;
+                    return;
+                }
                 for (auto &node : self.nodes_)
                     if (node.present && node.global == id) {
                         if (self.selectedSerial_ == node.serial.data())
@@ -779,7 +817,8 @@ namespace Horo::Audio::Backend {
                     self.defaultMetadata_ = {};
                     if (value && !Copy(self.defaultMetadata_, value))
                         self.overflow_ = true;
-                    ++self.changes_;
+                    if (!self.refreshingDefaults_)
+                        ++self.changes_;
                 } else if (std::strcmp(key, "default.audio.source") == 0) {
                     self.defaultSourceMetadata_ = {};
                     if (value && !Copy(self.defaultSourceMetadata_, value))
