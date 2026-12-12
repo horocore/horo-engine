@@ -564,7 +564,9 @@ namespace Horo::XR::OpenXRInternal {
             return current;
         if (phase_ != NativeSwapchainPhase::Available || !applyFoveation_)
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
-        if (!centers && !gazeProfileApplied_)
+        if (foveationState_ == FoveationState::Applying || (centers && foveationState_ == FoveationState::RestoreRequired))
+            return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
+        if (!centers && foveationState_ == FoveationState::Fixed)
             return Outcome::Success();
         if (centers && !std::ranges::all_of(*centers, [](const auto &point) {
             return std::abs(point.x) <= 1.0F && std::abs(point.y) <= 1.0F;
@@ -588,8 +590,9 @@ namespace Horo::XR::OpenXRInternal {
         const XrFoveationApplyInfoHTC info{XR_TYPE_FOVEATION_APPLY_INFO_HTC, centers ? &custom : nullptr,
                                            centers ? XR_FOVEATION_MODE_CUSTOM_HTC : XR_FOVEATION_MODE_FIXED_HTC, count, subImages.data()};
         // A failed native update may have changed runtime state. Keep rollback debt until fixed is positively restored.
-        gazeProfileApplied_ = gazeProfileApplied_ || centers.has_value();
+        foveationState_ = FoveationState::Applying;
         const auto applied = applyFoveation_(owner.Value().session, &info);
+        foveationState_ = FoveationState::RestoreRequired;
         if (FoveationSessionLost(applied)) {
             // The loss result can precede its event. Fence the available target until explicit teardown.
             lost_ = true;
@@ -599,7 +602,7 @@ namespace Horo::XR::OpenXRInternal {
             return Outcome::Failure(NativeFailure("update gaze foveation", applied));
         if (auto current = CheckCurrent(); current.HasError())
             return current;
-        gazeProfileApplied_ = centers.has_value();
+        foveationState_ = centers ? FoveationState::Custom : FoveationState::Fixed;
         return Outcome::Success();
     }
 
@@ -632,6 +635,8 @@ namespace Horo::XR::OpenXRInternal {
             return current;
         if (phase_ != NativeSwapchainPhase::Available)
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
+        if (foveationState_ == FoveationState::Applying || foveationState_ == FoveationState::RestoreRequired)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable, "Confirm fixed foveation before acquiring an image."));
         if (generation_ == std::numeric_limits<std::uint32_t>::max())
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
         const XrSwapchainImageAcquireInfo info{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -815,7 +820,7 @@ namespace Horo::XR::OpenXRInternal {
         stagedFixedProjection_.reset();
         applyFoveation_ = nullptr;
         foveationExtents_ = {};
-        gazeProfileApplied_ = false;
+        foveationState_ = FoveationState::Fixed;
         imageProtocolFault_ = false;
         phase_ = NativeSwapchainPhase::Empty;
         return Result<bool>::Success(true);
@@ -827,6 +832,8 @@ namespace Horo::XR::OpenXRInternal {
         if (auto thread = CheckThread(); thread.HasError())
             return Result<bool>::Failure(thread.ErrorValue());
         closing_ = true;
+        if (foveationState_ == FoveationState::Applying)
+            return Result<bool>::Success(false);
         if (phase_ == Acquired && !lost_ && !imageProtocolFault_) {
             auto waited = Wait(0);
             if (waited.HasError() || !waited.Value())

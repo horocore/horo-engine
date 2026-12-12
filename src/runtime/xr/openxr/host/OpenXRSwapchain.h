@@ -482,7 +482,14 @@ namespace Horo::XR::OpenXRInternal {
         std::optional<StagedProjection> stagedFixedProjection_;
         PFN_xrApplyFoveationHTC applyFoveation_{};
         std::array<Render::FramebufferExtent, 2> foveationExtents_{};
-        bool gazeProfileApplied_{};
+        /** @brief A failed native profile change leaves the target unusable until fixed mode is confirmed. */
+        enum class FoveationState : std::uint8_t {
+            Fixed,
+            Custom,
+            Applying,
+            RestoreRequired
+        };
+        FoveationState foveationState_{FoveationState::Fixed};
         XRSwapchainTargetId lastTarget_{};
         XrSwapchain native_{XR_NULL_HANDLE};
         NativeSwapchainPhase phase_{NativeSwapchainPhase::Empty};

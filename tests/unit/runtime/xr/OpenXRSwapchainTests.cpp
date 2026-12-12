@@ -210,6 +210,56 @@ namespace Horo::Tests::OpenXR {
                 CHECK(script.foveationModes.size() == 5);
                 CHECK(script.foveationModes.back() == XR_FOVEATION_MODE_FIXED_HTC);
             }
+            SECTION("Unknown native profile blocks rendering until a confirmed fixed restore") {
+                const bool restoring = GENERATE(false, true);
+                if (restoring)
+                    REQUIRE(swapchain.SetProjectionFoveation(centers).HasValue());
+                script.fail = "foveation";
+                if (restoring)
+                    REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasError());
+                else
+                    REQUIRE(swapchain.SetProjectionFoveation(centers).HasError());
+                script.fail = {};
+                const auto calls = script.calls.size();
+                const auto acquire = swapchain.Acquire();
+                REQUIRE(acquire.HasError());
+                CHECK(acquire.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+                CHECK(swapchain.SetProjectionFoveation(centers).HasError());
+                CHECK(script.calls.size() == calls);
+                REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
+                CHECK(script.foveationModes.back() == XR_FOVEATION_MODE_FIXED_HTC);
+                REQUIRE(swapchain.Acquire().HasValue());
+                REQUIRE(swapchain.Wait(0).Value());
+                REQUIRE(swapchain.PollRelease().Value());
+            }
+            SECTION("The native profile callback cannot acquire an image or initiate a nested restore") {
+                bool observed{};
+                script.afterCall = [&](std::string_view operation) {
+                    if (operation != "foveation" || observed)
+                        return;
+                    observed = true;
+                    CHECK(swapchain.Acquire().HasError());
+                    CHECK(swapchain.SetProjectionFoveation(std::nullopt).HasError());
+                };
+                REQUIRE(swapchain.SetProjectionFoveation(centers).HasValue());
+                script.afterCall = {};
+                CHECK(observed);
+                REQUIRE(swapchain.SetProjectionFoveation(std::nullopt).HasValue());
+            }
+            SECTION("Close withdraws admission but defers destruction until the profile callback returns") {
+                script.afterCall = [&](std::string_view operation) {
+                    if (operation != "foveation")
+                        return;
+                    const auto closed = swapchain.Close();
+                    REQUIRE(closed.HasValue());
+                    CHECK_FALSE(closed.Value());
+                    CHECK(script.destroys == 0);
+                };
+                CHECK(swapchain.SetProjectionFoveation(centers).HasError());
+                script.afterCall = {};
+                CHECK(swapchain.Acquire().HasError());
+                CHECK(script.destroys == 0);
+            }
             SECTION("native loss during either profile update fences new calls") {
                 const auto loss = GENERATE(XR_SESSION_LOSS_PENDING, XR_ERROR_SESSION_LOST, XR_ERROR_INSTANCE_LOST);
                 const auto restoring = GENERATE(false, true);
