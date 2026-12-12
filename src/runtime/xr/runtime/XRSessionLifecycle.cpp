@@ -175,7 +175,14 @@ namespace Horo::XR {
         const XRSessionId candidate = CandidateSession(capabilities.System(), ++lastSessionGeneration_);
         PreparedSession rollback{*resources_, candidate};
         for (const auto &step : PreparationOrder) {
-            if (auto prepared = resources_->Prepare(step.stage, candidate, plan); prepared.HasError())
+            auto prepared = Result<void>::Success();
+            try {
+                prepared = resources_->Prepare(step.stage, candidate, plan);
+            } catch (...) {
+                return Result<XRSessionId>::Failure(
+                    MakeError(XRSessionErrors::ActivationFailed, std::string{"XR session adapter threw during "} + std::string{step.name}));
+            }
+            if (prepared.HasError())
                 return Result<XRSessionId>::Failure(WrapError(XRSessionErrors::ActivationFailed, std::move(prepared).ErrorValue(),
                                                               std::string{"XR session activation failed at "} + std::string{step.name}));
             rollback.CompleteStage();

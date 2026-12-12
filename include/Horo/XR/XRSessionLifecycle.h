@@ -71,7 +71,7 @@ namespace Horo::XR {
     /**
      * @brief Host-owned selected-backend resource port used only by lifecycle operations, never on the frame path.
      *
-     * The port outlives XRSessionLifecycle. Prepare must undo any work of its own failing stage before returning failure;
+     * The port outlives XRSessionLifecycle. Prepare must undo any work of its own failing stage before returning failure or throwing;
      * the coordinator releases completed stages in reverse order. Release must finish all work for that exact session,
      * including renderer retirement before native swapchain destruction, and must not affect another generation.
      * Port callbacks must not re-enter the coordinator; the host quiesces producers before replacement or shutdown.
@@ -124,7 +124,7 @@ namespace Horo::XR {
          * @param expectedRevision Capability revision retained by the host's accepted plan.
          * @param plan Complete immutable profile and optional-feature decision accepted before resource preparation.
          * @param cancellation Cooperative cancellation sampled before preparation, between stages and before commit.
-         * @return New session ID, or typed wrong-thread, cancellation or activation failure with the adapter cause preserved.
+         * @return New session ID or typed wrong-thread, cancellation or activation failure. Returned adapter errors retain their cause.
          * @post Failure leaves the prior publication unchanged unless shutdown was requested. Completed candidate stages are retired.
          */
         [[nodiscard]] Result<XRSessionId> Activate(const XRCapabilitySnapshot &capabilities, const XRSystemId &activeSystem,

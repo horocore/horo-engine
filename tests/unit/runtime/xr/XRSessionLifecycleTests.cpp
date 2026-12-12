@@ -278,12 +278,42 @@ namespace Horo::XR {
                 CHECK(resources.calls[11].session == original);
             }
             SECTION("Shutdown during replacement release does not release the old generation twice") {
-                resources.onRelease = [&](XRSessionPreparation) { lifecycle.Shutdown(); };
+                resources.onRelease = [&](XRSessionPreparation) {
+                    lifecycle.Shutdown();
+                };
                 RequireFailureIdentity(TryActivate(lifecycle, next), XRSessionErrors::ActivationCancelled);
                 CHECK(lifecycle.Snapshot().state == XRSessionState::Destroyed);
                 CHECK_FALSE(lifecycle.Snapshot().session.IsValid());
                 REQUIRE(resources.calls.size() == 28);
             }
+        }
+
+        TEST_CASE("XR preparation exceptions retire the completed prefix and keep the published session", "[unit][xr][lifecycle]") {
+            RecordingResources resources;
+            XRSessionLifecycle lifecycle{resources};
+            const auto original = Activate(lifecycle, Capabilities());
+            REQUIRE(lifecycle.ApplyEvent(original, XRSessionEvent::Started).HasValue());
+            resources.calls.clear();
+            resources.onPrepare = [](XRSessionPreparation stage) {
+                if (stage == XRSessionPreparation::RendererCompatibility)
+                    throw 1;
+            };
+
+            const auto next = Capabilities(2);
+            RequireFailureIdentity(TryActivate(lifecycle, next), XRSessionErrors::ActivationFailed);
+            REQUIRE(resources.calls.size() == 5);
+            const auto failed = resources.calls.front().session;
+            CHECK(resources.calls[3].release);
+            CHECK(resources.calls[3].stage == XRSessionPreparation::InstanceSystem);
+            CHECK(resources.calls[3].session == failed);
+            CHECK(resources.calls[4].release);
+            CHECK(resources.calls[4].stage == XRSessionPreparation::PlatformLoader);
+            CHECK(resources.calls[4].session == failed);
+            CHECK(lifecycle.Snapshot().session == original);
+            CHECK(lifecycle.Admit(original, false).HasValue());
+
+            resources.onPrepare = {};
+            CHECK(Activate(lifecycle, next).slot.generation > failed.slot.generation);
         }
 
         TEST_CASE("XR release callbacks observe a withdrawn generation before replacement or host retirement",
