@@ -1727,6 +1727,72 @@ TEST_CASE("Shared text links expose their rendered names and activate through ac
     CHECK(activations == 1);
 }
 
+TEST_CASE("Shared toggles publish their checked value on keyboard and pointer activation",
+          "[unit][editor][gui][input][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    bool enabled = false;
+    bool disabled = false;
+    int activations = 0;
+    ImVec2 position;
+    const auto draw = [&] {
+        ImGui::SetNextWindowPos({0, 0}, ImGuiCond_Always);
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Keyboard toggle");
+        ImGui::BeginDisabled(disabled);
+        position = ImGui::GetCursorScreenPos();
+        activations += Ui::ToggleControl("Grid###grid", &enabled, gui.fonts, true);
+        ImGui::EndDisabled();
+        ImGui::Button("Neighbor");
+        ImGui::End();
+    };
+    const auto check = [&](const bool expected, const int count) {
+        const auto frame = capture.Frame();
+        REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+        REQUIRE(frame.controls.size() == 1);
+        const auto &toggle = frame.controls.front();
+        CHECK(toggle.role == UiAccessibilityRole::Toggle);
+        CHECK(toggle.state.Has(UiAccessibilityStateFlag::Checked) == expected);
+        CHECK(toggle.value.kind == UiAccessibilityValueKind::Boolean);
+        CHECK(toggle.value.boolean == expected);
+        CHECK(enabled == expected);
+        CHECK(activations == count);
+    };
+    for (int frame = 0; frame < 3; ++frame)
+        RenderImGuiFrame(draw);
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    check(false, 0);
+    CHECK(capture.Frame().controls.front().state.Has(UiAccessibilityStateFlag::Focusable));
+    CHECK(capture.Frame().controls.front().state.Has(UiAccessibilityStateFlag::Focused));
+    gui.io->AddKeyEvent(ImGuiKey_Space, true);
+    RenderImGuiFrame(draw);
+    check(true, 1);
+    gui.io->AddKeyEvent(ImGuiKey_Space, false);
+    RenderImGuiFrame(draw);
+    check(true, 1);
+    PressImGuiKey(*gui.io, ImGuiKey_Enter, draw);
+    check(false, 2);
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    CHECK_FALSE(capture.Frame().controls.front().state.Has(UiAccessibilityStateFlag::Focused));
+
+    const ImVec2 target{position.x + 8, position.y + 8};
+    gui.io->AddMousePosEvent(target.x, target.y);
+    RenderImGuiFrame(draw);
+    gui.io->AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    RenderImGuiFrame(draw);
+    check(true, 3);
+    gui.io->AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    RenderImGuiFrame(draw);
+    check(true, 3);
+    disabled = true;
+    ClickImGuiItem(*gui.io, target, draw);
+    check(true, 3);
+}
+
 TEST_CASE("Integer sliders expose the focused localized name and the current keyboard value",
           "[unit][editor][gui][input][accessibility][metadata]") {
     using namespace Horo::Editor;

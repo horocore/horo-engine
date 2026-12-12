@@ -1726,10 +1726,11 @@ namespace Horo::Editor::Ui {
         const float scale = Theme::GetActiveTokens().sizes.uiScale;
         constexpr ImVec2 size{36.0F, 20.0F};
         const ImVec2 scaledSize{size.x * scale, size.y * scale};
-        ImGui::InvisibleButton("toggle", scaledSize);
-        const bool clicked = ImGui::IsItemClicked();
+        constexpr ImGuiButtonFlags flags = static_cast<ImGuiButtonFlags>(ImGuiButtonFlags_EnableNav) | ImGuiButtonFlags_PressedOnClick;
+        const bool clicked = ImGui::InvisibleButton("toggle", scaledSize, flags);
         if (clicked) {
             *value = !*value;
+            ImGui::MarkItemEdited(ImGui::GetItemID());
         }
         RecordControlMetadata(UiAccessibilityRole::Toggle, label ? label : id,
                               *value ? UiAccessibilityStateFlag::Checked : UiAccessibilityStateFlag::None,
