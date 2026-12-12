@@ -112,6 +112,9 @@ namespace Horo::XR {
                 device == snapshot.Devices().end() || binding.role != device->role || binding.kind != sample.kind)
                 return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
             selected.set(sample.bindingIndex);
+            // A disconnected device reports withdrawal, not a released control that can retain pending presses.
+            if (device->state == XRTrackedDeviceState::Disconnected)
+                continue;
             values[count++] = {static_cast<std::uint16_t>(sample.bindingIndex), sample.x, sample.y, sample.active};
         }
         return frame.Append(source_, std::span{values}.first(count));

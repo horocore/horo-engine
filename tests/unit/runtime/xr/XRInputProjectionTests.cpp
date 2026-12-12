@@ -389,6 +389,43 @@ namespace Horo::XR {
         CHECK(fixture.router.ReadAction(fixture.context, fixture.action.id, player).released);
     }
 
+    TEST_CASE("XR controller disconnect withdraws a queued press while a normal release preserves it", "[unit][xr][input]") {
+        ProjectionFixture fixture;
+        const auto port = fixture.Port();
+        auto created = XRInputProjection::Create(port, fixture.session, fixture.bindings, 4);
+        REQUIRE(created.HasValue());
+        const auto projection = std::move(created).Value();
+        Input::GameplayInputFrameBuilder commands{{}, {}, fixture.action.id, {}};
+        fixture.CommitProjection(1, port, projection);
+        commands.Capture(fixture.router, fixture.context);
+
+        SECTION("active control reports a release") {}
+        SECTION("disconnected controller reports an inactive control") {
+            fixture.device.state = XRTrackedDeviceState::Disconnected;
+        }
+        const bool active = fixture.device.state != XRTrackedDeviceState::Disconnected;
+        const std::array actions{XRTrackedActionRecord{fixture.device.id, 0, XRTrackedActionKind::Boolean, active, 0, 0}};
+        fixture.collector.BeginFrame(2);
+        auto opened = port.Begin(fixture.collector.Commit());
+        REQUIRE(opened.HasValue());
+        auto frame = std::move(opened).Value();
+        const auto snapshot = fixture.SnapshotWithActions(actions);
+        REQUIRE(projection.Append(*snapshot, fixture.session, fixture.revision, fixture.origin, 4, frame).HasValue());
+        REQUIRE(frame.Commit().HasValue());
+        CHECK(fixture.router.ReadAction(fixture.context, fixture.action.id).released);
+        commands.Capture(fixture.router, fixture.context);
+        CHECK(commands.Consume(41).jumpPressed == active);
+
+        if (!active) {
+            ++fixture.device.id.slot.generation;
+            fixture.device.state = XRTrackedDeviceState::TrackingLost;
+        }
+        fixture.CommitProjection(3, port, projection);
+        commands.Capture(fixture.router, fixture.context);
+        CHECK(commands.Consume(42).jumpPressed);
+        CHECK(commands.Consume(43) == Input::GameplayInputFrame{.tick = 43});
+    }
+
     TEST_CASE("XR suspension drops pending commands and recovery uses the same source", "[unit][xr][input]") {
         ProjectionFixture fixture;
         const auto port = fixture.Port();
