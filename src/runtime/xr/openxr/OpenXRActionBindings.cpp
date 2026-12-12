@@ -328,10 +328,16 @@ namespace Horo::XR::OpenXRInternal {
         for (auto &profile : profiles_) {
             const auto source = std::ranges::find(profiles, profile.id, &NativeInteractionProfilePath::profile);
             const std::string path{source->path};
-            auto result = dispatch_.stringToPath(native_.instance, path.c_str(), &profile.native);
+            const auto result = dispatch_.stringToPath(native_.instance, path.c_str(), &profile.native);
             if (result != XR_SUCCESS || profile.native == XR_NULL_PATH)
                 return Result<void>::Failure(
                     NativeFailure("resolve interaction profile path", result == XR_SUCCESS ? XR_ERROR_PATH_INVALID : result));
+            if (std::ranges::find(hands_, profile.native) != hands_.end() ||
+                std::ranges::count(profiles_, profile.native, &Profile::native) != 1)
+                return Result<void>::Failure(
+                    MakeError(XRErrors::OperationIncompatible, "OpenXR interaction profile aliases another profile or controller path."));
+        }
+        for (const auto &profile : profiles_) {
             const std::array active{XRActiveInteractionProfile{XRTrackedDeviceRole::LeftController, profile.id},
                                     XRActiveInteractionProfile{XRTrackedDeviceRole::RightController, profile.id}};
             auto resolved = ResolveXRActionBindings(schema, catalog, active, overrides);
@@ -354,7 +360,7 @@ namespace Horo::XR::OpenXRInternal {
                 continue;
             const XrInteractionProfileSuggestedBinding info{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING, nullptr, profile.native, count,
                                                             suggestions.data()};
-            result = dispatch_.suggest(native_.instance, &info);
+            const auto result = dispatch_.suggest(native_.instance, &info);
             if (result != XR_SUCCESS)
                 return Result<void>::Failure(NativeFailure("suggest bindings", result));
         }
@@ -395,6 +401,9 @@ namespace Horo::XR::OpenXRInternal {
                 return Result<void>::Failure(
                     NativeFailure("resolve controller role", result == XR_SUCCESS ? XR_ERROR_PATH_INVALID : result));
         }
+        if (hands_[0] == hands_[1])
+            return Result<void>::Failure(
+                MakeError(XRErrors::OperationIncompatible, "OpenXR resolved both controllers to the same input path."));
         if (auto result = CreateActions(schema, labels); result.HasError())
             return result;
         if (auto result = tracking_.CreatePoseActions(TrackingContext{*this}, poses); result.HasError())

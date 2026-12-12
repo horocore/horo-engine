@@ -119,6 +119,34 @@ namespace {
         REQUIRE(fixture.owner.Close().HasValue());
     }
 
+    TEST_CASE("OpenXR rejects aliased controller and profile paths before suggesting bindings", "[xr][openxr][actions]") {
+        ActionFixture fixture;
+        auto &paths = fixture.script.paths;
+        SECTION("both controllers resolve to one path") {
+            paths.emplace_back("/user/hand/left", 91);
+            paths.emplace_back("/user/hand/right", 91);
+        }
+        SECTION("two interaction profiles resolve to one path") {
+            paths.emplace_back(fixture.profilePaths[0].path, 91);
+            paths.emplace_back(fixture.profilePaths[1].path, 91);
+        }
+        SECTION("a profile resolves to a controller path") {
+            paths.emplace_back("/user/hand/right", 91);
+            paths.emplace_back(fixture.profilePaths[1].path, 91);
+        }
+        const auto rejected = fixture.Create();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRErrors::OperationIncompatible.code.Value());
+        CHECK(fixture.script.suggestions == 0);
+        CHECK(fixture.script.attaches == 0);
+        CHECK(fixture.script.liveActions == 0);
+        CHECK(fixture.script.liveSets == 0);
+        paths.clear();
+        REQUIRE(fixture.Create().HasValue());
+        CHECK(fixture.script.attaches == 1);
+        REQUIRE(fixture.owner.Close().HasValue());
+    }
+
     TEST_CASE("OpenXR does not attach action sets after an unconfirmed binding suggestion", "[xr][openxr][actions]") {
         ActionFixture fixture;
         fixture.session.script.fail = "suggest";
