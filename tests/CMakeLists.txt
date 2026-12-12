@@ -5363,10 +5363,11 @@ target_compile_features(HoroRuntimeSaveArchiveProtectionTests PRIVATE cxx_std_20
 target_link_libraries(HoroRuntimeSaveArchiveProtectionTests PRIVATE HoroEngine::Runtime)
 add_executable(HoroRuntimeSaveMigrationTests
         unit/runtime/save/SaveMigrationTests.cpp
+        unit/application/SaveMigrationCopyTests.cpp
         unit/runtime/save/SaveMigrationRecordTests.cpp
 )
 target_compile_features(HoroRuntimeSaveMigrationTests PRIVATE cxx_std_20)
-target_link_libraries(HoroRuntimeSaveMigrationTests PRIVATE HoroEngine::Runtime)
+target_link_libraries(HoroRuntimeSaveMigrationTests PRIVATE HoroEngine::Runtime HoroSaveMigrationCopy)
 add_executable(HoroRuntimeSaveCanonicalCodecTests
         unit/runtime/save/SaveCanonicalCodecTests.cpp
         unit/runtime/save/SaveSceneCanonicalStateTests.cpp

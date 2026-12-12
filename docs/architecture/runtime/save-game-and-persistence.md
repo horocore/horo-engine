@@ -1393,6 +1393,17 @@ overwritten by stale consent. Migration failure/cancellation only retires its st
 Unique sibling migration temporaries are not save slots and follow the same
 lease-aware cleanup/crash reconciliation.
 
+For explicit copy upgrades, the Save application adapter uses `PreviewSaveUpgrade`
+and `CommitSaveUpgrade`. The current lifecycle must already authorize reading the
+original and importing the target. An immutable preview carries only versioned route
+evidence, source identity, recovery slot, destination and work estimates. The host
+supplies a refreshed registry and the product's trusted writer at confirmation.
+The adapter re-plans before invoking transforms and checks the written record
+inventory and preserved frames. Import then verifies the archive under the product
+signature policy, rechecks catalog revision and assigns a new generation in a
+different, absent slot. The original slot remains available on every failure.
+An uncertain publication still requires reconciliation before retry.
+
 Before product 1.0, each shipped preview declares exact supported ranges and retains
 fixtures for every claimed version; compatibility is not inferred across previews.
 From product 1.0, every stable release migrates saves from at least the previous two
