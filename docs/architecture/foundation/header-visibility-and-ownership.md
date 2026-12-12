@@ -1658,6 +1658,13 @@ Hosts opt in for each exact recipient and object occurrence. Only a successful
 queue handoff retires pending work. The mode header consumer and runtime tests
 cover the added surface.
 
+## NET-005.7 Local correction presentation
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/LocalCorrectionPresentation.h`.
+Hosts opt in after publishing a complete autonomous correction. Only extraction
+receives the returned pose. Recreate on role, Scene or admission change. The
+mode header consumer and runtime tests cover this additive presentation API.
+
 ## NET-005.2 Fixed-Tick Alignment Boundary
 
 `HoroEngine::NetworkRuntime` solely owns the additive public
