@@ -290,6 +290,38 @@ TEST_CASE("Shared tooltip applies theme chrome and restores caller style", "[uni
     REQUIRE(snapshot.restoredBorderSize == Catch::Approx(snapshot.originalBorderSize));
 }
 
+TEST_CASE("Tooltips resolve label size inside a scaled heading with or without a font override",
+          "[unit][editor][gui][design-system][accessibility]") {
+    using namespace Horo::Editor;
+    ImGuiTestContext imgui{{640.0F, 480.0F}};
+    imgui.io->FontDefault = imgui.fonts.sans;
+    Theme::Apply(ImGui::GetStyle());
+    Theme::ApplyUiScale(GENERATE(75, 150), 1.0F);
+    const Theme::Fonts emptyFonts{};
+    const Theme::Fonts *fonts = nullptr;
+    SECTION("Implicit current font") {}
+    SECTION("No available font override") {
+        fonts = &emptyFonts;
+    }
+    SECTION("Explicit font override") {
+        imgui.fonts.sansCompact = imgui.io->Fonts->AddFontDefault();
+        REQUIRE(imgui.io->Fonts->Build());
+        fonts = &imgui.fonts;
+    }
+    RenderMetadataFrame([&] {
+        const Theme::ScopedTextStyle heading{imgui.fonts.sans, Theme::TextPx::Heading(), Theme::FontPx::Sans};
+        auto *const callerFont = ImGui::GetFont();
+        {
+            Ui::ScopedTooltip tooltip{fonts};
+            CHECK(ImGui::GetFont() == (fonts && fonts->sansCompact ? fonts->sansCompact : callerFont));
+            CHECK(ImGui::GetFontSize() == Catch::Approx(Theme::TextPx::Label()));
+            ImGui::TextUnformatted("Details");
+        }
+        CHECK(ImGui::GetFont() == callerFont);
+        CHECK(ImGui::GetFontSize() == Catch::Approx(Theme::TextPx::Heading()));
+    });
+}
+
 TEST_CASE("Generic card title actions invoke caller-owned callbacks", "[unit][editor][gui][design-system]") {
     using namespace Horo::Editor;
     using namespace Horo::Editor::Ui;

@@ -481,8 +481,7 @@ namespace Horo::Editor::Ui {
             font_ = fonts->sansCompact ? fonts->sansCompact : fonts->sans;
         Theme::PushFont(font_);
         fontScale_ = ImGui::GetCurrentWindowRead()->FontWindowScale;
-        if (font_)
-            ImGui::SetWindowFontScale(fontScale_ * Theme::Scale(Theme::TextPx::Label(), ImGui::GetFontSize()));
+        ImGui::SetWindowFontScale(fontScale_ * Theme::Scale(Theme::TextPx::Label(), ImGui::GetFontSize()));
     }
 
     /** @copydoc ScopedTooltip::~ScopedTooltip */
