@@ -270,14 +270,15 @@ namespace Horo::Editor {
         for (std::size_t index = 0; index < report.hands.size(); ++index) {
             const auto &hand = report.hands[index];
             rows.Begin(Text(HandKeys[index]));
-            if (!hand.state) {
+            if (!hand.state || *hand.state >= XR::XRTrackedDeviceState::Count || !hand.generation) {
                 rows.Cell(Text("inspect_not_available"));
                 continue;
             }
             rows.Cell(Text(InspectionKey(*hand.state, DeviceKeys)));
             rows.Cell(Text("inspect_hand_generation"));
             rows.Numbers("{}", hand.generation);
-            validity(hand.validity);
+            if (*hand.state == XR::XRTrackedDeviceState::Tracked)
+                validity(hand.validity);
         }
         for (std::size_t index = 0; index < report.spaces.size(); ++index) {
             if (report.spaces[index] == 0)

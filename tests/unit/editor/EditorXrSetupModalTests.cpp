@@ -275,6 +275,26 @@ namespace {
         CHECK(current.find(fixture.Label("inspect_devices")) != std::string::npos);
 
         using enum EditorXrInspectionStatus;
+        SECTION("only a tracked hand with a live generation can expose joint validity") {
+            using State = XR::XRTrackedDeviceState;
+            auto &hand = inspection.hands.front();
+            hand.state = State::Tracked;
+            hand.generation = 8;
+            hand.validity.position[2] = 23;
+            REQUIRE(fixture.Draw().find("23 / 0 / 0") != std::string::npos);
+            for (const auto state : {State::TrackingLost, State::Disconnected, State::Count}) {
+                hand.state = state;
+                const auto text = fixture.Draw();
+                CHECK(text.find("23 / 0 / 0") == std::string::npos);
+                CHECK(text.find(fixture.Label("inspect_devices")) != std::string::npos);
+                CHECK((text.find(fixture.Label("inspect_hand_generation")) != std::string::npos) == (state != State::Count));
+            }
+            hand.state = State::Tracked;
+            hand.generation = 0;
+            CHECK(fixture.Draw().find("23 / 0 / 0") == std::string::npos);
+            hand.generation = 9;
+            CHECK(fixture.Draw().find("23 / 0 / 0") != std::string::npos);
+        }
         SECTION("invalid action evidence is withdrawn independently of current tracking") {
             inspection.bindingRevision = 7;
             inspection.actionCount = 1;
