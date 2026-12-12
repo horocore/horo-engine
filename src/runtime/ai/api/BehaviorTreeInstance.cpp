@@ -637,6 +637,9 @@ namespace Horo::AI {
         }
         if (auto admitted = AdmitReplacement(candidate, replacementExecutor.get()); admitted.HasError())
             return Result<bool>::Failure(admitted.ErrorValue());
+        // A restart needs fresh task handles. Retention above can still resume the final live generation.
+        if (nextGeneration_ == 0 && candidate->TaskSlots() != 0)
+            return Failure<bool>(AIErrors::GenerationExhausted);
         EvaluationGuard guard(evaluating_);
         try {
             auto states = std::make_unique<NodeState[]>(candidate->Nodes().size());

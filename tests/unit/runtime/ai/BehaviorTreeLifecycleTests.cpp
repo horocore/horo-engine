@@ -196,6 +196,37 @@ namespace Horo::AI {
             CHECK(fixture.probe->cleanups[2] == 1);
         }
 
+        TEST_CASE("Reload preserves the final live task generation when a restart cannot issue a handle", "[unit][ai][bt_runtime]") {
+            using enum BehaviorTreeOperation;
+            using enum AiTaskState;
+            Fixture fixture({Node(1, Sequence, {2}), Node(2, Task)});
+            fixture.probe->outcome[2] = Running;
+            auto instance = fixture.Instance(std::numeric_limits<std::uint32_t>::max());
+            REQUIRE(fixture.Evaluate(*instance, 1) == Running);
+            const auto original = fixture.probe->handles[2];
+
+            SECTION("a topology change requires a new task") {
+                fixture.nodes[0].operation = Selector;
+                ExpectError(instance->Replace(fixture.Plan()), AIErrors::GenerationExhausted);
+            }
+            SECTION("a prepared executor forces a restart even for an equivalent plan") {
+                ExpectError(instance->Replace(fixture.Plan(), std::make_unique<Executor>(fixture.probe)), AIErrors::GenerationExhausted);
+            }
+
+            CHECK(fixture.probe->aborts[2] == 0);
+            CHECK(fixture.probe->cleanups[2] == 0);
+            REQUIRE(fixture.Evaluate(*instance, 1, AiTaskResumeReason::Event) == Running);
+            fixture.nodes[0].operation = Sequence;
+            const auto retained = instance->Replace(fixture.Plan());
+            REQUIRE(retained.HasValue());
+            REQUIRE(retained.Value());
+            fixture.probe->outcome[2] = Succeeded;
+            CHECK(fixture.Evaluate(*instance, 2) == Succeeded);
+            CHECK(fixture.probe->handles[2] == original);
+            CHECK(fixture.probe->starts[2] == 1);
+            CHECK(fixture.probe->cleanups[2] == 1);
+        }
+
         TEST_CASE("Invalid clocks and stale blackboards reject evaluation without touching tasks", "[unit][ai][bt_runtime]") {
             Fixture fixture({Node(1, BehaviorTreeOperation::Task)});
             fixture.probe->outcome[1] = AiTaskState::Running;
