@@ -239,23 +239,26 @@ namespace Horo::Runtime::Ui {
         const auto empty = [](const UiLogicalRect &rect) { return rect.extent.width == 0 || rect.extent.height == 0; };
         if (empty(visible))
             return Result<void>::Success();
-        // A fixed clip limits the exposed scroll viewport. Stop propagating it at each scroll boundary,
-        // because descendants move relative to that viewport. The scroll record keeps the full geometry.
+        // A nested scroll can rely on its ancestors only for the distance they can actually travel.
+        // Keep the published viewport unchanged and restrict reveal to the reachable part of each viewport.
         const auto ancestors = std::span{path}.subspan(1);
-        std::optional<UiLogicalRect> fixedClip;
+        std::optional<UiLogicalRect> reachable;
         for (const auto ancestor : ancestors | std::views::reverse) {
-            const auto overflow = request.elements[ancestor].overflow;
-            if (overflow == UiLayoutOverflowPolicy::Visible)
+            if (request.elements[ancestor].overflow == UiLayoutOverflowPolicy::Visible)
                 continue;
             auto &viewport = viewports[ancestor];
-            if (fixedClip)
-                viewport = UiLayoutClippingInternal::Intersect(viewport, *fixedClip);
+            if (reachable)
+                viewport = UiLayoutClippingInternal::Intersect(viewport, *reachable);
             if (empty(viewport))
                 return Result<void>::Success();
-            if (overflow == UiLayoutOverflowPolicy::Clip)
-                fixedClip = viewport;
-            else
-                fixedClip.reset();
+            // The swept rectangle is bounded by the validated scroll content. Fixed clips have zero travel.
+            const auto minimum = minimumOffsets[ancestor];
+            const auto maximum = maximumOffsets[ancestor];
+            reachable = viewport;
+            reachable->origin.x += minimum.x;
+            reachable->origin.y += minimum.y;
+            reachable->extent.width += maximum.x - minimum.x;
+            reachable->extent.height += maximum.y - minimum.y;
         }
         for (const auto ancestor : ancestors) {
             if (request.elements[ancestor].overflow == UiLayoutOverflowPolicy::Visible)

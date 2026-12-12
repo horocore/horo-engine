@@ -42,16 +42,21 @@ namespace Horo::Runtime::Ui {
 
             Result<UiLayoutArrangement> Arrange(const UiLayoutArrangeRequest &request,
                                                 const std::span<UiLogicalRect> childContent) const override {
+                const auto place = [&](UiLogicalRect box) {
+                    if (request.inlineDirection == UiLayoutInlineDirection::RightToLeft)
+                        box.origin.x = 200 - box.origin.x - box.extent.width;
+                    return box;
+                };
                 for (std::uint32_t index = 0; index < childContent.size(); ++index) {
                     switch (request.element.slot) {
                         case 1:
-                            childContent[index] = {{10, 10}, outer};
+                            childContent[index] = place({{10, 10}, outer});
                             break;
                         case 2:
-                            childContent[index] = {{80, 80}, inner};
+                            childContent[index] = place({{80, 80}, inner});
                             break;
                         case 3:
-                            childContent[index] = target;
+                            childContent[index] = place(target);
                             break;
                         default:
                             return Result<UiLayoutArrangement>::Failure(MakeError(UiErrors::LayoutInvalid));
@@ -60,9 +65,9 @@ namespace Horo::Runtime::Ui {
 
                 auto overflow = request.assignedContent;
                 if (request.element.slot == 2)
-                    overflow = {{10, 10}, {400, 400}};
+                    overflow = place({{10, 10}, {400, 400}});
                 else if (request.element.slot == 3)
-                    overflow = {{80, 80}, {300, 300}};
+                    overflow = place({{80, 80}, {300, 300}});
                 return Result<UiLayoutArrangement>::Success({request.assignedContent, request.assignedContent, request.assignedContent,
                                                              request.assignedContent, overflow, request.assignedContent, NoUiBaseline});
             }
@@ -75,7 +80,8 @@ namespace Horo::Runtime::Ui {
             UiLayoutSnapshot snapshot;
 
             static Fixture Create(const UiLogicalRect target = {{300, 300}, {20, 20}}, const UiLogicalExtent inner = {80, 80},
-                                  const UiLogicalExtent outer = {100, 100}) {
+                                  const UiLogicalExtent outer = {100, 100},
+                                  const UiLayoutInlineDirection direction = UiLayoutInlineDirection::LeftToRight) {
                 auto allocatorResult = UiElementSlotAllocator::Create(Owner());
                 REQUIRE(allocatorResult.HasValue());
                 auto allocator = std::move(allocatorResult).Value();
@@ -121,7 +127,9 @@ namespace Horo::Runtime::Ui {
                 evaluator.target = target;
                 evaluator.inner = inner;
                 evaluator.outer = outer;
-                const auto layoutResultValue = layout.Update(tree, LayoutRequest(evaluator));
+                auto request = LayoutRequest(evaluator);
+                request.inlineDirection = direction;
+                const auto layoutResultValue = layout.Update(tree, request);
                 REQUIRE(layoutResultValue.HasValue());
                 return Fixture{std::move(tree), std::move(layout), std::move(clipping), std::move(layoutResultValue).Value()};
             }
@@ -314,6 +322,54 @@ namespace Horo::Runtime::Ui {
                 CHECK(scrolls[0].viewport == UiLogicalRect{{80, 80}, {80, 80}});
                 CHECK(scrolls[0].maximumOffset == UiLogicalPoint{220, 220});
                 descriptors[2].scrollOffset = scrolls[0].offset;
+            }
+        }
+
+        TEST_CASE("Nested focus reveal accounts for the remaining travel of a clipped outer scroll viewport",
+                  "[runtime_ui][layout][scroll][accessibility]") {
+            UiLogicalExtent outer{360, 260};
+            auto direction = UiLayoutInlineDirection::LeftToRight;
+            UiLogicalPoint translation{-75, -75};
+            UiLogicalPoint origin{10, 10};
+            UiLogicalPoint expectedOuter{40, 75};
+            UiLogicalPoint expectedInner{35, 0};
+            SECTION("the outer viewport can reveal only part of the horizontal distance") {}
+            SECTION("the outer viewport has no horizontal travel after reflow") {
+                outer.width = 400;
+                expectedOuter.x = 0;
+                expectedInner.x = 75;
+            }
+            SECTION("the outer viewport can reveal the target by itself") {
+                outer.width = 300;
+                expectedOuter.x = 75;
+                expectedInner.x = 0;
+            }
+            SECTION("mirrored layout shares negative horizontal travel") {
+                direction = UiLayoutInlineDirection::RightToLeft;
+                expectedOuter.x = -40;
+                expectedInner.x = -35;
+                origin.x = -170;
+                translation.x = 75;
+            }
+            auto fixture = Fixture::Create({{255, 255}, {20, 20}}, {220, 220}, outer, direction);
+            auto descriptors = fixture.Descriptors(UiLayoutOverflowPolicy::Visible);
+            descriptors[0].overflow = UiLayoutOverflowPolicy::Clip;
+            descriptors[1].scrollOffset = {};
+            descriptors[2].scrollOffset = {};
+            const auto bring = fixture.Bring(UiFocusBringIntoViewPolicy::Nearest);
+            for (int pass = 0; pass < 2; ++pass) {
+                const auto before = Horo::Tests::AllocationProbe::Count();
+                const auto projection = fixture.clipping.Update(fixture.tree, fixture.snapshot, {descriptors, bring});
+                CHECK(Horo::Tests::AllocationProbe::Count() == before);
+                REQUIRE(projection.HasValue());
+                const auto scrolls = projection.Value().Scrolls();
+                REQUIRE(scrolls.size() == 2);
+                CHECK(scrolls[0].viewport == UiLogicalRect{origin, outer});
+                CHECK(scrolls[0].offset == expectedOuter);
+                CHECK(scrolls[1].offset == expectedInner);
+                CHECK(projection.Value().Records().back().scrollTranslation == translation);
+                descriptors[1].scrollOffset = scrolls[0].offset;
+                descriptors[2].scrollOffset = scrolls[1].offset;
             }
         }
 
