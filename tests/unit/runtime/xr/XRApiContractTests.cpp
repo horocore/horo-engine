@@ -6,6 +6,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <limits>
 #include <set>
 #include <string_view>
 #include <type_traits>
@@ -253,6 +254,17 @@ namespace Horo::XR {
             CHECK(found.Value().Hits()[1].plane == planes[2].id);
             CHECK(found.Value().Hits()[2].plane == planes[0].id);
             CHECK(found.Value().Hits()[2].intersection.distance == 2.0F);
+
+            SECTION("the normalized World segment must have a finite endpoint even on a miss") {
+                constexpr float limit = std::numeric_limits<float>::max();
+                auto distant = request;
+                distant.ray = {{limit / 2, 2, 0}, {2, 0, 0}, 0, limit};
+                RequireFailureIdentity(QueryXRPlaneHits(snapshot.Value(), distant), XRErrors::OperationInvalid);
+                distant.ray.direction.x = -2;
+                const auto inward = QueryXRPlaneHits(snapshot.Value(), distant);
+                REQUIRE(inward.HasValue());
+                CHECK(inward.Value().Hits().empty());
+            }
 
             request.expectedSampledAt = sampledAt;
             REQUIRE(QueryXRPlaneHits(snapshot.Value(), request).HasValue());

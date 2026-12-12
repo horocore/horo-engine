@@ -88,7 +88,7 @@ namespace Horo::XR {
             return Outcome::Failure(MakeError(XRErrors::CapacityExceeded));
         const auto &segment = request.ray;
         const auto ray = Math::TryMakeRay(segment.origin, segment.direction, segment.minimumDistance, segment.maximumDistance);
-        if (ray.HasError())
+        if (ray.HasError() || !Math::IsFinite(ray.Value().origin + ray.Value().direction * ray.Value().maximumDistance))
             return Outcome::Failure(MakeError(XRErrors::OperationInvalid));
 
         std::array<PlaneIntersection, XRPlaneSnapshot::MaximumPlanes> intersections{};
