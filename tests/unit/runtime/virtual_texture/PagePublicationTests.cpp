@@ -1,4 +1,5 @@
 #include "Horo/Application/VirtualTexturePublication.h"
+#include "Horo/VirtualTexture/PageProvider.h"
 #include "RecordingImmutableFiles.h"
 #include "assets/AssetCookOutputFixture.h"
 
@@ -130,5 +131,67 @@ namespace Horo::VirtualTexture {
         CHECK(Support::ReadText(project.root.path / "current.json") == pointer);
         CHECK(Assets::ResolveCurrentCookGeneration(project.files, project.root.path).Value().manifestDigest == ready.Value().manifestDigest);
         CHECK(Assets::ReadCookGenerationContents(project.files, ready.Value(), 65536).HasValue());
+    }
+
+    TEST_CASE("Only the selected native publication can authorize a replacement page provider", "[vtx][qualification][native]") {
+        Project project;
+        const auto first = project.Cook();
+        const auto ready = project.Publish({}, first);
+        REQUIRE(ready.HasValue());
+        const Assets::FilesystemAssetProvider original{ready.Value().generationRoot};
+        constexpr PageProviderLimits limits{1, 4096, 65536};
+        const auto old = PageProvider::Create(original, first, limits);
+        REQUIRE(old.HasValue());
+        PageReadRequest request{first->manifest.digest, {0, 0, 0}, 1, 4096};
+        auto read = old.Value()->BeginRead(request).Value();
+        project.pixels[0] = std::byte{11};
+        ++project.request.sourceRevision;
+        const auto candidate = project.Cook();
+        project.files.fault = Support::PublicationFault::PointerRename;
+        REQUIRE(project.Publish(first, candidate).HasError());
+        const auto current = Assets::ResolveCurrentCookGeneration(project.files, project.root.path);
+        REQUIRE(current.HasValue());
+        const Assets::FilesystemAssetProvider unchanged{current.Value().generationRoot};
+        CHECK(PageProvider::Create(unchanged, candidate, limits).HasError());
+        project.files.fault = {};
+        const auto next = project.Publish(first, candidate);
+        REQUIRE(next.HasValue());
+        const Assets::FilesystemAssetProvider selected{next.Value().generationRoot};
+        CHECK(PageProvider::Create(selected, first, limits).HasError());
+        const auto opened = PageProvider::Create(selected, candidate, limits);
+        REQUIRE(opened.HasValue());
+        CHECK(opened.Value()->BeginRead(request).HasError());
+        request.generation = candidate->manifest.digest;
+        CHECK(opened.Value()->BeginRead(request).Value().Complete().Value().bytes.front() == std::byte{11});
+        CHECK(read.Complete().Value().bytes.front() == std::byte{0});
+    }
+
+    TEST_CASE("Clean and incremental CPU page artifacts agree across target and codec profiles", "[vtx][qualification]") {
+        for (const auto target : {"headless-null", "linux-x64", "windows-x64"}) {
+            for (const auto compression : {Compression::Raw, Compression::Lossless}) {
+                CAPTURE(target, static_cast<int>(compression));
+                Project project;
+                project.profile.target = project.request.target = Support::Target(target);
+                project.request.settings.compression = compression;
+                project.profile.supportsLossless = false;
+                if (compression == Compression::Lossless) {
+                    const auto denied = CookPageGeneration(project.request, 1, project.profile, project.options, project.cache);
+                    REQUIRE(denied.HasError());
+                    CHECK(project.storage.stores == 0);
+                    project.profile.supportsLossless = true;
+                }
+                project.options.previous = project.Cook();
+                project.pixels[64] = std::byte{98};
+                ++project.request.sourceRevision;
+                const auto incremental = project.Cook();
+                CHECK(incremental->reusedPages == 1);
+                project.options.previous.reset();
+                const auto clean = project.Cook();
+                REQUIRE(clean->manifest.envelope == incremental->manifest.envelope);
+                REQUIRE(clean->packs.size() == incremental->packs.size());
+                for (std::size_t i = 0; i < clean->packs.size(); ++i)
+                    CHECK(clean->packs[i].envelope == incremental->packs[i].envelope);
+            }
+        }
     }
 }  // namespace Horo::VirtualTexture

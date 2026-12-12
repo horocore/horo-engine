@@ -29,7 +29,11 @@ namespace Horo::VirtualTexture {
             }
 
             std::shared_ptr<PageProvider> Create() const {
-                auto result = PageProvider::Create(generation, limits);
+                Assets::MemoryAssetProvider published;
+                published.Insert(generation->manifest.id, generation->manifest.envelope);
+                for (const auto &pack : generation->packs)
+                    published.Insert(pack.id, pack.envelope);
+                auto result = PageProvider::Create(published, generation, limits);
                 REQUIRE(result.HasValue());
                 return std::move(result).Value();
             }
@@ -127,10 +131,11 @@ namespace Horo::VirtualTexture {
 
     TEST_CASE("Provider creation and terminal asset requests fail without exposing artifacts", "[vtx][provider]") {
         ProviderFixture fixture;
-        CHECK(PageProvider::Create({}, fixture.limits).HasError());
-        CHECK(PageProvider::Create(fixture.generation, {0, 4096, 65536}).HasError());
-        CHECK(PageProvider::Create(fixture.generation, {1, 4095, 65536}).HasError());
-        CHECK(PageProvider::Create(fixture.generation, {1, 4096, 0}).HasError());
+        Assets::MemoryAssetProvider published;
+        CHECK(PageProvider::Create(published, {}, fixture.limits).HasError());
+        CHECK(PageProvider::Create(published, fixture.generation, {0, 4096, 65536}).HasError());
+        CHECK(PageProvider::Create(published, fixture.generation, {1, 4095, 65536}).HasError());
+        CHECK(PageProvider::Create(published, fixture.generation, {1, 4096, 0}).HasError());
         const auto provider = fixture.Create();
         CHECK(provider->Load(Assets::AssetId::FromBytes({8}), {}).HasError());
         CancellationSource stop;
@@ -140,6 +145,40 @@ namespace Horo::VirtualTexture {
         provider->Shutdown();
         CHECK(provider->Load(fixture.source.asset, {}).HasError());
         CHECK(provider->Exists(fixture.source.asset, {}).HasError());
+    }
+
+    TEST_CASE("An unselected texture cannot open a provider or expose unrelated Assets", "[vtx][qualification]") {
+        ProviderFixture fixture;
+        Assets::MemoryAssetProvider selected;
+        const auto open = [&](CancellationToken token = {}) {
+            return PageProvider::Create(selected, fixture.generation, fixture.limits, token);
+        };
+        CHECK(open().HasError());
+        const auto &root = fixture.generation->manifest;
+        selected.Insert(root.id, root.envelope);
+        CHECK(open().HasError());
+        for (const auto &pack : fixture.generation->packs)
+            selected.Insert(pack.id, pack.envelope);
+        const auto &last = fixture.generation->packs.back();
+        auto damaged = last.envelope;
+        damaged.back() ^= 1;
+        selected.Insert(last.id, std::move(damaged));
+        const auto rejected = open();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == ImportErrors::Stale.code.Value());
+        selected.Insert(last.id, last.envelope);
+        CancellationSource stop;
+        stop.RequestCancellation();
+        CHECK(open(stop.Token()).HasError());
+        const auto unrelated = Assets::AssetId::FromBytes({8});
+        selected.Insert(unrelated, {1});
+        const auto admitted = open();
+        REQUIRE(admitted.HasValue());
+        CHECK_FALSE(admitted.Value()->Exists(unrelated, {}).Value());
+        CHECK(admitted.Value()->Load(unrelated, {}).HasError());
+        selected.Remove(last.id);
+        CHECK(open().HasError());
+        CHECK(admitted.Value()->Load(last.id, {}).Value() == last.envelope);
     }
 
     TEST_CASE("Moving a pending page read releases only the replaced reservation", "[vtx][provider]") {

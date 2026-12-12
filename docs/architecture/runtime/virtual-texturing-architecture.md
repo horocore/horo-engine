@@ -145,6 +145,10 @@ before adopting the replacement. Without a trusted generation, recook from
 tracked pixels into a fresh cache. Unknown schemas are never edited in place.
 
 The runtime `PageProvider` pins a single validated generation in memory.
+Opening it requires a host-selected, bounded `IAssetProvider` pinned to
+one publication or package. The worker compares every envelope with the
+sealed texture, one at a time. Missing or different bytes reject admission.
+Only this texture's IDs are indexed. No provider lookup occurs after admission.
 A worker completes a move-only reservation against its exact manifest digest,
 coordinate and operation ID. Full Assets loads and page reservations share
 one outstanding limit. Decoded pages and whole envelopes have separate byte
@@ -169,6 +173,27 @@ providers have the same semantics. VTX never constructs paths, asks for an ambie
 The cook cache, published generation, provider byte cache, VTX decoded-page cache and
 Renderer physical-page cache are distinct owner/lifetime domains. Eviction in one does
 not imply publication, invalidation, unmapping or capacity release in another.
+
+### CPU asset qualification
+
+Build and run `HoroVirtualTextureImportTests`, `HoroVirtualTextureCookTests`,
+`HoroVirtualTextureArtifactTests`, `HoroVirtualTexturePublicationTests` and
+`HoroVirtualTextureProviderTests` from the headless configuration. Every case
+must pass. The following gates cover the V1 CPU path.
+
+| Workload | Acceptance evidence |
+| --- | --- |
+| Clean and incremental cooks | Identical root and pack bytes for three 64-texel mask pages with one changed page, raw and lossless codecs, and target IDs `headless-null`, `linux-x64` and `windows-x64`. A disabled codec fails before cache writes. |
+| Cache recovery | Truncation, incompatible version, invalid offset, missing root or pack and wrong hash rebuild exact bytes. Interrupted writes can retry. Read errors and failed read-back never select staging. |
+| Publication | An injected pointer rename failure leaves the prior selection usable and denies access to the candidate. A committed replacement rejects the old request digest while an earlier pinned worker can finish. |
+| Worker pressure | Eight simultaneous requests for two slots admit exactly two and release both. Abandonment, move assignment, cancellation and repeated shutdown leave no extra reservation. |
+| Provider scope | Missing and mismatched envelopes fail admission. Unrelated IDs stay inaccessible, even when present in the selected Assets provider. |
+
+Target IDs exercise deterministic serialization on a CPU host. Native operating
+system and archive-provider qualification remain with Assets platform owners.
+The project host must supply a pinned provider, enforce root confinement and
+coordinate installation. Renderer owners qualify hardware residency separately.
+Passing the CPU suite alone cannot enable those capabilities.
 
 ## Memory And World-Streaming Boundary
 

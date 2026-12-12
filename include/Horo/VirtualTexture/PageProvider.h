@@ -68,12 +68,17 @@ namespace Horo::VirtualTexture {
     class PageProvider final : public Assets::IAssetProvider {
     public:
         /**
-         * @brief Indexes a sealed generation on the host before serving worker requests.
+         * @brief Checks a sealed generation against the host-selected publication before serving requests.
+         * @param published Bounded Assets provider pinned to one published generation or package for this call.
          * @param generation Shared immutable root and pack bytes.
          * @param limits Nonzero concurrency, decoded page and full envelope limits.
-         * @return A provider or typed configuration or capacity error.
+         * @param cancellation Stop signal rechecked between publication reads.
+         * @return A provider retaining only verified texture artifacts, or a typed rejection.
+         * @pre Call on a worker. Verification loads one full envelope at a time through the supplied authority.
          */
-        [[nodiscard]] static Result<std::shared_ptr<PageProvider>> Create(PageGenerationLease generation, PageProviderLimits limits);
+        [[nodiscard]] static Result<std::shared_ptr<PageProvider>>
+        Create(const Assets::IAssetProvider &published, PageGenerationLease generation, PageProviderLimits limits,
+               const CancellationToken &cancellation = {});
         ~PageProvider() override;
 
         /**

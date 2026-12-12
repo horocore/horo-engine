@@ -108,7 +108,8 @@ namespace Horo::VirtualTexture {
     PageProvider::~PageProvider() { Shutdown(); }
 
     /** @copydoc PageProvider::Create */
-    Result<std::shared_ptr<PageProvider>> PageProvider::Create(PageGenerationLease generation, const PageProviderLimits limits) {
+    Result<std::shared_ptr<PageProvider>> PageProvider::Create(const Assets::IAssetProvider &published, PageGenerationLease generation,
+                                                               const PageProviderLimits limits, const CancellationToken &cancellation) {
         using Return = Result<std::shared_ptr<PageProvider>>;
         if (!generation || !limits.maximumOutstanding || !limits.maximumAssetBytes ||
             generation->encoding.PageBytes() > limits.maximumPageBytes)
@@ -117,10 +118,20 @@ namespace Horo::VirtualTexture {
             auto state = std::make_shared<State>();
             state->limits = limits;
             state->generation = std::move(generation);
-            const auto &root = state->generation->manifest;
-            state->artifacts.emplace(root.id, &root);
-            for (const auto &pack : state->generation->packs)
-                state->artifacts.emplace(pack.id, &pack);
+            const auto &packs = state->generation->packs;
+            for (std::size_t index = 0; index <= packs.size(); ++index) {
+                if (cancellation.IsCancellationRequested())
+                    return Return::Failure(MakeError(ExtractionCancelled));
+                const auto &artifact = index ? packs[index - 1] : state->generation->manifest;
+                const auto selected = published.Load(artifact.id, cancellation);
+                if (selected.HasError())
+                    return Return::Failure(selected.ErrorValue());
+                if (selected.Value() != artifact.envelope)
+                    return Return::Failure(MakeError(ImportErrors::Stale, "The selected publication differs from the requested texture."));
+                state->artifacts.emplace(artifact.id, &artifact);
+            }
+            if (cancellation.IsCancellationRequested())
+                return Return::Failure(MakeError(ExtractionCancelled));
             return Return::Success(std::shared_ptr<PageProvider>(new PageProvider(std::move(state))));
         } catch (const std::bad_alloc &) {
             return Return::Failure(MakeError(ImportErrors::Capacity));
