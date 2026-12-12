@@ -1,6 +1,7 @@
 #include "Horo/Network/NetworkPhysicsPrediction.h"
 #include "NetworkInputTestSupport.h"
 #include "PhysicsStateWorldTestSupport.h"
+#include "PredictionTransportTestSupport.h"
 
 namespace Horo::Network {
     namespace {
@@ -164,11 +165,10 @@ namespace Horo::Network {
         }
 
         /** @brief This qualified test projection depends only on the immutable command, never previous solver state. */
-        Physics::PhysicsStructuralCommand Movement(const PredictionWorld &link, const Input::GameplayInputFrame &input) {
-            const auto body = link.fixture.bodies[1].body;
+        Physics::PhysicsStructuralCommand Movement(Physics::BodyHandle body, const Input::GameplayInputFrame &input) {
             return {.order = {.simulationTick = input.tick,
                               .worldGeneration = body.world.Value(),
-                              .sceneGeneration = link.scope.sceneGeneration,
+                              .sceneGeneration = 7,
                               .targetKind = Physics::PhysicsCommandTargetKind::Body,
                               .targetIdentity = body.slot.index + 1ULL,
                               .commandKind = Physics::PhysicsStructuralCommandKind::Change,
@@ -179,7 +179,7 @@ namespace Horo::Network {
 
         void PredictMovement(PredictionWorld &link, Input::SimulationTick tick) {
             const auto input = InputTest::Frame(tick);
-            const std::array commands{Movement(link, input)};
+            const std::array commands{Movement(link.fixture.bodies[1].body, input)};
             Take(link.client->Record(link.local, input));
             auto &world = *link.fixture.world;
             REQUIRE(Take(world.QueueStructuralCommand(commands.front())).status == Physics::PhysicsCommandAdmissionStatus::Deferred);
@@ -283,5 +283,109 @@ namespace Horo::Network {
         REQUIRE(link.history->Reconcile(link.scope, world, 1, correction).HasError());
         CHECK(Physics::StateTest::SamePublication(before, world.PublishedTick()));
         CHECK(link.Bytes() == expected);
+    }
+
+    namespace {
+        /** @brief Drain both channels while the simulation is paused. Only the first copy of each decision is accepted. */
+        NetworkInputAcknowledgement DeliverDuplicates(PredictionWorld &link, DeterministicTransport &transport, ChannelId commands,
+                                                      ChannelId receipts) {
+            std::array<DeterministicTransportEvent, 4> events{};
+            std::optional<NetworkInputAcknowledgement> ack;
+            std::size_t batches{};
+            std::size_t replies{};
+            for (std::uint64_t clock = 2; clock <= 5; ++clock) {
+                const auto count = Take(transport.Advance(clock, events));
+                for (const auto &event : std::span{events}.first(count)) {
+                    REQUIRE(clock >= 3);
+                    REQUIRE(event.connection == link.local.connection);
+                    if (event.channel == commands) {
+                        REQUIRE(Take(link.server.ReceiveBatch(link.remote, event.payload)) == (batches ? 0 : 2));
+                        ++batches;
+                    } else {
+                        REQUIRE(event.channel == receipts);
+                        auto result = link.client->Acknowledge(link.local, event.payload);
+                        if (ack)
+                            RequireError(result, NetworkErrors::MessageDeliveryDuplicate);
+                        else
+                            ack = Take(std::move(result));
+                        ++replies;
+                    }
+                }
+            }
+            REQUIRE(batches == 2);
+            REQUIRE(replies == 2);
+            REQUIRE(ack.has_value());
+            REQUIRE(ack->correctionRequired);
+            return *ack;
+        }
+    }  // namespace
+
+    TEST_CASE("A lost movement followed by duplicated delayed receipts converges to the independent authority",
+              "[network][prediction][qualification]") {
+        PredictionWorld link(ReplayLimits());
+        auto authority = Take(link.fixture.runtime->PrepareWorld(Physics::StateTest::StateWorldSettings(), {link.fixture.schema, 1, {}}));
+        Physics::StateTest::Check(authority->Activate(Take(Physics::PhysicsWorldId::Create(71))));
+        const auto layout = Physics::StateTest::PopulateStateWorld(*authority);
+        const auto advance = [&](Input::SimulationTick tick) {
+            Physics::StateTest::Check(authority->AdvanceFixedTick(
+                {.simulationTick = tick, .sceneGeneration = 7, .fixedDelta = Duration::FromNanoseconds(16'666'667)}));
+        };
+        for (Input::SimulationTick tick = 1; tick <= 5; ++tick)
+            advance(tick);
+        auto configuration = link.fixture.Configuration();
+        configuration.bodies = layout.bodies;
+        configuration.shapes = layout.shapes;
+        Take(authority->ConfigureStateSnapshots(configuration));
+        auto transport = InputTest::LinkWithLoss(link.local.connection.Slot() + 1U);
+        REQUIRE(transport.Open(link.local.connection).HasValue());
+        const auto commands = Take(ChannelId::Create(0, 2));
+        const auto receipts = Take(ChannelId::Create(1, 2));
+        std::array<std::byte, MaximumNetworkInputPacketBytes> bytes{};
+        std::array<DeterministicTransportEvent, 4> events{};
+        const auto send = [&](ChannelId channel, std::size_t count) {
+            return Take(transport.Send(link.local.connection, channel, TransportTrafficClass::Reliable, 0, std::span{bytes}.first(count)))
+                .outcome;
+        };
+        REQUIRE(Take(transport.Advance(1, events)) == 0);
+        PredictMovement(link, 6);
+        REQUIRE(send(commands, Take(link.client->EncodeBatch(link.local, 6, bytes))) == DeterministicSendOutcome::SimulatedLoss);
+        const auto missing = Take(link.server.Consume(link.remote, 6));
+        REQUIRE(missing.missing);
+        advance(6);
+        const auto confirmed = Take(authority->CaptureState());
+        const auto hash = ComputeSha256(confirmed->Bytes());
+        const auto predicted = Take(link.history->Inspect(link.scope, 6));
+        REQUIRE(predicted.hash != hash);
+        auto scenario = transport.Descriptor().scenario;
+        ++scenario.revision;
+        scenario.lossPerTenThousand = 0;
+        scenario.duplicatePerTenThousand = 10000;
+        REQUIRE(transport.ReplaceScenario(1, scenario).HasValue());
+        REQUIRE(send(receipts, Take(link.server.EncodeAcknowledgement(link.remote, bytes))) ==
+                DeterministicSendOutcome::ScheduledWithDuplicate);
+        PredictMovement(link, 7);
+        PredictMovement(link, 8);
+        REQUIRE(send(commands, Take(link.client->EncodeBatch(link.local, 6, bytes))) == DeterministicSendOutcome::ScheduledWithDuplicate);
+        const auto retained =
+            predicted.bytes + Take(link.history->Inspect(link.scope, 7)).bytes + Take(link.history->Inspect(link.scope, 8)).bytes;
+        CHECK(retained + 3 * sizeof(Physics::PhysicsStructuralCommand) <= Budget);
+        const auto paused = link.fixture.world->PublishedTick();
+        const auto ack = DeliverDuplicates(link, transport, commands, receipts);
+        CHECK(Physics::StateTest::SamePublication(paused, link.fixture.world->PublishedTick()));
+        for (Input::SimulationTick tick = 7; tick <= 8; ++tick) {
+            const auto received = Take(link.server.Consume(link.remote, tick));
+            REQUIRE_FALSE(received.missing);
+            REQUIRE(Take(authority->QueueStructuralCommand(Movement(layout.bodies[1].body, received.frame))).status ==
+                    Physics::PhysicsCommandAdmissionStatus::Deferred);
+            advance(tick);
+        }
+        const auto expected = ComputeSha256(Take(authority->CaptureState())->Bytes());
+        REQUIRE(ComputeSha256(link.Bytes()) != expected);
+        const NetworkPhysicsCorrection correction{link.scope, ack, hash, confirmed->Bytes()};
+        const auto report = Take(link.history->Reconcile(link.scope, *link.fixture.world, 1, correction));
+        CHECK(report.outcome == NetworkPhysicsRecovery::Published);
+        CHECK(report.commands == 2);
+        CHECK(link.fixture.world->PublishedTick().publicationRevision == paused.publicationRevision + 1);
+        CHECK(ComputeSha256(link.Bytes()) == expected);
     }
 }  // namespace Horo::Network

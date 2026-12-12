@@ -1,9 +1,9 @@
 #include "AllocationProbe.h"
-#include "Horo/Network/DeterministicTransport.h"
 #include "Horo/Network/LocalCorrectionPresentation.h"
 #include "Horo/Network/NetworkPredictionDiagnostics.h"
 #include "Horo/Network/RemotePresentationBuffer.h"
 #include "NetworkTestUtils.h"
+#include "PredictionTransportTestSupport.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
@@ -35,33 +35,6 @@ namespace Horo::Network {
                     41};
         }
 
-        /** @brief Two channels on one simulated link carry commands and receipts in opposite directions. */
-        DeterministicTransport LinkWithLoss() {
-            return DeterministicTransport::Create({.mode = DeterministicTransportMode::Simulated,
-                                                   .maximumScheduledDeliveries = 8,
-                                                   .maximumPayloadBytes = MaximumNetworkInputPacketBytes,
-                                                   .maximumChannels = 2,
-                                                   .budgetCapacity = {1, 8, 4096},
-                                                   .budgetPolicy = {.revision = 1,
-                                                                    .maximumActiveConnections = 1,
-                                                                    .maximumQueuedMessages = 8,
-                                                                    .maximumQueuedBytes = 4096,
-                                                                    .maximumQueuedMessagesPerConnection = 8,
-                                                                    .maximumQueuedBytesPerConnection = 4096,
-                                                                    .maximumMessagesPerTick = 8,
-                                                                    .maximumBytesPerTick = 4096,
-                                                                    .maximumMessagesPerConnectionPerTick = 8,
-                                                                    .maximumBytesPerConnectionPerTick = 4096,
-                                                                    .saturationGraceTicks = 2},
-                                                   .scenario = {.revision = 1,
-                                                                .seed = 137,
-                                                                .latencyTicks = 3,
-                                                                .jitterTicks = 1,
-                                                                .lossPerTenThousand = 10000,
-                                                                .maximumFragmentBytes = MaximumNetworkInputPacketBytes}})
-                .Value();
-        }
-
         /** @brief The test field is the canonical one-byte jump edge, independent of host struct layout. */
         Sha256Digest JumpDigest(const Input::GameplayInputFrame &frame) {
             const std::array edge{frame.jumpPressed ? std::byte{1} : std::byte{0}};
@@ -74,7 +47,7 @@ namespace Horo::Network {
             const auto remote = PlayerGrant(false);
             auto client = NetworkInputHistory::Create(local, Limits).Value();
             auto server = NetworkInputHistory::Create(remote, Limits).Value();
-            auto link = LinkWithLoss();
+            auto link = InputTest::LinkWithLoss();
             REQUIRE(link.Open(local.connection).HasValue());
             const auto commands = ChannelId::Create(0, 2).Value();
             const auto receipts = ChannelId::Create(1, 2).Value();

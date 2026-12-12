@@ -163,3 +163,17 @@ replayed commands. The host must discard pending inputs, request full state
 and run without prediction until a newly granted stream is ready. A rejected
 scope, incompatible state, invalid command or cancellation cannot publish a
 partial correction. Persistent incompatibility requires the same downgrade.
+
+### Local convergence check
+
+The [NET-005.10](https://github.com/horocore/horo-engine/issues/1151)
+qualification in `HoroNetworkPhysicsPredictionTests` uses separate client
+and authority worlds in one native runtime. A deterministic link drops
+movement at tick 6 and delays and duplicates the receipt and resend with
+jitter. The authority consumes neutral input for tick 6, then the original
+commands for 7 and 8. The simulation remains paused while the transport clock
+advances. The test verifies different hashes before correction, bounded
+retention, one publication and byte-hash equality at tick 8. The host supplies
+the confirmed snapshot through a local immutable lease. This exercises
+same-build owner replay, without qualifying a state transfer protocol,
+different platforms or multi-provider games.

@@ -638,7 +638,7 @@ if(TARGET HoroNetworkPhysicsPrediction)
     target_include_directories(HoroNetworkPhysicsPredictionTests PRIVATE
         ${PROJECT_SOURCE_DIR}/src/physics ${CMAKE_CURRENT_SOURCE_DIR}/support
         ${CMAKE_CURRENT_SOURCE_DIR}/unit/runtime/physics)
-    target_link_libraries(HoroNetworkPhysicsPredictionTests PRIVATE HoroEngine::NetworkPhysicsPrediction HoroEngine::Platform
+    target_link_libraries(HoroNetworkPhysicsPredictionTests PRIVATE HoroEngine::NetworkPhysicsPrediction HoroEngine::NetworkTransportNull HoroEngine::Platform
         HoroPhysicsStateIdentityInternal HoroPlatformProcessImageInternal Threads::Threads)
     horo_register_catch_test(HoroNetworkPhysicsPredictionTests LABELS "unit;network;headless;prediction")
 endif()
