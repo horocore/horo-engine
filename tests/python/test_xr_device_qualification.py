@@ -54,6 +54,9 @@ def declared(smoke):
 
 @pytest.mark.parametrize(("change", "reason"), [
     ("valid", None),
+    ("selection-failure", "Physical observation refers to an XR preflight artifact"),
+    ("diagnostic-timeout", "Physical observation refers to an XR preflight artifact"),
+    ("unrelated-status", None),
     ("foreign-run", "input capture is from a different smoke run"),
     ("wrong-check", "input capture is for a different check"),
     ("changed-observation", "Artifact content does not match"),
@@ -71,6 +74,22 @@ def test_device_cli_validates_required_physical_check_receipts(tmp_path, smoke, 
     evidence.mkdir()
     for check, _ in xr.required_physical_check_receipts(smoke, {"haptics"}):
         contents = f"redacted {check} observation".encode()
+        if check == "input" and change in {"selection-failure", "diagnostic-timeout", "unrelated-status"}:
+            report = {"schema": 1, "status": "partial", "stage": "selection", "error": "deployment_host_mismatch",
+                      "qualification": {"physicalXrQualification": "not_run",
+                                        "host": {"requested": "linux", "observed": "windows"},
+                                        "connection": {"requested": "usb", "observed": "not_observed"},
+                                        "runtime": {"requested": "openxr", "status": "not_observed"}}}
+            if change == "diagnostic-timeout":
+                report["qualification"]["host"]["observed"] = "linux"
+                report["qualification"]["connection"]["observed"] = "usb"
+                report.update(stage="diagnostics", error="openxr_diagnostic_timeout", cleanup={"status": "stopped"},
+                              artifact={"apkSha256": DIGEST}, device={"androidApi": 31, "abi": "arm64-v8a"})
+                report = {"events": [report]}
+            elif change == "unrelated-status":
+                report.update(status="complete", stage="input", qualification={"controller": "tracked"})
+                del report["error"]
+            contents = json.dumps(report).encode()
         if check == "input" and change == "smoke-summary":
             contents = json.dumps(smoke).encode()
         if check == "input" and change == "display-capture":
