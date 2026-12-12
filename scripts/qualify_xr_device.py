@@ -316,6 +316,7 @@ def check_render_timing(data: bytes, record: dict, limits: dict) -> None:
     require(is_json_integer(capture["schemaVersion"]) and capture["schemaVersion"] == 1, "Unsupported render timing capture schema")
     require(capture["tuple"] == record["tuple"], "Render timing capture is from a different product tuple")
     require(capture["provenance"] == record["provenance"], "Render timing capture is from a different smoke run")
+    validate_provenance(capture["provenance"], record["tuple"], observed=True)
     refresh = capture["targetRefreshMilliHertz"]
     require(is_json_integer(refresh) and refresh in record["display"]["refreshMilliHertz"], "Render timing target was not enumerated")
     duration, frames, peak, missed, failures = (capture[name] for name in (
@@ -454,6 +455,7 @@ def check_mixed_reality_capture(data: bytes, record: dict, capabilities: list[st
     require(capture["evidenceLevel"] == "PhysicalDeviceQualification", "Mixed reality capture requires physical headset evidence")
     require(capture["tuple"] == record["tuple"], "Mixed reality capture is from a different product tuple")
     require(capture["provenance"] == record["provenance"], "Mixed reality capture is from a different smoke run")
+    validate_provenance(capture["provenance"], record["tuple"], observed=True)
     results = fields(capture["capabilities"], set(capabilities), "mixed reality capabilities")
     for name, observed in results.items():
         checks = fields(observed, MR_COMMON_CHECKS | MR_CAPABILITIES[name].extra_checks, f"{name} evidence")
@@ -489,6 +491,7 @@ def physical_check_capture(path: Path, record: dict, check: str) -> str:
     require(capture["check"] == check, f"{check} capture is for a different check")
     require(capture["tuple"] == record["tuple"], f"{check} capture is from a different product tuple")
     require(capture["provenance"] == record["provenance"], f"{check} capture is from a different smoke run")
+    validate_provenance(capture["provenance"], record["tuple"], observed=True)
     artifact = capture["artifactSha256"]
     require(is_digest(artifact), "Missing or invalid artifact digest")
     return artifact
@@ -558,6 +561,7 @@ def verify_observation_record(capture: dict, record: dict) -> None:
             "Physical observation must identify physical evidence")
     require(capture["tuple"] == record["tuple"] and capture["provenance"] == record["provenance"],
             "Physical observation capture is from a different product tuple or smoke run")
+    validate_provenance(capture["provenance"], record["tuple"], observed=True)
     require(not any(required <= capture.keys() for required in SPECIALIZED_CAPTURE_FIELDS),
             "Physical observation refers to a specialized XR capture")
 

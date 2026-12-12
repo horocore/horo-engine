@@ -143,6 +143,27 @@ def test_identified_physical_observation_requires_matching_level_and_schema(tmp_
         xr.verify_physical_observations(tmp_path, smoke, {digest})
 
 
+@pytest.mark.parametrize("receipt", [False, True])
+def test_bound_physical_evidence_requires_a_typed_android_api(tmp_path, smoke, receipt):
+    smoke["tuple"].update(hostPlatform="Android", connectionMode="Standalone")
+    smoke["provenance"].update(androidDeviceBuildSha256=DIGEST, androidAbi="arm64-v8a", androidApi=29)
+    xr.validate_record(smoke)
+    capture = {"schemaVersion": 1, "tuple": smoke["tuple"], "evidenceLevel": smoke["evidenceLevel"],
+               "provenance": dict(smoke["provenance"], androidApi=29.0)}
+    if receipt:
+        capture.update(check="input", artifactSha256=DIGEST)
+    data = json.dumps(capture).encode()
+    digest = hashlib.sha256(data).hexdigest()
+    path = tmp_path / digest
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match="Invalid Android evidence API level"):
+        if receipt:
+            smoke["checks"]["input"]["evidenceSha256"] = digest
+            xr.physical_check_capture(path, smoke, "input")
+        else:
+            xr.verify_physical_observations(tmp_path, smoke, {digest})
+
+
 @pytest.mark.parametrize(("data", "error"), [
     (b'{"schemaVersion": 1, "schemaVersion": 1}', "Invalid physical observation JSON"),
     (b'{"timing": NaN}', "Invalid physical observation JSON"),
