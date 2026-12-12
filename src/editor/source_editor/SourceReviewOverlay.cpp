@@ -111,6 +111,25 @@ namespace Horo::Editor {
             std::string_view after;
         };
 
+        /** @brief Keeps unchanged outer lines from exhausting the bounded alignment workspace. */
+        ChangedSpan TrimOuterContext(const std::string_view before, const std::string_view after) {
+            const auto [prefix, suffix] = SourceWidgetText::Compare(before, after);
+            auto leading = before.substr(0, prefix);
+            // The common prefix may end at the CR of a CRLF on just one side.
+            if (leading.ends_with('\r') && (before.substr(prefix).starts_with('\n') || after.substr(prefix).starts_with('\n')))
+                leading.remove_suffix(1);
+            const auto lastBreak = leading.find_last_of("\r\n");
+            const auto start = lastBreak == std::string_view::npos ? 0 : lastBreak + 1;
+            const auto trailing = before.substr(before.size() - suffix);
+            const auto firstBreak = trailing.find_first_of("\r\n");
+            std::size_t trim{};
+            if (firstBreak != std::string_view::npos) {
+                const auto ending = trailing.substr(firstBreak);
+                trim = ending.size() - (ending.starts_with("\r\n") ? 2 : 1);
+            }
+            return {start, before.substr(start, before.size() - start - trim), after.substr(start, after.size() - start - trim)};
+        }
+
         /** @brief Finds changed spans between exact common lines or returns empty to keep a coarse review range. */
         std::span<const ChangedSpan> SplitAtCommonLines(const std::string_view before, const std::string_view after,
                                                         const std::span<ChangedSpan> storage) {
@@ -145,11 +164,12 @@ namespace Horo::Editor {
             if (budget > 1 && hunk.before.find_first_of("\r\n") != std::string_view::npos &&
                 hunk.after.find_first_of("\r\n") != std::string_view::npos) {
                 std::array<ChangedSpan, MaximumReviewRanges> storage;
-                const auto spans = SplitAtCommonLines(hunk.before, hunk.after, std::span{storage}.first(budget));
+                const auto inner = TrimOuterContext(hunk.before, hunk.after);
+                const auto spans = SplitAtCommonLines(inner.before, inner.after, std::span{storage}.first(budget));
                 if (!spans.empty()) {
                     for (const auto &span : spans)
-                        changes.push_back(
-                            ChangedBytes(source, static_cast<std::size_t>(hunk.offset) + span.offset, span.before, span.after));
+                        changes.push_back(ChangedBytes(source, static_cast<std::size_t>(hunk.offset) + inner.offset + span.offset,
+                                                       span.before, span.after));
                     return;
                 }
             }

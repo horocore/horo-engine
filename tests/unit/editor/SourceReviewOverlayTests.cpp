@@ -134,6 +134,35 @@ TEST_CASE("Inline unified review aligns inserted and removed lines across exact 
     CHECK(fixture.documents.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
 }
 
+TEST_CASE("Large unchanged file context does not hide independently navigable inline changes", "[editor][source][review]") {
+    WidgetFixture fixture;
+    std::string prefix, suffix;
+    SECTION("leading mixed line endings") {
+        for (std::size_t line = 0; line < Limits{}.maximumHunksPerFile; ++line)
+            prefix += "unchanged\r\ncontext\n";
+    }
+    SECTION("trailing mixed line endings") {
+        for (std::size_t line = 0; line < Limits{}.maximumHunksPerFile; ++line)
+            suffix += "unchanged\ncontext\r\n";
+    }
+    const auto original = prefix + "left = 1;\r\nkeep this line\nright = 2;\r\n" + suffix;
+    const auto replacement = prefix + "left = 3;\r\nkeep this line\nright = 4;\r\n" + suffix;
+    const auto source = fixture.Open("code.cpp", original);
+    const auto overlay = Overlay(source, {{0, original, replacement}});
+    const auto changes = overlay.Changes();
+    REQUIRE(changes.size() == 2);
+    CHECK(changes[0].description == "- 1\n+ 3");
+    CHECK(changes[1].description == "- 2\n+ 4");
+    fixture.first.Publish(source);
+    REQUIRE(fixture.first.PresentReview(overlay));
+    for (const auto digit : {'1', '2'}) {
+        REQUIRE(fixture.first.NavigateReview(true));
+        CHECK(fixture.first.Selection().caret == original.find(digit));
+    }
+    CHECK(fixture.documents.Documents().Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+    CHECK(fixture.documents.Documents().History(source.Identity().instance).Value().undoEntries == 0);
+}
+
 TEST_CASE("Inline review keeps a coarse range when exact line alignment cannot be established", "[editor][source][review]") {
     WidgetFixture fixture;
     std::string original, replacement;
