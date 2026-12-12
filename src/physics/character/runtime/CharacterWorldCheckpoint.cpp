@@ -2,6 +2,9 @@
 #include "CharacterWorldInternal.h"
 #include "Horo/Physics/PhysicsWorld.h"
 
+#include <algorithm>
+#include <iterator>
+
 namespace Horo::Character::Detail {
     /** @brief Version-one, owner-local state. The query authority fences reset even when numeric identities repeat. */
     class CharacterCheckpoint final {
@@ -103,8 +106,13 @@ namespace Horo::Character::Detail {
         const auto publicationLock = impl.synchronization.LockPublication();
         const auto count = impl.controllers.Statistics().active;
         const auto &commands = impl.fastPath.Commands();
+        // Revocation is monotonic. An entry can expire between counting and copying but cannot become live again.
+        const auto authorized = [](const CharacterQueuedMovement &queued) {
+            return !queued.revocation.IsCancellationRequested();
+        };
+        const auto retained = static_cast<std::size_t>(std::ranges::count_if(commands, authorized));
         const auto bytes =
-            sizeof(CharacterCheckpoint) + count * sizeof(CharacterControllerRecord) + commands.size() * sizeof(CharacterQueuedMovement);
+            sizeof(CharacterCheckpoint) + count * sizeof(CharacterControllerRecord) + retained * sizeof(CharacterQueuedMovement);
         if (!count || !FitsHistory(impl, bytes))
             return CaptureResult::Failure(MakeError(CharacterErrors::CapacityExceeded));
         try {
@@ -130,7 +138,8 @@ namespace Horo::Character::Detail {
             }
             if (state->roster.size() != count)
                 return CaptureResult::Failure(MakeError(CharacterErrors::HandleStale));
-            state->commands = commands;
+            state->commands.reserve(retained);
+            std::ranges::copy_if(commands, std::back_inserter(state->commands), authorized);
             if (lifetime.IsCancellationRequested())
                 return CaptureResult::Failure(MakeError(Physics::PhysicsErrors::QueryCancelled));
             auto capability = physics.IssueQueryEventCapability();

@@ -299,7 +299,9 @@ in-process continuation with `CharacterSceneFixedAccess::CaptureCheckpoint`.
 Capture and restore run at an idle owner fence with history enabled. Live
 checkpoints from that owner share its checkpoint count and payload byte
 limits. Each retains one Physics query grant and the original cancellation
-fences for queued movement. Releasing the final copy frees the grant and
+fences for queued movement. Capture excludes already revoked requests from
+the retained payload and byte budget without draining the live queue.
+Releasing the final copy frees the grant and
 makes its budget reusable on the next capture.
 
 `RestoreCheckpoint` requires the original active Character owner and the

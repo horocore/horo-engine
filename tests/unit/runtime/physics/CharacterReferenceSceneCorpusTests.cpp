@@ -430,6 +430,31 @@ namespace Horo::Character {
             }
         }
 
+        TEST_CASE("Revoked commands cannot exhaust a checkpoint or remove live queued input",
+                  "[physics][native][character][checkpoint][checkpoint-revocation]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            NativeScene scene(*Find(ReferenceScene::Flat), false, 0, {1, 32768, 1});
+            auto &world = *scene.character;
+            auto &physics = *scene.physics;
+            const auto controller = scene.controllers[0];
+            auto grant = world.IssueCapability().Value();
+            REQUIRE(world.QueueMovementCommand(Movement(controller, 1, 1)).Value().status == CharacterCommandAdmissionStatus::Deferred);
+            for (std::uint64_t tick = 2; tick <= 257; ++tick) {
+                const auto admitted = grant.QueueMovementCommand(Movement(controller, tick, tick));
+                REQUIRE(admitted.HasValue());
+                REQUIRE(admitted.Value().status == CharacterCommandAdmissionStatus::Deferred);
+            }
+            RequireError(Access::CaptureCheckpoint(world, physics), CharacterErrors::CapacityExceeded);
+            grant.Revoke();
+            auto checkpoint = Access::CaptureCheckpoint(world, physics);
+            REQUIRE(checkpoint.HasValue());
+            auto restored = Access::RestoreCheckpoint(world, physics, *checkpoint.Value());
+            REQUIRE(restored.HasValue());
+            CHECK(restored.Value().world->TickStatistics().pendingCommands == 1);
+            CHECK(world.TickStatistics().pendingCommands == 257);
+            CHECK(world.PublishedTick().completedTick == 0);
+        }
+
         TEST_CASE("An in-process Character checkpoint restores a fresh roster with exact pending input and no live writes",
                   "[physics][native][character][checkpoint]") {
             using Access = Detail::CharacterSceneFixedAccess;
