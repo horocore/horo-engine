@@ -2768,7 +2768,7 @@ namespace {
             context.requestMcpAudit = [&](const WorkspaceMcpAuditReference &reference, EditorWorkspaceViewCommandData &) {
                 receipt = reference;
             };
-        }};
+        }, {}, {.limits = {.session = 2}}};
         fixture.Draw(420);
         fixture.Enter("##Endpoint", endpoint);
         fixture.Enter("##Model", "editor-approved-tool");
@@ -2788,6 +2788,30 @@ namespace {
         REQUIRE(Log::Logger::Flush());
         CHECK(audit.ContainsCompletion(*receipt));
 #endif
+
+        const auto original = *receipt;
+        receipt.reset();
+        fixture.Activate("###discover");
+        REQUIRE(Await([&] {
+            const auto text = fixture.DrawnText();
+            return text.find("Editor session AI operations 2/2") != std::string::npos &&
+                   text.find("Waiting for the local model service") == std::string::npos;
+        }));
+        const auto refreshed = fixture.DrawnText();
+        CHECK(refreshed.find("Three objects") != std::string::npos);
+        CHECK(refreshed.find("Scene object count query completed.") != std::string::npos);
+        fixture.Activate("###scene_query_audit");
+        REQUIRE(receipt);
+        CHECK(*receipt == original);
+
+        receipt.reset();
+        fixture.Enter("##Endpoint", "/other");
+        const auto changed = fixture.DrawnText();
+        CHECK(changed.find("Three objects") == std::string::npos);
+        CHECK(changed.find("Scene object count query completed.") == std::string::npos);
+        CHECK(changed.find("View MCP audit record") == std::string::npos);
+        fixture.Activate("###scene_query_audit");
+        CHECK_FALSE(receipt);
     }
 
     TEST_CASE("A throttled scene tool probe blocks provider retries without charging quota", "[.][chat-http]") {

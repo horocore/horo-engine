@@ -427,8 +427,6 @@ namespace Horo::Editor {
                 cloudPrompt_.clear();
                 cloudProfileAdmitted_ = false;
                 cloudProfileRead_ = false;
-                response_.clear();
-                modelUsage_.reset();
                 sceneCount_ = {};
                 RevokeContext();
                 history_.Detach();
@@ -504,7 +502,7 @@ namespace Horo::Editor {
                 static_cast<void>(DrawTextField("##Prompt", prompt_, 4096, fonts));
                 ImGui::EndDisabled();
                 DrawSendActions(locale, fonts);
-                const auto *cancel = sceneQuery_ ? "scene_query_revoke" : "stop";
+                const auto *cancel = CanRevokeSceneQuery() ? "scene_query_revoke" : "stop";
                 if (Busy() && Button(locale, cancel, background_->CanCancel())) {
                     if (editPlan_)
                         ResetEditPlan();
@@ -1292,7 +1290,7 @@ namespace Horo::Editor {
                 sceneQueryReview_.reset();
                 cloudReview_.reset();
                 plainReplay_.reset();
-                sceneQuery_.reset();
+                ClearResponse();
                 activeSource_ = {};
                 activeSourceRange_ = {};
                 openSources_ = {};
@@ -1407,6 +1405,21 @@ namespace Horo::Editor {
                                                            Input::InputContextKind::FocusedGuiWidget);
             }
 
+            /** @brief Retires a displayed response and its usage and tool receipts together. */
+            void ClearResponse() {
+                response_.clear();
+                modelUsage_.reset();
+                sceneQuery_.reset();
+            }
+
+            /** @brief Only an unsettled tool in the submitted turn can still be revoked. */
+            [[nodiscard]] bool CanRevokeSceneQuery() const {
+                if (!sceneQuery_ || !submittedReference_ || submittedReference_->kind != AgentHistoryReferenceKind::ToolCall)
+                    return false;
+                const auto phase = sceneQuery_->phase.load(std::memory_order_relaxed);
+                return phase == SceneQueryPhase::Idle || phase == SceneQueryPhase::Running;
+            }
+
             /** @brief Presents the actual admitted scene query's phase in the current response. */
             void DrawSceneQueryActivity(const ILocalizationService &locale, const Theme::Fonts &fonts,
                                         EditorWorkspaceViewCommandData &command) {
@@ -1436,7 +1449,7 @@ namespace Horo::Editor {
                 models_.clear();
                 selection_ = -1;
                 status_ = nullptr;
-                response_.clear();
+                ClearResponse();
             }
 
             /** @brief Reports whether the available reference belongs to the exact configured endpoint. */
@@ -1636,7 +1649,7 @@ namespace Horo::Editor {
                 if (DrawTextField("##Endpoint", endpoint_, 256, fonts)) {
                     models_.clear();
                     selection_ = -1;
-                    response_.clear();
+                    ClearResponse();
                     patchReview_.reset();
                     patchDestination_.clear();
                     patchDestinations_.clear();
@@ -1791,8 +1804,7 @@ namespace Horo::Editor {
                         auto context = consent->Dispatch(stop);
                         return EditPlanReply{serial, request.Plan(*model, serial, XrEditPlanLimits, {}, stop, &context, progress.get())};
                     }};
-                    response_.clear();
-                    modelUsage_.reset();
+                    ClearResponse();
                     const auto dispatchedAt = SceneReviewClock::now();
                     status_ = StartModelOperation(offer.endpoint, std::move(task));
                     if (status_)
@@ -3108,7 +3120,7 @@ namespace Horo::Editor {
                     return;
                 }
                 PresentPatchReview(std::move(loaded).Value().value());
-                response_.clear();
+                ClearResponse();
                 status_ = "source_patch_checkpoint_loaded";
             }
 
@@ -3348,13 +3360,12 @@ namespace Horo::Editor {
                     status_ = StartModelOperation(endpoint_, std::move(task));
                     if (!status_) {
                         liveDraft_ = std::move(draft);
-                        sceneQuery_ = std::move(sceneQuery);
                         displayedDraftBytes_ = 0;
                         status_ = "working";
                         if (!inference)
                             return true;
-                        response_.clear();
-                        modelUsage_.reset();
+                        ClearResponse();
+                        sceneQuery_ = std::move(sceneQuery);
                         patchSource_ = {std::move(offeredSources), std::move(offeredModel), turn_};
                         if (patchSource_.sources.empty())
                             patchSource_.turn = 0;
