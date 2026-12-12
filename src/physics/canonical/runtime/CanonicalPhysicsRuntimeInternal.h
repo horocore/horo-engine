@@ -19,6 +19,7 @@
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollidePointResult.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/ObjectLayer.h>
@@ -358,6 +359,23 @@ namespace Horo::Physics::Detail {
     [[nodiscard]] const PhysicsSceneColliderBinding *ResolveCanonicalSceneCollider(const CanonicalSceneBodyRecord &record,
                                                                                    JPH::SubShapeID subshape) noexcept;
 
+    /** @brief Rejects connected pairs before the solver can reuse cached contacts or cached separation.
+     * The owner publishes the ordered pairs between joined steps. Native bodies release their references before world teardown. */
+    class CanonicalJointFilter final : public JPH::GroupFilter {
+    public:
+        explicit CanonicalJointFilter(const std::vector<std::uint64_t> &pairs) noexcept : pairs_(pairs) {
+            SetEmbedded();
+        }
+
+        /** @brief Installs this world's filter on both published body endpoints. World anchors remain untouched. */
+        void Bind(const CanonicalSceneConstraintRecord &record) const noexcept;
+        /** @brief Tests exact native identities including reuse sequences against the published pair set. */
+        [[nodiscard]] bool CanCollide(const JPH::CollisionGroup &first, const JPH::CollisionGroup &second) const noexcept override;
+
+    private:
+        const std::vector<std::uint64_t> &pairs_;
+    };
+
     /** @brief Per-world native ownership and bounded scene/query storage. */
     struct CanonicalWorld final {
         CanonicalWorld(CanonicalRuntime &runtime, std::uint32_t maximumBodies, std::uint32_t maximumFixtures, std::uint32_t maximumShapes,
@@ -383,6 +401,7 @@ namespace Horo::Physics::Detail {
         PhysicsContinuousCollisionObservation continuousCollision;
         std::weak_ptr<CanonicalSceneBodyBatchState> pendingBodyBatch;
         CanonicalWorldQueryState query;
+        CanonicalJointFilter jointFilter{scene.disabledJointCollisionPairs};
     };
 
     /** @brief Rebuilds bounded resident indices at a joined publication boundary,

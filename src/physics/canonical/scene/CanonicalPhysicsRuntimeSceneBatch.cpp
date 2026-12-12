@@ -275,8 +275,10 @@ namespace Horo::Physics::Detail {
             if (!state_->nativeConstraints.empty())
                 world.native.system->AddConstraints(state_->nativeConstraints.data(), static_cast<int>(state_->nativeConstraints.size()));
             assert(world.native.system->GetConstraintCapacity() == capacity);
-            for (auto &constraint : state_->constraints)
+            for (auto &constraint : state_->constraints) {
+                world.jointFilter.Bind(constraint);
                 world.scene.constraints.push_back(std::move(constraint));
+            }
         }
         if (state_->constraintsPrepared || state_->retirement.retirementPrepared)
             world.scene.disabledJointCollisionPairs.swap(state_->collisionPairs);

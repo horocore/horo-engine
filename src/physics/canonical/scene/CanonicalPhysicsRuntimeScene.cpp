@@ -9,6 +9,7 @@
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
+#include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
 #include <limits>
 
 namespace Horo::Physics::Detail {
@@ -721,6 +722,23 @@ namespace Horo::Physics::Detail {
         return PublishCanonicalConstraintRecord(*static_cast<CanonicalWorld *>(world.value), std::move(prepared).Value());
     }
 
+    /** @copydoc CanonicalJointFilter::Bind */
+    void CanonicalJointFilter::Bind(const CanonicalSceneConstraintRecord &record) const noexcept {
+        if (record.secondBody.IsInvalid() || record.collisionPolicy != PhysicsJointCollisionPolicy::DisableBetweenBodies)
+            return;
+        const auto &joint = static_cast<const JPH::TwoBodyConstraint &>(*record.constraint.GetPtr());
+        for (auto *body : {joint.GetBody1(), joint.GetBody2()})
+            body->SetCollisionGroup({this, body->GetID().GetIndexAndSequenceNumber(), JPH::CollisionGroup::cInvalidSubGroup});
+    }
+
+    /** @copydoc CanonicalJointFilter::CanCollide */
+    bool CanonicalJointFilter::CanCollide(const JPH::CollisionGroup &first, const JPH::CollisionGroup &second) const noexcept {
+        if (first.GetGroupFilter() != this || second.GetGroupFilter() != this)
+            return true;
+        const auto key = CollisionPairKey(JPH::BodyID{first.GetGroupID()}, JPH::BodyID{second.GetGroupID()});
+        return !std::ranges::binary_search(pairs_, key);
+    }
+
     /** @copydoc PublishCanonicalConstraintRecord */
     Result<ConstraintHandle> PublishCanonicalConstraintRecord(CanonicalWorld &canonical, CanonicalSceneConstraintRecord record) {
         if (const auto *second = std::get_if<PhysicsBodyAnchor>(&record.descriptor.second);
@@ -730,6 +748,7 @@ namespace Horo::Physics::Detail {
             if (insertion == canonical.scene.disabledJointCollisionPairs.end() || *insertion != key)
                 canonical.scene.disabledJointCollisionPairs.insert(insertion, key);
         }
+        canonical.jointFilter.Bind(record);
         canonical.native.system->AddConstraint(record.constraint.GetPtr());
         const auto identity = record.handle;
         canonical.scene.constraints.push_back(record);

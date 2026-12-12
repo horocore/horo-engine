@@ -25,7 +25,11 @@ namespace Horo::Physics::Detail {
             if (!body)
                 return false;
             auto &interface = candidate.native.system->GetBodyInterface();
-            auto *created = interface.CreateBodyWithID(id, body->GetBodyCreationSettings());
+            auto settings = body->GetBodyCreationSettings();
+            // The clone owns an independent suppression table and can outlive the source world.
+            if (settings.mCollisionGroup.GetGroupFilter() == &source.jointFilter)
+                settings.mCollisionGroup.SetGroupFilter(&candidate.jointFilter);
+            auto *created = interface.CreateBodyWithID(id, settings);
             if (!created)
                 return false;
             PreserveMotionMass(*body, *created);
