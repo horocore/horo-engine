@@ -23,16 +23,19 @@ namespace Horo::AI {
                 treeTasks(*state.tree);
             if (state.utility && state.utility->selected)
                 treeTasks(*state.utility->actions[*state.utility->selected]);
-            if (!state.actions)
+            if (!state.machine)
                 continue;
-            for (const auto &action : state.actions->actions) {
-                if (action->lifecycle.State() != AiTaskState::Running || !action->lifecycle.Context())
-                    continue;
-                const auto &context = *action->lifecycle.Context();
+            const auto copyRunning = [&](DecisionNodeId node, const AiTaskLifecycle &lifecycle) {
+                if (!node.IsValid() || lifecycle.State() != AiTaskState::Running || !lifecycle.Context())
+                    return;
+                const auto &context = *lifecycle.Context();
                 if (count < output.size())
-                    output[count] = {occurrence, action->node, context.taskDefinition, context.task};
+                    output[count] = {occurrence, node, context.taskDefinition, context.task};
                 ++count;
-            }
+            };
+            copyRunning(state.machine->ActiveState(), state.machine->lifecycle_);
+            for (const auto &action : state.actions->actions)
+                copyRunning(action->node, action->lifecycle);
         }
         return count;
     }

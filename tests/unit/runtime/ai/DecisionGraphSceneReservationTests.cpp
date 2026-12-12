@@ -194,6 +194,54 @@ namespace Horo::AI {
             CHECK(fixture.probe.resumes == 0);
         }
 
+        TEST_CASE("Agent inspection identifies each active State Machine runner alongside its child task",
+                  "[unit][ai][scene][decision_reservation][inspection]") {
+            Fixture fixture;
+            auto root = ParallelCalls(1, 2, DecisionPlanKind::StateMachine);
+            root.executionTask = MakeIdentity<TaskId>(9000);
+            const std::array sources{root, CallingMachine(2, 3, DecisionPlanKind::BehaviorTree), TaskTree(3)};
+            const auto plan = fixture.Compile(sources, 1);
+            auto scene = SceneFixture(fixture, *plan);
+            scene.descriptor.cookedPlan = plan;
+            Runtime::SceneDefinitionBuilder builder{{7}, {1}};
+            builder.Add({.object = {1}, .components = {.aiAgent = scene.agent.agent, .aiController = scene.agent.controller}});
+            const auto definition = std::move(builder).Build();
+            REQUIRE(definition.HasValue());
+            const auto live = Runtime::RuntimeScene::Create(definition.Value(), scene.binding.scene);
+            REQUIRE(live.HasValue());
+            JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 4}};
+            const auto units = plan->MaximumDecisionWorkUnits().value();
+            auto runtime = AiSceneRuntime::Create({}, AiSceneCookedDecisionExecution{jobs, {}, {.workUnitsPerTick = units}}).Value();
+            auto publication = TestSupport::Publish(runtime, scene);
+            const auto agent = runtime.Snapshot().Value().Agents().front().handle;
+            auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
+            const auto inspect = [&](std::uint64_t tick) {
+                REQUIRE(scheduler->EvaluateAtDecision(tick).Value().failed == 0);
+                REQUIRE(scheduler->CommitAtIntentDispatch(tick).HasValue());
+                auto captured = runtime.CaptureAgentInspectionAtSafePoint(live.Value()->View(), agent, {});
+                REQUIRE(captured.HasValue());
+                return std::move(captured).Value();
+            };
+            const auto active = inspect(1);
+            REQUIRE(active.decisionTasks.size() == 4);
+            CHECK(active.omittedDecisionTasks == 0);
+            REQUIRE(fixture.probe.tasks.size() == 2);
+            for (std::size_t index = 0; index < 2; ++index) {
+                const auto &runner = active.decisionTasks[index * 2];
+                const auto &child = active.decisionTasks[index * 2 + 1];
+                CHECK(runner.occurrence.graph == Graph(2));
+                CHECK(runner.node == Node(1));
+                CHECK(runner.task == sources[1].executionTask);
+                CHECK(runner.execution.IsValid());
+                CHECK(child.occurrence.parent == runner.occurrence.occurrence);
+                CHECK(child.execution == fixture.probe.tasks[index]);
+            }
+            CHECK(active.decisionTasks[0].execution != active.decisionTasks[2].execution);
+            CHECK(inspect(2).decisionTasks.empty());
+            CHECK(fixture.probe.starts == 2);
+            CHECK(fixture.probe.resumes == 2);
+        }
+
         TEST_CASE("A suspended cooked decision resumes under the same Scene agent generation",
                   "[ai][decision_reservation][simulation-tier]") {
             Fixture fixture;
