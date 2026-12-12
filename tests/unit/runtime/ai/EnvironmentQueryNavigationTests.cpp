@@ -297,6 +297,24 @@ namespace Horo::AI {
                 REQUIRE(stale.HasError());
                 CHECK(stale.ErrorValue().code.Value() == NavigationErrors::StaleSnapshot.code.Value());
             }
+            SECTION("provider samples must be ordered by distance") {
+                samples.samples[2].distanceMeters = 1.0F;
+                const auto unordered = GenerateQueryNavigationSurface(input, current, output);
+                REQUIRE(unordered.HasError());
+                CHECK(unordered.ErrorValue().code.Value() == AIErrors::EnvironmentQuerySchemaInvalid.code.Value());
+            }
+            SECTION("equal distances must be ordered by canonical polygon index") {
+                samples.samples[2].provenance.polygonIndex = 2;
+                const auto unordered = GenerateQueryNavigationSurface(input, current, output);
+                REQUIRE(unordered.HasError());
+                CHECK(unordered.ErrorValue().code.Value() == AIErrors::EnvironmentQuerySchemaInvalid.code.Value());
+            }
+            SECTION("a nonfinite distance cannot participate in candidate ordering") {
+                samples.samples.back().distanceMeters = std::numeric_limits<float>::quiet_NaN();
+                const auto unordered = GenerateQueryNavigationSurface(input, current, output);
+                REQUIRE(unordered.HasError());
+                CHECK(unordered.ErrorValue().code.Value() == AIErrors::EnvironmentQuerySchemaInvalid.code.Value());
+            }
             SECTION("bounded provider truncation") {
                 samples.truncated = true;
                 CHECK(GenerateQueryNavigationSurface(input, current, output).HasError());

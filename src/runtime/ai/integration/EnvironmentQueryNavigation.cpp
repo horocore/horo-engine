@@ -208,6 +208,14 @@ namespace Horo::AI {
             return hit.provenance.world != source.world || hit.provenance.topology != source.topology;
         }))
             return Generation::Failure(MakeError(Navigation::NavigationErrors::StaleSnapshot));
+        const auto invalidDistance = [](const auto &hit) {
+            return !std::isfinite(hit.distanceMeters) || hit.distanceMeters < 0;
+        };
+        const auto order = [](const auto &hit) {
+            return std::pair{hit.distanceMeters, hit.provenance.polygonIndex};
+        };
+        if (std::ranges::any_of(samples, invalidDistance) || !std::ranges::is_sorted(samples, std::ranges::less{}, order))
+            return Generation::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
 
         QueryGenerationResult result{.provenance = output.provenance};
         const auto origin = surface.origin.Millimeters();
