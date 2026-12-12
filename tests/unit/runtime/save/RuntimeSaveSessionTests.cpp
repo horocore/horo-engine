@@ -302,7 +302,8 @@ namespace Horo::Runtime {
                 auto result = transaction.Prepare();
                 if (result.HasValue())
                     result = transaction.Activate({generation.registry, generation.runtime, generation.scene});
-                packet.reset();
+                if (!deferRetirement)
+                    packet.reset();
                 return result;
             }
 
@@ -318,6 +319,7 @@ namespace Horo::Runtime {
             StagedRestoreContext context;
             std::thread::id calledOn;
             unsigned calls{}, cancelled{}, fault{};
+            bool deferRetirement{};
             bool diagnosticsSuppressed{};
         };
 
@@ -337,6 +339,137 @@ namespace Horo::Runtime {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
             REQUIRE(handoff.calls == 1);
+        }
+
+        TEST_CASE("Load presentation releases gameplay only after the actual aggregate owner settles", "[save][session][presentation]") {
+            Fixture fixture;
+            SaveForHandoff(fixture);
+            auto handoff = std::make_shared<Handoff>();
+            const auto request = fixture.session
+                                     ->Load(fixture.Operation(2, SaveOperationKind::Load),
+                                            std::make_shared<Source>(fixture.store, fixture.value), handoff,
+                                            {.surface = SaveLoadSurface::Overlay, .audio = SaveLoadAudio::DuckGameplay})
+                                     .Value();
+            AwaitHandoff(fixture, *handoff);
+            {
+                const auto overlay = fixture.session->LoadPresentation(request, fixture.generation).Value();
+                CHECK(overlay.operation == request.Operation().Id());
+                CHECK(overlay.disposition == SaveLoadDisposition::Loading);
+                CHECK(overlay.audio == SaveLoadAudio::DuckGameplay);
+                CHECK(overlay.surface == SaveLoadSurface::Overlay);
+                CHECK(overlay.HoldsGameplay());
+                CHECK(overlay.ClockPolicy() == SaveLoadClockPolicy::UnscaledPresentation);
+            }
+            // Closing the overlay has no authority over the transferred restore operation.
+            CHECK_FALSE(request.Operation().Snapshot()->cancellationRequested);
+            CHECK(fixture.value->value == std::byte{0x7f});
+            handoff->deferRetirement = true;
+            REQUIRE(handoff->Activate(fixture.generation).HasValue());
+            const auto settling = fixture.session->LoadPresentation(request, fixture.generation).Value();
+            CHECK(settling.disposition == SaveLoadDisposition::Settling);
+            CHECK(settling.HoldsGameplay());
+            handoff->packet.reset();
+            const auto activated = fixture.session->LoadPresentation(request, fixture.generation).Value();
+            CHECK(activated.stage == SaveOperationStage::ApplyingState);
+            CHECK(activated.disposition == SaveLoadDisposition::Activated);
+            CHECK(activated.surface == SaveLoadSurface::None);
+            CHECK(activated.audio == SaveLoadAudio::Preserve);
+            CHECK_FALSE(activated.HoldsGameplay());
+            CHECK(activated.ClockPolicy() == SaveLoadClockPolicy::ReleaseWithFreshBaseline);
+            CHECK(fixture.value->value == std::byte{0x31});
+            REQUIRE(fixture.session->Acknowledge().HasValue());
+            CHECK(fixture.session->LoadPresentation(request, fixture.generation).HasError());
+        }
+
+        TEST_CASE("Load failure policy releases only a preserved usable prior world", "[save][session][presentation]") {
+            for (const auto fallback : {SaveLoadFailurePolicy::PreserveActiveRuntime, SaveLoadFailurePolicy::NoActiveRuntime,
+                                        SaveLoadFailurePolicy::RecoveryFlow}) {
+                Fixture fixture;
+                SaveForHandoff(fixture);
+                auto source = std::make_shared<Source>(fixture.store, fixture.value);
+                source->fail = true;
+                const auto request = fixture.session
+                                         ->Load(fixture.Operation(2, SaveOperationKind::Load), source, {},
+                                                {.surface = SaveLoadSurface::LoadingScreen,
+                                                 .audio = SaveLoadAudio::PauseGameplay,
+                                                 .failure = fallback})
+                                         .Value();
+                fixture.Finish(request);
+                const auto failed = fixture.session->LoadPresentation(request, fixture.generation).Value();
+                CHECK(failed.state == SaveOperationState::Failed);
+                CHECK(fixture.value->published.empty());
+                CHECK(fixture.value->value == std::byte{0x7f});
+                if (fallback == SaveLoadFailurePolicy::PreserveActiveRuntime) {
+                    CHECK(failed.disposition == SaveLoadDisposition::ReturnToGame);
+                    CHECK_FALSE(failed.HoldsGameplay());
+                } else {
+                    CHECK(failed.HoldsGameplay());
+                    CHECK(failed.audio == SaveLoadAudio::PauseGameplay);
+                    CHECK(failed.surface == SaveLoadSurface::LoadingScreen);
+                    const auto expected = fallback == SaveLoadFailurePolicy::NoActiveRuntime ? SaveLoadDisposition::NoActiveRuntime
+                                                                                            : SaveLoadDisposition::RecoveryRequired;
+                    CHECK(failed.disposition == expected);
+                }
+            }
+        }
+
+        TEST_CASE("Load cancellation waits for retirement and uncertain activation requires recovery", "[save][session][presentation]") {
+            Fixture fixture;
+            SaveForHandoff(fixture);
+            auto handoff = std::make_shared<Handoff>();
+            const auto request = fixture.session
+                                     ->Load(fixture.Operation(2, SaveOperationKind::Load),
+                                            std::make_shared<Source>(fixture.store, fixture.value), handoff,
+                                            {.failure = SaveLoadFailurePolicy::PreserveActiveRuntime})
+                                     .Value();
+            AwaitHandoff(fixture, *handoff);
+            SECTION("Cancelled before the gate") {
+                REQUIRE(request.RequestCancellation() == SaveCancellationRequestResult::Requested);
+                CHECK(fixture.session->LoadPresentation(request, fixture.generation).Value().HoldsGameplay());
+                handoff->Retire();
+                const auto cancelled = fixture.session->LoadPresentation(request, fixture.generation).Value();
+                CHECK(cancelled.state == SaveOperationState::Cancelled);
+                CHECK(cancelled.disposition == SaveLoadDisposition::ReturnToGame);
+                CHECK(fixture.value->value == std::byte{0x7f});
+            }
+            SECTION("Host lost the producer after entering the publication gate") {
+                auto &producer = handoff->packet->operation;
+                REQUIRE(producer.PublishProgress(SaveOperationStage::ReadyToCommit, {1, 1}) == SaveOperationTransitionResult::Applied);
+                REQUIRE(producer.BeginCommit() == SaveCommitGateResult::Entered);
+                handoff->packet.reset();
+                REQUIRE(request.Operation().Snapshot()->commit == SaveOperationCommitOutcome::Unknown);
+                const auto uncertain = fixture.session->LoadPresentation(request, fixture.generation).Value();
+                CHECK(uncertain.disposition == SaveLoadDisposition::RecoveryRequired);
+                CHECK(uncertain.HoldsGameplay());
+            }
+        }
+
+        TEST_CASE("Headless load presentation rejects invalid or retired authority and stale generations",
+                  "[save][session][presentation]") {
+            Fixture fixture;
+            auto source = std::make_shared<Source>(fixture.store, fixture.value);
+            const auto operation = fixture.Operation(2, SaveOperationKind::Load);
+            CHECK(fixture.session->Load(operation, source, {}, {.surface = static_cast<SaveLoadSurface>(255)}).HasError());
+            const auto first = fixture.session->Load(operation, source).Value();
+            fixture.Finish(first);
+            const auto failed = fixture.session->LoadPresentation(first, fixture.generation).Value();
+            CHECK(failed.surface == SaveLoadSurface::None);
+            CHECK(failed.disposition == SaveLoadDisposition::NoActiveRuntime);
+            CHECK(failed.HoldsGameplay());
+            REQUIRE(fixture.session->Acknowledge().HasValue());
+            const auto next = fixture.session->Load(fixture.Operation(3, SaveOperationKind::Load), source).Value();
+            CHECK(fixture.session->LoadPresentation(first, fixture.generation).HasError());
+            auto stale = fixture.generation;
+            ++stale.scene;
+            CHECK(fixture.session->LoadPresentation(next, stale).HasError());
+            bool rejected{};
+            std::jthread worker([&] {
+                rejected = fixture.session->LoadPresentation(next, fixture.generation).HasError();
+            });
+            worker.join();
+            CHECK(rejected);
+            REQUIRE(fixture.session->Retire().HasValue());
+            CHECK(fixture.session->LoadPresentation(next, fixture.generation).HasError());
         }
 
         TEST_CASE("Runtime load hands the original registered receipts and operation to one owner without early publication",
@@ -470,6 +603,7 @@ namespace Horo::Runtime {
             CHECK(writer->commitDiagnosticsSuppressed);
             CHECK_FALSE(Log::DiagnosticsSuppressed());
             CHECK(fixture.value->captures == 2);
+            CHECK(fixture.session->LoadPresentation(saved, fixture.generation).HasError());
             REQUIRE(fixture.session->Acknowledge().HasValue());
             auto mutation = fixture.barrier->BeginMutation(fixture.owners[0]).Value();
             fixture.value->value = std::byte{0xff};
@@ -479,6 +613,9 @@ namespace Horo::Runtime {
             CHECK(fixture.value->value == std::byte{0xff});
             fixture.Finish(loaded);
             CHECK(loaded.Operation().Snapshot()->state == SaveOperationState::Completed);
+            const auto activated = fixture.session->LoadPresentation(loaded, fixture.generation).Value();
+            CHECK(activated.surface == SaveLoadSurface::None);
+            CHECK_FALSE(activated.HoldsGameplay());
             CHECK(source->stagedThread != std::this_thread::get_id());
             CHECK(source->diagnosticsSuppressed);
             CHECK(fixture.value->value == std::byte{0x31});

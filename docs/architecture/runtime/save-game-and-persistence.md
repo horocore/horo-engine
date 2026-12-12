@@ -1536,6 +1536,22 @@ is owned by `HoroRuntime` in the header-ownership registry. Existing catalog/sto
 callers need no migration; presentation adapters should replace retained catalog or
 storage objects with this immutable view and command preconditions.
 
+### Load presentation ownership
+
+The session binds a `SaveLoadPresentationPolicy` at load admission. Existing callers
+retain a headless surface and conservative failure policy. An interactive host can
+select an overlay or loading screen and request gameplay audio ducking or pause.
+Only select `PreserveActiveRuntime` when the old world remains safe to resume.
+Poll `LoadPresentation` using the original request and current runtime generation.
+The returned values carry no producer, storage, completion or cancellation authority.
+Closing or recreating a view leaves the request with its session.
+
+Apply the load-owned pause and input suppression while `HoldsGameplay()` is true.
+Drive presentation with unscaled time through activation and resource settlement.
+On the release edge, reset the simulation baseline once and remove only load-owned
+restrictions. Preserve other pauses. A failed launch with no active world or a
+required recovery flow keeps gameplay held until the host supplies a safe world.
+
 ### Manual, quick-save and load command admission
 
 `SaveCommands` is the owner-thread gameplay/script command adapter over the existing

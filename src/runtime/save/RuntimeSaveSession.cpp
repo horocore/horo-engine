@@ -38,6 +38,28 @@ namespace Horo::Runtime {
             return snapshot && snapshot->state != JobState::Queued && snapshot->state != JobState::Running;
         }
 
+        /** @brief Only the original producer and settled ownership can release a gameplay hold. */
+        SaveLoadDisposition LoadDisposition(const SaveOperationSnapshot &operation, const std::shared_ptr<Work> &work) {
+            using enum SaveLoadDisposition;
+            if (!operation.IsTerminal())
+                return Loading;
+            if (!Settled(work) || !RuntimeSaveSessionDetail::RestoreSettled(*work))
+                return Settling;
+            if (operation.state == SaveOperationState::Completed && operation.commit == SaveOperationCommitOutcome::Committed)
+                return Activated;
+            if (operation.commit != SaveOperationCommitOutcome::NotCommitted)
+                return RecoveryRequired;
+            switch (work->presentation.failure) {
+                case SaveLoadFailurePolicy::PreserveActiveRuntime:
+                    return ReturnToGame;
+                case SaveLoadFailurePolicy::NoActiveRuntime:
+                    return NoActiveRuntime;
+                case SaveLoadFailurePolicy::RecoveryFlow:
+                    return RecoveryRequired;
+            }
+            return RecoveryRequired;
+        }
+
         /** @brief Reuses the existing typed lifecycle errors. */
         Result<void> Failure(const ErrorCodeDescriptor &code) {
             return Result<void>::Failure(MakeError(code));
@@ -310,17 +332,30 @@ namespace Horo::Runtime {
     Result<RuntimeSaveRequest> RuntimeSaveSession::Load(SaveOperationDescriptor operation,
                                                         std::shared_ptr<IRuntimeSaveRestoreSource> source,
                                                         std::shared_ptr<IRuntimeSaveRestoreHandoff> handoff) {
+        return Load(operation, std::move(source), std::move(handoff), {});
+    }
+
+    /** @copydoc RuntimeSaveSession::Load(SaveOperationDescriptor, std::shared_ptr<IRuntimeSaveRestoreSource>,
+     * std::shared_ptr<IRuntimeSaveRestoreHandoff>, SaveLoadPresentationPolicy) */
+    Result<RuntimeSaveRequest> RuntimeSaveSession::Load(SaveOperationDescriptor operation,
+                                                        std::shared_ptr<IRuntimeSaveRestoreSource> source,
+                                                        std::shared_ptr<IRuntimeSaveRestoreHandoff> handoff,
+                                                        const SaveLoadPresentationPolicy presentation) {
         using Return = Result<RuntimeSaveRequest>;
         if (auto valid = ValidateOwner(); valid.HasError())
             return Return::Failure(std::move(valid).ErrorValue());
         const MutationScope mutation(mutating_);
         if (operation.kind != SaveOperationKind::Load || !source)
             return Return::Failure(MakeError(SaveErrors::OperationInvalid));
+        if (presentation.surface > SaveLoadSurface::LoadingScreen || presentation.audio > SaveLoadAudio::PauseGameplay ||
+            presentation.failure > SaveLoadFailurePolicy::RecoveryFlow)
+            return Return::Failure(MakeError(SaveErrors::PolicyInvalid));
         try {
             // Dispatch may invoke host callbacks; keep the original admitted Work pinned until the request exists.
             if (auto admitted = Admit(operation); admitted.HasError()) {
                 return Return::Failure(std::move(admitted).ErrorValue());
             } else {
+                work_->presentation = presentation;
                 work_->source = std::move(source);
                 work_->handoff = std::move(handoff);
                 (void)Dispatch(work_);
@@ -329,6 +364,33 @@ namespace Horo::Runtime {
         } catch (const std::bad_alloc &) {
             return Return::Failure(MakeError(SaveErrors::OperationAllocationFailed));
         }
+    }
+
+    /** @copydoc RuntimeSaveSession::LoadPresentation */
+    Result<SaveLoadPresentation> RuntimeSaveSession::LoadPresentation(const RuntimeSaveRequest &request,
+                                                                      const SaveRuntimeGeneration current) const {
+        using Return = Result<SaveLoadPresentation>;
+        if (auto valid = ValidateOwner(); valid.HasError())
+            return Return::Failure(std::move(valid).ErrorValue());
+        if (closed_)
+            return Return::Failure(MakeError(SaveErrors::LifecycleUnavailable));
+        if (current != generation_ || !work_ || request.work_ != work_)
+            return Return::Failure(MakeError(SaveErrors::GenerationStale));
+        if (!work_->source)
+            return Return::Failure(MakeError(SaveErrors::OperationInvalid));
+        const MutationScope mutation(mutating_);
+        const auto operation = *work_->handle.Snapshot();
+        SaveLoadPresentation result{.operation = operation.operation,
+                                    .generation = generation_,
+                                    .state = operation.state,
+                                    .stage = operation.stage,
+                                    .progress = operation.progress,
+                                    .disposition = LoadDisposition(operation, work_)};
+        if (result.HoldsGameplay()) {
+            result.surface = work_->presentation.surface;
+            result.audio = work_->presentation.audio;
+        }
+        return Return::Success(result);
     }
 
     /** @copydoc RuntimeSaveSession::Dispatch */

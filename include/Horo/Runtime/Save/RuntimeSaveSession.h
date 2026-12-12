@@ -132,6 +132,76 @@ namespace Horo::Runtime {
         std::shared_ptr<RuntimeSaveSessionDetail::Work> work_;
     };
 
+    /** @brief Host-owned visual treatment. None supports the same restore lifecycle in headless compositions. */
+    enum class SaveLoadSurface : std::uint8_t {
+        None,
+        Overlay,
+        LoadingScreen
+    };
+
+    /** @brief Semantic request to the host's mixer. Preserve relinquishes only the load-owned override. */
+    enum class SaveLoadAudio : std::uint8_t {
+        Preserve,
+        DuckGameplay,
+        PauseGameplay
+    };
+
+    /** @brief Explicit host decision for a load that fails or is cancelled before activation. */
+    enum class SaveLoadFailurePolicy : std::uint8_t {
+        NoActiveRuntime,
+        PreserveActiveRuntime, /**< Host certifies a usable prior runtime for this generation. */
+        RecoveryFlow           /**< Request separate host recovery without activating a fallback here. */
+    };
+
+    /** @brief Immutable load-time choices. Defaults support a headless initial load with no playable fallback. */
+    struct SaveLoadPresentationPolicy final {
+        SaveLoadSurface surface{SaveLoadSurface::None};
+        SaveLoadAudio audio{SaveLoadAudio::Preserve};
+        SaveLoadFailurePolicy failure{SaveLoadFailurePolicy::NoActiveRuntime};
+    };
+
+    /** @brief Host transition decision derived from the original operation and actual worker/candidate settlement. */
+    enum class SaveLoadDisposition : std::uint8_t {
+        Loading,
+        Settling,
+        Activated,
+        ReturnToGame,
+        NoActiveRuntime,
+        RecoveryRequired
+    };
+
+    /** @brief The host keeps servicing lifecycle and presentation while gameplay time is frozen. */
+    enum class SaveLoadClockPolicy : std::uint8_t {
+        UnscaledPresentation,
+        ReleaseWithFreshBaseline
+    };
+
+    /** @brief Detached, read-only host request. Dismissing a surface never owns cancellation, acknowledgement or activation. */
+    struct SaveLoadPresentation final {
+        OperationId operation{};
+        SaveRuntimeGeneration generation;
+        SaveOperationState state{SaveOperationState::Queued};
+        SaveOperationStage stage{SaveOperationStage::Queued};
+        SaveOperationProgress progress;
+        SaveLoadDisposition disposition{SaveLoadDisposition::Loading};
+        SaveLoadSurface surface{SaveLoadSurface::None};
+        SaveLoadAudio audio{SaveLoadAudio::Preserve};
+
+        /** @brief Controls only the load-owned simulation pause and gameplay input suppression.
+         * @return True while the host must hold both. Releasing this hold preserves independent pauses and input restrictions.
+         */
+        [[nodiscard]] constexpr bool HoldsGameplay() const noexcept {
+            return disposition != SaveLoadDisposition::Activated && disposition != SaveLoadDisposition::ReturnToGame;
+        }
+
+        /** @brief Prevents loading time from accumulating gameplay catch-up.
+         * @return Unscaled presentation while held. Reset the simulation baseline once on the release edge.
+         */
+        [[nodiscard]] constexpr SaveLoadClockPolicy ClockPolicy() const noexcept {
+            return HoldsGameplay() ? SaveLoadClockPolicy::UnscaledPresentation : SaveLoadClockPolicy::ReleaseWithFreshBaseline;
+        }
+    };
+
     /** @brief One owner-thread runtime/scene/registry incarnation, independent of editor persistence.
      * @details At most one operation is retained until Acknowledge, including settled terminal work. Requests return
      * before capture/I/O; polling/cancellation/observation are thread-safe through RuntimeSaveRequest. Submission,
@@ -182,6 +252,21 @@ namespace Horo::Runtime {
          */
         [[nodiscard]] Result<RuntimeSaveRequest> Load(SaveOperationDescriptor operation, std::shared_ptr<IRuntimeSaveRestoreSource> source,
                                                       std::shared_ptr<IRuntimeSaveRestoreHandoff> handoff);
+        /** @brief Admits the same staged restore with immutable host presentation and failure choices.
+         * @param operation Fresh Load descriptor. @param source Detached input staging adapter.
+         * @param handoff Optional aggregate owner. Null selects the existing direct staged transaction.
+         * @param presentation Host policy. Acquire the gameplay hold on admission before the next simulation tick.
+         * @return Original request or typed admission error. Presentation creates no second operation.
+         */
+        [[nodiscard]] Result<RuntimeSaveRequest> Load(SaveOperationDescriptor operation, std::shared_ptr<IRuntimeSaveRestoreSource> source,
+                                                      std::shared_ptr<IRuntimeSaveRestoreHandoff> handoff,
+                                                      SaveLoadPresentationPolicy presentation);
+        /** @brief Polls the exact retained load on the owner thread before acknowledgement.
+         * @param request Original admitted load. @param current Actual active session, scene and registry generation.
+         * @return Detached presentation request or a typed lifecycle/identity error. Errors never authorize a gameplay release.
+         */
+        [[nodiscard]] Result<SaveLoadPresentation> LoadPresentation(const RuntimeSaveRequest &request,
+                                                                    SaveRuntimeGeneration current) const;
         /** @brief Pump capture and restore only under the host's exclusive lifecycle boundary.
          * @param phase Must be CommitDeferredLifecycleChanges. @param current Actual current runtime/Scene/registry generations.
          * @param provenance Genuine current capture epoch/source evidence, required for pending Save, ignored for Load.

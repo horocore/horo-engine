@@ -18,6 +18,7 @@ namespace Horo::Runtime::RuntimeSaveSessionDetail {
         CancellationSource cancellation;
         SaveParticipantRegistrySnapshot participants;
         StagedRestoreContext context;
+        SaveLoadPresentationPolicy presentation;
         std::shared_ptr<IRuntimeSaveWriter> writer;
         std::shared_ptr<IRuntimeSaveRestoreSource> source;
         RuntimeSaveSnapshot capture;
