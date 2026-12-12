@@ -147,12 +147,26 @@ namespace Horo::Agent {
             }
         };
 
+        struct ProviderFailure final : std::runtime_error {
+            explicit ProviderFailure(std::unique_ptr<Capture> provider)
+                : std::runtime_error{"provider disconnected"}, retained(std::move(provider)) {}
+
+            std::shared_ptr<Capture> retained;
+        };
+
+        auto expected = State::Ready;
+        SECTION("the operation owns the last provider reference") {}
+        SECTION("a provider exception retains the last reference") {
+            expected = State::Failed;
+        }
         std::thread::id retirementThread;
         std::binary_semaphore retiring{0};
         std::binary_semaphore release{0};
         BackgroundTurn owner;
-        REQUIRE(owner.Start(BackgroundTurn::Operation{
-            [capture = std::make_unique<Capture>(retirementThread, retiring, release)](std::stop_token) -> BackgroundTurn::Reply {
+        REQUIRE(owner.Start(BackgroundTurn::Operation{[capture = std::make_unique<Capture>(retirementThread, retiring, release),
+                                                       expected](std::stop_token) mutable -> BackgroundTurn::Reply {
+            if (expected == State::Failed)
+                throw ProviderFailure{std::move(capture)};
             return ProviderDiscovery{.id = "retiring"};
         }}));
 
@@ -163,7 +177,8 @@ namespace Horo::Agent {
         release.release();
         const auto completed = Await(owner);
         REQUIRE(completed);
-        CHECK(completed->state == State::Ready);
+        CHECK(completed->state == expected);
+        CHECK(completed->reply.has_value() == (expected == State::Ready));
         CHECK_FALSE(owner.Busy());
     }
 
