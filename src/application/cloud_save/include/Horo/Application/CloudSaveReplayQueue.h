@@ -90,6 +90,15 @@ namespace Horo::Application {
             Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access,
             Runtime::SaveCloudMutationId mutation, std::uint64_t now, const CancellationToken &cancellation = {});
 
+        /** @brief Acknowledges the exact durable upload evidence left by PublishUploadConfirmation or ReconcileUpload.
+         * @param lifecycle Current local catalog authority. @param access Active profile lease.
+         * @param attempt Exact persisted attempt. @param now Current trusted time.
+         * @return Confirmed schedule or typed failure. May be retried after interruption without resending the upload.
+         */
+        [[nodiscard]] Result<CloudSaveReplayRecord> ConfirmUpload(
+            Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access,
+            const CloudSaveReplayAttempt &attempt, std::uint64_t now);
+
         /** @brief Rechecks a pending tombstone against retained local data immediately before conditional dispatch.
          * @param lifecycle Current local authority. @param access Active profile lease.
          * @param attempt Exact persisted attempt. @param now Current trusted time. @param operation Owning operation.
@@ -109,7 +118,7 @@ namespace Horo::Application {
             const PlatformServices::PlatformRequestSnapshot<PlatformServices::CloudMutationResult> &completion, std::uint64_t now);
 
         /** @brief Records an exact attempt result. Only a proven non-commit permits a delayed retry.
-         * @details Deletion success requires ConfirmDeletion with exact provider evidence.
+         * @details Confirmed is rejected. Successful attempts require ConfirmUpload or ConfirmDeletion with durable evidence.
          * @param access Live profile binding. @param attempt Exact journal proof and persisted attempt number.
          * @param now Trusted observation time. @param outcome Verified disposition, Unknown for any unresolved remote effect.
          * @return Updated schedule or stale/storage failure. An unknown effect survives ordinary expiry.
@@ -129,6 +138,8 @@ namespace Horo::Application {
                              std::size_t capacity, ExclusiveFileLock lease);
         /** @brief Replaces the entire schedule atomically, retaining no dispatch authority on uncertain publication. */
         [[nodiscard]] Result<void> Publish(std::vector<CloudSaveReplayRecord> next, const CancellationToken &cancellation = {});
+        /** @brief Idempotently commits a checked attempt after its exact upload or deletion has been verified. */
+        [[nodiscard]] Result<CloudSaveReplayRecord> PublishConfirmed(std::size_t index);
         /** @brief Matches the live queue, session and journal before dispatch or result publication. */
         [[nodiscard]] Result<std::size_t> CheckAttempt(const Runtime::SaveNamespaceAccessRequest &access,
                                                        const CloudSaveReplayAttempt &attempt, std::uint64_t now,

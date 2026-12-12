@@ -671,6 +671,59 @@ namespace Horo::Runtime {
                 REQUIRE(queue.Retire(terminal.Value()).HasValue());
                 CHECK(queue.Records().empty());
             }
+            SECTION("An unrelated replacement revision cannot be replayed as a new slot precondition") {
+                auto queue = open(journal);
+                fixture.Import(10);
+                auto successor = intentFor(41);
+                const auto revision = Cloud::ProviderObjectRevision::Copy(std::array{std::byte{99}});
+                REQUIRE(revision.HasValue());
+                successor.revision = revision.Value();
+                Cloud::RequireError(queue.Enqueue(*fixture.owner, access, successor, 200, 5000, 2), SaveErrors::CloudMetadataStale);
+                CHECK(queue.Records().size() == 1);
+                CHECK(backend->TotalCalls() == 0);
+            }
+            SECTION("Only durable provider evidence for the selected generation can retire an upload") {
+                auto queue = open(journal);
+                const auto attempt = queue.Begin(*fixture.owner, access, intent.mutation, 200);
+                REQUIRE(attempt.HasValue());
+                const auto &proof = attempt.Value().mutation;
+                const auto confirm = [&] { return queue.ConfirmUpload(*fixture.owner, access, attempt.Value(), 220); };
+                const auto body = Cloud::CloudBlobOwnedBytes::Copy(payload);
+                REQUIRE(body.HasValue());
+                const auto sent = transport.DispatchMutation(100, proof, body.Value());
+                REQUIRE(sent.HasValue());
+                REQUIRE(backend->lastCloudWrite);
+                const auto receipt = ObserveWrite(*backend, sent.Value().Handle(), Cloud::TestSupport::CloudCommit(*backend->lastCloudWrite));
+                Cloud::RequireError(confirm(), SaveErrors::CloudMetadataStale);
+                REQUIRE(queue.Records().front().state == State::Reconciling);
+                REQUIRE(transport.PublishUploadConfirmation(*fixture.owner, access, proof, sent.Value(), receipt).HasValue());
+                SECTION("A local save between sidecar commit and queue finalization is never labeled clean") {
+                    fixture.Import(10);
+                    const auto latest = fixture.ExportBytes(10);
+                    Cloud::RequireError(confirm(), SaveErrors::CloudMetadataStale);
+                    CHECK(queue.Records().front().state == State::Reconciling);
+                    const auto current = fixture.owner->ReadCloudRevision(access, scope);
+                    REQUIRE(current.HasValue());
+                    CHECK(current.Value().Metadata().records.front().state == SaveCloudGenerationState::Unknown);
+                    CHECK_FALSE(current.Value().Metadata().records.front().lastConfirmed);
+                    CHECK(fixture.ExportBytes(10) == latest);
+                }
+                SECTION("Queue replacement failure retries the durable checkpoint without redispatch") {
+                    files.fault = ReplayFiles::Fault::Replace;
+                    Cloud::RequireError(confirm(), FileStorageErrors::IoFailed);
+                    CHECK(queue.Records().front().state == State::Reconciling);
+                    files.fault = ReplayFiles::Fault::None;
+                    fixture.Reopen();
+                    const auto confirmed = confirm();
+                    REQUIRE(confirmed.HasValue());
+                    CHECK(confirmed.Value().state == State::Confirmed);
+                    const auto duplicate = confirm();
+                    REQUIRE(duplicate.HasValue());
+                    CHECK(duplicate.Value() == confirmed.Value());
+                    CHECK(fixture.ExportBytes(10) == payload);
+                }
+                CHECK(backend->TotalCalls() == 1);
+            }
             SECTION("A new remote precondition blocks a previously queued conditional create") {
                 auto queue = open(journal);
                 const auto pair = fixture.owner->ReadCloudRevision(access, scope);
@@ -830,9 +883,28 @@ namespace Horo::Runtime {
                 REQUIRE(recovered.Value());
                 const Application::CloudSaveReplayAttempt attempt{*recovered.Value(), resumed.Records().front().attempts};
                 CHECK(resumed.Resolve(access, attempt, 9000, Outcome::Unknown).Value().state == State::Reconciling);
-                CHECK(resumed.Resolve(access, attempt, 9001, Outcome::Confirmed).Value().state == State::Confirmed);
+                Cloud::RequireError(resumed.Resolve(access, attempt, 9001, Outcome::Confirmed),
+                                    SaveErrors::OperationTransitionInvalid);
+                CHECK(resumed.Records().front().state == State::Reconciling);
+                Cloud::RequireError(resumed.ConfirmUpload(*fixture.owner, access, attempt, 9001), SaveErrors::CloudMetadataStale);
+                const auto probe = transport.ProbeUpload(101, attempt.mutation);
+                REQUIRE(probe.HasValue());
+                const auto &handle = probe.Value().Request().Handle();
+                REQUIRE(backend->requests.MarkRunning(handle).HasValue());
+                const auto &write = *backend->lastCloudWrite;
+                const auto head = *Cloud::TestSupport::CloudCommit(write).committedObject;
+                REQUIRE(backend->requests.CompleteSuccess(handle.Id(), handle.Generation(),
+                            Cloud::CloudBlobReadResult{write.subject, write.subject.SessionGeneration(), head, write.bytes}).HasValue());
+                const auto snapshot = backend->requests.Query(handle);
+                REQUIRE(snapshot.HasValue());
+                const auto recovery = transport.ReconcileUpload(*fixture.owner, access, probe.Value(), snapshot.Value());
+                REQUIRE(recovery.HasValue());
+                REQUIRE_FALSE(recovery.Value().retry);
+                const auto confirmed = resumed.ConfirmUpload(*fixture.owner, access, attempt, 9002);
+                REQUIRE(confirmed.HasValue());
+                CHECK(confirmed.Value().state == State::Confirmed);
                 CHECK(resumed.Begin(*fixture.owner, access, intent.mutation, 9002).HasError());
-                CHECK(backend->TotalCalls() == 1);
+                CHECK(backend->TotalCalls() == 2);
             }
             SECTION("Another account and a stale namespace cannot take pending work") {
                 auto foreign = scope;

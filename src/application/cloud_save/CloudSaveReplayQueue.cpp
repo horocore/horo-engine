@@ -234,6 +234,8 @@ namespace Horo::Application {
             row->state == SaveCloudGenerationState::Deleted || row->state == SaveCloudGenerationState::Conflicted ||
             row->state == SaveCloudGenerationState::Downloading)
             return Result<void>::Failure(MakeError(SaveErrors::SlotCommitGenerationStale));
+        if (!row->object && intent.revision)
+            return Result<void>::Failure(MakeError(SaveErrors::CloudMetadataStale));
         if (row->object) {
             const auto key = journal_->transport_->Key(intent.slot);
             const auto &expected = row->object->revision;
@@ -396,6 +398,48 @@ namespace Horo::Application {
         }
     }
 
+    /** @copydoc CloudSaveReplayQueue::PublishConfirmed */
+    Result<CloudSaveReplayRecord> CloudSaveReplayQueue::PublishConfirmed(const std::size_t index) {
+        using Response = Result<Record>;
+        if (records_[index].state != State::Confirmed) {
+            auto next = records_;
+            next[index].state = State::Confirmed;
+            if (auto stored = Publish(std::move(next)); stored.HasError())
+                return Response::Failure(stored.ErrorValue());
+        }
+        return Response::Success(records_[index]);
+    }
+
+    /** @copydoc CloudSaveReplayQueue::ConfirmUpload */
+    Result<CloudSaveReplayRecord> CloudSaveReplayQueue::ConfirmUpload(
+        SaveSlotLifecycle &lifecycle, const SaveNamespaceAccessRequest &access, const CloudSaveReplayAttempt &attempt,
+        const std::uint64_t now) {
+        using Response = Result<Record>;
+        try {
+            const auto checked = CheckAttempt(access, attempt, now, true);
+            if (checked.HasError())
+                return Response::Failure(checked.ErrorValue());
+            const auto &transport = *journal_->transport_;
+            const auto current = lifecycle.ReadCloudRevision(access, transport.scope_);
+            if (current.HasError())
+                return Response::Failure(current.ErrorValue());
+            const auto &intent = attempt.mutation.Intent();
+            const auto *selected = transport.FindUploadSelection(attempt.mutation, current.Value());
+            if (!selected || selected->state != SaveCloudGenerationState::Clean || selected->lastConfirmed != intent.mutation ||
+                !selected->object || !selected->object->revision)
+                return Response::Failure(MakeError(SaveErrors::CloudMetadataStale));
+            const auto key = transport.Key(intent.slot);
+            if (key.HasError())
+                return Response::Failure(key.ErrorValue());
+            if (!std::ranges::equal(selected->object->key, key.Value().Bytes()) ||
+                (intent.revision && std::ranges::equal(*selected->object->revision, intent.revision->Bytes())))
+                return Response::Failure(MakeError(SaveErrors::CloudMetadataStale));
+            return PublishConfirmed(checked.Value());
+        } catch (const std::bad_alloc &) {
+            return Response::Failure(MakeError(SaveErrors::CloudMetadataAllocationFailed));
+        }
+    }
+
     /** @copydoc CloudSaveReplayQueue::ConfirmDeletion */
     Result<CloudSaveReplayRecord> CloudSaveReplayQueue::ConfirmDeletion(
         const SaveNamespaceAccessRequest &access, const CloudSaveDeletionDispatch &dispatch,
@@ -409,13 +453,7 @@ namespace Horo::Application {
             const auto evidence = journal_->transport_->CheckDeletion(attempt.mutation, dispatch.Request(), completion);
             if (evidence.HasError())
                 return Response::Failure(evidence.ErrorValue());
-            if (records_[checked.Value()].state == State::Confirmed)
-                return Response::Success(records_[checked.Value()]);
-            auto next = records_;
-            next[checked.Value()].state = State::Confirmed;
-            if (auto stored = Publish(std::move(next)); stored.HasError())
-                return Response::Failure(stored.ErrorValue());
-            return Response::Success(records_[checked.Value()]);
+            return PublishConfirmed(checked.Value());
         } catch (const std::bad_alloc &) {
             return Response::Failure(MakeError(SaveErrors::CloudMetadataAllocationFailed));
         }
@@ -430,15 +468,13 @@ namespace Horo::Application {
             const auto checked = CheckAttempt(access, attempt, now, false);
             if (checked.HasError())
                 return Response::Failure(checked.ErrorValue());
-            if (outcome > CloudSaveReplayOutcome::Unknown ||
-                (outcome == CloudSaveReplayOutcome::Confirmed && !attempt.mutation.Intent().upload))
+            if (outcome > CloudSaveReplayOutcome::Unknown)
                 return Response::Failure(MakeError(SaveErrors::OperationTransitionInvalid));
             auto next = records_;
             auto *row = &next[checked.Value()];
             switch (outcome) {
                 case CloudSaveReplayOutcome::Confirmed:
-                    row->state = State::Confirmed;
-                    break;
+                    return Response::Failure(MakeError(SaveErrors::OperationTransitionInvalid));
                 case CloudSaveReplayOutcome::PermanentFailure:
                     row->state = State::Failed;
                     break;
