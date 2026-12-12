@@ -134,6 +134,15 @@ single cook share encoding work. All ranges remain disjoint. The worker decodes
 each reused stream, compares every raw byte and writes the new settings digest
 before sealing fresh envelopes. Warm and cold cooks produce identical artifacts.
 
+The runtime `PageProvider` pins a single validated generation in memory.
+A worker completes a move-only reservation against its exact manifest digest,
+coordinate and operation ID. Full Assets loads and page reservations share
+one outstanding limit. Decoded pages and whole envelopes have separate byte
+limits. Completing or dropping a handle releases its slot. Shutdown rejects
+new work and invalidates queued reads. Already returned bytes belong to the
+caller. The host chooses which published generation to install and schedules
+decoding off the frame thread.
+
 The application adapter `PublishVirtualTexture` accepts a host-owned Assets
 writer lease and a final source/profile freshness guard. It compares all prior
 root and pack envelopes against the locked current inventory. Missing or changed
