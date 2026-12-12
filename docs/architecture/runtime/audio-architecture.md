@@ -1563,6 +1563,15 @@ not from untrusted provider output. The ledger is single-control-owner state and
 has no provider function pointer, callback access, Physics dependency, or native
 API types.
 
+`PrepareAudioZoneTransition` in HoroAudioCommands consumes up to 64 exact shape
+and subject observations sampled together this update or the previous one.
+Exterior coverage falls linearly and is capped by all ancestors. Layers blend
+by increasing priority and depth, then decreasing stable ID. A single exact-frame
+batch carries up to 16 dedicated send or filter ramps and restores binding
+initial values on exit. The host retains the batch for atomic
+`AudioParameterAutomation::ApplyBatch` dispatch. Geometry queries and scene
+component authoring remain external.
+
 `AudioAcousticQueryLedger::Advance` adds an opt-in batch policy. Choose the
 scalar contract or batch updates for a ledger's lifetime. Each control update
 settles results from the preceding update and releases expired requests before

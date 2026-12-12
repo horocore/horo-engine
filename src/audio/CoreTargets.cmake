@@ -85,6 +85,7 @@ add_library(HoroAudioCommands STATIC
         audio/commands/AudioFocusPolicy.cpp
         audio/commands/AudioLifecycleReconciler.cpp
         audio/commands/ScheduledAudioCommandBatch.cpp
+        audio/commands/AudioZones.cpp
 )
 add_library(HoroEngine::AudioCommands ALIAS HoroAudioCommands)
 target_compile_features(HoroAudioCommands PUBLIC cxx_std_20)
