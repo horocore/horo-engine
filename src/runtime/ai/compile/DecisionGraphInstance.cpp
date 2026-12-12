@@ -378,7 +378,7 @@ namespace Horo::AI {
         const auto slot = binding_.firstTaskSlot + static_cast<std::uint32_t>(occurrence.firstTaskSlot);
         trace_->Append({.kind = DecisionStepRecordKind::StateMachineStep,
                         .occurrence = TraceOccurrence(index),
-                        .node = step.activeState,
+                        .node = step.terminalState.IsValid() ? step.terminalState : step.activeState,
                         .task = task,
                         .handle = {binding_.operation.agent.incarnation, {slot, state.generation}},
                         .state = state.outcome,
