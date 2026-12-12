@@ -28,6 +28,9 @@ namespace Horo::Audio::Internal {
         bool operator==(const MiddlewareParameterBinding &) const noexcept = default;
     };
 
+    inline constexpr std::size_t MaximumMiddlewareEvents = 64;
+    inline constexpr std::size_t MaximumMiddlewareParameters = 256;
+
     /** @brief Already cooked and host-verified candidate. The bridge copies both registries on activation. */
     struct MiddlewareBridgeConfig final {
         AudioSceneContextHandle scene;
@@ -36,6 +39,11 @@ namespace Horo::Audio::Internal {
         std::span<const MiddlewareEventBinding> events;
         std::span<const MiddlewareParameterBinding> parameters;
     };
+
+    /** @brief Check the bounded cooked registry independently of device and scene activation.
+     * @param config Borrowed event and parameter tables. @return True only for a complete unambiguous schema.
+     */
+    [[nodiscard]] bool ValidateMiddlewareRegistry(const MiddlewareBridgeConfig &config) noexcept;
 
     /** @brief Fully resolved private control submission. No authoring text or SDK handles cross the Horo frame boundary. */
     struct MiddlewareDispatch final {
@@ -116,8 +124,8 @@ namespace Horo::Audio::Internal {
                                                   const AudioVoiceAdmissionRequest &request);
         AudioMiddlewareVoiceBudget &budget_;
         MiddlewareEventAdapter &adapter_;
-        std::array<MiddlewareEventBinding, 64> events_{};
-        std::array<MiddlewareParameterBinding, 256> parameters_{};
+        std::array<MiddlewareEventBinding, MaximumMiddlewareEvents> events_{};
+        std::array<MiddlewareParameterBinding, MaximumMiddlewareParameters> parameters_{};
         MiddlewareBridgeConfig active_;
         std::array<Instance, MaximumMiddlewareInstances> instances_{};
         std::uint64_t lastRequest_{};

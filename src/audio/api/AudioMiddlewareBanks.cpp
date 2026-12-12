@@ -7,6 +7,7 @@ namespace Horo::Audio::Internal {
     namespace {
         using Status = MiddlewareBankStatus;
         using Role = MiddlewareBankRole;
+        using Order = std::array<MiddlewareBankId, MaximumMiddlewareBanks>;
         using Pins = std::array<std::shared_ptr<const void>, MaximumMiddlewareBanks>;
 
         /** @brief Require an explicit adapter and target. No vendor or host defaults are inferred. */
@@ -17,14 +18,11 @@ namespace Horo::Audio::Internal {
 
         /** @brief Bound all tables before traversing borrowed manifest records. */
         Status CheckShape(const MiddlewareBankLoad &load) noexcept {
-            if (load.banks.empty() || !load.projectRevision || load.manifest == MiddlewareDigest{} ||
-                !load.registry.contentGeneration || load.registry.events.empty())
+            if (load.banks.empty() || !load.projectRevision || load.manifest == MiddlewareDigest{})
                 return Status::Invalid;
-            if (load.banks.size() > MaximumMiddlewareBanks || load.registry.events.size() > 64)
+            if (load.banks.size() > MaximumMiddlewareBanks || load.registry.events.size() > MaximumMiddlewareEvents)
                 return Status::Capacity;
-            if (load.banks.size() != load.leases.size())
-                return Status::NotReady;
-            if (load.registry.events.size() != load.owners.size())
+            if (load.registry.events.size() != load.owners.size() || !ValidateMiddlewareRegistry(load.registry))
                 return Status::InvalidRegistry;
             return Status::Loaded;
         }
@@ -35,7 +33,7 @@ namespace Horo::Audio::Internal {
             return found == load.banks.end() ? nullptr : &*found;
         }
 
-        /** @brief Check one exact artifact, including the independent approved host evidence. */
+        /** @brief Check one exact cooked artifact without requiring a live host. */
         Status CheckBank(const MiddlewareBankLoad &load, const MiddlewareBankProfile &profile, const CookedMiddlewareBank &bank) noexcept {
             const auto &id = bank.identity;
             if (!id.id.IsValid() || Find(load, id.id) != &bank || id.role > Role::StreamedMedia ||
@@ -44,11 +42,17 @@ namespace Horo::Audio::Internal {
             if (id.profile != profile || id.projectRevision != load.projectRevision || id.manifest != load.manifest ||
                 (id.language.IsValid() && (id.role == Role::Initialization || id.language != load.language)))
                 return Status::Incompatible;
+            return Status::Loaded;
+        }
+
+        /** @brief Check the independently approved runtime lease against its cooked artifact. */
+        Status PinLease(const MiddlewareBankLoad &load, const MiddlewareBankIdentity &id, std::shared_ptr<const void> &pin) noexcept {
             const auto receipt = std::ranges::find_if(load.leases, [&](const auto &lease) { return lease.identity.id == id.id; });
             if (receipt == load.leases.end() || !receipt->resident || !receipt->resident.use_count())
                 return Status::NotReady;
             if (!receipt->approved || receipt->identity != id || receipt->contentGeneration != load.registry.contentGeneration)
                 return Status::Incompatible;
+            pin = receipt->resident;
             return Status::Loaded;
         }
 
@@ -70,9 +74,8 @@ namespace Horo::Audio::Internal {
             return roots == 1;
         }
 
-        /** @brief Pin dependencies before their consumers. The local array releases replaced leases in reverse order. */
-        bool Pin(const MiddlewareBankLoad &load, Pins &pins) noexcept {
-            std::array<MiddlewareBankId, MaximumMiddlewareBanks> ready{};
+        /** @brief Order dependencies before consumers for activation and reverse release. */
+        bool ResolveOrder(const MiddlewareBankLoad &load, Order &ready) noexcept {
             std::size_t count{};
             while (count < load.banks.size()) {
                 const auto before = count;
@@ -81,10 +84,6 @@ namespace Horo::Audio::Internal {
                     const auto loaded = [&](const auto id) { return std::ranges::find(available, id) != available.end(); };
                     if (loaded(bank.identity.id) || !std::ranges::all_of(bank.dependencies, loaded))
                         continue;
-                    const auto lease = std::ranges::find_if(load.leases, [&](const auto &item) {
-                        return item.identity.id == bank.identity.id;
-                    });
-                    pins[count] = lease->resident;
                     ready[count++] = bank.identity.id;
                 }
                 if (count == before)
@@ -106,6 +105,20 @@ namespace Horo::Audio::Internal {
             return true;
         }
 
+        /** @brief Share all shape, dependency and binding checks between cook and runtime admission. */
+        Status Inspect(const MiddlewareBankLoad &load, const MiddlewareBankProfile &profile, Order &order) noexcept {
+            if (!ValidProfile(profile))
+                return Status::Invalid;
+            if (const auto status = CheckShape(load); status != Status::Loaded)
+                return status;
+            for (const auto &bank : load.banks)
+                if (const auto status = CheckBank(load, profile, bank); status != Status::Loaded)
+                    return status;
+            if (!ValidEdges(load) || !ResolveOrder(load, order))
+                return Status::MissingDependency;
+            return Covered(load) ? Status::Loaded : Status::InvalidRegistry;
+        }
+
         /** @brief Translate the bridge's transactional publication outcome without changing the active leases. */
         Status Activation(const MiddlewareEventStatus result) noexcept {
             switch (result) {
@@ -122,6 +135,12 @@ namespace Horo::Audio::Internal {
             }
         }
     }  // namespace
+
+    /** @copydoc ValidateMiddlewareBankCatalog */
+    bool ValidateMiddlewareBankCatalog(const MiddlewareBankLoad &catalog, const MiddlewareBankProfile &profile) noexcept {
+        Order order{};
+        return Inspect(catalog, profile, order) == Status::Loaded;
+    }
 
     /** @copydoc AudioMiddlewareBanks::AudioMiddlewareBanks */
     AudioMiddlewareBanks::AudioMiddlewareBanks(AudioMiddlewareVoiceBudget &budget, MiddlewareBankAdapter &adapter,
@@ -141,27 +160,27 @@ namespace Horo::Audio::Internal {
 
     /** @copydoc AudioMiddlewareBanks::Load */
     MiddlewareBankStatus AudioMiddlewareBanks::Load(const MiddlewareBankLoad &candidate) noexcept {
-        if (!ValidProfile(profile_))
+        if (!candidate.registry.contentGeneration)
             return Status::Invalid;
-        if (const auto result = CheckShape(candidate); result != Status::Loaded)
+        Order order{};
+        if (const auto result = Inspect(candidate, profile_, order); result != Status::Loaded)
             return result;
+        if (candidate.banks.size() != candidate.leases.size())
+            return Status::NotReady;
         if (candidate.registry.contentGeneration <= generation_)
             return Status::Stale;
         if (draining_ || !Idle())
             return Status::Busy;
         auto remaining = maximumBytes_ - residentBytes_;
-        for (const auto &bank : candidate.banks) {
-            if (const auto result = CheckBank(candidate, profile_, bank); result != Status::Loaded)
-                return result;
-            if (bank.identity.residentBytes > remaining)
-                return Status::Capacity;
-            remaining -= bank.identity.residentBytes;
-        }
         Pins pins;
-        if (!ValidEdges(candidate) || !Pin(candidate, pins))
-            return Status::MissingDependency;
-        if (!Covered(candidate))
-            return Status::InvalidRegistry;
+        for (std::size_t i = 0; i < candidate.banks.size(); ++i) {
+            const auto &identity = Find(candidate, order[i])->identity;
+            if (const auto result = PinLease(candidate, identity, pins[i]); result != Status::Loaded)
+                return result;
+            if (identity.residentBytes > remaining)
+                return Status::Capacity;
+            remaining -= identity.residentBytes;
+        }
         if (const auto status = Activation(bridge_.Activate(candidate.registry)); status != Status::Loaded)
             return status;
         // No fallible work after registry publication. Caller views may expire immediately.

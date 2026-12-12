@@ -7,6 +7,7 @@ add_library(HoroAudioApi STATIC
         audio/api/AudioFrontendFrame.cpp
         audio/api/AudioMiddlewareEventBridge.cpp
         audio/api/AudioMiddlewareBanks.cpp
+        audio/api/AudioMiddlewareContribution.cpp
         audio/api/AudioAcousticGeometry.cpp
         audio/api/AudioAcousticBake.cpp
         audio/api/AudioAcousticPaths.cpp

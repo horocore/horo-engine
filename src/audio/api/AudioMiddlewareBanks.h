@@ -98,6 +98,12 @@ namespace Horo::Audio::Internal {
         Unloaded
     };
 
+    /** @brief Check a complete cooked catalog independently of runtime leases and epochs.
+     * @param catalog Host-supplied immutable bank and binding tables. @param profile Required version and target.
+     * @return True only for a compatible, fully rooted catalog with complete event ownership.
+     */
+    [[nodiscard]] bool ValidateMiddlewareBankCatalog(const MiddlewareBankLoad &catalog, const MiddlewareBankProfile &profile) noexcept;
+
     /** @brief Exclusive control owner of the bridge and active generation leases.
      * @details Prepare candidates off callback. Any replacement must fit alongside the pinned generation
      * and wait for every current instance and external reader to retire. Never reenter from adapter code.

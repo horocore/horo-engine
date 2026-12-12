@@ -3269,6 +3269,19 @@ The owner keeps all pins until proxy voices, tails and external readers have dra
 must be retained. Release runs in reverse dependency order. The package host and trusted adapter
 remain responsible for file verification, bank parsing, stream preparation and quiescence evidence.
 
+AUD-016.5 compiles host-supplied middleware cook provenance and target artifacts into an internal
+`AMWC` version-one contribution. The package record locks the model, package, adapter, ABI, SDK,
+runtime, schema and bank format versions, platform, architecture, tool identity, recipe, project inputs,
+native library inventory, bank content and event bindings. The encoder sorts identities and dependency
+edges, writes little-endian fields and canonicalizes signed zero before computing the SHA-256 cache key.
+Device, scene, content generation and live lease values never affect that key.
+
+`CheckMiddlewareContribution` rebuilds the discovered inventory and compares both canonical bytes
+and fingerprint with the trusted package record. `LoadMiddlewareContribution` gates ordinary EventBridge
+bank activation on that comparison. Cook and activation share the same catalog and binding validators.
+The package host supplies verified artifacts, tool execution evidence and release approvals. Audio
+does not scan paths, execute tools or load native binaries.
+
 For AUD-016.7 an adapter publishes one normalized `AudioMiddlewareStatsSnapshot`
 through `AudioMiddlewareStatsBridge`. A single producer writes a fixed-size
 numeric observation. When the slot is occupied the newer observation is

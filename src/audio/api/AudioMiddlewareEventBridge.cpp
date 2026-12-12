@@ -54,6 +54,12 @@ namespace Horo::Audio::Internal {
         }
     }  // namespace
 
+    /** @copydoc ValidateMiddlewareRegistry */
+    bool ValidateMiddlewareRegistry(const MiddlewareBridgeConfig &config) noexcept {
+        return !config.events.empty() && config.events.size() <= MaximumMiddlewareEvents &&
+               config.parameters.size() <= MaximumMiddlewareParameters && ValidRegistry(config);
+    }
+
     /** @copydoc AudioMiddlewareEventBridge::AudioMiddlewareEventBridge */
     AudioMiddlewareEventBridge::AudioMiddlewareEventBridge(AudioMiddlewareVoiceBudget &budget, MiddlewareEventAdapter &adapter) noexcept
         : budget_(budget), adapter_(adapter) {}
@@ -63,8 +69,7 @@ namespace Horo::Audio::Internal {
         const auto limits = budget_.Limits();
         if (limits.model != AudioMiddlewareModel::EventBridge || !config.scene.IsValid() || config.scene.owner != limits.runtime ||
             !MatchesAudioDeviceEpoch(config.epoch, config.epoch) || config.epoch.device.owner != limits.runtime ||
-            !config.contentGeneration || config.events.empty() || config.events.size() > events_.size() ||
-            config.parameters.size() > parameters_.size() || !ValidRegistry(config))
+            !config.contentGeneration || !ValidateMiddlewareRegistry(config))
             return Status::InvalidRegistry;
         if (budget_.Usage().active)
             return Status::Busy;
