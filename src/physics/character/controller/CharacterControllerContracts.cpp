@@ -341,6 +341,12 @@ namespace Horo::Character {
                    hit.distanceMeters <= maximumDistance;
         }
 
+        /** @brief Check semantic evidence shape without looking up mutable project state. */
+        bool IsSemanticEvidenceValid(const Physics::PhysicsSurfaceEvidence &evidence) noexcept {
+            return evidence.surface.IsValid() && evidence.catalogRevision != 0 && evidence.mappingGeneration != 0 &&
+                   evidence.catalogFingerprint != Sha256Digest{};
+        }
+
         /** @brief Validates one copied hit against the request's exact world and travel bound. */
         [[nodiscard]] Result<void> ValidateSweepHit(const CharacterSweepHit &hit, const CharacterSweepProbeRequest &request) {
             if (!hit.shape.IsValid() || hit.shape.world != request.physicsWorld)
@@ -355,6 +361,8 @@ namespace Horo::Character {
                 (request.selectors.requiredLayer && !hit.layer) || (request.selectors.requiredProfile && !hit.profile))
                 return Result<void>::Failure(
                     MakeError(CharacterErrors::DescriptorInvalid, "Character sweep hit lacks valid selector evidence."));
+            if (hit.surface && !IsSemanticEvidenceValid(*hit.surface))
+                return Result<void>::Failure(MakeError(CharacterErrors::DescriptorInvalid, "Character sweep surface evidence is invalid."));
             if (!IsSweepGeometryValid(hit, request.maximumDistanceMeters))
                 return Result<void>::Failure(MakeError(CharacterErrors::DescriptorInvalid, "Character sweep hit evidence is malformed."));
             if ((hit.subshape.has_value() && !hit.subshape->IsValid()) || (hit.material.has_value() && !IsMaterialValid(*hit.material)))
@@ -494,12 +502,6 @@ namespace Horo::Character {
     }
 
     namespace {
-        /** @brief Check semantic evidence shape without looking up mutable project state. */
-        bool IsSemanticEvidenceValid(const Physics::PhysicsSurfaceEvidence &evidence) noexcept {
-            return evidence.surface.IsValid() && evidence.catalogRevision != 0 && evidence.mappingGeneration != 0 &&
-                   evidence.catalogFingerprint != Sha256Digest{};
-        }
-
         /** @brief Distinguish absent support meaning, query meaning and explicit descriptor policy. */
         bool IsSemanticSourceValid(const std::optional<Physics::PhysicsSurfaceEvidence> &evidence, CharacterSemanticSurfaceSource source,
                                    const std::optional<Physics::SurfaceMaterialId> &fallback) noexcept {
