@@ -1,6 +1,7 @@
 #include "AiSceneTestSupport.h"
 #include "Horo/AI/AISceneActivation.h"
 #include "Horo/AI/AIScenePerceptionSource.h"
+#include "Horo/AI/EnvironmentQueryPerception.h"
 #include "Horo/AI/PerceptionSenseScene.h"
 #include "Horo/Gameplay/LuaPerceptionSense.h"
 #include "PerceptionSenseTestSupport.h"
@@ -119,6 +120,57 @@ namespace Horo::AI {
                 return RunPerceptionSenseAtSensePoll(scene->View(), spatial, *instance, query, tick, *memory, budget, budget);
             }
         };
+
+        TEST_CASE("Detached perception query admission requires live subject and emitter identities", "[unit][ai][sense-scene][eqs]") {
+            Fixture fixture;
+            AiWorkBudget senseBudget{100};
+            REQUIRE(fixture.Run(1, senseBudget).HasValue());
+            const auto view = fixture.scene->View();
+            const auto spatial = fixture.spatial.CurrentFor(view);
+            REQUIRE(spatial);
+            const auto snapshot = fixture.memory->Snapshot(1, PerceptionSceneLiveness(*fixture.scene));
+            REQUIRE(snapshot.HasValue());
+            REQUIRE(snapshot.Value().count == 2);
+            PerceptionQueryInput input{view,
+                                       fixture.binding.agent,
+                                       spatial->Revision(),
+                                       snapshot.Value(),
+                                       spatial->ReadPolicyAuthorization(),
+                                       fixture.generation};
+            const auto registry = CaptureBuiltinQuerySchema();
+            REQUIRE(registry.HasValue());
+            const auto asset = CreateBuiltinPerceptionQuery(MakeIdentity<QueryId>(1), MakeIdentity<QueryStageId>(1),
+                                                            MakeIdentity<QueryStageId>(2), MakeIdentity<QueryResultSchemaId>(1),
+                                                            "Current perception", QueryPerceptionMatch::CurrentlySensed, 2);
+            REQUIRE(asset.HasValue());
+            const auto plan = EnvironmentQueryPlan::Compile(asset.Value(), registry.Value());
+            REQUIRE(plan.HasValue());
+            const auto providers = QueryContextProviderRegistry::Capture({}, registry.Value());
+            REQUIRE(providers.HasValue());
+            QueryContextCapture capture;
+            const auto contexts = capture.Capture(plan.Value(), registry.Value(), providers.Value(), view,
+                                                  {.querier = fixture.listener, .executionRevision = 1});
+            REQUIRE(contexts.HasValue());
+            const QueryExecutionSettings settings{.submittedTick = 1, .deadlineTick = 5, .maximumCandidates = 2, .bestCount = 1};
+            const auto admit = [&] {
+                return AdmitBuiltinPerceptionQuery(plan.Value(), registry.Value(), {fixture.binding.agent, contexts.Value()}, input,
+                                                   settings);
+            };
+            REQUIRE(admit().HasValue());
+
+            auto &record = input.memory.entries.front();
+            SECTION("foreign subject with the same entity slot") {
+                ++record.key.source.sceneIncarnation;
+            }
+            SECTION("retired subject generation") {
+                ++record.key.source.generation;
+            }
+            SECTION("live subject with retired emitter") {
+                record.provenance = ProjectPerceptionSource(fixture.sources.back().entity);
+                ++record.provenance.generation;
+            }
+            ExpectError(admit(), AIErrors::EnvironmentQueryContextStale);
+        }
 
         TEST_CASE("Custom spatial senses stage captured facts and retain omitted memory under truncation", "[unit][ai][sense-scene]") {
             Fixture fixture;

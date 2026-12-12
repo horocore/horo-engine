@@ -73,6 +73,17 @@ namespace Horo::AI {
             return input.authorization && input.authorization->IsCurrent() && provider && provider->CanAdmit();
         }
 
+        /** @brief Checks both weak endpoints before detached records can become query candidates. */
+        bool HasLiveMemoryEndpoints(const PerceptionQueryInput &input) {
+            const auto isAlive = [&](const PerceptionSourceRef &source) {
+                return source.IsValid() &&
+                       input.scene.Get({Runtime::SceneRuntimeId{source.sceneIncarnation}, {source.slot, source.generation}}).HasValue();
+            };
+            return std::ranges::all_of(std::span{input.memory.entries}.first(input.memory.count), [&](const auto &record) {
+                return isAlive(record.key.source) && (record.provenance == record.key.source || isAlive(record.provenance));
+            });
+        }
+
         constexpr QueryOwnerWorkLimits PerceptionWork{
             MaximumPerceptionMemoryEntries * (3U + std::bit_width(MaximumPerceptionMemoryEntries)),
             MaximumPerceptionMemoryEntries,
@@ -199,7 +210,7 @@ namespace Horo::AI {
         if (!inputs.contexts || inputs.contexts->Query() != plan.Id() || perception.agent != inputs.agent ||
             perception.spatialRevision == 0 || perception.memory.count > MaximumPerceptionMemoryEntries)
             return Admission::Failure(MakeError(AIErrors::EnvironmentQueryContextInvalid));
-        if (!inputs.contexts->MatchesScene(perception.scene) || !IsAuthorized(perception))
+        if (!inputs.contexts->MatchesScene(perception.scene) || !IsAuthorized(perception) || !HasLiveMemoryEndpoints(perception))
             return Admission::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
         const auto match = CaptureMatch(plan, registry);
         if (match.HasError())
