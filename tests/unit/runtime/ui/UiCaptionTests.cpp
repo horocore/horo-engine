@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <thread>
 
@@ -144,6 +145,45 @@ namespace Horo::Runtime::Ui {
         REQUIRE(narrow.Value().unplaced == 2);
         appearance.fontScale = std::numeric_limits<float>::quiet_NaN();
         REQUIRE(ArrangeCaptions({{0, 0}, {100, 100}}, appearance, text).HasError());
+    }
+
+    TEST_CASE("Configured fractional margins keep exact-fit captions inside offset viewports", "[runtime_ui][captions][layout]") {
+        ConfigurationSchema schema;
+        for (const auto &setting : MakeCaptionSettingsContribution().settings)
+            REQUIRE(schema.Register(setting).HasValue());
+        REQUIRE(schema.Seal().HasValue());
+        ConfigurationResolutionRequest inputs;
+        inputs.user.emplace(SettingKey{"accessibility.captions.enabled"}, ConfigurationInputValue{true, {}});
+        inputs.user.emplace(SettingKey{"accessibility.captions.safe_area_margin_percent"}, ConfigurationInputValue{std::int64_t{5300}, {}});
+        const auto settings = CaptionSettingsSnapshot::Capture(ConfigurationResolver::Resolve(schema, inputs, 1).Value());
+        REQUIRE(settings.HasValue());
+
+        struct ViewportCase {
+            UiLogicalExtent extent;
+            UiLogicalPoint inset;
+        };
+        // At 5.3%, integral 1/64 DIP insets stay exact and fractional ones round inward.
+        for (const auto &[extent, inset] : {ViewportCase{{320 * 64, 500 * 64}, {1086, 1696}},
+                                           ViewportCase{{375 * 64, 812 * 64}, {1272, 2755}},
+                                           ViewportCase{{2500 * 64, 1080 * 64}, {8480, 3664}}}) {
+            CAPTURE(extent.width, extent.height);
+            const UiLogicalRect viewport{{-100, 25}, extent};
+            const UiLogicalRect expected{{viewport.origin.x + inset.x, viewport.origin.y + inset.y},
+                                         {extent.width - 2 * inset.x, extent.height - 2 * inset.y}};
+            const std::array cues{CaptionMeasuredCue{{1, 1}, expected.extent, {}}};
+            const auto layout = ArrangeCaptions(viewport, settings.Value().Appearance(), cues);
+            REQUIRE(layout.HasValue());
+            CHECK(layout.Value().safeArea == expected);
+            CHECK(layout.Value().count == 1);
+            CHECK(layout.Value().unplaced == 0);
+            CHECK(layout.Value().placements.front().bounds == expected);
+
+            auto larger = settings.Value().Appearance();
+            larger.safeAreaMarginPercent = std::nextafter(larger.safeAreaMarginPercent, 25.0F);
+            const auto reduced = ArrangeCaptions(viewport, larger, cues);
+            REQUIRE(reduced.HasValue());
+            CHECK(reduced.Value().unplaced == 1);
+        }
     }
 
     TEST_CASE("Speaker-following captions avoid shared anchors and unanchored captions within the safe area",
