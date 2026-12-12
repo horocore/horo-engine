@@ -70,9 +70,9 @@ namespace Horo::AI {
                    binding.access == BlackboardKeyAccess::ReadWrite;
         }
 
-        /** @brief Converts only the admitted native winner types, with a fresh entity-generation fence. */
         /** @brief Detaches stable task metadata and the first ranked item before observer reentry. */
         DecisionQueryPublication ObservePublication(const DecisionQueryTaskDescriptor &descriptor, const QueryExecutionResult &result) {
+            const auto mayDetachWinner = !result.requiresOutputAuthorization && !result.winners.empty();
             return {descriptor,
                     result.status,
                     result.mode,
@@ -82,11 +82,12 @@ namespace Horo::AI {
                     result.generated,
                     result.evaluated,
                     result.invalidCoordinates,
-                    result.winners.empty() ? std::nullopt : std::optional{result.winners.front()},
+                    mayDetachWinner ? std::optional{result.winners.front()} : std::nullopt,
                     false,
                     result.failure};
         }
 
+        /** @brief Converts only the admitted native winner types, with a fresh entity-generation fence. */
         Result<BlackboardScalarValue> WinnerValue(const QueryGeneratedItem &item, const Runtime::RuntimeSceneView &scene,
                                                   const BlackboardValueKind kind) {
             if (const auto *point = std::get_if<Math::WorldCoordinate64>(&item); point && kind == BlackboardValueKind::WorldCoordinate)

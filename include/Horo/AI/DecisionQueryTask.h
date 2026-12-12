@@ -34,7 +34,7 @@ namespace Horo::AI {
         std::size_t generated{};
         std::size_t evaluated{};
         std::size_t invalidCoordinates{};
-        std::optional<QueryExecutionWinner> winner;
+        std::optional<QueryExecutionWinner> winner; /**< Omitted for outputs that require revocable read authorization. */
         bool blackboardCommitted{};
         std::optional<QueryFailureDiagnostic> failure; /**< Redacted terminal attribution copied for replay. */
     };

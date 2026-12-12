@@ -219,12 +219,11 @@ namespace Horo::AI {
             return MakeIdentity<QueryProviderId>(103);
         }
 
-        [[nodiscard]] std::unique_ptr<QueryExecution> MakeExecution(ExecutionProbe &probe, Runtime::RuntimeScene &scene,
-                                                                    bool reverseStages = false, bool deterministic = false,
-                                                                    QueryExecutionInputs *capturedInputs = nullptr,
-                                                                    QueryDebugCaptureSettings debugCapture = {},
-                                                                    CancellationToken ownerCancellation = {},
-                                                                    std::optional<BuiltinQueryContext> entityContext = {}) {
+        [[nodiscard]] std::unique_ptr<QueryExecution> MakeExecution(
+            ExecutionProbe &probe, Runtime::RuntimeScene &scene, bool reverseStages = false, bool deterministic = false,
+            QueryExecutionInputs *capturedInputs = nullptr, QueryDebugCaptureSettings debugCapture = {},
+            CancellationToken ownerCancellation = {}, std::optional<BuiltinQueryContext> entityContext = {},
+            std::shared_ptr<const BlackboardValueAuthorization> authorization = {}) {
             QueryFixture fixture;
             if (probe.actor)
                 fixture.items.front().kind = QueryItemKind::Actor;
@@ -256,7 +255,8 @@ namespace Horo::AI {
             REQUIRE(contexts.HasValue());
             const QueryExecutionInputs inputs{{AiRuntimeIncarnation::Create(7).Value(), {1, 1}},
                                               contexts.Value(),
-                                              std::move(ownerCancellation)};
+                                              std::move(ownerCancellation),
+                                              std::move(authorization)};
             if (capturedInputs)
                 *capturedInputs = inputs;
             const QueryGeneratorProvenance provenance{plan.Stages()[0].id, fixture.generator.id, fixture.generator.origin.provider, 1};
@@ -285,6 +285,7 @@ namespace Horo::AI {
             CancellationSource *revokeAdmission{};
             std::function<void()> onAdmission;
             std::optional<NativeQuery> native;
+            std::shared_ptr<const BlackboardValueAuthorization> outputAuthorization;
 
             explicit QueryTaskHost(Runtime::RuntimeScene &value) : scene(value) {}
 
@@ -311,7 +312,8 @@ namespace Horo::AI {
                 }
                 if (revokeAdmission)
                     revokeAdmission->RequestCancellation();
-                return Result<std::unique_ptr<QueryExecution>>::Success(MakeExecution(probe, scene));
+                return Result<std::unique_ptr<QueryExecution>>::Success(
+                    MakeExecution(probe, scene, false, false, nullptr, {}, {}, {}, outputAuthorization));
             }
         };
 
@@ -574,7 +576,11 @@ namespace Horo::AI {
         }
 
         TEST_CASE("Behavior tree EQS task awaits owner phases and commits the winner once", "[unit][ai][eqs][task]") {
+            const bool protectedOutput = GENERATE(false, true);
             QueryTaskFixture fixture;
+            const auto authorization = std::make_shared<BlackboardValueAuthorization>();
+            if (protectedOutput)
+                fixture.host.outputAuthorization = authorization;
             auto tree = fixture.Start();
             REQUIRE(fixture.Evaluate(*tree, 4) == AiTaskState::Running);
             CHECK(fixture.host.probe.generated == 0);
@@ -584,17 +590,31 @@ namespace Horo::AI {
                 AiWorkBudget budget{64};
                 fixture.executor->AdvanceQuery(tick, {budget, budget, budget});
             }
-            fixture.executor->SyncQuery(7);
+            std::optional<DecisionQueryPublication> observed;
+            fixture.executor->SyncQuery(7, &observed);
+            REQUIRE(observed);
+            CHECK(observed->winner.has_value() == !protectedOutput);
+            CHECK_FALSE(observed->blackboardCommitted);
             REQUIRE(fixture.Evaluate(*tree, 7) == AiTaskState::Running);
             const auto view = fixture.scene->View();
             CHECK_FALSE(fixture.executor->CommitOutput(7, view, *fixture.blackboard).Value());
-            REQUIRE(fixture.executor->CommitOutput(8, view, *fixture.blackboard).Value());
+            std::optional<DecisionQueryPublication> committed;
+            REQUIRE(fixture.executor->CommitOutput(8, view, *fixture.blackboard, &committed).Value());
+            REQUIRE(committed);
+            CHECK(committed->winner.has_value() == !protectedOutput);
+            CHECK(committed->blackboardCommitted);
             REQUIRE(fixture.Evaluate(*tree, 8) == AiTaskState::Succeeded);
             CHECK_FALSE(fixture.executor->CommitOutput(9, view, *fixture.blackboard).Value());
-            const auto value = fixture.blackboard->Snapshot().Value().Read(fixture.output);
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            const auto value = snapshot.Value().Read(fixture.output);
             REQUIRE(value.HasValue());
             REQUIRE(value.Value().has_value());
             CHECK(std::get<Math::WorldCoordinate64>(std::get<BlackboardScalarValue>(*value.Value())).Millimeters()[0] == 2);
+            if (protectedOutput) {
+                authorization->Revoke();
+                ExpectError(snapshot.Value().Read(fixture.output), AIErrors::BlackboardInstanceStale);
+            }
         }
 
         TEST_CASE("A rejected EQS destination write terminates only the owning task and is never retried", "[unit][ai][eqs][task]") {
