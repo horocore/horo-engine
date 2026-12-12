@@ -385,6 +385,30 @@ namespace Horo::AI {
         ExpectError(old.Read(existing), AIErrors::BlackboardInstanceStale);
     }
 
+    TEST_CASE("Blackboard replacement retires the old generation before releasing removed keys", "[unit][ai][blackboard-instance]") {
+        std::optional<BlackboardInstanceBinding> bindingAtRelease;
+        bool oldSnapshotRetired{};
+        const auto schema = Schema({Key(1, BlackboardValueKind::Boolean)});
+        const auto instance = Instance(schema);
+        const auto observeRelease = [&, beforeWrite = instance->Snapshot().Value()](const BlackboardValueAuthorization *value) noexcept {
+            bindingAtRelease = instance->Binding();
+            oldSnapshotRetired = beforeWrite.Revision().HasError();
+            delete value;
+        };
+        auto permission = std::shared_ptr<const BlackboardValueAuthorization>{new BlackboardValueAuthorization, observeRelease};
+        auto write = instance->BeginWriteBatch().Value();
+        REQUIRE(write.Stage({MakeIdentity<BlackboardKeyId>(1), Bool(true), std::move(permission)}).HasValue());
+        REQUIRE(instance->CommitAtBlackboardSync(std::move(write)).HasValue());
+        REQUIRE_FALSE(bindingAtRelease.has_value());
+
+        const auto replacement = Schema({Key(2, BlackboardValueKind::Boolean)}, 20, 2);
+        const auto next = Binding(replacement, 7, 2, 2);
+        REQUIRE(instance->ReplaceAtBlackboardSync(next, replacement).HasValue());
+        REQUIRE(bindingAtRelease.has_value());
+        CHECK(*bindingAtRelease == next);
+        CHECK(oldSnapshotRetired);
+    }
+
     TEST_CASE("Blackboard replacement rejects batches from the previous generation", "[unit][ai][blackboard-instance]") {
         auto schema = Schema({Key(1, BlackboardValueKind::Boolean)});
         auto instance = Instance(schema);

@@ -364,8 +364,10 @@ namespace Horo::AI {
             }
             values_ = std::move(replacement).Value();
             scratch_ = std::move(replacementScratch);
-            authorizations_ = std::move(replacementAuthorizations);
-            schema_ = std::move(replacementSchema);
+            // A displaced permission or schema can run a custom deleter. Retain both until
+            // the new binding is visible and the old generation has been invalidated.
+            authorizations_.swap(replacementAuthorizations);
+            schema_.swap(replacementSchema);
             InvalidateObservers();
             binding_ = replacementBinding;
             ++revision_;
