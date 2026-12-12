@@ -1013,6 +1013,24 @@ class AndroidDeployTests(unittest.TestCase):
                          (project.OpenXRDiagnosticImages("arm64-v8a", HOST_IMAGE_DIGEST, LOADER_IMAGE_DIGEST),
                           project.OpenXRDiagnosticImages("x86_64", DIGEST, PROVENANCE_DIGEST)))
 
+    def test_openxr_discovery_cannot_hide_a_conflicting_record_behind_log_priority(self):
+        process = project.DeployedProcess(pid=123, uid=1010200, start_ticks=123456)
+        refusal = "host-openxr abi=arm64-v8a stage=system-discovery result=-1 runtimeMajor=0 runtimeMinor=0 runtimePatch=0"
+
+        def parse(log):
+            return project.package_log_evidence(log, process, project.log_epoch_nanoseconds(START),
+                                                project.log_epoch_nanoseconds(END), ("openxr",))
+
+        self.assertEqual(parse(log_line(refusal))["openxr"]["stage"], "system-discovery")
+        error = log_line(refusal, tag="E/HoroPackageQualification")
+        success = log_line(OPENXR)
+        with self.assertRaisesRegex(project.AndroidDeployError, "openxr_diagnostic_invalid"):
+            parse(error + success)
+        with self.assertRaisesRegex(project.AndroidDeployError, "openxr_diagnostic_ambiguous"):
+            parse(success + error)
+        foreign = log_line(refusal, pid=456, tag="E/HoroPackageQualification")
+        self.assertEqual(parse(foreign + success)["openxr"]["stage"], "discovered")
+
     def test_openxr_discovery_rejects_ambiguous_or_wrong_abi_evidence_and_stops(self):
         name = project.OPENXR_DEVELOPMENT_PROFILE
         for raw, reason in ((log_line(OPENXR) * 2, "openxr_diagnostic_ambiguous"),

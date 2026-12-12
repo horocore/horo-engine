@@ -2024,6 +2024,14 @@ def package_log_evidence(log: str, process: DeployedProcess, after: int, through
             continue
         if tag != "HoroPackageQualification":
             continue
+        if "openxr" in categories and message.startswith("host-openxr "):
+            if "openxr" in evidence:
+                raise AndroidDeployError("openxr_diagnostic_ambiguous")
+            if priority != "I":
+                raise AndroidDeployError("openxr_diagnostic_invalid")
+            evidence["openxr"] = openxr_log_evidence(message)
+            latest["openxr"] = logged
+            continue
         if "openxrSession" in categories and message.startswith("host-openxr-session "):
             if "openxrSession" in evidence:
                 raise AndroidDeployError("openxr_session_diagnostic_ambiguous")
@@ -2067,12 +2075,6 @@ def package_log_evidence(log: str, process: DeployedProcess, after: int, through
             continue
         if "entry" in categories and message == DEPLOY_ENTRY_MARKER:
             evidence["entry"] = {"input": "accepted"}
-            continue
-        if "openxr" in categories and message.startswith("host-openxr "):
-            if "openxr" in evidence:
-                raise AndroidDeployError("openxr_diagnostic_ambiguous")
-            evidence["openxr"] = openxr_log_evidence(message)
-            latest["openxr"] = logged
             continue
         record_platform_transition(evidence, message, logged, categories, timeline)
         record_render_evidence(evidence, latest, message, logged, categories, timeline)
