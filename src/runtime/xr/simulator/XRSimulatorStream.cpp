@@ -306,11 +306,12 @@ namespace Horo::XR {
                 host.RevokeTracking();
                 return Result<XRSimulatorAdvance>::Failure(published.ErrorValue());
             }
-        // A replay can finish exactly as recorded by consuming a terminal loss event.
+        // A replay can finish exactly as recorded by consuming Idle or terminal loss.
         if (replay && scenario && cursor == scenario->Steps().size())
             EndCapture(scenario->Complete() ? XRSimulatorCaptureState::Complete : XRSimulatorCaptureState::Partial);
-        if (actual.session.state == XRSessionState::Lost) {
-            playback = XRSimulatorPlayback::Failed;
+        // Idle withdraws the published session, so only replacement can admit further simulator steps.
+        if (actual.session.state == XRSessionState::Inactive || actual.session.state == XRSessionState::Lost) {
+            playback = actual.session.state == XRSessionState::Inactive ? XRSimulatorPlayback::Stopped : XRSimulatorPlayback::Failed;
             EndCapture(XRSimulatorCaptureState::Partial);
         }
         return Result<XRSimulatorAdvance>::Success({actual, true, cursor, time});

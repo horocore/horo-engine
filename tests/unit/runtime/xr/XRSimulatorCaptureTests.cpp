@@ -384,6 +384,46 @@ namespace {
         CHECK(runtime->RecordedScenario().HasValue());
     }
 
+    TEST_CASE("Simulator Idle retires live and replay control admission at the final recorded step",
+              "[xr][simulator][capture][lifecycle]") {
+        auto runtime = Runtime();
+        const std::array steps{Event(XRSessionEvent::Stopping), Event(XRSessionEvent::Idle)};
+        const bool replay = GENERATE(false, true);
+        if (replay) {
+            REQUIRE(runtime->LoadScenario(Scenario(steps)).HasValue());
+            REQUIRE(runtime->Replay().HasValue());
+        }
+        const auto initial = runtime->Snapshot().session.session;
+        REQUIRE(runtime->ArmCapture().HasValue());
+        for (std::size_t index = 0; index < steps.size(); ++index) {
+            if (!replay)
+                REQUIRE(runtime->SetControls(steps[index]).HasValue());
+            const auto outcome = replay ? runtime->Tick(Cutoff(index + 1)) : runtime->Step(Cutoff(index + 1));
+            REQUIRE(outcome.HasValue());
+            REQUIRE(outcome.Value().consumed);
+        }
+
+        const auto terminal = runtime->Snapshot();
+        REQUIRE(terminal.session.state == XRSessionState::Inactive);
+        CHECK_FALSE(terminal.session.session.IsValid());
+        CHECK(terminal.playback == XRSimulatorPlayback::Stopped);
+        CHECK(runtime->Run().HasError());
+        CHECK(runtime->Pause().HasError());
+        CHECK(runtime->SetControls(Event(XRSessionEvent::Ready)).HasError());
+        CHECK_FALSE(runtime->Tick(Cutoff(3)).Value().consumed);
+        CHECK(runtime->Snapshot().cursor == steps.size());
+        const auto capture = runtime->RecordedScenario();
+        REQUIRE(capture.HasValue());
+        CHECK(capture.Value().Complete() == replay);
+        REQUIRE(capture.Value().Steps().size() == steps.size());
+        CHECK(capture.Value().Steps().back().event == XRSessionEvent::Idle);
+
+        REQUIRE(runtime->Reset().HasValue());
+        CHECK(runtime->Snapshot().session.session != initial);
+        REQUIRE(runtime->Step(Cutoff(1)).Value().consumed);
+        CHECK(runtime->Tracking() != nullptr);
+    }
+
     TEST_CASE("Simulator cannot overwrite an export while its playback is failed", "[xr][simulator][capture]") {
         auto runtime = Runtime();
         REQUIRE(runtime->ArmCapture().HasValue());
