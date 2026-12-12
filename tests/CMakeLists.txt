@@ -553,6 +553,7 @@ if (HORO_BUILD_INPUT_SDL3)
     horo_register_catch_test(HoroInputSdlTests LABELS "unit;input;sdl;headless")
 endif ()
 include(cmake/HoroNetworkCoreTests.cmake)
+include(cmake/HoroNetworkApplicationTests.cmake)
 
 add_test(NAME HoroNetworkChaosBoundaryTest COMMAND "${CMAKE_COMMAND}"
     "-DHORO_ENGINE_SOURCE_DIR=${PROJECT_SOURCE_DIR}"

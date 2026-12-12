@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <utility>
 
 namespace Horo::Application {
@@ -89,6 +92,98 @@ namespace Horo::Application {
                 return std::move(parsed).Value();
             }
         };
+
+        /** @brief A real staged tree with small, deterministic artifact contents. */
+        struct StagedPackage final {
+            std::filesystem::path root;
+            ReleaseArtifactManifest manifest;
+
+            static void Write(const std::filesystem::path &path, std::string_view bytes) {
+                std::ofstream output(path, std::ios::binary | std::ios::trunc);
+                output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+                output.close();
+                REQUIRE(output.good());
+            }
+
+            static ReleaseArtifactManifest Stage(Package &package, const std::filesystem::path &root) {
+                REQUIRE(std::filesystem::create_directories(root / "bin"));
+                for (auto &file : package.data.artifacts) {
+                    const std::string contents = package.data.build.value + file.path;
+                    file.size = contents.size();
+                    file.digest = ComputeSha256(std::as_bytes(std::span{contents}));
+                    Write(root / file.path, contents);
+                }
+                auto manifest = package.Freeze();
+                Write(root / ReleaseManifestFilename, manifest.CanonicalJson());
+                return manifest;
+            }
+
+            explicit StagedPackage(Package &package)
+                : root(std::filesystem::temp_directory_path() /
+                       ("horo network-" + package.data.build.value + "-" +
+                        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))),
+                  manifest(Stage(package, root)) {}
+
+            StagedPackage(const StagedPackage &) = delete;
+            StagedPackage &operator=(const StagedPackage &) = delete;
+
+            ~StagedPackage() {
+                std::error_code error;
+                std::filesystem::remove_all(root, error);
+            }
+
+            Result<VerifiedReleaseCandidate> Verify(IReleaseCandidateSmokeProbe &probe) const {
+                return VerifyReleaseCandidate(root, manifest, std::array{probe.Kind()}, nullptr, std::array{&probe});
+            }
+        };
+
+        /** @brief A separate, minimal host check for the first candidate in the pair. */
+        struct ArchiveCheck final : IReleaseCandidateSmokeProbe {
+            ReleaseCandidateSmokeKind Kind() const noexcept override {
+                return ReleaseCandidateSmokeKind::ArchiveReadable;
+            }
+
+            Result<void> Check(const std::filesystem::path &root, const ReleaseArtifactManifest &) override {
+                REQUIRE(std::ifstream(root / "assets.horo", std::ios::binary).good());
+                return Result<void>::Success();
+            }
+        };
+
+        TEST_CASE("Network compatibility smoke pins both artifact trees across verification order", "[network][schema][release][pair]") {
+            Package client(NetworkProjectRole::Client);
+            Package server(NetworkProjectRole::DedicatedServer);
+            StagedPackage left(client);
+            StagedPackage right(server);
+            ArchiveCheck archive;
+            const auto checked = left.Verify(archive);
+            REQUIRE(checked.HasValue());
+            NetworkReleaseCompatibilityProbe probe(server.Input(), client.Input(), left.manifest, checked.Value());
+            REQUIRE(probe.Kind() == ReleaseCandidateSmokeKind::Compatibility);
+            const auto verified = right.Verify(probe);
+            REQUIRE(verified.HasValue());
+            NetworkReleaseCompatibilityProbe reverse(client.Input(), server.Input(), right.manifest, verified.Value());
+            REQUIRE(left.Verify(reverse).HasValue());
+
+            SECTION("the peer archive changes after verification") {
+                StagedPackage::Write(left.root / "assets.horo", "changed");
+                RequireError(right.Verify(probe), NetworkErrors::NetworkTargetManifestInvalid);
+            }
+            SECTION("the peer receipt belongs to a different candidate") {
+                NetworkReleaseCompatibilityProbe wrong(server.Input(), client.Input(), left.manifest, verified.Value());
+                RequireError(right.Verify(wrong), NetworkErrors::NetworkTargetManifestInvalid);
+            }
+            SECTION("the local tree changes after verification") {
+                StagedPackage::Write(right.root / "bin/game", "changed");
+                REQUIRE(right.Verify(probe).HasError());
+                RequireError(left.Verify(reverse), NetworkErrors::NetworkTargetManifestInvalid);
+            }
+            SECTION("an individually valid replacement declares incompatible field semantics") {
+                Package incompatible(NetworkProjectRole::ListenServer, ReplicationCondition::OwnerOnly);
+                StagedPackage replacement(incompatible);
+                NetworkReleaseCompatibilityProbe mismatch(incompatible.Input(), client.Input(), left.manifest, checked.Value());
+                RequireError(replacement.Verify(mismatch), NetworkErrors::HandshakeIncompatible);
+            }
+        }
 
         TEST_CASE("Release schema evidence survives canonical packaging across compatible profiles", "[network][schema][release]") {
             Package client(NetworkProjectRole::Client);

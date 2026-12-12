@@ -131,4 +131,34 @@ namespace Horo::Application {
             return Invalid<NetworkSchemaDifference>();
         }
     }
+
+    /** @copydoc NetworkReleaseCompatibilityProbe::NetworkReleaseCompatibilityProbe */
+    NetworkReleaseCompatibilityProbe::NetworkReleaseCompatibilityProbe(NetworkSchemaReleaseInput candidate, NetworkSchemaReleaseInput peer,
+                                                                       ReleaseArtifactManifest manifest,
+                                                                       Release::VerifiedReleaseCandidate verified)
+        : candidate_(std::move(candidate)), peer_(std::move(peer)), manifest_(std::move(manifest)), verified_(std::move(verified)) {}
+
+    /** @copydoc NetworkReleaseCompatibilityProbe::Kind */
+    Release::ReleaseCandidateSmokeKind NetworkReleaseCompatibilityProbe::Kind() const noexcept {
+        return Release::ReleaseCandidateSmokeKind::Compatibility;
+    }
+
+    /** @copydoc NetworkReleaseCompatibilityProbe::Check */
+    Result<void> NetworkReleaseCompatibilityProbe::Check(const std::filesystem::path &, const ReleaseArtifactManifest &manifest) {
+        // A peer receipt binds the previous check, not the current contents of its staging directory.
+        try {
+            if (verified_.RevalidateTree(manifest_).HasError())
+                return Invalid<void>();
+        } catch (const std::exception &) {
+            return Invalid<void>();
+        }
+        const auto comparison = candidate_.selection.role == Network::NetworkProjectRole::Client
+                                    ? CompareNetworkSchemaReleases(candidate_, manifest, peer_, manifest_)
+                                    : CompareNetworkSchemaReleases(peer_, manifest_, candidate_, manifest);
+        if (comparison.HasError())
+            return Result<void>::Failure(comparison.ErrorValue());
+        if (comparison.Value().kind != Network::NetworkSchemaMismatch::None)
+            return Result<void>::Failure(MakeError(Network::NetworkErrors::HandshakeIncompatible));
+        return Result<void>::Success();
+    }
 }  // namespace Horo::Application

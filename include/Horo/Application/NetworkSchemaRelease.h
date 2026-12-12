@@ -6,7 +6,7 @@
  */
 
 #include "Horo/Network/NetworkSchemaManifest.h"
-#include "Horo/Release/ReleaseArtifactManifest.h"
+#include "Horo/Release/ReleaseCandidateVerification.h"
 
 namespace Horo::Application {
     /** @brief Trusted inputs for one product. Borrowed objects must remain unchanged throughout the call. */
@@ -43,4 +43,40 @@ namespace Horo::Application {
     [[nodiscard]] Result<Network::NetworkSchemaDifference> CompareNetworkSchemaReleases(
         const NetworkSchemaReleaseInput &client, const Release::ReleaseArtifactManifest &clientManifest,
         const NetworkSchemaReleaseInput &server, const Release::ReleaseArtifactManifest &serverManifest);
+
+    /**
+     * @brief Adapts the shared schema comparison to the release pipeline's Compatibility smoke slot.
+     *
+     * Install one probe per verification job. Both frozen inputs borrow host-owned immutable declarations
+     * that must outlive the job. The peer manifest and verification receipt are retained by value.
+     * The release owner chooses signing and other smoke requirements for both candidates.
+     */
+    class NetworkReleaseCompatibilityProbe final : public Release::IReleaseCandidateSmokeProbe {
+    public:
+        /** @brief Pin the opposing artifact for the duration of a client or server verification.
+         * @param candidate Expected declarations and target being checked by VerifyReleaseCandidate.
+         * @param peer Expected declarations and target of the previously verified opposite role.
+         * @param manifest Final canonical manifest for the opposite role.
+         * @param verified Independent tree verification evidence for that exact manifest.
+         */
+        NetworkReleaseCompatibilityProbe(NetworkSchemaReleaseInput candidate, NetworkSchemaReleaseInput peer,
+                                         Release::ReleaseArtifactManifest manifest, Release::VerifiedReleaseCandidate verified);
+
+        /** @brief Identifies the release smoke contract. @return Compatibility. */
+        [[nodiscard]] Release::ReleaseCandidateSmokeKind Kind() const noexcept override;
+
+        /** @brief Compare both products and revalidate the peer tree at the compatibility boundary.
+         * @param root Quiescent candidate location checked by the release verifier before and after the probe.
+         * @param manifest Candidate manifest supplied by the release verifier.
+         * @return Success only for compatible, current evidence. Errors expose no filesystem or credential data.
+         * @pre Call through VerifyReleaseCandidate, with both artifact trees quiescent.
+         */
+        [[nodiscard]] Result<void> Check(const std::filesystem::path &root, const Release::ReleaseArtifactManifest &manifest) override;
+
+    private:
+        NetworkSchemaReleaseInput candidate_;
+        NetworkSchemaReleaseInput peer_;
+        Release::ReleaseArtifactManifest manifest_;
+        Release::VerifiedReleaseCandidate verified_;
+    };
 }  // namespace Horo::Application

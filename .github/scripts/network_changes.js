@@ -2,14 +2,17 @@ const buildFiles = new Set([
   'CMakeLists.txt', 'CMakePresets.json', '.github/workflows/ci.yml',
   '.github/scripts/network_changes.js', 'tests/cmake/HoroCiSuites.cmake',
 ]);
-const networkDirectories = [
+const networkPrefixes = [
   'cmake/', '.github/actions/', 'include/Horo/Network/',
+  'apps/horo-engine/NetworkProductLaunch', 'apps/horo-engine/composition/network/',
+  'include/Horo/Application/Network', 'src/application/network/', 'tests/unit/application/Network',
+  'tests/cmake/HoroNetwork', 'tests/cmake/NetworkProduct', 'tests/cmake/RunNetwork',
   'src/runtime/networking/', 'tests/unit/runtime/networking/', 'tests/integration/network/',
 ];
 
 function affectsNetwork(path) {
   return typeof path === 'string' && (buildFiles.has(path) || path.endsWith('/CMakeLists.txt')
-    || networkDirectories.some(directory => path.startsWith(directory)));
+    || networkPrefixes.some(prefix => path.startsWith(prefix)));
 }
 
 /** Select optional checks from the event's commits, including renames. */
@@ -26,7 +29,8 @@ module.exports = async function networkChanged({ github, context, core }) {
     });
     // GitHub returns at most 300 files. Incomplete input must run the checks.
     if (!Array.isArray(data.files) || data.files.length >= 300) return true;
-    return data.files.some(file => affectsNetwork(file.filename) || affectsNetwork(file.previous_filename));
+    return data.files.some(file => typeof file?.filename !== 'string' || !file.filename
+      || affectsNetwork(file.filename) || affectsNetwork(file.previous_filename));
   } catch {
     core.warning('Change comparison unavailable; running network checks.');
     return true;

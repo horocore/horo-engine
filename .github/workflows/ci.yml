@@ -78,6 +78,9 @@ jobs:
       - name: Test Python tooling
         run: pytest tests/python/
 
+      - name: Test network change selection
+        run: node --test tests/javascript/network-changes.test.js
+
       - name: Test cache retention policy
         run: node --test tests/javascript/cache-retention.test.js tests/javascript/external-cache-policy.test.js
 
@@ -887,6 +890,10 @@ jobs:
         id: network_build
         if: ${{ !cancelled() && steps.network_configure.outcome == 'success' }}
         run: cmake --build --preset ci-network-gns
+
+      - name: Verify isolated network contracts without product or provider dependencies
+        if: ${{ !cancelled() && runner.os == 'Linux' && needs.tooling.outputs.network == 'true' && steps.cache.outcome == 'success' }}
+        run: cmake --workflow --preset ci-network-core
 
       - name: Verify network without production dependencies
         if: ${{ !cancelled() && runner.os == 'Linux' && needs.tooling.outputs.network == 'true' && steps.cache.outcome == 'success' }}

@@ -16,6 +16,16 @@ through its public link. The `network-core` profile builds contracts and policy
 without the Scene runtime or a native transport. Its tests use the deterministic
 Null transport when they need a backend.
 
+Run `cmake --workflow --preset ci-network-core` to configure, build and test
+the isolated profile used by Linux network CI. It checks target manifests,
+wire schema compatibility, deterministic delivery and transport selection.
+CTest writes `build/ci-network-core/ctest.xml` and fails on an empty suite.
+The CLI module test and CI both select `HORO_NETWORK_CORE_ONLY`. The full
+application graph separately verifies release archives and provider packages
+in `HoroNetworkSchemaReleaseTests` and `HoroNetworkTransportPackageTests`.
+These tests require application libraries and the extension fixtures. Neither
+the portable profile nor the package tests require a live server.
+
 Future Character replication/rollback must consume
 [ADR-092](../../adr/092-character-controller-determinism-and-state-composition.md)'s
 canonical typed state/codec rather than defining another authoritative Character
@@ -1709,6 +1719,17 @@ transport requirements and compares the full wire digests through their componen
 identities. Diagnostics carry stable schema/field or RPC/parameter IDs. No rebuild,
 backend activation or execution of gameplay adapters is needed. The adapter is
 opt-in. Existing standalone release profiles do not acquire a network dependency.
+
+For a release job requiring paired compatibility, install one
+`NetworkReleaseCompatibilityProbe` in the release verifier's `Compatibility`
+slot. Supply both frozen inputs, the peer manifest and its independently
+verified candidate. Either product can be checked first. Keep both roots
+quiescent. The verifier checks the current tree around the smoke call and
+the probe rechecks the peer tree against the retained receipt. A stale peer
+fails with `NetworkTargetManifestInvalid` and incompatible declarations fail
+with `HandshakeIncompatible`. Use the pure comparison for component details.
+The existing release host owns signing requirements, progress, cancellation
+and publication. This check starts no processes and opens no network links.
 
 ### Optional transport adapter package (NET-009.7)
 

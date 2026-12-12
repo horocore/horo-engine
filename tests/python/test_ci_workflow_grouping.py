@@ -161,6 +161,8 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroMaterialBindingTests", "HoroMaterialBindingPublicHeaderConsumer",
     "HoroMultiviewSceneExtractionPublicHeaderConsumer",
     "HoroReplicationStateCodecTests", "HoroAudioApiTests", "HoroAudioSceneModelTests",
+    "HoroNetworkSchemaReleaseTests", "HoroNetworkSchemaReleasePublicHeaderConsumer",
+    "HoroNetworkTransportPackageTests", "HoroNetworkTransportPackagePublicHeaderConsumer",
     "HoroNetworkDebuggerTests", "HoroNetworkDebuggerPublicHeaderConsumer",
     "HoroPlayTopologyTests", "HoroPlayTopologyPublicHeaderConsumer",
     "HoroTerrainAuthoringTests", "HoroTerrainAuthoringPublicHeaderConsumer",
@@ -1393,6 +1395,24 @@ def test_shader_job_keeps_vulkan_native_commands_in_the_same_build() -> None:
     assert "add_test(NAME HoroVulkanCommandExecutionSmoke COMMAND HoroVulkanCommandExecutionSmoke)" in tests_cmake
     assert 'add_test(NAME HoroVulkanVfxGpuParity COMMAND HoroVulkanCommandExecutionSmoke "[vfx-parity]")' in tests_cmake
     assert 'FAIL_REGULAR_EXPRESSION "Validation Error;VUID-"' in tests_cmake
+
+
+def test_network_core_workflow_keeps_the_portable_cli_profile_isolated() -> None:
+    name = "ci-network-core"
+    configuration = preset("configurePresets", name)
+    assert configuration["inherits"] == "ci-network-base"
+    assert configuration["cacheVariables"]["HORO_NETWORK_CORE_ONLY"] == "ON"
+    assert configuration["cacheVariables"]["HORO_BUILD_NETWORK_GNS"] == "OFF"
+    assert preset("buildPresets", name)["configurePreset"] == name
+    tests = preset("testPresets", name)
+    assert tests["configurePreset"] == name
+    assert tests["inherits"] == "ci-test-base"
+    assert tests["output"]["outputJUnitFile"].endswith("/ci-network-core/ctest.xml")
+    assert preset("workflowPresets", name)["steps"] == [
+        {"type": kind, "name": name} for kind in ("configure", "build", "test")
+    ]
+    assert "run: cmake --workflow --preset ci-network-core" in WORKFLOW
+    assert "run: node --test tests/javascript/network-changes.test.js" in WORKFLOW
 
 
 def test_required_checks_and_sdl_composition_are_preserved() -> None:
