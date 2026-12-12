@@ -606,6 +606,14 @@ target_compile_features(HoroNetworkDebuggerPublicHeaderConsumer PRIVATE cxx_std_
 target_link_libraries(HoroNetworkDebuggerPublicHeaderConsumer PRIVATE HoroEngine::NetworkDebuggerApplication)
 add_test(NAME HoroNetworkDebuggerPublicHeaderConsumer COMMAND HoroNetworkDebuggerPublicHeaderConsumer)
 
+add_executable(HoroNetworkInputHistoryTests unit/runtime/networking/NetworkInputHistoryTests.cpp)
+target_link_libraries(HoroNetworkInputHistoryTests PRIVATE HoroEngine::NetworkInputHistory)
+horo_register_catch_test(HoroNetworkInputHistoryTests LABELS "unit;network;headless")
+add_executable(HoroNetworkInputHistoryContractConsumer support/NetworkInputHistoryPublicHeaderConsumer.cpp)
+target_link_libraries(HoroNetworkInputHistoryContractConsumer PRIVATE HoroEngine::NetworkInputHistory)
+add_test(NAME HoroNetworkInputHistoryContractConsumer COMMAND HoroNetworkInputHistoryContractConsumer)
+set_tests_properties(HoroNetworkInputHistoryContractConsumer PROPERTIES LABELS "unit;network;headless")
+
 add_executable(HoroNetworkRuntimeTests
         unit/runtime/networking/AdmissionProtectionTests.cpp
         unit/runtime/networking/InboundMessageDispatcherTests.cpp

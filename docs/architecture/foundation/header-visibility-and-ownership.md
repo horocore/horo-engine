@@ -1616,6 +1616,14 @@ the buffer on scope or epoch replacement. No caller migration or writes to Scene
 or simulation are required. The mode header consumer and runtime tests cover
 this presentation-only API.
 
+## NET-005.3 Input history boundary
+
+`HoroEngine::NetworkInputHistory` owns `Horo/Network/NetworkInputHistory.h`
+and depends on NetworkApi and Input. Hosts opt in explicitly to exchange
+canonical gameplay input frames. Existing NetworkRuntime callers acquire no
+new Input dependency. The input history tests and standalone header consumer
+verify this boundary.
+
 ## NET-005.2 Fixed-Tick Alignment Boundary
 
 `HoroEngine::NetworkRuntime` solely owns the additive public

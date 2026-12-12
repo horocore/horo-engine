@@ -1,0 +1,305 @@
+#include "Horo/Network/NetworkInputHistory.h"
+#include "NetworkTestUtils.h"
+
+#include <array>
+#include <catch2/catch_test_macros.hpp>
+#include <limits>
+#include <thread>
+#include <vector>
+
+namespace Horo::Network {
+    using TestSupport::Id;
+    using TestSupport::RequireError;
+
+    namespace {
+        /** @brief Two different local connections sharing a server-issued input grant. */
+        NetworkInputGrant Grant(const ReplicationExecutionRole role, const Input::SimulationTick first = 41) {
+            const bool client = role == ReplicationExecutionRole::AutonomousClient;
+            const auto player = Id<NetworkPeerId>(3);
+            ReplicationRoleBinding binding{Id<ReplicationRoleRevision>(5),
+                                           Id<NetworkSessionGeneration>(7),
+                                           NetworkObjectId::Create(Id<ReplicationAuthorityEpoch>(11), 9, 2).Value(),
+                                           Id<ReplicationSchemaId>(15),
+                                           {1, 0},
+                                           role,
+                                           client ? std::optional{player} : std::nullopt,
+                                           player};
+            return {binding,
+                    TestSupport::Connection(client ? 1 : 7),
+                    TestSupport::Session(client ? 6 : 8),
+                    client ? Id<NetworkPeerId>(13) : player,
+                    Id<NetworkInputStreamId>(17),
+                    TestSupport::WireIdentity<MessageSchemaId>(19),
+                    first};
+        }
+
+        /** @brief Captured edges and signed axes retained even when a batch is retransmitted. */
+        Input::GameplayInputFrame Frame(const Input::SimulationTick tick) {
+            return {tick, 0.25F, -0.5F, 2.0F, -1.5F, true, false, true, true, false};
+        }
+
+        /** @brief Caller-owned fake link with explicit delivery, drop, delay and duplication. */
+        struct Link {
+            NetworkInputGrant local = Grant(ReplicationExecutionRole::AutonomousClient);
+            NetworkInputGrant remote = Grant(ReplicationExecutionRole::AuthorityServer);
+            NetworkInputHistory client = NetworkInputHistory::Create(local, {4, 2}).Value();
+            NetworkInputHistory server = NetworkInputHistory::Create(remote, {4, 2}).Value();
+
+            std::vector<std::byte> Send(Input::SimulationTick first) {
+                std::vector<std::byte> bytes(MaximumNetworkInputPacketBytes);
+                const auto encoded = client.EncodeBatch(local, first, bytes);
+                REQUIRE(encoded.HasValue());
+                bytes.resize(encoded.Value());
+                return bytes;
+            }
+
+            std::vector<std::byte> Receipt() {
+                std::vector<std::byte> bytes(MaximumNetworkInputPacketBytes);
+                const auto encoded = server.EncodeAcknowledgement(remote, bytes);
+                REQUIRE(encoded.HasValue());
+                bytes.resize(encoded.Value());
+                return bytes;
+            }
+        };
+    }  // namespace
+
+    TEST_CASE("Network input resends preserve tick identity and only one command is consumed per player tick", "[network][input]") {
+        Link link;
+        auto frame = Frame(41);
+        REQUIRE(link.client.Record(link.local, frame).Value() == NetworkInputRecordStatus::Queued);
+        frame.jumpPressed = false;
+        const auto lost = link.Send(41);
+        RequireError(link.client.Record(link.local, frame), NetworkErrors::MessageDeliveryOutOfOrder);
+        RequireError(link.client.Record(link.local, Frame(43)), NetworkErrors::MessageDeliveryOutOfOrder);
+        REQUIRE(link.client.Record(link.local, Frame(42)).HasValue());
+        REQUIRE(link.client.Record(link.local, Frame(43)).HasValue());
+        const auto delayed = link.Send(41);
+        const auto newer = link.Send(43);
+        REQUIRE(link.server.ReceiveBatch(link.remote, newer).Value() == 1);
+        REQUIRE(link.server.ReceiveBatch(link.remote, delayed).Value() == 2);
+        REQUIRE(link.server.ReceiveBatch(link.remote, lost).Value() == 0);
+        RequireError(link.server.Consume(link.remote, 42), NetworkErrors::MessageDeliveryOutOfOrder);
+        const auto first = link.server.Consume(link.remote, 41).Value();
+        REQUIRE_FALSE(first.missing);
+        REQUIRE(first.sequence == 1);
+        REQUIRE(first.frame == Frame(41));
+        RequireError(link.server.Consume(link.remote, 41), NetworkErrors::MessageDeliveryOutOfOrder);
+        REQUIRE(link.server.ReceiveBatch(link.remote, delayed).Value() == 0);
+        const auto receipt = link.Receipt();
+        REQUIRE(link.server.Consume(link.remote, 42).Value().frame == Frame(42));
+        const auto cumulative = link.Receipt();
+        const auto ack = link.client.Acknowledge(link.local, cumulative).Value();
+        REQUIRE(ack.throughTick == 42);
+        REQUIRE(ack.sequence == 2);
+        REQUIRE_FALSE(ack.correctionRequired);
+        RequireError(link.client.Acknowledge(link.local, receipt), NetworkErrors::MessageDeliveryOutOfOrder);
+        RequireError(link.client.Acknowledge(link.local, cumulative), NetworkErrors::MessageDeliveryDuplicate);
+        std::array<std::byte, MaximumNetworkInputPacketBytes> bytes;
+        RequireError(link.client.EncodeBatch(link.local, 42, bytes), NetworkErrors::MessageDeliveryExpired);
+        REQUIRE(link.Send(43) == newer);
+    }
+
+    TEST_CASE("Network input gaps produce neutral commands and a cumulative correction even after ack loss", "[network][input]") {
+        Link link;
+        for (auto tick : {41, 42, 43})
+            REQUIRE(link.client.Record(link.local, Frame(tick)).HasValue());
+        const auto delayed = link.Send(41);
+        REQUIRE(link.server.ReceiveBatch(link.remote, link.Send(42)).Value() == 2);
+        const auto gap = link.server.Consume(link.remote, 41).Value();
+        REQUIRE(gap.missing);
+        REQUIRE(gap.frame == Input::GameplayInputFrame{41});
+        REQUIRE(link.server.ReceiveBatch(link.remote, delayed).Value() == 0);
+        REQUIRE(link.server.Consume(link.remote, 42).Value().frame == Frame(42));
+        const auto ack = link.client.Acknowledge(link.local, link.Receipt()).Value();
+        REQUIRE(ack.latestMissingTick == 41);
+        REQUIRE(ack.correctionRequired);
+        REQUIRE(link.server.Consume(link.remote, 43).Value().frame == Frame(43));
+        REQUIRE_FALSE(link.client.Acknowledge(link.local, link.Receipt()).Value().correctionRequired);
+    }
+
+    TEST_CASE("Network input history overflow terminally requires an authoritative resync", "[network][input]") {
+        Link link;
+        for (auto tick : {41, 42, 43, 44})
+            REQUIRE(link.client.Record(link.local, Frame(tick)).Value() == NetworkInputRecordStatus::Queued);
+        const auto old = link.Send(41);
+        REQUIRE(link.client.Record(link.local, Frame(45)).Value() == NetworkInputRecordStatus::ResyncRequired);
+        std::array<std::byte, MaximumNetworkInputPacketBytes> bytes;
+        RequireError(link.client.EncodeBatch(link.local, 41, bytes), NetworkErrors::MessageDeliveryTerminal);
+        RequireError(link.client.Record(link.local, Frame(45)), NetworkErrors::MessageDeliveryTerminal);
+        REQUIRE(link.server.Shutdown().HasValue());
+        REQUIRE(link.server.Shutdown().HasValue());
+        RequireError(link.server.ReceiveBatch(link.remote, old), NetworkErrors::MessageDeliveryTerminal);
+        link.remote.stream = Id<NetworkInputStreamId>(18);
+        auto replacement = NetworkInputHistory::Create(link.remote, {4, 2}).Value();
+        RequireError(replacement.ReceiveBatch(link.remote, old), NetworkErrors::ReplicationWorldStale);
+        REQUIRE(replacement.Consume(link.remote, 41).Value().missing);
+    }
+
+    TEST_CASE("Network input rejects invalid grants, non-owner calls and stale bindings before consumption", "[network][input]") {
+        Link link;
+        for (const NetworkInputLimits limits : {NetworkInputLimits{0, 0},
+                                                {1, 0},
+                                                {1, 2},
+                                                {MaximumNetworkInputWindow + 1, 1},
+                                                {MaximumNetworkInputWindow, MaximumNetworkInputBatch + 1}})
+            RequireError(NetworkInputHistory::Create(link.local, limits), NetworkErrors::TransportBudgetInvalid);
+        auto foreign = link.remote;
+        foreign.remote = Id<NetworkPeerId>(8);
+        RequireError(NetworkInputHistory::Create(foreign, {1, 1}), NetworkErrors::ReplicationAuthorityDenied);
+        auto simulated = link.local;
+        simulated.binding.role = ReplicationExecutionRole::SimulatedClient;
+        simulated.binding.autonomousOwner.reset();
+        RequireError(NetworkInputHistory::Create(simulated, {1, 1}), NetworkErrors::ReplicationAuthorityDenied);
+        RequireError(link.server.Record(link.remote, Frame(41)), NetworkErrors::ReplicationAuthorityDenied);
+        RequireError(link.client.Consume(link.local, 41), NetworkErrors::ReplicationAuthorityDenied);
+
+        REQUIRE(link.client.Record(link.local, Frame(41)).HasValue());
+        const auto original = link.Send(41);
+        RequireError(link.server.ReceiveBatch(foreign, original), NetworkErrors::ReplicationWorldStale);
+        REQUIRE(link.server.ReceiveBatch(link.remote, original).Value() == 1);
+        auto changed = link.remote;
+        changed.binding.revision = Id<ReplicationRoleRevision>(7);
+        RequireError(link.server.Consume(changed, 41), NetworkErrors::ReplicationWorldStale);
+        auto afterTransfer = NetworkInputHistory::Create(changed, {4, 2}).Value();
+        RequireError(afterTransfer.ReceiveBatch(changed, original), NetworkErrors::ReplicationWorldStale);
+        changed = link.remote;
+        changed.admission = TestSupport::Session(9);
+        RequireError(link.server.Consume(changed, 41), NetworkErrors::ReplicationWorldStale);
+        changed = link.remote;
+        changed.connection = TestSupport::Connection(8);
+        RequireError(link.server.Consume(changed, 41), NetworkErrors::ReplicationWorldStale);
+        changed = link.remote;
+        changed.binding.object = changed.binding.object.NextGeneration().Value();
+        auto afterReuse = NetworkInputHistory::Create(changed, {4, 2}).Value();
+        RequireError(afterReuse.ReceiveBatch(changed, original), NetworkErrors::ReplicationWorldStale);
+        const auto offThread = [&] {
+            auto result = Result<NetworkInputDecision>::Success({});
+            std::thread worker([&] {
+                result = link.server.Consume(link.remote, 41);
+            });
+            worker.join();
+            return result;
+        }();
+        RequireError(offThread, NetworkErrors::ReplicationRoleWrongThread);
+        REQUIRE(link.server.Consume(link.remote, 41).Value().frame == Frame(41));
+    }
+
+    TEST_CASE("Network input malformed and conflicting batch suffixes never admit a prefix", "[network][input]") {
+        Link link;
+        auto invalid = Frame(41);
+        invalid.moveY = std::numeric_limits<float>::quiet_NaN();
+        RequireError(link.client.Record(link.local, invalid), NetworkErrors::MessageEnvelopeInvalid);
+        REQUIRE(link.client.Record(link.local, Frame(41)).HasValue());
+        REQUIRE(link.client.Record(link.local, Frame(42)).HasValue());
+        const auto valid = link.Send(41);
+        for (std::size_t n = 0; n < valid.size(); ++n)
+            RequireError(link.server.ReceiveBatch(link.remote, std::span{valid}.first(n)), NetworkErrors::MessageEnvelopeInvalid);
+        auto malformed = valid;
+        malformed.push_back(std::byte{});
+        RequireError(link.server.ReceiveBatch(link.remote, malformed), NetworkErrors::MessageEnvelopeInvalid);
+        malformed = valid;
+        malformed.back() |= std::byte{0x80};
+        RequireError(link.server.ReceiveBatch(link.remote, malformed), NetworkErrors::MessageEnvelopeInvalid);
+        malformed = valid;
+        malformed[79] = std::byte{0};  // sequence zero
+        RequireError(link.server.ReceiveBatch(link.remote, malformed), NetworkErrors::MessageEnvelopeInvalid);
+        malformed = valid;
+        malformed[80] = std::byte{0xff};  // invalid count
+        RequireError(link.server.ReceiveBatch(link.remote, malformed), NetworkErrors::MessageEnvelopeInvalid);
+        malformed = valid;
+        malformed[98] = std::byte{0x7f};
+        malformed[99] = std::byte{0x80};  // second frame's moveX = +infinity
+        RequireError(link.server.ReceiveBatch(link.remote, malformed), NetworkErrors::MessageEnvelopeInvalid);
+        REQUIRE(link.server.ReceiveBatch(link.remote, link.Send(42)).Value() == 1);
+        malformed = valid;
+        malformed.back() ^= std::byte{1};
+        RequireError(link.server.ReceiveBatch(link.remote, malformed), NetworkErrors::MessageDeliveryDuplicate);
+        REQUIRE(link.server.Consume(link.remote, 41).Value().missing);
+        REQUIRE(link.server.Consume(link.remote, 42).Value().frame == Frame(42));
+    }
+
+    TEST_CASE("Network input receipts never release a future, foreign or contradictory prefix", "[network][input]") {
+        Link link;
+        std::array<std::byte, 8> shortOutput{};
+        RequireError(link.server.EncodeAcknowledgement(link.remote, shortOutput), NetworkErrors::MessageDeliveryOutOfOrder);
+        REQUIRE(link.server.Consume(link.remote, 41).Value().missing);
+        RequireError(link.server.EncodeAcknowledgement(link.remote, shortOutput), NetworkErrors::MessageEnvelopeCapacityExceeded);
+        const auto receipt = link.Receipt();
+        RequireError(link.client.Acknowledge(link.local, receipt), NetworkErrors::MessageDeliveryOutOfOrder);
+        REQUIRE(link.client.Record(link.local, Frame(41)).HasValue());
+        RequireError(link.client.EncodeBatch(link.local, 41, shortOutput), NetworkErrors::MessageEnvelopeCapacityExceeded);
+        REQUIRE(shortOutput == std::array<std::byte, 8>{});
+        const auto original = link.Send(41);
+        for (std::size_t n = 0; n < receipt.size(); ++n)
+            RequireError(link.client.Acknowledge(link.local, std::span{receipt}.first(n)), NetworkErrors::MessageEnvelopeInvalid);
+        auto changed = receipt;
+        changed[9] ^= std::byte{1};  // foreign session
+        RequireError(link.client.Acknowledge(link.local, changed), NetworkErrors::ReplicationWorldStale);
+        changed = receipt;
+        changed.back() = std::byte{42};  // missing tick beyond this decision
+        RequireError(link.client.Acknowledge(link.local, changed), NetworkErrors::MessageEnvelopeInvalid);
+        REQUIRE(link.Send(41) == original);
+        REQUIRE(link.client.Acknowledge(link.local, receipt).Value().correctionRequired);
+        changed = receipt;
+        changed.back() = std::byte{};  // same decision tick, contradictory cumulative evidence
+        RequireError(link.client.Acknowledge(link.local, changed), NetworkErrors::MessageEnvelopeInvalid);
+        REQUIRE(link.client.Record(link.local, Frame(42)).HasValue());
+        REQUIRE(link.server.Consume(link.remote, 42).Value().missing);
+        changed = link.Receipt();
+        changed.back() = std::byte{};  // forget already acknowledged gap
+        RequireError(link.client.Acknowledge(link.local, changed), NetworkErrors::MessageEnvelopeInvalid);
+        REQUIRE(link.client.Acknowledge(link.local, link.Receipt()).Value().correctionRequired);
+    }
+
+    TEST_CASE("Network input wraps ring storage without wrapping the tick or sequence", "[network][input]") {
+        Link link;
+        for (Input::SimulationTick tick = 41; tick < 61; ++tick) {
+            REQUIRE(link.client.Record(link.local, Frame(tick)).HasValue());
+            const auto sent = link.Send(tick);
+            REQUIRE(link.server.ReceiveBatch(link.remote, sent).Value() == 1);
+            REQUIRE(link.server.Consume(link.remote, tick).Value().frame == Frame(tick));
+            REQUIRE(link.client.Acknowledge(link.local, link.Receipt()).Value().sequence == tick - 40);
+        }
+        constexpr auto last = std::numeric_limits<Input::SimulationTick>::max();
+        auto local = Grant(ReplicationExecutionRole::AutonomousClient, last - 1);
+        auto remote = Grant(ReplicationExecutionRole::AuthorityServer, last - 1);
+        auto client = NetworkInputHistory::Create(local, {2, 2}).Value();
+        auto server = NetworkInputHistory::Create(remote, {2, 2}).Value();
+        REQUIRE(client.Record(local, Frame(last - 1)).HasValue());
+        REQUIRE(client.Record(local, Frame(last)).HasValue());
+        RequireError(client.Record(local, Frame(0)), NetworkErrors::MessageDeliveryOutOfOrder);
+        std::array<std::byte, MaximumNetworkInputPacketBytes> bytes;
+        const auto size = client.EncodeBatch(local, last - 1, bytes).Value();
+        REQUIRE(server.ReceiveBatch(remote, std::span{bytes}.first(size)).Value() == 2);
+        REQUIRE(server.Consume(remote, last - 1).Value().frame == Frame(last - 1));
+        REQUIRE(server.Consume(remote, last).Value().frame == Frame(last));
+        RequireError(server.Consume(remote, 0), NetworkErrors::MessageDeliveryOutOfOrder);
+        const auto count = server.EncodeAcknowledgement(remote, bytes).Value();
+        REQUIRE(client.Acknowledge(local, std::span{bytes}.first(count)).Value().throughTick == last);
+    }
+
+    TEST_CASE("Network input v1 uses canonical binary32 rows and checks the full lookahead window", "[network][input]") {
+        Link link;
+        auto frame = Frame(41);
+        frame.lookX = -0.0F;
+        frame.interactPressed = true;
+        frame.moveReleased = true;
+        REQUIRE(link.client.Record(link.local, frame).HasValue());
+        const auto first = link.Send(41);
+        REQUIRE(first.size() == 98);
+        constexpr std::array<unsigned char, 17> golden{0x3e, 0x80, 0, 0, 0xbf, 0, 0, 0, 0, 0, 0, 0, 0xbf, 0xc0, 0, 0, 0x1f};
+        for (std::size_t i = 0; i < golden.size(); ++i)
+            REQUIRE(first[81 + i] == static_cast<std::byte>(golden[i]));
+        auto malformed = first;
+        malformed[89] = std::byte{0x80};  // negative zero
+        RequireError(link.server.ReceiveBatch(link.remote, malformed), NetworkErrors::MessageEnvelopeInvalid);
+        REQUIRE(link.server.ReceiveBatch(link.remote, first).Value() == 1);
+        for (auto tick : {42, 43, 44})
+            REQUIRE(link.client.Record(link.local, Frame(tick)).HasValue());
+        auto smallWindow = NetworkInputHistory::Create(link.remote, {3, 2}).Value();
+        const auto delayed = link.Send(43);
+        RequireError(smallWindow.ReceiveBatch(link.remote, delayed), NetworkErrors::MessageDeliveryOutOfOrder);
+        REQUIRE(smallWindow.Consume(link.remote, 41).Value().missing);
+        REQUIRE(smallWindow.ReceiveBatch(link.remote, delayed).Value() == 2);
+    }
+}  // namespace Horo::Network

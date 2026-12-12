@@ -1,0 +1,79 @@
+# Tick-addressed gameplay input
+
+[NET-005.3](https://github.com/horocore/horo-engine/issues/1144) provides an
+opt-in command ledger for the [prediction boundary](multiplayer-replication-architecture.md#prediction-and-reconciliation-boundary).
+Hosts link `HoroEngine::NetworkInputHistory` and include
+`Horo/Network/NetworkInputHistory.h`. Existing NetworkRuntime callers require
+no migration. A non-predicted composition creates no ledger.
+
+## Activation and lifecycle
+
+A host composes one ledger per admitted player stream on the fixed-tick owner
+thread. The server grants a fresh non-zero stream ID, first positive simulation
+tick, negotiated command schema and window limits. Both endpoints pin the same
+session, object occurrence, ownership revision and autonomous peer. Local
+connection and admission generations come from each endpoint's active session.
+The host supplies current grant evidence for every operation, including the
+authenticated caller on packet receipt. It must revoke the ledger at disconnect,
+ownership change, object retirement, scene travel, resync or shutdown. A new
+activation needs a fresh grant even when the object and connection survive.
+
+Payloads travel inside the host's authenticated, schema-registered message lane.
+The host owns caller admission, direction, rate and byte budgets, scheduling and
+transport. A packet cannot establish a grant. Gameplay still validates the
+semantics of the command before applying any authoritative state change.
+
+## Fixed-tick flow
+
+1. The client records each [GameplayInputFrame](input-architecture.md) from
+   the existing builder once, including neutral ticks. Sequence one corresponds
+   to the first granted tick. Every successor advances tick and sequence by one.
+   A repeated clock projection creates no extra input.
+2. The client calls `EncodeBatch` with a pending tick. The result contains that
+   tick and its available contiguous successors up to the batch bound. The host
+   may resend any retained suffix after loss. Encoding and transport success
+   release no history.
+3. `ReceiveBatch` accepts reordered batches within the forward window. A
+   conflicting buffered command, invalid row or overrun rejects the entire
+   batch before publication. Exact duplicates and already decided ticks add
+   nothing. The server calls `Consume` once for the next scheduled tick.
+   Missing input yields a neutral frame and a gap flag. A late packet cannot
+   repeat a gameplay edge or rewind that decision.
+4. `EncodeAcknowledgement` covers every decision through the most recent
+   consumed tick. The latest missing tick persists across receipt loss.
+   `Acknowledge` releases only a consistent prefix through an already produced
+   tick. It requests correction for a newly acknowledged gap, once per accepted
+   prefix. A future receipt cannot release unproduced input. The host owns
+   correction and recovery if the clocks cannot converge within the window.
+
+History storage is allocated once for 1–256 consecutive ticks. The same bound
+limits pending age in simulation ticks and server lookahead. Each packet has
+1–16 commands at most, bounded by the window. Client overflow clears the ledger
+and returns `ResyncRequired`. Per [ADR-100](../../adr/100-prediction-capability-tiers-and-determinism-policy.md),
+the host discards the candidate and resumes authoritative state until a fresh
+stream is acknowledged. No checkpoint, restore or replay owner is created here.
+
+## Payload version 1
+
+All integers and binary32 bit patterns use big-endian byte order. Every payload
+starts with 64 bytes in this order.
+
+| Field | Width in bytes |
+|---|---:|
+| Version, kind (1 batch, 2 receipt) | 1 each |
+| Session, authority epoch, object slot | 8 each |
+| Object generation | 4 |
+| Role revision, autonomous owner, input stream | 8 each |
+| Message schema | 2 |
+| First granted tick | 8 |
+
+A batch carries its first tick and sequence (8 bytes each), a one-byte count and
+17 bytes per frame. Each frame carries finite move X/Y and look X/Y axes with
+positive zero as the sole zero encoding. Flag bits 0–4 encode jump pressed,
+interact pressed, move down, move pressed and move released. Higher bits must
+be zero. Ticks and sequences advance implicitly across rows. The maximum batch
+payload is 353 bytes.
+
+A receipt carries the cumulative tick, matching sequence and last missing tick
+(8 bytes each, 88 bytes overall). Zero means no missing tick. Both layouts
+require exact sizes. Neither accepts counter wrap.

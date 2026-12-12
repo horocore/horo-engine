@@ -638,6 +638,9 @@ horo_configure_target_header_boundary(HoroNetworkApi PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroNetworkTransportPolicy PUBLIC_HEADERS
     Horo/Network/TransportBackendComposition.h
 )
+horo_configure_target_header_boundary(HoroNetworkInputHistory PUBLIC_HEADERS
+    Horo/Network/NetworkInputHistory.h
+)
 horo_configure_target_header_boundary(HoroNetworkRuntime PUBLIC_HEADERS
     Horo/Network/AdmissionProtection.h
     Horo/Network/NetworkAdmissionController.h
