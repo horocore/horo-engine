@@ -172,6 +172,7 @@ namespace Horo::Input {
         std::uint64_t compositionRevision{0}; /**< Advances on native pre-edit updates and cancellation. */
         ModifierState modifiers{};
         WindowInputState window{};
+        bool focusLostThisFrame{}; /**< A later focus gain in this collection cannot restore the prior text owner. */
 
         std::array<SensorSample, static_cast<std::size_t>(SensorKind::Count)> sensors{}; /**< Owned permission-filtered sensor evidence. */
         std::optional<InputSampleTime> sampleTime; /**< Exact host sample boundary; never synthesized from physical transitions. */

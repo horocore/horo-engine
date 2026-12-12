@@ -245,9 +245,10 @@ The Input router grants text focus to one eligible GUI, modal, or native-dialog
 context. Committed text is taken at most once in its collection frame; a context
 without text focus, including gameplay, cannot take it. A text-focus transfer,
 context destruction, window-focus loss, or modal preemption cancels the old
-pre-edit and discards already-collected committed text for that frame. Pre-edit
-is never copied to the new owner: only a subsequent native composition update
-can establish it there. A native commit clears the previous pre-edit. The raw
+pre-edit and discards already-collected committed text for that frame. Regaining
+window focus in the same collection still requires an explicit text-focus grant.
+Only a subsequent native composition update can establish pre-edit for the new
+owner. A native commit clears the previous pre-edit. The raw
 snapshot remains immutable evidence, not permission to deliver text to a widget.
 
 SDL hosts that own their own text surfaces start native text input and update its

@@ -1116,7 +1116,7 @@ namespace Horo::Input {
                     impl_->previousPlayerDevices[*player] = pad.id;
         impl_->textFocus.served = false;
         impl_->textFocus.blockedFrame = false;
-        if (!snapshot.window.focused) {
+        if (!snapshot.window.focused || snapshot.focusLostThisFrame) {
             impl_->textFocus.focusToken = 0;
             impl_->textFocus.minimumCompositionRevision = snapshot.compositionRevision + 1;
             impl_->textFocus.blockedFrame = true;

@@ -123,6 +123,7 @@ namespace Horo::Input {
         next.frame = frame;
         next.sampleTime = sampleTime;
         next.text.clear();
+        next.focusLostThisFrame = false;
         next.pointer.deltaX = 0.0F;
         next.pointer.deltaY = 0.0F;
         next.pointer.wheelX = 0.0F;
@@ -307,6 +308,7 @@ namespace Horo::Input {
 
     void RawInputCollector::SetWindowState(const WindowInputState state) noexcept {
         auto &snapshot = impl_->snapshots[impl_->write];
+        snapshot.focusLostThisFrame |= !state.focused;
         snapshot.window = state;
         if (!state.focused)
             Neutralize();

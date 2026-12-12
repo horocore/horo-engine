@@ -78,6 +78,51 @@ namespace {
         REQUIRE_FALSE(InputAdapter::DeliverFocusedText(input.Router(), ui, first, firstSource, 3).Value().has_value());
     }
 
+    TEST_CASE("Window focus regained within one collection cannot restore a text control's IME session",
+              "[unit][runtime][input][text][ui]") {
+        Input::InputService input;
+        auto ui = input.Router().PushContext(Input::InputContextId{"runtime.ui.text"}, Input::InputContextKind::FocusedGuiWidget);
+        REQUIRE(input.Router().FocusText(ui));
+        const auto source = Source(3);
+        auto control = TextControl(source);
+        Focus(control, source);
+
+        input.BeginFrame(1);
+        input.Collector().SetTextComposition("original", 0, 3);
+        static_cast<void>(input.CommitFrame());
+        const auto initial = InputAdapter::DeliverFocusedText(input.Router(), ui, control, source, 2);
+        REQUIRE(initial.HasValue());
+        REQUIRE(initial.Value().has_value());
+        CHECK(initial.Value()->composition.text == "original");
+
+        input.BeginFrame(2);
+        input.Collector().SetWindowState({.focused = false});
+        input.Collector().SetWindowState({.focused = true});
+        input.Collector().AppendText("unowned");
+        input.Collector().SetTextComposition("unowned preedit", 0, 1);
+        REQUIRE(input.CommitFrame().window.focused);
+        const auto interrupted = InputAdapter::DeliverFocusedText(input.Router(), ui, control, source, 2);
+        REQUIRE(interrupted.HasValue());
+        CHECK_FALSE(interrupted.Value().has_value());
+        CHECK(Text(control).empty());
+
+        input.BeginFrame(3);
+        static_cast<void>(input.CommitFrame());
+        CHECK_FALSE(input.Router().TakeText(ui).has_value());
+        REQUIRE(input.Router().FocusText(ui));
+        input.BeginFrame(4);
+        static_cast<void>(input.CommitFrame());
+        CHECK_FALSE(input.Router().TakeText(ui).has_value());
+
+        input.BeginFrame(5);
+        input.Collector().AppendText("fresh");
+        static_cast<void>(input.CommitFrame());
+        const auto renewed = InputAdapter::DeliverFocusedText(input.Router(), ui, control, source, 3);
+        REQUIRE(renewed.HasValue());
+        REQUIRE(renewed.Value().has_value());
+        CHECK(Text(control) == "fresh");
+    }
+
     TEST_CASE("Modal transition cancels previous UI pre-edit without replaying it to the new control", "[unit][runtime][input][text][ui]") {
         Input::InputService input;
         auto ui = input.Router().PushContext(Input::InputContextId{"runtime.ui.text"}, Input::InputContextKind::FocusedGuiWidget);
