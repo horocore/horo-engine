@@ -8,22 +8,6 @@
 namespace {
     using namespace Horo::Input;
 
-    /** @brief Process-local headless SDL video ownership; no native display or graphics context is required. */
-    struct HiddenVideo final {
-        HiddenVideo() {
-            REQUIRE(SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE));
-            REQUIRE(SDL_InitSubSystem(SDL_INIT_VIDEO));
-        }
-
-        ~HiddenVideo() {
-            SDL_QuitSubSystem(SDL_INIT_VIDEO);
-            SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
-        }
-
-        HiddenVideo(const HiddenVideo &) = delete;
-        HiddenVideo &operator=(const HiddenVideo &) = delete;
-    };
-
     /** @brief Real SDL virtual device; backend native enable calls and queued samples use SDL's ordinary driver path. */
     struct MotionDevice final {
         SDL_JoystickID native{};
@@ -293,7 +277,7 @@ namespace {
 
     TEST_CASE("SDL initially unfocused windows cannot enable requested controller motion before a focus event",
               "[unit][input][sdl][gyroscope][focus]") {
-        HiddenVideo video;
+        Horo::Tests::HiddenSdlVideo video;
         std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{SDL_CreateWindow("ACC hidden sensor surface", 64, 64,
                                                                                           SDL_WINDOW_HIDDEN),
                                                                          SDL_DestroyWindow};

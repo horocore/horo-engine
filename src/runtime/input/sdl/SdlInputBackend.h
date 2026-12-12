@@ -47,11 +47,18 @@ namespace Horo::Input {
          */
         [[nodiscard]] Result<void> InstallGamepadMapping(std::string_view mapping);
 
-        /** @brief Enables native text/IME for a window after positioning its candidate area. */
+        /** @brief Enables native text/IME for the focused bound window after positioning its candidate area.
+         * @param window Exact bound window. @param area Positive candidate area in logical window coordinates.
+         * @return False for an invalid target, an existing external session, or a native failure.
+         * @details Focus loss, rebinding and shutdown release this adapter's session. Restart explicitly after focus returns.
+         */
         [[nodiscard]] bool StartTextInput(SDL_Window *window, SdlTextInputArea area) const noexcept;
-        /** @brief Repositions the native candidate area while a text surface is active. */
+        /** @brief Positions the candidate area without changing a different host's active session.
+         * @param window Exact focused bound window. @param area Positive candidate area in logical window coordinates.
+         * @return True when SDL accepts the position for this owner.
+         */
         [[nodiscard]] bool SetTextInputArea(SDL_Window *window, SdlTextInputArea area) const noexcept;
-        /** @brief Ends native text/IME for a window; safe for a null window. */
+        /** @brief Ends this adapter's native text/IME session. @param window Bound window, or null for a no-op. */
         void StopTextInput(SDL_Window *window) const noexcept;
 
         [[nodiscard]] Result<void> PlayRumble(GamepadDeviceId id, RumbleEffect effect) override;

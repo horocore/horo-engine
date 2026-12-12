@@ -1,6 +1,7 @@
 #include "SdlInputTestSupport.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <memory>
 #include <optional>
 
 namespace {
@@ -127,6 +128,53 @@ namespace {
         CHECK(recovered.window.focused);
         CHECK(recovered.State(Key::A).pressed);
         CHECK(recovered.text == "fresh text");
+    }
+
+    TEST_CASE("SDL retires only its own IME session at the focused window boundary", "[unit][runtime][input][sdl][text]") {
+        Horo::Tests::HiddenSdlVideo video;
+        std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window{SDL_CreateWindow("IME", 64, 64, SDL_WINDOW_HIDDEN),
+                                                                         SDL_DestroyWindow};
+        REQUIRE(window);
+        const auto id = SDL_GetWindowID(window.get());
+        constexpr SdlTextInputArea area{2, 4, 12, 16};
+        {
+            SdlInputBackend backend;
+            backend.BindWindow(id);
+            backend.BeginFrame(1);
+            Horo::Tests::SendSdlWindowEvent(backend, id, SDL_EVENT_WINDOW_FOCUS_GAINED);
+            SECTION("An external host retains its active session") {
+                REQUIRE(SDL_StartTextInput(window.get()));
+                CHECK_FALSE(backend.StartTextInput(window.get(), area));
+                CHECK_FALSE(backend.SetTextInputArea(window.get(), area));
+                backend.StopTextInput(window.get());
+                Horo::Tests::SendSdlWindowEvent(backend, id, SDL_EVENT_WINDOW_FOCUS_LOST);
+                CHECK(SDL_TextInputActive(window.get()));
+                REQUIRE(SDL_StopTextInput(window.get()));
+            }
+            SECTION("The backend started the session") {
+                REQUIRE(backend.StartTextInput(window.get(), area));
+                REQUIRE(SDL_TextInputActive(window.get()));
+                SECTION("Focus must return through the committed neutral frame") {
+                    Horo::Tests::SendSdlWindowEvent(backend, id, SDL_EVENT_WINDOW_FOCUS_LOST);
+                    CHECK_FALSE(SDL_TextInputActive(window.get()));
+                    Horo::Tests::SendSdlWindowEvent(backend, id, SDL_EVENT_WINDOW_FOCUS_GAINED);
+                    CHECK_FALSE(backend.StartTextInput(window.get(), area));
+                    CHECK_FALSE(backend.Commit().window.focused);
+                    backend.BeginFrame(2);
+                    REQUIRE(backend.StartTextInput(window.get(), area));
+                    backend.StopTextInput(window.get());
+                    CHECK_FALSE(SDL_TextInputActive(window.get()));
+                }
+                SECTION("Rebinding retires the original window") {
+                    backend.BindWindow(id);
+                    CHECK(SDL_TextInputActive(window.get()));
+                    backend.BindWindow(0);
+                    CHECK_FALSE(SDL_TextInputActive(window.get()));
+                }
+                SECTION("Backend destruction releases the still-live window") {}
+            }
+        }
+        CHECK_FALSE(SDL_TextInputActive(window.get()));
     }
 
     TEST_CASE("SDL candidate area hook rejects missing windows and invalid geometry", "[unit][runtime][input][sdl][text]") {

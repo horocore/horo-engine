@@ -282,6 +282,7 @@ namespace Horo::Input {
         std::unordered_map<SDL_JoystickID, Device> devices;
         WindowInputState windowState{};
         SDL_WindowID windowId{0};
+        bool ownsTextInput{}; /**< Only sessions started by this adapter may be stopped during window retirement. */
         bool neutralizeOnBeginFrame{false};
         bool focusLossPending{}; /**< Keeps the neutral snapshot visible until commit. */
         bool deferredFocusGain{}; /**< A gain observed before the neutral snapshot committed. */
@@ -309,10 +310,20 @@ namespace Horo::Input {
         void HandleTouchEvent(const SDL_TouchFingerEvent &event);
         void CancelTouches(TouchCancellationReason reason) noexcept;
         void StopRumble() noexcept;
+        void StopOwnedTextInput() noexcept;
         void ConfigureGyroscope(Device &device) noexcept;
         void SyncGyroscopes() noexcept;
         void HandleGyroscopeEvent(const SDL_GamepadSensorEvent &event) noexcept;
     };
+
+    /** @brief Releases native text input without retaining a window pointer beyond its lifetime. */
+    void SdlInputBackend::Impl::StopOwnedTextInput() noexcept {
+        if (!ownsTextInput)
+            return;
+        ownsTextInput = false;
+        if (auto *window = SDL_GetWindowFromID(windowId))
+            SDL_StopTextInput(window);
+    }
 
     /** @brief Cancels effects before the window or focus owner is retired. */
     void SdlInputBackend::Impl::StopRumble() noexcept {
@@ -516,6 +527,7 @@ namespace Horo::Input {
             case SDL_EVENT_WINDOW_FOCUS_LOST:
                 focusLossPending = true;
                 deferredFocusGain = false;
+                StopOwnedTextInput();
                 StopRumble();
                 collector.Neutralize();
                 CancelTouches(TouchCancellationReason::SurfaceLost);
@@ -696,6 +708,7 @@ namespace Horo::Input {
     SdlInputBackend::SdlInputBackend() : impl_(std::make_unique<Impl>()) {}
 
     SdlInputBackend::~SdlInputBackend() {
+        impl_->StopOwnedTextInput();
         impl_->StopRumble();
         for (auto &[nativeId, device] : impl_->devices) {
             static_cast<void>(nativeId);
@@ -734,6 +747,7 @@ namespace Horo::Input {
     void SdlInputBackend::BindWindow(const SDL_WindowID windowId) noexcept {
         if (impl_->windowId == windowId)
             return;
+        impl_->StopOwnedTextInput();
         impl_->StopRumble();
         impl_->collector.Neutralize();
         impl_->CancelTouches(TouchCancellationReason::SurfaceLost);
@@ -844,12 +858,16 @@ namespace Horo::Input {
 
     /** @copydoc SdlInputBackend::StartTextInput */
     bool SdlInputBackend::StartTextInput(SDL_Window *window, const SdlTextInputArea area) const noexcept {
-        return SetTextInputArea(window, area) && SDL_StartTextInput(window);
+        if (!SetTextInputArea(window, area) || !SDL_StartTextInput(window))
+            return false;
+        impl_->ownsTextInput = true;
+        return true;
     }
 
     /** @copydoc SdlInputBackend::SetTextInputArea */
     bool SdlInputBackend::SetTextInputArea(SDL_Window *window, const SdlTextInputArea area) const noexcept {
-        if (window == nullptr || impl_->windowId == 0 || SDL_GetWindowID(window) != impl_->windowId || area.width <= 0 || area.height <= 0)
+        if (window == nullptr || impl_->windowId == 0 || SDL_GetWindowID(window) != impl_->windowId || !impl_->windowState.focused ||
+            area.width <= 0 || area.height <= 0 || (!impl_->ownsTextInput && SDL_TextInputActive(window)))
             return false;
         const SDL_Rect nativeArea{area.x, area.y, area.width, area.height};
         return SDL_SetTextInputArea(window, &nativeArea, 0);
@@ -858,7 +876,7 @@ namespace Horo::Input {
     /** @copydoc SdlInputBackend::StopTextInput */
     void SdlInputBackend::StopTextInput(SDL_Window *window) const noexcept {
         if (window != nullptr && impl_->windowId != 0 && SDL_GetWindowID(window) == impl_->windowId)
-            SDL_StopTextInput(window);
+            impl_->StopOwnedTextInput();
     }
 
     Result<void> SdlInputBackend::PlayRumble(const GamepadDeviceId id, const RumbleEffect effect) {
