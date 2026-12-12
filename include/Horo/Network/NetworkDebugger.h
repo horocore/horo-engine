@@ -7,6 +7,7 @@
 #include "Horo/Network/NetworkTransport.h"
 #include "Horo/Network/ProtocolIdentity.h"
 #include "Horo/Network/ReplicationRoles.h"
+#include "Horo/Network/RpcDescriptor.h"
 
 #include <array>
 #include <mutex>
@@ -52,6 +53,45 @@ namespace Horo::Network {
     /** @brief Exactly-once execution accounting from an admitted RPC dispatcher. */
     struct NetworkRpcRecord final {
         std::uint64_t accepted{}, succeeded{}, failed{}, cancelled{};
+    };
+
+    /** @brief Closed RPC evidence classes. Never propagate application or peer error strings. */
+    enum class NetworkRpcOutcome : std::uint8_t {
+        Rejected,
+        Queued,
+        Duplicate,
+        Rate,
+        Permission,
+        Target,
+        Capacity,
+        Invalid,
+        Executed,
+        Cancelled,
+        HandlerFailed,
+        Count
+    };
+
+    /** @brief Retired carries the original receipt tick when the cancellation path has no simulation clock. */
+    enum class NetworkRpcPhase : std::uint8_t {
+        Receive,
+        Execute,
+        Retired,
+        Count
+    };
+
+    /** @brief Metadata only. Identity fields stay invalid for rejection before complete envelope validation. */
+    struct NetworkRpcEvent final {
+        ConnectionHandle connection;
+        std::uint64_t peerSessionGeneration{};
+        std::uint64_t tick{};
+        NetworkPeerId sender;
+        RpcDirection direction{RpcDirection::Count};
+        DeliveryPolicy delivery{DeliveryPolicy::Count};
+        RpcId id{};
+        NetworkObjectId object{};
+        std::uint64_t invocation{};
+        NetworkRpcPhase phase{};
+        NetworkRpcOutcome outcome{};
     };
 
     /** @brief Measured timing projection; does not claim rollback or replay is implemented. */
@@ -188,6 +228,7 @@ namespace Horo::Network {
         NetworkDiagnosticHistory<NetworkConnectionRecord, 32> connections;
         NetworkDiagnosticHistory<NetworkReplicationRecord, 32> replication;
         NetworkDiagnosticHistory<NetworkRpcRecord, 32> rpc;
+        NetworkDiagnosticHistory<NetworkRpcEvent, 64> rpcEvents;
         NetworkDiagnosticHistory<NetworkPredictionRecord, 32> prediction;
         NetworkDiagnosticHistory<NetworkInterestRecord, 32> interest;
         NetworkDiagnosticHistory<NetworkCaptureRecord, 256> capture;
@@ -233,6 +274,9 @@ namespace Horo::Network {
         /** @brief Records actual RPC accounting. @param source Cached producer identity.
          * @param record Owner report. @return Whether admitted. */
         [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkRpcRecord &record) noexcept;
+        /** @brief Records one redacted RPC event. @param source Cached producer identity.
+         * @param event Fixed identity and outcome. @return Whether admitted. */
+        [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkRpcEvent &event) noexcept;
         /** @brief Records timing evidence. @param source Cached producer identity.
          * @param record Owner report. @return Whether admitted. */
         [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkPredictionRecord &record) noexcept;

@@ -1313,6 +1313,20 @@ no payload, endpoint, credential, player name or native diagnostics. Explicit
 provider provenance distinguishes deterministic in-memory measurements from native
 transport evidence. The collector never discovers or constructs a backend.
 
+An independent 64-event RPC log records registered peer receipts, gameplay
+execution and retirement. Global size, session and thread guards still run before
+instrumentation. The registered peer supplies sender identity and direction.
+A complete envelope supplies the RPC ID, object occurrence and invocation
+sequence. Rejected undecodable envelopes carry no such identity. Receipt ticks
+and execution ticks are distinct. Revocation and shutdown preserve the original
+receipt tick, since those operations have no simulation timestamp. Duplicate
+classification comes exclusively from the reliable replay check. The panel
+filters the redacted metadata and localized outcomes, including the exact
+connection generation. It retains neither parameter values nor error messages.
+Receipt does not establish a successful send on the remote peer. Existing
+aggregate terminal counters remain independent of this log. Rebuild consumers
+of the snapshot and dispatcher together.
+
 The Connections overview identifies its process, diagnostic session, Scene,
 activation and publication. A host may supply an ordered roster through
 `AttachSources`. It owns each query/control pair until detachment. Switching

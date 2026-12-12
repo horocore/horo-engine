@@ -218,13 +218,18 @@ namespace Horo::Network {
             pending_.erase(pending_.begin());
             ++report.consumed;
             if (const auto executed = ExecutePending(command, request); executed.HasError()) {
-                if (command.cancellation.IsCancellationRequested() || request.cancellation.IsCancellationRequested())
+                const bool cancelled = command.cancellation.IsCancellationRequested() || request.cancellation.IsCancellationRequested();
+                ObserveTerminal(command,
+                                cancelled ? NetworkRpcOutcome::Cancelled : Classify(executed.ErrorValue(), NetworkRpcOutcome::Rejected),
+                                request.simulationTick);
+                if (cancelled)
                     ++terminals_.cancelled;
                 else
                     ++terminals_.failed;
                 ++report.rejected;
                 report.lastError = executed.ErrorValue();
             } else {
+                ObserveTerminal(command, NetworkRpcOutcome::Executed, request.simulationTick);
                 ++terminals_.succeeded;
                 ++report.invoked;
             }

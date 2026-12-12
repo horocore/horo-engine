@@ -15,7 +15,8 @@
 
 namespace Horo::Editor {
     namespace {
-        constexpr std::array ViewKeys{"connections", "replication", "rpc", "prediction", "interest", "trace", "divergence", "budget"};
+        constexpr std::array ViewKeys{"connections", "replication", "rpc",    "prediction", "interest",
+                                      "trace",       "divergence",  "budget", "rpc_log"};
 
         /** @brief Returns closed localizable transport states; connectivity never implies gameplay admission. */
         const char *EventKey(const Network::NetworkTransportEventKind event) {
@@ -87,6 +88,31 @@ namespace Horo::Editor {
             return std::format("{}: {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.published"), record.published);
         }
 
+        /** @brief Map a closed diagnostic domain without exposing native messages or parameter content. */
+        template <typename Enum, std::size_t N>
+        const std::string &RpcLabel(Enum value, const std::array<const char *, N> &keys, const EditorGuiContext &context) {
+            static_assert(N == static_cast<std::size_t>(Enum::Count));
+            const auto index = static_cast<std::size_t>(value);
+            return GlobalDockNetworkPane::kTextScope.Text(context.localization, index < N ? keys[index] : "unavailable");
+        }
+
+        constexpr std::array RpcOutcomes{"call.rejected",   "call.queued",    "call.duplicate", "call.rate",
+                                         "call.permission", "call.target",    "call.capacity",  "call.invalid",
+                                         "call.executed",   "call.cancelled", "call.handler"};
+        constexpr std::array RpcDirections{"call.to_authority", "call.to_client"};
+        constexpr std::array RpcPhases{"call.receive", "call.execute", "call.retired"};
+        constexpr std::array Deliveries{"call.unordered", "call.sequenced", "call.ordered", "call.reliable_unordered"};
+
+        /** @brief Searchable only by bounded identifiers and localized outcomes, including pre-decode rejections. */
+        std::string DescribeRecord(const Network::NetworkRpcEvent &r, const EditorGuiContext &context) {
+            const auto &absent = GlobalDockNetworkPane::kTextScope.Text(context.localization, "unavailable");
+            return std::format("{} · {} · {} {} · {} · {} · {}", RpcLabel(r.outcome, RpcOutcomes, context),
+                               RpcLabel(r.direction, RpcDirections, context),
+                               GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.sender"), r.sender.Value(),
+                               r.id.IsValid() ? std::to_string(r.id.Value()) : absent, r.object.IsValid() ? Occurrence(r.object) : absent,
+                               RpcLabel(r.delivery, Deliveries, context));
+        }
+
         /** @brief Summarizes admitted RPC execution outcomes. */
         std::string DescribeRecord(const Network::NetworkRpcRecord &record, const EditorGuiContext &context) {
             return std::format("{}: {}", GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.succeeded"), record.succeeded);
@@ -129,6 +155,8 @@ namespace Horo::Editor {
         /** @brief Resolves the event category without treating transport connectivity as admission. */
         template <typename T> const std::string &RecordEvent(const T &record, const EditorGuiContext &context, const std::size_t view) {
             const char *key = ViewKeys[view];
+            if constexpr (std::is_same_v<T, Network::NetworkRpcEvent>)
+                return RpcLabel(record.phase, RpcPhases, context);
             if constexpr (std::is_same_v<T, Network::NetworkConnectionRecord>)
                 key = record.gameplayAdmitted ? "event.admitted" : EventKey(record.event);
             if constexpr (std::is_same_v<T, Network::NetworkCaptureRecord>)
@@ -291,7 +319,7 @@ namespace Horo::Editor {
         if (endpoints_.size() > 1 && chip({.id = "NetworkNextSource", .label = nextSource}))
             advanceEndpoint_ = true;
         for (const View view : {View::Capture, View::Connections, View::Replication, View::Rpc, View::Prediction, View::Interest,
-                                View::Divergence, View::Budget}) {
+                                View::Divergence, View::Budget, View::RpcLog}) {
             const auto i = static_cast<std::size_t>(view);
             if (chip({.id = ViewKeys[i],
                       .label = GlobalDockNetworkPane::kTextScope.Text(context.localization, ViewKeys[i]),
@@ -426,6 +454,9 @@ namespace Horo::Editor {
                 case View::Budget:
                     append(s.scheduling);
                     break;
+                case View::RpcLog:
+                    append(s.rpcEvents);
+                    break;
                 case View::Count:
                     break;
             }
@@ -442,14 +473,16 @@ namespace Horo::Editor {
         for (std::size_t row = 0; row < rowsUsed_; ++row)
             for (auto &cell : rows_[row].cells)
                 cell.color = selection_ && selection_->ordinal == ordinals_[row] ? Theme::Accent() : Theme::Text();
-        if ((view_ == View::Interest && !s.interest.size) || (view_ == View::Divergence && !s.divergence.size) ||
-            (view_ == View::Budget && !s.scheduling.size)) {
+        if ((view_ == View::RpcLog && !s.rpcEvents.size) || (view_ == View::Interest && !s.interest.size) ||
+            (view_ == View::Divergence && !s.divergence.size) || (view_ == View::Budget && !s.scheduling.size)) {
             DrawGlobalDockWrappedText(width, kTextScope.Text(context.localization, "unavailable"), GlobalDockTone::Neutral,
                                       context.theme.fonts);
             return false;
         }
-        const std::array losses{s.connections.dropped, s.replication.dropped, s.rpc.dropped,        s.prediction.dropped,
-                                s.interest.dropped,    s.capture.dropped,     s.divergence.dropped, s.scheduling.dropped};
+        const std::array losses{s.connections.dropped, s.replication.dropped, s.rpc.dropped,
+                                s.prediction.dropped,  s.interest.dropped,    s.capture.dropped,
+                                s.divergence.dropped,  s.scheduling.dropped,  s.rpcEvents.dropped};
+        static_assert(losses.size() == ViewKeys.size());
         DrawGlobalDockWrappedText(width,
                                   std::format("{}: {} · {}: {}", kTextScope.Text(context.localization, "field.records"), rowsUsed_,
                                               kTextScope.Text(context.localization,
@@ -507,6 +540,17 @@ namespace Horo::Editor {
                 field("field.published", r.published);
                 field("field.failed", r.failed);
                 field("field.deferred", r.deferred);
+            } else if constexpr (std::is_same_v<T, Network::NetworkRpcEvent>) {
+                field("field.session", r.peerSessionGeneration);
+                field("field.sender", r.sender.Value());
+                field(r.phase == Network::NetworkRpcPhase::Execute ? "field.execution_tick" : "field.receipt_tick", r.tick);
+                field("field.direction", RpcLabel(r.direction, RpcDirections, context));
+                field("field.delivery", RpcLabel(r.delivery, Deliveries, context));
+                field("field.result", RpcLabel(r.outcome, RpcOutcomes, context));
+                field("field.rpc_id", r.id.IsValid() ? std::to_string(r.id.Value()) : text("unavailable"));
+                field("field.object", r.object.IsValid() ? Occurrence(r.object) : text("unavailable"));
+                if (r.invocation)
+                    field("field.sequence", r.invocation);
             } else if constexpr (std::is_same_v<T, Network::NetworkRpcRecord>) {
                 field("field.accepted", r.accepted);
                 field("field.succeeded", r.succeeded);

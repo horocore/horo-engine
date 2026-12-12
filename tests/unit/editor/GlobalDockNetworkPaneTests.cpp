@@ -69,7 +69,8 @@ namespace {
             const auto *toolbar = Toolbar();
             REQUIRE(toolbar);
             float x = toolbar->DC.CursorStartPos.x;
-            for (const auto *key : {"trace", "connections", "replication", "rpc", "prediction", "interest", "divergence", "budget"}) {
+            for (const auto *key :
+                 {"trace", "connections", "replication", "rpc", "prediction", "interest", "divergence", "budget", "rpc_log"}) {
                 if (target == "next_source" || target == key)
                     break;
                 const std::string full = std::string{"workspace.global_dock.network."} + key;
@@ -298,4 +299,65 @@ TEST_CASE("Connection overview distinguishes measured values from unsupported or
     pane.Detach();
     harness.Draw(pane);
     CHECK(harness.visibleText.find("41 ms") == std::string::npos);
+}
+
+TEST_CASE("RPC log filters safe identities and outcomes across locale and source changes", "[unit][editor][gui][network]") {
+    using namespace Horo::Network;
+    Harness harness;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(99, 1, true));
+    auto &producer = service.Producer();
+    const auto source = producer.Source();
+    NetworkRpcEvent event{ConnectionHandle::Create(3, 5).Value(),
+                          6,
+                          42,
+                          NetworkPeerId::Create(15).Value(),
+                          RpcDirection::ClientToAuthority,
+                          DeliveryPolicy::ReliableOrdered,
+                          RpcId::Create(97531).Value(),
+                          NetworkObjectId::Create(ReplicationAuthorityEpoch::Create(23).Value(), 56, 9).Value(),
+                          3,
+                          NetworkRpcPhase::Receive,
+                          NetworkRpcOutcome::Duplicate};
+    REQUIRE(producer.Observe(source, event));
+    event.id = RpcId::Create(35798).Value();
+    event.outcome = NetworkRpcOutcome::Rate;
+    REQUIRE(producer.Observe(source, event));
+    REQUIRE(service.Publish(source));
+    GlobalDockNetworkPane pane;
+    pane.Attach(&service, nullptr);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "rpc_log");
+    INFO(harness.visibleText);
+    CHECK(harness.visibleText.find("Duplicate invocation") != std::string::npos);
+    CHECK(harness.visibleText.find("Rate limited") != std::string::npos);
+    CHECK(harness.visibleText.find("Client to authority") != std::string::npos);
+    CHECK(harness.visibleText.find("Reliable ordered") != std::string::npos);
+    CHECK(harness.visibleText.find("23:56:9") != std::string::npos);
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Yinelenen çağrı") != std::string::npos);
+    const auto *bar = harness.Toolbar();
+    REQUIRE(bar);
+    auto &io = ImGui::GetIO();
+    const auto metrics = ResolveGlobalDockPaneMetrics();
+    io.AddMousePosEvent(bar->Pos.x + metrics.contentPadding + 32, bar->Pos.y + bar->Size.y + metrics.toolbarHeight * 0.5F);
+    io.AddMouseButtonEvent(0, true);
+    harness.Draw(pane);
+    io.AddMouseButtonEvent(0, false);
+    harness.Draw(pane);
+    io.AddInputCharactersUTF8("97531");
+    harness.Draw(pane);
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Yinelenen çağrı") != std::string::npos);
+    CHECK(harness.visibleText.find("35798") == std::string::npos);
+    harness.Draw(pane, 180);
+    REQUIRE(harness.Toolbar()->ScrollMax.x > 0);
+    REQUIRE(service.Begin(100, 2, false));
+    REQUIRE(service.Publish(producer.Source()));
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Yinelenen çağrı") == std::string::npos);
+    CHECK(pane.Projection().state == Application::NetworkDebuggerState::Disabled);
 }

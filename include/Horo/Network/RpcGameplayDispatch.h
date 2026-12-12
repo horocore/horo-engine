@@ -278,12 +278,22 @@ namespace Horo::Network {
         /** @brief Pins an executable binding and revalidates its queued publication around custom policy. */
         [[nodiscard]] Result<void> ExecuteBinding(const Pending &command, const ReplicationWorldWorkRequest &request,
                                                   const Binding &binding, const Peer &peer, const Object &object) const;
+        /** @brief Process a registered sender's message under bounded quotas and annotate redacted receipt evidence. */
+        [[nodiscard]] Result<void> Receive(const InboundMessageContext &context, const MessageEnvelope &message, const Peer &peer,
+                                           NetworkRpcEvent &event);
+        /** @brief Publish a terminal event without retaining or decoding arguments. */
+        void ObserveTerminal(const Pending &command, NetworkRpcOutcome outcome, std::uint64_t executionTick = 0) const noexcept;
+        /** @brief Record cancellation before erasing a queued command. @return Whether to erase it. */
+        bool RetireIf(const Pending &command, bool matches) const noexcept;
+        /** @brief Classify a typed failure without retaining error context. */
+        [[nodiscard]] static NetworkRpcOutcome Classify(const Error &error, NetworkRpcOutcome fallback) noexcept;
+        /** @brief Decode and validate one invocation before accepting it for gameplay. */
         [[nodiscard]] Result<void> StageAdmitted(const InboundMessageContext &context, const MessageEnvelope &message, const Peer &peer,
-                                                 std::uint64_t revision);
+                                                 std::uint64_t revision, NetworkRpcEvent &event);
         /** @brief Validates target/session/envelope/rate evidence and pins it before any external decoder runs. */
         [[nodiscard]] Result<AdmittedInvocation> AdmitTarget(const InboundMessageContext &context, const MessageEnvelope &message,
                                                              const Peer &peer, RpcId id, NetworkObjectId object, std::uint64_t sequence,
-                                                             NetworkPeerId recipient);
+                                                             NetworkPeerId recipient, NetworkRpcEvent &event);
         /** @brief Rechecks exact admission publication after external callbacks without accepting the command. */
         [[nodiscard]] Result<void> RevalidateAdmission(const Pending &command, const AdmittedInvocation &target, std::uint64_t nowTick,
                                                        std::uint64_t revision) const;

@@ -130,6 +130,19 @@ namespace Horo::Network {
     }
 
     /** @copydoc NetworkDebugger::Observe */
+    bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkRpcEvent &event) noexcept {
+        if (!Admits(source) || !event.connection.IsValid() || !event.peerSessionGeneration || !event.tick || !event.sender.IsValid() ||
+            event.direction >= RpcDirection::Count || event.delivery >= DeliveryPolicy::Count || event.phase >= NetworkRpcPhase::Count ||
+            event.outcome >= NetworkRpcOutcome::Count)
+            return false;
+        if (event.id.IsValid() != event.object.IsValid() || event.id.IsValid() != (event.invocation != 0) ||
+            (!event.id.IsValid() && (event.phase != NetworkRpcPhase::Receive || event.outcome == NetworkRpcOutcome::Queued)))
+            return false;
+        Recent(current_.rpcEvents, event);
+        return true;
+    }
+
+    /** @copydoc NetworkDebugger::Observe */
     bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkPredictionRecord &record) noexcept {
         if (!Admits(source))
             return false;
@@ -201,6 +214,7 @@ namespace Horo::Network {
                     current_.connections = {};
                     current_.replication = {};
                     current_.rpc = {};
+                    current_.rpcEvents = {};
                     current_.prediction = {};
                     current_.divergence = {};
                     current_.scheduling = {};

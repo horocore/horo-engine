@@ -216,9 +216,27 @@ namespace Horo::Network {
         });
         if (peer == peers_.end())
             return Result<void>::Failure(MakeError(NetworkErrors::GameplayDispatchRejected));
-        if (const auto admitted = peer->session->AdmitGameplay(peer->connection, peer->generation, context.ownerTick); admitted.HasError())
+        [[maybe_unused]] const auto self = shared_from_this();
+        NetworkRpcEvent event{context.connection,
+                              context.generation.Value(),
+                              context.ownerTick,
+                              peer->identity,
+                              peer->role == RpcRemoteRole::Client ? RpcDirection::ClientToAuthority : RpcDirection::AuthorityToClient,
+                              context.delivery};
+        auto result = Receive(context, message, *peer, event);
+        if (debugger_) {
+            event.outcome = result.HasError() ? Classify(result.ErrorValue(), event.outcome) : NetworkRpcOutcome::Queued;
+            (void)debugger_->Observe(diagnosticSource_, event);
+        }
+        return result;
+    }
+
+    /** @copydoc RpcGameplayDispatch::Receive */
+    Result<void> RpcGameplayDispatch::Receive(const InboundMessageContext &context, const MessageEnvelope &message, const Peer &peer,
+                                              NetworkRpcEvent &event) {
+        if (const auto admitted = peer.session->AdmitGameplay(peer.connection, peer.generation, context.ownerTick); admitted.HasError())
             return admitted;
-        if (const auto charged = ChargeWork(*peer, message.payload.size(), context.ownerTick); charged.HasError())
+        if (const auto charged = ChargeWork(peer, message.payload.size(), context.ownerTick); charged.HasError())
             return charged;
         if (const auto queued = std::ranges::count_if(pending_,
                                                       [&context](const Pending &command) {
@@ -226,11 +244,10 @@ namespace Horo::Network {
         });
             static_cast<std::size_t>(queued) >= std::min(limits_.maximumPending, limits_.maximumPendingPerPeer))
             return Result<void>::Failure(MakeError(NetworkErrors::RpcCapacityExceeded));
-        [[maybe_unused]] const auto self = shared_from_this();
         const DispatchFlagGuard guard{receiving_};
         const auto revision = revocationRevision_;
         try {
-            return StageAdmitted(context, message, *peer, revision);
+            return StageAdmitted(context, message, peer, revision, event);
         } catch (const std::bad_alloc &) {
             return Result<void>::Failure(MakeError(NetworkErrors::RpcCapacityExceeded));
         } catch (const std::invalid_argument &) {
@@ -266,17 +283,23 @@ namespace Horo::Network {
 
     /** @copydoc RpcGameplayDispatch::StageAdmitted */
     Result<void> RpcGameplayDispatch::StageAdmitted(const InboundMessageContext &context, const MessageEnvelope &message, const Peer &peer,
-                                                    const std::uint64_t revision) {
+                                                    const std::uint64_t revision, NetworkRpcEvent &event) {
+        event.outcome = NetworkRpcOutcome::Invalid;
         auto decoded = DecodeWire(message.payload);
         if (decoded.HasError())
             return Result<void>::Failure(std::move(decoded).ErrorValue());
         const auto &wire = decoded.Value();
-        auto admitted = AdmitTarget(context, message, peer, wire.id, wire.object, wire.sequence, wire.recipient);
+        event.id = wire.id;
+        event.object = wire.object;
+        event.invocation = wire.sequence;
+        event.outcome = NetworkRpcOutcome::Target;
+        auto admitted = AdmitTarget(context, message, peer, wire.id, wire.object, wire.sequence, wire.recipient, event);
         if (admitted.HasError())
             return Result<void>::Failure(std::move(admitted).ErrorValue());
         const auto &target = admitted.Value();
         if (target.role.revision != wire.revision)
             return Result<void>::Failure(MakeError(NetworkErrors::RpcPermissionDenied));
+        event.outcome = NetworkRpcOutcome::Invalid;
         auto values = DecodeValues(wire, *target.binding.descriptor, target.binding.serializers, target.binding.metadata,
                                    limits_.maximumInvocationBytes);
         if (values.HasError())
@@ -292,7 +315,12 @@ namespace Horo::Network {
                           target.role,
                           target.entity,
                           std::move(values).Value(),
-                          context.cancellation};
+                          context.cancellation,
+                          event.sender,
+                          event.direction,
+                          event.delivery,
+                          event.tick};
+        event.outcome = NetworkRpcOutcome::Rejected;
         if (const auto current = RevalidateAdmission(candidate, target, context.ownerTick, revision); current.HasError())
             return current;
         if (const auto allowed = AuthorizePolicy(target.binding, target.peer, target.object, candidate.values); allowed.HasError())
@@ -304,11 +332,9 @@ namespace Horo::Network {
     }
 
     /** @copydoc RpcGameplayDispatch::AdmitTarget */
-    Result<RpcGameplayDispatch::AdmittedInvocation> RpcGameplayDispatch::AdmitTarget(const InboundMessageContext &context,
-                                                                                     const MessageEnvelope &message, const Peer &peer,
-                                                                                     const RpcId id, const NetworkObjectId identity,
-                                                                                     const std::uint64_t sequence,
-                                                                                     const NetworkPeerId recipient) {
+    Result<RpcGameplayDispatch::AdmittedInvocation> RpcGameplayDispatch::AdmitTarget(
+        const InboundMessageContext &context, const MessageEnvelope &message, const Peer &peer, const RpcId id,
+        const NetworkObjectId identity, const std::uint64_t sequence, const NetworkPeerId recipient, NetworkRpcEvent &event) {
         const auto binding = std::ranges::find_if(bindings_, [id](const Binding &entry) {
             return entry.id == id;
         });
@@ -326,8 +352,12 @@ namespace Horo::Network {
         if (live.HasError())
             return Result<AdmittedInvocation>::Failure(live.ErrorValue());
         const auto scope = CheckReplay(peer, identity, *binding->descriptor, sequence);
-        if (scope.HasError())
+        if (scope.HasError()) {
+            if (scope.ErrorValue().code.Value() == NetworkErrors::MessageDeliveryInvalid.code.Value())
+                event.outcome = NetworkRpcOutcome::Duplicate;
             return Result<AdmittedInvocation>::Failure(scope.ErrorValue());
+        }
+        event.outcome = NetworkRpcOutcome::Rejected;
         if (const auto charged = ChargeRate(peer, *binding->descriptor, context.ownerTick); charged.HasError())
             return Result<AdmittedInvocation>::Failure(charged.ErrorValue());
         // Adapter callbacks can revoke bindings. Pin their code and storage through decoding.
