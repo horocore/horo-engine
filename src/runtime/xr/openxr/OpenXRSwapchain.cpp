@@ -783,7 +783,7 @@ namespace Horo::XR::OpenXRInternal {
         phase_ = NativeSwapchainPhase::Closing;
         if (native_ != XR_NULL_HANDLE) {
             const XrResult result = dispatch_.destroy(native_);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<bool>::Failure(NativeFailure("destroy swapchain", result));
             native_ = XR_NULL_HANDLE;
         }

@@ -605,8 +605,18 @@ namespace Horo::Tests::OpenXR {
         fixture.script.failure = XR_ERROR_SESSION_LOST;
         CHECK(fixture.owner.Wait(0).HasError());
         CHECK(fixture.owner.Import().HasError());
+        SECTION("swapchain destruction succeeds") {}
+        SECTION("unconfirmed destruction keeps ownership until a successful retry") {
+            fixture.script.fail = "destroy";
+            fixture.script.failure = XR_TIMEOUT_EXPIRED;
+            CHECK(fixture.owner.Close().HasError());
+            CHECK(fixture.script.releases == 0);
+            CHECK(fixture.script.destroys == 0);
+            CHECK(std::ranges::count(fixture.script.calls, "destroy") == 1);
+        }
         fixture.script.fail = {};
         REQUIRE(fixture.owner.Close().Value());
+        CHECK(fixture.script.calls.back() == "destroy");
         CHECK(fixture.script.releases == 0);
         CHECK(fixture.script.destroys == 1);
     }

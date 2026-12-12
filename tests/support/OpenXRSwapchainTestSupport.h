@@ -84,7 +84,7 @@ namespace Horo::Tests::OpenXR {
 
         static XRAPI_ATTR XrResult XRAPI_CALL Destroy(XrSwapchain) {
             const auto result = Record("destroy");
-            if (XR_SUCCEEDED(result))
+            if (result == XR_SUCCESS)
                 ++active->destroys;
             return result;
         }
