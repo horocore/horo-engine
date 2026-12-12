@@ -29,7 +29,14 @@ namespace Horo::Physics {
         /** @brief Prune dead admissions on the world owner thread before reserving another bounded slot. */
         bool RetiredAdmission(const std::weak_ptr<PhysicsQueryEventCapabilityState> &weak) {
             const auto access = weak.lock();
-            return !access || access->revoked || access->revocation.IsCancellationRequested();
+            if (!access || access->revoked)
+                return true;
+            if (!access->revocation.IsCancellationRequested())
+                return false;
+            // A retained client can outlive both its module and this registry entry.
+            access->revoked = true;
+            access->world = nullptr;
+            return true;
         }
 
         /** @brief Validate a pending batch's borrowed admission before dereferencing world-owned query storage. */

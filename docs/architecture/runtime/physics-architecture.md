@@ -411,6 +411,36 @@ accepting native solver state. Empty, non-volumetric, overflowing, non-finite, o
 invalid-inertia input fails before body publication; no value is clamped or silently
 replaced.
 
+## Trusted package and module contributions
+
+The [package host](../extensions/plugin-system.md) resolves local trust,
+dependencies, enabled contributions and target compatibility before activation.
+A package manifest grants no Physics authority. Canonical Physics accepts data
+and host-issued clients through the existing boundaries.
+
+| Contribution | Owner and admission | Retirement |
+|---|---|---|
+| Collision geometry | Assets resolves the exact asset, subresource, content revision and target. Physics verifies the cooked artifact and owns its immutable shape lease. | A replacement is a new candidate. Existing worlds retain their leases until retirement. |
+| Materials and surfaces | The host resolves stable slots, revisions and catalog mappings before world activation. Physics validates the mapping and retains its fingerprint. | A failed replacement leaves the prior mapping intact. A new generation must rebind the mapping. |
+| Gameplay adapters | The host checks the module principal, permission and Scene activation before issuing the [gameplay context](../extensions/gameplay-runtime-integration.md#physics-execution-context-phy-0065). | Close the module cancellation fence before callbacks or code retirement. A replacement receives fresh grants. |
+
+Only the joined world owner binds or revokes clients and publishes prepared
+resources. Workers can prepare immutable data and retain completed result
+values. They cannot register solver callbacks, native shapes, allocators or
+contact listeners. The owner detaches cancelled admissions before reusing
+registry capacity. Cancellation denies access even before the next owner
+sweep. A retained client cannot acquire authority over its replacement.
+
+Embedding native factories would make contact order, allocation ownership and
+checkpoint compatibility depend on package code lifetime. Copying an entire
+world per package would split collision authority. The shared solver instead
+retains verified inputs and bounded, revocable client access. Unknown formats
+or unsupported target profiles fail admission on desktop, headless and packaged
+hosts. Null Physics exposes no solver client. Native code updates follow the
+package host's restart policy unless a specific API proves safe unload.
+Revocation alone does not authorize unloading a Physics binary. Canonical state
+build binding currently requires process-static code lifetime.
+
 ## Shape Authoring, Cook And Runtime Boundary
 
 [ADR-085](../../adr/085-physics-shape-authoring-cook-and-runtime-boundary.md)

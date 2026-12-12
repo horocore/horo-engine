@@ -202,6 +202,36 @@ namespace Horo::Physics {
         Test::RequireError(replacement.Value().ReadEvents(EventsAt(replacement.Value(), {}), events), PhysicsErrors::CapabilityStale);
     }
 
+    TEST_CASE("Withdrawing a full generation of module grants detaches retained clients before replacement",
+              "[physics][query-event-capability][module]") {
+        auto active = MakeActiveWorld(897);
+        auto &world = *active.world;
+        PublishTick(world, 1);
+        const auto publication = world.PublishedTick();
+        CancellationSource module;
+        std::vector<PhysicsQueryEventCapability> grants;
+        for (std::uint32_t i = 0; i < MaximumPhysicsQueryEventCapabilitiesPerWorld; ++i)
+            grants.push_back(world.IssueQueryEventCapability(module.Token()).Value());
+        Test::RequireError(world.IssueQueryEventCapability(), PhysicsErrors::CapacityExceeded);
+
+        const auto retained = grants.front();
+        const auto originalCommand = RayAt(retained, publication);
+        module.RequestCancellation();
+        Test::RequireError(world.IssueQueryEventCapability(module.Token()), PhysicsErrors::CapabilityRevoked);
+        CancellationSource replacement;
+        const auto current = world.IssueQueryEventCapability(replacement.Token()).Value();
+        CHECK(current.Identity().capabilityGeneration > grants.back().Identity().capabilityGeneration);
+        Test::RequireError(world.RevokeQueryEventCapability(retained), PhysicsErrors::CapabilityStale);
+        std::array<PhysicsQueryHit, 1> hits{};
+        Test::RequireError(retained.Submit(originalCommand, hits), PhysicsErrors::CapabilityRevoked);
+        Test::RequireError(current.Submit(originalCommand, hits), PhysicsErrors::CapabilityStale);
+        REQUIRE(current.Submit(RayAt(current, publication), hits).HasValue());
+        world.Shutdown();
+        active.world.reset();
+        Test::RequireError(retained.Submit(originalCommand, hits), PhysicsErrors::CapabilityRevoked);
+        Test::RequireError(current.Submit(RayAt(current, publication), hits), PhysicsErrors::CapabilityStale);
+    }
+
     TEST_CASE("Query/event access rejects foreign threads", "[physics][query-event-capability]") {
         auto active = MakeActiveWorld(55);
         auto &world = *active.world;
