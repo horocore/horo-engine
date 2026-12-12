@@ -12,6 +12,12 @@ namespace Horo::Physics::Detail {
         CollectAbandonedRestore();
         if (pendingRestore)
             return Outcome::Failure(MakeError(PhysicsErrors::InvalidState));
+        // Check the fixed header before reserving scratch so pool pressure cannot mask a foreign build or content identity.
+        const auto envelope = StateDetail::InspectSnapshotEnvelope(bytes);
+        if (envelope.HasError())
+            return Outcome::Failure(envelope.ErrorValue());
+        if (envelope.Value().header.compatibility != compatibility)
+            return Outcome::Failure(MakeError(PhysicsErrors::ProfileUnsupported));
         auto slot = SealSlot();
         if (slot.HasError())
             return Outcome::Failure(slot.ErrorValue());
