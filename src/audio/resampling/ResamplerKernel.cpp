@@ -18,7 +18,7 @@ namespace Horo::Audio::Detail {
         double Accumulate(const std::span<const float> history, const std::uint32_t oldest, const Weight &weight) noexcept {
             std::array<double, 4> lanes{};
             std::size_t tap{};
-            for (const auto segment : {history.subspan(oldest), history.first(oldest)}) {
+            const auto addSegment = [&lanes, &tap, &weight](const std::span<const float> segment) {
                 std::size_t index{};
                 while (index < segment.size() && tap % lanes.size() != 0) {
                     lanes[tap % lanes.size()] += static_cast<double>(segment[index++]) * weight(tap);
@@ -29,7 +29,9 @@ namespace Horo::Audio::Detail {
                         lanes[lane] += static_cast<double>(segment[index + lane]) * weight(tap + lane);
                 for (; index < segment.size(); ++index, ++tap)
                     lanes[tap % lanes.size()] += static_cast<double>(segment[index]) * weight(tap);
-            }
+            };
+            addSegment(history.subspan(oldest));
+            addSegment(history.first(oldest));
             return (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
         }
 
@@ -129,6 +131,16 @@ namespace Horo::Audio::Detail {
         const double blend = position - phase;
         const auto *lower = coefficients_.get() + static_cast<std::size_t>(phase) * taps_;
         const auto *upper = lower + taps_;
+        // Both linear weights are common to every channel. A two-sample ring needs no segment traversal.
+        if (taps_ == 2 && execution_ == AudioResamplerExecution::Scalar) {
+            const double a = Interpolate(lower[0], upper[0], blend);
+            const double b = Interpolate(lower[1], upper[1], blend);
+            for (std::size_t channel = 0; channel < results.size(); ++channel) {
+                const auto pair = history.subspan(channel * 2, 2);
+                results[channel] = pair[oldest] * a + pair[1 - oldest] * b;
+            }
+            return;
+        }
         // Share one interpolated row for multichannel sinc at up to 2:1 downsampling.
         constexpr std::size_t SharedTaps = 128;
         if (execution_ == AudioResamplerExecution::Scalar && results.size() >= 4 && taps_ > 2 && taps_ <= SharedTaps && blend != 0.0) {
@@ -152,5 +164,5 @@ namespace Horo::Audio::Detail {
     /** @copydoc ResamplerKernel::ResamplerKernel */
     ResamplerKernel::ResamplerKernel(std::unique_ptr<float[]> coefficients, const std::uint32_t taps, ResamplerEvaluator evaluator,
                                      const AudioResamplerExecution execution)
-        : coefficients_(std::move(coefficients)), taps_(taps), execution_(execution), evaluator_(std::move(evaluator)) {}
+        : coefficients_(std::move(coefficients)), taps_(taps), execution_(execution), evaluator_(evaluator) {}
 }  // namespace Horo::Audio::Detail

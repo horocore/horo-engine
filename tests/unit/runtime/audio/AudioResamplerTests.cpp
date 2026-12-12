@@ -126,8 +126,8 @@ namespace Horo::Audio {
             const auto mode = GENERATE(AudioResamplerExecution::Scalar, AudioResamplerExecution::Simd);
             if (mode == AudioResamplerExecution::Simd && !AudioResampler::SupportsSimd())
                 SKIP("No compiled SIMD implementation");
-            CAPTURE(rate, mode);
-            constexpr auto quality = AudioResamplerQuality::Sinc64;
+            const auto quality = GENERATE(AudioResamplerQuality::Linear, AudioResamplerQuality::Sinc32, AudioResamplerQuality::Sinc64);
+            CAPTURE(rate, mode, quality);
             constexpr std::uint32_t Frames = 96;
             constexpr std::size_t Channels = 8;  // 7.1 in the supplied plane order.
             auto descriptor = Plan(quality, 1.0, rate).Descriptor();
@@ -161,8 +161,18 @@ namespace Horo::Audio {
                 for (std::size_t side = 0; side < pair.size(); ++side) {
                     const auto &actual = output[channel + side].values;
                     CHECK(actual[Frames] == -9.0F);
-                    for (std::size_t frame = 0; frame < Frames; ++frame)
+                    for (std::size_t frame = 0; frame < Frames; ++frame) {
                         CHECK(std::abs(actual[frame] - pair[side][frame]) <= 3e-6F);
+                        if (quality == AudioResamplerQuality::Linear) {
+                            const auto position = frame * rate;
+                            const auto index = position / descriptor.outputRate;
+                            const auto fraction = static_cast<double>(position % descriptor.outputRate) / descriptor.outputRate;
+                            const auto samples = inputs[channel + side];
+                            const double referenceSample =
+                                std::lerp(static_cast<double>(samples[index]), static_cast<double>(samples[index + 1]), fraction);
+                            CHECK(std::abs(actual[frame] - referenceSample) <= 1e-7);
+                        }
+                    }
                 }
             }
         }
