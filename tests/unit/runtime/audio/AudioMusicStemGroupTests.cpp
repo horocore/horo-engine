@@ -168,6 +168,47 @@ namespace Horo::Audio {
             CHECK_FALSE(group.Render(1).terminal);
         }
 
+        TEST_CASE("A stopped required stem cancels the group before a competing control", "[audio][music][stems]") {
+            StemRig rig;
+            {
+                auto group = rig.Prepare();
+                const auto revoked = rig.stems[1].stream;
+                SECTION("pending positioning on an earlier layer cannot hide cancellation") {
+                    REQUIRE(rig.service->Stop(revoked).HasValue());
+                    CHECK(group.Apply(rig.timeline, Seek, 1) == Status::Cancelled);
+                }
+                SECTION("a virtual layer remains required during a pause") {
+                    rig.Fill();
+                    REQUIRE(group.Apply(rig.timeline, Start) == Status::Ok);
+                    REQUIRE(group.Apply(rig.timeline, Pause) == Status::Ok);
+                    REQUIRE(group.SetStem(rig.timeline, revoked, 0.0F, true) == Status::Ok);
+                    REQUIRE(rig.service->Stop(revoked).HasValue());
+                    auto stale = rig.timeline;
+                    ++stale.clockGeneration;
+                    CHECK(group.Apply(stale, Stop) == Status::Stale);
+                    SECTION("resume") {
+                        CHECK(group.Apply(rig.timeline, Resume) == Status::Cancelled);
+                    }
+                    SECTION("stop") {
+                        CHECK(group.Apply(rig.timeline, Stop) == Status::Cancelled);
+                    }
+                    SECTION("a surviving layer cannot change gain or mode") {
+                        const auto survivor = rig.stems.front().stream;
+                        CHECK(group.SetStem(stale, survivor, 0.5F, true) == Status::Stale);
+                        CHECK(group.SetStem(rig.timeline, survivor, 0.5F, true) == Status::Cancelled);
+                    }
+                }
+                const auto terminal = group.Render(2);
+                CHECK(terminal.terminal);
+                CHECK(terminal.state == Playback::Cancelled);
+                CHECK(terminal.cursor.frame == 0);
+                CHECK(terminal.produced == 0);
+                CHECK(terminal.output.planes[0][0] == 0.0F);
+                CHECK_FALSE(group.Render(1).terminal);
+            }
+            rig.Retire();
+        }
+
         TEST_CASE("Stem alignment is independent of loop, scratch and callback block boundaries", "[audio][music][stems]") {
             StemRig rig({512, 512});
             auto group = rig.Prepare();

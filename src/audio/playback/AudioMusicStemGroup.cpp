@@ -99,13 +99,20 @@ namespace Horo::Audio {
                 layer.port.SuspendFills(true);
         }
 
+        /** @brief Every retained layer remains required during a pause, virtualization or worker seek. */
+        bool HasStoppedLayer() const noexcept {
+            return std::ranges::any_of(layers, [](const Layer &layer) {
+                return layer.port.IsStopped();
+            });
+        }
+
         /** @brief Check all ports before submitting any work. Virtual layers rejoin at the current cursor on realization. */
         Status Seek(const std::uint32_t phase) noexcept {
             if (phase >= loopLength)
                 return Status::Invalid;
+            if (HasStoppedLayer())
+                return Status::Cancelled;
             for (const auto &layer : layers) {
-                if (layer.port.IsStopped())
-                    return Status::Cancelled;
                 if (!layer.port.PositionReady())
                     return Status::Busy;
             }
@@ -197,13 +204,17 @@ namespace Horo::Audio {
             return Status::Stale;
         using enum AudioMusicOperation;
         auto &playback = state_->playback;
-        if (playback >= Playback::Finished || (operation != Seek && phase != 0))
+        if (playback >= Playback::Finished || operation > Stop || (operation != Seek && phase != 0))
             return Status::Invalid;
         if (operation == Seek) {
             const auto status = state_->Seek(phase);
             if (status == Status::Cancelled)
                 state_->End(Playback::Cancelled);
             return status;
+        }
+        if (state_->HasStoppedLayer()) {
+            state_->End(Playback::Cancelled);
+            return Status::Cancelled;
         }
         if (operation == Stop)
             state_->End(Playback::Stopped);
@@ -226,7 +237,7 @@ namespace Horo::Audio {
         for (auto &layer : state_->layers) {
             if (layer.stem.stream != stream)
                 continue;
-            if (layer.port.IsStopped()) {
+            if (state_->HasStoppedLayer()) {
                 state_->End(Playback::Cancelled);
                 return Status::Cancelled;
             }
