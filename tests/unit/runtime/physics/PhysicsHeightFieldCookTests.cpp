@@ -2,7 +2,9 @@
 #include "Horo/Physics/PhysicsErrors.h"
 #include "Horo/Physics/PhysicsHeightFieldCook.h"
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <span>
@@ -132,6 +134,72 @@ namespace Horo::Physics {
         CancellationSource cancellation;
         cancellation.RequestCancellation();
         RequireError(CookPhysicsHeightField(tile.Request(), cancellation.Token()), PhysicsErrors::ShapeCookCancelled);
+    }
+
+    TEST_CASE("Heightfield coordinates must separate every adjacent cell", "[unit][physics][heightfield][precision]") {
+        const Tile tile;
+        auto request = tile.Request();
+        // At 2^24, adjacent binary32 coordinates are two metres apart.
+        constexpr float boundary = 16'777'216.0F;
+        SECTION("The first X interval collapses despite a nonzero tile extent") {
+            request.origin.x = boundary;
+            request.spacingX = 1;
+            const auto result = CookPhysicsHeightField(request);
+            RequireError(result, PhysicsErrors::ShapeCookSourceInvalid);
+            REQUIRE(result.ErrorValue().message.find("X coordinate 1") != std::string::npos);
+            REQUIRE(result.ErrorValue().message.find(request.asset.ToString()) != std::string::npos);
+        }
+        SECTION("The first Z interval survives but the second collapses") {
+            request.origin.z = boundary + 2;
+            request.spacingZ = 1;
+            const auto result = CookPhysicsHeightField(request);
+            RequireError(result, PhysicsErrors::ShapeCookSourceInvalid);
+            REQUIRE(result.ErrorValue().message.find("Z coordinate 2") != std::string::npos);
+        }
+        SECTION("One representable interval per cell cooks and loads") {
+            request.origin.x = boundary;
+            request.origin.z = -boundary;
+            request.spacingZ = 1;
+            const auto cooked = CookPhysicsHeightField(request);
+            REQUIRE(cooked.HasValue());
+            const auto loaded = LoadCookedPhysicsHeightField(cooked.Value().descriptor, Target(), cooked.Value().payload);
+            REQUIRE(loaded.HasValue());
+            REQUIRE(loaded.Value().bounds.maximum.x == boundary + 4);
+            REQUIRE(loaded.Value().bounds.maximum.z == -boundary + 2);
+        }
+        SECTION("Height overflow fails before narrowing to a runtime sample") {
+            request.sampleScaleY = std::numeric_limits<float>::max();
+            RequireError(CookPhysicsHeightField(request), PhysicsErrors::ShapeCookSourceInvalid);
+        }
+    }
+
+    TEST_CASE("Heightfield loader rejects a digest-consistent tile with a collapsed cell", "[unit][physics][heightfield][precision]") {
+        const Tile tile;
+        auto request = tile.Request();
+        request.origin.x = 16'777'216.0F;
+        auto cooked = CookPhysicsHeightField(request).Value();
+        // Recreate a V1 tile with the former one-metre spacing and matching far edge.
+        const auto writeFloat = [&](const std::size_t offset, const float value) {
+            const auto bits = std::bit_cast<std::uint32_t>(value);
+            for (std::size_t i = 0; i < sizeof(bits); ++i)
+                cooked.payload[offset + i] = static_cast<std::uint8_t>(bits >> (8 * i));
+        };
+        writeFloat(192 + 20, 1.0F);
+        writeFloat(172, request.origin.x + 2.0F);
+        const auto bytes = std::as_bytes(std::span{cooked.payload});
+        const auto source = ComputeSha256(bytes.subspan(192));
+        std::ranges::copy(source.bytes, cooked.payload.begin() + 40);
+        constexpr std::array magic{'P', 'H', 'H', 'K'};
+        const std::array fragments{std::as_bytes(std::span<const char>{magic}), bytes.subspan(4, 4), bytes.subspan(16, 56),
+                                   bytes.subspan(8, 8), bytes.subspan(136, 24), bytes.subspan(104, 32)};
+        const auto key = ComputeSha256Fragments(fragments);
+        cooked.descriptor.cacheKeyDigest = key;
+        std::ranges::copy(key.bytes, cooked.payload.begin() + 72);
+        RefreshDigest(cooked);
+
+        const auto loaded = LoadCookedPhysicsHeightField(cooked.descriptor, Target(), cooked.payload);
+        RequireError(loaded, PhysicsErrors::ShapeArtifactInvalid);
+        REQUIRE(loaded.ErrorValue().message.find("X coordinate 1") != std::string::npos);
     }
 
     TEST_CASE("Heightfield loader rejects tampering, mismatched target and hostile table extents",

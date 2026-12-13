@@ -7,8 +7,10 @@
 #include "Horo/Physics/PhysicsIdentity.h"
 #include "Horo/Physics/PhysicsPose.h"
 
+#include <array>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <variant>
 
 namespace Horo::Physics {
@@ -50,6 +52,36 @@ namespace Horo::Physics {
         float maximumMeters{std::numeric_limits<float>::max()};
     };
 
+    /** @brief Elliptical swing about local Y and Z with signed twist about local X, all in radians.
+     * Swing half angles range from zero (locked) to pi (free). Twist bounds must bracket zero. */
+    struct PhysicsConeTwistConstraint final {
+        float swingYHalfAngleRadians{};
+        float swingZHalfAngleRadians{};
+        float minimumTwistRadians{-std::numbers::pi_v<float>};
+        float maximumTwistRadians{std::numbers::pi_v<float>};
+    };
+
+    /** @brief Independent mobility of a translation or rotation axis in the anchor frame. */
+    enum class PhysicsAxisMotion : std::uint8_t {
+        Locked,
+        Free,
+        Limited
+    };
+
+    /** @brief Locked and free axes have zero bounds. Limited axes require a finite, nonempty interval containing zero. */
+    struct PhysicsJointAxis final {
+        PhysicsAxisMotion motion{PhysicsAxisMotion::Locked};
+        float minimum{};
+        float maximum{};
+    };
+
+    /** @brief Local XYZ translation in meters and twist X plus independent pyramid swing Y/Z in radians.
+     * All axes default to locked. The first anchor defines the coordinate frame. */
+    struct PhysicsSixDofConstraint final {
+        std::array<PhysicsJointAxis, 3> translationMeters{};
+        std::array<PhysicsJointAxis, 3> rotationRadians{};
+    };
+
     /** @brief Kind of single-axis coordinate returned by a resident joint. */
     enum class PhysicsJointCoordinateKind : std::uint8_t {
         AngleRadians,
@@ -62,6 +94,27 @@ namespace Horo::Physics {
         float coordinate{};
     };
 
+    /** @brief Positive finite thresholds on the magnitude of the fixed-step average joint reaction.
+     * At least one threshold must be supplied. An omitted channel never causes a break.
+     */
+    struct PhysicsJointBreakLimits final {
+        std::optional<double> forceNewtons;
+        std::optional<double> torqueNewtonMeters;
+    };
+
+    /** @brief Copied evidence from one completed step, valid after retirement of the originating joint. */
+    struct PhysicsJointBreakEvent final {
+        std::uint64_t simulationTick{};
+        std::uint64_t sceneGeneration{};
+        ConstraintHandle constraint; /**< Retired generation. Never resolves to a replacement. */
+        BodyHandle first;
+        std::optional<BodyHandle> second; /**< Absent for a world anchor. */
+        double forceNewtons{};
+        double torqueNewtonMeters{};
+        bool forceExceeded{};
+        bool torqueExceeded{};
+    };
+
     /** @brief Whether two body endpoints may generate contacts while their joint exists. */
     enum class PhysicsJointCollisionPolicy : std::uint8_t {
         DisableBetweenBodies,
@@ -72,8 +125,8 @@ namespace Horo::Physics {
      * @brief Owned structural runtime request; contains no native state, resource lease or published constraint identity.
      *
      * The first endpoint is always a body; the second is a body or an explicit world anchor.
-     * Defaults deliberately leave the first handle invalid. Fixed, distance, hinge and slider
-     * are canonical runtime operations. Drive, break, spring and other joint kinds need separate policies.
+     * Defaults deliberately leave the first handle invalid. Cone-twist and six-DOF joints
+     * are runtime-only and unavailable when canonical construction tracking is required.
      *
      * These published-handle requests are not serializable scene authoring or detached scene-plan
      * references. Candidate construction uses private resolved plan indexes until aggregate publication.
@@ -81,7 +134,9 @@ namespace Horo::Physics {
     struct PhysicsConstraintDescriptor final {
         PhysicsBodyAnchor first;
         std::variant<PhysicsBodyAnchor, PhysicsWorldAnchor> second{PhysicsWorldAnchor{}};
-        std::variant<PhysicsFixedConstraint, PhysicsDistanceConstraint, PhysicsHingeConstraint, PhysicsSliderConstraint> parameters;
+        std::variant<PhysicsFixedConstraint, PhysicsDistanceConstraint, PhysicsHingeConstraint, PhysicsSliderConstraint,
+                     PhysicsConeTwistConstraint, PhysicsSixDofConstraint>
+            parameters;
         PhysicsJointCollisionPolicy collisionPolicy{PhysicsJointCollisionPolicy::DisableBetweenBodies};
     };
 

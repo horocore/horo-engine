@@ -186,6 +186,11 @@ namespace Horo::Editor {
         return WriteRecord(record, nullptr, cancellation);
     }
 
+    /** @copydoc DocumentRecoveryService::WriteWithReceipt */
+    Result<void> DocumentRecoveryService::WriteWithReceipt(DocumentRecoveryRecord &record, CancellationToken cancellation) {
+        return WriteRecord(record, nullptr, cancellation, &record.capturedAtUnixSeconds);
+    }
+
     /** @copydoc DocumentRecoveryService::ReplaceAccepted */
     Result<void> DocumentRecoveryService::ReplaceAccepted(const DocumentRecoveryRecord &record, const DocumentRecoveryRecord &accepted,
                                                           CancellationToken cancellation) {
@@ -196,7 +201,7 @@ namespace Horo::Editor {
 
     /** @copydoc DocumentRecoveryService::WriteRecord */
     Result<void> DocumentRecoveryService::WriteRecord(const DocumentRecoveryRecord &record, const DocumentRecoveryRecord *accepted,
-                                                      CancellationToken cancellation) {
+                                                      CancellationToken cancellation, std::uint64_t *retainedCaptureTime) {
         auto bytes = Encode(record, limits_.maximumRecordBytes);
         if (bytes.HasError())
             return Result<void>::Failure(bytes.ErrorValue());
@@ -216,8 +221,12 @@ namespace Horo::Editor {
             const auto &old = *existing.Value();
             if (!CanReplaceRecovery(old, record))
                 return Result<void>::Failure(MakeError(Assets::AssetSourceErrors::Conflict));
-            if (old.state == record.state && old.acceptedSource == record.acceptedSource && old.payload == record.payload)
+            // CanReplaceRecovery already checked equal-revision payloads. Undo to identical bytes still advances the revision.
+            if (old.revision == record.revision && old.acceptedSource == record.acceptedSource) {
+                if (retainedCaptureTime)
+                    *retainedCaptureTime = old.capturedAtUnixSeconds;
                 return Result<void>::Success();
+            }
         }
         auto expected = Assets::CaptureAssetSource(root_, path.Value(), limits_.maximumRecordBytes, cancellation);
         if (expected.HasError())

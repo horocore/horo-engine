@@ -97,6 +97,19 @@ namespace Horo::Editor {
                                                                                    std::uint64_t workspaceGeneration,
                                                                                    CancellationToken lifetime, std::uint64_t requestId);
 
+        /** @brief Prepares the exact Scene revision and optional selection for an immersed Edit planning consent.
+         * @param selection Complete authored snapshot issued for ImmersiveEdit.
+         * @param projectIdentity Exact committed project identity.
+         * @param workspaceGeneration Nonzero workspace attachment generation.
+         * @param lifetime Workspace revocation witness.
+         * @param requestId Exact upcoming local turn.
+         * @return Owned review or typed rejection of stale or incomplete evidence.
+         */
+        [[nodiscard]] static Result<EditorLocalAgentContext> PrepareImmersiveEditScope(const AgentSceneSelectionSnapshot &selection,
+                                                                                       std::string projectIdentity,
+                                                                                       std::uint64_t workspaceGeneration,
+                                                                                       CancellationToken lifetime, std::uint64_t requestId);
+
         /** @brief Prepares a note or report explicitly copied from the clipboard by the user.
          * @param kind Note or Report chosen in the panel. @param text Borrowed complete clipboard text.
          * @param projectIdentity Current project identity. @param workspaceGeneration Nonzero attachment generation.
@@ -119,9 +132,20 @@ namespace Horo::Editor {
         /** @brief Checks that the exact selected edition is still present among the open Source tabs. */
         [[nodiscard]] bool MatchesOpenSource(std::span<const SourceDocumentSnapshot> open) const noexcept;
 
+        /** @brief Reports whether this preview came from an explicit open-file selection. */
+        [[nodiscard]] bool HasOpenFileSelection() const noexcept {
+            return !openFiles_.empty();
+        }
+
+        /** @brief Returns the original exact editor snapshots to the open-file picker.
+         * @pre The caller has verified the current selection on the editor lane and is discarding the preview without approval.
+         * @return The owned open-file snapshots. Discard this preview after the transfer.
+         */
+        [[nodiscard]] std::vector<SourceDocumentSnapshot> TakeOpenFileSelection() && noexcept;
+
         /** @brief Reports whether the preview requires an already-open Source tab to stay present. */
         [[nodiscard]] bool RequiresOpenSource() const noexcept {
-            return source_.Revision() != 0 || !openFiles_.empty();
+            return source_.Revision() != 0 || HasOpenFileSelection();
         }
 
         /** @brief Returns exact whole, unredacted files offered to the model. */
@@ -174,6 +198,12 @@ namespace Horo::Editor {
         [[nodiscard]] Agent::AgentTurnContext Dispatch(std::stop_token stop = {});
 
     private:
+        /** @brief Builds the projection shared by Scene selection and immersive Edit scope consent. */
+        [[nodiscard]] static Result<EditorLocalAgentContext> PrepareSceneScope(const AgentSceneSelectionSnapshot &selection,
+                                                                               std::string projectIdentity,
+                                                                               std::uint64_t workspaceGeneration,
+                                                                               CancellationToken lifetime, std::uint64_t requestId,
+                                                                               bool immersiveEdit);
         /** @brief Admits the exact owned page and retains its producer witness for provider dispatch. */
         [[nodiscard]] static Result<EditorLocalAgentContext> CaptureDiagnosticPage(
             const Result<Application::CodeQueryPage> &page, std::function<bool()> current, Platform::ProjectReadContext project,

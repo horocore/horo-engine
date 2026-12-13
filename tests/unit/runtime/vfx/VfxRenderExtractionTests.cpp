@@ -9,6 +9,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 #include <thread>
 #include <utility>
@@ -393,7 +394,9 @@ TEST_CASE("Tagged fixed CPU emitters are omitted before any VFX draw budget is c
     auto world = World(bindings, budget);
     for (const auto &binding : bindings)
         Populate(*world, binding);
-    const auto safe = world->Extract(1, {}, 1, VfxFlashPolicy::Suppress);
+    const auto policy = GENERATE(VfxFlashPolicy::Suppress, static_cast<VfxFlashPolicy>(255));
+    CAPTURE(static_cast<unsigned>(policy));
+    const auto safe = world->Extract(1, {}, 1, policy);
     REQUIRE(safe.report.status == VfxExtractionStatus::Complete);
     REQUIRE(safe.snapshot.Batches().size() == 1);
     CHECK(safe.snapshot.Batches()[0].id.effectSlot == bindings[1].effect.slot);
@@ -464,6 +467,12 @@ TEST_CASE("Scene applies staged flash policy on its next extraction", "[vfx][sce
     REQUIRE(service.OnPhase(Runtime::RuntimePhase::RenderExtraction, context).HasValue());
     CHECK(service.VfxFrame().report.status == VfxExtractionStatus::Complete);
     CHECK(service.VfxFrame().snapshot.Frame() == 2);
+    CHECK(service.VfxFrame().snapshot.Batches().empty());
+
+    service.StageVfxFlashPolicy(static_cast<VfxFlashPolicy>(255));
+    ++context.frameNumber;
+    REQUIRE(service.OnPhase(Runtime::RuntimePhase::RenderExtraction, context).HasValue());
+    CHECK(service.VfxFrame().report.status == VfxExtractionStatus::Complete);
     CHECK(service.VfxFrame().snapshot.Batches().empty());
 
     service.StageVfxFlashPolicy(VfxFlashPolicy::Present);

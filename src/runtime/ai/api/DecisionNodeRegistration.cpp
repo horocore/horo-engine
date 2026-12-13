@@ -210,6 +210,9 @@ namespace Horo::AI {
             return Invalid<std::shared_ptr<const DecisionNodeGeneration>>();
         if (!ValidProvider(provider))
             return Invalid<std::shared_ptr<const DecisionNodeGeneration>>();
+        const auto owner = std::this_thread::get_id();
+        if (provider && provider->owner_ != owner)
+            return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
         try {
             if (auto declarations = ValidateDeclarations(registrations, vmAuthority); declarations.HasError())
                 return Output::Failure(declarations.ErrorValue());
@@ -217,7 +220,7 @@ namespace Horo::AI {
             result->admission_ = std::move(admission);
             result->factoryAdmission_ = std::move(factoryAdmission);
             result->provider_ = std::move(provider);
-            result->owner_ = std::this_thread::get_id();
+            result->owner_ = owner;
             if (auto stored = result->StoreDeclarations({registrations.begin(), registrations.end()}); stored.HasError())
                 return Output::Failure(stored.ErrorValue());
             return Output::Success(std::move(result));

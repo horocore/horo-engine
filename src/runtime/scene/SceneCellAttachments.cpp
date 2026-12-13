@@ -123,11 +123,8 @@ namespace Horo::Runtime {
             }
 
             Result<void> ValidatePublication() const override {
-                if (published_)
-                    return Result<void>::Failure(MakeError(W::CellAttachmentErrors::Closed));
-                if (state_->closed || closed_)
-                    return Result<void>::Failure(
-                        MakeError(state_->replaced ? W::CellAttachmentErrors::Stale : W::CellAttachmentErrors::Closed));
+                if (const auto current = CheckOwner(); current.HasError())
+                    return current;
                 for (const auto &entry : candidates_) {
                     auto &status = status_[entry.status];
                     if (!status.available)
@@ -135,37 +132,42 @@ namespace Horo::Runtime {
                     if (const auto valid = entry.candidate->ValidatePublication(); valid.HasError()) {
                         if (status.reference.requirement == W::StreamingCellPayloadRequirement::Required)
                             return valid;
-                        status.available = false;
                         status.cause = valid.ErrorValue();
+                        status.available = false;
+                        // Retire the rejected candidate before the no-fail commit. The unavailable status survives publication.
+                        entry.candidate->Shutdown();
+                        entry.candidate.reset();
                     }
+                    // Feature validation or retirement can revoke the captured owner before the aggregate commit.
+                    if (const auto current = CheckOwner(); current.HasError())
+                        return current;
                 }
                 return Result<void>::Success();
             }
 
             void Publish() noexcept override {
-                if (published_ || closed_)
+                if (published_ || !state_ || state_->closed)
                     return;
-                for (const auto &entry : candidates_) {
-                    if (status_[entry.status].available)
+                for (const auto &entry : candidates_)
+                    if (entry.candidate)
                         entry.candidate->Publish();
-                    else
-                        entry.candidate->Shutdown();
-                }
                 state_->publication->active = std::move(status_);
                 state_->publication->owner = this;
                 published_ = true;
             }
 
             void Shutdown() noexcept override {
-                if (closed_)
+                if (!state_)
                     return;
-                closed_ = true;
+                // Close this wrapper immediately, keeping byte leases alive through child retirement.
+                const auto retiring = std::move(state_);
                 for (auto iterator = candidates_.rbegin(); iterator != candidates_.rend(); ++iterator)
-                    iterator->candidate->Shutdown();
+                    if (iterator->candidate)
+                        iterator->candidate->Shutdown();
                 candidates_.clear();
-                if (state_->publication->owner == this) {
-                    state_->publication->active.clear();
-                    state_->publication->owner = nullptr;
+                if (retiring->publication->owner == this) {
+                    retiring->publication->active.clear();
+                    retiring->publication->owner = nullptr;
                 }
             }
 
@@ -202,16 +204,25 @@ namespace Horo::Runtime {
             }
 
         private:
+            /** @brief Distinguish stale replacement from cancellation at each provider callback boundary. */
+            Result<void> CheckOwner() const {
+                if (published_ || !state_)
+                    return Result<void>::Failure(MakeError(W::CellAttachmentErrors::Closed));
+                if (state_->closed)
+                    return Result<void>::Failure(
+                        MakeError(state_->replaced ? W::CellAttachmentErrors::Stale : W::CellAttachmentErrors::Closed));
+                return Result<void>::Success();
+            }
+
             std::shared_ptr<Detail::SceneCellAttachmentState> state_;
 
             struct Entry final {
-                std::unique_ptr<SceneActivationCandidate> candidate;
+                mutable std::unique_ptr<SceneActivationCandidate> candidate;
                 std::size_t status{};
             };
 
             std::vector<Entry> candidates_;
             mutable std::vector<SceneCellAttachmentStatus> status_;
-            bool closed_{};
             bool published_{};
         };
     }  // namespace

@@ -446,7 +446,7 @@ namespace Horo::UiTemplates {
     Result<const UiTemplateDocument *> UiTemplateCatalog::Resolve(const UiTemplateReference &reference) const {
         if (!active_)
             return Result<const UiTemplateDocument *>::Failure(MakeError(UiErrors::TemplateGraphShutdown));
-        if (!reference.asset.IsValid() || reference.revision == Sha256Digest{} || reference.minimumInterface.major == 0)
+        if (!reference.IsValid())
             return Result<const UiTemplateDocument *>::Failure(MakeError(UiErrors::TemplateGraphInvalid));
         const auto found = std::ranges::find(documents_, reference.asset, [](const UiTemplateDocument &document) {
             return document.dependency.asset;

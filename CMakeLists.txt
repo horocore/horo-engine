@@ -48,6 +48,7 @@ set(HORO_EXTENSION_ABI_PUBLISHED_MINOR 8)
 set(HORO_EXTENSION_ABI_MIN_HOST_MINOR 0)
 set(HORO_EXTENSION_ABI_MAX_HOST_MAJOR_EXCLUSIVE 2)
 
+option(HORO_BUILD_SAVE_REPOSITORY_STORAGE "Build the optional local save repository backends" OFF)
 option(HORO_BUILD_EDITOR_GUI "Build the graphical HoroEditor bootstrap" ON)
 option(HORO_EDITOR_LIVE_UI "Enable the local RCC++ development UI (Windows/MSVC or macOS/AppleClang Debug)" OFF)
 option(HORO_EDITOR_INCREMENTAL_LINK "Incrementally link the Windows MSVC Debug Editor executable" OFF)
@@ -208,7 +209,7 @@ endforeach()
 # Native prefab gameplay fixtures link the Scene runtime closure into a module.
 # Keep this host-only link closure independent from the exported Physics SDK.
 foreach(target HoroPrefabRuntime HoroPrefab HoroRuntimeScene HoroRuntimeSceneService HoroRuntimeSceneCore HoroSceneModel HoroPrimitiveMesh HoroSceneAuthoring HoroAnimationApi
-        HoroAnimationSceneModel HoroGameplayAiIntegration HoroAISceneIntegration
+        HoroRuntimeSceneDefinition HoroAnimationSceneModel HoroGameplayAiIntegration HoroAISceneIntegration
         HoroRuntimeUi HoroAudioApi HoroAudioSceneModel HoroVfxApi HoroAI HoroNavigationApi HoroRenderApi harfbuzz)
     get_target_property(target_type ${target} TYPE)
     if(target_type STREQUAL "STATIC_LIBRARY")

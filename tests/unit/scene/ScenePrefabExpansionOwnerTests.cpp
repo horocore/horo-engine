@@ -143,6 +143,38 @@ TEST_CASE("Owned completion rejects changed session revision source and settings
     completed.RequireRejectedAndRetired();
 }
 
+TEST_CASE("A reload adding a child scene retires an already completed prefab expansion", "[native][prefab][jobs][reload]") {
+    CompletedExpansion completed;
+    auto &owner = completed.owner;
+    auto &request = completed.request;
+    const auto previous = owner.TakeCompleted(request);
+    REQUIRE(previous.HasValue());
+    REQUIRE(previous.Value());
+    REQUIRE(previous.Value()->Entities().size() == 3);
+
+    request.document.prefabInstances.front().rootTransform.translation.x = 9;
+    REQUIRE(owner.Submit(request).HasValue());
+    REQUIRE(owner.Join(TestJoin).HasValue());
+    const auto child = Assets::AssetId::Parse("00112233-4455-6677-8899-aabbccddeeff").Value();
+    request.document.childScenes.push_back({{27}, child});
+    const auto stale = owner.TakeCompleted(request);
+    REQUIRE(stale.HasError());
+    CHECK(stale.ErrorValue().code.Value() == PrefabErrors::ResolutionStale.code.Value());
+    CHECK_FALSE(owner.TakeCompleted(request).Value());
+    CHECK(owner.Submit(request).HasError());
+    CHECK(previous.Value()->Entities()[1].localTransform.translation.x == 3);
+
+    request.document.childScenes.clear();
+    REQUIRE(owner.Submit(request).HasValue());
+    REQUIRE(owner.Join(TestJoin).HasValue());
+    const auto retry = owner.TakeCompleted(request);
+    REQUIRE(retry.HasValue());
+    REQUIRE(retry.Value());
+    REQUIRE(retry.Value()->Entities().size() == 3);
+    CHECK(retry.Value()->Entities()[1].localTransform.translation.x == 9);
+    REQUIRE(owner.Shutdown(TestJoin).HasValue());
+}
+
 TEST_CASE("Document close replacement and shutdown cancel and join actual queued expansion", "[native][prefab][jobs]") {
     ExpansionFixture fixture;
     JobSystem jobs;

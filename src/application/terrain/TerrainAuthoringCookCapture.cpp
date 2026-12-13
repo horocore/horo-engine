@@ -134,6 +134,11 @@ namespace Horo::Application::TerrainCookDetail {
             if (const auto layerDigest = source.Value().layers ? source.Value().layers->digest : Sha256Digest{};
                 layerDigest != request.fence.layerDigest)
                 return Return::Failure(MakeError(TerrainAuthoringCookErrors::Stale));
+            const auto &limits = request.profile.configuration.Data().limits;
+            const auto &grid = source.Value().source;
+            if (grid.width > limits.maximumSamplesPerAxis || grid.height > limits.maximumSamplesPerAxis ||
+                grid.layerCount > limits.maximumLayersPerTile)
+                return Return::Failure(MakeError(Terrain::TerrainTileCookErrors::LimitExceeded));
             return source;
         }
 

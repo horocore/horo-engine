@@ -28,6 +28,17 @@ namespace Horo::XR::RuntimeInternal {
         XRPoseDescriptor pose;
     };
 
+    /** @brief One located joint that establishes current anatomical hand tracking before device assignment.
+     * @details A provider's prepared Palm route is independent of whether the current witness is a Palm sample.
+     * This record issues no pose authority. Publication still requires independently sampled joint and Palm records.
+     */
+    struct TrackingHandSourceEvidence final {
+        XRHandedness hand;
+        XRHandJoint joint;
+        XRPoseDescriptor pose;
+        bool supportsPalmPose{};
+    };
+
     /** @brief One complete simulation-cutoff candidate; caller borrows are consumed synchronously. */
     struct TrackingPublicationRequest final {
         XRTimeEvidence time;
@@ -71,14 +82,25 @@ namespace Horo::XR::RuntimeInternal {
         [[nodiscard]] Result<XRDeviceId> ObserveDevice(XRTrackedDeviceRole role, XRTrackedDeviceState state,
                                                        XRTrackedDeviceCapabilities capabilities);
         /** @brief Joins one complete native observation packet to the SAME canonical device issuer.
+         * @param time Exact simulation cutoff, required even when no source produced a sample.
          * @param sources At most seven unique head/grip/aim/hand-palm observations from this session's simulation cutoff.
          * @return Success or typed source/session/origin/time/capacity failure; invalid input cannot partly replace devices.
          * @post No absent source is invented. Inactivity retains known devices as TrackingLost, never fabricated Disconnected.
          * Previously observed capabilities survive temporary loss; genuine replacements use ObserveDevice's existing generations.
+         * Success advances both sample time floors even if later action or snapshot sampling fails.
          * Current is revoked before validation. No snapshot publication, Input commit, native call or successful-path allocation occurs.
          * @pre Owner lane, Bind succeeded; borrows are consumed synchronously and never retained.
          */
-        [[nodiscard]] Result<void> ObserveSources(std::span<const TrackingSourceEvidence> sources);
+        [[nodiscard]] Result<void> ObserveSources(const XRTimeEvidence &time, std::span<const TrackingSourceEvidence> sources);
+        /** @brief Admits physical pose sources and articulated hands as one complete source observation.
+         * @param time Exact simulation cutoff, including samples without available sources.
+         * @param sources Bounded same-cutoff head, controller or legacy Palm pose observations.
+         * @param hands At most one located witness per anatomical hand, independent of Palm visibility.
+         * @return Success or typed admission error. Failure revokes Current without partially replacing device identities.
+         * @pre Owner lane, Bind succeeded; all borrows are synchronous. Each hand uses only one evidence route.
+         */
+        [[nodiscard]] Result<void> ObserveSources(const XRTimeEvidence &time, std::span<const TrackingSourceEvidence> sources,
+                                                  std::span<const TrackingHandSourceEvidence> hands);
         /** @brief Borrows current canonical source records for one synchronous native sampling operation.
          * @return Bounded canonical slot order; invalidated by ObserveDevice/Bind/Close.
          * @pre Owner-lane serialized call, no retained pointer across a foreign lifecycle operation.
@@ -87,7 +109,7 @@ namespace Horo::XR::RuntimeInternal {
         /** @brief Validates and publishes one complete cutoff atomically against the actual lifecycle.
          * @param request Normalized observations at the exact native/simulation time and binding generation.
          * @return Success or original typed validation/currentness failure. Failure revokes Current immediately.
-         * @post Only success advances the owner-issued snapshot revision/sequence; no partial candidate escapes.
+         * @post Success advances the owner-issued revision and both sample time floors.
          */
         [[nodiscard]] Result<void> Publish(const TrackingPublicationRequest &request);
         /** @brief Borrows the sole current immutable snapshot.
@@ -107,7 +129,8 @@ namespace Horo::XR::RuntimeInternal {
         [[nodiscard]] Result<void> Lane() const;
         [[nodiscard]] Result<void> AdmitHands() const;
         [[nodiscard]] Result<void> AdmitJointRecords(std::span<const XRHandJointRecord> joints) const;
-        [[nodiscard]] Result<void> AdmitSources(std::span<const TrackingSourceEvidence> sources) const;
+        [[nodiscard]] Result<void> AdmitSources(std::span<const TrackingSourceEvidence> sources,
+                                                std::span<const TrackingHandSourceEvidence> hands) const;
         [[nodiscard]] Result<void> ValidateDevice(XRTrackedDeviceRole role, XRTrackedDeviceState state,
                                                   XRTrackedDeviceCapabilities capabilities) const;
         [[nodiscard]] Result<void> PreparePoses(const TrackingPublicationRequest &request);
@@ -120,6 +143,8 @@ namespace Horo::XR::RuntimeInternal {
         std::size_t deviceCount_{};
         std::vector<XRTrackedPoseRecord> poses_;  // Bounded allocation at Bind, retained through all frame work.
         std::optional<XRTrackingSnapshot> current_;
+        XRRuntimeTime lastRuntimeSample_;       /**< Runtime time of the latest accepted packet or snapshot. */
+        XRSimulationTime lastSimulationSample_; /**< Simulation time of the same accepted cutoff. */
         std::uint64_t publishedContinuity_{};
         std::uint64_t revision_{};
     };

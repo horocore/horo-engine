@@ -38,20 +38,12 @@ namespace Horo::Terrain {
             return static_cast<std::uint64_t>(row) * raster.width + x;
         }
 
-        [[nodiscard]] bool ValidProjectedCrs(const std::string_view crs) noexcept {
-            if (!crs.starts_with("EPSG:") || crs.size() < 6 || crs.size() > 16)
-                return false;
-            return std::ranges::all_of(crs.substr(5), [](const char c) {
-                return c >= '0' && c <= '9';
-            });
-        }
-
         [[nodiscard]] bool ValidCoordinates(const TerrainSourceCoordinates &coordinates, const std::uint32_t width,
                                             const std::uint32_t height) noexcept {
             using enum TerrainCoordinateSpace;
-            if (coordinates.space == GeographicDegrees || coordinates.space == Count ||
+            if ((coordinates.space != LocalMeters && coordinates.space != ProjectedMeters) ||
                 (coordinates.space == LocalMeters && !coordinates.projectedCrs.empty()) ||
-                (coordinates.space == ProjectedMeters && !ValidProjectedCrs(coordinates.projectedCrs)))
+                (coordinates.space == ProjectedMeters && !IsValidProjectedCrs(coordinates.projectedCrs)))
                 return false;
             if (!std::isfinite(coordinates.originX) || !std::isfinite(coordinates.originZ) || !std::isfinite(coordinates.spacingX) ||
                 !std::isfinite(coordinates.spacingZ) || !std::isfinite(coordinates.heightScale) ||
@@ -67,7 +59,7 @@ namespace Horo::Terrain {
                                                            const std::uint32_t height, const bool allowU8, const bool allowF32) {
             if (raster.width != width || raster.height != height)
                 return Failed<std::uint32_t>(TerrainSourceErrors::InvalidDimensions);
-            if (raster.rowOrder == TerrainRowOrder::Count || raster.byteOrder == TerrainByteOrder::Count)
+            if (raster.byteOrder >= TerrainByteOrder::Count)
                 return Failed<std::uint32_t>(TerrainSourceErrors::UnsupportedFormat);
             std::uint32_t bytesPerSample = 0;
             using enum TerrainRasterFormat;
@@ -179,7 +171,7 @@ namespace Horo::Terrain {
                     case Count:
                         break;
                 }
-                if (bytesPerSample == 0 || decoded.byteOrder == TerrainByteOrder::Count)
+                if (bytesPerSample == 0 || decoded.byteOrder >= TerrainByteOrder::Count)
                     return Failed<void>(TerrainSourceErrors::UnsupportedFormat);
                 if (decoded.decodedBytes != samples * bytesPerSample)
                     return Failed<void>(TerrainSourceErrors::InvalidBytes);
@@ -200,10 +192,10 @@ namespace Horo::Terrain {
         [[nodiscard]] Result<void> PrepareOneRaster(const TerrainSourceImportRequest &request, TerrainRasterInput &raster,
                                                     const std::uint64_t samples, std::uint64_t &decodeBudget,
                                                     std::vector<std::vector<std::byte>> &storage, const CancellationToken &cancellation) {
+            if (raster.rowOrder >= TerrainRowOrder::Count)
+                return Failed<void>(TerrainSourceErrors::UnsupportedFormat);
             if (raster.format != TerrainRasterFormat::PngGray && raster.format != TerrainRasterFormat::External)
                 return Result<void>::Success();
-            if (raster.rowOrder == TerrainRowOrder::Count)
-                return Failed<void>(TerrainSourceErrors::UnsupportedFormat);
             // stb temporarily owns a second pixel buffer while PNG output is copied.
             const std::uint64_t maximumDecoded =
                 std::min<std::uint64_t>(raster.format == TerrainRasterFormat::PngGray ? decodeBudget / 2U : decodeBudget,

@@ -143,6 +143,8 @@ namespace Horo::Runtime::Ui {
         if (descriptor.nodeCapacity > storage_->descriptor.nodeCapacity || descriptor.modalCapacity > storage_->descriptor.modalCapacity ||
             descriptor.restorationCapacity > storage_->descriptor.restorationCapacity)
             return Failure<UiFocusChange>(UiErrors::FocusCapacityExceeded);
+        if (descriptor.modalCapacity < storage_->modalDepth)
+            return Failure<UiFocusChange>(UiErrors::FocusModalCapacityExceeded);
 
         try {
             auto candidate = storage_->BuildCandidate(descriptor, nodes);
@@ -158,18 +160,17 @@ namespace Horo::Runtime::Ui {
             storage_->IndexHandles();
             storage_->descriptor = descriptor;
 
-            std::uint32_t retainedModalDepth = oldModalDepth;
-            for (std::uint32_t index = 0; index < oldModalDepth; ++index) {
-                Storage::ModalSlot &modal = storage_->modalSlots[index];
+            // Reapply the same containment rule as PushModal to the replacement hierarchy.
+            storage_->modalDepth = 0;
+            while (storage_->modalDepth < oldModalDepth) {
+                auto &modal = storage_->modalSlots[storage_->modalDepth];
                 const std::size_t rootIndex = storage_->FindNode(modal.root);
-                if (rootIndex == Storage::InvalidIndex) {
-                    retainedModalDepth = index;
+                if (rootIndex == Storage::InvalidIndex || !storage_->IsWithinModal(rootIndex))
                     break;
-                }
                 modal.rootHandle = storage_->nodes[rootIndex].descriptor.element;
+                ++storage_->modalDepth;
             }
-            storage_->modalDepth = retainedModalDepth;
-            storage_->restorationDepth = std::min(storage_->restorationDepth, retainedModalDepth);
+            storage_->restorationDepth = storage_->modalDepth;
             storage_->focusedIndex = storage_->ResolveReload(oldPath);
             return Result<UiFocusChange>::Success(storage_->BuildChange(previous, UiFocusChangeReason::Reload));
         } catch (const std::bad_alloc &) {
@@ -240,7 +241,8 @@ namespace Horo::Runtime::Ui {
             return Failure<UiFocusModalActivation>(UiErrors::FocusLifecycleUnavailable);
         if (!descriptor.IsValid())
             return Failure<UiFocusModalActivation>(UiErrors::FocusInvalid);
-        if (storage_->modalDepth >= storage_->modalSlots.size() || storage_->restorationDepth >= storage_->restorations.size())
+        if (storage_->modalDepth >= storage_->descriptor.modalCapacity ||
+            storage_->restorationDepth >= storage_->descriptor.restorationCapacity)
             return Failure<UiFocusModalActivation>(UiErrors::FocusModalCapacityExceeded);
         if (descriptor.root.ownership != storage_->descriptor.owner.instance.ownership)
             return Failure<UiFocusModalActivation>(UiErrors::FocusSourceStale);

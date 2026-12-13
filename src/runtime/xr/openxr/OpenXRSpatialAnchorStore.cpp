@@ -355,7 +355,7 @@ namespace Horo::XR::OpenXRInternal {
         if (auto undone = anchorStore_.UndoPendingWrite(); undone.HasError())
             return undone;
         const auto status = anchorStore_.destroy(anchorStore_.connection);
-        if (XR_FAILED(status))
+        if (status != XR_SUCCESS)
             return Result<void>::Failure(StoreFailure(status));
         anchorStore_ = {};
         return Result<void>::Success();

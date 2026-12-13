@@ -1,6 +1,7 @@
 #include "Horo/Audio/AudioVoicePlayback.h"
 
 #include "Horo/Audio/AudioErrors.h"
+#include "Horo/Audio/Internal/AudioRatePhase.h"
 
 #include <algorithm>
 #include <array>
@@ -108,6 +109,7 @@ namespace Horo::Audio {
         std::uint32_t sourceFrames{};
         AudioVoiceLoop loop;
         AudioVoiceCursor cursor;
+        Detail::AudioRatePhase ratePhase;
         std::uint32_t readFrame{};
         FadeProgress fade;
         AudioVoiceControl pending{AudioVoiceControl::Start};
@@ -156,6 +158,7 @@ namespace Horo::Audio {
         /** @brief Discard discontinuous filter state and start reading at the integer rendered cursor. */
         void Reset() noexcept {
             converter.Reset();
+            ratePhase = {};
             cursor.fraction = 0.0;
             if (loop.enabled && cursor.frame >= loop.end)
                 cursor.frame = loop.begin;
@@ -314,11 +317,20 @@ namespace Horo::Audio {
             return nullptr;
         }
 
-        /** @brief Advance audible source time; look-ahead reads are a separate cursor. */
-        void Advance() noexcept {
+        /** @brief Keep neutral pitch on the resampler's exact rate grid, including while virtual. */
+        std::uint32_t AdvancePhase() noexcept {
+            const auto &format = plan.Descriptor();
+            if (format.pitch == 1.0)
+                return ratePhase.Advance(format, cursor.fraction);
             const double next = cursor.fraction + plan.InputStep();
             const auto whole = static_cast<std::uint32_t>(next);
             cursor.fraction = next - whole;
+            return whole;
+        }
+
+        /** @brief Advance audible source time; look-ahead reads are a separate cursor. */
+        void Advance() noexcept {
+            const auto whole = AdvancePhase();
             const auto frame = static_cast<std::uint64_t>(cursor.frame) + whole;
             if (loop.enabled && frame >= loop.end) {
                 cursor.frame = loop.begin + static_cast<std::uint32_t>((frame - loop.begin) % (loop.end - loop.begin));
@@ -378,11 +390,18 @@ namespace Horo::Audio {
         }
 
         /** @brief Write new PCM through fade-in and advance audible time once. */
-        void RenderPcm(const AudioResamplerOutput output, const std::uint32_t frame) noexcept {
+        void RenderPcm(const AudioResamplerOutput output, const std::uint32_t frame, AudioVoiceRenderResult &result) noexcept {
             const float gain =
                 fade.fadeIn == 0 ? 1.0F : static_cast<float>(fade.rampFrames - --fade.fadeIn) / static_cast<float>(fade.rampFrames);
             for (std::size_t channel = 0; channel < output.planes.size(); ++channel) {
-                amplitudes.last[channel] = ApplyGain(ApplyGain(outputCells[channel].samples[0], amplitudes.playbackGain), gain);
+                // Keep unrepresentable products out of both the output and the next held fade.
+                const double scaled = static_cast<double>(outputCells[channel].samples[0]) * amplitudes.playbackGain;
+                if (std::abs(scaled) > std::numeric_limits<float>::max()) {
+                    ++result.sanitizedSamples;
+                    amplitudes.last[channel] = 0.0F;
+                } else {
+                    amplitudes.last[channel] = ApplyGain(static_cast<float>(scaled), gain);
+                }
                 output.planes[channel][frame] = amplitudes.last[channel];
             }
             Advance();
@@ -416,7 +435,7 @@ namespace Horo::Audio {
                 (void)registry.TryTransition(voice, Failed);
                 return false;
             }
-            RenderPcm(output, frame);
+            RenderPcm(output, frame, result);
             ++result.produced;
             return true;
         }
@@ -430,7 +449,9 @@ namespace Horo::Audio {
         if (const auto bytes =
                 static_cast<std::uint64_t>(source.frames) * config.plan.Descriptor().channels * sizeof(float) + sizeof(State);
             bytes > config.maximumStorageBytes || bytes > std::numeric_limits<std::size_t>::max())
-            return Result<AudioVoicePlayback>::Failure(MakeError(AudioErrors::MemoryBudgetExceeded));
+            return Result<AudioVoicePlayback>::Failure(AudioErrors::BudgetFailure(
+                AudioErrors::MemoryBudgetExceeded, DiagnosticCode{"audio.budget.resident_bytes"}, bytes,
+                std::min<std::uint64_t>(config.maximumStorageBytes, std::numeric_limits<std::size_t>::max())));
         try {
             auto prepared = AudioResampler::Create(config.plan, config.maximumCoefficientBytes);
             if (prepared.HasError())

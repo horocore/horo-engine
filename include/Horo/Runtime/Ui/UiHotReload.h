@@ -239,13 +239,14 @@ namespace Horo::Runtime::Ui {
          * @param canvas Stable authored canvas.
          * @param receipt Renderer-neutral terminal evidence for an admitted view and current interaction revision.
          * @return Whether input eligibility advanced, or a typed stale/provenance/lifecycle failure.
+         * @pre A successful World canvas receipt includes its presented plane. Other canvas modes omit the plane.
          * @post A withdrawn World plane cancels capture for its view before another receipt can restore it.
          */
         [[nodiscard]] Result<bool> ApplyPresentation(UiCanvasId canvas, const UiPresentationReceipt &receipt);
         /** @brief Checks exact current successfully presented input eligibility without allocation.
          * @param canvas Authored canvas.
          * @param view Exact runtime view incarnation.
-         * @return True only when the current interaction revision was successfully presented for this view.
+         * @return True only when this view presented the current revision and retains its plane for a World canvas.
          */
         [[nodiscard]] bool InputEligible(UiCanvasId canvas, UiRenderViewId view) const noexcept;
         /** @brief Checks whether a pinned generation is still authoritative for new render/input extraction.

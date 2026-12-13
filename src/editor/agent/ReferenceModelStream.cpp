@@ -1,6 +1,7 @@
 #include "ReferenceModelStream.h"
 
 #include <algorithm>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -28,6 +29,11 @@ namespace Horo::Agent::Detail {
     bool StreamParser::Line(std::string_view line) {
         if (line.empty() || line == "\r")
             return true;
+        if (m_protocol == Protocol::Ollama && m_done) {
+            m_cancelled = m_stop.stop_requested();
+            m_error = !m_cancelled;
+            return false;
+        }
         if (m_protocol == Protocol::OpenAI) {
             if (!line.starts_with("data:"))
                 return true;
@@ -55,16 +61,30 @@ namespace Horo::Agent::Detail {
             return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
         if (m_error || !m_done)
             return {ModelError{ModelErrorCode::Protocol, "Incomplete or invalid model stream", std::nullopt}};
+        if (m_ollamaCompletion == OllamaCompletion::ModelLifecycle)
+            return {ModelError{ModelErrorCode::Unavailable, "Local model loaded or unloaded without generating a reply. Retry the request.",
+                               std::nullopt}};
+        if (m_ollamaCompletion == OllamaCompletion::Truncated)
+            return {ModelError{ModelErrorCode::Protocol,
+                               "Local model reached its output limit. Shorten the request or increase the output limit.", std::nullopt}};
+        // Validate the entire batch before exposing any intent to the host's approval flow.
+        std::set<std::string_view> callIds;
         for (const auto &[index, tool] : m_tools) {
             (void)index;
-            if (const auto arguments = Json::parse(tool.argumentsJson, nullptr, false);
-                tool.callId.empty() || tool.name.empty() || !arguments.is_object())
-                return {ModelError{ModelErrorCode::Protocol, "Incomplete tool intent", std::nullopt}};
-            if (!Emit({ModelEventKind::ToolIntent, {}, tool, {}}))
-                break;
+            if (m_stop.stop_requested())
+                return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
+            if (tool.callId.empty() || tool.callId.size() > 256 || tool.name.empty() || tool.name.size() > 256 ||
+                tool.argumentsJson.size() > ModelToolIntent::MaximumArgumentBytes ||
+                !Json::parse(tool.argumentsJson, nullptr, false).is_object())
+                return {ModelError{ModelErrorCode::Protocol, "Invalid tool intent", std::nullopt}};
+            if (!callIds.insert(tool.callId).second)
+                return {ModelError{ModelErrorCode::Protocol, "Duplicate tool call ID", std::nullopt}};
         }
-        if (m_cancelled)
-            return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
+        for (const auto &[index, tool] : m_tools) {
+            (void)index;
+            if (!Emit({ModelEventKind::ToolIntent, {}, tool, {}}))
+                return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
+        }
         if ((m_usage.inputTokens.has_value() || m_usage.outputTokens.has_value()) && !Emit({ModelEventKind::Usage, {}, {}, m_usage}))
             return {ModelError{ModelErrorCode::Cancelled, "Model request cancelled", std::nullopt}};
         if (!Emit({ModelEventKind::Completed, {}, {}, {}}))
@@ -100,26 +120,32 @@ namespace Horo::Agent::Detail {
 
     /** @copydoc StreamParser::OllamaFrame */
     bool StreamParser::OllamaFrame(const Json &frame) {
-        if (frame.contains("error")) {
+        if (frame.contains("error") || (frame.contains("done") && !frame["done"].is_boolean())) {
             m_error = true;
             return false;
         }
+        m_done = frame.value("done", false);
+        // A successful HTTP exchange can acknowledge a model lifecycle change without completing a chat turn.
+        if (m_done && frame.contains("done_reason")) {
+            const auto &reason = frame["done_reason"];
+            if (reason == "load" || reason == "unload")
+                m_ollamaCompletion = OllamaCompletion::ModelLifecycle;
+            else if (reason == "length")
+                m_ollamaCompletion = OllamaCompletion::Truncated;
+            if (m_ollamaCompletion != OllamaCompletion::Generated)
+                return true;
+        }
         if (frame.contains("message") && frame["message"].is_object()) {
             const auto &message = frame["message"];
+            if (const auto calls = message.find("tool_calls"); calls != message.end() && !calls->is_null() && !OllamaTools(*calls))
+                return false;
             if (message.contains("content") && message["content"].is_string()) {
                 const std::string text = message["content"].get<std::string>();
                 if (!text.empty() && !Emit({ModelEventKind::TextDelta, text, {}, {}}))
                     return false;
             }
-            if (message.contains("tool_calls") && message["tool_calls"].is_array() && !OllamaTools(message["tool_calls"]))
-                return false;
         }
-        if (frame.contains("done") && !frame["done"].is_boolean()) {
-            m_error = true;
-            return false;
-        }
-        if (frame.value("done", false)) {
-            m_done = true;
+        if (m_done) {
             m_usage.inputTokens = UsageField(frame, "prompt_eval_count");
             m_usage.outputTokens = UsageField(frame, "eval_count");
         }
@@ -128,6 +154,11 @@ namespace Horo::Agent::Detail {
 
     /** @copydoc StreamParser::OllamaTools */
     bool StreamParser::OllamaTools(const Json &calls) {
+        // A malformed later batch must invalidate the entire proposal, including previously buffered calls.
+        if (!calls.is_array()) {
+            m_error = true;
+            return false;
+        }
         for (const auto &call : calls) {
             if (!call.is_object() || !call.contains("function") || !call["function"].is_object()) {
                 m_error = true;

@@ -11,6 +11,7 @@
 #include "PackageCliHost.h"
 #include "PlatformServicesCliHost.h"
 #include "PrefabCliHost.h"
+#include "SaveCliHost.h"
 #include "WorkspaceLiveCli.h"
 
 #include <algorithm>
@@ -277,6 +278,8 @@ namespace Horo::Application::Internal {
         descriptors.push_back(DescribePlatformServicesCookCommand());
         descriptors.push_back(DescribePrefabCookCommand());
         descriptors.push_back(DescribePrefabMigrationPlanCommand());
+        for (auto &descriptor : DescribeSaveCommands())
+            descriptors.push_back(std::move(descriptor));
         return descriptors;
     }
 

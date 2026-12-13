@@ -16,6 +16,11 @@ namespace Horo::Input {
             return Result<Value>::Failure(MakeError(Errors::CollectionInvalid));
         }
 
+        /** @brief A focus gain cannot authorize collected actions from an interrupted frame. */
+        [[nodiscard]] bool UninterruptedFocus(const RawInputSnapshot &raw) noexcept {
+            return raw.window.focused && !raw.focusLostThisFrame;
+        }
+
         [[nodiscard]] bool ValidValue(const CollectedActionValue &value, const ActionValueType type) noexcept {
             return std::isfinite(value.x) && std::isfinite(value.y) && std::abs(value.x) <= 1.0F && std::abs(value.y) <= 1.0F &&
                    (type == ActionValueType::Axis2D || value.y == 0.0F) &&
@@ -33,13 +38,7 @@ namespace Horo::Input {
     Result<void> InputCollectionLifetime::ValidateSource(const std::size_t slot, const std::uint64_t generation) const {
         if (auto owner = Borrow(); owner.HasError())
             return Result<void>::Failure(owner.ErrorValue());
-        if (slot >= sources.size() || generation == 0)
-            return Stale<void>();
-        if (const auto &source = sources[slot];
-            source.generation != generation || source.retiring || source.configuration != router->impl_->configurationRevision ||
-            !AssignmentCurrent(source.assignment) || !router->TokenActive(source.context) ||
-            (source.device &&
-             (!router->Snapshot().FindGamepad(*source.device) || router->PlayerForGamepad(*source.device) != source.player)))
+        if (slot >= sources.size() || generation == 0 || !SourceCurrent(sources[slot], generation))
             return Stale<void>();
         return Result<void>::Success();
     }
@@ -113,7 +112,8 @@ namespace Horo::Input {
             const bool admitted = focused && current;
             entry.previous = entry.current;
             entry.current = admitted ? entry.pending : Value{};
-            source.committed |= admitted && entry.appended;
+            entry.committed = admitted && entry.appended;
+            source.committed |= entry.committed;
             entry.pending = {};
             entry.appended = false;
             entry.consumed = false;
@@ -162,7 +162,7 @@ namespace Horo::Input {
         std::array<std::uint64_t, MaximumCollectedInputSources> generations{};
         for (std::size_t slot = 0; slot < sources.size(); ++slot) {
             const auto &source = sources[slot];
-            if (source.committed && source.context == context && (!player.has_value() || source.player == player) &&
+            if (source.committed && !source.retiring && source.context == context && (!player.has_value() || source.player == player) &&
                 source.configuration == router->impl_->configurationRevision && AssignmentCurrent(source.assignment))
                 generations[slot] = source.generation;
         }
@@ -170,7 +170,7 @@ namespace Horo::Input {
     }
 
     void InputCollectionLifetime::Accumulate(const std::uint64_t context, const std::size_t action, const std::optional<PlayerId> player,
-                                             ActionValue &value) noexcept {
+                                             ActionValue &value, InputRouter::ActivationEdges *edges) noexcept {
         for (auto &entry : entries) {
             if (entry.generation == 0 || entry.action != action)
                 continue;
@@ -179,11 +179,19 @@ namespace Horo::Input {
                                                             !AssignmentCurrent(source.assignment))
                 continue;
             const bool down = entry.current.active && (entry.current.x != 0.0F || entry.current.y != 0.0F);
+            // Revocation withdraws held values immediately. Keep release edges tied to their actual committed cutoff.
+            if (down && sources[entry.source].retiring)
+                continue;
             const bool previous = entry.previous.active && (entry.previous.x != 0.0F || entry.previous.y != 0.0F);
             value.x += entry.current.x;
             value.y += entry.current.y;
             value.down = value.down || down;
-            value.pressed = value.pressed || (down && !previous && !entry.consumed);
+            const bool pressed = down && !previous && !entry.consumed;
+            if (edges && entry.committed && !sources[entry.source].retiring) {
+                edges->present.set(entry.source);
+                edges->activated.set(entry.source, pressed);
+            }
+            value.pressed = value.pressed || pressed;
             value.released = value.released || (!down && previous);
             entry.consumed = true;
         }
@@ -247,7 +255,7 @@ namespace Horo::Input {
         const auto &router = *owner->router;
         return configuration_ == router.impl_->configurationRevision && owner->AssignmentCurrent(assignment_) &&
                (!device_ || (router.Snapshot().FindGamepad(*device_) && router.PlayerForGamepad(*device_) == player_)) &&
-               !router.impl_->bindingCaptureTerminal && router.impl_->ContextEligible(context_);
+               UninterruptedFocus(router.Snapshot()) && !router.impl_->bindingCaptureTerminal && router.impl_->ContextEligible(context_);
     }
 
     /** @copydoc InputActionCollection::ReadPlayerAssignmentRevision */
@@ -454,7 +462,7 @@ namespace Horo::Input {
         if (auto frame = owner->ValidateFrame(serial_); frame.HasError())
             return frame;
         auto *raw = owner->candidate;
-        owner->CommitValues(raw->window.focused);
+        owner->CommitValues(UninterruptedFocus(*raw));
         owner->router->CommitRawFrame(*raw);
         serial_ = 0;
         return Result<void>::Success();

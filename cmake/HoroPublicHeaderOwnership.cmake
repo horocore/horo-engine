@@ -435,12 +435,14 @@ horo_configure_target_header_boundary(HoroRuntime PUBLIC_HEADERS
     Horo/Runtime/Save/SaveFilesystemStorage.h
     Horo/Runtime/Save/SaveParticipation.h
     Horo/Runtime/Save/SaveCaptureSnapshot.h
+    Horo/Runtime/Save/SaveWorldSnapshot.h
     Horo/Runtime/Save/SaveRestoreTransaction.h
     Horo/Runtime/Save/SaveGameplayCheckpoint.h
     Horo/Runtime/Save/SaveArchiveFraming.h
     Horo/Runtime/Save/SaveArchiveFinalization.h
     Horo/Runtime/Save/SaveArchiveContainerWriter.h
     Horo/Runtime/Save/SaveSceneCanonicalState.h
+    Horo/Runtime/Save/SaveDeltaSnapshot.h
     Horo/Runtime/Save/SaveArchiveReader.h
     Horo/Runtime/Save/SaveArchiveProtection.h
     Horo/Runtime/Save/SaveArchiveAuthenticity.h
@@ -456,6 +458,7 @@ horo_configure_target_header_boundary(HoroRuntime PUBLIC_HEADERS
     Horo/Runtime/Save/SaveStoragePolicy.h
     Horo/Runtime/Save/SaveOperation.h
     Horo/Runtime/Save/SaveOperationArbiter.h
+    Horo/Runtime/Save/SaveShutdown.h
     Horo/Runtime/Save/SaveProjectPolicy.h
     Horo/Runtime/Save/SaveSafePointCoordinator.h
     Horo/Runtime/Save/SaveCaptureBarrier.h
@@ -469,10 +472,21 @@ horo_configure_target_header_boundary(HoroSaveCatalog PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroSaveManagerProjection PUBLIC_HEADERS Horo/Runtime/Save/SaveManagerProjection.h)
 horo_configure_target_header_boundary(HoroSaveInteraction PUBLIC_HEADERS
     Horo/Runtime/Save/SaveCommands.h
+    Horo/Runtime/Save/SaveGameBrowser.h
 )
 horo_configure_target_header_boundary(HoroSaveAutomation PUBLIC_HEADERS
     Horo/Runtime/Save/SaveAutosaveScheduler.h
     Horo/Runtime/Save/SaveEventTriggers.h
+)
+horo_configure_target_header_boundary(HoroSaveRepositoryStorage PUBLIC_HEADERS
+    Horo/Application/SaveRepositoryStorage.h)
+horo_configure_target_header_boundary(HoroSaveRepository PUBLIC_HEADERS
+    Horo/Runtime/Save/SaveRepository.h
+    Horo/Runtime/Save/SaveRepositoryScope.h
+    Horo/Runtime/Save/SaveRepositoryTimeline.h
+    Horo/Runtime/Save/SaveRepositoryCell.h
+    Horo/Runtime/Save/SaveRepositoryAccount.h
+    Horo/Runtime/Save/SavePersistentEntity.h
 )
 horo_configure_target_header_boundary(HoroSaveTestCompositions PUBLIC_HEADERS
     Horo/Runtime/Save/SaveTestCompositions.h
@@ -579,7 +593,11 @@ horo_configure_target_header_boundary(HoroDecisionCookHost PUBLIC_HEADERS
     Horo/Application/DecisionAssetCookHost.h)
 horo_configure_target_header_boundary_from_manifest(HoroTerrainAuthoringApplication
     "${CMAKE_CURRENT_LIST_DIR}/public-headers/HoroTerrainAuthoringApplication.txt")
-horo_configure_target_header_boundary(HoroProjectAssetImportApplication PUBLIC_HEADERS Horo/Application/ProjectAssetImportCommitter.h)
+horo_configure_target_header_boundary(HoroProjectAssetImportApplication PUBLIC_HEADERS
+    Horo/Application/ProjectAssetImportCommitter.h
+    Horo/Application/VfxEffectImporter.h
+    Horo/Application/VfxGraphSource.h
+)
 horo_configure_target_header_boundary(HoroProjectMutationGuard PUBLIC_HEADERS
     Horo/Editor/ProjectMutation.h
 )
@@ -588,6 +606,17 @@ horo_configure_target_header_boundary(HoroUiTemplateHost PUBLIC_HEADERS
 )
 horo_configure_target_header_boundary(HoroPlayTopologyApplication PUBLIC_HEADERS
     Horo/Application/PlayTopology.h
+    Horo/Application/PlayPreviewWorkspace.h
+    Horo/Application/PlayPreviewSession.h
+)
+
+horo_configure_target_header_boundary(HoroNetworkTransportPackage PUBLIC_HEADERS
+    Horo/Application/NetworkTransportPackage.h
+)
+
+horo_configure_target_header_boundary(HoroNetworkSchemaRelease PUBLIC_HEADERS
+    Horo/Application/NetworkSchemaRelease.h
+    Horo/Application/NetworkServerRelease.h
 )
 
 horo_configure_target_header_boundary(HoroNetworkDebuggerApplication PUBLIC_HEADERS
@@ -615,11 +644,13 @@ horo_configure_target_header_boundary(HoroNetworkApi PUBLIC_HEADERS
     Horo/Network/MessageDeliveryGate.h
     Horo/Network/MessageEnvelope.h
     Horo/Network/NetworkFailure.h
+    Horo/Network/NetworkInputLimits.h
     Horo/Network/NetworkIoService.h
     Horo/Network/NetworkMetrics.h
     Horo/Network/NetworkMetricTransport.h
     Horo/Network/NetworkLifecycle.h
     Horo/Network/NetworkObjectIdentity.h
+    Horo/Network/NetworkSchemaManifest.h
     Horo/Network/NetworkTargetCapabilities.h
     Horo/Network/NetworkTransport.h
     Horo/Network/PacketBuffer.h
@@ -636,6 +667,16 @@ horo_configure_target_header_boundary(HoroNetworkApi PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroNetworkTransportPolicy PUBLIC_HEADERS
     Horo/Network/TransportBackendComposition.h
 )
+horo_configure_target_header_boundary(HoroNetworkInputHistory PUBLIC_HEADERS
+    Horo/Network/NetworkPredictionDiagnostics.h
+    Horo/Network/NetworkInputHistory.h
+)
+horo_configure_target_header_boundary(HoroNetworkPhysicsPrediction PUBLIC_HEADERS
+    Horo/Network/NetworkPhysicsPrediction.h
+)
+horo_configure_target_header_boundary(HoroNetworkStreamingInterest PUBLIC_HEADERS
+    Horo/Network/StreamingInterest.h
+)
 horo_configure_target_header_boundary(HoroNetworkRuntime PUBLIC_HEADERS
     Horo/Network/AdmissionProtection.h
     Horo/Network/NetworkAdmissionController.h
@@ -650,6 +691,15 @@ horo_configure_target_header_boundary(HoroNetworkRuntime PUBLIC_HEADERS
     Horo/Network/HandshakeNegotiation.h
     Horo/Network/NetworkObjectMapping.h
     Horo/Network/NetworkTickAlignment.h
+    Horo/Network/ReplicationInterest.h
+    Horo/Network/RemotePresentationBuffer.h
+    Horo/Network/SpatialInterest.h
+    Horo/Network/ReplicationWorldBudget.h
+    Horo/Network/ReplicationScheduler.h
+    Horo/Network/InterestPolicy.h
+    Horo/Network/ReplicationDormancy.h
+    Horo/Network/LocalCorrectionPresentation.h
+    Horo/Network/ReplicationInspection.h
     Horo/Network/PeerSessionLifecycle.h
     Horo/Network/ReplicationWorldLifecycle.h
     Horo/Network/ReplicationStateCapture.h
@@ -869,9 +919,18 @@ horo_configure_target_header_boundary(HoroAudioAuthoringModel PUBLIC_HEADERS
 )
 horo_configure_target_header_boundary(HoroAudioApi PUBLIC_HEADERS
     Horo/Audio/AudioAssetSchema.h
+    Horo/Audio/AudioBuildDiagnostics.h
     Horo/Audio/AudioBackendCapabilities.h
     Horo/Audio/AudioCallbackEvents.h
     Horo/Audio/AudioAcousticQuery.h
+    Horo/Audio/AudioAcousticDebug.h
+    Horo/Audio/AudioMiddlewareVoiceBudget.h
+    Horo/Audio/AudioAcousticGeometry.h
+    Horo/Audio/AudioAcousticBake.h
+    Horo/Audio/AudioAcousticPaths.h
+    Horo/Audio/AudioRoomTopology.h
+    Horo/Audio/AudioRaycastOcclusion.h
+    Horo/Audio/AudioAcousticMaterial.h
     Horo/Audio/AudioDeviceDiscovery.h
     Horo/Audio/AudioDeviceNegotiation.h
     Horo/Audio/AudioDeviceTiming.h
@@ -880,13 +939,18 @@ horo_configure_target_header_boundary(HoroAudioApi PUBLIC_HEADERS
     Horo/Audio/AudioFailureRecovery.h
     Horo/Audio/AudioConcurrencyGroup.h
     Horo/Audio/AudioVoiceAdmission.h
+    Horo/Audio/AudioMiddlewareModel.h
+    Horo/Audio/AudioFrontendFrame.h
     Horo/Audio/AudioVoiceStateMachine.h
+    Horo/Audio/AudioVoiceTerminalReason.h
     Horo/Audio/AudioVoiceControls.h
     Horo/Audio/AudioResamplerPlan.h
     Horo/Audio/AudioPlaybackRequest.h
     Horo/Audio/AudioStreamDecoder.h
+    Horo/Audio/AudioCodecProvider.h
     Horo/Audio/AudioStreamDecoderErrors.h
     Horo/Audio/AudioStreamingService.h
+    Horo/Audio/AudioExtensionLifetime.h
 )
 
 horo_configure_target_header_boundary(HoroAudioImport PUBLIC_HEADERS
@@ -900,6 +964,21 @@ horo_configure_target_header_boundary(HoroAudioCook PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroAudioDsp PUBLIC_HEADERS
     Horo/Audio/AudioDSPNode.h
     Horo/Audio/CoreAudioDSPNode.h
+    Horo/Audio/SidechainDuckNode.h
+    Horo/Audio/AdvancedAudioDSPNode.h
+    Horo/Audio/OfflineTimeStretch.h
+    Horo/Audio/ConvolutionReverbNode.h
+    Horo/Audio/AmbisonicDecoder.h
+    Horo/Audio/AcousticReflectionRenderer.h
+    Horo/Audio/SpatialVoiceProvider.h
+    Horo/Audio/SpatialObjectOutput.h
+    Horo/Audio/AudioSpatialProviderRegistry.h
+    Horo/Audio/HrtfVoice.h
+    Horo/Audio/SoundGeneratorCompiler.h
+    Horo/Audio/GeneratorKernels.h
+    Horo/Audio/SpatialVoiceDebug.h
+    Horo/Audio/AlgorithmicReverbNode.h
+    Horo/Audio/SpeakerLayoutConverter.h
     Horo/Audio/CoreStereoSpatialRenderer.h
     Horo/Audio/AudioResampler.h
 )
@@ -907,26 +986,47 @@ horo_configure_target_header_boundary(HoroAudioDsp PUBLIC_HEADERS
 # Resident playback and its explicit host-context lifetime opt-in share this boundary.
 horo_configure_target_header_boundary(HoroAudioPlayback PUBLIC_HEADERS
     Horo/Audio/AudioVoicePlayback.h
+    Horo/Audio/AudioMusicPlaylist.h
+    Horo/Audio/AudioMusicStemGroup.h
     Horo/Audio/AudioRepeatedPlayback.h
 )
 # Voice retirement facts stay with the render owner; frontend snapshots copy them after detachment.
 horo_configure_target_header_boundary(HoroAudioVoiceRender PUBLIC_HEADERS
     Horo/Audio/AudioVoiceRenderRuntime.h
+    Horo/Audio/AudioDialogue.h
+    Horo/Audio/GeneratorVoicePool.h
+    Horo/Audio/AudioLocalizedVoiceTiming.h
 )
 
 horo_configure_target_header_boundary(HoroAudioFrontend PUBLIC_HEADERS
     Horo/Audio/AudioFrontend.h
+    Horo/Audio/AudioSaveState.h
+    Horo/Audio/AudioCinematic.h
 )
 horo_configure_target_header_boundary(HoroAudioMemory PUBLIC_HEADERS
     Horo/Audio/AudioMemory.h
 )
 horo_configure_target_header_boundary(HoroAudioMixer PUBLIC_HEADERS
     Horo/Audio/MixerSnapshot.h
+    Horo/Audio/AudioAccessibilityMix.h
+    Horo/Audio/AudioDSPPluginABI.h
+    Horo/Audio/AudioDSPPluginRegistry.h
+    Horo/Audio/EnvironmentReverb.h
+    Horo/Audio/SpatialEnvironmentDebug.h
+    Horo/Audio/AudioProjectSettings.h
     Horo/Audio/MixerGraphCompiler.h
 )
 horo_configure_target_header_boundary(HoroAudioCommands PUBLIC_HEADERS
     Horo/Audio/AudioClock.h
     Horo/Audio/AudioParameterAutomation.h
+    Horo/Audio/AudioOutputPolicy.h
+    Horo/Audio/AdaptiveMusicDefinition.h
+    Horo/Audio/AdaptiveMusicCheckpoint.h
+    Horo/Audio/AdaptiveMusicRemix.h
+    Horo/Audio/AdaptiveMusicSequence.h
+    Horo/Audio/AudioPlaybackEventBridge.h
+    Horo/Audio/AudioMusicTransition.h
+    Horo/Audio/AudioMusicClock.h
     Horo/Audio/AudioCommands.h
     Horo/Audio/AudioCommandBuffer.h
     Horo/Audio/AudioCommandStaging.h
@@ -934,9 +1034,12 @@ horo_configure_target_header_boundary(HoroAudioCommands PUBLIC_HEADERS
     Horo/Audio/AudioFocusPolicy.h
     Horo/Audio/AudioLifecycleReconciler.h
     Horo/Audio/ScheduledAudioCommandBatch.h
+    Horo/Audio/AudioZones.h
 )
 horo_configure_target_header_boundary(HoroAudioMetrics PUBLIC_HEADERS
     Horo/Audio/AudioMetricExtraction.h
+    Horo/Audio/AudioProfilerCapture.h
+    Horo/Audio/AudioMiddlewareStats.h
     Horo/Audio/AudioMetrics.h
 )
 horo_configure_target_header_boundary(HoroAndroidInputIntegration PUBLIC_HEADERS
@@ -1378,6 +1481,32 @@ Horo/TerrainRenderIntegration/TerrainTileResourceOwner.h
 
 horo_configure_target_header_boundary(HoroTerrainRender PUBLIC_HEADERS
     Horo/TerrainRender/TerrainMaterialBinding.h
+)
+horo_configure_target_header_boundary(HoroVirtualTextureImport PUBLIC_HEADERS
+    Horo/VirtualTexture/SourceImport.h
+    Horo/VirtualTexture/TextureReference.h
+)
+horo_configure_target_header_boundary(HoroVirtualTextureCook PUBLIC_HEADERS
+    Horo/VirtualTexture/PageEncoding.h
+    Horo/VirtualTexture/PageExtraction.h
+)
+horo_configure_target_header_boundary(HoroVirtualTextureArtifacts PUBLIC_HEADERS
+    Horo/VirtualTexture/PageStore.h
+    Horo/VirtualTexture/TextureCookInput.h
+)
+horo_configure_target_header_boundary(HoroVirtualTexturePublication PUBLIC_HEADERS
+    Horo/Application/VirtualTexturePublication.h
+)
+horo_configure_target_header_boundary(HoroVirtualTextureProvider PUBLIC_HEADERS
+    Horo/VirtualTexture/PageProvider.h
+    Horo/VirtualTexture/PageProviderSlot.h
+)
+horo_configure_target_header_boundary(HoroVirtualTextureDemand PUBLIC_HEADERS
+    Horo/VirtualTexture/PageReadAdmission.h
+    Horo/VirtualTexture/PageReadGroup.h
+)
+horo_configure_target_header_boundary(HoroTerrainVirtualTexture PUBLIC_HEADERS
+    Horo/TerrainVirtualTexture/LayerCookInput.h
 )
 horo_configure_target_header_boundary(HoroTerrainImport PUBLIC_HEADERS
     Horo/Terrain/FoliageAuthoringSource.h
@@ -1838,6 +1967,12 @@ horo_configure_target_header_boundary(HoroEditorPCGDocumentSessions PUBLIC_HEADE
     Horo/Editor/PCGPreviewSession.h
 )
 horo_configure_target_header_boundary(HoroEditorPCGWorkspaceModelInternal)
+horo_configure_target_header_boundary(HoroEditorAudioAuthoring PUBLIC_HEADERS
+    Horo/Editor/AdaptiveMusicDocument.h
+    Horo/Editor/AudioClipDocument.h
+    Horo/Editor/MixerPanelSession.h
+    Horo/Editor/SoundGeneratorDocument.h
+)
 horo_configure_target_header_boundary(HoroEditorAudioPreview PUBLIC_HEADERS
     Horo/Editor/AudioEditorDocument.h
     Horo/Editor/AudioComponentPreview.h

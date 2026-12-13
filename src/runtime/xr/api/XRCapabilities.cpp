@@ -30,12 +30,30 @@ namespace Horo::XR {
 
         Result<void> AdmitState(const XRCapabilityState state) {
             using enum XRCapabilityState;
-            if (state == Available)
-                return Result<void>::Success();
-            if (state == Unsupported)
-                return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported));
-            if (state == Incompatible)
-                return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
+            using Outcome = Result<void>;
+            switch (state) {
+                case Available:
+                    return Outcome::Success();
+                case Unsupported:
+                    return Outcome::Failure(MakeError(XRErrors::OperationUnsupported));
+                case Incompatible:
+                    return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
+                case PermissionRequired:
+                    return Outcome::Failure(MakeError(XRErrors::OperationUnavailable, "XR permission is required for this operation."));
+                case Denied:
+                    return Outcome::Failure(MakeError(XRErrors::OperationUnavailable, "XR permission was denied for this operation."));
+                case DependencyMissing:
+                    return Outcome::Failure(MakeError(XRErrors::OperationUnavailable, "A required XR dependency is missing."));
+                case TemporarilyUnavailable:
+                    return Outcome::Failure(MakeError(XRErrors::OperationUnavailable, "The XR capability is temporarily unavailable."));
+                case Lost:
+                    return Outcome::Failure(MakeError(XRErrors::OperationUnavailable, "The XR capability was lost."));
+                case DisabledByPolicy:
+                    return Outcome::Failure(MakeError(XRErrors::OperationUnavailable, "The XR capability is disabled by policy."));
+                case Unavailable:
+                case Count:
+                    break;
+            }
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         }
     }  // namespace

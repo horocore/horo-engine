@@ -416,6 +416,9 @@ bounded list of diagnosed package paths. This preview does not claim cache
 locks, quarantine artifacts, or write package metadata. Apply verifies the
 archives again before publication.
 Missing current or candidate archives are reported with their package and role.
+When the current archive is missing, a verified asset-only candidate still
+undergoes declaration and file ownership checks. Reporting a rename, removal
+or content change requires both inventories.
 The review continues across independent entries up to the diagnostic limit.
 During an offline package exchange, a rejected migration declaration still
 allows the preview to report independent departing archive and saved-reference

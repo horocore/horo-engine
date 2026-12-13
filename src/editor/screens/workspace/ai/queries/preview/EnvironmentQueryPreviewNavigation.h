@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Horo/AI/AIIdentity.h"
+#include "Horo/AI/EnvironmentQueryAuthoringValues.h"
 #include "Horo/AI/EnvironmentQueryScoring.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/Result.h"
@@ -14,6 +15,10 @@
 
 namespace Horo {
     class CancellationToken;
+}
+
+namespace Horo::AI {
+    struct QueryGeneratorProvenance;
 }
 
 namespace Horo::Runtime {
@@ -37,6 +42,23 @@ namespace Horo::Editor {
         static constexpr std::size_t MaximumPaths = 32;
         using Evaluate =
             std::function<Result<std::vector<AI::QueryTestSample>>(std::span<const Math::WorldCoordinate64>, const CancellationToken &)>;
-        std::function<Result<Evaluate>(const EnvironmentQueryPreviewNavigationRequest &)> capture;
+
+        /** @brief Sampled points and optional path evaluator from the same immutable provider. */
+        struct SurfaceSamples final {
+            std::vector<Math::WorldCoordinate64> points;
+            std::size_t invalidCoordinates{};
+            Evaluate paths;
+        };
+
+        using SampleSurface = std::function<Result<SurfaceSamples>(AI::QueryNavigationSurfaceSettings, AI::QueryGeneratorProvenance, bool,
+                                                                   const CancellationToken &)>;
+
+        /** @brief Detached work from the same admitted authoring Scene and cooked generation. */
+        struct Captured final {
+            Evaluate paths;
+            SampleSurface surface;
+        };
+
+        std::function<Result<Captured>(const EnvironmentQueryPreviewNavigationRequest &)> capture;
     };
 }  // namespace Horo::Editor

@@ -3,6 +3,11 @@
 #include "UiAccessibilityStorage.h"
 
 namespace Horo::Runtime::Ui::AccessibilityInternal {
+    /** @brief Rejects contradictory focus before publication or hidden-subtree filtering.
+     * @param node Candidate with either declared or inherited exposure.
+     * @return Whether semantic focus is assigned to an ineligible target.
+     */
+    [[nodiscard]] bool InvalidFocus(const UiAccessibilityNodeInput &node) noexcept;
     /** @brief Rejects oversized spans before duplicate, relation and text validation.
      * @param projection Borrowed candidate. @param limits Validated fixed budgets.
      * @return Success or CapacityExceeded without modifying the candidate.

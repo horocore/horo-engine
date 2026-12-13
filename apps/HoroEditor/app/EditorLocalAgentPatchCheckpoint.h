@@ -25,4 +25,11 @@ namespace Horo::Editor {
     [[nodiscard]] Result<std::optional<EditorLocalAgentPatchReview>> LoadEditorPatchCheckpoint(
         const std::filesystem::path &root, std::string_view project, std::span<const SourceDocumentSnapshot> sources,
         const CancellationToken &stop, const DurableFileSystem *files = nullptr);
+
+    /** @brief Checks accepted source leases on the editor lane before publishing a completed restore.
+     * @param review The read-only review returned by the recovery worker.
+     * @return A stale-base error if an accepted lease expired, otherwise success.
+     * @details Pending and rejected units do not require a live lease.
+     */
+    [[nodiscard]] Result<void> ValidateRestoredEditorPatchCheckpoint(const EditorLocalAgentPatchReview &review);
 }  // namespace Horo::Editor

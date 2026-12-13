@@ -26,7 +26,7 @@ namespace Horo::Editor {
     void XRSimulatorPanelView::Detach() noexcept {
         model_ = nullptr;
         artifacts_.reset();
-        status_.clear();
+        ClearStatus();
     }
 
     /** @copydoc XRSimulatorPanelView::DrawIcon */
@@ -39,9 +39,27 @@ namespace Horo::Editor {
         return Ui::Button({.label = textScope_.Text(context.localization, key).c_str(), .style = {.width = Ui::StyleWidth::FillAvailable}});
     }
 
+    /** @copydoc XRSimulatorPanelView::ClearStatus */
+    void XRSimulatorPanelView::ClearStatus() {
+        status_.clear();
+        hasError_ = false;
+    }
+
+    /** @copydoc XRSimulatorPanelView::ReportError */
+    void XRSimulatorPanelView::ReportError(const Error &error) {
+        hasError_ = true;
+        status_ = error.code.Value();
+        if (!error.message.empty())
+            status_ += ": " + error.message;
+    }
+
     /** @copydoc XRSimulatorPanelView::ResultMessage */
     void XRSimulatorPanelView::ResultMessage(const Result<void> &result) {
-        status_ = result.HasError() ? result.ErrorValue().message : std::string{};
+        if (result.HasError()) {
+            ReportError(result.ErrorValue());
+            return;
+        }
+        ClearStatus();
     }
 
     /** @copydoc XRSimulatorPanelView::Apply */
@@ -71,8 +89,12 @@ namespace Horo::Editor {
 
     /** @copydoc XRSimulatorPanelView::DrawControls */
     void XRSimulatorPanelView::DrawControls(const XRSimulatorView &snapshot, const EditorGuiContext &context) {
+        using enum XR::XRTrackedDeviceRole;
         auto controls = snapshot.controls;
-        bool changed{};
+        bool changed = CanEnableXRSimulatorAim(controls, LeftController) && Button(context, "enable_left_aim") &&
+                       EnableXRSimulatorAim(controls, LeftController);
+        changed |= CanEnableXRSimulatorAim(controls, RightController) && Button(context, "enable_right_aim") &&
+                   EnableXRSimulatorAim(controls, RightController);
         for (std::size_t index = 0; index < controls.sourceCount; ++index)
             changed |= DrawXRSimulatorSource(controls, index, textScope_, context.localization);
         changed |= DrawXRSimulatorMovement(controls, textScope_, context.localization);
@@ -82,8 +104,8 @@ namespace Horo::Editor {
 
     /** @copydoc XRSimulatorPanelView::DrawHands */
     void XRSimulatorPanelView::DrawHands(const XRSimulatorView &snapshot, const EditorGuiContext &context) {
-        const bool enableHands = Button(context, "enable_hands");
         auto controls = snapshot.controls;
+        const bool enableHands = controls.jointCount == 0 && Button(context, "enable_hands");
         if (DrawXRSimulatorHands(controls, selectedJoint_, enableHands, textScope_, context.localization))
             ResultMessage(model_->Apply({snapshot.state.session.session, XRSimulatorCommandKind::Controls, controls}));
     }
@@ -152,7 +174,7 @@ namespace Horo::Editor {
     void XRSimulatorPanelView::ImportScenario(const XR::XRSessionId &session, IXRSimulatorArtifacts &port) {
         const auto bytes = port.ReadScenario(importPath_.data());
         if (bytes.HasError()) {
-            status_ = bytes.ErrorValue().message;
+            ReportError(bytes.ErrorValue());
             return;
         }
         ResultMessage(model_->Import(session, bytes.Value()));
@@ -162,15 +184,14 @@ namespace Horo::Editor {
     void XRSimulatorPanelView::ExportCapture(const XR::XRSessionId &session, IXRSimulatorArtifacts &port) {
         const auto bytes = model_->Export(session);
         if (bytes.HasError()) {
-            status_ = bytes.ErrorValue().message;
+            ReportError(bytes.ErrorValue());
             return;
         }
         AtomicFileReplacementReceipt receipt;
         const auto written = port.WriteCapture(captureName_.data(), bytes.Value(), receipt);
         ResultMessage(written);
         if (receipt.WasCommitted()) {
-            status_ = std::string{port.PublicationNamespace()} + "/" + captureName_.data() +
-                      (written.HasError() ? ": " + written.ErrorValue().message : std::string{});
+            status_ = std::string{port.PublicationNamespace()} + "/" + captureName_.data() + (hasError_ ? ": " + status_ : std::string{});
         }
     }
 
@@ -178,18 +199,25 @@ namespace Horo::Editor {
     XRSimulatorPlayAction XRSimulatorPanelView::Draw(const EditorPlayState playState, const EditorGuiContext &context) {
         ImGui::TextWrapped("%s", textScope_.Text(context.localization, "evidence").c_str());
         const auto snapshot = model_ ? model_->Snapshot() : XRSimulatorView{};
+        if (!snapshot.available || statusSession_ != snapshot.state.session.session) {
+            statusSession_ = snapshot.state.session.session;
+            ClearStatus();
+        }
         if (!snapshot.available) {
             ImGui::TextWrapped("%s", textScope_.Text(context.localization, "inactive").c_str());
             return model_ && Button(context, "start") ? XRSimulatorPlayAction::Start : XRSimulatorPlayAction::None;
         }
+        // Keep feedback above the controls even when the simulator fills several scroll pages.
+        if (hasError_)
+            ImGui::TextWrapped("%s", textScope_.Text(context.localization, "error").c_str());
+        if (!status_.empty())
+            ImGui::TextWrapped("%s", status_.c_str());
         const auto action = DrawPlay(snapshot, playState, context);
         DrawControls(snapshot, context);
         DrawHands(snapshot, context);
         DrawEvents(snapshot, context);
         DrawCapture(snapshot, context);
         DrawArtifacts(snapshot, context);
-        if (!status_.empty())
-            ImGui::TextWrapped("%s", status_.c_str());
         return action;
     }
 }  // namespace Horo::Editor

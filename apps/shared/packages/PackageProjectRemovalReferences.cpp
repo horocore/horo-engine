@@ -31,14 +31,17 @@ namespace Horo::Application::Internal {
                     return bytes;
                 const auto importer = Assets::DecodeAssetImportMetadata(bytes.Value());
                 if (importer.HasError()) {
-                    if (failures_.size() < MaximumImporterDiagnostics)
-                        failures_.emplace_back(DiagnosticCode{importer.ErrorValue().code.Value()}, DiagnosticSeverity::Error,
-                                               importer.ErrorValue().message, SourceLocation{"packages.host"}, std::string{path});
-                    else
-                        truncated_ = true;
+                    RecordFailure(path, importer.ErrorValue());
                     return bytes;
                 }
-                if (const auto match = removed_.find(importer.Value().importerPackageId); match != removed_.end()) {
+                const auto &owner = importer.Value().importerPackageId;
+                if (owner.empty())
+                    return bytes;
+                if (const auto package = Packages::HoroPackageId::Parse(owner); package.HasError()) {
+                    RecordFailure(path, package.ErrorValue());
+                    return bytes;
+                }
+                if (const auto match = removed_.find(owner); match != removed_.end()) {
                     const auto asset = path.substr(0, path.size() - std::string_view{".horo"}.size());
                     references_.emplace_back(*match->second, std::string{asset});
                 }
@@ -65,6 +68,15 @@ namespace Horo::Application::Internal {
             [[nodiscard]] bool HasFailures() const { return !failures_.empty(); }
 
         private:
+            /** @brief Keeps malformed importer evidence bounded until registry admission is known. */
+            void RecordFailure(std::string_view path, const Error &error) const {
+                if (failures_.size() < MaximumImporterDiagnostics)
+                    failures_.emplace_back(DiagnosticCode{error.code.Value()}, DiagnosticSeverity::Error, error.message,
+                                           SourceLocation{"packages.host"}, std::string{path});
+                else
+                    truncated_ = true;
+            }
+
             const Assets::IAssetRegistrySource &source_;
             std::map<std::string_view, const Packages::HoroPackageId *, std::less<>> removed_;
             mutable std::vector<PackageImporterReference> references_; /**< Confined to a single synchronous capture. */

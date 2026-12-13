@@ -72,12 +72,12 @@ namespace Horo::Audio::Backend {
     }
 
     Result<void> NullAudioBackend::ValidateOpenRequest(const Open &request) const {
-        if (state_ != NullAudioBackendState::Closed)
+        if (state_ != NullAudioBackendState::Closed || eventCount_ != 0)
             return Failure(AudioErrors::RuntimeInactive);
         if (request.access != AccessMode::Shared)
             return Failure(AudioErrors::OperationUnsupported);
         if (!MatchesAudioDeviceEpoch(request.plannedEpoch, request.plannedEpoch) || request.plannedEpoch.device != device_ ||
-            !ValidateAudioDeviceFormatRequest(request.format))
+            request.plannedEpoch.callbackEpoch <= lastCallbackEpoch_ || !ValidateAudioDeviceFormatRequest(request.format))
             return Failure(AudioErrors::IdentityInvalid);
         const AudioDeviceSnapshot catalog{.owner = config_.owner,
                                           .backend = AudioBackendKind::NullAudio,
@@ -173,6 +173,8 @@ namespace Horo::Audio::Backend {
                                              .capturedAt = {config_.clockDomain, clock_.nanoseconds},
                                              .hardwareLatency = UnsupportedDuration(),
                                              .endToEndLatency = UnsupportedDuration()};
+        clock_ = {.nanoseconds = clock_.nanoseconds};
+        lastCallbackEpoch_ = epoch_.callbackEpoch;
         state_ = NullAudioBackendState::Opened;
         completion_ = Completion{operation, Opened{std::move(negotiated), timing, AccessMode::Shared}};
     }
@@ -194,7 +196,6 @@ namespace Horo::Audio::Backend {
             watchdog_.Configure(0, format_.sampleRate);
             state_ = NullAudioBackendState::Priming;
             ready_ = false;
-            clock_ = {};
             completion_ = Completion{operation, Started{epoch_}};
         } else if (std::holds_alternative<Quiesce>(request)) {
             state_ = NullAudioBackendState::Quiescing;

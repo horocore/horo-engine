@@ -1,8 +1,10 @@
+#include "Horo/XR/XRSessionErrors.h"
 #include "XRSimulatorState.h"
 
 #include <algorithm>
 #include <atomic>
 #include <limits>
+#include <new>
 
 namespace Horo::XR {
     namespace {
@@ -127,7 +129,7 @@ namespace Horo::XR {
         return Result<void>::Success();
     }
 
-    Result<void> XRSimulatorRuntime::Impl::Activate(const XRSimulatorScenario *scenario) {
+    Result<void> XRSimulatorRuntime::Impl::Activate(const XRSimulatorInitialState initial, const XRSimulatorScenario *scenario) {
         struct ScenarioBorrow final {
             const XRSimulatorScenario *&slot;
 
@@ -138,13 +140,15 @@ namespace Horo::XR {
 
         activatingScenario = scenario;
         const ScenarioBorrow borrow{activatingScenario};
-        const auto initial = scenario ? scenario->InitialState() : XRSimulatorInitialState::Focused;
         const auto capabilities = Capabilities(incarnation);
         const auto budget = query ? static_cast<std::uint32_t>(XRFakeLimits::MaximumActions) : 0U;
         if (const auto activated = host.Activate(capabilities, Plan(capabilities), {2, 1, 1},
                                                  {5, 7, budget, XRHandTrackingHardLimits::MaximumJoints}, Value<XRWorldOriginRevision>(1));
             activated.HasError())
             return Result<void>::Failure(activated.ErrorValue());
+        // Releasing the outgoing input owner can request shutdown after candidate preparation succeeds.
+        if (shutdownRequested)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         activeBindings = candidateBindings;
         candidateBindings = {};
         if (auto started = Bootstrap(initial); started.HasError())
@@ -152,6 +156,7 @@ namespace Horo::XR {
         cursor = 0;
         time = 0;
         cutoff = 0;
+        simulationTime = {};
         playback = XRSimulatorPlayback::Paused;
         return Result<void>::Success();
     }
@@ -194,27 +199,55 @@ namespace Horo::XR {
     Result<void> XRSimulatorRuntime::LoadScenario(const XRSimulatorScenario &input) {
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
+        // A moved-from scenario can retain its binding fingerprint after losing its validated timeline.
+        if (input.Steps().empty())
+            return Result<void>::Failure(MakeError(XRSimulatorErrors::Invalid));
         Impl::Operation operation{*impl_};
-        auto candidate = input;  // Bounded cold copy precedes any replacement.
-        if (auto activated = impl_->Activate(&candidate); activated.HasError())
+        std::optional<XRSimulatorScenario> candidate;
+        try {
+            candidate.emplace(input);
+        } catch (const std::bad_alloc &) {
+            return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
+        }
+        if (auto activated = impl_->Activate(candidate->InitialState(), &*candidate); activated.HasError())
             return activated;
         impl_->EndCapture(XRSimulatorCaptureState::Partial);
         impl_->scenario = std::move(candidate);
         impl_->pendingEvent.reset();
         impl_->controls.event.reset();
         impl_->controls.failure = XRFakeFailure::None;
+        // Held actions belonged to the retired session, even when the new binding descriptors are equivalent.
+        impl_->controls.actions = {};
+        impl_->controls.actionCount = 0;
         impl_->replay = false;
         return Result<void>::Success();
     }
 
     /** @copydoc XRSimulatorRuntime::SetControls */
-    Result<void> XRSimulatorRuntime::SetControls(const XRSimulatorStep &controls) {
+    Result<void> XRSimulatorRuntime::SetControls(const XRSimulatorStep &input) {
+        using enum Horo::XR::XRSimulatorPlayback;
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
-        if (auto shape = ValidateXRSimulatorStep(controls); shape.HasError())
+        if (impl_->playback == Failed || impl_->playback == Stopped)
+            return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
+        if (impl_->replay || (!input.executeFrame && impl_->pendingEvent))
+            return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
+        if (auto shape = ValidateXRSimulatorStep(input); shape.HasError())
             return shape;
+        // Keep the validated controls stable across the host's binding query.
+        const auto controls = input;
+        Impl::Operation operation{*impl_};
+        if (auto current = impl_->CheckBindings(); current.HasError())
+            return current;
         if (auto binding = impl_->ValidateControlBindings(controls, impl_->activeBindings); binding.HasError())
             return binding;
+        const auto queued = controls.executeFrame ? impl_->pendingEvent : controls.event;
+        const auto framed = controls.executeFrame ? controls.event : impl_->controls.event;
+        const auto state = impl_->host.Snapshot().state;
+        const auto afterQueued = queued ? NextXRSessionState(state, *queued) : std::optional{state};
+        // A terminal loss prevents the staged frame from running at all.
+        if (!afterQueued || (*afterQueued != XRSessionState::Lost && framed && !NextXRSessionState(*afterQueued, *framed)))
+            return Result<void>::Failure(MakeError(XRSessionErrors::TransitionInvalid));
         if (!controls.executeFrame)
             impl_->pendingEvent = controls.event;
         else
@@ -227,7 +260,7 @@ namespace Horo::XR {
         using enum Horo::XR::XRSimulatorPlayback;
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
-        if (impl_->playback == Failed || impl_->playback == Stopped)
+        if (impl_->playback == Failed || impl_->playback == Stopped || impl_->ReplayExhausted())
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         impl_->playback = impl_->replay ? Replaying : Running;
         return Result<void>::Success();
@@ -251,7 +284,7 @@ namespace Horo::XR {
         if (!impl_->scenario)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         Impl::Operation operation{*impl_};
-        if (auto active = impl_->Activate(&*impl_->scenario); active.HasError())
+        if (auto active = impl_->Activate(impl_->scenario->InitialState(), &*impl_->scenario); active.HasError())
             return active;
         impl_->EndCapture(XRSimulatorCaptureState::Partial);
         impl_->pendingEvent.reset();
@@ -267,8 +300,8 @@ namespace Horo::XR {
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
         Impl::Operation operation{*impl_};
-        const auto *scenario = impl_->scenario ? &*impl_->scenario : nullptr;
-        if (auto active = impl_->Activate(scenario); active.HasError())
+        const auto initial = impl_->scenario ? impl_->scenario->InitialState() : XRSimulatorInitialState::Focused;
+        if (auto active = impl_->Activate(initial); active.HasError())
             return active;
         impl_->EndCapture(XRSimulatorCaptureState::Partial);
         impl_->replay = false;
@@ -282,10 +315,11 @@ namespace Horo::XR {
         if (auto lane = impl_->Lane(); lane.HasError())
             return lane;
         Impl::Operation operation{*impl_};
-        const auto session = impl_->host.Snapshot().session;
-        if (impl_->host.Snapshot().admitsFrames) {
+        const auto session = impl_->host.Snapshot();
+        const auto next = NextXRSessionState(session.state, XRSessionEvent::Stopping);
+        if (next && *next != session.state) {
             const auto stopping =
-                impl_->host.Step(session, {.event = XRSessionEvent::Stopping, .executeFrame = false, .shouldRender = false});
+                impl_->host.Step(session.session, {.event = XRSessionEvent::Stopping, .executeFrame = false, .shouldRender = false});
             if (stopping.HasError())
                 return Result<void>::Failure(stopping.ErrorValue());
             if (stopping.Value().consumed)
@@ -331,7 +365,8 @@ namespace Horo::XR {
 
     /** @copydoc XRSimulatorRuntime::Controls */
     const XRSimulatorStep &XRSimulatorRuntime::Controls() const noexcept {
-        return impl_->controls;
+        static constexpr XRSimulatorStep unavailable{.executeFrame = false, .shouldRender = false};
+        return std::this_thread::get_id() == impl_->lane ? impl_->controls : unavailable;
     }
 
     /** @copydoc XRSimulatorRuntime::Shutdown */

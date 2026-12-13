@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Horo/Foundation/Logging/LogContext.h"
 #include "Horo/Runtime/Save/SaveSlotLifecycle.h"
 #include "SaveArchiveReaderTestHelpers.h"
 #include "SaveFilesystemTestSupport.h"
@@ -95,6 +96,7 @@ namespace Horo::Runtime::SaveSlotLifecycleTest {
         }
 
         SaveArchiveSignatureProvider *Verifier() noexcept override {
+            verifierLookupSuppressed &= Log::DiagnosticsSuppressed();
             return verifier;
         }
 
@@ -133,6 +135,7 @@ namespace Horo::Runtime::SaveSlotLifecycleTest {
         std::size_t semanticCalls{};
         std::size_t signCalls{};
         std::size_t recycleCalls{};
+        bool verifierLookupSuppressed{true};
         SaveArchiveSignatureProvider *verifier{};
         std::function<Result<void>()> onBinding;
         std::function<void()> onSemantics;

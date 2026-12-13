@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <new>
 #include <stdexcept>
 #include <string>
@@ -25,12 +24,6 @@ namespace Horo::Extensions {
 
         using Detail::ConvertExternalImportSetting;
         using Detail::CopyExternalText;
-
-        [[nodiscard]] bool IsLowerExtension(const std::string &value) {
-            return !value.empty() && std::ranges::all_of(value, [](const unsigned char character) {
-                return std::isdigit(character) != 0 || std::islower(character) != 0 || character == '_' || character == '-';
-            });
-        }
 
         [[nodiscard]] HoroAssetImportSettingValue ToAbiValue(const Assets::ImportSettingValue &value) {
             HoroAssetImportSettingValue result{};
@@ -455,7 +448,8 @@ namespace Horo::Extensions {
             contribution.fileExtensions.reserve(descriptor.fileExtensionCount);
             for (std::uint32_t index = 0; index < descriptor.fileExtensionCount; ++index) {
                 std::string extension;
-                if (!CopyExternalText(descriptor.fileExtensions[index], extension) || !IsLowerExtension(extension))
+                if (!CopyExternalText(descriptor.fileExtensions[index], extension) ||
+                    !Assets::AssetImporterContribution::IsValidSourceExtension(extension))
                     throw std::invalid_argument{"invalid file extension"};
                 contribution.fileExtensions.push_back(std::move(extension));
             }

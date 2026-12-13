@@ -72,6 +72,46 @@ namespace Horo::Physics {
         REQUIRE(result.Value().inertia.zzKilogramSquareMeters == Approx(8.333333F));
     }
 
+    TEST_CASE("Compound inertia stays independent of a common translation along a perpendicular axis",
+              "[physics][mass-properties][qualification]") {
+        // Two 1 kg cubes with 1/8 m sides. Each centroidal moment is 1/384 kg m^2.
+        constexpr Math::Vec3 half{0.0625F, 0.0625F, 0.0625F};
+        for (const float x : {0.0F, 8191.0F, -8191.0F, 1.0e9F}) {
+            CAPTURE(x);
+            const std::array shapes{Box(half, {x, -0.125F, 0}), Box(half, {x, 0.125F, 0})};
+            const auto result = ResolvePhysicsMassProperties({PhysicsDensity{512.0F}, shapes});
+            REQUIRE(result.HasValue());
+            const auto &properties = result.Value();
+            CHECK(properties.massKilograms == 2.0F);
+            CHECK(properties.centerOfMassMeters == Math::Vec3{x, 0, 0});
+            const auto &inertia = properties.inertia;
+            CHECK(inertia.yyKilogramSquareMeters == Approx(1.0F / 192.0F).epsilon(1.0e-7));
+            CHECK(inertia.xxKilogramSquareMeters == Approx(7.0F / 192.0F).epsilon(1.0e-7));
+            CHECK(inertia.zzKilogramSquareMeters == Approx(7.0F / 192.0F).epsilon(1.0e-7));
+            CHECK(inertia.xyKilogramSquareMeters == 0.0F);
+            CHECK(inertia.xzKilogramSquareMeters == 0.0F);
+            CHECK(inertia.yzKilogramSquareMeters == 0.0F);
+        }
+    }
+
+    TEST_CASE("Unequal contributors preserve signed inertia products and reject unrepresentable separation",
+              "[physics][mass-properties][qualification]") {
+        // The uniform density splits the prescribed 9 kg into 1 kg and 8 kg. The common Z offset must not affect any moment.
+        constexpr float z = 1.0e9F;
+        const auto light = Box({0.0625F, 0.0625F, 0.0625F}, {0, 0, z});
+        const auto heavy = Box({0.125F, 0.125F, 0.125F}, {0.5625F, 0.5625F, z});
+        for (const auto &shapes : {std::array{light, heavy}, std::array{heavy, light}}) {
+            const auto result = ResolvePhysicsMassProperties({PhysicsMass{9.0F}, shapes});
+            REQUIRE(result.HasValue());
+            CHECK(result.Value().centerOfMassMeters == Math::Vec3{0.5F, 0.5F, z});
+            CHECK(result.Value().inertia == PhysicsInertiaTensor{47.0F / 128, 47.0F / 128, 83.0F / 128, -9.0F / 32, 0, 0});
+        }
+
+        constexpr float extreme = std::numeric_limits<float>::max();
+        const std::array distant{Box({0.5F, 0.5F, 0.5F}, {-extreme, 0, 0}), Box({0.5F, 0.5F, 0.5F}, {extreme, 0, 0})};
+        RequireCode(ResolvePhysicsMassProperties({PhysicsDensity{1.0F}, distant}), PhysicsErrors::DescriptorInvalid);
+    }
+
     TEST_CASE("Physics mass properties rotate contributor inertia into the compound frame", "[physics][mass-properties]") {
         const auto rotation = Math::Quaternion::FromAxisAngle({0.0F, 0.0F, 1.0F}, Math::Pi / 4.0F);
         const std::array shapes{PhysicsMassPropertiesShape{PhysicsBoxShape{{1.0F, 2.0F, 3.0F}}, {{}, rotation}}};

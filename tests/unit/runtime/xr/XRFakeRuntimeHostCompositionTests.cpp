@@ -61,7 +61,7 @@ namespace Horo::XR::RuntimeInternal {
             REQUIRE(frame.Value().status == XRFrameStatus::Ok);
             const std::array sources{
                 TrackingSourceEvidence{XRTrackedDeviceRole::LeftHand, XRTrackedPoseKind::Palm, true, Pose(session, time)}};
-            REQUIRE(host.ObserveSources(session, sources).HasValue());
+            REQUIRE(host.ObserveSources(session, sources.front().pose.time, sources).HasValue());
             REQUIRE(host.Devices().size() == 1);
             const auto hand = host.Devices()[0].id;
             const std::array poses{TrackingPoseEvidence{hand, XRTrackedPoseKind::Palm, sources[0].pose}};
@@ -105,6 +105,52 @@ namespace Horo::XR::RuntimeInternal {
             CHECK(count == 1);
     }
 
+    TEST_CASE("Fake activation retains the admitted frame evidence and action budget across preparation callbacks",
+              "[xr][fake][lifecycle]") {
+        Children children;
+        XRFakeRuntimeHostComposition host{&children};
+        auto evidence = Capabilities();
+        const auto admitted = NegotiateXRFeatures(evidence, evidence.System(), evidence.Revision(),
+                                                   {.profile = XRFeatureProfile::Projection1_0, .requestedLimits = {2, 8, 1, 5}});
+        REQUIRE(admitted.plan);
+        auto plan = *admitted.plan;
+        const auto wider = Plan(evidence, false);
+        SECTION("the caller stages a wider plan for the next activation") {
+            children.callback = [&](const XRSessionId &) {
+                plan = wider;
+            };
+        }
+        SECTION("the caller stages a new capability generation") {
+            XRCapabilityDescriptor descriptor{.system = evidence.System(),
+                                               .revision = Value<XRCapabilityRevision>(2),
+                                               .limits = evidence.Limits()};
+            descriptor.states.fill(XRCapabilityState::Available);
+            children.callback = [&, next = XRCapabilitySnapshot::Create(descriptor).Value()](const XRSessionId &) {
+                evidence = next;
+            };
+        }
+
+        const auto activated = host.Activate(evidence, plan, {2, 1, 1}, {5, 7, 1, 0}, Origin());
+        REQUIRE(activated.HasValue());
+        children.callback = {};
+        const auto session = activated.Value();
+        CHECK(host.Snapshot().capabilityRevision == admitted.plan->Revision());
+        Focus(host, session);
+        auto step = Frame(session);
+        step.actionCount = 2;
+        step.actions[0] = {{session, {1, 1}}, XRFakeActionKind::Boolean, {1, 0}, true};
+        step.actions[1] = {{session, {2, 1}}, XRFakeActionKind::Boolean, {0, 0}, true};
+        const auto denied = host.Step(session, step);
+        REQUIRE(denied.HasValue());
+        CHECK(denied.Value().status == XRFrameStatus::CapacityExceeded);
+        CHECK_FALSE(denied.Value().consumed);
+        step.actionCount = 1;
+        const auto retry = host.Step(session, step);
+        REQUIRE(retry.HasValue());
+        CHECK(retry.Value().status == XRFrameStatus::Ok);
+        CHECK(retry.Value().actionCount == 1);
+    }
+
     TEST_CASE("Fake tracking candidate failure and exception rollback preserve prior active publication", "[xr][fake][rollback]") {
         for (const int failureMode : {0, 1, 2}) {
             Children children;
@@ -133,7 +179,7 @@ namespace Horo::XR::RuntimeInternal {
             Focus(host, replacement);
             PublishHand(host, replacement, 200);
             const auto *fresh = host.Current();
-            CHECK(host.ObserveSources(session, {}).HasError());
+            CHECK(host.ObserveSources(session, Pose(session).time, {}).HasError());
             CHECK(host.Current() == fresh);
         }
     }
@@ -161,7 +207,7 @@ namespace Horo::XR::RuntimeInternal {
         Focus(host, session);
         REQUIRE(host.Step(session, Frame(session)).Value().status == XRFrameStatus::Ok);
         const std::array hands{TrackingSourceEvidence{XRTrackedDeviceRole::LeftHand, XRTrackedPoseKind::Palm, true, Pose(session)}};
-        CHECK(ErrorIs(host.ObserveSources(session, hands), XRErrors::OperationUnsupported));
+        CHECK(ErrorIs(host.ObserveSources(session, hands.front().pose.time, hands), XRErrors::OperationUnsupported));
         CHECK(host.Devices().empty());
         const TrackingPublicationRequest request{Pose(session).time,
                                                  Origin(),
@@ -175,6 +221,64 @@ namespace Horo::XR::RuntimeInternal {
         CHECK(host.Current()->HandJoints().empty());
     }
 
+    TEST_CASE("Revoking fake tracking closes the sample until a new frame arrives", "[xr][fake][hands]") {
+        XRFakeRuntimeHostComposition host;
+        const auto session = Activate(host);
+        Focus(host, session);
+        PublishHand(host, session);
+        REQUIRE(host.Current());
+        const auto previous = host.Devices().front();
+        const auto time = Pose(session, 100).time;
+
+        host.RevokeTracking();
+        CHECK_FALSE(host.Current());
+        const auto disconnect = host.ObserveDevice(session, previous.role, XRTrackedDeviceState::Disconnected, previous.capabilities);
+        CHECK(ErrorIs(disconnect, XRErrors::OperationUnavailable));
+        CHECK(ErrorIs(host.ObserveSources(session, time, {}), XRErrors::OperationUnavailable));
+        const TrackingPublicationRequest
+            request{time, Origin(), XRTrackingFocusState::Focused, XRTrackingVisibilityState::Visible, XRTrackingState::TrackingLost, 0,
+                    {},   {}};
+        CHECK(ErrorIs(host.Publish(session, request), XRErrors::OperationUnavailable));
+        CHECK_FALSE(host.Current());
+        REQUIRE(host.Devices().size() == 1);
+        CHECK(host.Devices().front() == previous);
+
+        PublishHand(host, session, 200);
+        REQUIRE(host.Current());
+        CHECK(host.Current()->SampledAt() == Pose(session, 200).time.runtimeSample);
+        CHECK(host.Devices().front().id == previous.id);
+    }
+
+    TEST_CASE("An unfocused fake sample can only disconnect an existing device without changing its identity", "[xr][fake][hands]") {
+        XRFakeRuntimeHostComposition host;
+        const auto session = Activate(host);
+        Focus(host, session);
+        PublishHand(host, session);
+        const auto prior = host.Devices().front();
+        REQUIRE(host.Step(session, Event(XRSessionEvent::FocusLost)).Value().status == XRFrameStatus::Ok);
+        REQUIRE(host.Step(session, Frame(session, 200)).Value().status == XRFrameStatus::Ok);
+        const auto retired = host.ObserveDevice(session, prior.role, XRTrackedDeviceState::Disconnected, prior.capabilities);
+        REQUIRE(retired.HasValue());
+        CHECK(retired.Value() == prior.id);
+
+        for (const auto state : {XRTrackedDeviceState::Tracked, XRTrackedDeviceState::TrackingLost})
+            CHECK(ErrorIs(host.ObserveDevice(session, prior.role, state, prior.capabilities), XRErrors::OperationUnavailable));
+        auto changed = prior.capabilities;
+        changed.values[static_cast<std::size_t>(XRTrackedDeviceCapability::PalmPose)] = false;
+        CHECK(ErrorIs(host.ObserveDevice(session, prior.role, XRTrackedDeviceState::Disconnected, changed), XRErrors::IdentityStale));
+        const auto unknown = host.ObserveDevice(session, XRTrackedDeviceRole::RightHand, XRTrackedDeviceState::Disconnected,
+                                                prior.capabilities);
+        CHECK(ErrorIs(unknown, XRErrors::IdentityStale));
+        REQUIRE(host.Devices().size() == 1);
+        CHECK(host.Devices().front().id == prior.id);
+        CHECK(host.Devices().front().state == XRTrackedDeviceState::Disconnected);
+        CHECK_FALSE(host.Current());
+
+        REQUIRE(host.Step(session, Event(XRSessionEvent::BecameFocused)).Value().status == XRFrameStatus::Ok);
+        PublishHand(host, session, 300);
+        CHECK(host.Devices().front().id.slot.generation == prior.id.slot.generation + 1);
+    }
+
     TEST_CASE("Fake tracking focus loss cutoff errors and session loss revoke stale hand evidence", "[xr][fake][hands]") {
         XRFakeRuntimeHostComposition host;
         const auto session = Activate(host);
@@ -185,7 +289,7 @@ namespace Horo::XR::RuntimeInternal {
         REQUIRE(host.Step(session, Frame(session, 200)).Value().status == XRFrameStatus::Ok);
         const std::array deniedSources{
             TrackingSourceEvidence{XRTrackedDeviceRole::LeftHand, XRTrackedPoseKind::Palm, false, Pose(session, 200, false)}};
-        const auto denied = host.ObserveSources(session, deniedSources);
+        const auto denied = host.ObserveSources(session, deniedSources.front().pose.time, deniedSources);
         if (denied.HasError())
             UNSCOPED_INFO(denied.ErrorValue().domain.Value()
                           << ':' << denied.ErrorValue().code.Value() << ':' << denied.ErrorValue().message);
@@ -204,7 +308,10 @@ namespace Horo::XR::RuntimeInternal {
                                                   {}};
         const std::array sources{
             TrackingSourceEvidence{XRTrackedDeviceRole::LeftHand, XRTrackedPoseKind::Palm, false, Pose(session, 300, false)}};
-        const auto observed = host.ObserveSources(session, sources);
+        const auto prior = host.Devices().front();
+        CHECK(ErrorIs(host.ObserveSources(session, Pose(session, 301).time, {}), XRErrors::TimeDomainIncompatible));
+        CHECK(host.Devices().front() == prior);
+        const auto observed = host.ObserveSources(session, sources.front().pose.time, sources);
         if (observed.HasError())
             UNSCOPED_INFO(observed.ErrorValue().domain.Value()
                           << ':' << observed.ErrorValue().code.Value() << ':' << observed.ErrorValue().message);

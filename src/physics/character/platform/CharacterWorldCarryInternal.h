@@ -2,7 +2,16 @@
 
 #include "CharacterWorldPlatformInternal.h"
 
+#include <initializer_list>
+
 namespace Horo::Character::Detail {
+    /** @brief A pose discontinuity suppresses same-tick reacquisition. Missing evidence still requires final support validation. */
+    enum class PlatformContinuity : std::uint8_t {
+        Continuous,
+        MissingBinding,
+        DiscontinuousPose
+    };
+
     /** @brief Owned stage-3 motion candidate; never retains query or Physics storage. */
     struct CharacterPlatformCarry final {
         Math::Vec3 displacement{};
@@ -10,7 +19,7 @@ namespace Horo::Character::Detail {
         Math::Vec3 leaveVelocity{};
         Math::Vec3 startLeaveVelocity{};
         std::optional<CharacterPlatformBodyEvidence> predicted;
-        bool stale{};
+        PlatformContinuity continuity{PlatformContinuity::Continuous};
         std::optional<Physics::PhysicsQueryBodyPoseFrame> bodyPoseFrame;
     };
 
@@ -62,14 +71,26 @@ namespace Horo::Character::Detail {
         return Result<Math::Quaternion>::Success((twist.Normalized() * heading).Normalized());
     }
 
+    /** @brief Resolves exact half-turn ties by choosing the first nonzero world-axis component positive. */
+    [[nodiscard]] float PlatformArcSign(const Math::Quaternion rotation) noexcept {
+        for (const float component : {rotation.w, rotation.x, rotation.y, rotation.z}) {
+            if (component != 0.0F)
+                return component < 0.0F ? -1.0F : 1.0F;
+        }
+        return 1.0F;
+    }
+
     /** @brief Derives admitted kinematic angular velocity on the shortest arc in world space. */
     [[nodiscard]] Math::Vec3 TargetAngularVelocity(const Physics::PhysicsPose &previous, const Physics::PhysicsPose &target,
                                                    const float seconds) noexcept {
         const auto rotation = (target.rotation * previous.rotation.Inverse()).Normalized();
-        const float sign = rotation.w < 0.0F ? -1.0F : 1.0F;
+        const float sign = PlatformArcSign(rotation);
         const Math::Vec3 axis{rotation.x * sign, rotation.y * sign, rotation.z * sign};
         const float length = Math::Length(axis);
-        return length > 1.0e-6F ? axis * (2.0F * std::atan2(length, rotation.w * sign) / (length * seconds)) : Math::Vec3{};
+        // For tiny unit-quaternion rotations, angle / sin(angle / 2) tends to two.
+        if (length <= 1.0e-6F)
+            return axis * (2.0F / seconds);
+        return axis * (2.0F * std::atan2(length, rotation.w * sign) / (length * seconds));
     }
 
     /** @brief Selects velocity at the actual departure point in its explicit start or transported body frame. */
@@ -98,6 +119,14 @@ namespace Horo::Character::Detail {
         const auto target = PlatformTarget(body, input, seconds);
         if (const auto valid = Physics::ValidatePhysicsPose(target); valid.HasError())
             return Result<CharacterPlatformCarry>::Failure(valid.ErrorValue());
+        // A teleported base can return to the previous root within this tick. Its net displacement
+        // alone cannot establish continuity or authorize a departure velocity.
+        const auto capturedRoot = body.pose.translation + body.pose.rotation.Rotate(attachment.localRoot.translation);
+        if (Math::Length(capturedRoot - previous.position) > maximum ||
+            (body.motion == Physics::PhysicsMotionType::Kinematic && Math::Length(target.translation - body.pose.translation) > maximum)) {
+            result.continuity = PlatformContinuity::DiscontinuousPose;
+            return Result<CharacterPlatformCarry>::Success(result);
+        }
         result.predicted = body;
         result.predicted->pose = target;
         if (body.motion == Physics::PhysicsMotionType::Kinematic) {
@@ -149,11 +178,11 @@ namespace Horo::Character::Detail {
         if (evidence.HasError())
             return Result<CharacterPlatformCarry>::Failure(evidence.ErrorValue());
         if (!evidence.Value()) {
-            empty.stale = true;
+            empty.continuity = PlatformContinuity::MissingBinding;
             return Result<CharacterPlatformCarry>::Success(empty);
         }
         if (evidence.Value()->body != attachment->body || evidence.Value()->shape != attachment->shape) {
-            empty.stale = true;
+            empty.continuity = PlatformContinuity::MissingBinding;
             return Result<CharacterPlatformCarry>::Success(empty);
         }
         if (const auto valid = ValidatePlatformBodyEvidence(*evidence.Value(), support); valid.HasError())

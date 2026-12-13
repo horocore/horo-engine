@@ -168,6 +168,56 @@ namespace Horo::WorldStreaming {
         static_assert(std::is_same_v<decltype(std::declval<StreamingFeatureBudgetReservations &>().SharedAssets()),
                                      const SharedAssetResidencyLedger &>);
 
+        TEST_CASE("Shared peak claims exclude direct transfers and preserve exact retry identity",
+                  "[unit][world_streaming][feature_budget]") {
+            Host host;
+            auto ledger = host.Ledger();
+            const auto operation = Admit(ledger, Plan(Feature::Terrain, Amounts(20))).Value();
+            const auto first = ledger.ClaimSharedPeak(ledger.Context(), operation, Feature::Terrain, Key(), Amounts(12)).Value();
+            const auto before = ledger.Context().revision;
+            RequireError(Realize(ledger, operation), SharedAssetConflict);
+            RequireError(Realize(ledger, operation, Amounts(12), Amounts(12), Key(2)), FeatureBudgetCapacityExceeded);
+            RequireError(ledger.ClaimSharedPeak(ledger.Context(), operation, Feature::Terrain, Key(), Amounts(1)), SharedAssetConflict);
+            RequireError(ledger.ClaimSharedPeak(ledger.Context(), operation, Feature::Terrain, Key(2), Amounts(0, 1)),
+                         FeatureBudgetCapacityExceeded);
+            auto altered = first;
+            altered.cost = Amounts(1);
+            RequireError(ledger.ReturnSharedPeak(ledger.Context(), altered), FeatureBudgetStale);
+            RequireError(ledger.RealizeClaimedPeak(ledger.Context(), altered), FeatureBudgetStale);
+            REQUIRE(ledger.Context().revision == before);
+            REQUIRE(ledger.ReturnSharedPeak(ledger.Context(), first).HasValue());
+            const auto retry = ledger.ClaimSharedPeak(ledger.Context(), operation, Feature::Terrain, Key(), Amounts(12)).Value();
+            RequireError(ledger.ReturnSharedPeak(ledger.Context(), first), FeatureBudgetStale);
+            RequireError(ledger.RealizeClaimedPeak(ledger.Context(), first), FeatureBudgetStale);
+            const auto lease = ledger.RealizeClaimedPeak(ledger.Context(), retry).Value();
+            RequireError(ledger.RealizeClaimedPeak(ledger.Context(), retry), FeatureBudgetStale);
+            REQUIRE(ledger.Used(Axis::CpuResidentBytes).Value() == 20);
+            Complete(ledger, operation);
+            REQUIRE(ledger.Used(Axis::CpuResidentBytes).Value() == 12);
+            RetireCache(ledger, lease);
+            REQUIRE(ledger.Used(Axis::CpuResidentBytes).Value() == 0);
+        }
+
+        TEST_CASE("Pending cache claims hold cancelled reservations until disposal during shutdown",
+                  "[unit][world_streaming][feature_budget]") {
+            Host host;
+            auto ledger = host.Ledger(1, 1, 1);
+            const auto operation = Admit(ledger, Plan(Feature::Foliage, Amounts(20))).Value();
+            const auto claim = ledger.ClaimSharedPeak(ledger.Context(), operation, Feature::Foliage, Key(), Amounts(10)).Value();
+            RequireError(ledger.ClaimSharedPeak(ledger.Context(), operation, Feature::Foliage, Key(2), Amounts(10)),
+                         FeatureBudgetCapacityExceeded);
+            REQUIRE(ledger.Advance(ledger.Context(), operation, StreamingCellOperationTransition::Cancel).HasValue());
+            REQUIRE(ledger.Advance(ledger.Context(), operation, StreamingCellOperationTransition::AcknowledgeRetirement).HasValue());
+            REQUIRE(ledger.BeginShutdown(ledger.Context()).HasValue());
+            RequireError(ledger.RealizeClaimedPeak(ledger.Context(), claim), FeatureBudgetLifecycleUnavailable);
+            RequireError(ledger.Release(ledger.Context(), operation), FeatureBudgetLifecycleUnavailable);
+            REQUIRE(ledger.Used(Axis::CpuResidentBytes).Value() == 20);
+            REQUIRE(ledger.ReturnSharedPeak(ledger.Context(), claim).HasValue());
+            REQUIRE(ledger.Release(ledger.Context(), operation).HasValue());
+            REQUIRE(ledger.Used(Axis::CpuResidentBytes).Value() == 0);
+            REQUIRE(ledger.State() == StreamingSchedulerAdmissionState::Closed);
+        }
+
         TEST_CASE("Feature slices partition global capacity and general remainder without overflow",
                   "[unit][world_streaming][feature_budget]") {
             const auto policy = StreamingFeatureBudgetPolicy::Create(Aggregate(), Slices()).Value();

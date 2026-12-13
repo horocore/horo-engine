@@ -47,19 +47,28 @@ namespace Horo::Network {
             return existing->lifecycle == peer && existing->generation == generation && existing->sendsWorld == server
                        ? Result<void>::Success()
                        : Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
-        auto vacant = std::find_if(impl_->peers.begin(), end, [server](const Impl::Peer &slot) {
-            return !slot.lifecycle || (!server && !slot.sendsWorld);
-        });
-        if (vacant == end)
+        // A reconnect must replace the unique client route even when an earlier server slot became vacant.
+        auto target = end;
+        if (!server)
+            target = std::find_if(impl_->peers.begin(), end, [](const Impl::Peer &slot) {
+                return slot.lifecycle && !slot.sendsWorld;
+            });
+        if (target == end)
+            target = std::find_if(impl_->peers.begin(), end, [](const Impl::Peer &slot) {
+                return !slot.lifecycle;
+            });
+        if (target == end)
             return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldCapacityExceeded));
         if (!server) {
-            if (auto bound = impl_->worlds.BindClient(peer, peer->Connection(), generation, nowTick); bound.HasError())
+            if (auto bound = impl_->worlds.BindClient(peer, peer->Connection(), generation, nowTick); bound.HasError()) {
+                impl_->FinishInitialTravel();  // Admission reconciles the previous client's travel deadline first.
                 return bound;
+            }
         }
-        if (vacant->lifecycle && impl_->dispatcher)
-            impl_->dispatcher->RevokeSession(vacant->connection);
+        if (target->lifecycle && impl_->dispatcher)
+            impl_->dispatcher->RevokeSession(target->connection);
         impl_->nowTick = nowTick;
-        *vacant = {.lifecycle = peer, .connection = peer->Connection(), .generation = generation, .sendsWorld = server};
+        *target = {.lifecycle = peer, .connection = peer->Connection(), .generation = generation, .sendsWorld = server};
         return Result<void>::Success();
     }
 
@@ -110,13 +119,18 @@ namespace Horo::Network {
             tick > std::numeric_limits<std::uint64_t>::max() - setup.maximumPendingTicks)
             return Result<void>::Failure(MakeError(NetworkErrors::MessageCounterExhausted));
         message.sequence = MessageSequenceNumber{peer.sequence + 1};
+        if (!transport)
+            return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeUnavailable));
+        const auto maximum = transport->Capabilities().maximumMessageBytes;
+        if (stopped || detached || !transport)
+            return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeShuttingDown));
         const auto *negotiation = peer.lifecycle ? peer.lifecycle->Negotiation() : nullptr;
-        if (!transport || !negotiation)
+        if (!negotiation)
             return Result<void>::Failure(MakeError(NetworkErrors::AdmissionBindingInvalid));
         MessageEnvelopeLimits limits;
         const auto buffer = extendedStorage.empty() ? std::span<std::byte>{peer.frame} : extendedStorage;
-        limits.maximumFrameBytes = static_cast<std::size_t>(std::min<std::uint64_t>(
-            {buffer.size(), transport->Capabilities().maximumMessageBytes, negotiation->transport.maximumMessageBytes}));
+        limits.maximumFrameBytes =
+            static_cast<std::size_t>(std::min<std::uint64_t>({buffer.size(), maximum, negotiation->transport.maximumMessageBytes}));
         // This writer accepts one synchronous extension-free payload, not the general decoder defaults.
         limits.maximumPayloadBytes = message.payload.size();
         limits.maximumFields = 0;
@@ -160,13 +174,16 @@ namespace Horo::Network {
             return Result<void>::Success();
         if (tick >= peer.deadline)
             return Result<void>::Failure(MakeError(NetworkErrors::SessionTimedOut));
+        // Frame preparation can call transport or host code after Reconcile. Negotiation survives session retirement.
+        if (auto active = peer.lifecycle->AdmitGameplay(peer.connection, peer.generation, tick); active.HasError())
+            return active;
         const auto sent = Detail::InvokeAdmissionProvider([this, &peer] {
             const auto buffer = peer.prefabPending || peer.authoredPending || peer.initialFramePending
                                     ? std::span<std::byte>{peer.extendedFrame}
                                     : std::span<std::byte>{peer.frame};
             return transport->Send(peer.connection, setup.controlChannel, buffer.first(peer.frameBytes), DeliveryPolicy::ReliableOrdered);
         });
-        if (stopped)
+        if (stopped || detached)
             return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeShuttingDown));
         if (!sent)
             return Result<void>::Failure(MakeError(NetworkErrors::TransportNativeUnavailable));
@@ -201,6 +218,9 @@ namespace Horo::Network {
             if (setup.policy.initialState) {
                 peer.initial = {};
                 peer.initialUpdateCohort.reset();
+                peer.handoff.reset();
+                peer.ownershipTick = 0;
+                peer.updateWindow.reset();
                 peer.lastUpdateTick = 0;
                 peer.initial.stamp = {binding.worldSession, binding.remoteEpoch, 0};
                 const auto remaining = std::numeric_limits<std::uint64_t>::max() - tick;
@@ -229,7 +249,11 @@ namespace Horo::Network {
         peer.prefabPending.reset();
         peer.authoredPending.reset();
         peer.initial = {};
+        peer.travelInitial = {};
+        peer.updateWindow.reset();
         peer.initialUpdateCohort.reset();
+        peer.handoff.reset();
+        peer.ownershipTick = 0;
         peer.initialFramePending = false;
         peer.knownPrefabs.clear();
         peer.frameBytes = 0;
@@ -245,13 +269,16 @@ namespace Horo::Network {
             return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeStale));
         }
         impl_->nowTick = nowTick;
+        const bool travelling = impl_->worlds.TravelPending();
         impl_->worlds.Reconcile(nowTick);
+        if (travelling)
+            impl_->FinishInitialTravel();
         for (auto &peer : impl_->peers) {
             if (peer.lifecycle)
                 (void)peer.lifecycle->Expire(nowTick);
             if (peer.lifecycle && peer.lifecycle->AdmitGameplay(peer.connection, peer.generation, nowTick).HasError())
                 impl_->Retire(peer, nowTick);
-            else if (peer.lifecycle && peer.initial.ExpiredAt(nowTick)) {
+            else if (peer.lifecycle && (peer.initial.ExpiredAt(nowTick) || (peer.handoff && nowTick >= peer.handoff->deadline))) {
                 peer.failure = MakeError(NetworkErrors::SessionTimedOut);
                 impl_->Retire(peer, nowTick);
             }
@@ -303,24 +330,28 @@ namespace Horo::Network {
             if (auto queued = impl_->QueueWorldUpdate(peer, prepared, current, nowTick); queued.HasError())
                 return queued;  // Local encoding/capacity error precedes any new publication.
             if (auto queued = impl_->QueueAuthoredUpdate(peer, nowTick); queued.HasError()) {
+                if (impl_->stopped || impl_->detached)
+                    return queued;
                 peer.failure = queued.ErrorValue();
                 impl_->Retire(peer, nowTick);
                 continue;
             }
             if (auto queued = impl_->QueuePrefabUpdate(peer, prepared, current, nowTick); queued.HasError()) {
+                if (impl_->stopped || impl_->detached)
+                    return queued;
                 peer.failure = queued.ErrorValue();
                 impl_->Retire(peer, nowTick);
                 continue;
             }
             if (auto queued = impl_->QueueInitial(peer, current, nowTick); queued.HasError()) {
-                if (impl_->stopped)
+                if (impl_->stopped || impl_->detached)
                     return queued;
                 peer.failure = queued.ErrorValue();
                 impl_->Retire(peer, nowTick);
                 continue;
             }
             if (auto sent = impl_->Send(peer, nowTick); sent.HasError()) {
-                if (impl_->stopped)
+                if (impl_->stopped || impl_->detached)
                     return sent;
                 peer.failure = sent.ErrorValue();
                 impl_->Retire(peer, nowTick);  // One failed peer never retires another world or peer.
@@ -328,7 +359,7 @@ namespace Horo::Network {
             }
             if (!prepared && peer.frameBytes == 0) {
                 if (auto updates = impl_->FlushStateUpdates(peer, nowTick); updates.HasError()) {
-                    if (impl_->stopped)
+                    if (impl_->stopped || impl_->detached)
                         return updates;
                     peer.failure = updates.ErrorValue();
                 }

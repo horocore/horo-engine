@@ -107,6 +107,11 @@ namespace Horo::Editor {
                         .ai = WorkspaceAiAuthoringRequests{.newTaskDecision = std::move(request)}};
             }
 
+            EditorWorkspaceViewCommandData operator()(InitialTreeQueryReviewRequest &&request) const {
+                return {.command = Command::ReviewInitialTreeQuery,
+                        .ai = WorkspaceAiAuthoringRequests{.initialTreeQueryReview = std::move(request)}};
+            }
+
             EditorWorkspaceViewCommandData operator()(EnvironmentQueryCreationRequest &&request) const {
                 return {.command = Command::CreateEnvironmentQuery,
                         .ai = WorkspaceAiAuthoringRequests{.newEnvironmentQuery = std::move(request)}};

@@ -2,9 +2,11 @@
 #include "editor/xr/EditorXRSimulatorPanelView.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
 #include <imgui_internal.h>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace {
@@ -56,11 +58,17 @@ namespace {
                                                      "assets/localization/editor/en-US.json"));
         }
 
-        XRSimulatorPlayAction Draw(const EditorPlayState playState) {
+        XRSimulatorPlayAction Draw(const EditorPlayState playState, std::string *drawnText = nullptr) {
             gui.imgui.BeginFrame();
             ImGui::SetNextWindowSize({580, 720});
             ImGui::Begin("XR Simulator Panel", nullptr, ImGuiWindowFlags_NoSavedSettings);
+            if (drawnText)
+                ImGui::LogToBuffer();
             const auto action = view.Draw(playState, gui.context);
+            if (drawnText) {
+                *drawnText = ImGui::GetCurrentContext()->LogBuffer.c_str();
+                ImGui::LogFinish();
+            }
             ImGui::End();
             gui.imgui.EndFrame();
             return action;
@@ -114,4 +122,119 @@ TEST_CASE("XR simulator requests a Play step only after the current session acce
         CHECK(command.kind == XRSimulatorCommandKind::Step);
         CHECK(command.expectedSession == session);
     }
+}
+
+TEST_CASE("XR simulator preserves localized feedback for a rejected control without detail", "[editor][xr][simulator][render]") {
+    SimulatorPanelFixture fixture;
+    REQUIRE(fixture.gui.localization.Prepare(LocaleTag{"en-US"}));
+    REQUIRE(fixture.gui.localization.ActivatePrepared());
+    const auto port = std::make_shared<RecordingSimulator>();
+    port->snapshot.available = true;
+    port->snapshot.state.session.session = {{XR::XRRuntimeGeneration::Create(1).Value(), {2, 1}}, {3, 5}};
+    XRSimulatorModel model{port};
+    fixture.view.Attach(&model, {});
+    REQUIRE(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    port->reject = true;
+    fixture.Activate("step");
+    REQUIRE(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    REQUIRE(port->commands.size() == 1);
+
+    std::string text;
+    fixture.Draw(EditorPlayState::Paused, &text);
+    CHECK(text.find("XR Simulator reported an error.") != std::string::npos);
+    const auto &code = XR::XRSimulatorErrors::CaptureUnavailable.code.Value();
+    CHECK(text.find(code) != std::string::npos);
+    REQUIRE(
+        fixture.gui.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/tr-TR.json"));
+    REQUIRE(fixture.gui.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(fixture.gui.localization.ActivatePrepared());
+    fixture.Draw(EditorPlayState::Paused, &text);
+    CHECK(text.find("XR Simülatörü bir hata bildirdi.") != std::string::npos);
+    CHECK(text.find(code) != std::string::npos);
+
+    SECTION("a successful retry clears the rejection") {
+        port->reject = false;
+        fixture.Activate("step");
+        REQUIRE(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::Step);
+    }
+    SECTION("a replacement session does not inherit the rejection") {
+        ++port->snapshot.state.session.session.slot.generation;
+    }
+    fixture.Draw(EditorPlayState::Paused, &text);
+    CHECK(text.find("XR Simülatörü bir hata bildirdi.") == std::string::npos);
+    CHECK(text.find(code) == std::string::npos);
+}
+
+TEST_CASE("XR simulator authors Aim separately from the controller Grip", "[editor][xr][simulator][render]") {
+    const bool right = GENERATE(false, true);
+    CAPTURE(right);
+    SimulatorPanelFixture fixture;
+    const XR::XRSessionId session{{XR::XRRuntimeGeneration::Create(1).Value(), {2, 1}}, {3, 5}};
+    const auto port = std::make_shared<RecordingSimulator>();
+    port->snapshot.available = true;
+    port->snapshot.state.session.session = session;
+    auto &controls = port->snapshot.controls;
+    controls.sourceCount = 3;
+    controls.sources[1] = {XR::XRTrackedDeviceRole::LeftController,
+                           XR::XRTrackedPoseKind::Grip,
+                           XR::XRTrackedDeviceState::Tracked,
+                           {.position = {-1, 0, 0}}};
+    controls.sources[2] = {XR::XRTrackedDeviceRole::RightController, XR::XRTrackedPoseKind::Grip, XR::XRTrackedDeviceState::Tracked, {}};
+    XRSimulatorModel model{port};
+    fixture.view.Attach(&model, {});
+    REQUIRE(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    CHECK(port->commands.empty());
+
+    fixture.Activate(right ? "enable_right_aim" : "enable_left_aim");
+    CHECK(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    REQUIRE(port->commands.size() == 1);
+    const auto &command = port->commands.front();
+    CHECK(command.kind == XRSimulatorCommandKind::Controls);
+    CHECK(command.expectedSession == session);
+    REQUIRE(command.controls.sourceCount == 4);
+    CHECK(command.controls.sources[1].kind == XR::XRTrackedPoseKind::Grip);
+    CHECK(command.controls.sources[1].pose.position == controls.sources[1].pose.position);
+    const auto &aim = command.controls.sources[right ? 3U : 2U];
+    const auto &rightGrip = command.controls.sources[right ? 2U : 3U];
+    CHECK(aim.role == (right ? XR::XRTrackedDeviceRole::RightController : XR::XRTrackedDeviceRole::LeftController));
+    CHECK(aim.kind == XR::XRTrackedPoseKind::Aim);
+    CHECK(rightGrip.role == XR::XRTrackedDeviceRole::RightController);
+    CHECK(rightGrip.kind == XR::XRTrackedPoseKind::Grip);
+    CHECK(rightGrip.pose.position == controls.sources[2].pose.position);
+    CHECK(command.controls.actionCount == controls.actionCount);
+}
+
+TEST_CASE("XR simulator offers hand seeding again after tracking loss", "[editor][xr][simulator][render]") {
+    SimulatorPanelFixture fixture;
+    const XR::XRSessionId session{{XR::XRRuntimeGeneration::Create(1).Value(), {2, 1}}, {3, 5}};
+    const auto port = std::make_shared<RecordingSimulator>();
+    port->snapshot.available = true;
+    port->snapshot.state.session.session = session;
+    auto &controls = port->snapshot.controls;
+    controls.sourceCount = 2;
+    controls.sources[1] = {XR::XRTrackedDeviceRole::LeftHand, XR::XRTrackedPoseKind::Palm, XR::XRTrackedDeviceState::Tracked, {}};
+    controls.jointCount = 1;
+    controls.joints[0] = {XR::XRHandedness::Left, XR::XRHandJoint::IndexTip, {}, 0.012F};
+    XRSimulatorModel model{port};
+    fixture.view.Attach(&model, {});
+
+    REQUIRE(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    fixture.Activate("enable_hands");
+    CHECK(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    CHECK(port->commands.empty());
+
+    fixture.Activate("tracking_lost");
+    CHECK(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    REQUIRE(port->commands.size() == 1);
+    CHECK(port->commands.back().expectedSession == session);
+    REQUIRE(port->commands.back().controls.jointCount == 0);
+    controls = port->commands.back().controls;
+
+    fixture.Activate("enable_hands");
+    CHECK(fixture.Draw(EditorPlayState::Paused) == XRSimulatorPlayAction::None);
+    REQUIRE(port->commands.size() == 2);
+    const auto &seed = port->commands.back();
+    CHECK(seed.kind == XRSimulatorCommandKind::Controls);
+    CHECK(seed.expectedSession == session);
+    CHECK(seed.controls.jointCount == XR::XRHandTrackingHardLimits::MaximumJoints);
 }

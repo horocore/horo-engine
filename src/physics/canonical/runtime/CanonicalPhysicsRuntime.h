@@ -24,6 +24,17 @@
 
 namespace Horo::Physics::Detail {
     class PhysicsEventProjection;
+    struct CanonicalWorldHandle;
+    /** @brief Validates and reduces all point impulses before the first native write. */
+    [[nodiscard]] Result<std::uint32_t> ApplyCanonicalPush(CanonicalWorldHandle world, const Character::Detail::CharacterPushFrame &frame,
+                                                           std::uint32_t commandLimit, float halfExtent);
+
+    struct StaticTilePlan;
+    struct StaticTileSource;
+    class CanonicalSceneBodyBatch;
+    /** @brief Builds verified static geometry and its retirement closure as one detached batch. */
+    [[nodiscard]] Result<CanonicalSceneBodyBatch> PrepareCanonicalStaticTile(CanonicalWorldHandle world, StaticTilePlan &plan);
+
     struct CanonicalSceneBodyBatchState;
 
     /** @brief Move-only unpublished native batch; destruction aborts on the Physics owner lane. */
@@ -47,8 +58,8 @@ namespace Horo::Physics::Detail {
         [[nodiscard]] bool IsPending() const noexcept;
         /** @brief Rechecks native lifetime and exact pending ownership before aggregate publication. */
         [[nodiscard]] Result<void> ValidatePublication() const;
-        /** @brief Publishes a validated fully prepared batch without further allocation. */
-        void Publish() const noexcept;
+        /** @brief Publishes a validated batch without allocation. @return False for a failed or no longer pending batch. */
+        [[nodiscard]] bool Publish() const noexcept;
 
     private:
         std::shared_ptr<CanonicalSceneBodyBatchState> state_;
@@ -147,6 +158,19 @@ namespace Horo::Physics::Detail {
                 target->Retire(constraint);
         }
     };
+
+    /** @brief Applies an admitted bounded velocity drive to an exact single-axis resident joint. */
+    [[nodiscard]] Result<void> ConfigureCanonicalJointVelocityDrive(CanonicalWorldHandle world, ConstraintHandle joint,
+                                                                    std::optional<PhysicsJointVelocityDrive> drive);
+
+    /** @brief Changes an exact resident runtime fixed joint's owner-lane monitoring policy. */
+    [[nodiscard]] Result<void> ConfigureCanonicalJointBreak(CanonicalWorldHandle world, ConstraintHandle joint,
+                                                            std::optional<PhysicsJointBreakLimits> limits);
+
+    /** @brief Samples solved reactions, stages every crossed threshold, then retires the corresponding joints. */
+    [[nodiscard]] Result<void> CompleteCanonicalJointBreaks(CanonicalWorldHandle world, const PhysicsFixedTickInput &input, float seconds,
+                                                            std::vector<PhysicsJointBreakEvent> &events,
+                                                            const CanonicalRetirementSink &sink);
 
     /** @brief Starts private Jolt process registration or reports omitted/incompatible composition. */
     [[nodiscard]] Result<CanonicalRuntimeHandle> CreateCanonicalRuntime(CanonicalFailurePoint failurePoint = CanonicalFailurePoint::None);

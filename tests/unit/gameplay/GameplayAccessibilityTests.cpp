@@ -1,6 +1,7 @@
 #include "Horo/Gameplay/GameplayAccessibility.h"
 #include "support/AllocationProbe.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <new>
@@ -60,6 +61,45 @@ namespace Horo::Gameplay {
         REQUIRE(GameplayAssistTickSnapshot::Capture(invalid).HasError());
         REQUIRE(tick2.Value().Revision() == 2);
         REQUIRE(tick2.Value().Preferences().damageMultiplier == 0.5F);
+    }
+
+    TEST_CASE("Gameplay assist settings and tick capture enforce the same integer units and inclusive limits",
+              "[gameplay][accessibility][configuration]") {
+        struct NumericAssist {
+            const char *key;
+            std::int64_t minimum;
+            std::int64_t maximum;
+            float GameplayAssistPreferences::*preference;
+        };
+        constexpr std::array assists{
+            NumericAssist{"accessibility.gameplay.aim_assist", 0, 1000, &GameplayAssistPreferences::aimAssist},
+            NumericAssist{"accessibility.gameplay.aggression_reduction", 0, 1000, &GameplayAssistPreferences::aggressionReduction},
+            NumericAssist{"accessibility.gameplay.reaction_time_multiplier", 1000, 10000,
+                          &GameplayAssistPreferences::reactionTimeMultiplier},
+            NumericAssist{"accessibility.gameplay.post_hit_invulnerability_ms", 0, 60000,
+                          &GameplayAssistPreferences::postHitInvulnerabilitySeconds},
+            NumericAssist{"accessibility.gameplay.damage_multiplier", 0, 10000, &GameplayAssistPreferences::damageMultiplier}};
+        const auto schema = Schema();
+        const auto unchecked = Schema(false);
+        for (const auto &assist : assists) {
+            CAPTURE(assist.key);
+            const SettingKey key{assist.key};
+            ConfigurationResolutionRequest inputs;
+            inputs.user[key].value = std::string{"0.75"};
+            CHECK(ConfigurationResolver::Resolve(schema, inputs, 1).HasError());
+            for (const auto value : {assist.minimum - 1, assist.minimum, assist.maximum, assist.maximum + 1}) {
+                CAPTURE(value);
+                inputs.user[key].value = value;
+                const bool valid = value >= assist.minimum && value <= assist.maximum;
+                CHECK(ConfigurationResolver::Resolve(schema, inputs, 1).HasValue() == valid);
+                const auto snapshot = ConfigurationResolver::Resolve(unchecked, inputs, 1);
+                REQUIRE(snapshot.HasValue());
+                const auto tick = GameplayAssistTickSnapshot::Capture(snapshot.Value());
+                REQUIRE(tick.HasValue() == valid);
+                if (valid)
+                    CHECK(tick.Value().Preferences().*assist.preference == static_cast<float>(value) / 1000);
+            }
+        }
     }
 
     TEST_CASE("Gameplay assist bounds reject invalid user drafts before publication", "[gameplay][accessibility][configuration]") {

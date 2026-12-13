@@ -37,6 +37,17 @@ namespace {
         SECTION("duplicate field") {
             text.insert(1, "\"version\":1,");
         }
+        SECTION("a raw NUL cannot terminate the scenario before the end of the artifact") {
+            text.push_back('\0');
+            if (GENERATE(false, true))
+                text += Text(encoded.Value());
+        }
+        SECTION("a complete synthetic scenario cannot omit steps") {
+            constexpr std::string_view dropped = "\"dropped\":0";
+            const auto position = text.find(dropped);
+            REQUIRE(position != std::string::npos);
+            text.replace(position, dropped.size(), "\"dropped\":1");
+        }
         SECTION("unsupported version") {
             const auto position = text.find("\"version\":1");
             REQUIRE(position != std::string::npos);
@@ -76,6 +87,70 @@ namespace {
             step.event = XRSessionEvent::FocusLost;
         }
         REQUIRE(ValidateXRSimulatorStep(step).HasError());
+    }
+
+    TEST_CASE("Simulator rejects out-of-range controller inputs before float rounding", "[xr][simulator][codec][input]") {
+        auto runtime = Runtime();
+        auto step = runtime->Controls();
+        step.actionCount = 1;
+        auto &action = step.actions[0];
+        action = {0, XRTrackedDeviceRole::LeftController, XRTrackedActionKind::Scalar, true, 1, 0};
+        std::string_view replacement;
+        SECTION("trigger pressure above the upper bound") {
+            replacement = R"("x":1.00000001,"y":0)";
+        }
+        SECTION("stick below the lower bound") {
+            action.kind = XRTrackedActionKind::Vector2;
+            replacement = R"("x":1,"y":-1.00000001)";
+        }
+        SECTION("fractional button press") {
+            action.kind = XRTrackedActionKind::Boolean;
+            replacement = R"("x":0.99999999,"y":0)";
+        }
+        SECTION("a scalar's second component must be exactly zero") {
+            replacement = GENERATE(R"("x":1,"y":1e-50)", R"("x":1,"y":1e-500)");
+        }
+        const std::array steps{step};
+        const auto scenario = XRSimulatorScenario::Create({.steps = steps, .bindings = {std::byte{1}}});
+        REQUIRE(scenario.HasValue());
+        const auto encoded = EncodeXRSimulatorScenario(scenario.Value());
+        REQUIRE(encoded.HasValue());
+        auto text = Text(encoded.Value());
+        REQUIRE(Parse(text).HasValue());
+        constexpr std::string_view axes = R"("x":1,"y":0)";
+        const auto position = text.find(axes);
+        REQUIRE(position != std::string::npos);
+        text.replace(position, axes.size(), replacement);
+        const auto decoded = Parse(text);
+        REQUIRE(decoded.HasError());
+        CHECK(decoded.ErrorValue().code.Value() == XRSimulatorErrors::ArtifactInvalid.code.Value());
+    }
+
+    TEST_CASE("Simulator hand joint radii cannot round negative artifact values into valid zeroes",
+              "[xr][simulator][codec][hands]") {
+        auto runtime = Runtime();
+        auto step = runtime->Controls();
+        step.sources[step.sourceCount++] = {XRTrackedDeviceRole::LeftHand, XRTrackedPoseKind::Palm, XRTrackedDeviceState::Tracked, {}};
+        step.jointCount = 1;
+        step.joints[0] = {XRHandedness::Left, XRHandJoint::Palm, {}, 0.0F};
+        const std::array steps{step};
+        const auto encoded = EncodeXRSimulatorScenario(Scenario(steps));
+        REQUIRE(encoded.HasValue());
+        auto text = Text(encoded.Value());
+        const auto decoded = Parse(text);
+        REQUIRE(decoded.HasValue());
+        REQUIRE(decoded.Value().Steps().front().joints[0].radiusMeters == 0.0F);
+
+        constexpr std::string_view radius = R"("radius":0)";
+        const auto position = text.find(radius);
+        REQUIRE(position != std::string::npos);
+        auto zero = text;
+        zero.replace(position, radius.size(), R"("radius":-0.00e-500)");
+        REQUIRE(Parse(zero).HasValue());
+        text.replace(position, radius.size(), GENERATE(R"("radius":-1e-50)", R"("radius":-1e-500)"));
+        const auto rejected = Parse(text);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == XRSimulatorErrors::ArtifactInvalid.code.Value());
     }
 
     TEST_CASE("Simulator scenario requires semantic identity for persisted action ordinals", "[xr][simulator][codec]") {

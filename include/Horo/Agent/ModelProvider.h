@@ -6,6 +6,7 @@
  */
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -43,6 +44,8 @@ namespace Horo::Agent {
 
     /** @brief Complete tool intent emitted after all its streamed fragments are assembled. */
     struct ModelToolIntent final {
+        static constexpr std::size_t MaximumArgumentBytes = 64U << 10U; /**< Per-call JSON limit for streamed intents and history. */
+
         std::string callId;
         std::string name;
         std::string argumentsJson;
@@ -65,6 +68,8 @@ namespace Horo::Agent {
 
     /** @brief One bounded model request; no provider credential or native SDK value is stored here. */
     struct ModelRequest final {
+        static constexpr std::size_t MaximumMessages = 128; /**< Shared bound for provider requests and retained turn history. */
+
         std::string model;
         std::vector<ModelMessage> messages;
         std::vector<ModelTool> tools;

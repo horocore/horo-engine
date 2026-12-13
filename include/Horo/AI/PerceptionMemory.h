@@ -63,7 +63,7 @@ namespace Horo::AI {
         std::size_t profileMaximumEntries{16};          /**< Total per-agent host profile cap, at most 32. */
         std::chrono::nanoseconds fixedStep{16'666'667}; /**< Exact host simulation quantum; never frame or wall time. */
         double memoryDurationSeconds{10.0};             /**< Maximum age since last sensing in simulation seconds. */
-        double decayPerSecond{0.1};                     /**< Linear confidence loss after explicit sensing loss. */
+        double decayPerSecond{0.1};                     /**< Linear confidence loss per second after sensing ends. */
         double forgetThreshold{0.0};                    /**< Inclusive confidence threshold for forgetting. */
     };
 
@@ -85,7 +85,7 @@ namespace Horo::AI {
         std::uint64_t lastSensedTick{};  /**< Most recent committed simulation tick. */
         double ageSeconds{};             /**< Exact tick age converted with the admitted fixed quantum. */
         double confidence{1.0};          /**< Normalized [0,1] linear-decay confidence. */
-        bool isCurrentlySensed{true};    /**< Cleared on explicit loss; expiry removes the record. */
+        bool isCurrentlySensed{true};    /**< Cleared on explicit loss or when a hearing delivery tick ends. */
     };
 
     /** @brief Fixed-capacity copy of currently valid memory records. */
@@ -179,6 +179,14 @@ namespace Horo::AI {
          * @return Valid records in deterministic storage order or a typed failure.
          */
         [[nodiscard]] Result<PerceptionMemorySnapshot> Snapshot(std::uint64_t simulationTick, PerceptionSourceLiveness liveness);
+
+        /**
+         * @brief Projects a read-only snapshot for inspection without advancing or pruning the simulation.
+         * @param simulationTick Committed tick at which to evaluate age and confidence.
+         * @param liveness Synchronous exact-generation scene residency adapter.
+         * @return The same filtered records or typed failure as Snapshot, leaving stored facts unchanged.
+         */
+        [[nodiscard]] Result<PerceptionMemorySnapshot> Inspect(std::uint64_t simulationTick, PerceptionSourceLiveness liveness) const;
 
         /**
          * @brief Clears scene memory and sets a new clock origin for replay rewind or scene reset.

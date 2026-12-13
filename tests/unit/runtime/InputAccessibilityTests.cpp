@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
+#include <random>
 
 namespace Horo::Input {
     TEST_CASE("Input sample time is explicit immutable metadata and does not carry forward when unavailable",
@@ -46,6 +47,28 @@ namespace Horo::Input {
             return std::string{"{\"schemaVersion\":"} + std::to_string(version) +
                    R"(,"profileId":"accessibility","overrides":[{"action":"game.action","bindings":[{"kind":0,"key":1,"accessibility":)" +
                    std::string{policy} + "}]}]}";
+        }
+
+        ModifierState ModifierMask(const unsigned bits) {
+            return ModifierState{(bits & 1U) != 0, (bits & 2U) != 0, (bits & 4U) != 0, (bits & 8U) != 0};
+        }
+
+        /** @brief Enumerates physical and latched modifiers independently of the validator's overlap algorithm. */
+        bool StickyTriggersOverlap(const InputBinding &first, const InputBinding &second) {
+            for (unsigned previous = 0; previous < 16; ++previous) {
+                for (unsigned held = 0; held < 16; ++held) {
+                    StickyModifierLatch latch;
+                    latch.Observe({});
+                    latch.Observe(ModifierMask(previous));
+                    latch.Observe(ModifierMask(held));
+                    const auto active = [&](const InputBinding &binding) {
+                        return binding.requiredModifiers == (binding.accessibility.stickyModifiers ? latch.Effective() : ModifierMask(held));
+                    };
+                    if (active(first) && active(second))
+                        return true;
+                }
+            }
+            return false;
         }
     }  // namespace
 
@@ -99,6 +122,25 @@ namespace Horo::Input {
         REQUIRE(ParseBindingProfile(invalidSchema).HasError());
     }
 
+    TEST_CASE("Accessible bindings validate analog fields before float rounding", "[input][accessibility][profile]") {
+        const auto parse = [](const std::string_view fields) {
+            auto wire = AccessibilityProfileJson(R"({"toggle":true})");
+            wire.insert(wire.find(R"("accessibility":)"), std::string{fields} + ",");
+            return ParseBindingProfile(wire);
+        };
+        for (const auto fields : {R"("digitalThreshold":1.00000001)", R"("digitalThreshold":-1e-70)", R"("deadzone":-1e-70)",
+                                  R"("scale":3.4028235e38)", R"("scale":true)", R"("digitalThreshold":"1")"}) {
+            CAPTURE(fields);
+            CHECK(parse(fields).HasError());
+        }
+        const auto valid = parse(R"("digitalThreshold":1,"deadzone":0,"scale":-0.5)");
+        REQUIRE(valid.HasValue());
+        const auto &binding = valid.Value().overrides.front().bindings.front();
+        CHECK(binding.digitalThreshold == 1.0F);
+        CHECK(binding.scale == -0.5F);
+        CHECK(binding.accessibility.digital.toggle);
+    }
+
     TEST_CASE("Sticky physical overlap and modified digital policies cannot bypass the standard binding conflict validator",
               "[input][accessibility][validation]") {
         InputBinding sticky{.kind = BindingControlKind::Key, .key = Key::K, .requiredModifiers = {.control = true}};
@@ -119,6 +161,47 @@ namespace Horo::Input {
         actions[0].defaultBindings[0] = plain;
         actions[0].defaultBindings[0].accessibility.digital.toggle = true;
         REQUIRE_FALSE(ValidateBindingProfile(actions, {}).IsValid());
+    }
+
+    TEST_CASE("Remap profile fuzz preserves sticky chord conflicts through layer replacement and reload",
+              "[input][accessibility][profile][fuzz]") {
+        constexpr std::uint32_t seed = 0xACC001U;
+        std::mt19937 random{seed};
+        const InputContextId context{"gameplay"};
+        const std::array actions{ActionDescriptor{ActionId{"game.first"}, ActionValueType::Digital, context, true, {}},
+                                 ActionDescriptor{ActionId{"game.second"}, ActionValueType::Digital, context, true, {}}};
+        const InputBindingProfile defaults{.overrides = {{actions[0].id, {{.key = Key::J}}}}};
+        for (unsigned sample = 0; sample < 256; ++sample) {
+            CAPTURE(seed, sample);
+            InputBindingProfile user;
+            for (const auto &action : actions) {
+                InputBinding binding{.key = Key::K, .requiredModifiers = ModifierMask(random() % 16U)};
+                binding.accessibility.stickyModifiers = random() % 2U != 0;
+                binding.accessibility.digital = {.toggle = random() % 2U != 0,
+                                                 .holdMicroseconds = random() % 60000001U,
+                                                 .repeat = random() % 2U != 0,
+                                                 .repeatDelayMicroseconds = random() % 60000001U,
+                                                 .repeatIntervalMicroseconds = 1U + random() % 60000000U};
+                user.overrides.push_back({action.id, {binding}});
+            }
+            const auto merged = MergeBindingProfiles(defaults, user);
+            REQUIRE(merged.HasValue());
+            REQUIRE(merged.Value() == user);
+            const auto encoded = SerializeBindingProfile(merged.Value());
+            REQUIRE(encoded.HasValue());
+            const auto decoded = ParseBindingProfile(encoded.Value());
+            REQUIRE(decoded.HasValue());
+            REQUIRE(decoded.Value() == user);
+
+            const bool conflict = StickyTriggersOverlap(user.overrides[0].bindings.front(), user.overrides[1].bindings.front());
+            const auto report = ValidateBindingProfile(actions, decoded.Value());
+            REQUIRE(report.IsValid() == !conflict);
+            if (conflict) {
+                REQUIRE(report.diagnostics.size() == 1);
+                const auto code = report.diagnostics.front().code;
+                REQUIRE((code == BindingDiagnosticCode::DuplicateBinding || code == BindingDiagnosticCode::AmbiguousChord));
+            }
+        }
     }
 
     TEST_CASE("Input affordances process deterministic randomized transitions without allocation", "[input][accessibility][allocation]") {

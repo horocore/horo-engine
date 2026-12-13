@@ -1,6 +1,6 @@
 # Character reference scene corpus
 
-HORO-993 / CHR-007.6 owns corpus version 1. Its stable, canonically ordered scene
+HORO-993 / CHR-007.6 owns corpus version 2. Its stable, canonically ordered scene
 IDs and finite schedules are in `tests/support/CharacterReferenceSceneCorpus.h`.
 All geometry is authored in C++ with public Horo descriptors. There are no imported
 assets, window, renderer, random generator, mutable baseline or filesystem scene
@@ -12,6 +12,7 @@ names, filters and boundary regressions remain available.
 | --- | --- |
 | ceiling | Upward travel stops below the y=2m plane at capsule extent plus skin |
 | corner | Two perpendicular walls bound both diagonal axes |
+| crowd-planar | Four opposing pairs approach at 1m/s on level support. Absolute X is 0.4/0.3/0.26/0.26m, with side blocking only on ticks 3 and 4 |
 | crowd-query-only | Eight controllers, four crossing pairs over four ticks; each follows its own 1m/s query path |
 | dynamic-awake-obstacle | Resident awake dynamic box blocks at x=0.48m; four Character ticks never change body pose/velocity/activity |
 | dynamic-sleeping-obstacle | Same obstruction with a sleeping body; Character does not wake or push it |
@@ -31,8 +32,9 @@ recipe. Each scene runs in a fresh Canonical world twice; command insertion and
 fixture insertion are reversed where meaningful. Logical controller ordinals and
 owned-body equality normalize identity, while native handles/world allocation
 counters are never golds. Each successful tick checks authored position, grounding,
-termination, command sequence, valid copied locomotion evidence and bounded query
-work. Replay additionally compares achieved velocity and support membership.
+termination, command sequence, valid copied locomotion evidence and successful completion
+within the configured query budget. The direct tick path also checks captured
+query counters. Replay additionally compares achieved velocity and support membership.
 Position tolerance is 5mm; same-build replay tolerance is 0.01mm. These are explicit
 correctness tolerances, not cross-platform bitwise determinism or performance
 claims.
@@ -50,10 +52,11 @@ existing 100rad/s limit. Reusing a prior Physics tick for a later predicted fram
 is rejected by the existing freshness contract; no rule is bypassed by this fixture.
 Dynamic bodies are real resident Canonical bodies under zero-gravity Physics;
 Character sees an obstacle but supplies no solver impulse or contact proxy. The
-crowd consists of independent query-only controllers in one Character world;
-controller capsules are not peer colliders, so crossing does not imply avoidance.
-ADR-090 push/proxy/reaction modes and peer avoidance remain outside the currently
-implemented production contract and are not qualified here.
+query-only crowd crosses freely. The planar scene opts into the paired Scene
+transaction with stable controller IDs. Replay reverses controller creation,
+roster order and command submission. Each lane contains two upright capsules
+with radius 0.25m and a shared 0.02m separation margin. This profile covers
+planar blocking under zero gravity. It does not qualify navigation or body push.
 
 Principal failure coverage shares the existing movement-qualification cases for
 one-iteration conservative stops, query exhaustion and stale snapshot rejection.
@@ -78,7 +81,7 @@ Validation results must name actual platform, build mode and backend, selected
 cases, failure/skip reasons and corpus version. A previous unbounded full-Physics
 run exceeded its outer timeout; this guide does not claim that suite passed.
 
-Validation: macOS arm64, Debug/Ninja, headless CanonicalV1 native Physics with the
+Historical version 1 validation: macOS arm64, Debug/Ninja, headless CanonicalV1 native Physics with the
 pinned Jolt 5.6.0 backend. The named `HoroCharacterReferenceSceneCorpusTests` CTest
 passed 1/1 in 19.31 seconds; actual Catch execution passed 7 cases and 3,164
 assertions with zero skips. This includes all 15 recipe generators, the manifest,
@@ -88,3 +91,8 @@ groups separately passed 17 cases and 854 assertions with zero skips in 17.34
 seconds. The whole Physics suite and native Windows/Linux execution were not run
 for this change. These results do not qualify cross-platform bitwise determinism,
 peer avoidance or Character-to-body push.
+
+Version 2 validation on Linux x86_64 used GCC 14, Release Ninja with
+`-O1 -DNDEBUG` and headless Canonical native Physics. The
+`[character-reference]` filter passed all seven cases and 4,307 assertions
+across the 16 recipes, including both planar crowd admission orders.

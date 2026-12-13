@@ -9,6 +9,18 @@
 namespace Horo::Character {
     inline constexpr std::uint32_t MaximumCharacterContacts = 32;       /**< Fixed admitted contact bound. */
     inline constexpr double CharacterUnitSquaredNormTolerance = 1.0e-6; /**< Authored and resident unit-basis tolerance. */
+    inline constexpr float CharacterGroundDistanceToleranceMeters = 1.0e-5F; /**< Support and step clearance tolerance. */
+
+    /** @brief Computes the downward sweep distance in the same binary32 order for authoring and simulation.
+     * @param maximumStepHeightMeters Nonnegative maximum drop before the maintained skin gap.
+     * @param skinWidthMeters Positive skin width included in both snap reach and probe clearance.
+     * @return Probe distance in meters. Admission must reject a non-finite result before issuing a query.
+     */
+    [[nodiscard]] constexpr float CharacterGroundProbeDistance(float maximumStepHeightMeters, float skinWidthMeters) noexcept {
+        const float snapDistance = maximumStepHeightMeters + skinWidthMeters;
+        return snapDistance + skinWidthMeters + CharacterGroundDistanceToleranceMeters;
+    }
+
     /** @brief Deliberate response to a non-walkable upward-facing surface. */
     enum class CharacterSteepSlopePolicy : std::uint8_t {
         Stop,  /**< Blocks uphill intent and applies no automatic surface drift. */

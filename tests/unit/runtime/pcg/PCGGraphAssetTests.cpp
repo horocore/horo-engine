@@ -197,6 +197,38 @@ namespace Horo::PCG {
         RequireError(DeserializePCGGraphAsset(bytes, Context(), &migrator), PCGErrors::GraphSourceVersionUnsupported);
     }
 
+    TEST_CASE("PCG graph decode rejects incompatible headers before processing node payloads", "[unit][pcg][graph][migration]") {
+        auto source = ValidData();
+        source.tier = PCGOperationalTier::Standard;
+        source.mode = PCGGenerationMode::Runtime;
+        auto standard = Context();
+        standard.tier = source.tier;
+        const auto asset = PCGGraphAsset::Create(source, standard);
+        REQUIRE(asset.HasValue());
+        auto bytes = SerializePCGGraphAsset(asset.Value()).Value();
+
+        auto baseline = Context();
+        baseline.limits = GraphSourceLimitsForTier(baseline.tier).Value();
+        baseline.limits.maximumNodePayloadBytes = 2;
+        RequireError(PCGGraphAsset::Create(source, baseline), PCGErrors::GraphSourceMalformed);
+        const UpgradeMinorVersion migrator;
+        SECTION("Current schema") {
+            auto restricted = standard;
+            restricted.limits = GraphSourceLimitsForTier(standard.tier).Value();
+            restricted.limits.maximumNodePayloadBytes = baseline.limits.maximumNodePayloadBytes;
+            RequireError(DeserializePCGGraphAsset(bytes, restricted), PCGErrors::GraphSourceCapacityExceeded);
+        }
+        SECTION("Migrated source") {
+            bytes[7] = 0;
+        }
+        const auto original = bytes;
+        RequireError(DeserializePCGGraphAsset(bytes, baseline, &migrator), PCGErrors::GraphSourceMalformed);
+        CHECK(bytes == original);
+        const auto restored = DeserializePCGGraphAsset(bytes, standard, &migrator);
+        REQUIRE(restored.HasValue());
+        CHECK(restored.Value().Data() == asset.Value().Data());
+    }
+
     TEST_CASE("PCG unknown nodes are rejected or preserved inert without executable fallback", "[unit][pcg][graph][unknown]") {
         auto data = ValidData();
         data.nodes.front().type = Id<NodeTypeId>(999);

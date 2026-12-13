@@ -30,8 +30,8 @@ namespace Horo::AI {
         /** @brief Checks the actual publication and exact listener before exposing or staging facts. */
         bool Current(const Runtime::RuntimeSceneView &scene, const PerceptionSpatialBroadphase &spatial,
                      const std::shared_ptr<const PerceptionSpatialSnapshot> &snapshot, const Runtime::EntityRef listener) {
-            return scene.IsCurrent() && snapshot && snapshot == spatial.Current() && snapshot->ReadAuthorization()->IsCurrent() &&
-                   snapshot->Scene() == scene.RuntimeId() && listener.runtime == scene.RuntimeId() && scene.Get(listener).HasValue();
+            return snapshot && snapshot == spatial.CurrentFor(scene) && snapshot->ReadAuthorization()->IsCurrent() &&
+                   scene.Get(listener).HasValue();
         }
 
         /** @brief Admits the provider's owner lane before touching the live Scene/memory/spatial owner. */
@@ -134,10 +134,13 @@ namespace Horo::AI {
                                          std::span{facts}.first(gathered.Value().count),
                                          {}};
         auto result = instance.Evaluate(input, budget.agent, budget.global);
-        if (!CurrentWindow(scene, spatial, snapshot, query, gathered.Value()))
+        if (!CurrentWindow(scene, spatial, snapshot, query, gathered.Value()) || !MatchesBinding(binding, contract, query, memory))
             return Output::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (result.HasError())
             return Output::Success({.providerFailure = std::move(result).ErrorValue()});
+        // Empty scans can age remembered facts without a candidate to validate the listener's lifetime.
+        if (gathered.Value().count == 0 && snapshot->ListenerPosition(query.listener).HasError())
+            return Output::Failure(MakeError(AIErrors::PerceptionSpatialStale));
         if (const auto staged = Stage(memory, binding, contract, input, result.Value()); staged.HasError())
             return Output::Failure(staged.ErrorValue());
         return Output::Success({{gathered.Value().count, result.Value().count, gathered.Value().truncated}, std::nullopt});

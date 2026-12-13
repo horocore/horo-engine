@@ -141,10 +141,12 @@ namespace Horo::AI {
                                                     const std::span<const StimulusTypeDescriptor> stimuli,
                                                     const PerceptionCapabilitySet availableCapabilities) {
             for (PerceptionListenerResolution &listener : listeners) {
-                auto activeStimuli = std::span{listener.descriptor.stimuli}.first(listener.descriptor.stimulusCount);
+                const auto stimuliSlots = std::span{listener.descriptor.stimuli};
+                const auto activeStimuli = stimuliSlots.first(listener.descriptor.stimulusCount);
                 std::ranges::sort(activeStimuli, {}, [](const PerceptionStimulusRequirement &requirement) {
                     return requirement.identity;
                 });
+                std::ranges::fill(stimuliSlots.subspan(activeStimuli.size()), PerceptionStimulusRequirement{});
                 listener.availability = ResolveListener(listener.descriptor, senses, stimuli, availableCapabilities);
                 if (listener.descriptor.dependencyPolicy != PerceptionDependencyPolicy::Required)
                     continue;

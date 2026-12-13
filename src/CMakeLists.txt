@@ -3,6 +3,19 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "^Ninja")
     set(CMAKE_NINJA_FORCE_RESPONSE_FILE ON)
 endif()
 
+if(ANDROID AND HORO_ANDROID_PACKAGE_QUALIFICATION AND HORO_ANDROID_QUALIFICATION_OPENXR_RENDERER_SESSION)
+    # The reduced package already owns Foundation, renderer API and native backend targets.
+    foreach(fragment IN LISTS horo_render_frontend_fragments)
+        include("${fragment}")
+    endforeach()
+    include(runtime/xr/openxr/vulkan/SwapchainTargets.cmake)
+    if(HORO_ANDROID_QUALIFICATION_OPENXR_FRAME)
+        include(foundation/time/DurationTargets.cmake)
+        include(cmake/RuntimeFrameTargets.cmake)
+    endif()
+    return()
+endif()
+
 include(cmake/FoundationTargets.cmake)
 if(HORO_ISOLATED_BUILD_MODULE)
     foreach(fragment IN LISTS HORO_ISOLATED_SOURCE_FRAGMENTS)
@@ -130,11 +143,15 @@ horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/agent/AgentTurnMcp
 target_include_directories(HoroMcpEditorAgentToolsInternal INTERFACE "${_horo_agent_turn_headers}")
 target_link_libraries(HoroMcpEditorAgentToolsInternal
     PUBLIC HoroEditorAgentTurnInternal HoroEngine::McpSession
-    PRIVATE HoroEngine::McpController HoroEngine::McpProjectCodeQuery)
+    PRIVATE HoroEngine::McpController HoroEngine::McpProjectCodeQuery HoroFoundationJsonInternal)
 
 add_library(HoroModelProviderAdapters STATIC editor/agent/ReferenceModelProviders.cpp editor/agent/ReferenceModelStream.cpp)
 add_library(HoroEngine::ModelProviderAdapters ALIAS HoroModelProviderAdapters)
 target_compile_features(HoroModelProviderAdapters PUBLIC cxx_std_20)
+set(_horo_model_endpoint_headers "${CMAKE_CURRENT_BINARY_DIR}/editor_model_endpoint_headers")
+horo_forward_build_header("${CMAKE_CURRENT_SOURCE_DIR}/editor/agent/ReferenceModelEndpoint.h"
+    "${_horo_model_endpoint_headers}/ReferenceModelEndpoint.h")
+target_include_directories(HoroModelProviderAdapters INTERFACE "$<BUILD_INTERFACE:${_horo_model_endpoint_headers}>")
 target_link_libraries(HoroModelProviderAdapters
         PUBLIC HoroEngine::ModelProvider
         PRIVATE HoroEngine::Security nlohmann_json::nlohmann_json CURL::libcurl)
@@ -328,8 +345,36 @@ add_library(HoroEngine::Application ALIAS HoroApplication)
 target_compile_features(HoroApplication PUBLIC cxx_std_20)
 target_link_libraries(HoroApplication PUBLIC HoroEngine::Foundation HoroEngine::ProjectMigrationCore HoroEngine::ReleaseBuild)
 
+add_library(HoroSaveProfileProgression STATIC application/save/SaveProfileProgression.cpp)
+target_compile_features(HoroSaveProfileProgression PUBLIC cxx_std_20)
+target_include_directories(HoroSaveProfileProgression PUBLIC
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/application/save/include>")
+target_link_libraries(HoroSaveProfileProgression PUBLIC HoroEngine::SaveCatalog)
+
+add_library(HoroSaveMigrationCopy STATIC application/save/SaveMigrationCopy.cpp)
+target_compile_features(HoroSaveMigrationCopy PUBLIC cxx_std_20)
+target_include_directories(HoroSaveMigrationCopy PUBLIC
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/application/save/include>")
+target_link_libraries(HoroSaveMigrationCopy PUBLIC HoroEngine::Runtime)
+
+add_library(HoroSaveArchiveInspection STATIC application/save/SaveArchiveInspection.cpp)
+target_compile_features(HoroSaveArchiveInspection PUBLIC cxx_std_20)
+target_include_directories(HoroSaveArchiveInspection PUBLIC
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/application/save/include>")
+target_link_libraries(HoroSaveArchiveInspection PUBLIC HoroEngine::Runtime HoroEngine::PlatformProjectReadFiles)
+
+add_library(HoroSaveReleaseVerification STATIC application/save_release/SaveRelease.cpp)
+target_compile_features(HoroSaveReleaseVerification PUBLIC cxx_std_20)
+target_include_directories(HoroSaveReleaseVerification PUBLIC
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/application/save_release/include>")
+target_link_libraries(HoroSaveReleaseVerification PUBLIC HoroEngine::Runtime HoroEngine::ReleaseVerification
+        PRIVATE nlohmann_json::nlohmann_json)
+
 add_library(HoroSaveCloudTransport STATIC
+        application/cloud_save/CloudSaveConflict.cpp
+        application/cloud_save/CloudSaveConflictPresentation.cpp
         application/cloud_save/CloudSaveMutationJournal.cpp
+        application/cloud_save/CloudSaveReplayQueue.cpp
         application/cloud_save/CloudSaveTransport.cpp
         application/cloud_save/CloudSaveUpload.cpp)
 target_compile_features(HoroSaveCloudTransport PUBLIC cxx_std_20)
@@ -464,30 +509,7 @@ include(runtime/save/ProjectionTargets.cmake)
 
 include(foundation/time/DurationTargets.cmake)
 
-# Non-installed, owner-scoped presentation baseline qualification; no repository-wide includes.
-add_library(HoroRuntimeFrameInternal INTERFACE)
-target_include_directories(HoroRuntimeFrameInternal INTERFACE
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/runtime/frame/internal>)
-target_link_libraries(HoroRuntimeFrameInternal INTERFACE HoroEngine::Foundation)
-
-add_library(HoroRuntimeFrame STATIC
-        runtime/frame/FrameScheduler.cpp
-        runtime/frame/FrameSchedulerDispatch.cpp
-        runtime/frame/RuntimeDispatchEvidence.cpp
-        runtime/frame/RuntimeSimulationLeases.cpp
-        runtime/frame/RuntimeSimulationControl.cpp
-        runtime/frame/RuntimeSimulationCutoff.cpp
-        runtime/frame/RuntimeSimulationAccumulator.cpp
-        runtime/lifecycle/RuntimeLifecycle.cpp
-        runtime/lifecycle/RuntimeHost.cpp
-        runtime/lifecycle/RuntimeErrors.cpp
-)
-add_library(HoroEngine::RuntimeFrame ALIAS HoroRuntimeFrame)
-target_compile_features(HoroRuntimeFrame PUBLIC cxx_std_20)
-target_link_libraries(HoroRuntimeFrame PUBLIC HoroEngine::Foundation)
-target_include_directories(HoroRuntimeFrame PRIVATE
-        $<TARGET_PROPERTY:HoroRationalDurationInternal,INTERFACE_INCLUDE_DIRECTORIES>)
-add_dependencies(HoroRuntimeFrame HoroRationalDurationInternal)
+include(cmake/RuntimeFrameTargets.cmake)
 
 add_library(HoroSaveCanonicalData STATIC
         runtime/save/SaveArchiveMetadata.cpp
@@ -522,6 +544,7 @@ add_library(HoroRuntime STATIC
         runtime/save/SaveSlotLifecycleCloud.cpp
         runtime/save/SaveParticipation.cpp
         runtime/save/SaveCaptureSnapshot.cpp
+        runtime/save/SaveWorldSnapshot.cpp
         runtime/save/RuntimeSaveSession.cpp
         runtime/save/RuntimeSaveSessionHandoff.cpp
         runtime/save/SaveRestoreTransaction.cpp
@@ -538,6 +561,7 @@ add_library(HoroRuntime STATIC
         runtime/save/SaveArchiveFinalization.cpp
         runtime/save/SaveArchiveContainerWriter.cpp
         runtime/save/SaveSceneCanonicalState.cpp
+        runtime/save/SaveDeltaSnapshot.cpp
         runtime/save/SaveSceneCanonicalPreservation.cpp
         runtime/save/SaveArchiveFraming.cpp
         runtime/save/SaveArchiveReader.cpp
@@ -558,6 +582,7 @@ add_library(HoroRuntime STATIC
         runtime/save/SaveOperation.cpp
         runtime/save/SaveCommandErrors.cpp
         runtime/save/SaveOperationArbiter.cpp
+        runtime/save/SaveShutdown.cpp
         runtime/save/SaveOperationRetry.cpp
         runtime/save/SaveProjectPolicy.cpp
         runtime/save/SaveSafePointCoordinator.cpp
@@ -570,10 +595,10 @@ target_link_libraries(HoroRuntime PUBLIC HoroEngine::SceneIdentity HoroEngine::F
         HoroEngine::SaveCanonicalData HoroEngine::SaveCatalog
         PRIVATE nlohmann_json::nlohmann_json utf8proc miniz)
 
-add_library(HoroSaveInteraction STATIC runtime/save/SaveCommands.cpp)
+add_library(HoroSaveInteraction STATIC runtime/save/SaveCommands.cpp runtime/save/SaveGameBrowser.cpp)
 add_library(HoroEngine::SaveInteraction ALIAS HoroSaveInteraction)
 target_compile_features(HoroSaveInteraction PUBLIC cxx_std_20)
-target_link_libraries(HoroSaveInteraction PUBLIC HoroEngine::Runtime HoroEngine::SaveManagerProjection)
+target_link_libraries(HoroSaveInteraction PUBLIC HoroEngine::Runtime HoroEngine::SaveManagerProjection HoroEngine::UiAccessibilityTypes)
 
 add_library(HoroSaveAutomation STATIC
     runtime/save/SaveAutosaveScheduler.cpp
@@ -583,6 +608,23 @@ add_library(HoroSaveAutomation STATIC
 add_library(HoroEngine::SaveAutomation ALIAS HoroSaveAutomation)
 target_compile_features(HoroSaveAutomation PUBLIC cxx_std_20)
 target_link_libraries(HoroSaveAutomation PUBLIC HoroEngine::Runtime)
+
+add_library(HoroSaveRepository STATIC EXCLUDE_FROM_ALL
+        runtime/save/SaveRepository.cpp
+        runtime/save/SaveRepositoryTimeline.cpp
+        runtime/save/SaveRepositoryCell.cpp
+        runtime/save/SaveRepositoryAccount.cpp
+        runtime/save/SavePersistentEntity.cpp)
+add_library(HoroEngine::SaveRepository ALIAS HoroSaveRepository)
+target_compile_features(HoroSaveRepository PUBLIC cxx_std_20)
+target_link_libraries(HoroSaveRepository PUBLIC HoroEngine::SaveApi)
+
+if(HORO_BUILD_SAVE_REPOSITORY_STORAGE OR BUILD_TESTING)
+    add_library(HoroSaveRepositoryStorage STATIC EXCLUDE_FROM_ALL application/save_repository/SaveRepositoryStorage.cpp)
+    add_library(HoroEngine::SaveRepositoryStorage ALIAS HoroSaveRepositoryStorage)
+    target_compile_features(HoroSaveRepositoryStorage PUBLIC cxx_std_20)
+    target_link_libraries(HoroSaveRepositoryStorage PUBLIC HoroEngine::SaveRepository PRIVATE HoroThirdParty::SQLite)
+endif()
 
 add_library(HoroSaveTestCompositions STATIC runtime/save/SaveTestCompositions.cpp)
 add_library(HoroEngine::SaveTestCompositions ALIAS HoroSaveTestCompositions)
@@ -639,7 +681,11 @@ target_link_libraries(HoroUiAnimationIntegrationInternal INTERFACE HoroEngine::R
 
 include(ui_templates/Targets.cmake)
 
-add_library(HoroProjectAssetImportApplication STATIC application/assets/ProjectAssetImportCommitter.cpp)
+add_library(HoroProjectAssetImportApplication STATIC
+        application/assets/ProjectAssetImportCommitter.cpp
+        application/assets/VfxEffectImporter.cpp
+        application/assets/VfxGraphSource.cpp
+)
 add_library(HoroEngine::ProjectAssetImportApplication ALIAS HoroProjectAssetImportApplication)
 target_compile_features(HoroProjectAssetImportApplication PUBLIC cxx_std_20)
 target_link_libraries(HoroProjectAssetImportApplication
@@ -750,6 +796,19 @@ target_compile_features(HoroRuntimeScene PUBLIC cxx_std_20)
 target_link_libraries(HoroRuntimeScene PUBLIC HoroEngine::RuntimeSceneService HoroEngine::Runtime
         PRIVATE HoroRuntimeSceneErrorsInternal)
 
+add_library(HoroNetworkInputHistory STATIC runtime/networking/NetworkInputHistory.cpp)
+target_sources(HoroNetworkInputHistory PRIVATE runtime/networking/NetworkPredictionDiagnostics.cpp)
+add_library(HoroEngine::NetworkInputHistory ALIAS HoroNetworkInputHistory)
+target_compile_features(HoroNetworkInputHistory PUBLIC cxx_std_20)
+target_link_libraries(HoroNetworkInputHistory PUBLIC HoroEngine::NetworkApi HoroEngine::Input)
+
+if(HORO_BUILD_PHYSICS_NATIVE)
+    add_library(HoroNetworkPhysicsPrediction STATIC runtime/networking/NetworkPhysicsPrediction.cpp)
+    add_library(HoroEngine::NetworkPhysicsPrediction ALIAS HoroNetworkPhysicsPrediction)
+    target_compile_features(HoroNetworkPhysicsPrediction PUBLIC cxx_std_20)
+    target_link_libraries(HoroNetworkPhysicsPrediction PUBLIC HoroEngine::NetworkInputHistory HoroEngine::Physics)
+endif()
+
 add_library(HoroNetworkRuntime STATIC
         runtime/networking/NetworkAdmissionController.cpp
         runtime/networking/NetworkAdmissionPeer.cpp
@@ -769,6 +828,7 @@ add_library(HoroNetworkRuntime STATIC
         runtime/networking/NetworkWorldBindingAuthored.cpp
         runtime/networking/NetworkWorldBindingInitial.cpp
         runtime/networking/NetworkWorldBindingStateUpdate.cpp
+        runtime/networking/NetworkWorldBindingOwnership.cpp
         runtime/networking/NetworkWorldBindingPrefab.cpp
         runtime/networking/NetworkWorldBindingTravel.cpp
         runtime/networking/NetworkWorldOccurrenceIssuer.cpp
@@ -780,6 +840,15 @@ add_library(HoroNetworkRuntime STATIC
         runtime/networking/HandshakeNegotiation.cpp
         runtime/networking/NetworkObjectMapping.cpp
         runtime/networking/NetworkTickAlignment.cpp
+        runtime/networking/ReplicationInterest.cpp
+        runtime/networking/RemotePresentationBuffer.cpp
+        runtime/networking/SpatialInterest.cpp
+        runtime/networking/ReplicationWorldBudget.cpp
+        runtime/networking/ReplicationScheduler.cpp
+        runtime/networking/InterestPolicy.cpp
+        runtime/networking/ReplicationDormancy.cpp
+        runtime/networking/LocalCorrectionPresentation.cpp
+        runtime/networking/ReplicationInspection.cpp
         runtime/networking/PeerSessionLifecycle.cpp
         runtime/networking/ReplicationWorldLifecycle.cpp
         runtime/networking/ReplicationStateCapture.cpp
@@ -812,7 +881,14 @@ add_library(HoroNetworkModeHostInternal INTERFACE)
 target_include_directories(HoroNetworkModeHostInternal INTERFACE "${HORO_NETWORK_MODE_HOST_HEADERS}")
 target_link_libraries(HoroNetworkModeHostInternal INTERFACE HoroEngine::NetworkRuntime)
 
+add_library(HoroNetworkStreamingInterest STATIC runtime/networking/StreamingInterest.cpp)
+add_library(HoroEngine::NetworkStreamingInterest ALIAS HoroNetworkStreamingInterest)
+target_compile_features(HoroNetworkStreamingInterest PUBLIC cxx_std_20)
+target_link_libraries(HoroNetworkStreamingInterest PUBLIC HoroEngine::NetworkRuntime HoroEngine::WorldStreaming)
+
 add_library(HoroPlayTopologyApplication STATIC
+        application/network/PlayPreviewWorkspace.cpp
+        application/network/PlayPreviewSession.cpp
         application/network/PlayTopology.cpp
         application/network/PlayTopologyCodec.cpp
         application/network/PlayTopologyStore.cpp)
@@ -822,6 +898,14 @@ target_link_libraries(HoroPlayTopologyApplication PUBLIC HoroEngine::Foundation 
         PRIVATE HoroEngine::Platform nlohmann_json::nlohmann_json)
 
 include(application/network/DebuggerTargets.cmake)
+
+add_library(HoroNetworkSchemaRelease STATIC
+    application/network/NetworkSchemaRelease.cpp
+    application/network/NetworkServerRelease.cpp)
+add_library(HoroEngine::NetworkSchemaRelease ALIAS HoroNetworkSchemaRelease)
+target_compile_features(HoroNetworkSchemaRelease PUBLIC cxx_std_20)
+target_link_libraries(HoroNetworkSchemaRelease PUBLIC HoroEngine::NetworkApi HoroEngine::ReleaseVerification
+    PRIVATE nlohmann_json::nlohmann_json)
 
 add_library(HoroGameplayNavigationIntegration STATIC
         gameplay/runtime/GameplayFormation.cpp
@@ -1254,7 +1338,8 @@ add_library(HoroEngine::AISceneIntegration ALIAS HoroAISceneIntegration)
 target_compile_features(HoroAISceneIntegration PUBLIC cxx_std_20)
 target_link_libraries(HoroAISceneIntegration PUBLIC HoroEngine::AI HoroEngine::AIInspectionTypes HoroEngine::RuntimeSceneCore)
 target_include_directories(HoroAISceneIntegration PRIVATE
-    "$<TARGET_PROPERTY:HoroAIBuiltinQuerySourcePropertiesInternal,INTERFACE_INCLUDE_DIRECTORIES>")
+    "$<TARGET_PROPERTY:HoroAIBuiltinQuerySourcePropertiesInternal,INTERFACE_INCLUDE_DIRECTORIES>"
+    "$<TARGET_PROPERTY:HoroAIQueryCacheStorageInternal,INTERFACE_INCLUDE_DIRECTORIES>")
 
 add_library(HoroAISaveIntegration STATIC runtime/ai/save/AISaveCapture.cpp)
 add_library(HoroEngine::AISaveIntegration ALIAS HoroAISaveIntegration)
@@ -1679,50 +1764,7 @@ target_link_libraries(HoroXRCharacterLocomotion PUBLIC HoroEngine::XRCoreApi Hor
 include(runtime/xr/simulator/Targets.cmake)
 
 if(HORO_BUILD_XR_OPENXR)
-    # Deliberate non-installed native composition boundary. Only explicit host
-    # adapters see native types; XRApi/XRRuntime remain backend-neutral.
-    add_library(HoroXROpenXRHostInterface INTERFACE)
-    target_include_directories(HoroXROpenXRHostInterface INTERFACE
-        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/runtime/xr/openxr/host>")
-    target_link_libraries(HoroXROpenXRHostInterface INTERFACE
-        HoroEngine::XRRuntime HoroEngine::XRInputBindings HoroEngine::Platform HoroOpenXRHeaders)
-    target_compile_features(HoroXROpenXRHostInterface INTERFACE cxx_std_20)
-
-    if(HORO_BUILD_XR_META_QUEST)
-        add_library(HoroXRMetaQuestInternal OBJECT runtime/xr/openxr/modules/meta_quest/MetaQuestPassthrough.cpp)
-        target_link_libraries(HoroXRMetaQuestInternal PRIVATE HoroXROpenXRHostInterface)
-    endif()
-
-    add_library(HoroXROpenXR STATIC runtime/xr/openxr/OpenXRNativeSession.cpp runtime/xr/openxr/OpenXRNativePreparation.cpp
-        runtime/xr/openxr/OpenXRNativeRetirement.cpp
-        runtime/xr/openxr/OpenXRNativeCensus.cpp
-        runtime/xr/openxr/OpenXRLightEstimation.cpp
-        runtime/xr/openxr/OpenXRSpatialAnchors.cpp
-        runtime/xr/openxr/OpenXRSpatialAnchorStore.cpp
-        runtime/xr/openxr/OpenXRPlaneSnapshot.cpp
-        runtime/xr/openxr/OpenXRPlaneCapture.cpp
-        runtime/xr/openxr/OpenXRHandTracking.cpp
-        runtime/xr/openxr/OpenXRActionBindings.cpp
-        runtime/xr/openxr/OpenXRActionSampling.cpp
-        runtime/xr/openxr/OpenXRActionPreparation.cpp
-        runtime/xr/openxr/OpenXRHaptics.cpp
-        runtime/xr/openxr/OpenXRTrackingActions.cpp
-        runtime/xr/openxr/OpenXRTrackingSpaces.cpp
-        runtime/xr/openxr/OpenXRPoseSampling.cpp
-        runtime/xr/openxr/OpenXRSwapchain.cpp runtime/xr/openxr/OpenXRFrameCompositor.cpp
-        runtime/xr/openxr/OpenXRFrameTelemetry.cpp
-        runtime/xr/openxr/OpenXRSessionEvents.cpp)
-    if(ANDROID)
-        target_sources(HoroXROpenXR PRIVATE runtime/xr/openxr/OpenXRAndroidDiscovery.cpp)
-    endif()
-    if(TARGET HoroXRMetaQuestInternal)
-        target_link_libraries(HoroXROpenXR PRIVATE HoroXRMetaQuestInternal)
-    else()
-        target_sources(HoroXROpenXR PRIVATE runtime/xr/openxr/OpenXRPassthroughUnavailable.cpp)
-    endif()
-    add_library(HoroEngine::XROpenXR ALIAS HoroXROpenXR)
-    target_link_libraries(HoroXROpenXR PRIVATE HoroXROpenXRHostInterface)
-    target_compile_features(HoroXROpenXR PRIVATE cxx_std_20)
+    include(runtime/xr/openxr/Targets.cmake)
 
     add_library(HoroXROpenXRAnchorSaveHost STATIC runtime/xr/openxr/OpenXRProtectedAnchorStore.cpp)
     target_link_libraries(HoroXROpenXRAnchorSaveHost PUBLIC HoroXROpenXRHostInterface HoroEngine::XRAnchorSaveIntegration
@@ -1730,10 +1772,66 @@ if(HORO_BUILD_XR_OPENXR)
     target_compile_features(HoroXROpenXRAnchorSaveHost PRIVATE cxx_std_20)
 endif()
 
+add_library(HoroVirtualTextureImport STATIC
+        runtime/virtual_texture/SourceImport.cpp
+        runtime/virtual_texture/TextureReference.cpp
+)
+add_library(HoroEngine::VirtualTextureImport ALIAS HoroVirtualTextureImport)
+target_compile_features(HoroVirtualTextureImport PUBLIC cxx_std_20)
+target_link_libraries(HoroVirtualTextureImport PUBLIC HoroEngine::Foundation HoroEngine::AssetIdentity)
+
+add_library(HoroVirtualTextureCook STATIC
+        runtime/virtual_texture/MipFilter.cpp
+        runtime/virtual_texture/PageEncoding.cpp
+        runtime/virtual_texture/PageExtraction.cpp
+)
+add_library(HoroEngine::VirtualTextureCook ALIAS HoroVirtualTextureCook)
+target_compile_features(HoroVirtualTextureCook PUBLIC cxx_std_20)
+target_link_libraries(HoroVirtualTextureCook PUBLIC HoroEngine::VirtualTextureImport PRIVATE miniz)
+
+add_library(HoroVirtualTextureArtifacts STATIC
+        runtime/virtual_texture/PageManifest.cpp
+        runtime/virtual_texture/PageStore.cpp
+        runtime/virtual_texture/TextureCookInput.cpp
+)
+add_library(HoroEngine::VirtualTextureArtifacts ALIAS HoroVirtualTextureArtifacts)
+target_compile_features(HoroVirtualTextureArtifacts PUBLIC cxx_std_20)
+target_link_libraries(HoroVirtualTextureArtifacts PUBLIC HoroEngine::VirtualTextureCook HoroEngine::AssetCookCache)
+
+add_library(HoroVirtualTexturePublication STATIC
+        application/virtual_texture/VirtualTexturePublication.cpp
+        application/virtual_texture/VirtualTextureArchive.cpp
+)
+add_library(HoroEngine::VirtualTexturePublication ALIAS HoroVirtualTexturePublication)
+target_compile_features(HoroVirtualTexturePublication PUBLIC cxx_std_20)
+target_link_libraries(HoroVirtualTexturePublication PUBLIC HoroEngine::VirtualTextureArtifacts HoroEngine::AssetCore)
+
+add_library(HoroVirtualTextureProvider STATIC
+    runtime/virtual_texture/PageProvider.cpp
+    runtime/virtual_texture/PageProviderSlot.cpp
+    runtime/virtual_texture/PageOpen.cpp
+)
+add_library(HoroEngine::VirtualTextureProvider ALIAS HoroVirtualTextureProvider)
+target_compile_features(HoroVirtualTextureProvider PUBLIC cxx_std_20)
+target_link_libraries(HoroVirtualTextureProvider PUBLIC HoroEngine::VirtualTextureArtifacts HoroEngine::AssetRuntime)
+
+add_library(HoroVirtualTextureDemand STATIC
+        runtime/virtual_texture/PageReadAdmission.cpp
+        runtime/virtual_texture/PageReadGroup.cpp
+)
+add_library(HoroEngine::VirtualTextureDemand ALIAS HoroVirtualTextureDemand)
+target_compile_features(HoroVirtualTextureDemand PUBLIC cxx_std_20)
+target_link_libraries(HoroVirtualTextureDemand PUBLIC HoroEngine::VirtualTextureProvider)
+
 include(runtime/terrain/SourceTargets.cmake)
 include(runtime/terrain/AuthoringTargets.cmake)
 
 include(runtime/terrain/CookTargets.cmake)
+
+add_library(HoroTerrainVirtualTexture STATIC runtime/terrain/virtual_texture/LayerCookInput.cpp)
+add_library(HoroEngine::TerrainVirtualTexture ALIAS HoroTerrainVirtualTexture)
+target_compile_features(HoroTerrainVirtualTexture PUBLIC cxx_std_20)
+target_link_libraries(HoroTerrainVirtualTexture PUBLIC HoroEngine::TerrainImport HoroEngine::VirtualTextureArtifacts)
 
 # Explicit application bridge: source capture/native publication stays outside portable Terrain producers.
 add_library(HoroTerrainAuthoringApplication STATIC
@@ -2112,19 +2210,12 @@ if (HORO_BUILD_RENDER_VULKAN)
 endif ()
 
 if (HORO_BUILD_XR_OPENXR AND HORO_BUILD_RENDER_VULKAN)
-    add_library(HoroXROpenXRVulkanHostInterface INTERFACE)
-    target_include_directories(HoroXROpenXRVulkanHostInterface INTERFACE
-        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/runtime/xr/openxr/vulkan/host>")
-    target_compile_definitions(HoroXROpenXRVulkanHostInterface INTERFACE XR_USE_GRAPHICS_API_VULKAN)
-    target_link_libraries(HoroXROpenXRVulkanHostInterface INTERFACE
-        HoroXROpenXRHostInterface HoroEngine::XRApi HoroRenderVulkanExternalImagesInterface HoroRenderVulkanHostInterface)
-    add_library(HoroXROpenXRVulkan STATIC
-        runtime/xr/openxr/vulkan/OpenXRVulkanSwapchain.cpp
+    include(runtime/xr/openxr/vulkan/Enable2Targets.cmake)
+    include(runtime/xr/openxr/vulkan/SwapchainTargets.cmake)
+    target_link_libraries(HoroXROpenXRVulkanHostInterface INTERFACE HoroEngine::XRApi)
+    target_sources(HoroXROpenXRVulkan PRIVATE
         runtime/xr/openxr/vulkan/OpenXRMultiviewGraph.cpp
         runtime/xr/openxr/vulkan/OpenXRSelectedVulkanBinding.cpp)
-    target_link_libraries(HoroXROpenXRVulkan PRIVATE HoroXROpenXRVulkanHostInterface
-        HoroEngine::XROpenXR HoroEngine::RenderFrontend HoroEngine::RenderVulkan)
-    target_compile_features(HoroXROpenXRVulkan PRIVATE cxx_std_20)
 endif ()
 
 include(scene/source/PrefabComponentProjectionTargets.cmake)
@@ -2280,6 +2371,7 @@ include(editor/screens/workspace/panels/game/Targets.cmake)
 include(editor/screens/workspace/panels/viewport/Targets.cmake)
 
 include(editor/renderer/ViewportSceneTargets.cmake)
+include(editor/physics/Targets.cmake)
 include(editor/document/ViewportSnapshotTargets.cmake)
 include(editor/document/ViewportPickingTargets.cmake)
 
@@ -2439,7 +2531,7 @@ add_library(HoroEditorPlaySceneHostInternal STATIC editor/gameplay/EditorPlaySce
 target_compile_features(HoroEditorPlaySceneHostInternal PUBLIC cxx_std_20)
 target_include_directories(HoroEditorPlaySceneHostInternal INTERFACE "$<BUILD_INTERFACE:${_horo_editor_play_host_headers}>")
 target_link_libraries(HoroEditorPlaySceneHostInternal
-    PUBLIC HoroEngine::AISceneModel HoroEngine::GameplaySceneContracts HoroEditorPlaySceneCompositionInternal
+    PUBLIC HoroEngine::AISceneModel HoroEngine::AssetIdentity HoroEngine::GameplaySceneContracts HoroEditorPlaySceneCompositionInternal
     PRIVATE HoroEditorPlaySaveBindingInternal HoroEngine::RuntimeSceneService HoroEngine::SaveSceneContracts)
 
 # Explicit non-installed workspace-to-application Play composition, with no renderer/native API types.
@@ -2888,7 +2980,7 @@ if (HORO_BUILD_EDITOR_GUI)
             HoroEditorViewportCaptureInternal HoroEditorViewportNavigationInternal)
     target_link_libraries(HoroGui PRIVATE HoroEditorPrefabDocumentCommandsInternal HoroEditorPrefabReviewContractsInternal
         "$<LINK_ONLY:HoroEditorAccessibilityContrastViewInternal>"
-        "$<LINK_ONLY:HoroEditorViewportPlayCaptionsInternal>" HoroEditorXRSimulatorPanelViewInternal)
+        HoroEditorViewportPlayCaptionsInternal HoroEditorXRSimulatorPanelViewInternal)
     # The host already has private access to its pane headers and presentation contracts.
     horo_editor_dock_targets(_horo_dock_pane_targets)
     list(REMOVE_ITEM _horo_dock_pane_targets HoroEditorGlobalDockAssetViewInternal HoroEditorAssetBrowserInteractionInternal)
@@ -3035,6 +3127,11 @@ target_compile_features(HoroPackageLifecycle PUBLIC cxx_std_20)
 target_link_libraries(HoroPackageLifecycle PUBLIC HoroEngine::Foundation HoroEngine::PackageActivationTypes HoroEngine::PackageSecurity
     HoroEngine::Extensions HoroEngine::AssetImporterCatalog)
 target_link_libraries(HoroPackageLifecycle PRIVATE HoroPackageContentStagingInternal)
+
+add_library(HoroNetworkTransportPackage STATIC application/network/NetworkTransportPackage.cpp)
+add_library(HoroEngine::NetworkTransportPackage ALIAS HoroNetworkTransportPackage)
+target_compile_features(HoroNetworkTransportPackage PUBLIC cxx_std_20)
+target_link_libraries(HoroNetworkTransportPackage PUBLIC HoroEngine::NetworkTransportPolicy HoroEngine::PackageLifecycle)
 
 add_library(HoroPackageGameplayHost STATIC packages/gameplay/GameplayPackageModuleHost.cpp)
 add_library(HoroEngine::PackageGameplayHost ALIAS HoroPackageGameplayHost)

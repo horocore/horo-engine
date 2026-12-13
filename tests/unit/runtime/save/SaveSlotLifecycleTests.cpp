@@ -1,5 +1,8 @@
 #include "Horo/Foundation/Logging/LogContext.h"
+#include "Horo/Runtime/Save/SaveCloudRevisionMetadata.h"
 #include "SaveSlotLifecycleTestSupport.h"
+
+#include <stdexcept>
 
 using namespace Horo::Runtime::SaveSlotLifecycleTest;
 
@@ -286,23 +289,6 @@ namespace {
         std::size_t calls{};
     };
 
-    std::vector<std::byte> Signed(std::vector<std::byte> bytes) {
-        const auto payloadBytes = GetLittleEndian<std::uint64_t>(bytes, 16);
-        PutLittleEndian(bytes, 24, std::uint32_t{SaveArchiveSignedTrailerByteLength});
-        bytes.resize(SaveArchivePreambleByteLength + payloadBytes + SaveArchiveSignedTrailerByteLength);
-        const auto preamble = std::span<const std::byte>{bytes}.first(SaveArchivePreambleByteLength);
-        const auto payload = std::span<const std::byte>{bytes}.subspan(SaveArchivePreambleByteLength, payloadBytes);
-        const auto hash = ComputeArchiveContentHash(preamble, payload);
-        const auto trailer = SaveArchivePreambleByteLength + payloadBytes;
-        PutBytes(bytes, trailer, hash.value.bytes);
-        PutLittleEndian(bytes, trailer + 32, std::uint16_t{1});
-        bytes.at(trailer + 34) = std::byte{7};
-        PutLittleEndian(bytes, trailer + 50, std::uint16_t{64});
-        PutBytes(bytes, trailer + 52, hash.value.bytes);
-        PutBytes(bytes, trailer + 84, hash.value.bytes);
-        return bytes;
-    }
-
     /** @brief Proves required-signature denial precedes semantics and any catalog mutation. */
     void RejectUnsigned(Fixture &fixture, const std::vector<std::byte> &bytes) {
         const auto unsignedSource = std::make_shared<const std::vector<std::byte>>(bytes);
@@ -339,6 +325,7 @@ TEST_CASE("Required signature policy verifies untrusted source then signs and re
     fixture.Import(10, signedSource);
     const auto sourceBytes = fixture.ExportBytes(10);
     CHECK(fixture.host.signCalls == 1);
+    CHECK(fixture.host.verifierLookupSuppressed);
     CHECK(ReadOwned(sourceBytes).Signature().algorithm == SaveArchiveSignatureAlgorithm::Ed25519);
     CHECK(sourceBytes != signedSource);
     const auto sourceEntry = fixture.Index().entries.front();
@@ -364,6 +351,17 @@ TEST_CASE("Required signature policy verifies untrusted source then signs and re
         REQUIRE(error.cause.Get());
         CHECK(error.cause.Get()->code.Value() == SaveErrors::DiagnosticUnsupported.code.Value());
         CHECK(error.cause.Get()->message == SaveErrors::DiagnosticUnsupported.summary);
+        CHECK(fixture.Index().entries == std::vector{sourceEntry});
+    }
+    SECTION("A throwing signer cannot publish or expose its diagnostic") {
+        fixture.host.signer = [](std::vector<std::byte>) -> Result<std::vector<std::byte>> {
+            CHECK(Log::DiagnosticsSuppressed());
+            throw std::runtime_error("private signer failure");
+        };
+        const auto failed = fixture.owner->Execute(fixture.Copy(10, 11));
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().code.Value() == SaveErrors::ProtectionUnavailable.code.Value());
+        CHECK(failed.ErrorValue().message == SaveErrors::ProtectionUnavailable.summary);
         CHECK(fixture.Index().entries == std::vector{sourceEntry});
     }
     SECTION("Signer cannot return unsigned output") {
@@ -405,4 +403,163 @@ TEST_CASE("Server and malformed host scope policy fail closed before filesystem 
     policy = fixture.policy;
     policy.capabilities = std::numeric_limits<std::uint16_t>::max();
     CHECK(SaveSlotLifecycle::Open(fixture.root, policy, fixture.host).HasError());
+}
+
+TEST_CASE("Cloud publication owns the exact validated download through callbacks and cancellation",
+          "[runtime][save][lifecycle][cloud-staging]") {
+    Fixture fixture;
+    fixture.Import(10);
+    const auto original = fixture.ExportBytes(10);
+    const auto target = fixture.Target(10);
+    const SaveCloudMetadataScope scope{fixture.Access().expected, Id<SaveCloudProviderId>(5), Id<SaveCloudAccountId>(6)};
+    const auto before = fixture.owner->ReadCloudRevision(fixture.Access(), scope).Value();
+    const auto local = ReadOwned(original);
+    auto header = local.Header();
+    header.slotGeneration = Id<SlotGenerationId>(91);
+    header.parentGeneration = target.generation;
+    const auto candidate = RewriteHeader(local, header);
+    auto buffer = std::make_shared<std::vector<std::byte>>(candidate);
+    ImmutableSaveArchive staged{buffer};
+    CancellationSource stop;
+    bool cancelled{};
+    bool inspect{};
+    SECTION("caller replaces its staging handle during semantic validation") {
+        fixture.host.onSemantics = [&] {
+            staged.bytes = std::make_shared<const std::vector<std::byte>>(original);
+        };
+    }
+    SECTION("caller reuses the backing buffer while the local predecessor is verified") {
+        fixture.host.onSemantics = [&] {
+            buffer->back() ^= std::byte{1};
+        };
+    }
+    SECTION("cancellation during semantic validation precedes journal and generation writes") {
+        cancelled = true;
+        fixture.host.onSemantics = [&] {
+            stop.RequestCancellation();
+        };
+    }
+    SECTION("inspection keeps the original candidate across the binding callback") {
+        inspect = true;
+        fixture.host.onBinding = [&] {
+            staged.bytes = std::make_shared<const std::vector<std::byte>>(original);
+            return Result<void>::Success();
+        };
+    }
+    if (inspect) {
+        const auto result = fixture.owner->InspectCloudDownload(target, before, staged);
+        REQUIRE(result.HasValue());
+        CHECK(result.Value().remoteGeneration == header.slotGeneration);
+        CHECK(result.Value().relation == SaveCloudHeadRelation::RemoteAhead);
+        CHECK(fixture.Index().entries == before.Index().entries);
+        return;
+    }
+    const SaveCloudObjectRef object{{std::byte{1}}, std::vector<std::byte>{std::byte{2}}};
+    const auto applied = fixture.owner->ApplyCloudDescendant(target, before, object, staged, stop.Token());
+    fixture.host.onSemantics = {};
+    if (cancelled) {
+        REQUIRE(applied.HasError());
+        CHECK(applied.ErrorValue().code.Value() == SaveErrors::OperationCancelled.code.Value());
+        CHECK_FALSE(std::filesystem::exists(fixture.Generation(header.slotGeneration)));
+        CHECK_FALSE(std::filesystem::exists(fixture.Slots() / ".lifecycle.journal"));
+        CHECK(fixture.ExportBytes(10) == original);
+        CHECK(fixture.owner->ReadCloudRevision(fixture.Access(), scope).Value().Metadata() == before.Metadata());
+        return;
+    }
+    REQUIRE(applied.HasValue());
+    REQUIRE(DiskBytes(fixture.Generation(header.slotGeneration)) == candidate);
+    fixture.Reopen();
+    CHECK(fixture.Target(10).generation == header.slotGeneration);
+    CHECK(fixture.ExportBytes(10) == candidate);
+}
+
+TEST_CASE("Cloud operations keep their admitted consent when callbacks recycle caller state", "[runtime][save][lifecycle][cloud-staging]") {
+    Fixture fixture;
+    fixture.Import(10);
+    const auto original = fixture.ExportBytes(10);
+    const auto target = fixture.Target(10);
+    const SaveCloudMetadataScope scope{fixture.Access().expected, Id<SaveCloudProviderId>(5), Id<SaveCloudAccountId>(6)};
+    const auto before = fixture.owner->ReadCloudRevision(fixture.Access(), scope).Value();
+    auto metadata = before.Metadata();
+    ++metadata.revision;
+    metadata.records.front().state = SaveCloudGenerationState::Dirty;
+    const auto updated = SaveCloudRevisionSnapshot::Create(before.Index(), scope, metadata).Value();
+    const auto local = ReadOwned(original);
+    auto header = local.Header();
+    header.slotGeneration = Id<SlotGenerationId>(91);
+    header.parentGeneration = target.generation;
+    const ImmutableSaveArchive staged{std::make_shared<const std::vector<std::byte>>(RewriteHeader(local, header))};
+    const SaveCloudObjectRef object{{std::byte{1}}, std::vector<std::byte>{std::byte{2}}};
+
+    SECTION("Reading a legacy catalog retains the original account scope") {
+        auto selected = scope;
+        fixture.host.onBinding = [&] {
+            selected.account = Id<SaveCloudAccountId>(7);
+            return Result<void>::Success();
+        };
+        const auto read = fixture.owner->ReadCloudRevision(fixture.Access(), selected);
+        fixture.host.onBinding = {};
+        REQUIRE(read.HasValue());
+        CHECK(read.Value().Metadata().scope == scope);
+    }
+    SECTION("Publication keeps the original candidate after the caller prepares a different state") {
+        auto pending = updated;
+        fixture.host.onBinding = [&] {
+            pending = before;
+            return Result<void>::Success();
+        };
+        const auto result = fixture.owner->PublishCloudRevision(fixture.Access(), before, pending);
+        fixture.host.onBinding = {};
+        REQUIRE(result.HasValue());
+        fixture.Reopen();
+        CHECK(fixture.owner->ReadCloudRevision(fixture.Access(), scope).Value().Metadata() == updated.Metadata());
+    }
+    SECTION("Replacing an outdated sidecar at lease acquisition cannot refresh the caller's consent") {
+        REQUIRE(fixture.owner->PublishCloudRevision(fixture.Access(), before, updated).HasValue());
+        auto stale = before;
+        fixture.host.onBinding = [&] {
+            stale = updated;
+            return Result<void>::Success();
+        };
+        const auto rejected = [&](const auto &result) {
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == SaveErrors::CloudMetadataStale.code.Value());
+        };
+        SECTION("inspection") {
+            rejected(fixture.owner->InspectCloudDownload(target, stale, staged));
+        }
+        SECTION("application") {
+            rejected(fixture.owner->ApplyCloudDescendant(target, stale, object, staged));
+        }
+        SECTION("sidecar publication") {
+            rejected(fixture.owner->PublishCloudRevision(fixture.Access(), stale, updated));
+        }
+        fixture.host.onBinding = {};
+        CHECK(fixture.owner->ReadCloudRevision(fixture.Access(), scope).Value().Metadata() == updated.Metadata());
+    }
+    SECTION("An outdated generation cannot be refreshed by semantic validation") {
+        auto stale = target;
+        stale.generation = Id<SlotGenerationId>(92);
+        fixture.host.onSemantics = [&] {
+            stale = target;
+        };
+        const auto applied = fixture.owner->ApplyCloudDescendant(stale, before, object, staged);
+        fixture.host.onSemantics = {};
+        REQUIRE(applied.HasError());
+        CHECK(applied.ErrorValue().code.Value() == SaveErrors::SlotCommitGenerationStale.code.Value());
+    }
+    SECTION("Reusing the token variable cannot disconnect the original cancellation source") {
+        CancellationSource stop;
+        auto token = stop.Token();
+        fixture.host.onSemantics = [&] {
+            stop.RequestCancellation();
+            token = {};
+        };
+        const auto cancelled = fixture.owner->ApplyCloudDescendant(target, before, object, staged, token);
+        fixture.host.onSemantics = {};
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == SaveErrors::OperationCancelled.code.Value());
+    }
+    CHECK_FALSE(std::filesystem::exists(fixture.Generation(header.slotGeneration)));
+    CHECK(fixture.ExportBytes(10) == original);
 }

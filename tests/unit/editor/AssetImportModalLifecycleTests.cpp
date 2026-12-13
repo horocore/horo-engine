@@ -35,10 +35,13 @@ namespace {
 
         Result<void> Commit(const PreparedAssetImportBatch &batch, IAssetIdGenerator &ids, const CancellationToken &token) override {
             capturedRoot = batch.projectRoot;
+            if (beforeCommit)
+                beforeCommit();
             return committer_.Commit(batch, ids, token);
         }
 
         std::filesystem::path capturedRoot;
+        std::function<void()> beforeCommit;
 
     private:
         NativeDurableFileSystem files_;
@@ -646,4 +649,171 @@ TEST_CASE("AssetImportModal projects terminal import history while ignoring othe
     static_cast<void>(modalPtr->Draw());
     imgui.EndFrame();
     CHECK(modalPtr->ImportHistory().size() == 1);
+}
+
+TEST_CASE("AssetImportModal retains typed provider failures through operation history and settings edits",
+          "[native][editor][asset-import]") {
+    struct RejectingImporter final : IAssetImporter {
+        Result<PreparedAssetImport> Import(const AssetImportInput &, const CancellationToken &) const override {
+            Error outer{.code = ErrorCode{"test.import.invalid_mesh"},
+                        .domain = ErrorDomainId{"test.import"},
+                        .severity = ErrorSeverity::Critical,
+                        .message = "Mesh validation failed"};
+            outer.diagnostics.push_back({.code = DiagnosticCode{"test.import.face"},
+                                         .message = "Invalid face",
+                                         .location = {"mesh.obj", 7, 3},
+                                         .path = "/faces/1"});
+            outer.diagnostics.push_back({.code = DiagnosticCode{"test.import.vertex"},
+                                         .severity = DiagnosticSeverity::Note,
+                                         .message = "Referenced vertex",
+                                         .location = {"mesh.obj", 2, 1}});
+            Error cause{.code = ErrorCode{"test.geometry.index"}, .domain = ErrorDomainId{"test.geometry"}, .message = "Invalid index"};
+            return Result<PreparedAssetImport>::Failure(WithCause(std::move(outer), std::move(cause)));
+        }
+    };
+    const Theme::Fonts fonts{};
+    JobSystem jobs;
+    OperationStore operations{4, 4};
+    const ScopedTempDirectory project{"horo-import-typed-error"};
+    const auto source = project.Path() / "mesh.obj";
+    std::ofstream{source} << "mesh";
+    auto contribution = PresetContribution();
+    contribution.strategy = std::make_shared<RejectingImporter>();
+    TestAssetImportModal modal{fonts, jobs, PublishCatalog(std::move(contribution)), {.operationStore = &operations}};
+    REQUIRE(modal.BeginImport({source}, project.Path(), {}).HasValue());
+    const auto rejected = modal.ImportSingleItem(0, {});
+    REQUIRE(rejected.HasError());
+    const auto &item = modal.Snapshot().items.front();
+    REQUIRE(item.preparationError);
+    REQUIRE(item.diagnostics.size() == 1);
+    CHECK(item.diagnostics.front().line == 7);
+    const auto terminal = operations.SnapshotIfChanged(0);
+    REQUIRE(terminal);
+    REQUIRE(terminal->operations.size() == 1);
+    const auto &record = terminal->operations.front();
+    REQUIRE(record.state == OperationState::Failed);
+    REQUIRE(record.error);
+    for (const auto *error : {item.preparationError.get(), &rejected.ErrorValue(), &*record.error}) {
+        CHECK(error->domain.Value() == "test.import");
+        CHECK(error->code.Value() == "test.import.invalid_mesh");
+        CHECK(error->severity == ErrorSeverity::Critical);
+        REQUIRE(error->diagnostics.size() == 2);
+        CHECK(error->diagnostics.front().path == "/faces/1");
+        CHECK(error->diagnostics.front().location.column == 3);
+        CHECK(error->diagnostics.back().severity == DiagnosticSeverity::Note);
+        REQUIRE(error->cause.Get());
+        CHECK(error->cause.Get()->code.Value() == "test.geometry.index");
+    }
+    const auto &setting = modal.ImporterFor(0)->settings.front();
+    modal.SetSettingValue(0, setting, false);
+    CHECK(item.preparationError);
+    modal.SetSettingValue(0, setting, true);
+    CHECK_FALSE(item.preparationError);
+    CHECK(item.diagnostics.empty());
+    CHECK_FALSE(operations.SnapshotIfChanged(terminal->revision));
+}
+
+TEST_CASE("AssetImportModal stops the batch on a failed source snapshot and keeps one terminal diagnostic",
+          "[native][editor][asset-import]") {
+    const Theme::Fonts fonts{};
+    JobSystem jobs;
+    OperationStore operations{4, 4};
+    const ScopedTempDirectory project{"horo-import-failed-snapshot"};
+    const auto source = project.Path() / "first.obj";
+    const auto next = project.Path() / "second.obj";
+    std::ofstream{source} << "first";
+    std::ofstream{next} << "second";
+    const auto storage = std::make_shared<NativeTestCommitter>(nullptr);
+    TestAssetImportModal modal{fonts, jobs, PublishCatalog(BasicContribution()), {.operationStore = &operations, .committer = storage}};
+    REQUIRE(modal.BeginImport({source, next}, project.Path(), {}).HasValue());
+    const auto running = operations.SnapshotIfChanged(0);
+    REQUIRE(running);
+    REQUIRE(running->operations.size() == 1);
+    REQUIRE(std::filesystem::remove(source));
+    const auto result = modal.ImportIncludedItems({});
+    REQUIRE(result.HasError());
+    CHECK(modal.Snapshot().phase == AssetImportPhase::Failed);
+    CHECK(modal.Snapshot().items.front().preparationRevision != 0);
+    CHECK_FALSE(modal.Snapshot().items.front().result);
+    REQUIRE_FALSE(modal.Snapshot().items.front().diagnostics.empty());
+    const auto &failure = modal.Snapshot().items.front().diagnostics.back();
+    CHECK(result.ErrorValue().code.Value() == failure.code);
+    CHECK(result.ErrorValue().message == failure.message);
+    CHECK_FALSE(modal.Snapshot().items.back().result);
+    CHECK(storage->capturedRoot.empty());
+    CHECK_FALSE(modal.IsImportComplete());
+    const auto terminal = operations.SnapshotIfChanged(running->revision);
+    REQUIRE(terminal);
+    REQUIRE(terminal->operations.size() == 1);
+    const auto &record = terminal->operations.front();
+    CHECK(record.id == running->operations.front().id);
+    CHECK(record.state == OperationState::Failed);
+    CHECK(record.phase == "import");
+    REQUIRE(record.error);
+    CHECK(record.error->code.Value() == failure.code);
+    modal.OnClose(ModalCloseReason::Cancelled);
+    CHECK_FALSE(operations.SnapshotIfChanged(terminal->revision));
+}
+
+TEST_CASE("AssetImportModal propagates operation cancellation through direct and conflict publication",
+          "[native][editor][asset-import]") {
+    const Theme::Fonts fonts{};
+    JobSystem jobs;
+    OperationStore operations{4, 4};
+    const ScopedTempDirectory project{"horo-import-commit-cancel"};
+    const auto source = project.Path() / "cube.obj";
+    const auto target = project.Path() / "Assets/cube.horoasset";
+    std::ofstream{source} << "mesh";
+    const auto storage = std::make_shared<NativeTestCommitter>(nullptr);
+    TestAssetImportModal modal{fonts, jobs, PublishCatalog(BasicContribution()), {.operationStore = &operations, .committer = storage}};
+    REQUIRE(modal.BeginImport({source}, project.Path(), {}).HasValue());
+    const auto running = operations.SnapshotIfChanged(0);
+    REQUIRE(running);
+    REQUIRE(running->operations.size() == 1);
+    const auto id = running->operations.front().id;
+    SECTION("caller cancellation before preparation") {
+        CancellationSource caller;
+        caller.RequestCancellation();
+        REQUIRE(modal.ImportSingleItem(0, caller.Token()).HasError());
+        CHECK(storage->capturedRoot.empty());
+        CHECK(modal.Snapshot().phase == AssetImportPhase::Cancelled);
+        CHECK_FALSE(modal.Snapshot().canCommit);
+        const auto terminal = operations.SnapshotIfChanged(running->revision);
+        REQUIRE(terminal);
+        REQUIRE(terminal->operations.size() == 1);
+        CHECK(terminal->operations.front().state == OperationState::Cancelled);
+        CHECK(terminal->operations.front().phase == "import");
+        return;
+    }
+    SECTION("operation cancellation when the committer starts") {
+        storage->beforeCommit = [&] { REQUIRE(operations.RequestCancel(id)); };
+        REQUIRE(modal.ImportSingleItem(0, {}).HasError());
+        CHECK_FALSE(std::filesystem::exists(target));
+    }
+    SECTION("operation cancellation while awaiting conflict resolution") {
+        std::filesystem::create_directories(target.parent_path());
+        std::ofstream{target} << "original";
+        REQUIRE(modal.ImportSingleItem(0, {}).HasValue());
+        REQUIRE(modal.HasPendingConflicts());
+        REQUIRE(operations.RequestCancel(id));
+        modal.ResolveCurrentConflict(AssetImportModal::ConflictChoice::Overwrite, false);
+        std::string contents;
+        std::ifstream{target} >> contents;
+        CHECK(contents == "original");
+    }
+    CHECK_FALSE(modal.IsImportComplete());
+    CHECK(modal.Snapshot().phase == AssetImportPhase::Cancelled);
+    CHECK_FALSE(modal.Snapshot().canCommit);
+    CHECK_FALSE(modal.Snapshot().canCancel);
+    const auto terminal = operations.SnapshotIfChanged(running->revision);
+    REQUIRE(terminal);
+    REQUIRE(terminal->operations.size() == 1);
+    const auto &record = terminal->operations.front();
+    CHECK(record.id == id);
+    CHECK(record.state == OperationState::Cancelled);
+    CHECK(record.phase == "commit");
+    REQUIRE(record.error);
+    CHECK(record.error->code.Value() == "assets.source.cancelled");
+    modal.OnClose(ModalCloseReason::Cancelled);
+    CHECK_FALSE(operations.SnapshotIfChanged(terminal->revision));
 }

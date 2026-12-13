@@ -23,6 +23,23 @@ namespace Horo::Network {
         Authority
     };
 
+    /** @brief An exact host-admitted client occurrence, scoped to one registered dispatch. */
+    struct ReplicationOwnershipPeer final {
+        NetworkPeerId identity;
+        ConnectionHandle connection;
+        NetworkOperationGeneration generation;
+    };
+
+    /** @brief Server command to replace an exact object grant at a single owner safe point. */
+    struct ReplicationOwnershipTransfer final {
+        ReplicationRoleBinding expected;                   /**< Complete expected authority publication, including its revision. */
+        std::optional<ReplicationOwnershipPeer> previous;  /**< Required for a currently owned object. */
+        std::optional<ReplicationOwnershipPeer> successor; /**< An empty successor withdraws the current grant. */
+    };
+
+    /** @brief RPC parameter-count flag introducing a little-endian u64 role revision greater than one after the count. */
+    inline constexpr std::uint16_t RpcExplicitRoleRevision = 0x8000U;
+
     /** @brief Closed numeric representation; constraints never retain arbitrary strings or byte buffers. */
     using RpcScalar = std::variant<std::int64_t, std::uint64_t, double>;
 
@@ -66,7 +83,7 @@ namespace Horo::Network {
     struct RpcDispatchLimits final {
         std::size_t maximumPeers{64};
         std::size_t maximumBindings{512};
-        std::size_t maximumObjects{4096};
+        std::size_t maximumObjects{4096}; /**< Bounds both active routes and live occurrences with committed handoffs. */
         std::size_t maximumPending{256};
         std::size_t maximumReplayScopes{4096};
         std::size_t maximumPerDrain{64};
@@ -174,7 +191,8 @@ namespace Horo::Network {
         /** @brief Binds the live role state for one exact network object occurrence.
          * @param object Exact authority/object generation.
          * @param role Owner-published role state retained through revocation.
-         * @return Typed validation, conflict or capacity result. */
+         * @return Typed validation, conflict or capacity result. Rebinding a live occurrence cannot roll back
+         * a committed handoff or change the owner at the same revision. */
         [[nodiscard]] Result<void> RegisterObject(NetworkObjectId object, const std::shared_ptr<ReplicationRoleState> &role);
         /** @brief Revokes one object occurrence and discards its pending work.
          * @param object Exact revoked occurrence; replay evidence remains retained. */
@@ -196,6 +214,20 @@ namespace Horo::Network {
         /** @brief Revokes one executable binding and discards its pending work.
          * @param id Exact revoked declaration; replay evidence remains retained. */
         void RevokeHandler(RpcId id) noexcept;
+
+        /**
+         * @brief Publishes one authority handoff at FixedUpdate outside RPC receipt and Gameplay callbacks.
+         * @param request Active authority world, fixed tick and cancellation token.
+         * @param transfer Expected object grant and exact client admissions, supplied only by the authority host.
+         * @param nowTick Current monotonic admission clock for validating both sessions.
+         * @return The committed binding or a terminal rejection with the previous publication unchanged.
+         * @details Cancellation is checked before staging. No callbacks or asynchronous work separate stage and commit.
+         * Committed authority evidence survives route revocation. A new occurrence fails with RpcCapacityExceeded
+         * if maximumObjects handoffs are still mapped. Retired occurrences release their slots on demand.
+         */
+        [[nodiscard]] Result<ReplicationRoleBinding> TransferOwnershipAtSafePoint(const ReplicationWorldWorkRequest &request,
+                                                                                  const ReplicationOwnershipTransfer &transfer,
+                                                                                  std::uint64_t nowTick);
 
         /** @brief Rejects a message that lacks registered admission evidence.
          * @param message Unadmitted message.
@@ -240,6 +272,8 @@ namespace Horo::Network {
         struct WorkScope;
         struct AdmittedInvocation;
 
+        /** @brief Validates the exact current client admission for a grant, if present. */
+        [[nodiscard]] Result<void> ValidateOwnershipPeer(const std::optional<ReplicationOwnershipPeer> &peer, std::uint64_t nowTick) const;
         /** @brief Checks reliable logical replay and ledger capacity without consuming the occurrence. */
         [[nodiscard]] Result<ReplayScope *> CheckReplay(const Peer &peer, NetworkObjectId object, const RpcDescriptor &descriptor,
                                                         std::uint64_t sequence);
@@ -247,12 +281,22 @@ namespace Horo::Network {
         /** @brief Pins an executable binding and revalidates its queued publication around custom policy. */
         [[nodiscard]] Result<void> ExecuteBinding(const Pending &command, const ReplicationWorldWorkRequest &request,
                                                   const Binding &binding, const Peer &peer, const Object &object) const;
+        /** @brief Process a registered sender's message under bounded quotas and annotate redacted receipt evidence. */
+        [[nodiscard]] Result<void> Receive(const InboundMessageContext &context, const MessageEnvelope &message, const Peer &peer,
+                                           NetworkRpcEvent &event);
+        /** @brief Publish a terminal event without retaining or decoding arguments. */
+        void ObserveTerminal(const Pending &command, NetworkRpcOutcome outcome, std::uint64_t executionTick = 0) const noexcept;
+        /** @brief Record cancellation before erasing a queued command. @return Whether to erase it. */
+        bool RetireIf(const Pending &command, bool matches) const noexcept;
+        /** @brief Classify a typed failure without retaining error context. */
+        [[nodiscard]] static NetworkRpcOutcome Classify(const Error &error, NetworkRpcOutcome fallback) noexcept;
+        /** @brief Decode and validate one invocation before accepting it for gameplay. */
         [[nodiscard]] Result<void> StageAdmitted(const InboundMessageContext &context, const MessageEnvelope &message, const Peer &peer,
-                                                 std::uint64_t revision);
+                                                 std::uint64_t revision, NetworkRpcEvent &event);
         /** @brief Validates target/session/envelope/rate evidence and pins it before any external decoder runs. */
         [[nodiscard]] Result<AdmittedInvocation> AdmitTarget(const InboundMessageContext &context, const MessageEnvelope &message,
                                                              const Peer &peer, RpcId id, NetworkObjectId object, std::uint64_t sequence,
-                                                             NetworkPeerId recipient);
+                                                             NetworkPeerId recipient, NetworkRpcEvent &event);
         /** @brief Rechecks exact admission publication after external callbacks without accepting the command. */
         [[nodiscard]] Result<void> RevalidateAdmission(const Pending &command, const AdmittedInvocation &target, std::uint64_t nowTick,
                                                        std::uint64_t revision) const;
@@ -270,6 +314,10 @@ namespace Horo::Network {
         /** @brief Applies typed constraints and host caller permission to a pinned binding and live role. */
         [[nodiscard]] Result<void> AuthorizePolicy(const Binding &binding, const Peer &peer, const Object &object,
                                                    std::span<const ReplicationRuntimeValue> values) const;
+        /** @brief Rejects a rollback or conflicting rebind of an occurrence with a committed handoff. */
+        [[nodiscard]] bool PreservesHandoff(const ReplicationRoleBinding &binding) const noexcept;
+        /** @brief Makes room for a first handoff only by reclaiming retired world occurrences. */
+        [[nodiscard]] bool HasHandoffCapacity(const ReplicationWorldReadLease &world, NetworkObjectId object) noexcept;
         [[nodiscard]] Result<void> ValidateTarget(const Peer &peer, const RpcDescriptor &descriptor, const ReplicationRoleBinding &role,
                                                   NetworkPeerId wireRecipient) const;
         [[nodiscard]] Result<ReplicationWorldReadLease> ValidateLive(const Peer &peer, const Object &object,
@@ -283,6 +331,7 @@ namespace Horo::Network {
         std::thread::id owner_;
         std::vector<Peer> peers_;
         std::vector<Object> objects_;
+        std::vector<ReplicationRoleBinding> handoffs_; /**< Ordered by exact occurrence, independent of route lifetime. */
         std::vector<Binding> bindings_;
         std::vector<Pending> pending_;
         std::vector<ReplayScope> replay_;

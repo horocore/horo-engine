@@ -3,6 +3,7 @@ horo_add_isolated_sources(
     cmake/AssetCatalogTargets.cmake
     security/SecureMemoryTargets.cmake
     audio/SceneModelTargets.cmake
+    runtime/ui/CaptionTargets.cmake
     audio/CoreTargets.cmake
     audio/BackendSupportTargets.cmake
     audio/FrontendTargets.cmake
@@ -11,7 +12,7 @@ horo_add_isolated_sources(
 
 horo_verify_isolated_links(HoroEditorAudioPreview
     HoroAudioFrontend HoroAudioBackendContract HoroAudioVoiceRender
-    HoroAudioPlayback HoroAudioMixer HoroAudioDsp HoroAudioCommands HoroAudioMemory HoroAudioSafetyHooks
+    HoroCaptionTransport HoroAudioPlayback HoroAudioMixer HoroAudioDsp HoroAudioCommands HoroAudioMemory HoroAudioSafetyHooks
     HoroAudioApi HoroAudioAuthoringModel HoroAudioSceneModel HoroSecureMemory
     HoroAssetIdentity HoroAssetCatalog HoroAssetRegistrySnapshot HoroWorkspaceCommandContracts HoroFoundation
     nlohmann_json)

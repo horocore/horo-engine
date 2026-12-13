@@ -55,7 +55,8 @@ namespace Horo::PCG {
             if (const auto &v = now.Value(); v.asset != captured.asset || v.session != captured.session ||
                                              v.revision != captured.revision || v.catalogRevision != captured.catalogRevision ||
                                              v.state != captured.state || v.acceptedSource != captured.acceptedSource || !captured.source ||
-                                             captured.source->Data().generation != plan.Execution().generation)
+                                             v.source != captured.source || captured.source->Data().generation != plan.Execution().generation ||
+                                             v.source->Data().deterministicSeed != plan.Seed())
                 return Result<void>::Failure(MakeError(PCGErrors::GenerationPlanStale));
             const auto dependency = CapturePCGSceneGraphInput(captured, graphSource);
             if (dependency.HasError())

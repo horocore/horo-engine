@@ -4,6 +4,7 @@
  * @brief GUI-private, replaceable source interaction boundary. All offsets are exact document UTF-8 bytes.
  */
 #include "Horo/Editor/SourceEditingCommand.h"
+#include "SourceReviewOverlay.h"
 
 #include <memory>
 #include <optional>
@@ -23,7 +24,6 @@ namespace Horo::Editor {
     struct CodeEditorSettings;
     class SourceDocumentSnapshot;
     struct SourceEditingPublication;
-    class SourceReviewOverlay;
     struct SourceSyntax;
 
     /** @brief Display status of the selected revision-bound source review. */
@@ -147,11 +147,27 @@ namespace Horo::Editor {
         void ShowReviewConflict();
         /** @brief Reads the active review state against the current document publication. */
         [[nodiscard]] SourceReviewStatus ReviewStatus() const noexcept;
+        /** @brief Borrows the file operation for the exact current review. @return Null for stale or text-only reviews. */
+        [[nodiscard]] const SourceReviewStructuralChange *ReviewStructure() const noexcept;
+
+        /** @brief Identifies the selected review presentation for controls that can receive queued input. */
+        [[nodiscard]] std::uint64_t ReviewPresentationRevision() const noexcept {
+            return reviewPresentationRevision_;
+        }
+
+        /** @brief Whether the displayed review has source text locations for caret navigation. */
+        [[nodiscard]] bool HasReviewLocations() const noexcept;
         /** @brief Selects and reveals the previous or next review location, wrapping around the file. */
         [[nodiscard]] bool NavigateReview(bool forward);
+
+        /** @brief Borrows the last navigated location's bounded excerpt while the exact review remains current. */
+        [[nodiscard]] std::string_view ReviewReadout() const noexcept;
+        /** @brief Releases the navigated excerpt when the review toolbar no longer owns focus. */
+        void ClearReviewReadout() noexcept;
 
     private:
         struct Storage;
         std::unique_ptr<Storage> storage_;
+        std::uint64_t reviewPresentationRevision_{};
     };
 }  // namespace Horo::Editor

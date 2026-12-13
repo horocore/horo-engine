@@ -251,6 +251,12 @@ namespace Horo::Mcp {
         const auto stale = manager->Dispatch(oldHandle, {.id = 2, .method = "tools/list"});
         REQUIRE(stale.HasError());
         RequireCode(stale.ErrorValue(), McpErrors::SessionUnavailable);
+        const auto staleCall = embedded.Value()->CallForSession(oldHandle, {.id = 2, .method = "tools/list"});
+        REQUIRE(staleCall.HasError());
+        RequireCode(staleCall.ErrorValue(), McpErrors::SessionUnavailable);
+        const auto staleCancel = embedded.Value()->CancelForSession(oldHandle, "new");
+        REQUIRE(staleCancel.HasError());
+        RequireCode(staleCancel.ErrorValue(), McpErrors::SessionUnavailable);
         REQUIRE_FALSE(completed.load());
         REQUIRE(cancelled.load());
         embedded.Value()->Disconnect();

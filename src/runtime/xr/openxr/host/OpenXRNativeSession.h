@@ -7,6 +7,7 @@
 #include "Horo/XR/XRLightEstimate.h"
 #include "Horo/XR/XRLoaderPreflight.h"
 #include "Horo/XR/XRPassthrough.h"
+#include "Horo/XR/XRPlaneTracking.h"
 #include "Horo/XR/XRSpatialAnchors.h"
 #include "OpenXRHostBindings.h"
 #include "OpenXRNativeCensus.h"
@@ -326,7 +327,10 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] Result<void> Activate(const NativeSessionRequest &request);
         /** @brief Acquires one exact instance/system/session atomically or rolls candidate resources back. */
         [[nodiscard]] Result<void> Create(const NativeSessionRequest &request);
-        /** @brief Fences retained Horo identity before downstream native use. */
+        /** @brief Fences retained Horo identity on the control lane before downstream native use.
+         * @param session Retained Horo session to validate.
+         * @return Success or a typed owner-lane, stale identity, or host validation failure.
+         */
         [[nodiscard]] Result<void> Validate(const XRSessionId &session) const;
         /** @brief Idempotently retires native resources; failed destruction retains handles/loader for explicit retry. */
         [[nodiscard]] Result<void> Close();
@@ -341,7 +345,7 @@ namespace Horo::XR::OpenXRInternal {
          * history and native child creation receipts are never reset. A full Close retirement cannot be reopened here.
          */
         [[nodiscard]] Result<void> RetireSession();
-        /** @brief Returns only Horo identity, invalid until complete candidate creation succeeds. */
+        /** @brief Returns the Horo identity, invalid off the control lane or before successful creation. */
         [[nodiscard]] XRSessionId Session() const noexcept;
         /** @brief Returns whether negotiation enabled an exact extension; false while unpublished. */
         [[nodiscard]] bool HasExtension(std::string_view name) const noexcept;
@@ -423,7 +427,9 @@ namespace Horo::XR::OpenXRInternal {
         /** @brief Locates at most one anchor in the original World and publishes its bounded observation. */
         [[nodiscard]] Result<void> SampleSpatialAnchor(const XRAnchorScope &scope, XrSpace world, const XRSpatialAnchorId &id,
                                                        XRRuntimeTime now);
-        /** @brief Invalidates one portable ID before releasing its native children. */
+        /** @brief Invalidates one portable ID before releasing its native children.
+         * @details Retry failed cleanup with the same scope, World space and ID.
+         */
         [[nodiscard]] Result<void> RetireSpatialAnchor(const XRAnchorScope &scope, XrSpace world, const XRSpatialAnchorId &id);
         /** @brief Revokes portable access and destroys native children, retaining cleanup debt on failure. */
         [[nodiscard]] Result<void> StopSpatialAnchors(const XRAnchorScope &scope, XRAnchorWithdrawal reason);
@@ -450,8 +456,8 @@ namespace Horo::XR::OpenXRInternal {
          * @return Success, or typed capability, permission, identity, resource or validation failure.
          * @pre App must check focus and actual OS clearance and provide a fresh grant on the native control lane.
          */
-        [[nodiscard]] Result<void> StartLightEstimation(const XRLightEstimateScope &scope, const XRLightEstimateLimits &limits,
-                                                        const NativeLightAuthorization &authorization);
+        [[nodiscard]] Result<void> StartLightEstimation(XRLightEstimateScope scope, XRLightEstimateLimits limits,
+                                                        NativeLightAuthorization authorization);
         /** @brief Samples one bounded native result after the minimum cadence.
          * @param scope Exact still-approved scope. @param world Synchronous borrow of the same calibrated World child.
          * @param now Current runtime-clock cutoff for request, admission and freshness.
@@ -459,15 +465,15 @@ namespace Horo::XR::OpenXRInternal {
          * @return True for a new publication, false for cadence or the same provider update, or a typed failure.
          * @pre The application must suspend this producer and retire the grant on focus loss, origin replacement or privacy revocation.
          */
-        [[nodiscard]] Result<bool> AdvanceLightEstimation(const XRLightEstimateScope &scope, XrSpace world, XRRuntimeTime now,
-                                                          const NativeLightAuthorization &authorization);
+        [[nodiscard]] Result<bool> AdvanceLightEstimation(XRLightEstimateScope scope, XrSpace world, XRRuntimeTime now,
+                                                          NativeLightAuthorization authorization);
         /** @brief Copies current estimate evidence without calling the native feature.
          * @param scope Exact still-approved scope. @param now Cutoff in the same runtime clock.
          * @param authorization Live approval, checked even when no estimate is cached.
          * @return Current estimate, or a typed denied, stale, incompatible or unavailable result.
          */
-        [[nodiscard]] Result<XRLightEstimate> ReadLightEstimation(const XRLightEstimateScope &scope, XRRuntimeTime now,
-                                                                  const NativeLightAuthorization &authorization);
+        [[nodiscard]] Result<XRLightEstimate> ReadLightEstimation(XRLightEstimateScope scope, XRRuntimeTime now,
+                                                                  NativeLightAuthorization authorization);
         /** @brief Checks whether withdrawal left a native handle to retire for this exact scope.
          * @param scope Exact candidate or previously active light grant.
          * @return True only on the owner lane for an inactive estimator still retained for destruction.
@@ -579,7 +585,9 @@ namespace Horo::XR::OpenXRInternal {
         [[nodiscard]] Result<void> CheckLightAccess(const XRLightEstimateScope &scope) const;
         /** @brief Publishes only a fresh decoded observation, dropping absent lobes on repeated samples. */
         [[nodiscard]] Result<bool> PublishLightObservation(const XRLightEstimate &sample, XRRuntimeTime now);
-        /** @brief Withdraws native light, anchor and passthrough admission before an owner-lane lifecycle transition. */
+        /** @brief Withdraws retained planes and derived hits without calling native code. */
+        void RevokePlaneObservations() noexcept;
+        /** @brief Withdraws native light, plane, anchor and passthrough admission before an owner-lane lifecycle transition. */
         void RevokeCompositionObservations();
         [[nodiscard]] Result<void> RetireSpatialAnchors(XRAnchorWithdrawal reason);
         [[nodiscard]] Result<void> RetireSpatialAnchorStore();
@@ -688,6 +696,7 @@ namespace Horo::XR::OpenXRInternal {
         std::shared_ptr<const NativeFeatureProviderIssuer> providerIssuer_;
         std::uint64_t providerGeneration_{};
         bool registeringProvider_{};
+        mutable bool validatingOwner_{}; /**< Control-lane validation pins the retained tuple against reentrant retirement. */
         std::uint32_t discoveredExtensionCount_{};
         std::size_t extensionEvidenceCount_{};
 
@@ -716,6 +725,7 @@ namespace Horo::XR::OpenXRInternal {
                 XrSpatialAnchorMSFT anchor{XR_NULL_HANDLE};
                 XrSpace space{XR_NULL_HANDLE};
                 XRRuntimeTime lastSample;
+                bool retiring{}; /**< The ID is retained only for retrying native cleanup. */
             };
 
             std::weak_ptr<XRSpatialAnchors> publication;
@@ -779,6 +789,8 @@ namespace Horo::XR::OpenXRInternal {
         bool passthroughCall_{};
         bool graphicsPrepared_{};
         bool retirementCall_{}; /**< Rejects reentrant native destruction while preserving explicit retry after return. */
+        /** @brief Borrowed only between plane capture admission and retirement, bounded like the session's provider registry. */
+        std::array<XRPlanePublication *, MaximumEnabledExtensions> planePublications_{};
         std::uint64_t observationRevision_{1}; /**< Owner-lane revocation fence for separately owned observation providers. */
     };
 }  // namespace Horo::XR::OpenXRInternal

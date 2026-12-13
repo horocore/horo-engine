@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 
 namespace Horo::Editor {
     inline constexpr char LocalAgentWorkspacePanelId[] = "horo.local_agent";
@@ -17,7 +18,8 @@ namespace Horo::Editor {
     /** @brief Identifies which local workflow is borrowing the current selection. */
     enum class AgentSceneSelectionPurpose : std::uint8_t {
         SelectedObjects,
-        ImmersivePlay
+        ImmersivePlay,
+        ImmersiveEdit /**< Exact authored Scene scope. An empty selection still permits a creation proposal. */
     };
 
     /** @brief Explicit component data scope for a viewport review. */
@@ -106,10 +108,17 @@ namespace Horo::Editor {
 
     /** @brief Bounded reference review. Multiple requests stay ambiguous regardless of their eligibility. */
     struct AgentSceneReferenceReview final {
+        /** @brief Presentation of the exact current reference scope. */
+        enum class Outcome : std::uint8_t {
+            Candidates,
+            SelectionLimitExceeded /**< The current selection exceeds the review bound and publishes no candidates. */
+        };
+
         struct Candidate final {
             std::uint64_t object{};
             AgentSceneReferenceState state{AgentSceneReferenceState::OutOfScope};
             std::optional<Math::Vec3> worldPosition;
+            std::string displayName{}; /**< Owned local label for a current, visible authored Play member, when available. */
         };
 
         std::uint64_t documentRevision{};
@@ -121,10 +130,11 @@ namespace Horo::Editor {
         std::uint64_t structuralRevision{}; /**< Published topology used to classify the candidates. */
         std::uint64_t selectionRevision{};  /**< Selection used by the workspace for this review. */
         CancellationToken lifetime;         /**< Workspace lifetime shared with the original request. */
+        Outcome outcome{Outcome::Candidates};
 
-        /** @brief Indicates that the captured evidence admits multiple distinct referents. */
+        /** @brief Indicates that the current evidence has multiple candidates or needs a narrower selection. */
         [[nodiscard]] bool RequiresClarification() const noexcept {
-            return count > 1;
+            return count > 1 || outcome == Outcome::SelectionLimitExceeded;
         }
 
         [[nodiscard]] std::span<const Candidate> Candidates() const & noexcept {

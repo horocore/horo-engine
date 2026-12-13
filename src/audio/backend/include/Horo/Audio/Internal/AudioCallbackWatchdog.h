@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace Horo::Audio::Safety {
@@ -32,6 +33,13 @@ namespace Horo::Audio::Backend {
         AudioCallbackViolationKind kind{AudioCallbackViolationKind::Deadline};
         std::uint64_t observedNanoseconds{}; /**< Duration for deadline records; zero for hooks. */
         std::uint64_t budgetNanoseconds{};
+        AudioMonotonicTimestamp startedAt{}; /**< Callback observation in the backend domain. Zero domain means unavailable. */
+
+        /** @brief Project a measured deadline miss for profiler correlation on control only.
+         * @return Empty for hooks, missing timestamps, invalid identities and observations within budget.
+         * @note This view must never be republished to the device lifecycle queue.
+         */
+        [[nodiscard]] std::optional<AudioCallbackEvent> DeadlineObservation() const noexcept;
     };
 
     /** @brief Bounded control-side drain result; dropped and rate-limited facts remain observable. */
@@ -66,7 +74,8 @@ namespace Horo::Audio::Backend {
         [[nodiscard]] RenderResult InvokeWithoutDeadline(const RenderPort &port, const RenderInvocation &invocation) noexcept;
 
         /** @brief Admit one already-measured callback duration without consulting a clock. Callback producer thread only. */
-        void ObserveDuration(const AudioDeviceEpoch &epoch, std::uint64_t sampleFrame, std::uint64_t elapsedNanoseconds) noexcept;
+        void ObserveDuration(const AudioDeviceEpoch &epoch, std::uint64_t sampleFrame, std::uint64_t elapsedNanoseconds,
+                             AudioMonotonicTimestamp startedAt = {}) noexcept;
 
         /** @brief Mark an attempted general-heap allocation at an instrumented call site. */
         static void OnAllocationAttempt() noexcept;
@@ -96,6 +105,7 @@ namespace Horo::Audio::Backend {
         std::array<std::uint64_t, KindCount> lastRecordedFrame_{}; /**< Callback-thread only. */
         std::array<bool, KindCount> recorded_{};                   /**< Callback-thread only. */
         AudioDeviceEpoch lastEpoch_{};                             /**< Callback-thread only. */
+        AudioMonotonicTimestamp activeStart_{};                   /**< Callback-thread only. */
         AudioDeviceEpoch activeEpoch_{};                           /**< Callback-thread only. */
         std::uint64_t activeFrame_{};                              /**< Callback-thread only. */
         std::uint64_t deadlineNanoseconds_{};                      /**< Fixed before attachment. */

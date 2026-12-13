@@ -1,4 +1,5 @@
 #include "Horo/Runtime/Ui/UiDocumentSerialization.h"
+#include "Horo/Runtime/Ui/UiErrors.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
@@ -311,6 +312,19 @@ namespace Horo::Runtime::Ui {
             UiDocumentSerializationLimits tiny;
             tiny.maximumSourceBytes = encoded.size() - 1;
             REQUIRE(DeserializeUiDocument(encoded, tiny).HasError());
+        }
+
+        TEST_CASE("Runtime UI document parser rejects raw NUL after a complete source", "[runtime_ui][document][serialization][fuzz]") {
+            const auto encoded = SerializeUiDocument(MakeDocument()).Value();
+            for (const auto suffix : std::array{std::string_view{}, std::string_view{encoded}}) {
+                auto source = encoded;
+                source.push_back('\0');
+                source.append(suffix);
+                const auto decoded = DeserializeUiDocument(source);
+                REQUIRE(decoded.HasError());
+                CHECK(decoded.ErrorValue().code.Value() == UiErrors::DocumentSerializationInvalid.code.Value());
+            }
+            CHECK(DeserializeUiDocument(encoded + " \n").HasValue());
         }
 
         TEST_CASE("Runtime UI source mutations either fail explicitly or reach a canonical fixed point",

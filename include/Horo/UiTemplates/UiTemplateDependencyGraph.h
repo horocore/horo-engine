@@ -50,6 +50,11 @@ namespace Horo::UiTemplates {
         UiTemplateAssetId asset;
         Sha256Digest revision; /**< Canonical semantic digest; all-zero is invalid. */
         UiTemplateInterfaceVersion minimumInterface;
+
+        /** @brief Checks the identity, semantic revision and interface before consulting a catalog. */
+        [[nodiscard]] bool IsValid() const noexcept {
+            return asset.IsValid() && revision != Sha256Digest{} && minimumInterface.major != 0;
+        }
     };
 
     /** @brief Required package identity and version range, checked against an already pinned lock. */

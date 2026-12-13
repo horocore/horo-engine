@@ -61,6 +61,9 @@ namespace Horo::Runtime {
             std::size_t publishEffects{};
             std::size_t discardEffects{};
             bool publishBeforeFailure{};
+            bool losePublishingAcknowledgement{};
+            bool shortWrite{};
+            std::vector<std::byte> partial;
 
             [[nodiscard]] Result<std::optional<SaveSlotCommitJournal>> LoadJournal(const SaveStorageAddress &) override {
                 if (ShouldFail())
@@ -72,10 +75,16 @@ namespace Horo::Runtime {
                 if (ShouldFail())
                     return Result<void>::Failure(InjectedFailure());
                 journal = value;
+                if (losePublishingAcknowledgement && value.phase == SaveSlotCommitPhase::Publishing)
+                    return Result<void>::Failure(MakeError(SaveErrors::StorageVolumeUnavailable));
                 return Result<void>::Success();
             }
 
-            [[nodiscard]] Result<void> PrepareGeneration(const SaveSlotCommitJournal &, const ImmutableSaveArchive &) override {
+            [[nodiscard]] Result<void> PrepareGeneration(const SaveSlotCommitJournal &, const ImmutableSaveArchive &archive) override {
+                if (shortWrite) {
+                    partial.push_back(archive.bytes->front());
+                    return Result<void>::Failure(MakeError(SaveErrors::StorageDiskFull));
+                }
                 if (ShouldFail())
                     return Result<void>::Failure(InjectedFailure());
                 if (onPrepare)
@@ -109,7 +118,8 @@ namespace Horo::Runtime {
                     return Result<void>::Failure(InjectedFailure());
                 if (published && *published == value.candidate)
                     return Result<void>::Failure(InjectedFailure());
-                if (candidatePrepared) {
+                if (candidatePrepared || !partial.empty()) {
+                    partial.clear();
                     candidatePrepared = false;
                     ++discardEffects;
                 }
@@ -231,6 +241,83 @@ namespace Horo::Runtime {
                 CHECK_FALSE(store.journal);
                 CHECK(transaction.Recover(Address()).Value() == SaveSlotRecoveryAction::None);
                 CHECK(store.discardEffects <= 1);
+            }
+        }
+
+        TEST_CASE("Recovery retains ownership of a short write until cleanup succeeds across repeated cleanup failures",
+                  "[unit][save][slot-commit][failure]") {
+            FakeCommitStore store;
+            store.published = Entry(1);
+            store.shortWrite = true;
+            const auto attempt = SaveSlotCommitTransaction(store).Execute(19, Address(), Entry(1), Entry(2), Archive());
+            REQUIRE(attempt.HasError());
+            CHECK(attempt.ErrorValue().code.Value() == SaveErrors::StorageDiskFull.code.Value());
+            REQUIRE(store.journal);
+            CHECK(store.journal->phase == SaveSlotCommitPhase::Preparing);
+            CHECK_FALSE(store.candidatePrepared);
+            REQUIRE(store.partial.size() == 1);
+
+            // Replay observes the previous generation. Interrupt first the discard, then the journal removal.
+            for (std::size_t failAt : {3U, 4U}) {
+                store.failCall = store.calls + failAt;
+                CHECK(SaveSlotCommitTransaction(store).Recover(Address()).HasError());
+                REQUIRE(store.journal);
+                CHECK(store.published == Entry(1));
+                CHECK(store.publishEffects == 0);
+            }
+            store.failCall = 0;
+            CHECK(SaveSlotCommitTransaction(store).Recover(Address()).Value() == SaveSlotRecoveryAction::DiscardedUnpublished);
+            CHECK(store.partial.empty());
+            CHECK(store.discardEffects == 1);
+            CHECK_FALSE(store.journal);
+            CHECK(SaveSlotCommitTransaction(store).Recover(Address()).Value() == SaveSlotRecoveryAction::None);
+            CHECK(store.discardEffects == 1);
+            CHECK(store.published == Entry(1));
+        }
+
+        TEST_CASE("Losing the publishing journal acknowledgement cannot report an ordinary failed save before replay commits it",
+                  "[unit][save][slot-commit][failure]") {
+            FakeCommitStore store;
+            store.published = Entry(1);
+            store.losePublishingAcknowledgement = true;
+            const auto attempt = SaveSlotCommitTransaction(store).Execute(20, Address(), Entry(1), Entry(2), Archive());
+            REQUIRE(attempt.HasError());
+            CHECK(attempt.ErrorValue().code.Value() == SaveErrors::SlotCommitOutcomeUnknown.code.Value());
+            REQUIRE(attempt.ErrorValue().cause);
+            CHECK(attempt.ErrorValue().cause.Get()->code.Value() == SaveErrors::StorageVolumeUnavailable.code.Value());
+            REQUIRE(store.journal);
+            CHECK(store.journal->phase == SaveSlotCommitPhase::Publishing);
+            CHECK(store.published == Entry(1));
+            CHECK(store.publishEffects == 0);
+            CHECK(SaveSlotCommitTransaction(store).Execute(21, Address(), Entry(1), Entry(3), Archive()).HasError());
+            store.losePublishingAcknowledgement = false;
+            CHECK(SaveSlotCommitTransaction(store).Recover(Address()).Value() == SaveSlotRecoveryAction::PublishedCandidate);
+            CHECK(SaveSlotCommitTransaction(store).Recover(Address()).Value() == SaveSlotRecoveryAction::None);
+            CHECK(store.retainedPrevious);
+            CHECK(store.published == Entry(2));
+            CHECK(store.publishEffects == 1);
+        }
+
+        TEST_CASE("A stale prepublication journal cannot authorize cleanup of the selected candidate",
+                  "[unit][save][slot-commit][failure]") {
+            for (const auto phase : {SaveSlotCommitPhase::Preparing, SaveSlotCommitPhase::Prepared}) {
+                FakeCommitStore store;
+                store.published = Entry(2);
+                store.candidatePrepared = true;
+                store.journal = SaveSlotCommitJournal{.operation = 22,
+                                                      .address = Address(),
+                                                      .previous = Entry(1),
+                                                      .candidate = Entry(2),
+                                                      .phase = phase};
+                for (int restart = 0; restart < 2; ++restart) {
+                    const auto result = SaveSlotCommitTransaction(store).Recover(Address());
+                    REQUIRE(result.HasError());
+                    CHECK(result.ErrorValue().code.Value() == SaveErrors::SlotCommitInvalid.code.Value());
+                    CHECK(store.published == Entry(2));
+                    CHECK(store.journal.has_value());
+                    CHECK(store.discardEffects == 0);
+                    CHECK(store.publishEffects == 0);
+                }
             }
         }
 

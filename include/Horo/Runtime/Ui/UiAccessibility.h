@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -246,6 +247,7 @@ namespace Horo::Runtime::Ui {
         UiAccessibilityContributorId contributor;
         UiAccessibilityTextInput name;
         UiAccessibilityTextInput description;
+        /** @brief Optional for ranged controls. A supplied numeric value must equal range.current exactly. */
         UiAccessibilityValueInput value;
         UiAccessibilityState state;
         bool hasRange{};
@@ -363,6 +365,8 @@ namespace Horo::Runtime::Ui {
         UiAccessibilityNodeId node;
         UiAccessibilityActionId action;
         UiAccessibilityValueInput argument;
+        std::optional<UiFocusScope> audience{}; /**< Copy the presented graph scope. Absent only for graphless snapshots. */
+        std::optional<UiFocusModalId> activeModal{}; /**< Exact presented top modal activation, absent outside a modal. */
     };
 
     class UiAccessibilityExtractor;
@@ -503,7 +507,7 @@ namespace Horo::Runtime::Ui {
     /**
      * @brief Validates a revision-checked action request against one immutable snapshot.
      * @param snapshot Exact semantic generation that was presented or recorded.
-     * @param request Native/input request with expected owner, revisions, node and typed argument.
+     * @param request Native/input request with expected owner, audience, revisions, node and typed argument.
      * @return Success or typed stale/rejected/invalid action failure; no command is executed.
      */
     [[nodiscard]] Result<void> ValidateUiAccessibilityActionRequest(const UiAccessibilitySnapshot &snapshot,

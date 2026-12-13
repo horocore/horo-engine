@@ -58,6 +58,17 @@ namespace Horo::Character::Detail {
         }
     }  // namespace
 
+    /** @copydoc CharacterScenePlacement::ValidatePhysicsRetirement */
+    Result<void> CharacterScenePlacement::ValidatePhysicsRetirement(const Physics::PhysicsWorld &physics) {
+        const auto &owner = *physics.impl_;
+        if (owner.runtime->ownerThread != std::this_thread::get_id())
+            return Result<void>::Failure(MakeError(Physics::PhysicsErrors::ThreadAffinityViolation));
+        if (owner.stepping)
+            return Result<void>::Failure(
+                MakeError(Physics::PhysicsErrors::InvalidState, "Play-world retirement requires the fixed tick to finish."));
+        return Result<void>::Success();
+    }
+
     /** @copydoc CharacterScenePlacement::ValidateEmptyPendingContinuation */
     Result<void> CharacterScenePlacement::ValidateEmptyPendingContinuation(CharacterWorld &character, Physics::PhysicsWorld &physics,
                                                                            Runtime::SceneRuntimeId scene) {

@@ -1,3 +1,4 @@
+#include "Horo/Runtime/Render/RenderMaterialRasterTypes.h"
 #include "SceneDocumentHierarchyFixture.h"
 #include "SceneDocumentTestSupport.h"
 #include "editor/renderer/xr/EditorXrTrackingRoot.h"
@@ -257,6 +258,65 @@ namespace {
         REQUIRE(ApplyEditorViewportLightPreview(scene->View(), nullptr, snapshot).HasValue());
         CHECK(snapshot.lights.empty());
         CHECK(snapshot.documentRevision == captured.revision);
+    }
+
+    TEST_CASE("Scene review publishes a complete ghost set or falls back to text", "[unit][editor][scene-review]") {
+        using namespace Horo;
+        using namespace Horo::Editor;
+        SceneDocument document;
+        EditorHistory history;
+        SceneDocumentCommandExecutor commands(document, history);
+        REQUIRE(commands.Execute(CreateSceneObjectCommand{.name = "Box", .primitiveMesh = Runtime::PrimitiveMeshDescriptor{}}).HasValue());
+        const auto scene = MakeRuntimeScene(document);
+        Runtime::PrimitiveMeshCache cache;
+        auto snapshot = ExtractEditorViewportScene(scene->View(), document.Revision(), {}, cache).Value();
+        REQUIRE(snapshot.instances.size() == 1);
+        const auto mesh = snapshot.instances.front();
+        const auto object = snapshot.instanceObjects.front();
+        const auto entity = snapshot.instanceEntities.front();
+        constexpr auto Capacity = Render::MaximumMaterialRasterDraws;
+        const std::array transforms{SceneObjectTransformPreview{object, Math::Transform{.translation = {10, 0, 0}}}};
+        const std::array creations{SceneReviewPrimitiveGhost{Runtime::PrimitiveMeshDescriptor::Defaults(Runtime::PrimitiveMeshType::Sphere),
+                                                             Math::Transform{.translation = {20, 0, 0}}}};
+        std::span<const SceneObjectTransformPreview> proposedTransforms = transforms;
+        std::span<const SceneReviewPrimitiveGhost> proposedCreations = creations;
+        auto existing = Capacity;
+        bool spatial{};
+        SECTION("a full viewport falls back to text for transforms") {
+            proposedCreations = {};
+        }
+        SECTION("a full viewport falls back to text for creations") {
+            proposedTransforms = {};
+        }
+        SECTION("a mixed review cannot publish just its creation ghosts") {
+            existing = Capacity - 1;
+        }
+        SECTION("a mixed review publishes both sets when they fit") {
+            existing = 1;
+            spatial = true;
+        }
+        snapshot.instances.resize(existing, mesh);
+        snapshot.instanceObjects.resize(existing, object);
+        snapshot.instanceEntities.resize(existing, entity);
+        snapshot.instancePickable.resize(existing, 1);
+        snapshot.stagedInstanceWorlds.resize(existing);
+        const auto resourceCount = snapshot.meshResources.size();
+        const auto result = StageEditorViewportSceneReviewGhosts(scene->View(), proposedTransforms, proposedCreations, cache, snapshot);
+        REQUIRE(result.HasValue());
+        CHECK(result.Value() == spatial);
+        REQUIRE(snapshot.instances.size() == existing + (spatial ? 2 : 0));
+        if (spatial) {
+            CHECK(Math::TransformPoint(snapshot.instances[1].localToWorld, {}) == Math::Vec3{10, 0, 0});
+            CHECK(Math::TransformPoint(snapshot.instances[2].localToWorld, {}) == Math::Vec3{20, 0, 0});
+            CHECK(snapshot.instancePickable[1] == 0);
+            CHECK(snapshot.instancePickable[2] == 0);
+            CHECK(ClearEditorViewportSceneReviewGhosts(snapshot));
+        }
+        REQUIRE(snapshot.instances.size() == existing);
+        CHECK(snapshot.instances.back().localToWorld == mesh.localToWorld);
+        CHECK(snapshot.instanceObjects.back() == object);
+        CHECK(snapshot.instancePickable.back() == 1);
+        CHECK(snapshot.meshResources.size() == resourceCount);
     }
 
     TEST_CASE("Light and transform preview overlays compose and clear independently", "[unit][editor][light-preview]") {

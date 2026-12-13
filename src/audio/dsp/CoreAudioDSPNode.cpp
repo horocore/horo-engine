@@ -16,6 +16,17 @@ namespace Horo::Audio {
             std::uint32_t remainingTailFrames{};
         };
 
+        /** @brief Linked gain survives block boundaries. Meters describe only the latest block. */
+        struct DynamicsState final {
+            double gain{1.0};
+            CoreAudioDynamicsMeters meters;
+        };
+
+        /** @brief Identifies nodes that use linked dynamics storage instead of filter history. */
+        bool Dynamics(const CoreAudioDSPKind kind) noexcept {
+            return kind == CoreAudioDSPKind::Compressor || kind == CoreAudioDSPKind::Limiter;
+        }
+
         /** @brief Identifies the operations with persistent one-pole history. */
         bool Filter(const CoreAudioDSPKind kind) noexcept {
             return kind == CoreAudioDSPKind::LowPass || kind == CoreAudioDSPKind::HighPass;
@@ -44,15 +55,15 @@ namespace Horo::Audio {
         bool StateOverlap(const AudioPlanarBlockView &block, const std::span<std::byte> state) noexcept {
             return std::ranges::any_of(block.planes, [&block, state](const auto *plane) {
                 return RangesOverlap(reinterpret_cast<std::uintptr_t>(plane), block.capacityFrames * sizeof(AudioSample),
-                                     reinterpret_cast<std::uintptr_t>(state.data()), sizeof(FilterState));
+                                     reinterpret_cast<std::uintptr_t>(state.data()), state.size());
             });
         }
 
         /** @brief Rejects cross-plane or partial aliases before samples or history are modified. */
-        bool Overlap(const AudioDSPProcessContext &context) noexcept {
+        bool Overlap(const AudioDSPProcessContext &context, const std::span<std::byte> state) noexcept {
             const auto &input = context.inputs.front().block;
             const auto &output = context.outputs.front().block;
-            if (StateOverlap(input, context.stateStorage) || StateOverlap(output, context.stateStorage))
+            if (StateOverlap(input, state) || StateOverlap(output, state))
                 return true;
             for (std::size_t i = 0; i < input.planes.size(); ++i) {
                 for (std::size_t o = 0; o < output.planes.size(); ++o) {
@@ -113,6 +124,66 @@ namespace Horo::Audio {
             return true;
         }
 
+        /** @brief Measure all input channels before any in-place output can overwrite them. */
+        double MeasurePeak(const AudioPlanarBlockView &input, const std::uint32_t frame, CoreAudioDynamicsMeters &meters) noexcept {
+            float peak = 0.0F;
+            for (const auto *plane : input.planes) {
+                const float magnitude = std::abs(Canonical(plane[frame]));
+                peak = std::max(peak, magnitude);
+                if (magnitude > 1.0F)
+                    ++meters.inputOverloads;
+            }
+            meters.inputPeak = std::max(meters.inputPeak, peak);
+            return peak;
+        }
+
+        /** @brief Compute the gain bound in double precision even for maximum finite binary32 peaks. */
+        double GainBound(const CoreAudioDSPKind kind, const AudioDSPProcessContext &context, const std::uint32_t frame,
+                         const double peak) noexcept {
+            const double threshold = Parameter(context.parameters.front(), frame);
+            if (peak <= threshold)
+                return 1.0;
+            if (kind == CoreAudioDSPKind::Limiter)
+                return threshold / peak;
+            const double ratio = Parameter(context.parameters[1], frame);
+            return std::pow(threshold / peak, 1.0 - 1.0 / ratio);
+        }
+
+        /** @brief Apply one gain across the linked channels and count overloads before the device clamp. */
+        bool ProcessDynamics(const CoreAudioDSPKind kind, const AudioDSPProcessContext &context, DynamicsState &state) noexcept {
+            const auto &input = context.inputs.front().block;
+            const auto &output = context.outputs.front().block;
+            constexpr double ReleaseSeconds = 0.05;
+            const double release = -std::expm1(-1.0 / (ReleaseSeconds * input.sampleRate));
+            auto &meters = state.meters;
+            meters = {};
+            for (std::uint32_t frame = 0; frame < context.frames; ++frame) {
+                const double peak = MeasurePeak(input, frame, meters);
+                double gain = context.bypass == AudioDSPBypassMode::Silence ? 0.0 : 1.0;
+                if (context.bypass == AudioDSPBypassMode::Process) {
+                    double released = state.gain + (1.0 - state.gain) * release;
+                    // End release when the gain rounds to binary32 unity, so idle meters cannot remain latched.
+                    if (static_cast<float>(released) == 1.0F)
+                        released = 1.0;
+                    state.gain = std::min(released, GainBound(kind, context, frame, peak));
+                    gain = state.gain;
+                    meters.minimumGain = std::min(meters.minimumGain, gain);
+                    if (gain < 1.0)
+                        ++meters.reducedFrames;
+                }
+                for (std::size_t channel = 0; channel < output.planes.size(); ++channel) {
+                    auto &sample = output.planes[channel][frame];
+                    if (!StoreSample(sample, input.planes[channel][frame] * gain))
+                        return false;
+                    const float magnitude = std::abs(sample);
+                    meters.outputPeak = std::max(meters.outputPeak, magnitude);
+                    if (magnitude > 1.0F)
+                        ++meters.outputOverloads;
+                }
+            }
+            return true;
+        }
+
         /** @brief Processes one frame; mono input is captured before any admitted in-place write. */
         bool ProcessFrame(const CoreAudioDSPKind kind, const AudioDSPProcessContext &context, FilterState &state,
                           const std::uint32_t frame) noexcept {
@@ -139,16 +210,17 @@ namespace Horo::Audio {
         /** @brief Advances the declared finite tail budget only for active filter processing. */
         void AdvanceTail(const AudioDSPProcessContext &context, FilterState &state, const std::uint32_t frame,
                          const std::uint32_t tailFrames) noexcept {
+            // Retire the prior tail before a new excitation on any channel renews the shared budget.
+            if (state.remainingTailFrames == 0)
+                std::ranges::fill(state.low, 0.0);
+            else
+                --state.remainingTailFrames;
             for (const auto *plane : context.inputs.front().block.planes) {
                 if (plane[frame] != 0.0F) {
                     state.remainingTailFrames = tailFrames;
                     return;
                 }
             }
-            if (state.remainingTailFrames == 0)
-                std::ranges::fill(state.low, 0.0);
-            else
-                --state.remainingTailFrames;
         }
 
         /** @brief Executes every admitted frame even if one needs a subsequent whole-block fault clear. */
@@ -188,6 +260,13 @@ namespace Horo::Audio {
             case Pan:
                 m_Descriptor.parameters.emplace_back(id, -1.0F, 1.0F, 0.0F);
                 break;
+            case Compressor:
+                m_Descriptor.parameters.emplace_back(id, 0.001F, 1.0F, 0.5F);
+                m_Descriptor.parameters.emplace_back(AudioParameterId::Create(2).Value(), 1.0F, 20.0F, 4.0F);
+                break;
+            case Limiter:
+                m_Descriptor.parameters.emplace_back(id, 0.001F, 1.0F, 1.0F);
+                break;
             case LowPass:
             case HighPass:
                 m_Descriptor.parameters.emplace_back(id, 1.0F, 0.45F * static_cast<float>(format.sampleRate), 1'000.0F);
@@ -199,7 +278,7 @@ namespace Horo::Audio {
                 m_Descriptor.outputs.front().format = {};
                 break;
         }
-        m_Descriptor.memory.stateBytes = sizeof(FilterState);
+        m_Descriptor.memory.stateBytes = Dynamics(kind) ? sizeof(DynamicsState) : sizeof(FilterState);
         m_Descriptor.maximumFrames = maximumFrames;
         m_Descriptor.inPlace = true;
     }
@@ -213,31 +292,51 @@ namespace Horo::Audio {
     Result<void> CoreAudioDSPNode::Prepare(const AudioDSPPrepareContext &context) {
         if (const auto valid = ValidateAudioDSPPreparation(m_Descriptor, context); valid.HasError())
             return valid;
-        m_State = context.stateStorage.first(sizeof(FilterState));
+        m_State = context.stateStorage.first(m_Descriptor.memory.stateBytes);
         m_MaximumFrames = context.maximumFrames;
-        std::construct_at(static_cast<FilterState *>(static_cast<void *>(m_State.data())));
+        Reset();
         return Result<void>::Success();
     }
 
     /** @copydoc CoreAudioDSPNode::Reset */
     void CoreAudioDSPNode::Reset() noexcept {
-        if (!m_State.empty())
-            *static_cast<FilterState *>(static_cast<void *>(m_State.data())) = {};
+        if (m_State.empty())
+            return;
+        void *storage = m_State.data();
+        if (Dynamics(m_Kind))
+            std::construct_at(static_cast<DynamicsState *>(storage));
+        else
+            std::construct_at(static_cast<FilterState *>(storage));
+    }
+
+    /** @copydoc CoreAudioDSPNode::DynamicsMeters */
+    CoreAudioDynamicsMeters CoreAudioDSPNode::DynamicsMeters() const noexcept {
+        if (m_State.empty() || !Dynamics(m_Kind))
+            return {};
+        return static_cast<const DynamicsState *>(static_cast<const void *>(m_State.data()))->meters;
     }
 
     /** @copydoc CoreAudioDSPNode::Process */
     AudioDSPProcessResult CoreAudioDSPNode::Process(const AudioDSPProcessContext &context) noexcept {
         using enum AudioDSPProcessStatus;
         if (m_State.empty() || context.stateStorage.data() != m_State.data() || context.frames > m_MaximumFrames ||
-            !ValidateAudioDSPProcess(m_Descriptor, context) || Overlap(context))
+            !ValidateAudioDSPProcess(m_Descriptor, context) || Overlap(context, m_State))
             return {.fault = AudioDSPFault::InvalidInput};
         if (!FiniteInput(context)) {
             ClearOutput(context);
             Reset();
             return {.status = Fault, .fault = AudioDSPFault::InvalidInput};
         }
-        auto &state = *static_cast<FilterState *>(static_cast<void *>(m_State.data()));
-        const bool finite = ProcessSamples(m_Kind, context, state, m_Descriptor.tailFrames);
+        void *storage = m_State.data();
+        std::uint32_t remainingTailFrames{};
+        bool finite;
+        if (Dynamics(m_Kind)) {
+            finite = ProcessDynamics(m_Kind, context, *static_cast<DynamicsState *>(storage));
+        } else {
+            auto &state = *static_cast<FilterState *>(storage);
+            finite = ProcessSamples(m_Kind, context, state, m_Descriptor.tailFrames);
+            remainingTailFrames = state.remainingTailFrames;
+        }
         context.outputs.front().block.validFrames = context.frames;
         if (!finite) {
             ClearOutput(context);
@@ -246,6 +345,6 @@ namespace Horo::Audio {
         }
         return {.status = context.bypass == AudioDSPBypassMode::Process ? Processed : Bypassed,
                 .processedFrames = context.frames,
-                .remainingTailFrames = state.remainingTailFrames};
+                .remainingTailFrames = remainingTailFrames};
     }
 }  // namespace Horo::Audio

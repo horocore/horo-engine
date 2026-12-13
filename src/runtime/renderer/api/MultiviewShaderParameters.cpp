@@ -84,11 +84,35 @@ namespace Horo::Render {
             }
         };
 
-        /** @brief Checks one unique additional environment field after the shared projection ABI was admitted. */
-        [[nodiscard]] bool EnvironmentField(const MaterialBindingLayout &layout, ShaderParameterId id, std::uint8_t rows) {
+        /** @brief Checks a reflected float4 vector or matrix in the projection uniform block. */
+        [[nodiscard]] bool ProjectionFloatField(const MaterialBindingLayout &layout, ShaderParameterId id, std::uint8_t rows) {
             const auto field = std::ranges::find(layout.parameters, id, &ShaderReflectedParameter::id);
             return field != layout.parameters.end() && field->active && field->binding == MultiviewShaderParameterIds::Buffer &&
                    field->arrayCount == 1 && field->type == ShaderValueType::Float32 && field->rows == rows && field->columns == 4;
+        }
+
+        /** @brief Admits an exact baseline layout or the same block with the optional instance tint. */
+        [[nodiscard]] bool AdmitsProjection(const MaterialBindingLayout &layout, std::size_t viewCount, std::size_t baseCount) {
+            using MultiviewShaderParameterIds::InstanceTint;
+            const bool hasTint = ProjectionFloatField(layout, InstanceTint, 1);
+            return Admits(layout, viewCount, baseCount + static_cast<std::size_t>(hasTint));
+        }
+
+        /** @brief Packs a complete projection block once, including tint when declared by the admitted artifact. */
+        template <std::size_t Count>
+        Result<std::size_t> PackProjection(const MaterialBindingLayout &layout, const std::array<MaterialParameterValue, Count> &base,
+                                           const RenderInstancePresentation &presentation, std::span<std::byte> destination) {
+            using namespace MultiviewShaderParameterIds;
+            const bool hasTint = layout.parameters.size() > base.size();
+            if (!presentation.IsValid() || (!hasTint && presentation.tintStrength != 0.0F))
+                return Result<std::size_t>::Failure(MakeError(MultiviewExtractionErrors::InvalidInput));
+            if (!hasTint)
+                return PackMaterialParameterBinding(layout, Buffer, base, destination);
+            const std::array tint{presentation.tint.x, presentation.tint.y, presentation.tint.z, presentation.tintStrength};
+            std::array<MaterialParameterValue, Count + 1> inputs{};
+            std::ranges::copy(base, inputs.begin());
+            inputs.back() = MaterialParameterValue{InstanceTint, std::span<const float>{tint}};
+            return PackMaterialParameterBinding(layout, Buffer, inputs, destination);
         }
 
         /** @brief Bounds signed scene-linear contribution to finite values representable by the renderer's FP16 working space. */
@@ -107,7 +131,7 @@ namespace Horo::Render {
 
     /** @copydoc MultiviewShaderParameterBytes */
     Result<std::size_t> MultiviewShaderParameterBytes(const MaterialBindingLayout &layout, const std::size_t viewCount) {
-        if (!Admits(layout, viewCount))
+        if (!AdmitsProjection(layout, viewCount, 3))
             return Result<std::size_t>::Failure(MakeError(MultiviewExtractionErrors::InvalidInput));
         return ComputeMaterialParameterBufferByteSize(layout, MultiviewShaderParameterIds::Buffer);
     }
@@ -115,9 +139,9 @@ namespace Horo::Render {
     /** @copydoc MultiviewEnvironmentParameterBytes */
     Result<std::size_t> MultiviewEnvironmentParameterBytes(const MaterialBindingLayout &layout, const std::size_t viewCount) {
         using namespace MultiviewShaderParameterIds;
-        if (!Admits(layout, viewCount, 7) || !EnvironmentField(layout, NormalToWorld, 4) ||
-            !EnvironmentField(layout, EnvironmentAmbient, 1) || !EnvironmentField(layout, EnvironmentDirectional, 1) ||
-            !EnvironmentField(layout, EnvironmentDirection, 1))
+        if (!AdmitsProjection(layout, viewCount, 7) || !ProjectionFloatField(layout, NormalToWorld, 4) ||
+            !ProjectionFloatField(layout, EnvironmentAmbient, 1) || !ProjectionFloatField(layout, EnvironmentDirectional, 1) ||
+            !ProjectionFloatField(layout, EnvironmentDirection, 1))
             return Result<std::size_t>::Failure(MakeError(MultiviewExtractionErrors::InvalidInput));
         return ComputeMaterialParameterBufferByteSize(layout, Buffer);
     }
@@ -161,18 +185,34 @@ namespace Horo::Render {
     Result<std::size_t> PackMultiviewShaderParameters(const MaterialBindingLayout &layout, const std::span<const MultiviewSceneView> views,
                                                       const Math::Mat4 &localToWorld, const std::span<const std::uint32_t> layers,
                                                       const std::span<std::byte> destination) {
+        return PackMultiviewShaderParameters(layout, views, localToWorld, layers, destination, {});
+    }
+
+    /** @copydoc PackMultiviewShaderParameters */
+    Result<std::size_t> PackMultiviewShaderParameters(const MaterialBindingLayout &layout, const std::span<const MultiviewSceneView> views,
+                                                      const Math::Mat4 &localToWorld, const std::span<const std::uint32_t> layers,
+                                                      const std::span<std::byte> destination,
+                                                      const RenderInstancePresentation &presentation) {
         if (const auto bytes = MultiviewShaderParameterBytes(layout, views.size()); bytes.HasError())
             return Result<std::size_t>::Failure(bytes.ErrorValue());
         ProjectionValues values;
         if (!values.Prepare(views, localToWorld, layers))
             return Result<std::size_t>::Failure(MakeError(MultiviewExtractionErrors::InvalidInput));
-        return PackMaterialParameterBinding(layout, MultiviewShaderParameterIds::Buffer, values.Bind(layout), destination);
+        return PackProjection(layout, values.Bind(layout), presentation, destination);
     }
 
     /** @copydoc PackMultiviewEnvironmentParameters */
     Result<std::size_t> PackMultiviewEnvironmentParameters(const MaterialBindingLayout &layout, std::span<const MultiviewSceneView> views,
                                                            const Math::Mat4 &localToWorld, std::span<const std::uint32_t> layers,
                                                            const MultiviewEnvironmentLighting &lighting, std::span<std::byte> destination) {
+        return PackMultiviewEnvironmentParameters(layout, views, localToWorld, layers, lighting, destination, {});
+    }
+
+    /** @copydoc PackMultiviewEnvironmentParameters */
+    Result<std::size_t> PackMultiviewEnvironmentParameters(const MaterialBindingLayout &layout, std::span<const MultiviewSceneView> views,
+                                                           const Math::Mat4 &localToWorld, std::span<const std::uint32_t> layers,
+                                                           const MultiviewEnvironmentLighting &lighting, std::span<std::byte> destination,
+                                                           const RenderInstancePresentation &presentation) {
         using namespace MultiviewShaderParameterIds;
         using Outcome = Result<std::size_t>;
         if (const auto bytes = MultiviewEnvironmentParameterBytes(layout, views.size()); bytes.HasError())
@@ -204,7 +244,7 @@ namespace Horo::Render {
                                 MaterialParameterValue{EnvironmentAmbient, std::span<const float>{ambientValues}},
                                 MaterialParameterValue{EnvironmentDirectional, std::span<const float>{colorValues}},
                                 MaterialParameterValue{EnvironmentDirection, std::span<const float>{directionValues}}};
-        return PackMaterialParameterBinding(layout, Buffer, inputs, destination);
+        return PackProjection(layout, inputs, presentation, destination);
     }
 
     /** @copydoc PackMultiviewShaderParameters */

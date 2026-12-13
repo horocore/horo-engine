@@ -215,6 +215,43 @@ namespace Horo::Navigation {
         CHECK(fixture.lifecycle->Update(*fixture.scene.ActiveScene(), fixture.Now(2)).HasError());
     }
 
+    TEST_CASE("Scene movement keeps its held corridor when a replacement is already cancelled",
+              "[unit][navigation][scene][lifecycle][admission]") {
+        Fixture fixture;
+        const auto scene = *fixture.scene.ActiveScene();
+        fixture.StartQuery();
+        REQUIRE(fixture.coordinator.Dispatch(0) == 1);
+        fixture.PublishCompletedQuery(fixture.Now(), 1);
+        const auto held = fixture.lifecycle->Update(scene, fixture.Now(1));
+        REQUIRE(held.HasValue());
+        REQUIRE(held.Value().state == NavigationMovementState::Following);
+        REQUIRE(held.Value().path.IsValid());
+
+        CancellationSource withdrawn;
+        withdrawn.RequestCancellation();
+        auto replacement = fixture.Move();
+        replacement.destination = {8, 0, 9};
+        replacement.cancellation = withdrawn.Token();
+        const auto current = fixture.Now(2);
+        const auto rejected = fixture.lifecycle->Start(scene, replacement, current);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == NavigationErrors::QueryCancelled.code.Value());
+
+        const auto continued = fixture.lifecycle->Update(scene, current);
+        REQUIRE(continued.HasValue());
+        CHECK(continued.Value().operation == held.Value().operation);
+        CHECK(continued.Value().path == held.Value().path);
+        CHECK(continued.Value().state == NavigationMovementState::Following);
+
+        replacement.cancellation = {};
+        const auto accepted = fixture.lifecycle->Start(scene, replacement, current);
+        REQUIRE(accepted.HasValue());
+        REQUIRE(accepted.Value().superseded);
+        CHECK(accepted.Value().superseded->id == held.Value().operation);
+        CHECK(accepted.Value().superseded->state == NavigationMovementState::Superseded);
+        CHECK(accepted.Value().accepted.sequence == held.Value().operation.sequence + 1);
+    }
+
     TEST_CASE("Scene teleport discards old corridor and never converts displacement into crowd velocity",
               "[unit][navigation][scene][lifecycle][teleport]") {
         Fixture fixture;

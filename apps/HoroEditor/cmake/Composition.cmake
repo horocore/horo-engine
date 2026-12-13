@@ -273,6 +273,7 @@ add_library(HoroEditorSceneProductHost STATIC
     HoroEditor/composition/scene/EditorPlayDecisionComposition.cpp
     HoroEditor/composition/scene/EditorPlayNavigationComposition.cpp
     HoroEditor/composition/scene/EditorProjectSceneHost.cpp
+    HoroEditor/composition/scene/EditorProjectScenePhysicsDebug.cpp
     HoroEditor/composition/scene/EditorProjectSceneHostResources.cpp
     HoroEditor/composition/scene/EditorPlayPerceptionComposition.cpp)
 target_link_libraries(HoroEditorSceneProductHost PUBLIC HoroEditorPlaySaveHostInternal HoroCookedDecisionSceneAdmissionInternal)
@@ -284,6 +285,7 @@ target_link_libraries(HoroEditorSceneProductHost PRIVATE HoroEngine::PrefabProje
         HoroEngine::ProjectSurfaceSettings)
 target_link_libraries(HoroEditorSceneProductHost PRIVATE HoroProjectSceneNavigationHostInternal HoroEngine::GameplayAnimationScene)
 target_link_libraries(HoroEditorSceneProductHost PRIVATE HoroProjectScenePerceptionInternal HoroEngine::ProjectAiSettings)
+target_link_libraries(HoroEditorSceneProductHost PRIVATE HoroEditorPhysicsDebugInternal)
 target_compile_features(HoroEditorSceneProductHost PUBLIC cxx_std_20)
 target_include_directories(HoroEditorSceneProductHost PUBLIC "${HORO_EDITOR_PROJECT_SCENE_HEADERS}")
 target_link_libraries(HoroEditorSceneProductHost PUBLIC HoroEditorPlayXrHostInterface HoroEditorPlaySceneHostInternal HoroScenePhysicsHost

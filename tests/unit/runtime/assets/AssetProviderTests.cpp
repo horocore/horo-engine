@@ -40,14 +40,15 @@ namespace {
 
         Result<std::vector<std::uint8_t>> Load(AssetId, const CancellationToken &cancellation) const override {
             entered.store(true, std::memory_order_release);
-            while (!release.load(std::memory_order_acquire) && !cancellation.IsCancellationRequested())
+            while (!release.load(std::memory_order_acquire) && (returnLateSuccess || !cancellation.IsCancellationRequested()))
                 std::this_thread::yield();
-            if (cancellation.IsCancellationRequested())
+            if (!returnLateSuccess && cancellation.IsCancellationRequested())
                 return Result<std::vector<std::uint8_t>>::Failure(
                     Error{ErrorCode{"asset.load.cancelled"}, ErrorDomainId{"horo.asset"}, ErrorSeverity::Error, "cancelled", {}});
             return Result<std::vector<std::uint8_t>>::Success({7, 8, 9});
         }
 
+        bool returnLateSuccess{};
         mutable std::atomic<bool> entered{};
         mutable std::atomic<bool> release{};
     };
@@ -119,6 +120,54 @@ namespace {
         REQUIRE((loaded.ErrorValue().code.Value() == "asset.provider.read_failed"));
     }
 
+    TEST_CASE("Async provider failures publish once and release bounded capacity", "[unit][runtime][assets][provider-fault]") {
+        struct FaultProvider final : IAssetProvider {
+            enum class Fault { ForeignException, UnrelatedCode, Cancellation };
+            Fault fault{Fault::ForeignException};
+
+            Result<bool> Exists(AssetId, const CancellationToken &) const override {
+                return Result<bool>::Success(true);
+            }
+
+            Result<std::vector<std::uint8_t>> Load(AssetId, const CancellationToken &) const override {
+                if (fault == Fault::ForeignException)
+                    throw 17;
+                const auto domain = fault == Fault::Cancellation ? "horo.asset" : "test.provider";
+                return Result<std::vector<std::uint8_t>>::Failure(
+                    Error{ErrorCode{"asset.load.cancelled"}, ErrorDomainId{domain}, ErrorSeverity::Error, "provider error", {}});
+            }
+        } provider;
+        SECTION("Foreign exception") {
+            provider.fault = FaultProvider::Fault::ForeignException;
+        }
+        SECTION("Same code in an unrelated domain") {
+            provider.fault = FaultProvider::Fault::UnrelatedCode;
+        }
+        SECTION("Typed cancellation") {
+            provider.fault = FaultProvider::Fault::Cancellation;
+        }
+
+        const AssetId id = Id("00112233-4455-6677-8899-aabbccddeeff");
+        AssetRegistry registry;
+        REQUIRE(registry.Publish({Record(id)}).status == AssetRegistryBuildStatus::Complete);
+        JobSystem jobs{JobSystemConfig{1, 8}};
+        AssetLoadService service{jobs, provider, 1};
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            auto submitted = service.LoadAsync(registry.Snapshot(), id);
+            REQUIRE(submitted.HasValue());
+            auto handle = std::move(submitted).Value();
+            CHECK(handle.Wait().HasValue());
+            const bool cancelled = provider.fault == FaultProvider::Fault::Cancellation;
+            CHECK(handle.State() == (cancelled ? AssetLoadState::Cancelled : AssetLoadState::Failed));
+            const auto result = handle.TakeResult();
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == (provider.fault == FaultProvider::Fault::ForeignException
+                                                          ? "asset.provider.read_failed"
+                                                          : "asset.load.cancelled"));
+            CHECK(handle.TakeResult().ErrorValue().code.Value() == "asset.load.consumed");
+        }
+    }
+
     TEST_CASE("Async Loads Capture Revision And Enforce Bounds", "[unit][runtime][assets]") {
         const AssetId id = Id("00112233-4455-6677-8899-aabbccddeeff");
         AssetRegistry registry;
@@ -180,6 +229,55 @@ namespace {
         service.Shutdown();
         jobs.Shutdown(ShutdownPolicy::Drain);
         REQUIRE((handle.RequestCancel().ErrorValue().code.Value() == "asset.load.shutdown"));
+    }
+
+    TEST_CASE("Parent cancellation releases queued asset admission without waiting on the worker", "[unit][runtime][assets]") {
+        const auto id = Id("00112233-4455-6677-8899-aabbccddeeff");
+        AssetRegistry registry;
+        REQUIRE(registry.Publish({Record(id)}).status == AssetRegistryBuildStatus::Complete);
+        BlockingProvider provider;
+        JobSystem jobs{JobSystemConfig{1, 8}};
+        AssetLoadService service{jobs, provider, 2};
+        auto first = service.LoadAsync(registry.Snapshot(), id).Value();
+        while (!provider.entered.load())
+            std::this_thread::yield();
+        CancellationSource parent;
+        auto queued = service.LoadAsync(registry.Snapshot(), id, parent.Token()).Value();
+        parent.RequestCancellation();
+        auto retry = service.LoadAsync(registry.Snapshot(), id);
+        CHECK(retry.HasValue());
+        CHECK(queued.State() == AssetLoadState::Cancelled);
+        CHECK(queued.TakeResult().ErrorValue().code.Value() == "asset.load.cancelled");
+        CHECK(queued.TakeResult().ErrorValue().code.Value() == "asset.load.consumed");
+        provider.release.store(true);
+        REQUIRE(first.Wait().HasValue());
+        REQUIRE(queued.Wait().HasValue());
+        REQUIRE(retry.HasValue());
+        auto replacement = std::move(retry).Value();
+        REQUIRE(replacement.Wait().HasValue());
+        CHECK(replacement.TakeResult().HasValue());
+    }
+
+    TEST_CASE("A cancelled running load discards late successful provider bytes", "[unit][runtime][assets]") {
+        const auto id = Id("00112233-4455-6677-8899-aabbccddeeff");
+        AssetRegistry registry;
+        REQUIRE(registry.Publish({Record(id)}).status == AssetRegistryBuildStatus::Complete);
+        BlockingProvider provider;
+        provider.returnLateSuccess = true;
+        JobSystem jobs{JobSystemConfig{1, 8}};
+        AssetLoadService service{jobs, provider};
+        CancellationSource parent;
+        auto load = service.LoadAsync(registry.Snapshot(), id, parent.Token()).Value();
+        while (!provider.entered.load())
+            std::this_thread::yield();
+        SECTION("parent cancellation") { parent.RequestCancellation(); }
+        SECTION("explicit request cancellation") { CHECK(load.RequestCancel().HasValue()); }
+        provider.release.store(true);
+        REQUIRE(load.Wait().HasValue());
+        CHECK(load.State() == AssetLoadState::Cancelled);
+        const auto result = load.TakeResult();
+        REQUIRE(result.HasError());
+        CHECK(result.ErrorValue().code.Value() == "asset.load.cancelled");
     }
 
     TEST_CASE("Queued Cancellation And Shutdown Join Are Deterministic", "[unit][runtime][assets]") {

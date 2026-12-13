@@ -6,8 +6,32 @@
 
 namespace Horo::XR::RuntimeInternal {
     namespace {
+        constexpr std::size_t MaximumSources = 7;  // Head, two Grip/Aim pairs and two Palms.
+
+        /** @brief Keeps a session space slot bound to a single live generation and meaning throughout one cutoff. */
+        struct CutoffSpaces final {
+            std::array<const XRCoordinateSpace *, 2 * (MaximumSources + XRHandTrackingHardLimits::MaximumJoints)> slots{};
+            std::size_t count{};
+
+            /** @brief Borrows only validated packet fields until the synchronous check finishes. */
+            bool Admit(const XRCoordinateSpace &space) noexcept {
+                for (const auto *prior : std::span{slots}.first(count))
+                    if (prior->id.slot.index == space.id.slot.index)
+                        return *prior == space;
+                if (count == slots.size())
+                    return false;
+                slots[count++] = &space;
+                return true;
+            }
+        };
+
         bool IsHand(const XRTrackedDeviceRole role) noexcept {
             return role == XRTrackedDeviceRole::LeftHand || role == XRTrackedDeviceRole::RightHand;
+        }
+
+        /** @brief Maps admitted anatomical hand identities to independent canonical roles. */
+        XRTrackedDeviceRole HandRole(const TrackingHandSourceEvidence &hand) noexcept {
+            return hand.hand == XRHandedness::Left ? XRTrackedDeviceRole::LeftHand : XRTrackedDeviceRole::RightHand;
         }
 
         bool CapabilitiesMatch(const XRTrackedDeviceRole role, const XRTrackedDeviceCapabilities &capabilities) {
@@ -65,32 +89,55 @@ namespace Horo::XR::RuntimeInternal {
                    (source.role != XRTrackedDeviceRole::Head || source.active == Located(source.pose));
         }
 
-        bool ValidSourceTime(const XRPoseDescriptor &pose, const XRTimeEvidence &first) noexcept {
-            return pose.purpose == XRPosePurpose::SimulationInput && pose.time.simulation && !pose.time.renderPrediction &&
-                   pose.time == first;
+        /** @brief Requires a runtime sample and simulation stamp without presentation prediction. */
+        bool ValidSimulationTime(const XRTimeEvidence &time) noexcept {
+            return time.runtimeSample.IsValid() && time.simulation && time.simulation->IsValid() && !time.renderPrediction;
+        }
+
+        /** @brief Verifies that an observation belongs to the exact simulation cutoff. */
+        Result<void> ValidateObservedPose(const XRPoseDescriptor &pose, const XRTimeEvidence &time, const XRSessionId &session,
+                                          const XRWorldOriginRevision origin) {
+            if (pose.purpose != XRPosePurpose::SimulationInput || pose.time != time)
+                return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+            const auto admitted = XRPoseSample::Create(pose, session, origin);
+            return admitted.HasValue() ? Result<void>::Success() : Result<void>::Failure(admitted.ErrorValue());
         }
 
         /** @brief Validates a complete normalized packet before any canonical device generation can change.
-         * @param sources Bounded same-cutoff physical observations. @param session Exact active owner.
+         * @param time Exact validated simulation cutoff. @param sources Bounded same-cutoff physical observations. @param session Exact active owner.
          * @param origin Exact current reference-space origin. @return Original typed failure or complete admission.
          */
-        Result<void> ValidateSourceEvidence(const std::span<const TrackingSourceEvidence> sources, const XRSessionId &session,
-                                            const XRWorldOriginRevision origin) {
-            if (sources.size() > 7)
-                return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
+        Result<void> ValidateSourceEvidence(const XRTimeEvidence &time, const std::span<const TrackingSourceEvidence> sources,
+                                            const XRSessionId &session, const XRWorldOriginRevision origin) {
             for (std::size_t index = 0; index < sources.size(); ++index) {
                 const auto &source = sources[index];
-                const auto &pose = source.pose;
                 if (!ValidSourceShape(source))
                     return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
                 if (std::ranges::any_of(sources.first(index), [&](const TrackingSourceEvidence &prior) {
                     return prior.role == source.role && prior.kind == source.kind;
                 }))
                     return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
-                if (!ValidSourceTime(pose, sources.front().pose.time))
-                    return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
-                if (const auto valid = XRPoseSample::Create(pose, session, origin); valid.HasError())
-                    return Result<void>::Failure(valid.ErrorValue());
+                if (const auto valid = ValidateObservedPose(source.pose, time, session, origin); valid.HasError())
+                    return valid;
+            }
+            return Result<void>::Success();
+        }
+
+        /** @brief Validates distinct located hand witnesses before any device or capability is changed. */
+        Result<void> ValidateHandSourceEvidence(const XRTimeEvidence &time, std::span<const TrackingSourceEvidence> sources,
+                                                std::span<const TrackingHandSourceEvidence> hands, const XRSessionId &session,
+                                                const XRWorldOriginRevision origin) {
+            std::array<bool, XRHandTrackingHardLimits::MaximumHands> seen{};
+            for (const auto &hand : hands) {
+                if (hand.hand >= XRHandedness::Count || hand.joint >= XRHandJoint::Count || !Located(hand.pose) ||
+                    (hand.joint == XRHandJoint::Palm && !hand.supportsPalmPose))
+                    return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+                const auto index = static_cast<std::size_t>(hand.hand);
+                if (seen[index] || std::ranges::find(sources, HandRole(hand), &TrackingSourceEvidence::role) != sources.end())
+                    return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+                if (const auto valid = ValidateObservedPose(hand.pose, time, session, origin); valid.HasError())
+                    return valid;
+                seen[index] = true;
             }
             return Result<void>::Success();
         }
@@ -120,21 +167,24 @@ namespace Horo::XR::RuntimeInternal {
             return result;
         }
 
-        XRTrackedDeviceState SourceState(const CollectedRole &role, const XRTrackedDeviceRecord *prior) noexcept {
-            using enum Horo::XR::XRTrackedDeviceState;
-            if (!role.observed && prior && prior->state == Disconnected)
-                return Disconnected;
-            return role.located ? Tracked : TrackingLost;
-        }
-
         std::optional<DeviceUpdate> CollectDeviceUpdate(const std::span<const TrackingSourceEvidence> sources,
-                                                        const XRTrackedDeviceRole role, const XRTrackedDeviceRecord *prior) {
-            auto collected = CollectRole(sources, role, prior ? prior->capabilities : XRTrackedDeviceCapabilities{});
-            if (!collected.observed && !prior)
-                return std::nullopt;
-            if (IsHand(role))
+                                                        std::span<const TrackingHandSourceEvidence> hands, const XRTrackedDeviceRole role,
+                                                        const XRTrackedDeviceRecord *prior) {
+            // Only temporary tracking loss can retain capabilities across observations.
+            const bool retained = prior && prior->state != XRTrackedDeviceState::Disconnected;
+            auto collected = CollectRole(sources, role, retained ? prior->capabilities : XRTrackedDeviceCapabilities{});
+            if (IsHand(role)) {
+                if (const auto hand = std::ranges::find(hands, role, HandRole); hand != hands.end()) {
+                    collected.observed = true;
+                    collected.located = true;
+                    collected.capabilities.values[static_cast<std::size_t>(XRTrackedDeviceCapability::PalmPose)] |= hand->supportsPalmPose;
+                }
                 collected.capabilities.values[static_cast<std::size_t>(XRTrackedDeviceCapability::HandJoints)] = true;
-            return DeviceUpdate{role, SourceState(collected, prior), collected.capabilities};
+            }
+            if (!collected.observed && !retained)
+                return std::nullopt;
+            const auto state = collected.located ? XRTrackedDeviceState::Tracked : XRTrackedDeviceState::TrackingLost;
+            return DeviceUpdate{role, state, collected.capabilities};
         }
 
         bool Replaced(const XRTrackedDeviceRecord &prior, const XRTrackedDeviceState state,
@@ -162,13 +212,14 @@ namespace Horo::XR::RuntimeInternal {
         };
 
         Result<DeviceUpdates> PrepareDeviceUpdates(const std::span<const TrackingSourceEvidence> sources,
+                                                   std::span<const TrackingHandSourceEvidence> hands,
                                                    const std::span<const XRTrackedDeviceRecord> existing) {
             using enum Horo::XR::XRTrackedDeviceRole;
             DeviceUpdates result;
             constexpr std::array roles{Head, LeftController, RightController, LeftHand, RightHand};
             for (const auto role : roles) {
                 const auto prior = std::ranges::find(existing, role, &XRTrackedDeviceRecord::role);
-                const auto update = CollectDeviceUpdate(sources, role, prior == existing.end() ? nullptr : std::to_address(prior));
+                const auto update = CollectDeviceUpdate(sources, hands, role, prior == existing.end() ? nullptr : std::to_address(prior));
                 if (!update)
                     continue;
                 if (prior == existing.end())
@@ -189,11 +240,32 @@ namespace Horo::XR::RuntimeInternal {
             return Result<void>::Success();
         }
 
-        bool ValidPublicationTime(const TrackingPublicationRequest &request, const XRSessionSnapshot &lifecycle,
-                                  const XRWorldOriginRevision origin, const std::uint64_t revision) noexcept {
-            return (request.focus == XRTrackingFocusState::Focused) == lifecycle.admitsActions && request.time.runtimeSample.IsValid() &&
-                   request.time.simulation && request.time.simulation->IsValid() && !request.time.renderPrediction &&
-                   request.origin == origin && revision != std::numeric_limits<std::uint64_t>::max();
+        /** @brief Checks cross-device space consistency and exact joint time after per-device snapshot validation. */
+        Result<void> ValidatePublishedSamples(const XRTrackingSnapshot &snapshot, const XRTimeEvidence &time) {
+            CutoffSpaces spaces;
+            const auto compatible = [&spaces](const XRPoseSample &sample) {
+                return spaces.Admit(sample.Source()) && spaces.Admit(sample.Target());
+            };
+            for (const auto &pose : snapshot.Poses())
+                if (!compatible(pose.sample))
+                    return Result<void>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
+            for (const auto &joint : snapshot.HandJoints()) {
+                if (joint.sample->Time() != time)
+                    return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+                if (!compatible(*joint.sample))
+                    return Result<void>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
+            }
+            return Result<void>::Success();
+        }
+
+        /** @brief Checks the publication cutoff against the current owner lifecycle and origin. */
+        bool ValidPublicationCutoff(const TrackingPublicationRequest &request, const XRSessionSnapshot &lifecycle,
+                                    const XRWorldOriginRevision origin, const std::uint64_t revision) noexcept {
+            const auto visibility = lifecycle.state == XRSessionState::Focused || lifecycle.state == XRSessionState::Visible
+                                        ? XRTrackingVisibilityState::Visible
+                                        : XRTrackingVisibilityState::Hidden;
+            return (request.focus == XRTrackingFocusState::Focused) == lifecycle.admitsActions && request.visibility == visibility &&
+                   ValidSimulationTime(request.time) && request.origin == origin && revision != std::numeric_limits<std::uint64_t>::max();
         }
     }  // namespace
 
@@ -254,32 +326,56 @@ namespace Horo::XR::RuntimeInternal {
         return IsHand(role) ? AdmitHands() : Result<void>::Success();
     }
 
-    Result<void> XRTrackingPublication::AdmitSources(const std::span<const TrackingSourceEvidence> sources) const {
-        if (std::ranges::any_of(sources, [](const auto &source) {
+    Result<void> XRTrackingPublication::AdmitSources(const std::span<const TrackingSourceEvidence> sources,
+                                                     std::span<const TrackingHandSourceEvidence> hands) const {
+        if (!hands.empty() || std::ranges::any_of(sources, [](const auto &source) {
             return IsHand(source.role);
         }))
             return AdmitHands();
         return Result<void>::Success();
     }
 
-    /** @copydoc XRTrackingPublication::ObserveSources */
-    Result<void> XRTrackingPublication::ObserveSources(const std::span<const TrackingSourceEvidence> sources) {
+    /** @copydoc XRTrackingPublication::ObserveSources(const XRTimeEvidence&, std::span<const TrackingSourceEvidence>) */
+    Result<void> XRTrackingPublication::ObserveSources(const XRTimeEvidence &time, const std::span<const TrackingSourceEvidence> sources) {
+        return ObserveSources(time, sources, {});
+    }
+
+    /** @copydoc XRTrackingPublication::ObserveSources(const XRTimeEvidence&, std::span<const TrackingSourceEvidence>, std::span<const
+     * TrackingHandSourceEvidence>) */
+    Result<void> XRTrackingPublication::ObserveSources(const XRTimeEvidence &time, const std::span<const TrackingSourceEvidence> sources,
+                                                       std::span<const TrackingHandSourceEvidence> hands) {
         if (auto lane = Lane(); lane.HasError())
             return lane;
         current_.reset();
         if (auto admitted = lifecycle_->Admit(session_, true); admitted.HasError())
             return admitted;
-        if (auto valid = ValidateSourceEvidence(sources, session_, origin_); valid.HasError())
+        if (!ValidSimulationTime(time) || time.runtimeSample < lastRuntimeSample_ || *time.simulation < lastSimulationSample_)
+            return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+        if (sources.size() > MaximumSources || hands.size() > XRHandTrackingHardLimits::MaximumHands ||
+            hands.size() > MaximumSources - sources.size())
+            return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
+        if (auto valid = ValidateSourceEvidence(time, sources, session_, origin_); valid.HasError())
             return valid;
-
-        if (auto admitted = AdmitSources(sources); admitted.HasError())
+        if (auto valid = ValidateHandSourceEvidence(time, sources, hands, session_, origin_); valid.HasError())
+            return valid;
+        CutoffSpaces spaces;
+        const auto compatible = [&spaces](const auto &source) {
+            return spaces.Admit(source.pose.source) && spaces.Admit(source.pose.target);
+        };
+        if (!std::ranges::all_of(sources, compatible) || !std::ranges::all_of(hands, compatible))
+            return Result<void>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
+        if (auto admitted = AdmitSources(sources, hands); admitted.HasError())
             return admitted;
-        const auto prepared = PrepareDeviceUpdates(sources, Devices());
+        const auto prepared = PrepareDeviceUpdates(sources, hands, Devices());
         if (prepared.HasError())
             return Result<void>::Failure(prepared.ErrorValue());
         if (deviceCount_ > limits_.maximumDevices || prepared.Value().newCount > limits_.maximumDevices - deviceCount_)
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
-        return ApplyDeviceUpdates(*this, prepared.Value());
+        if (auto applied = ApplyDeviceUpdates(*this, prepared.Value()); applied.HasError())
+            return applied;
+        lastRuntimeSample_ = time.runtimeSample;
+        lastSimulationSample_ = *time.simulation;
+        return Result<void>::Success();
     }
 
     /** @copydoc XRTrackingPublication::Devices */
@@ -332,8 +428,10 @@ namespace Horo::XR::RuntimeInternal {
         const auto continuity = lifecycle_->trackingContinuity_;
         if (continuity == 0)
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
-        if (!ValidPublicationTime(request, lifecycle_->Snapshot(), origin_, revision_))
+        if (!ValidPublicationCutoff(request, lifecycle_->Snapshot(), origin_, revision_))
             return Result<void>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
+        if (request.time.runtimeSample < lastRuntimeSample_ || *request.time.simulation < lastSimulationSample_)
+            return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         if (auto hands = AdmitJointRecords(request.handJoints); hands.HasError())
             return hands;
         if (auto prepared = PreparePoses(request); prepared.HasError())
@@ -360,7 +458,11 @@ namespace Horo::XR::RuntimeInternal {
                                                     session_, origin_);
         if (candidate.HasError())
             return Result<void>::Failure(candidate.ErrorValue());
+        if (auto samples = ValidatePublishedSamples(candidate.Value(), request.time); samples.HasError())
+            return samples;
         current_.emplace(std::move(candidate).Value());
+        lastRuntimeSample_ = request.time.runtimeSample;
+        lastSimulationSample_ = *request.time.simulation;
         publishedContinuity_ = continuity;
         ++revision_;
         return Result<void>::Success();
@@ -386,6 +488,8 @@ namespace Horo::XR::RuntimeInternal {
         session_ = {};
         limits_ = {};
         origin_ = {};
+        lastRuntimeSample_ = {};
+        lastSimulationSample_ = {};
     }
 
     /** @copydoc XRTrackingPublication::Revoke */

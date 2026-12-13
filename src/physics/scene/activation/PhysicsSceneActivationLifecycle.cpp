@@ -1,5 +1,6 @@
 #include "../../PhysicsSceneActivationInternal.h"
 #include "../../internal/PhysicsSceneHostAccess.h"
+#include "CharacterScenePlacement.h"
 #include "Horo/Physics/CharacterWorld.h"
 #include "Horo/Physics/PhysicsErrors.h"
 #include "Horo/Physics/PhysicsSceneActivation.h"
@@ -126,8 +127,28 @@ namespace Horo::Physics {
         return Result<void>::Success();
     }
 
+    /** @copydoc PhysicsSceneActivationCandidate::CaptureCharacterInspection */
+    Result<Character::CharacterDebugCapture> PhysicsSceneActivationCandidate::CaptureCharacterInspection(
+        PhysicsSceneCharacterBinding selection, std::uint64_t maximumAgeTicks) const {
+        using Output = Result<Character::CharacterDebugCapture>;
+        if (auto valid = ValidatePublication(); valid.HasError())
+            return Output::Failure(valid.ErrorValue());
+        if (!published_ || !physics_->IsIdleOnOwnerThread())
+            return Output::Failure(MakeError(PhysicsErrors::InvalidState));
+        const auto match = std::ranges::find(characterBindings_, selection.object, &PhysicsSceneCharacterBinding::object);
+        if (match == characterBindings_.end() || match->component != selection.component || match->owner != selection.owner ||
+            match->handle != selection.handle)
+            return Output::Failure(MakeError(PhysicsErrors::HandleStale));
+        const auto &owner = character_->Descriptor();
+        return Output::Success(character_->CaptureDebugSnapshot(
+            {selection.handle, owner.physicsWorld, owner.collisionFilterGeneration, owner.originGeneration, maximumAgeTicks}));
+    }
+
     /** @copydoc PhysicsSceneActivationCandidate::Shutdown */
     void PhysicsSceneActivationCandidate::Shutdown() noexcept {
+        // Keep both worlds and their binding tables intact if Physics cannot retire at this boundary.
+        if (physics_ && !physics_->IsIdleOnOwnerThread())
+            return;
         published_ = false;
         if (structuralState_)
             structuralState_->closed = true;
@@ -294,6 +315,9 @@ namespace Horo::Physics {
         if (phase != Runtime::RuntimePhase::CommitDeferredLifecycleChanges)
             return Result<void>::Failure(
                 MakeError(PhysicsErrors::InvalidState, "Play-world publication and stop require CommitDeferredLifecycleChanges."));
+        // A synchronous observer can supply the lifecycle phase while its world is still executing.
+        if (active_)
+            return Character::Detail::CharacterScenePlacement::ValidatePhysicsRetirement(*ActivePhysics()->physics_);
         return Result<void>::Success();
     }
 
@@ -323,10 +347,8 @@ namespace Horo::Physics {
         auto prepared = participant_.Prepare(definition, scene);
         if (prepared.HasError())
             return Result<void>::Failure(prepared.ErrorValue());
-        pendingScene_ = scene.RuntimeId();
-        pendingDefinition_ = definition.Id();
-        pendingRevision_ = definition.Revision();
-        pendingAssets_ = scene.AssetRegistryRevision();
+        pendingSource_ = {scene.RuntimeId(), definition.Id(), definition.Revision(), scene.AssetRegistryRevision(), scene.Identity(),
+                          scene.StructuralRevision()};
         pending_ = std::move(prepared).Value();
         return Result<void>::Success();
     }
@@ -337,32 +359,26 @@ namespace Horo::Physics {
             return safePoint;
         if (!pending_)
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState, "No play-world candidate is pending."));
-        if (!source.IsCurrent() || source.RuntimeId() != pendingScene_ || source.DefinitionId() != pendingDefinition_ ||
-            source.DefinitionRevision() != pendingRevision_ || source.AssetRegistryRevision() != pendingAssets_) {
+        if (!source.IsCurrent() || !source.SameIncarnation(pendingSource_.owner) ||
+            source.StructuralRevision() != pendingSource_.structuralRevision || source.RuntimeId() != pendingSource_.scene ||
+            source.DefinitionId() != pendingSource_.definition || source.DefinitionRevision() != pendingSource_.revision ||
+            source.AssetRegistryRevision() != pendingSource_.assets) {
             Retire(pending_);
-            pendingScene_ = {};
-            pendingDefinition_ = {};
-            pendingRevision_ = {};
-            pendingAssets_ = {};
-            return Result<void>::Failure(
-                MakeError(PhysicsErrors::QuerySnapshotStale, "The play-world source scene changed before publication."));
+            pendingSource_ = {};
+            return Result<void>::Failure(MakeError(
+                PhysicsErrors::QuerySnapshotStale,
+                "The play-world source owner, revision or assets changed before publication. Prepare the replacement again."));
         }
         if (const Result<void> valid = pending_->ValidatePublication(); valid.HasError()) {
             Retire(pending_);
-            pendingScene_ = {};
-            pendingDefinition_ = {};
-            pendingRevision_ = {};
-            pendingAssets_ = {};
+            pendingSource_ = {};
             return valid;
         }
         pending_->Publish();
         std::unique_ptr<Runtime::SceneActivationCandidate> old = std::move(active_);
         active_ = std::move(pending_);
-        activeScene_ = pendingScene_;
-        pendingScene_ = {};
-        pendingDefinition_ = {};
-        pendingRevision_ = {};
-        pendingAssets_ = {};
+        activeScene_ = pendingSource_.scene;
+        pendingSource_ = {};
         Retire(old);
         return Result<void>::Success();
     }
@@ -373,10 +389,7 @@ namespace Horo::Physics {
             return safePoint;
         Retire(pending_);
         Retire(active_);
-        pendingScene_ = {};
-        pendingDefinition_ = {};
-        pendingRevision_ = {};
-        pendingAssets_ = {};
+        pendingSource_ = {};
         activeScene_ = {};
         return Result<void>::Success();
     }

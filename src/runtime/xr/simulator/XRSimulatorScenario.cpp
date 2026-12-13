@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <new>
 
 namespace Horo::XR {
     namespace XRSimulatorErrors {
@@ -41,6 +42,22 @@ namespace Horo::XR {
                                                      false,
                                                      false};
     }  // namespace XRSimulatorErrors
+
+    /** @copydoc SimulatorInternal::ValidActionValue */
+    bool SimulatorInternal::ValidActionValue(const XRTrackedActionKind kind, const bool active, const double x, const double y) noexcept {
+        if (!std::isfinite(x) || !std::isfinite(y) || std::abs(x) > 1 || std::abs(y) > 1)
+            return false;
+        if (!active && (x != 0 || y != 0))
+            return false;
+        if (kind != XRTrackedActionKind::Vector2 && y != 0)
+            return false;
+        return kind != XRTrackedActionKind::Boolean || x == 0 || x == 1;
+    }
+
+    /** @copydoc SimulatorInternal::ValidJointRadius */
+    bool SimulatorInternal::ValidJointRadius(const double radius) noexcept {
+        return std::isfinite(radius) && radius >= 0;
+    }
 
     namespace {
         Result<void> Invalid() {
@@ -85,6 +102,7 @@ namespace Horo::XR {
         }
 
         Result<void> ValidateSources(const XRSimulatorStep &step) {
+            using enum XRTrackedDeviceState;
             for (std::size_t index = 0; index < step.sourceCount; ++index) {
                 const auto &source = step.sources[index];
                 if (!SourceKind(source) || !SourceState(source) || !ValidPose(source.pose))
@@ -94,7 +112,8 @@ namespace Horo::XR {
                 const auto &prior = step.sources[index - 1];
                 if (!(std::pair{prior.role, prior.kind} < std::pair{source.role, source.kind}))
                     return Invalid();
-                if (prior.role == source.role && prior.state != source.state)
+                // Grip and aim validity can differ, but disconnect applies to the whole device.
+                if (prior.role == source.role && (prior.state == Disconnected) != (source.state == Disconnected))
                     return Invalid();
             }
             return Result<void>::Success();
@@ -106,23 +125,9 @@ namespace Horo::XR {
             return found == sources.end() ? nullptr : std::to_address(found);
         }
 
-        bool Normalized(const XRSimulatorAction &action) noexcept {
-            return std::isfinite(action.x) && std::isfinite(action.y) && std::abs(action.x) <= 1 && std::abs(action.y) <= 1;
-        }
-
-        bool ActionValue(const XRSimulatorAction &action) noexcept {
-            if (!Normalized(action))
-                return false;
-            if (!action.active && (action.x != 0 || action.y != 0))
-                return false;
-            if (action.kind != XRTrackedActionKind::Vector2 && action.y != 0)
-                return false;
-            return action.kind != XRTrackedActionKind::Boolean || action.x == 0 || action.x == 1;
-        }
-
         bool ActionShape(const XRSimulatorAction &action) noexcept {
             return action.bindingIndex < XRSimulatorHardLimits::MaximumActions && action.kind < XRTrackedActionKind::Count &&
-                   ControllerRole(action.role) && ActionValue(action);
+                   ControllerRole(action.role) && SimulatorInternal::ValidActionValue(action.kind, action.active, action.x, action.y);
         }
 
         Result<void> ValidateActions(const XRSimulatorStep &step) {
@@ -139,13 +144,9 @@ namespace Horo::XR {
             return Result<void>::Success();
         }
 
-        bool Radius(const std::optional<float> &radius) noexcept {
-            return !radius || (std::isfinite(*radius) && *radius >= 0);
-        }
-
         bool JointShape(const XRSimulatorJoint &joint) noexcept {
             return joint.hand < XRHandedness::Count && joint.joint < XRHandJoint::Count && ValidPose(joint.pose) &&
-                   Radius(joint.radiusMeters);
+                   (!joint.radiusMeters || SimulatorInternal::ValidJointRadius(*joint.radiusMeters));
         }
 
         Result<void> ValidateJoints(const XRSimulatorStep &step) {
@@ -219,11 +220,11 @@ namespace Horo::XR {
 
         Result<void> ValidateManifest(const XRSimulatorScenarioDescriptor &descriptor, const std::uint64_t elapsed, const std::size_t bytes,
                                       const std::size_t nodes) {
+            if (descriptor.complete && descriptor.droppedSteps != 0)
+                return Invalid();
             if (descriptor.provenance == XRSimulatorProvenance::SyntheticScenario)
                 return descriptor.capture ? Invalid() : Result<void>::Success();
             if (!descriptor.capture)
-                return Invalid();
-            if (descriptor.complete && descriptor.droppedSteps != 0)
                 return Invalid();
             const auto &capture = *descriptor.capture;
             if (!ValidCaptureBounds(capture))
@@ -298,7 +299,11 @@ namespace Horo::XR {
             return Result<XRSimulatorScenario>::Failure(MakeError(XRSimulatorErrors::Invalid));
         if (auto validated = ValidateScenarioSteps(descriptor); validated.HasError())
             return Result<XRSimulatorScenario>::Failure(validated.ErrorValue());
-        return Result<XRSimulatorScenario>::Success(XRSimulatorScenario{descriptor});
+        try {
+            return Result<XRSimulatorScenario>::Success(XRSimulatorScenario{descriptor});
+        } catch (const std::bad_alloc &) {
+            return Result<XRSimulatorScenario>::Failure(MakeError(XRErrors::CapacityExceeded));
+        }
     }
 
     /** @copydoc XRSimulatorScenario::Steps */

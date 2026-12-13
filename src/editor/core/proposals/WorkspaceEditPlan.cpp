@@ -22,12 +22,27 @@ namespace Horo::Editor::Proposals {
             return std::ranges::equal(left, right, {}, fold, fold);
         }
 
+        /** @brief Classifies the final no-follow inspection after a directory listing, including late changes. */
+        SourcePathState RecheckDestinationComponent(const std::filesystem::path &path, const bool leaf, const DurableFileSystem &files,
+                                                    const CancellationToken &stop) {
+            const auto inspected = files.InspectEntry(path);
+            if (inspected.HasError() || stop.IsCancellationRequested())
+                return SourcePathState::Unavailable;
+            if (!inspected.Value())
+                return leaf ? SourcePathState::Absent : SourcePathState::ParentMissing;
+            if (inspected.Value()->kind == FileEntryKind::Redirect)
+                return SourcePathState::Redirect;
+            if (!leaf && inspected.Value()->kind != FileEntryKind::Directory)
+                return SourcePathState::Unavailable;
+            return SourcePathState::Occupied;
+        }
+
         /** @brief Checks one exact child spelling and refuses redirects before stepping into a parent. */
         SourcePathState InspectDestinationComponent(const std::filesystem::path &parent, const std::filesystem::path &name, const bool leaf,
                                                     const DurableFileSystem &files, const CancellationToken &stop) {
             constexpr std::size_t MaximumDirectoryEntries = 8192;
             const auto entries = files.ListDirectory(parent, MaximumDirectoryEntries, stop);
-            if (entries.HasError())
+            if (entries.HasError() || stop.IsCancellationRequested())
                 return SourcePathState::Unavailable;
             const auto spelling = name.generic_u8string();
             const FileDirectoryEntry *exact{};
@@ -44,17 +59,10 @@ namespace Horo::Editor::Proposals {
                     return SourcePathState::Occupied;
                 if (exact->info.kind != FileEntryKind::Directory)
                     return SourcePathState::Unavailable;
-                const auto inspected = files.InspectEntry(parent / name);
-                return inspected.HasValue() && inspected.Value() && inspected.Value()->kind == FileEntryKind::Directory
-                           ? SourcePathState::Occupied
-                           : SourcePathState::Unavailable;
-            }
-            if (!leaf)
+            } else if (!leaf) {
                 return SourcePathState::ParentMissing;
-            const auto inspected = files.InspectEntry(parent / name);
-            if (inspected.HasError())
-                return SourcePathState::Unavailable;
-            return inspected.Value() ? SourcePathState::Occupied : SourcePathState::Absent;
+            }
+            return RecheckDestinationComponent(parent / name, leaf, files, stop);
         }
 
         /** @brief Presents the source, result and original-byte edits of one canonical operation. */
@@ -128,18 +136,33 @@ namespace Horo::Editor::Proposals {
             return PlanConflict{path, PlanConflictReason::SourceUnavailable};
         }
 
+        /** @brief Detects a file that would also have to be a directory, using folded path components. */
+        bool PathsOverlap(const std::string_view left, const std::string_view right) {
+            const auto shorter = left.size() < right.size() ? left : right;
+            const auto longer = left.size() < right.size() ? right : left;
+            return longer.size() > shorter.size() && longer.starts_with(shorter) && longer[shorter.size()] == '/';
+        }
+
         /** @brief Requires affirmative absence evidence for creates and rename destinations. */
         std::optional<PlanConflict> Destination(const ObservationIndex &index, const SourceDocumentId &path) {
             const auto *observation = Find(index, path);
             if (!observation)
                 return PlanConflict{path, PlanConflictReason::Unobserved};
             const auto *state = std::get_if<SourcePathState>(&observation->evidence);
-            if (!state)
-                return PlanConflict{path, PlanConflictReason::DestinationOccupied};
             using enum PlanConflictReason;
+            if (!state || *state == SourcePathState::Occupied)
+                return PlanConflict{path, observation->path == path ? DestinationOccupied : DestinationAlias};
             switch (*state) {
-                case SourcePathState::Absent:
-                    return observation->path == path ? std::nullopt : std::optional{PlanConflict{path, Unobserved}};
+                case SourcePathState::Absent: {
+                    if (observation->path != path)
+                        return PlanConflict{path, Unobserved};
+                    // Disk absence does not release a path needed by an open draft outside the proposal.
+                    const auto key = PatchDetail::Fold(path.Value());
+                    for (const auto &[candidate, entry] : index)
+                        if (std::holds_alternative<SourceDocumentSnapshot>(entry->evidence) && PathsOverlap(key, candidate))
+                            return PlanConflict{path, OverlappingPaths};
+                    return {};
+                }
                 case SourcePathState::ParentMissing:
                     return PlanConflict{path, DestinationParentMissing};
                 case SourcePathState::Redirect:
@@ -156,11 +179,8 @@ namespace Horo::Editor::Proposals {
         /** @brief Checks path ancestry at segment boundaries across the finite proposal. */
         std::optional<PlanConflict> Overlap(const SourceDocumentId &path, const std::vector<std::string> &paths) {
             const auto key = PatchDetail::Fold(path.Value());
-            const auto ancestor = [](const std::string_view prefix, const std::string_view nested) {
-                return nested.size() > prefix.size() && nested.starts_with(prefix) && nested[prefix.size()] == '/';
-            };
             if (std::ranges::any_of(paths, [&](const auto &candidate) {
-                return ancestor(key, candidate) || ancestor(candidate, key);
+                return PathsOverlap(key, candidate);
             }))
                 return PlanConflict{path, PlanConflictReason::OverlappingPaths};
             return {};
@@ -200,6 +220,7 @@ namespace Horo::Editor::Proposals {
         struct Budget final {
             const Limits &limits;
             ReviewSourceMatch sourceMatch;
+            std::size_t proposalText{};
             std::size_t input{};
             std::size_t output{};
 
@@ -208,6 +229,16 @@ namespace Horo::Editor::Proposals {
                     return false;
                 used += bytes;
                 return true;
+            }
+
+            /** @brief Rechecks potentially narrower host limits before validation copies hunk text. */
+            bool ChargeProposal(const Operation &operation) {
+                if (operation.hunks.size() > limits.maximumHunksPerFile)
+                    return false;
+                for (const auto &hunk : operation.hunks)
+                    if (!Charge(hunk.before.size(), proposalText) || !Charge(hunk.after.size(), proposalText))
+                        return false;
+                return !operation.createdText || Charge(operation.createdText->size(), proposalText);
             }
         };
 
@@ -230,25 +261,13 @@ namespace Horo::Editor::Proposals {
             return result;
         }
 
-        /** @brief Estimates only the subset the user accepted, in original source coordinates. */
-        std::size_t AcceptedSize(const std::size_t sourceBytes, const EditFile &file, const std::span<const ReviewState> selection) {
-            auto bytes = sourceBytes;
-            for (std::size_t index = 0; index < selection.size(); ++index) {
-                if (selection[index] != ReviewState::Accepted)
-                    continue;
-                const auto &hunk = file.hunks[index];
-                bytes = bytes - hunk.before.size() + hunk.after.size();
-            }
-            return bytes;
-        }
-
         /** @brief Validates the accepted operation and reserves its output before reconstructing text. */
         Result<std::string> RenderAcceptedText(const ProjectPolicy &policy, const EditFile &edit, const std::string_view text,
                                                const std::span<const ReviewState> selection, Budget &budget) {
             using Output = Result<std::string>;
             if (!policy.Allows(edit.base.path))
                 return Output::Failure(MakeError(Errors::PolicyDenied));
-            const auto bytes = AcceptedSize(text.size(), edit, selection);
+            const auto bytes = PatchDetail::SelectedSize(text.size(), edit.hunks, selection);
             if (!budget.Charge(bytes, budget.output))
                 return Output::Failure(MakeError(Errors::Bounds));
             return Output::Success(Render(text, edit.hunks, bytes, selection));
@@ -268,9 +287,7 @@ namespace Horo::Editor::Proposals {
             if (const auto *rename = std::get_if<RenameFile>(&file)) {
                 if (source.Revision() == std::numeric_limits<std::uint64_t>::max())
                     return Output::Failure(MakeError(Errors::StaleBase));
-                auto bytes = source.Text().size();
-                for (const auto &hunk : rename->hunks)
-                    bytes = bytes - hunk.before.size() + hunk.after.size();
+                const auto bytes = PatchDetail::SelectedSize(source.Text().size(), rename->hunks);
                 if (!budget.Charge(bytes, budget.output))
                     return Output::Failure(MakeError(Errors::Bounds));
                 audit->revisions.push_back({ordinal, source.Revision(), source.Revision() + 1});
@@ -320,9 +337,9 @@ namespace Horo::Editor::Proposals {
             FilePreview preview{std::move(snapshot), {}, budget.sourceMatch};
             const auto validation = preview.ValidateSource(*operation.base, operation.hunks);
             if (validation.HasError()) {
-                if (validation.ErrorValue().code.Value() == Errors::Bounds.code.Value())
-                    return Entry::Failure(validation.ErrorValue());
-                return Entry::Success(PlanConflict{path, PlanConflictReason::SourceStale});
+                if (validation.ErrorValue().code.Value() == Errors::StaleBase.code.Value())
+                    return Entry::Success(PlanConflict{path, PlanConflictReason::SourceStale});
+                return Entry::Failure(validation.ErrorValue());
             }
             if (!operation.destination)
                 return Entry::Success(std::move(preview));
@@ -357,7 +374,7 @@ namespace Horo::Editor::Proposals {
         Result<PlanEntry> Prepare(const Operation &operation, const ObservationIndex &index, const std::vector<std::string> &paths,
                                   Budget &budget) {
             using Entry = Result<PlanEntry>;
-            if (operation.hunks.size() > budget.limits.maximumHunksPerFile)
+            if (!budget.ChargeProposal(operation))
                 return Entry::Failure(MakeError(Errors::Bounds));
             if (auto conflict = CheckPaths(operation, index, paths))
                 return Entry::Success(std::move(*conflict));
@@ -388,7 +405,7 @@ namespace Horo::Editor::Proposals {
                     return PlanResult::Failure(MakeError(Errors::Invalid));
                 const auto paths = AffectedPaths(proposal.Files());
                 Budget budget{limits, sourceMatch};
-                WorkspaceEditPlan plan{proposal.Digest(), {}};
+                WorkspaceEditPlan plan{proposal.Digest(), {}, limits};
                 plan.entries.reserve(proposal.Files().size());
                 for (const auto &file : proposal.Files()) {
                     auto entry = Prepare(Describe(file), index, paths, budget);
@@ -468,8 +485,7 @@ namespace Horo::Editor::Proposals {
                 return Output::Failure(attributed.ErrorValue());
             auto audit = std::move(attributed).Value();
             audit->revisions.reserve(units_.size());
-            const Limits limits;
-            Budget budget{limits, ReviewSourceMatch::CurrentRevision};
+            Budget budget{plan.limits, ReviewSourceMatch::CurrentRevision};
             for (std::size_t index = 0; index < units_.size(); ++index) {
                 if (cancellation.IsCancellationRequested())
                     return Output::Failure(MakeError(SourceDocumentErrors::Cancelled));

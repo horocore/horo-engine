@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <vector>
 
 namespace {
     using namespace Horo;
@@ -341,4 +342,60 @@ TEST_CASE("Visual layout selection fence rejects A to B to A after real canonica
     CHECK(owner.CurrentState() == state);
     REQUIRE(ExecuteUiCanvasLayoutGesture(owner, state, capturedSelection + 2, capturedSelection + 2, edit).HasValue());
     CHECK(std::ranges::find(owner.Document().Elements(), edit.element, &UiDocumentElement::id)->presentation->layout.offsets.left == 17);
+}
+
+TEST_CASE("Failed canvas reload preserves the dirty keyboard preview until the saved document is restored",
+          "[unit][editor][ui_canvas][preview][focus]") {
+    Fixture fixture;
+    auto owner = fixture.Open();
+    auto root = owner.Document().Elements().front();
+    root.presentation->state.focusable = false;
+    REQUIRE(owner.Execute(owner.CurrentState(), UiCanvasSetPresentation{root.id, root.presentation}).HasValue());
+    Create(owner, 9, 3, UiElementKind::Button);
+    Create(owner, 5, 3, UiElementKind::Button);
+    NativeDurableFileSystem files;
+    ProjectMutationCoordinator mutations(files);
+    auto saved = owner.Save(fixture.root, mutations, files);
+    REQUIRE(saved.HasValue());
+    REQUIRE(saved.Value().status == UiCanvasDocumentSaveStatus::Saved);
+    const auto disk = LoadUiCanvasDocument(fixture.Path());
+    REQUIRE(disk.HasValue());
+
+    UiCanvasPreviewState state;
+    state.device = UiCanvasPreviewDevice::Phone;
+    state.inputCapabilities = UiPresentationCapabilities::Keyboard;
+    const auto checkPreview = [&](const std::vector<UiElementId> &expected) {
+        const auto preview = BuildUiCanvasPreview(owner.Document(), state, owner.Identity().instance);
+        REQUIRE(preview.HasValue());
+        CHECK(preview.Value().focusOrder == expected);
+    };
+    const auto first = Id<UiElementId>(9);
+    const auto second = Id<UiElementId>(5);
+    checkPreview({first, second});
+    auto button = owner.Document().Elements().back();
+    button.presentation->state.enabled = false;
+    REQUIRE(owner.Execute(owner.CurrentState(), UiCanvasSetPresentation{second, button.presentation}).HasValue());
+    checkPreview({first});
+    const auto dirty = owner.CurrentState();
+    std::ofstream(fixture.Path()) << "{";
+    const auto failed = owner.Reload(UiCanvasReloadPolicy::DiscardChanges);
+    REQUIRE(failed.HasError());
+    CHECK(failed.ErrorValue().code.Value() == "editor.ui_canvas_document.malformed");
+    CHECK(owner.CurrentState() == dirty);
+    CHECK(owner.Selection() == second);
+    CHECK(owner.IsDirty());
+    CHECK(owner.CanUndo());
+    checkPreview({first});
+
+    fixture.Write(disk.Value().document);
+    REQUIRE(owner.Reload(UiCanvasReloadPolicy::DiscardChanges).HasValue());
+    CHECK_FALSE(owner.IsDirty());
+    CHECK_FALSE(owner.CanUndo());
+    checkPreview({first, second});
+    const auto cooked = CookedUiDocument::Cook(owner.Document());
+    REQUIRE(cooked.HasValue());
+    REQUIRE(owner.Close().HasValue());
+    const auto decoded = CookedUiDocument::Decode(cooked.Value().Payload());
+    REQUIRE(decoded.HasValue());
+    CHECK(std::ranges::equal(decoded.Value().Elements(), disk.Value().document.Elements()));
 }

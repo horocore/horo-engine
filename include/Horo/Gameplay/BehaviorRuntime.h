@@ -105,15 +105,18 @@ namespace Horo::Gameplay {
 
         /** @brief Copies the genuine latest VFX source transaction's Scene publication witness.
          * @return Read-only tracked receipt, or empty for a source tick with no structural commands.
-         * @details Cleared before every FixedUpdate attempt. This is not a commit grant; the host must inspect its actual outcome.
+         * @details Cleared before every non-reentrant FixedUpdate attempt. The host must inspect the receipt's
+         * actual outcome to establish commitment.
          */
         [[nodiscard]] std::shared_ptr<const Runtime::SceneStructuralReceipt> VfxStructuralReceipt() const noexcept;
 
         /** @brief Delivers queued events/input, runs one deterministic tick, and commits mutations.
+         * @details Reentry on this runtime is rejected before rotating events or sampling a different set of preferences.
          * @param input Current tick input. @param delta Validated fixed step.
          * @param evidence Optional fresh diagnostic storage, valid only for this call. Ignore it on failure.
-         * @param assists Optional desired preferences from the host's authoritative snapshot for this dispatch.
+         * @param assists Optional preferences from the host snapshot. Invalid sets are withheld for the entire dispatch.
          * @param colorAccessibility Optional immutable color preferences borrowed for the complete dispatch.
+         *        Unknown modes and non-normalized severity withhold the query without blocking gameplay.
          * @return Success or a lifecycle/callback error. */
         [[nodiscard]] Result<void> FixedUpdate(std::span<const GameplayInputAction> input, FixedDeltaTime delta,
                                                BehaviorFixedEvidence *evidence = nullptr,
@@ -121,7 +124,8 @@ namespace Horo::Gameplay {
                                                const Accessibility::IColorAccessibilityQuery *colorAccessibility = nullptr) const;
         /** @brief Runs presentation-only callbacks without committing simulation mutation.
          * @param delta Current presentation frame delta.
-         * @param colorAccessibility Optional immutable color preferences borrowed for this presentation dispatch. */
+         * @param colorAccessibility Optional immutable color preferences borrowed for this presentation dispatch.
+         *        Unknown modes and non-normalized severity withhold the query without blocking presentation. */
         void PresentationUpdate(FrameDeltaTime delta, const Accessibility::IColorAccessibilityQuery *colorAccessibility = nullptr) const;
         /** @brief Enables or disables one attachment with exact lifecycle transitions.
          * @param instance Exact attachment identity. @param enabled Desired enablement. @return Success or a typed failure. */

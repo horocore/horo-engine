@@ -45,6 +45,27 @@ namespace Horo::AI {
             return std::move(created).Value();
         }
 
+        TEST_CASE("Perception inspection filters stale sources without changing the next simulation update",
+                  "[unit][ai][perception][memory][inspection]") {
+            auto memory = Memory({.profileMaximumEntries = 2, .memoryDurationSeconds = 4});
+            REQUIRE(memory.Observe(Observation(Key(1)), 1).HasValue());
+            REQUIRE(memory.Observe(Observation(Key(2)), 2).HasValue());
+            auto control = memory;
+            const PerceptionSourceLiveness visible{.isAlive = [](auto *, const PerceptionSourceRef &source) {
+                return source.slot != 2;
+            }};
+            const auto view = memory.Inspect(3, visible);
+            REQUIRE(view.HasValue());
+            REQUIRE(view.Value().count == 1);
+            CHECK(view.Value().entries[0].key == Key(1));
+            CHECK(view.Value().entries[0].ageSeconds == 2.0);
+            CHECK(memory.Inspect(7, Live()).Value().count == 0);
+            CHECK(memory.StoredCount() == 2);
+            REQUIRE(control.Observe(Observation(Key(3)), 3).HasValue());
+            REQUIRE(memory.Observe(Observation(Key(3)), 3).HasValue());
+            CHECK_FALSE(memory.DecisionFactsChanged(control, Key(1).listener));
+        }
+
         TEST_CASE("perception memory obeys listener and profile caps and evicts weakest oldest facts", "[unit][ai][perception][memory]") {
             const PerceptionMemoryPolicy policy{.listenerMaximumEntries = 3, .profileMaximumEntries = 2};
             auto memory = Memory(policy);
@@ -129,6 +150,59 @@ namespace Horo::AI {
             REQUIRE(memory.Find(Key(2), 11, Live()).Value()->isCurrentlySensed);
             REQUIRE(!memory.Find(Key(2), 12, Live()).Value().has_value());
             REQUIRE(memory.StoredCount() == 0);
+        }
+
+        TEST_CASE("perception forgets at the same fractional tick boundary for early and late loss reports",
+                  "[unit][ai][perception][memory]") {
+            const PerceptionMemoryPolicy policy{
+                .fixedStep = std::chrono::milliseconds{100}, .decayPerSecond = 0.1, .forgetThreshold = 0.59};
+            auto created = AIPerceptionMemory::Create(77, Agent(), policy);
+            REQUIRE(created.HasValue());
+            auto memory = std::move(created).Value();
+            REQUIRE(memory.Observe(Observation(Key(1)), 1).HasValue());
+            REQUIRE(memory.Observe(Observation(Key(2)), 1).HasValue());
+            REQUIRE(memory.MarkLost(Key(1), 1).HasValue());
+            REQUIRE(memory.AdvanceTo(41).HasValue());
+            REQUIRE(memory.StoredCount() == 2);
+
+            // At 4.1 s, rounding the product before subtracting yields a confidence one ULP above 0.59.
+            REQUIRE(memory.AdvanceTo(42).HasValue());
+            CHECK(memory.StoredCount() == 1);
+            REQUIRE(memory.MarkLost(Key(2), 42).HasValue());
+            CHECK(memory.StoredCount() == 0);
+            REQUIRE(memory.Observe(Observation(Key(1)), 42).HasValue());
+            const auto reacquired = memory.Find(Key(1), 42, Live());
+            REQUIRE(reacquired.HasValue());
+            REQUIRE(reacquired.Value().has_value());
+            CHECK(reacquired.Value()->firstSensedTick == 42);
+        }
+
+        TEST_CASE("perception memory preserves survivor order across a full-capacity expiry", "[unit][ai][perception][memory]") {
+            auto memory = Memory({.listenerMaximumEntries = MaximumPerceptionMemoryEntries,
+                                  .profileMaximumEntries = MaximumPerceptionMemoryEntries,
+                                  .memoryDurationSeconds = 3,
+                                  .decayPerSecond = 0.25,
+                                  .forgetThreshold = 0.5});
+            for (std::uint32_t slot = 1; slot <= MaximumPerceptionMemoryEntries; ++slot)
+                REQUIRE(memory.Observe(Observation(Key(slot)), 1).HasValue());
+            for (std::uint32_t slot = 1; slot <= MaximumPerceptionMemoryEntries; slot += 2) {
+                REQUIRE(memory.Observe(Observation(Key(slot), slot), 2).HasValue());
+                if (slot % 4 == 3)
+                    REQUIRE(memory.MarkLost(Key(slot), 2).HasValue());
+            }
+
+            const auto snapshot = memory.Snapshot(4, Live());
+            REQUIRE(snapshot.HasValue());
+            REQUIRE(snapshot.Value().count == MaximumPerceptionMemoryEntries / 4);
+            for (std::size_t index = 0; index < snapshot.Value().count; ++index) {
+                const auto &entry = snapshot.Value().entries[index];
+                CHECK(entry.key.source.slot == 4 * index + 1);
+                CHECK(entry.lastKnownPosition.Millimeters()[0] == entry.key.source.slot);
+                CHECK(entry.firstSensedTick == 1);
+                CHECK(entry.lastSensedTick == 2);
+                CHECK(entry.ageSeconds == 2.0);
+                CHECK(entry.isCurrentlySensed);
+            }
         }
 
         TEST_CASE("perception memory pauses with simulation time and replays after explicit reset", "[unit][ai][perception][memory]") {

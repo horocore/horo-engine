@@ -1,9 +1,27 @@
 #include "AssetRegistryPaths.h"
 
 #include <AssetErrors.h>
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/Utf8.h"
 
+#include <algorithm>
 #include <cctype>
+
+namespace Horo::Assets {
+    namespace {
+        /** @brief Shares byte-wise case folding between registry publication and source creation checks. */
+        char FoldPathByte(char value) noexcept {
+            return static_cast<char>(std::tolower(static_cast<unsigned char>(value)));
+        }
+    }  // namespace
+
+    /** @copydoc HasPortableSourcePathConflict */
+    bool HasPortableSourcePathConflict(const AssetRegistrySnapshot &registry, std::string_view sourcePath) noexcept {
+        return std::ranges::any_of(registry.Records(), [sourcePath](const AssetRecord &record) {
+            return std::ranges::equal(record.sourcePath.String(), sourcePath, {}, FoldPathByte, FoldPathByte);
+        });
+    }
+}  // namespace Horo::Assets
 
 namespace Horo::Assets::Detail {
     namespace {
@@ -18,7 +36,7 @@ namespace Horo::Assets::Detail {
     [[nodiscard]] std::string PortableFold(const std::string_view value) {
         std::string folded{value};
         for (char &character : folded)
-            character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+            character = FoldPathByte(character);
         return folded;
     }
 

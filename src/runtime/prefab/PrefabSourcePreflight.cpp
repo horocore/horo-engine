@@ -141,7 +141,7 @@ namespace Horo::Prefab::Detail {
             if (operation.cancellation.IsCancellationRequested())
                 return FailSourceExpansion(operation, MakeError(PrefabErrors::Cancelled), asset);
             if (std::ranges::find(operation.active, asset) != operation.active.end())
-                return FailSourceExpansion(operation, MakeError(PrefabErrors::DependencyGraphInvalid), asset);
+                return FailSourceExpansion(operation, MakeError(PrefabErrors::CyclicComposition), asset);
             operation.active.push_back(asset);
             const PopActive pop{operation.active};
             if (auto charged = operation.budget.Consume(1); charged.HasError())

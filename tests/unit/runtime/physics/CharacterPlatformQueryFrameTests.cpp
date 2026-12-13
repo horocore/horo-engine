@@ -48,9 +48,10 @@ namespace Horo::Character {
             Physics::CollisionProfileId profile;
             Physics::PhysicsQueryChannelId channel;
 
-            explicit ResidentPlatform(const bool addWall = false, const bool excludeWall = false) {
+            explicit ResidentPlatform(const bool addWall = false, const bool excludeWall = false,
+                                      const std::uint32_t queryBudget = CharacterWorldWorkBudgets{}.maximumQueriesPerTick) {
                 PreparePhysics(addWall);
-                PrepareCharacter(excludeWall);
+                PrepareCharacter(excludeWall, queryBudget);
             }
 
             void PreparePhysics(const bool addWall) {
@@ -96,11 +97,13 @@ namespace Horo::Character {
                             .HasValue());
             }
 
-            void PrepareCharacter(const bool excludeWall) {
+            void PrepareCharacter(const bool excludeWall, const std::uint32_t queryBudget) {
                 auto owner = WorldDescriptor();
                 owner.collisionFilterGeneration = 1;
                 owner.physicsSnapshotRevision = physics->PublishedTick().publicationRevision;
-                character = CharacterWorld::Prepare(owner, Settings(1)).Value();
+                auto settings = Settings(1).Values();
+                settings.work.maximumQueriesPerTick = queryBudget;
+                character = CharacterWorld::Prepare(owner, CharacterWorldSettings::Capture(settings).Value()).Value();
                 auto descriptor = ControllerDescriptor(character->Descriptor());
                 descriptor.capsule = {0.25F, 0.5F};
                 descriptor.collisionRootPosition = {1, 1.02F, 0};
@@ -144,6 +147,15 @@ namespace Horo::Character {
                 return {{Physics::PhysicsTransformAuthorityProtocolVersion, 2, character->Descriptor().sceneGeneration, body,
                          Physics::PhysicsCommandSourceId::Create(1).Value(), 2},
                         pose};
+            }
+
+            Physics::PhysicsKinematicTargetCommand TiltAboutRoot(const CharacterLocomotionSnapshot &rider, const float radians) const {
+                REQUIRE(rider.movement.platformAttachment);
+                const auto localRoot = rider.movement.platformAttachment->localRoot.translation;
+                const auto tilt = Math::Quaternion::FromAxisAngle({1, 0, 0}, radians);
+                const auto origin = rider.transform.position - tilt.Rotate(localRoot);
+                REQUIRE(origin + tilt.Rotate(localRoot) == rider.transform.position);
+                return Target({origin, tilt});
             }
 
             Physics::PhysicsQueryDescriptor FrameQuery() const {
@@ -220,6 +232,49 @@ namespace Horo::Character {
             REQUIRE(moved.transform.position.y - capsule.radiusMeters - capsule.cylindricalHalfHeightMeters ==
                     Catch::Approx(0.77F).margin(1.0e-4F));
             REQUIRE(moved.transform.position.z == Catch::Approx(-1.0F).margin(1.0e-4F));
+        }
+
+        TEST_CASE("Platform tilt about a stationary rider still requires predicted resize clearance",
+                  "[physics][native][character][platform][frame][shape]") {
+            for (const bool blocked : {false, true}) {
+                CAPTURE(blocked);
+                ResidentPlatform scene;
+                const auto before = scene.Snapshot();
+                // The larger lower hemisphere clears a 15-degree tilt but intersects the same platform at 30 degrees.
+                const std::array targets{scene.TiltAboutRoot(before, Math::Pi / (blocked ? 6.0F : 12.0F))};
+                REQUIRE(scene.Tick(2, targets, {}, Physics::PhysicsCapsuleShape{1.0F, 0.5F}).HasValue());
+                const auto after = scene.Snapshot();
+                REQUIRE(after.movement.shapeChange);
+                const auto expected = blocked ? CharacterShapeChangeStatus::Blocked : CharacterShapeChangeStatus::Applied;
+                REQUIRE(after.movement.shapeChange->status == expected);
+                REQUIRE(after.capsule.radiusMeters == (blocked ? before.capsule.radiusMeters : 1.0F));
+                REQUIRE(after.movement.platformCarriedDisplacement == Math::Vec3{});
+                REQUIRE(after.movement.platformAttached);
+            }
+        }
+
+        TEST_CASE("Stationary resize shares its predicted clearance budget with final support validation",
+                  "[physics][native][character][platform][frame][shape]") {
+            // Two body reads, one ground probe and one captured clearance consume four queries.
+            for (const bool rotate : {false, true}) {
+                CAPTURE(rotate);
+                ResidentPlatform scene(false, false, 4);
+                const auto before = scene.Snapshot();
+                const std::array targets{scene.TiltAboutRoot(before, rotate ? Math::Pi / 12.0F : 0.0F)};
+                const auto attempt = scene.Tick(2, targets, {}, Physics::PhysicsCapsuleShape{1.0F, 0.5F});
+                if (rotate) {
+                    RequireError(attempt, CharacterErrors::CapacityExceeded);
+                    const auto retained = scene.Snapshot();
+                    REQUIRE(retained.transform.publicationRevision == before.transform.publicationRevision);
+                    REQUIRE(retained.transform.position == before.transform.position);
+                    REQUIRE(retained.capsule.radiusMeters == before.capsule.radiusMeters);
+                } else {
+                    REQUIRE(attempt.HasValue());
+                    const auto applied = scene.Snapshot();
+                    REQUIRE(applied.movement.shapeChange);
+                    REQUIRE(applied.movement.shapeChange->status == CharacterShapeChangeStatus::Applied);
+                }
+            }
         }
 
         TEST_CASE("Native carried shape changes retain captured ceilings and reject blocked transported endpoints",

@@ -1,5 +1,7 @@
 #include "Horo/Network/HandshakeNegotiation.h"
 #include "Horo/Network/NetworkErrors.h"
+#include "Horo/Network/PeerSessionLifecycle.h"
+#include "NetworkSchemaTestSupport.h"
 #include "NetworkTestUtils.h"
 
 #include <algorithm>
@@ -111,6 +113,42 @@ namespace Horo::Network {
 
         RequireError(negotiator.Accept(Connection(), Session(), fixture.Offer(), 99), NetworkErrors::HandshakeStateInvalid);
         REQUIRE(*negotiator.Selection() == result.Value());
+    }
+
+    TEST_CASE("Peer negotiation accepts reordered wire contributions and rejects a different codec contract",
+              "[unit][network][handshake][schema]") {
+        TestSupport::Manifest::WireFixture wire;
+        const Fixture fixture;
+        auto local = fixture.Local();
+        auto offer = fixture.Offer();
+        local.compatibility.protocol = offer.compatibility.protocol = wire.policy.protocol;
+        local.compatibility.versions = offer.compatibility.versions = wire.policy.supportedVersions;
+        local.compatibility.schemaFingerprint = wire.Build().Value().HandshakeFingerprint();
+        std::ranges::reverse(wire.messages);
+        std::ranges::reverse(wire.codecs);
+
+        auto peer = PeerSessionLifecycle::Create(Connection(), Session(), {10, 20, 30, 100, 10}).Value();
+        REQUIRE(peer.BeginNegotiation(Connection(), Session(), 1).HasValue());
+        auto negotiator = HandshakeNegotiator::Create(Connection(), Session(), 10, local).Value();
+        SECTION("Equivalent declarations pin the same fingerprint before authentication") {
+            offer.compatibility.schemaFingerprint = wire.Build().Value().HandshakeFingerprint();
+            const auto selection = negotiator.Accept(Connection(), Session(), offer, 2);
+            REQUIRE(selection.HasValue());
+            REQUIRE(peer.AcceptNegotiation(selection.Value(), 2).HasValue());
+            CHECK(peer.State() == PeerSessionState::Authenticating);
+            REQUIRE(peer.Negotiation());
+            CHECK(peer.Negotiation()->schemaFingerprint == local.compatibility.schemaFingerprint);
+        }
+        SECTION("A changed payload limit leaves no selection to authenticate") {
+            ++wire.codecs.front().maximumPayloadBytes;
+            offer.compatibility.schemaFingerprint = wire.Build().Value().HandshakeFingerprint();
+            RequireError(negotiator.Accept(Connection(), Session(), offer, 2), NetworkErrors::HandshakeIncompatible);
+            CHECK(negotiator.State() == HandshakeState::Rejected);
+            CHECK_FALSE(negotiator.Selection());
+            REQUIRE(peer.RejectProtocol(Connection(), Session(), NetworkFailureKind::ProtocolIncompatible, 2).HasValue());
+            CHECK_FALSE(peer.Negotiation());
+            CHECK(peer.Terminal()->kind == PeerSessionTerminalKind::ProtocolRejected);
+        }
     }
 
     TEST_CASE("Handshake never downgrades required features compression or transport semantics", "[unit][network][handshake]") {

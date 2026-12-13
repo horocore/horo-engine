@@ -1,14 +1,22 @@
 #include "UiCanvasPreview.h"
 
+#include "Horo/Runtime/Ui/UiFocusGraph.h"
 #include "Horo/Runtime/Ui/UiStyleAsset.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <new>
+#include <numeric>
 #include <set>
 
 namespace Horo::Editor {
+    /** @brief The graph and immutable layout share one evaluation and never borrow the source document. */
+    struct UiCanvasSpatialPreview final {
+        Runtime::Ui::UiFocusGraph graph;
+        Runtime::Ui::UiLayoutSnapshot layout;
+    };
+
     namespace {
         using namespace Runtime::Ui;
 
@@ -33,6 +41,29 @@ namespace Horo::Editor {
             }
         }
 
+        /** @brief Resolve only the simulated variant and retain stable IDs without borrowing locale or registry storage. */
+        Result<void> ResolvePreviewAssets(const UiDocument &source, const UiLocaleFallbackChain &locales,
+                                          const UiInspectorResourceSnapshot *resources, UiCanvasPreview &preview) {
+            preview.localizedAssets.reserve(source.LocalizedAssets().size());
+            for (const auto &reference : source.LocalizedAssets()) {
+                const auto selection = reference.Resolve(locales);
+                if (selection.HasError())
+                    return Result<void>::Failure(selection.ErrorValue());
+                if (!selection.Value()) {
+                    preview.localizedAssets.emplace_back(std::nullopt);
+                    continue;
+                }
+                const auto id = selection.Value()->asset;
+                const auto *record = resources ? resources->assets.Find(id) : nullptr;
+                if (!record)
+                    return Result<void>::Failure(MakeError(UiErrors::AssetMissing));
+                if (record->type != reference.ExpectedType())
+                    return Result<void>::Failure(MakeError(UiErrors::AssetTypeMismatch));
+                preview.localizedAssets.emplace_back(id);
+            }
+            return Result<void>::Success();
+        }
+
         UiCanvasViewportEvidence Viewport(const UiCanvasPreviewState &state) {
             UiCanvasViewportEvidence result;
             using enum UiCanvasPreviewDevice;
@@ -49,6 +80,9 @@ namespace Horo::Editor {
                 case Count:
                     break;
             }
+            const auto percent = static_cast<std::uint32_t>(state.userScalePercent);
+            const auto divisor = std::gcd(percent, 100U);
+            result.userUiScale = {percent / divisor, 100U / divisor};
             if (state.rotated) {
                 std::swap(result.pixelExtent.width, result.pixelExtent.height);
                 const auto insets = result.safeAreaInsets;
@@ -78,7 +112,7 @@ namespace Horo::Editor {
         /** @brief Keeps copied qualified classes alive through the synchronous canonical style resolution. */
         Result<PreviewStyleInputs> PreparePreviewStyleInputs(const std::vector<const UiDocumentElement *> &authored,
                                                              const std::vector<UiLayoutElementDescriptor> &descriptors,
-                                                             RuntimeStyleAssetId theme) {
+                                                             RuntimeStyleAssetId theme, bool highContrast) {
             PreviewStyleInputs result;
             result.inputs.reserve(authored.size());
             result.surfaces.reserve(authored.size());
@@ -89,6 +123,8 @@ namespace Horo::Editor {
                 if (input.HasError())
                     return Result<PreviewStyleInputs>::Failure(input.ErrorValue());
                 auto value = input.Value();
+                if (highContrast)
+                    value.state = value.state | UiVisualState::HighContrast;
                 const auto asset = value.asset.IsValid() ? value.asset : theme;
                 value.asset = asset;
                 if (value.typeClass.id.IsValid() && !value.typeClass.asset.IsValid())
@@ -99,7 +135,8 @@ namespace Horo::Editor {
                         reference.asset = asset;
                 value.classes = result.classes.back();
                 result.inputs.emplace_back(value);
-                result.surfaces.emplace_back(value, descriptors[i].style, descriptors[i].intrinsic);
+                auto &surface = result.surfaces.emplace_back(value, descriptors[i].style, descriptors[i].intrinsic);
+                surface.visible = !authored[i] || !authored[i]->presentation || authored[i]->presentation->state.visible;
             }
             return Result<PreviewStyleInputs>::Success(std::move(result));
         }
@@ -148,14 +185,20 @@ namespace Horo::Editor {
             return Result<UiThemeSurfaceProperties>::Success(bindings);
         }
 
+        struct PreviewSource final {
+            UiElementTree tree;
+            std::vector<const UiDocumentElement *> authored;
+            std::vector<UiLayoutElementDescriptor> descriptors;
+            std::vector<std::optional<UiCanvasPreviewSurface>> paint;
+        };
+
         /** @brief Resolve real selected styles through the canonical theme projection after responsive base selection. */
-        Result<void> ResolvePreviewStyles(const UiDocument &source, const UiElementTree &tree,
-                                          const std::vector<const UiDocumentElement *> &authored,
-                                          std::vector<UiLayoutElementDescriptor> &descriptors, const UiInspectorResourceSnapshot *resources,
-                                          UiElementId &problemElement, UiStylePropertyId &problemProperty) {
+        Result<void> ResolvePreviewStyles(const UiDocument &source, PreviewSource &preview, const UiInspectorResourceSnapshot *resources,
+                                          bool highContrast, UiElementId &problemElement, UiStylePropertyId &problemProperty) {
+            auto &[tree, authored, descriptors, paint] = preview;
             if (resources && resources->styles) {
                 const auto &registry = *resources->styles;
-                auto prepared = PreparePreviewStyleInputs(authored, descriptors, resources->theme);
+                auto prepared = PreparePreviewStyleInputs(authored, descriptors, resources->theme, highContrast);
                 if (prepared.HasError())
                     return Result<void>::Failure(prepared.ErrorValue());
                 const auto &inputs = prepared.Value().inputs;
@@ -169,6 +212,7 @@ namespace Horo::Editor {
                     }
                     return Result<void>::Failure(computed.ErrorValue());
                 }
+                paint.resize(descriptors.size());
                 for (std::size_t i = 0; i < descriptors.size(); ++i) {
                     const auto bindings = PreviewStyleBindings(computed.Value(), surfaces[i].style.element);
                     if (bindings.HasError())
@@ -177,6 +221,10 @@ namespace Horo::Editor {
                     if (projection.HasError())
                         return Result<void>::Failure(projection.ErrorValue());
                     descriptors[i] = projection.Value().layout;
+                    const auto *type = authored[i] ? UiElementCatalog::Find(authored[i]->type.Value()) : nullptr;
+                    const auto &command = projection.Value().paint;
+                    if (const auto *solid = std::get_if<UiSolidDraw>(&command.payload); type && type->surface && solid)
+                        paint[i] = UiCanvasPreviewSurface{solid->color, command.opacity};
                 }
             } else {
                 for (const auto *element : authored)
@@ -189,12 +237,6 @@ namespace Horo::Editor {
             }
             return Result<void>::Success();
         }
-
-        struct PreviewSource final {
-            UiElementTree tree;
-            std::vector<const UiDocumentElement *> authored;
-            std::vector<UiLayoutElementDescriptor> descriptors;
-        };
 
         /** @brief Copy canonical layout inputs with handles issued by this exact authoring tree. */
         Result<std::vector<UiLayoutElementDescriptor>> CreatePreviewLayouts(const UiElementTree &tree,
@@ -273,13 +315,59 @@ namespace Horo::Editor {
                                          .content = resolved.logicalExtent,
                                          .formFactor = state.device == UiCanvasPreviewDevice::Desktop ? UiPresentationFormFactor::Desktop
                                                                                                       : UiPresentationFormFactor::Handheld,
-                                         .available = state.device == UiCanvasPreviewDevice::Desktop ? UiPresentationCapabilities::Pointer
-                                                                                                     : UiPresentationCapabilities::Touch});
+                                         .available = state.AvailableInput()});
             if (selected.HasError())
                 return Result<std::optional<UiPresentationProfileId>>::Failure(selected.ErrorValue());
             if (const auto applied = profiles.Value().ApplyLayouts(tree, selected.Value(), descriptors); applied.HasError())
                 return Result<std::optional<UiPresentationProfileId>>::Failure(applied.ErrorValue());
             return Result<std::optional<UiPresentationProfileId>>::Success(selected.Value().profile);
+        }
+
+        /** @brief Builds the isolated navigation cache once per evaluated layout, never once per target. */
+        Result<void> PreparePreviewNavigation(const PreviewSource &source, const UiLayoutSnapshot &snapshot, UiCanvasPreview &preview) {
+            using Outcome = Result<void>;
+            const auto &layout = snapshot.Descriptor();
+            std::vector<UiFocusNodeDescriptor> nodes;
+            nodes.reserve(source.authored.size());
+            for (const auto *element : source.authored) {
+                if (!element)
+                    continue;  // A legacy implicit root has no authored participation.
+                const auto handle = source.tree.Find(element->id);
+                if (handle.HasError())
+                    return Outcome::Failure(handle.ErrorValue());
+                const auto *state = element->presentation ? &element->presentation->state : nullptr;
+                nodes.push_back({.element = handle.Value(),
+                                 .id = element->id,
+                                 .parent = element->parent,
+                                 .focusable = state && state->focusable,
+                                 .enabled = !state || state->enabled,
+                                 .visible = !state || state->visible});
+            }
+            if (nodes.empty())
+                return Outcome::Success();
+            const UiFocusOwnerContext owner{layout.instance, layout.canvas, layout.document, layout.sources.document, layout.sources.tree,
+                                            layout.interaction, {{}, {layout.instance.ownership, 1, 1}}};
+            auto graph = UiFocusGraph::Create({owner, {}, UiFocusRecoveryPolicy::Clear, source.tree.Size(), 1, 1}, nodes);
+            if (graph.HasError())
+                return Outcome::Failure(graph.ErrorValue());
+            std::vector<UiFocusTarget> targets(nodes.size());
+            const auto count = graph.Value().Order(targets);
+            if (count.HasError())
+                return Outcome::Failure(count.ErrorValue());
+            preview.focusOrder.reserve(count.Value());
+            constexpr auto minimum = UiCanvasSmallTarget::Minimum;
+            for (const auto &target : std::span{targets}.first(count.Value())) {
+                const auto record = snapshot.Get(target.element);
+                if (record.HasError())
+                    return Outcome::Failure(record.ErrorValue());
+                preview.focusOrder.push_back(target.id);
+                const auto extent = record.Value().arrangement.hitTest.extent;
+                if (extent.width < minimum || extent.height < minimum)
+                    preview.smallTargets.push_back({preview.focusOrder.size(), target.id, extent});
+            }
+            if (count.Value() > 0)
+                preview.spatial = std::make_shared<UiCanvasSpatialPreview>(std::move(graph).Value(), snapshot);
+            return Outcome::Success();
         }
 
         /** @brief Evaluate the complete shared layout authority and return its immutable publication lease. */
@@ -317,6 +405,17 @@ namespace Horo::Editor {
 
     }  // namespace
 
+    /** @copydoc PreviewUiCanvasNeighbors */
+    Result<UiFocusNeighborLinks> PreviewUiCanvasNeighbors(const UiCanvasPreview &preview, const UiElementId selection) {
+        if (!preview.spatial)
+            return Result<UiFocusNeighborLinks>::Failure(MakeError(UiErrors::FocusTargetUnavailable));
+        const auto &graph = preview.spatial->graph;
+        const auto handle = graph.Find(selection);
+        if (handle.HasError())
+            return Result<UiFocusNeighborLinks>::Failure(handle.ErrorValue());
+        return graph.PreviewSpatialNeighbors(preview.spatial->layout, handle.Value());
+    }
+
     /** @copydoc BuildUiCanvasPreview */
     Result<UiCanvasPreview> BuildUiCanvasPreview(const UiDocument &source, const UiCanvasPreviewState &state,
                                                  const DocumentInstanceId ownership, const UiInspectorResourceSnapshot *resources,
@@ -334,6 +433,11 @@ namespace Horo::Editor {
                 return Result<UiCanvasPreview>::Failure(std::move(error));
             };
             UiCanvasPreview result;
+            if (state.assetLocales) {
+                const auto assets = ResolvePreviewAssets(source, *state.assetLocales, resources, result);
+                if (assets.HasError())
+                    return fail(UiDiagnosticCategory::Document, assets.ErrorValue());
+            }
             result.viewport = Viewport(state);
             const auto resolved = ResolveUiScreenCanvasWithEvidence(source.Canvases().front(), result.viewport);
             if (resolved.HasError())
@@ -354,8 +458,7 @@ namespace Horo::Editor {
             result.profile = selected.Value();
             UiElementId problemElement;
             UiStylePropertyId problemProperty;
-            if (const auto styled =
-                    ResolvePreviewStyles(source, tree, values.authored, descriptors, resources, problemElement, problemProperty);
+            if (const auto styled = ResolvePreviewStyles(source, values, resources, state.highContrast, problemElement, problemProperty);
                 styled.HasError()) {
                 if (styleProblem)
                     *styleProblem = problemProperty;
@@ -371,12 +474,21 @@ namespace Horo::Editor {
                 }
                 return fail(UiDiagnosticCategory::Layout, layout.ErrorValue(), affected);
             }
+            if (const auto navigation = PreparePreviewNavigation(values, layout.Value(), result); navigation.HasError())
+                return fail(UiDiagnosticCategory::Focus, navigation.ErrorValue());
             result.boxes.reserve(tree.Size());
             for (const auto &record : layout.Value().Records()) {
                 const auto element = tree.Get(record.element);
                 if (element.HasError())
                     return Result<UiCanvasPreview>::Failure(element.ErrorValue());
-                result.boxes.emplace_back(element.Value().id, record.arrangement.contentBox, record.measurement);
+                auto &box = result.boxes.emplace_back(element.Value().id, record.arrangement.contentBox, record.measurement);
+                box.hitTest = record.arrangement.hitTest;
+                if (!values.paint.empty()) {
+                    const auto match = std::ranges::lower_bound(descriptors, record.element, {}, &UiLayoutElementDescriptor::element);
+                    if (match == descriptors.end() || match->element != record.element)
+                        return Failure<UiCanvasPreview>();
+                    box.surface = values.paint[static_cast<std::size_t>(match - descriptors.begin())];
+                }
             }
             return Result<UiCanvasPreview>::Success(std::move(result));
         } catch (const std::bad_alloc &) {

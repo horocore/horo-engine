@@ -48,8 +48,7 @@ namespace Horo::Character::Detail {
             if (continuous.Value()) {
                 // Re-sweep the full slope-projected path before committing any travel.
                 ProjectSweepTravel(motion, [&continuous, &descriptor](Math::Vec3 value) {
-                    return ClipSlopeMotion(value, *continuous.Value(), descriptor,
-                                           std::cos(descriptor.maximumSlopeDegrees * Math::Pi / 180.0F));
+                    return ClipSlopeMotion(value, *continuous.Value(), descriptor);
                 });
                 return Result<bool>::Success(true);
             }
@@ -97,8 +96,7 @@ namespace Horo::Character::Detail {
                                   const SweepMotionState &motion, const std::optional<CharacterSweepHit> &steepSupport) {
         result.gravityVelocityMetersPerSecond = result.grounded ? Math::Vec3{} : motion.gravityVelocity;
         if (steepSupport.has_value()) {
-            const float walkableCosine = std::cos(descriptor.maximumSlopeDegrees * Math::Pi / 180.0F);
-            const Math::Vec3 continuation = ClipSlopeMotion(motion.gravityVelocity, steepSupport->normal, descriptor, walkableCosine);
+            const Math::Vec3 continuation = ClipSlopeMotion(motion.gravityVelocity, steepSupport->normal, descriptor);
             if (Math::Dot(continuation, descriptor.up) <= GroundNormalTolerance)
                 result.gravityVelocityMetersPerSecond = continuation;
         }
@@ -150,8 +148,7 @@ namespace Horo::Character::Detail {
             if (descriptor.steepSlopePolicy == CharacterSteepSlopePolicy::Stop)
                 result.gravityVelocityMetersPerSecond = {};
             else
-                result.gravityVelocityMetersPerSecond = ClipSlopeMotion(motion.gravityVelocity, steepSupport->normal, descriptor,
-                                                                        std::cos(descriptor.maximumSlopeDegrees * Math::Pi / 180.0F));
+                result.gravityVelocityMetersPerSecond = ClipSlopeMotion(motion.gravityVelocity, steepSupport->normal, descriptor);
         }
     }
 
@@ -309,13 +306,10 @@ namespace Horo::Character::Detail {
         return Result<void>::Success();
     }
 
-    /** @brief Admits immediate transfer only after carry has succeeded, before any free-flight integration. */
-    void AdmitPlatformDeparture(CharacterMovementResult &result, const CharacterMovementRequest &command,
-                                const CharacterPlatformCarry &carry) noexcept {
-        if ((!result.jumpApplied && !command.detachPlatformRequested) || result.platformCarryRejected ||
-            result.termination != CharacterMovementTermination::Complete)
+    /** @brief Apply one admitted departure to the solver continuation and its matching diagnostic. */
+    void ApplyPlatformTransfer(CharacterMovementResult &result, const Math::Vec3 transfer) noexcept {
+        if (result.platformCarryRejected || result.termination != CharacterMovementTermination::Complete)
             return;
-        const auto transfer = command.detachPlatformRequested ? carry.startLeaveVelocity : carry.leaveVelocity;
         result.gravityVelocityMetersPerSecond += transfer;
         result.platformLeaveVelocityMetersPerSecond = transfer;
     }
@@ -324,13 +318,11 @@ namespace Horo::Character::Detail {
     void AdmitPlatformWalkOff(CharacterMovementResult &result, const CharacterMovementRequest &command,
                               const CharacterControllerDescriptor &descriptor, const CharacterPlatformCarry &carry,
                               const Math::Vec3 position) noexcept {
-        if (result.grounded || result.jumpApplied || command.detachPlatformRequested || result.platformCarryRejected ||
-            result.termination != CharacterMovementTermination::Complete || !carry.predicted)
+        if (result.grounded || result.jumpApplied || command.detachPlatformRequested || !carry.predicted)
             return;
         const auto transfer =
             PlatformLeaveVelocity(*carry.predicted, position, carry.predicted->pose.translation, descriptor.platformLeaveVelocity);
-        result.gravityVelocityMetersPerSecond += transfer;
-        result.platformLeaveVelocityMetersPerSecond = transfer;
+        ApplyPlatformTransfer(result, transfer);
     }
 
     /**
@@ -373,9 +365,15 @@ namespace Horo::Character::Detail {
         if (const auto swept = ResolvePlatformDisplacement(impl, result, command, input, descriptor, carry, motion); swept.HasError())
             return Result<CharacterMovementResult>::Failure(swept.ErrorValue());
         motion.rootTravel = tracking;
-        AdmitPlatformDeparture(result, command, carry);
+        // Only a jump inherits velocity before free flight. Explicit detach skips carry and uses the start point.
+        if (result.jumpApplied)
+            ApplyPlatformTransfer(result, command.detachPlatformRequested ? carry.startLeaveVelocity : carry.leaveVelocity);
         if (const auto moved = ResolveDesiredDisplacement(impl, result, travelCommand, input, descriptor, motion); moved.HasError())
             return Result<CharacterMovementResult>::Failure(moved.ErrorValue());
+        // A zero combined path can still contain equal and opposite root and gameplay travel.
+        // Consume only the surviving projected share, never an unswept sub-threshold path or a solver stop.
+        if (result.termination == CharacterMovementTermination::Complete && motion.remaining == Math::Vec3{})
+            ConsumeRootTravel(motion, 1.0F);
         if (const auto feedback = FinishRootMotion(result, command, root, motion.rootTravel.value_or(SweepRootTravel{}).applied);
             feedback.HasError())
             return Result<CharacterMovementResult>::Failure(feedback.ErrorValue());

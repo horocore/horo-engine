@@ -131,6 +131,48 @@ TEST_CASE("Visual accessibility stays active across theme reload and restores bo
     CHECK(style.Colors[ImGuiCol_Text].x == 170.0F / 255.0F);
 }
 
+TEST_CASE("Token-only editor themes restore the packaged palette after high contrast", "[unit][editor][gui][theme][reload]") {
+    using namespace Horo::Editor;
+    Tests::HeadlessEditorGuiFixture imgui;
+    ScopedThemeDirectory directory;
+    constexpr auto typography = R"({"tokens":{"typography":{"body":22},"radii":{"control":4}}})";
+    const bool reload = GENERATE(true, false);
+    directory.Write("theme.json", reload ? R"({"colors":{"WindowBg":"#112233","Text":"#223344"}})" : typography);
+    auto &style = ImGui::GetStyle();
+    Theme::Apply(style, nullptr, directory.Path().string().c_str());
+    const auto background = style.Colors[ImGuiCol_WindowBg];
+    const auto text = style.Colors[ImGuiCol_Text];
+    const auto defaults = Theme::GetActiveTokens().colors;
+    const auto padding = style.FramePadding.x;
+    const auto custom = static_cast<int>(Theme::GetThemeList().size() - 1);
+    Theme::SelectThemeByIndex(reload ? custom : 2);
+    Theme::ApplyUiScale(100, 1.0F, 1.5F);
+    Theme::ApplyVisualPreferences({.highContrast = true, .reduceMotion = true});
+    if (reload) {
+        directory.Write("theme.json", typography);
+        Theme::ThemeEntry candidate;
+        REQUIRE(Theme::LoadThemeFromJson((directory.Path() / "theme.json").string().c_str(), candidate));
+        REQUIRE(Theme::ApplyReloadedTheme(std::move(candidate)));
+    } else {
+        Theme::SelectThemeByIndex(custom);
+    }
+    CHECK(Theme::GetActiveThemeIndex() == custom);
+    CHECK(Theme::Bg0().x == 0.0F);
+    CHECK(style.Colors[ImGuiCol_Text].x == 1.0F);
+    CHECK(Theme::GetActiveTokens().motion.reduceMotion);
+    CHECK(Theme::TextPx::Body() == 33.0F);
+    CHECK(style.FrameRounding == 6.0F);
+
+    Theme::ApplyVisualPreferences({});
+    CHECK(style.Colors[ImGuiCol_WindowBg].x == background.x);
+    CHECK(style.Colors[ImGuiCol_Text].x == text.x);
+    CHECK(Theme::Bg0().x == defaults.surfaceRoot.x);
+    CHECK(Theme::Text().x == defaults.textPrimary.x);
+    CHECK(Theme::Muted().x == defaults.textMuted.x);
+    CHECK(Theme::TextPx::Body() == 33.0F);
+    CHECK(style.FramePadding.x == padding * 1.5F);
+}
+
 TEST_CASE("Editor scale follows logical DPI without rescaling the framebuffer or compounding theme metrics", "[unit][editor][gui][theme]") {
     using namespace Horo::Editor;
     Tests::HeadlessEditorGuiFixture imgui;
@@ -174,6 +216,61 @@ TEST_CASE("Editor scale follows logical DPI without rescaling the framebuffer or
     CHECK(style.FramePadding.x == originalPadding);
     CHECK(style.MouseCursorScale == originalCursorScale);
     CHECK(Theme::TextPx::Label() == originalLabel);
+}
+
+TEST_CASE("Editor accessibility restores the original context after another theme is active", "[unit][editor][gui][theme]") {
+    using namespace Horo::Editor;
+    Tests::HeadlessEditorGuiFixture imgui;
+    auto *const original = ImGui::GetCurrentContext();
+    auto &style = ImGui::GetStyle();
+    Theme::Apply(style);
+    Theme::SelectThemeByIndex(2);
+    const auto background = style.Colors[ImGuiCol_WindowBg].x;
+    Theme::ApplyVisualPreferences({.highContrast = true, .reduceMotion = true});
+    Theme::ApplyUiScale(150, 1.0F);
+    const auto padding = style.FramePadding.x;
+
+    auto *const other = ImGui::CreateContext();
+    ImGui::SetCurrentContext(other);
+    CHECK(Theme::GetActiveTokens().sizes.uiScale == 1.0F);
+    Theme::Apply(ImGui::GetStyle());
+    Theme::ApplyUiScale(75, 1.0F);
+    ImGui::SetCurrentContext(original);
+    CHECK(Theme::GetActiveTokens().sizes.uiScale == 1.5F);
+    CHECK(Theme::GetActiveThemeIndex() == 2);
+    CHECK(Theme::GetVisualPreferences().highContrast);
+    CHECK(Theme::GetActiveTokens().motion.reduceMotion);
+    ImGui::DestroyContext(other);
+    Theme::ApplyVisualPreferences({});
+    Theme::ApplyUiScale(150, 1.0F);
+    CHECK(style.FramePadding.x == padding);
+    CHECK(style.Colors[ImGuiCol_WindowBg].x == background);
+    CHECK(Theme::Bg0().x == background);
+}
+
+TEST_CASE("Editor accessibility reapplies the typography floor when only the default font changes", "[unit][editor][gui][theme]") {
+    using namespace Horo::Editor;
+    Tests::HeadlessEditorGuiFixture imgui;
+    auto &io = ImGui::GetIO();
+    io.Fonts->Clear();
+    ImFontConfig config;
+    config.SizePixels = 24.0F;
+    auto *const large = io.Fonts->AddFontDefault(&config);
+    config.SizePixels = 13.0F;
+    auto *const small = io.Fonts->AddFontDefault(&config);
+    REQUIRE(io.Fonts->Build());
+    io.FontDefault = large;
+    Theme::Apply(ImGui::GetStyle());
+    Theme::ApplyUiScale(75, 1.0F);
+    const auto padding = ImGui::GetStyle().FramePadding.x;
+    CHECK(large->FontSize * io.FontGlobalScale == 18.0F);
+    io.FontDefault = small;
+    Theme::ApplyUiScale(75, 1.0F);
+    CHECK(small->FontSize * io.FontGlobalScale == 16.0F);
+    io.FontDefault = large;
+    Theme::ApplyUiScale(75, 1.0F);
+    CHECK(large->FontSize * io.FontGlobalScale == 18.0F);
+    CHECK(ImGui::GetStyle().FramePadding.x == padding);
 }
 
 TEST_CASE("Startup typography uses the configured font size before the atlas is built", "[unit][editor][gui][theme]") {
@@ -456,4 +553,25 @@ TEST_CASE("Custom source roles inherit the palette and reject malformed override
     REQUIRE(Theme::GetActiveTokens().sourceSyntax.keyword->x == syntax.keyword->x);
     Theme::SelectThemeByIndex(0);
     REQUIRE_FALSE(Theme::GetActiveTokens().sourceSyntax.keyword.has_value());
+}
+
+TEST_CASE("Native typography honors the effective atlas default and font multiplier", "[unit][editor][gui][theme][accessibility]") {
+    using namespace Horo::Editor;
+    Tests::HeadlessEditorGuiFixture imgui;
+    auto &io = ImGui::GetIO();
+    auto *const font = io.Fonts->Fonts.front();
+    REQUIRE(font->FontSize == 13.0F);
+    io.FontDefault = GENERATE(true, false) ? font : nullptr;
+    Theme::Apply(ImGui::GetStyle());
+    const auto padding = ImGui::GetStyle().FramePadding.x;
+    for (const float multiplier : {1.0F, 0.5F, 2.0F, 1.0F}) {
+        font->Scale = multiplier;
+        Theme::ApplyUiScale(100, 1.0F);
+        imgui.BeginFrame();
+        ImGui::Begin("Effective typography", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        CHECK(ImGui::GetFontSize() == std::max(16.0F, font->FontSize * multiplier));
+        CHECK(ImGui::GetStyle().FramePadding.x == padding);
+        ImGui::End();
+        imgui.EndFrame();
+    }
 }

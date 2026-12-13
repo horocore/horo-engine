@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace Horo::Network::ModeBindingTests {
     using TestSupport::Bytes;
@@ -24,7 +25,8 @@ namespace Horo::Network::ModeBindingTests {
     }
 
     inline void CompleteAdmission(const std::shared_ptr<PeerSessionLifecycle> &owner, const NetworkOperationGeneration generation,
-                                  ProtocolFeatureId additionalFeature = {}, ProtocolFeatureId snapshotFeature = {}) {
+                                  ProtocolFeatureId additionalFeature = {}, ProtocolFeatureId snapshotFeature = {},
+                                  ProtocolFeatureId ownershipFeature = {}) {
         const auto connection = owner->Connection();
         HandshakeSelection selected;
         selected.connection = connection;
@@ -46,6 +48,8 @@ namespace Horo::Network::ModeBindingTests {
             selected.transport.admittedDelivery[static_cast<std::size_t>(DeliveryPolicy::UnreliableUnordered)] = true;
             selected.transport.channelCount = 4;
         }
+        if (ownershipFeature.IsValid())
+            selected.features.values[selected.features.count++] = ownershipFeature;
         selected.transport.maximumMessageBytes = 1200;
         REQUIRE(owner->AcceptNegotiation(selected, 2).HasValue());
         AuthenticationResult authentication;
@@ -167,6 +171,10 @@ namespace Horo::Network::ModeBindingTests {
         }
 
         TransportCapabilities Capabilities() const noexcept override {
+            if (observeCapabilities)
+                observeCapabilities();
+            if (cancelOnCapabilities)
+                cancelOnCapabilities->RequestCancellation();
             TransportCapabilities caps;
             caps.revision = 3;
             caps.delivery[static_cast<std::size_t>(DeliveryPolicy::ReliableOrdered)] = TransportSupport::Available;
@@ -184,6 +192,8 @@ namespace Horo::Network::ModeBindingTests {
         }
 
         std::array<std::byte, 8192> sent;
+        std::optional<CancellationSource> cancelOnCapabilities;
+        std::function<void()> observeCapabilities;
         std::function<void(ConnectionHandle, std::span<const std::byte>)> observeSend;
         const std::uint64_t maximumMessageBytes;
         std::size_t size{};

@@ -121,6 +121,147 @@ namespace Horo::Terrain {
             }
         };
 
+        TEST_CASE("Terrain pending loads cannot spend another worker's peak or borrow a foliage slice", "[terrain][residency]") {
+            Fixture f;
+            const auto reservation = f.Admit(1, 10, 20);
+            const auto other = f.Admit(2, 10, 0);
+            const auto load = f.cache->BeginLoad(f.Key(), reservation, f.Allocation(), Bytes(10)).Value();
+            const auto before = f.authority.Context().revision;
+            RequireError(f.cache->BeginLoad(f.Key(1), reservation, f.Allocation(2), Bytes(1)),
+                         WST::WorldStreamingErrors::FeatureBudgetCapacityExceeded);
+            RequireError(f.cache->BeginLoad(f.Key(1), other, f.Allocation(2), Bytes(11)),
+                         WST::WorldStreamingErrors::FeatureBudgetCapacityExceeded);
+            auto forged = load;
+            forged.cost = Bytes(20);
+            auto bytes = std::vector<std::uint8_t>(20);
+            RequireError(f.cache->PrepareLoad(forged, std::move(bytes)), TerrainErrors::GenerationStale);
+            REQUIRE(bytes.size() == 20);
+            REQUIRE(f.cache->PrepareLoad(load, std::vector<std::uint8_t>(10)).HasValue());
+            REQUIRE(f.cache->CancelLoad(load).HasValue());
+            RequireError(f.cache->Insert(f.Key(1), reservation, f.Allocation(2), Bytes(1), std::vector<std::uint8_t>(1),
+                                         TerrainResidencyRetention::Cell),
+                         WST::WorldStreamingErrors::FeatureBudgetCapacityExceeded);
+            REQUIRE(f.authority.Context().revision == before);
+            REQUIRE(f.authority.SharedAssets().ChargedCount() == 0);
+            REQUIRE(f.cache->RetireLoad(load).HasValue());
+            const auto reader = f.Insert(reservation, 1, 2);
+            REQUIRE(f.cache->Read(reader).Value().front() == 2);
+            REQUIRE(f.authority.Used(Feature::Terrain, Axis::CpuResidentBytes).Value() == 20);
+        }
+
+        TEST_CASE("Terrain load cancellation fences late completion without retiring the retry", "[terrain][residency]") {
+            Fixture f({2, 4, 50});
+            const auto reservation = f.Admit();
+            const auto first = f.cache->BeginLoad(f.Key(), reservation, f.Allocation(), Bytes(10)).Value();
+            REQUIRE_FALSE(f.cache->IsDrained());
+            RequireError(f.cache->BeginLoad(f.Key(), reservation, f.Allocation(2), Bytes(10)), TerrainErrors::IdentityConflict);
+            RequireError(f.cache->CommitLoad(first, TerrainResidencyRetention::Cell), TerrainErrors::WorkNotReady);
+            REQUIRE(f.cache->CancelLoad(first).HasValue());
+            REQUIRE(f.cache->CancelLoad(first).HasValue());
+            RequireError(f.cache->BeginLoad(f.Key(), reservation, f.Allocation(), Bytes(10)), TerrainErrors::IdentityConflict);
+            const auto retry = f.cache->BeginLoad(f.Key(), reservation, f.Allocation(2), Bytes(10)).Value();
+            RequireError(f.cache->BeginLoad(f.Key(1), reservation, f.Allocation(3), Bytes(10)), TerrainErrors::CapacityExceeded);
+            auto late = std::vector<std::uint8_t>(10, 1);
+            RequireError(f.cache->PrepareLoad(first, std::move(late)), TerrainErrors::GenerationStale);
+            REQUIRE(late.size() == 10);
+            REQUIRE(f.cache->RetireLoad(first).HasValue());
+            RequireError(f.cache->RetireLoad(first), TerrainErrors::GenerationStale);
+            const auto before = f.authority.Context().revision;
+            auto forged = retry;
+            forged.key.capability = IdentityFrom<TerrainCapabilityRevision>(2);
+            RequireError(f.cache->PrepareLoad(forged, std::move(late)), TerrainErrors::GenerationStale);
+            RequireError(f.cache->CancelLoad(forged), TerrainErrors::GenerationStale);
+            REQUIRE(f.cache->PrepareLoad(retry, std::vector<std::uint8_t>(10, 2)).HasValue());
+            RequireError(f.cache->PrepareLoad(retry, std::move(late)), TerrainErrors::IdentityConflict);
+            RequireError(f.cache->Insert(f.Key(), reservation, f.Allocation(3), Bytes(10), std::move(late),
+                                         TerrainResidencyRetention::Cell),
+                         TerrainErrors::IdentityConflict);
+            REQUIRE(late.size() == 10);
+            RequireError(f.cache->Acquire(f.Key(), reservation, Bytes(), TerrainResidencyRetention::Cell), TerrainErrors::IdentityUnknown);
+            REQUIRE(f.authority.Context().revision == before);
+            REQUIRE(f.cache->EntryCount() == 0);
+            const auto committed = f.cache->CommitLoad(retry, TerrainResidencyRetention::Cell).Value();
+            f.readers.push_back(committed);
+            REQUIRE(f.cache->Read(committed).Value().front() == 2);
+            RequireError(f.cache->CommitLoad(retry, TerrainResidencyRetention::Cell), TerrainErrors::GenerationStale);
+            REQUIRE(f.authority.SharedAssets().ChargedCount() == 1);
+        }
+
+        TEST_CASE("Terrain replacement preserves old readers through preparation failure and explicit retirement", "[terrain][residency]") {
+            Fixture f;
+            const auto reservation = f.Admit();
+            const auto old = f.Insert(reservation);
+            const auto candidate = f.cache->BeginLoad(f.Key(0, 2), reservation, f.Allocation(2), Bytes(10)).Value();
+            auto oversized = std::vector<std::uint8_t>(11);
+            RequireError(f.cache->PrepareLoad(candidate, std::move(oversized)), TerrainErrors::CapacityExceeded);
+            REQUIRE(oversized.size() == 11);
+            RequireError(f.cache->PrepareLoad(candidate, {}), TerrainErrors::DescriptorInvalid);
+            REQUIRE(f.cache->PrepareLoad(candidate, std::vector<std::uint8_t>(10, 2)).HasValue());
+            REQUIRE(f.cache->CancelLoad(candidate).HasValue());
+            RequireError(f.cache->CommitLoad(candidate, TerrainResidencyRetention::Replacement), TerrainErrors::GenerationStale);
+            REQUIRE(f.cache->RetireLoad(candidate).HasValue());
+            REQUIRE(f.cache->CpuBytes() == 10);
+            REQUIRE(f.cache->Read(old).Value().front() == 1);
+            const auto retry = f.cache->BeginLoad(candidate.key, reservation, candidate.allocation, candidate.cost).Value();
+            REQUIRE(retry.request != candidate.request);
+            RequireError(f.cache->RetireLoad(candidate), TerrainErrors::GenerationStale);
+            REQUIRE(f.cache->PrepareLoad(retry, std::vector<std::uint8_t>(10, 3)).HasValue());
+            RequireError(f.cache->CommitLoad(retry, TerrainResidencyRetention::Count), TerrainErrors::DescriptorInvalid);
+            const auto replacement = f.cache->CommitLoad(retry, TerrainResidencyRetention::Replacement).Value();
+            f.readers.push_back(replacement);
+            REQUIRE(f.cache->CpuBytes() == 20);
+            REQUIRE(f.cache->Read(old).Value().front() == 1);
+            REQUIRE(f.cache->Release(old).HasValue());
+            REQUIRE(f.cache->EvictTo(0, 2).Value().releasedCpuBytes == 10);
+            REQUIRE(f.cache->Read(replacement).Value().front() == 3);
+        }
+
+        TEST_CASE("Foliage preparation rechecks WST cancellation before cache publication", "[terrain][residency]") {
+            Fixture f;
+            const auto reservation = f.Admit(1, 0, 20);
+            auto key = f.Key();
+            SerializedTerrainIdentity bytes{};
+            bytes.back() = 7;
+            key.payload = FoliageClusterId::Create(bytes).Value();
+            const auto load = f.cache->BeginLoad(key, reservation, f.Allocation(), Bytes(10)).Value();
+            REQUIRE(f.cache->PrepareLoad(load, std::vector<std::uint8_t>(10, 7)).HasValue());
+            REQUIRE(f.authority.Advance(f.authority.Context(), reservation, WST::StreamingCellOperationTransition::Cancel).HasValue());
+            const auto before = f.authority.Context().revision;
+            RequireError(f.cache->CommitLoad(load, TerrainResidencyRetention::Cell),
+                         WST::WorldStreamingErrors::FeatureBudgetLifecycleUnavailable);
+            REQUIRE(f.authority.Context().revision == before);
+            REQUIRE(f.cache->RetireLoad(load).HasValue());
+            RequireError(f.cache->BeginLoad(key, reservation, f.Allocation(), Bytes(10)),
+                         WST::WorldStreamingErrors::FeatureBudgetLifecycleUnavailable);
+            REQUIRE(f.cache->IsDrained());
+            REQUIRE(f.authority.SharedAssets().ChargedCount() == 0);
+            const auto successor = f.Admit(2, 0, 20);
+            const auto retry = f.cache->BeginLoad(key, successor, f.Allocation(), Bytes(10)).Value();
+            REQUIRE(f.cache->PrepareLoad(retry, std::vector<std::uint8_t>(10, 8)).HasValue());
+            const auto reader = f.cache->CommitLoad(retry, TerrainResidencyRetention::Cell).Value();
+            f.readers.push_back(reader);
+            REQUIRE(f.cache->Read(reader).Value().front() == 8);
+            REQUIRE(f.authority.Used(Feature::Terrain, Axis::CpuResidentBytes).Value() == 0);
+        }
+
+        TEST_CASE("Terrain shutdown waits for prepared and in-flight requests to retire", "[terrain][residency]") {
+            Fixture f;
+            const auto reservation = f.Admit();
+            const auto active = f.cache->BeginLoad(f.Key(), reservation, f.Allocation(), Bytes(10)).Value();
+            const auto prepared = f.cache->BeginLoad(f.Key(1), reservation, f.Allocation(2), Bytes(10)).Value();
+            REQUIRE(f.cache->PrepareLoad(prepared, std::vector<std::uint8_t>(10)).HasValue());
+            f.cache->BeginShutdown();
+            f.cache->BeginShutdown();
+            RequireError(f.cache->PrepareLoad(active, std::vector<std::uint8_t>(10)), TerrainErrors::LifecycleUnavailable);
+            RequireError(f.cache->CommitLoad(prepared, TerrainResidencyRetention::Cell), TerrainErrors::LifecycleUnavailable);
+            RequireError(f.cache->BeginLoad(f.Key(2), reservation, f.Allocation(3), Bytes(10)), TerrainErrors::LifecycleUnavailable);
+            REQUIRE(f.cache->RetireLoad(prepared).HasValue());
+            REQUIRE_FALSE(f.cache->IsDrained());
+            REQUIRE(f.cache->RetireLoad(active).HasValue());
+            REQUIRE(f.cache->IsDrained());
+            REQUIRE(f.authority.SharedAssets().ChargedCount() == 0);
+        }
+
         TEST_CASE("Terrain cache realizes exact reserved CPU capacity once across bounded reader leases", "[terrain][residency]") {
             Fixture f;
             const auto reservation = f.Admit();

@@ -12,6 +12,7 @@
 
 #include <functional>
 #include <utility>
+#include <variant>
 
 namespace Horo::Runtime {
     class SceneActivationCandidate;
@@ -82,7 +83,15 @@ namespace Horo::Application::Internal {
         Runtime::Ui::RuntimeUiInstanceId instance;
         Runtime::Ui::UiPresentationReceipt presentation;
         Runtime::Ui::UiHitTestSnapshot hit;
+        std::optional<std::uint64_t> headsetFrame; /**< Exact host frame for a successful headset receipt. */
     };
+
+    /** @brief An active canvas owns the World route while its native presentation is unavailable. */
+    struct RuntimeUiPaintWorldCanvasPending final {};
+
+    /** @brief World pointer ownership for one scene, with monostate representing no World canvas. */
+    using RuntimeUiPaintWorldPointerTarget =
+        std::variant<std::monostate, RuntimeUiPaintWorldCanvasPending, RuntimeUiPaintPresentedWorldCanvas>;
 
     /** @brief Bounded input submitted by the owner of an already admitted World pointer context. */
     struct RuntimeUiPaintWorldPointerBatch final {
@@ -98,11 +107,13 @@ namespace Horo::Application::Internal {
     class RuntimeUiPaintHeadsetCanvasReceipt final {
         friend class RuntimeUiPaintPort;
 
-        RuntimeUiPaintHeadsetCanvasReceipt(Runtime::Ui::UiPresentationReceipt receipt, Runtime::Ui::UiHitTestSnapshot hit)
-            : receipt_(std::move(receipt)), hit_(std::move(hit)) {}
+        RuntimeUiPaintHeadsetCanvasReceipt(Runtime::Ui::UiPresentationReceipt receipt, Runtime::Ui::UiHitTestSnapshot hit,
+                                           const std::uint64_t frame)
+            : receipt_(std::move(receipt)), hit_(std::move(hit)), frame_(frame) {}
 
         Runtime::Ui::UiPresentationReceipt receipt_;
         Runtime::Ui::UiHitTestSnapshot hit_;
+        std::uint64_t frame_;
     };
 
     /** @brief Complete safe-point source/derived/renderer preparation; only the trusted executable host supplies these resources. */
@@ -176,10 +187,11 @@ namespace Horo::Application::Internal {
         /** @brief Updates the exact game viewport metrics independently of the primary output and its safe area. */
         [[nodiscard]] Result<void> UpdateCameraOutput(Runtime::Ui::UiCanvasPixelExtent extent) const;
         /** @brief Admits one committed host preference for all active and subsequently attached UI sources.
-         * @param policy Complete immutable accessibility policy from one committed configuration revision.
+         * @param configured Complete policy with the configuration revision, including zero for the initial snapshot.
+         * @details The host maps configuration revisions to one-based UI revisions and rejects overflow before publication.
          * @return Original owner, stale, or invalid policy failure. No local snapshot changes until the derived update.
          */
-        [[nodiscard]] Result<void> UpdateVisualAccessibility(const Runtime::Ui::UiVisualPresentationPolicy &policy) const;
+        [[nodiscard]] Result<void> UpdateVisualAccessibility(const Runtime::Ui::UiVisualPresentationPolicy &configured) const;
         /** @brief Closes new source/render work and retains the stopped child until the canonical drain fence permits collection. */
         [[nodiscard]] Result<void> DetachSource() const;
         /** @brief Collects retired child/source resources only at explicit application quiescence; never waits for native completion. */
@@ -233,6 +245,11 @@ namespace Horo::Application::Internal {
          */
         [[nodiscard]] Result<std::optional<RuntimeUiPaintPresentedWorldCanvas>> ReadPresentedWorldCanvas(
             Runtime::SceneRuntimeId scene) const;
+        /** @brief Resolves World UI ownership before a pointer may reach a scene consumer.
+         * @param scene Exact current scene identity.
+         * @return The route's ownership and current presentation, or a lifecycle or identity error.
+         */
+        [[nodiscard]] Result<RuntimeUiPaintWorldPointerTarget> ReadWorldPointerTarget(Runtime::SceneRuntimeId scene) const;
         /** @brief Routes admitted World rays through the source's exact presented geometry and shared UI owners.
          * @param scene Exact active scene. @param batch Caller-owned input and ordered default output.
          * @param observer Synchronous gesture observer.

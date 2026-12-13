@@ -7,6 +7,16 @@
 
 namespace Horo::Audio {
     namespace {
+        static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+
+        /** @brief Keep measured zero, missing data and a repeated observation distinct. */
+        AudioProfilerSampleState State(const bool available, const bool fresh) noexcept {
+            using enum AudioProfilerSampleState;
+            if (!available)
+                return Unavailable;
+            return fresh ? Current : Stale;
+        }
+
         template <typename Enum> [[nodiscard]] constexpr std::size_t Index(const Enum value) noexcept {
             return static_cast<std::size_t>(value);
         }
@@ -31,7 +41,7 @@ namespace Horo::Audio {
     AudioMetrics::AudioMetrics(const std::uint64_t generation, const bool enabled) noexcept : ownerThread_(std::this_thread::get_id()) {
         current_.ownerGeneration = generation;
         current_.enabled = enabled && generation != 0;
-        published_ = current_;
+        publications_[reader_].snapshot = current_;
     }
 
     /** @copydoc AudioMetrics::IsCollecting */
@@ -68,8 +78,7 @@ namespace Horo::Audio {
                       current_.saturated);
         AddSaturating(current_.counters[Index(AudioMetricCounter::EventDuplicateTerminals)],
                       stats.duplicateTerminals - previous.duplicateTerminals, current_.saturated);
-        current_.gauges[Index(AudioMetricGauge::EventQueueDepth)] = stats.depth;
-        current_.gaugeAvailable[Index(AudioMetricGauge::EventQueueDepth)] = true;
+        SetGauge(AudioMetricGauge::EventQueueDepth, stats.depth);
         lastEventStats_ = stats;
         eventSourceGeneration_ = sourceGeneration;
         return true;
@@ -90,8 +99,7 @@ namespace Horo::Audio {
                                AudioMetricCounter::ExtractionRateLimited};
         for (std::size_t index = 0; index < deltas.size(); ++index)
             AddSaturating(current_.counters[Index(kinds[index])], deltas[index], current_.saturated);
-        current_.gauges[Index(AudioMetricGauge::ExtractionQueueDepth)] = stats.depth;
-        current_.gaugeAvailable[Index(AudioMetricGauge::ExtractionQueueDepth)] = true;
+        SetGauge(AudioMetricGauge::ExtractionQueueDepth, stats.depth);
         lastExtractionStats_ = stats;
         extractionSourceGeneration_ = sourceGeneration;
         return true;
@@ -135,8 +143,7 @@ namespace Horo::Audio {
         const std::uint64_t depth = static_cast<std::uint64_t>(stats.ingressDepth) + stats.callbackDepth;
         if (depth > MaximumAudioCommandSlots * 2ULL)
             return Invalid();
-        current_.gauges[Index(AudioMetricGauge::CommandQueueDepth)] = static_cast<double>(depth);
-        current_.gaugeAvailable[Index(AudioMetricGauge::CommandQueueDepth)] = true;
+        SetGauge(AudioMetricGauge::CommandQueueDepth, static_cast<double>(depth));
         return true;
     }
 
@@ -255,10 +262,8 @@ namespace Horo::Audio {
         highestMemorySourceGeneration_ = nextHighest;
         const std::array values{reserved, used, peak};
         const std::array kinds{AudioMetricGauge::MemoryReservedBytes, AudioMetricGauge::MemoryUsedBytes, AudioMetricGauge::MemoryPeakBytes};
-        for (std::size_t index = 0; index < values.size(); ++index) {
-            current_.gauges[Index(kinds[index])] = static_cast<double>(values[index]);
-            current_.gaugeAvailable[Index(kinds[index])] = true;
-        }
+        for (std::size_t index = 0; index < values.size(); ++index)
+            SetGauge(kinds[index], static_cast<double>(values[index]));
         return true;
     }
 
@@ -271,6 +276,7 @@ namespace Horo::Audio {
             return Invalid();
         current_.timings[Index(kind)] = seconds;
         ++current_.timingSequence[Index(kind)];
+        publications_[writer_].timings[Index(kind)] = true;
         return true;
     }
 
@@ -281,11 +287,18 @@ namespace Horo::Audio {
             return false;
         if (!Known(kind) || !std::isfinite(value) || value < 0.0)
             return Invalid();
-        if ((kind == StreamFillRatio || kind == BusPeakRatio || kind == BusRmsRatio) && value > 1.0)
+        // Bus amplitude can exceed nominal full scale before output limiting (ADR-063).
+        if (kind == StreamFillRatio && value > 1.0)
             return Invalid();
+        SetGauge(kind, value);
+        return true;
+    }
+
+    /** @copydoc AudioMetrics::SetGauge */
+    void AudioMetrics::SetGauge(const AudioMetricGauge kind, const double value) noexcept {
         current_.gauges[Index(kind)] = value;
         current_.gaugeAvailable[Index(kind)] = true;
-        return true;
+        publications_[writer_].gauges[Index(kind)] = true;
     }
 
     /** @copydoc AudioMetrics::ObserveFailure */
@@ -309,16 +322,75 @@ namespace Horo::Audio {
     bool AudioMetrics::Publish() noexcept {
         if (std::this_thread::get_id() != ownerThread_ || current_.closed || current_.revision == std::numeric_limits<std::uint64_t>::max())
             return false;
-        ++current_.revision;
-        const std::scoped_lock lock{publishedMutex_};
-        published_ = current_;
+        PublishProjection();
         return true;
+    }
+
+    /** @copydoc AudioMetrics::PublishProjection */
+    void AudioMetrics::PublishProjection() noexcept {
+        ++current_.revision;
+        publications_[writer_].snapshot = current_;
+        lastWritten_ = writer_;
+        // Release completes the written page. Acquire takes back a skipped page or the reader's former slot.
+        writer_ = exchange_.exchange(writer_ | Pending, std::memory_order_acq_rel) & ~Pending;
+        publications_[writer_].gauges.fill(false);
+        publications_[writer_].timings.fill(false);
+    }
+
+    /** @copydoc AudioMetrics::Latest */
+    const AudioMetrics::Publication &AudioMetrics::Latest() const noexcept {
+        // Only a serialized reader clears Pending. A concurrent writer can replace it only with a newer pending page.
+        if (exchange_.load(std::memory_order_acquire) & Pending)
+            reader_ = exchange_.exchange(reader_, std::memory_order_acq_rel) & ~Pending;
+        return publications_[reader_];
     }
 
     /** @copydoc AudioMetrics::Snapshot */
     AudioMetricSnapshot AudioMetrics::Snapshot() const noexcept {
-        const std::scoped_lock lock{publishedMutex_};
-        return published_;
+        // The control owner alone can recycle a page. Its last publication stays read-only until its next Publish.
+        AudioMetricSnapshot snapshot;
+        if (std::this_thread::get_id() == ownerThread_) {
+            snapshot = publications_[lastWritten_].snapshot;
+        } else {
+            const std::scoped_lock lock{readerMutex_};
+            snapshot = Latest().snapshot;
+        }
+        if (snapshot.closed)
+            snapshot.gauges.fill(0.0);
+        return snapshot;
+    }
+
+    /** @copydoc AudioMetrics::TryRefresh */
+    bool AudioMetrics::TryRefresh(AudioProfilerFrame &frame) const noexcept {
+        std::unique_lock lock{readerMutex_, std::try_to_lock};
+        if (!lock)
+            return false;
+        const auto publication = Latest();
+        lock.unlock();
+        const auto &snapshot = publication.snapshot;
+        const bool same = frame.ownerGeneration == snapshot.ownerGeneration && frame.revision <= snapshot.revision;
+        const bool advanced = snapshot.revision && (!same || snapshot.revision > frame.revision);
+        const bool live = advanced && snapshot.enabled && !snapshot.closed;
+        const auto losses = [&](const AudioMetricCounter counter) {
+            const auto next = snapshot.counters[Index(counter)];
+            const auto prior = frame.counters[Index(counter)];
+            return same && prior <= next ? next - prior : next;
+        };
+        frame.extractionDrops = losses(AudioMetricCounter::ExtractionDrops);
+        frame.eventDrops = losses(AudioMetricCounter::EventTelemetryDrops);
+        frame.skippedPublications = same && frame.revision && advanced ? snapshot.revision - frame.revision - 1 : 0;
+        frame.ownerGeneration = snapshot.ownerGeneration;
+        frame.revision = snapshot.revision;
+        frame.counters = snapshot.counters;
+        frame.invalidObservations = snapshot.invalidObservations;
+        frame.saturated = snapshot.saturated;
+        frame.enabled = snapshot.enabled;
+        frame.closed = snapshot.closed;
+        for (std::size_t i = 0; i < frame.gauges.size(); ++i)
+            frame.gauges[i] = {snapshot.gauges[i], State(snapshot.gaugeAvailable[i], live && publication.gauges[i])};
+        for (std::size_t i = 0; i < frame.timings.size(); ++i)
+            frame.timings[i] = {snapshot.timings[i], State(snapshot.timingSequence[i] != 0, live && publication.timings[i])};
+        return true;
     }
 
     /** @copydoc AudioMetrics::Close */
@@ -330,13 +402,7 @@ namespace Horo::Audio {
         if (current_.revision == std::numeric_limits<std::uint64_t>::max())
             return false;
         current_.closed = true;
-        for (std::size_t index = 0; index < AudioMetricGaugeCount; ++index) {
-            if (current_.gaugeAvailable[index])
-                current_.gauges[index] = 0.0;
-        }
-        ++current_.revision;
-        const std::scoped_lock lock{publishedMutex_};
-        published_ = current_;
+        PublishProjection();
         return true;
     }
 }  // namespace Horo::Audio

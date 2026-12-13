@@ -91,6 +91,39 @@ namespace Horo::WorldStreaming {
             RequireError(planner->Plan(), WorldStreamingErrors::SourceLifecycleUnavailable);
         }
 
+        TEST_CASE("Replaying an older partition publication preserves the current preload registration and pinned plan",
+                  "[world_streaming][source_planner][lifecycle]") {
+            const auto fixture = Partition(2);
+            auto registry = WorldPartitionRegistry::Create(Id<WorldPartitionRegistryId>(2), fixture.Binding().owner, {4, 4}).Value();
+            const auto publish = [&](const std::uint64_t revision) {
+                auto descriptor = WorldPartitionDescriptor::Create({}, World(), {Point(0), Point(199, 199, 99)}, *fixture.Grid(),
+                                                                   fixture.Layers(), fixture.Cells(), {2, 4, 32})
+                                      .Value();
+                REQUIRE(registry->Publish(std::move(descriptor), Id<WorldPartitionRegistryRevision>(revision)).HasValue());
+                return registry->Snapshot().Value();
+            };
+            const auto older = publish(1);
+            const auto current = publish(2);
+            auto planner = Planner(older);
+            REQUIRE(planner->ReplacePartition(current, Environment()).HasValue());
+            auto request = Source(1, StreamingSourceIntent::Preload);
+            request.retention = StreamingRetention::Pinned;
+            auto owner = planner->Register(request).Value();
+            const auto revision = Finish(*planner).revision;
+
+            RequireError(planner->ReplacePartition(older, Environment()), WorldStreamingErrors::PartitionRegistryStale);
+            RequireError(planner->ReplacePartition(current, Environment()), WorldStreamingErrors::PartitionRegistryStale);
+            const auto plan = planner->Plan().Value();
+            REQUIRE(plan.partition == current.Binding());
+            REQUIRE(plan.revision == revision);
+            REQUIRE(plan.cells.size() == 2);
+            REQUIRE(plan.cells.front().pinnedFloor == request.residency);
+            REQUIRE(plan.contributions.size() == 2);
+            REQUIRE(plan.contributions.front().source.owner == owner.Owner());
+            request.revision = Id<StreamingSourceRevision>(2);
+            REQUIRE(owner.Replace(request).HasValue());
+        }
+
         TEST_CASE("Runtime grid layer profile platform and gameplay tag filters fail closed without source substitution",
                   "[world_streaming][source_planner][filters]") {
             auto planner = Planner(Partition());
@@ -129,6 +162,49 @@ namespace Horo::WorldStreaming {
             REQUIRE(owner.Replace(request).HasValue());
             REQUIRE(planner->ReplaceEnvironment(Environment(6)).HasValue());
             REQUIRE(Finish(*planner).contributions.empty());
+        }
+
+        TEST_CASE("A stale travel clock cannot revive expired readiness for overlapping preload pins",
+                  "[world_streaming][source_planner][travel][lifecycle]") {
+            const auto partition = Partition();
+            auto config = Config();
+            config.limits.sourceVisitsPerFrame = 1;
+            auto planner = StreamingSourcePlanner::Create(config, partition, Environment()).Value();
+            auto request = Source(1, StreamingSourceIntent::Preload, 0, 99);
+            request.retention = StreamingRetention::Pinned;
+            auto first = planner->Register(request).Value();
+            request.id = Id<StreamingSourceId>(2);
+            auto second = planner->Register(request).Value();
+            const auto plan = Finish(*planner);
+            REQUIRE(plan.cells.size() == 1);
+            REQUIRE(plan.contributions.size() == 2);
+            REQUIRE(plan.cells.front().pinnedFloor == StreamingDesiredResidency::Loaded);
+            const auto &world = partition.Binding().owner;
+            const std::array facts{StreamingTravelResidencyFact{
+                {world.partition, world.epoch, plan.cells.front().cell.cell, Id<StreamingGeneration>(1)}, StreamingCellState::Resident}};
+            StreamingTravelResidencyEvidence evidence{partition.Binding(), 1, 1'000, facts};
+            REQUIRE(planner->PollTravel(first, request.revision, evidence, 1'000, 10).Value() == StreamingTravelReadiness::Ready);
+
+            const auto now = 1'000 + config.limits.maximumPlanAgeMilliseconds + 1;
+            REQUIRE_FALSE(planner->Service(now).Value().published);
+            RequireError(planner->Plan(), WorldStreamingErrors::PartitionRegistryUnavailable);
+            RequireError(planner->PollTravel(first, request.revision, evidence, 1'000, 10), WorldStreamingErrors::PartitionRegistryStale);
+            evidence = {partition.Binding(), 2, now, facts};
+            REQUIRE(planner->PollTravel(second, request.revision, evidence, now, 10).Value() == StreamingTravelReadiness::Pending);
+
+            REQUIRE(first.Close().HasValue());
+            RequireError(planner->PollTravel(first, request.revision, evidence, now, 10), WorldStreamingErrors::SourceOwnerStale);
+            const auto retained = Finish(*planner, now);
+            REQUIRE(retained.cells.size() == 1);
+            REQUIRE(retained.contributions.size() == 1);
+            REQUIRE(retained.contributions.front().source.owner == second.Owner());
+            REQUIRE(retained.cells.front().pinnedFloor == StreamingDesiredResidency::Loaded);
+            REQUIRE(planner->PollTravel(second, request.revision, evidence, now, 10).Value() == StreamingTravelReadiness::Ready);
+            REQUIRE(second.Close().HasValue());
+            const auto released = Finish(*planner, now);
+            REQUIRE(released.contributions.empty());
+            REQUIRE(released.cells.size() == 1);
+            REQUIRE_FALSE(released.cells.front().pinnedFloor.has_value());
         }
 
         TEST_CASE("Travel readiness requires fresh actual destination residency independently of desired activation",

@@ -74,7 +74,12 @@ namespace Horo::Character::Detail {
         return Result<void>::Success();
     }
 
-    /** @brief Preserves admission error precedence while checking resident state and nonrevoked queue conflicts. */
+    /** @brief A frozen Scene command still owns its sequence even if its producer has since been revoked. */
+    [[nodiscard]] bool RetainsReservation(const CharacterQueuedMovement &queued, std::uint64_t frozenTick) noexcept {
+        return queued.request.tick == frozenTick || !queued.revocation.IsCancellationRequested();
+    }
+
+    /** @brief Preserves admission error precedence while checking resident state and retained queue conflicts. */
     [[nodiscard]] Result<void> ValidateLockedAdmission(const auto &impl, const CharacterMovementRequest &request) {
         if (const auto routing = ValidateLockedCommandRouting(impl, request); routing.HasError())
             return routing;
@@ -83,8 +88,9 @@ namespace Horo::Character::Detail {
             return Result<void>::Failure(record.ErrorValue());
         if (const auto mutation = ValidateCommandMutationState(*record.Value(), request); mutation.HasError())
             return mutation;
-        if (std::ranges::any_of(impl.fastPath.Commands(), [&request](const CharacterQueuedMovement &queued) {
-            return !queued.revocation.IsCancellationRequested() && ConflictsWithQueuedCommand(queued.request, request);
+        const auto frozen = impl.frozenSceneTick.load();
+        if (std::ranges::any_of(impl.fastPath.Commands(), [&request, frozen](const CharacterQueuedMovement &queued) {
+            return RetainsReservation(queued, frozen) && ConflictsWithQueuedCommand(queued.request, request);
         }))
             return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid));
         return Result<void>::Success();
@@ -136,6 +142,11 @@ namespace Horo::Character::Detail {
         bool retained_{};
     };
 
+    /** @brief Identifies the final replacement for one controller in sorted command scratch. */
+    [[nodiscard]] bool IsFinalCommand(const auto &commands, const std::size_t index) noexcept {
+        return index + 1 == commands.size() || commands[index + 1].request.controller != commands[index].request.controller;
+    }
+
     /** @brief Validates a frozen frame completely before queue or controller publication changes. */
     [[nodiscard]] Result<void> ValidateFrozenCommands(auto &impl) {
         for (std::size_t index = 0; index < impl.fastPath.CommandScratch().size(); ++index) {
@@ -147,6 +158,11 @@ namespace Horo::Character::Detail {
             const auto record = impl.controllers.ResolveMutable(command.controller);
             if (record.HasError())
                 return Result<void>::Failure(record.ErrorValue());
+            // A Scene-only root packet can advance the source after a future command was queued.
+            if (IsFinalCommand(commands, index)) {
+                if (const auto current = ValidateCommandMutationState(*record.Value(), command); current.HasError())
+                    return current;
+            }
             if (command.sequence <= record.Value()->lastSequence)
                 return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid));
             if (index != 0 && commands[index - 1].request.controller == command.controller &&
@@ -169,15 +185,73 @@ namespace Horo::Character::Detail {
         impl.closedTick.store(tick);
     }
 
+    /** @brief Reclaims cancelled intents under the queue lock without changing a retained Scene frame. */
+    void DiscardRevokedCommands(auto &impl) noexcept {
+        const auto frozen = impl.frozenSceneTick.load();
+        std::erase_if(impl.fastPath.Commands(), [frozen](const CharacterQueuedMovement &queued) {
+            return !RetainsReservation(queued, frozen);
+        });
+        impl.pendingCommands.store(static_cast<std::uint32_t>(impl.fastPath.Commands().size()));
+    }
+
+    /** @brief Requires every sequence in the journal, including commands superseded in the same tick. */
+    [[nodiscard]] Result<void> ValidateRecordedCommands(const auto &impl, std::uint64_t tick,
+                                                        std::span<const CharacterMovementRequest> commands) {
+        const CharacterMovementRequest *prior{};
+        for (const auto &command : commands) {
+            if (command.tick != tick)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid, "Movement belongs to a different tick."));
+            if (auto valid = ValidateAdmissionRequest(impl, command); valid.HasError())
+                return valid;
+            if (auto routed = ValidateLockedCommandRouting(impl, command); routed.HasError())
+                return routed;
+            const auto record = impl.controllers.Resolve(command.controller);
+            if (record.HasError())
+                return Result<void>::Failure(record.ErrorValue());
+            if (auto state = ValidateCommandMutationState(*record.Value(), command); state.HasError())
+                return state;
+            const auto previous =
+                prior && prior->controller == command.controller ? prior->sequence : impl.closedSequences[command.controller.slot.index];
+            if (command.sequence <= previous)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid, "Duplicate or stale movement sequence."));
+            if (command.sequence - previous != 1)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid, "Missing movement sequence."));
+            prior = &command;
+        }
+        return Result<void>::Success();
+    }
+
+    /** @brief Freezes an immutable journal frame without mixing in producer arrivals or discarding live work. */
+    [[nodiscard]] Result<void> FreezeRecordedFrame(auto &impl, const CharacterFixedTickInput &input,
+                                                   std::span<const CharacterMovementRequest> commands) {
+        if (const auto targets = ValidatePlatformTargets(impl, input); targets.HasError())
+            return targets;
+        const auto queueLock = impl.synchronization.LockCommands();
+        DiscardRevokedCommands(impl);
+        if (!impl.fastPath.Commands().empty())
+            return Result<void>::Failure(MakeError(CharacterErrors::InvalidState, "Movement replay requires an empty live queue."));
+        if (commands.size() > impl.settings.Values().work.maximumCommandsPerTick)
+            return Result<void>::Failure(MakeError(CharacterErrors::CapacityExceeded));
+        if (auto valid = ValidateRecordedCommands(impl, input.tick, commands); valid.HasError())
+            return valid;
+        auto &scratch = impl.fastPath.CommandScratch();
+        scratch.clear();
+        for (const auto &command : commands)
+            scratch.push_back({command});
+        if (auto valid = ValidateFrozenCommands(impl); valid.HasError())
+            return valid;
+        // The recorded frame has no live entries against which a future producer could check sequence order.
+        // Close all admissions until the ordinary Scene commit or abort releases the fence.
+        impl.frozenSceneTick.store(std::numeric_limits<std::uint64_t>::max());
+        return Result<void>::Success();
+    }
+
     /** @brief Canonicalizes the eligible frame and freezes it to producers under the queue lock. */
     [[nodiscard]] Result<void> FreezeCommandFrame(auto &impl, const CharacterFixedTickInput &input, const bool retainForScene = false) {
         if (const auto targets = ValidatePlatformTargets(impl, input); targets.HasError())
             return targets;
         const auto queueLock = impl.synchronization.LockCommands();
-        std::erase_if(impl.fastPath.Commands(), [](const CharacterQueuedMovement &queued) {
-            return queued.revocation.IsCancellationRequested();
-        });
-        impl.pendingCommands.store(static_cast<std::uint32_t>(impl.fastPath.Commands().size()));
+        DiscardRevokedCommands(impl);
         if (std::ranges::any_of(impl.fastPath.Commands(), [&input](const CharacterQueuedMovement &queued) {
             return queued.request.tick < input.tick;
         }))
@@ -264,25 +338,11 @@ namespace Horo::Character::Detail {
         return Result<void>::Success();
     }
 
-    /** @brief Checks one post-tick position against the fixed Character movement envelope. */
-    [[nodiscard]] Result<void> ValidateMovementPosition(const auto &impl, const Math::Vec3 previous, const Math::Vec3 candidate) {
-        if (!Math::IsFinite(candidate) || std::abs(candidate.x) > Physics::MaximumPhysicsLocalHalfExtentMeters ||
-            std::abs(candidate.y) > Physics::MaximumPhysicsLocalHalfExtentMeters ||
-            std::abs(candidate.z) > Physics::MaximumPhysicsLocalHalfExtentMeters)
-            return Result<void>::Failure(
-                MakeError(CharacterErrors::PlacementInvalid, "Character movement result is outside the Physics local-origin envelope."));
-        const auto squared = static_cast<double>(Math::LengthSquared(candidate - previous));
-        if (const auto maximum = static_cast<double>(impl.settings.Values().work.maximumDisplacementMetersPerTick);
-            !std::isfinite(squared) || squared > maximum * maximum)
-            return Result<void>::Failure(
-                MakeError(CharacterErrors::PlacementInvalid, "Character movement result exceeds its fixed-tick displacement bound."));
-        return Result<void>::Success();
-    }
-
     /** @brief Validates and owns one completed movement result after its resolver-specific checks. */
     [[nodiscard]] Result<CharacterMovementResult> FinalizeMovementResult(const auto &impl, CharacterMovementResult result,
                                                                          const Math::Vec3 previousPosition) {
-        if (const auto valid = ValidateMovementPosition(impl, previousPosition, result.finalPosition); valid.HasError())
+        const auto maximum = impl.settings.Values().work.maximumDisplacementMetersPerTick;
+        if (const auto valid = ValidatePlacementDisplacement(previousPosition, result.finalPosition, maximum); valid.HasError())
             return Result<CharacterMovementResult>::Failure(valid.ErrorValue());
         return Result<CharacterMovementResult>::Success(std::move(result));
     }
@@ -366,6 +426,9 @@ namespace Horo::Character::Detail {
                 MakeError(CharacterErrors::PlacementInvalid, "Movement result changed the controller up axis."));
         if (const auto valid = ValidateCharacterMovementResult(result, descriptor); valid.HasError())
             return Result<CharacterMovementResult>::Failure(valid.ErrorValue());
+        if (input.observer.movementResult && result.rootMotion && !PreservesRootEndpoint(command.rootMotion->delta, *result.rootMotion))
+            return Result<CharacterMovementResult>::Failure(
+                MakeError(CharacterErrors::RequestInvalid, "Root feedback does not preserve the requested endpoint."));
         return FinalizeMovementResult(impl, std::move(result), previous.position);
     }
 
@@ -410,8 +473,11 @@ namespace Horo::Character::Detail {
         auto shape = ResolveShapeChange(impl, command, capturedInput, previous.publication, descriptor, previous.capsule, previous.stance);
         if (shape.HasError())
             return Result<CharacterShapeMovementCandidate>::Failure(shape.ErrorValue());
-        if (shape.Value().status == CharacterShapeChangeStatus::Applied && input.query.bodyPoseFrame &&
-            Math::LengthSquared(carryDisplacement) > 0.0F && !SameCapsule(previous.capsule, shape.Value().effectiveCapsule)) {
+        // A platform can tilt around the rider's root without translating it, changing clearance for the resized capsule.
+        const auto &frame = input.query.bodyPoseFrame;
+        const bool endpointChanged = frame && (frame->sourcePose != frame->predictedPose || carryDisplacement != Math::Vec3{});
+        if (shape.Value().status == CharacterShapeChangeStatus::Applied && endpointChanged &&
+            !SameCapsule(previous.capsule, shape.Value().effectiveCapsule)) {
             auto transported = previous.publication;
             transported.position += carryDisplacement;
             shape = ResolveShapeChange(impl, command, input, transported, descriptor, previous.capsule, previous.stance);
@@ -429,14 +495,16 @@ namespace Horo::Character::Detail {
 
     /** @brief Completes typed detach outcomes without transferring velocity from a stale or blocked support. */
     void FinalizePlatformDeparture(CharacterMovementResult &movement, const CharacterMovementRequest &command,
-                                   const CharacterPlatformCarry &carry, const Math::Vec3 previousGravity, const Math::Vec3 up) {
-        if (!command.detachPlatformRequested && !movement.platformCarryRejected && !(carry.stale && !movement.platformAttached))
+                                   const CharacterPlatformCarry &carry, const Math::Vec3 up) {
+        const bool stale = carry.continuity != PlatformContinuity::Continuous;
+        if (!command.detachPlatformRequested && !movement.platformCarryRejected && !(stale && !movement.platformAttached))
             return;
         ClearGroundEvidence(movement, up);
         movement.platformAttachmentChange =
-            carry.stale ? CharacterPlatformAttachmentChange::Stale : CharacterPlatformAttachmentChange::Detached;
-        if (command.detachPlatformRequested && movement.termination == CharacterMovementTermination::Complete)
-            movement.gravityVelocityMetersPerSecond = previousGravity + carry.startLeaveVelocity;
+            stale ? CharacterPlatformAttachmentChange::Stale : CharacterPlatformAttachmentChange::Detached;
+        // Non-jump detach transfers only into next tick, preserving the solver's actual airborne continuation.
+        if (command.detachPlatformRequested && !movement.jumpApplied && carry.predicted)
+            ApplyPlatformTransfer(movement, carry.startLeaveVelocity);
     }
 
     /** @brief Stages shape clearance and resolves movement with the candidate capsule before any publication. */
@@ -465,25 +533,23 @@ namespace Horo::Character::Detail {
             return Result<CharacterMovementResult>::Failure(resolved.ErrorValue());
         CharacterMovementResult movement = std::move(resolved).Value();
         movement.shapeChange = candidate.change;
-        if (candidate.geometryChanged && !input.query.sweep) {
+        // A fresh probe may select a replacement generation, but cannot renew the stale binding in this tick.
+        const bool staleSupport = carry.Value().continuity == PlatformContinuity::DiscontinuousPose && previous.platformAttachment &&
+                                  SamePlatformBase(*previous.platformAttachment, movement);
+        if (staleSupport || (candidate.geometryChanged && !input.query.sweep)) {
             ClearGroundEvidence(movement, descriptor.up);
         }
         if (const auto attachment = ResolveValidatedPlatformAttachment(impl, movement, framedInput, descriptor, previous.platformAttachment,
                                                                        carry.Value().predicted);
             attachment.HasError())
             return Result<CharacterMovementResult>::Failure(attachment.ErrorValue());
-        FinalizePlatformDeparture(movement, command, carry.Value(), previous.gravityVelocity, descriptor.up);
+        FinalizePlatformDeparture(movement, command, carry.Value(), descriptor.up);
         // Derive facts from the final support state, including geometry revalidation.
         if (previous.publication.grounded != movement.grounded)
             movement.groundTransition = movement.grounded ? CharacterGroundTransition::Landed : CharacterGroundTransition::LeftGround;
         else
             movement.groundTransition = CharacterGroundTransition::None;
         return FinalizeResolvedMovement(impl, std::move(movement), descriptor, previous.publication.position);
-    }
-
-    /** @brief Identifies the final replacement for one controller in sorted command scratch. */
-    [[nodiscard]] bool IsFinalCommand(const auto &commands, const std::size_t index) noexcept {
-        return index + 1 == commands.size() || commands[index + 1].request.controller != commands[index].request.controller;
     }
 
     /** @brief Builds and validates one immutable post-tick publication candidate. */
@@ -685,8 +751,8 @@ namespace Horo::Character::Detail {
         return Result<void>::Success();
     }
 
-    /** @brief Resolves and commits one fixed-tick frame without exposing mutable pipeline storage. */
-    [[nodiscard]] Result<std::uint32_t> ApplyCommandFrame(auto &impl, const CharacterFixedTickInput &input) {
+    /** @brief Resolve and validate without replacing any published controller before the phase observer runs. */
+    [[nodiscard]] Result<std::uint32_t> PrepareCommandFrame(auto &impl, const CharacterFixedTickInput &input) {
         const auto resolved = ResolveCommandFrame(impl, input);
         if (resolved.HasError())
             return Result<std::uint32_t>::Failure(resolved.ErrorValue());
@@ -694,8 +760,6 @@ namespace Horo::Character::Detail {
         const auto publicationLock = impl.synchronization.LockPublication();
         if (const auto valid = PreflightCommandFrame(impl, input.tick); valid.HasError())
             return Result<std::uint32_t>::Failure(valid.ErrorValue());
-        if (const auto committed = CommitPreflightedFrame(impl, input.tick); committed.HasError())
-            return Result<std::uint32_t>::Failure(committed.ErrorValue());
         return resolved;
     }
 

@@ -322,6 +322,54 @@ namespace Horo::Input {
         CHECK(builder.Consume(43) == GameplayInputFrame{.tick = 43});
     }
 
+    TEST_CASE("Omitting a collected action withdraws only its own pending contribution", "[unit][input][collection]") {
+        Fixture fixture;
+        const ActionDescriptor interact{ActionId{"play.interact"}, ActionValueType::Digital, InputContextId{"play"}, false, {}};
+        const std::array actions{fixture.action, interact};
+        REQUIRE(fixture.router.SetActionMap({fixture.action, interact}).HasValue());
+        const auto port = fixture.router.ActionCollectionForPlayer(fixture.context, 0).Value();
+        auto registered = port.RegisterSource(actions);
+        REQUIRE(registered.HasValue());
+        auto primary = std::move(registered).Value();
+        auto peer = fixture.Source(port);
+        GameplayInputFrameBuilder builder{{}, {}, fixture.action.id, interact.id};
+        bool peerPressed = false;
+        bool keyboardPressed = false;
+        SECTION("Only the withdrawn source pressed jump") {}
+        SECTION("Both sources pressed jump") {
+            peerPressed = true;
+        }
+        SECTION("The keyboard also pressed jump") {
+            keyboardPressed = true;
+        }
+        const auto begin = [&](const FrameNumber frame, const bool space) {
+            fixture.collector.BeginFrame(frame);
+            fixture.collector.SetKey(Key::Space, space);
+            auto opened = port.Begin(fixture.collector.Commit());
+            REQUIRE(opened.HasValue());
+            return std::move(opened).Value();
+        };
+        auto first = begin(1, keyboardPressed);
+        constexpr std::array both{pressed.front(), CollectedActionValue{1, 1.0F, 0.0F, true}};
+        constexpr std::array released{CollectedActionValue{0, 0.0F, 0.0F, true}};
+        REQUIRE(first.Append(primary, both).HasValue());
+        REQUIRE(first.Append(peer, peerPressed ? pressed : released).HasValue());
+        REQUIRE(first.Commit().HasValue());
+        builder.Capture(fixture.router, fixture.context, 0);
+
+        // No tick yet. Primary still supplies interact, but omits jump. An explicit release preserves an earlier tap.
+        auto second = begin(2, false);
+        constexpr std::array interactReleased{CollectedActionValue{1, 0.0F, 0.0F, true}};
+        REQUIRE(second.Append(primary, interactReleased).HasValue());
+        REQUIRE(second.Append(peer, released).HasValue());
+        REQUIRE(second.Commit().HasValue());
+        builder.Capture(fixture.router, fixture.context, 0);
+        const auto command = builder.Consume(41);
+        CHECK(command.jumpPressed == (peerPressed || keyboardPressed));
+        CHECK(command.interactPressed);
+        CHECK(builder.Consume(42) == GameplayInputFrame{.tick = 42});
+    }
+
     TEST_CASE("A canceled candidate cannot preserve pre-suspension gameplay commands", "[unit][input][collection]") {
         Fixture fixture;
         const auto port = fixture.Port();

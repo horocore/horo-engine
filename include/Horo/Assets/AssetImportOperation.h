@@ -8,6 +8,7 @@
 #include "Horo/Assets/AssetImportMetadata.h"
 #include "Horo/Assets/AssetImporter.h"
 #include "Horo/Foundation/CancellationToken.h"
+#include "Horo/Foundation/ErrorCode.h"
 #include "Horo/Foundation/Paths.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/Foundation/TransparentString.h"
@@ -83,6 +84,14 @@ namespace Horo::Assets {
         int assetIdStrategy{0};             /**< 0=New GUID, 1=Stable hash. */
         bool createMetaSidecar{true};       /**< Create .meta sidecar alongside asset. */
         bool overwriteWithoutPrompt{false}; /**< Skip conflict check, overwrite existing. */
+        std::uint64_t preparationRevision{}; /**< Admission identity of the current attempt, zero before the first import. */
+        std::shared_ptr<const Error> preparationError; /**< Original typed failure shared by snapshots of this attempt. */
+
+        /** @brief Discards a failed attempt and its presentation diagnostics when settings change or preparation restarts. */
+        void ClearPreparationDiagnostics() noexcept {
+            preparationError.reset();
+            diagnostics.clear();
+        }
     };
 
     /** @brief Bounded snapshot of one import operation, safe for UI consumption. */
@@ -204,7 +213,7 @@ namespace Horo::Assets {
         [[nodiscard]] Result<AssetImportSnapshot> ImportSingleItem(std::size_t index, const CancellationToken &cancellation);
 
         /**
-         * @brief Replaces the serialized importer settings for one queued item.
+         * @brief Replaces changed settings and invalidates only this item's prepared result and in-flight work.
          * @param index Queue index to update.
          * @param settings Settings keyed by importer descriptor ID.
          * @return Updated snapshot, or a typed error when @p index is invalid.
@@ -228,6 +237,7 @@ namespace Horo::Assets {
             AssetImportOperation *operation;
             std::string_view operationId;
             std::size_t itemIndex;
+            std::uint64_t preparationRevision;
         };
 
         /**
@@ -242,21 +252,19 @@ namespace Horo::Assets {
 
         /**
          * @brief Projects one bounded provider progress update into the published snapshot.
-         * @param operationId Operation identity captured before provider entry.
-         * @param index Queue index being imported.
+         * @param progress Operation, item and attempt identities captured before provider entry.
          * @param completedUnits Completed provider work units.
          * @param totalUnits Non-zero total provider work units.
          * @param message Optional bounded provider phase detail.
          */
-        void ReportProgress(std::string_view operationId, std::size_t index, std::uint64_t completedUnits, std::uint64_t totalUnits,
+        void ReportProgress(const ProgressContext &progress, std::uint64_t completedUnits, std::uint64_t totalUnits,
                             std::string_view message);
 
         [[maybe_unused]] JobSystem &jobs_;  // NOSONAR(cpp:S1068) Retained for asynchronous job execution parity
         std::shared_ptr<const AssetImporterCatalogSnapshot> catalog_;
-        mutable std::mutex mutex_; /**< Protects snapshot_, revision_, and cancelled_ across worker/UI threads. */
+        mutable std::mutex mutex_; /**< Protects snapshot_ and revision_ across worker/UI threads. */
         AssetImportSnapshot snapshot_;
         std::uint64_t revision_{0};
-        bool cancelled_{false};
     };
 
 }  // namespace Horo::Assets

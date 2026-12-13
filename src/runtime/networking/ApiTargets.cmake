@@ -12,6 +12,8 @@ add_library(HoroNetworkApi STATIC
         ${CMAKE_CURRENT_LIST_DIR}/api/NetworkMetricTelemetry.cpp
         ${CMAKE_CURRENT_LIST_DIR}/api/NetworkMetricTransport.cpp
         ${CMAKE_CURRENT_LIST_DIR}/api/NetworkObjectIdentity.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/api/NetworkSchemaManifest.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/api/NetworkSchemaSerializers.cpp
         ${CMAKE_CURRENT_LIST_DIR}/api/NetworkTargetCapabilities.cpp
         ${CMAKE_CURRENT_LIST_DIR}/api/NetworkTargetManifest.cpp
         ${CMAKE_CURRENT_LIST_DIR}/api/NetworkTargetManifestErrors.cpp

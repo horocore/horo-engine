@@ -1,5 +1,8 @@
+#include "Horo/Network/NetworkSchemaManifest.h"
 #include "Horo/Network/NetworkTargetCapabilities.h"
 #include "NetworkProjectSettingsTestSupport.h"
+#include "NetworkSchemaTestSupport.h"
+#include "ReplicationDescriptorTestSupport.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -8,75 +11,147 @@
 namespace {
     using namespace Horo::Network;
 
-    NetworkProjectSettings MakeProject() {
-        auto input = DefaultNetworkProjectSettings(NetworkProjectSettingsId::Create(10).Value()).Value();
-        input.supportedRoles = NetworkProjectRoleSet::Standalone | NetworkProjectRoleSet::Client | NetworkProjectRoleSet::ListenServer |
-                               NetworkProjectRoleSet::DedicatedServer;
-        input.transport.requirement = NetworkProjectTransportRequirement::Required;
-        input.transport.capabilities.requiredDelivery[static_cast<std::size_t>(DeliveryPolicy::ReliableOrdered)] = true;
-        input.transport.capabilities.requiredChannels = 2;
-        input.transport.capabilities.requiredMaximumMessageBytes = 1024;
-        return NetworkProjectSettings::Create(input).Value();
+    using namespace Horo::Network::TestSupport::Manifest;
+
+    TEST_CASE("Required wire features are canonical and gate the selected package version", "[network][schema]") {
+        WireFixture wire;
+        wire.families[0].versions.maximum = {1, 1};
+        const auto first = TestSupport::WireIdentity<ProtocolFeatureId>(1);
+        const auto second = TestSupport::WireIdentity<ProtocolFeatureId>(2);
+        std::array<FeatureIdentityDescriptor, 2> features{{{wire.policy.protocol, first, {1, 0}}, {wire.policy.protocol, second, {1, 1}}}};
+        std::array required{first, second};
+        const NetworkSchemaDeclarations input{{wire.families, wire.messages, features, {}},
+                                              {wire.codecs, {}},
+                                              wire.capture,
+                                              {},
+                                              {},
+                                              required};
+        const auto schema = NetworkWireSchema::Build(input).Value();
+        std::ranges::reverse(required);
+        CHECK(schema.Digest() == NetworkWireSchema::Build(input).Value().Digest());
+        Fixture fixture(schema.HandshakeFingerprint());
+        auto project = ParseNetworkProjectSettings(SerializeNetworkProjectSettings(fixture.project)).Value();
+        project.protocol.supportedVersions = wire.families[0].versions;
+        fixture.project = NetworkProjectSettings::Create(project).Value();
+        fixture.product.protocol = fixture.inventory.protocol = fixture.host.protocol = project.protocol;
+        REQUIRE(fixture.Assess().Admitted());
+        CHECK(schema.Manifest(wire.Candidate(fixture)).HasError());
+        fixture.selection.protocolVersion = {1, 1};
+        CHECK(schema.Manifest(wire.Candidate(fixture)).HasValue());
+        required[0] = required[1];
+        CHECK(NetworkWireSchema::Build(input).HasError());
+        required[0] = TestSupport::WireIdentity<ProtocolFeatureId>(3);
+        CHECK(NetworkWireSchema::Build(input).HasError());
     }
 
-    TransportCapabilities Capabilities() {
-        TransportCapabilities capabilities;
-        capabilities.revision = 1;
-        capabilities.delivery[static_cast<std::size_t>(DeliveryPolicy::ReliableOrdered)] = TransportSupport::Available;
-        capabilities.maximumChannels = 4;
-        capabilities.maximumMessageBytes = 4096;
-        return capabilities;
+    TEST_CASE("Schema comparison diagnoses stable field identities and separates serializer changes", "[network][schema]") {
+        WireFixture wire;
+        auto schema = TestSupport::Schema();
+        const auto capture = [&] {
+            wire.inventory.declarations = {{schema}};
+            wire.capture = ReplicationMetadataCapture::Build(wire.inventory, std::array{schema}, std::array{schema.owner}).Value();
+        };
+        capture();
+        std::array adapters{ReplicationSerializerDescriptor{.valueType = TestSupport::ValueType(1),
+                                                            .codec = TestSupport::Codec(1),
+                                                            .owner = schema.owner,
+                                                            .valueKind = ReplicationValueKind::SignedInteger,
+                                                            .quantization = {},
+                                                            .maximumEncodedBytes = 8,
+                                                            .maximumElementCount = 1}};
+        REQUIRE(wire.Build().HasError());
+        const auto first = wire.Build(adapters).Value();
+        adapters[0].valueKind = ReplicationValueKind::UnsignedInteger;
+        CHECK(first.Compare(wire.Build(adapters).Value()).kind == NetworkSchemaMismatch::Serializer);
+        schema.fields[0].condition = ReplicationCondition::OwnerOnly;
+        capture();
+        const auto second = wire.Build(adapters).Value();
+        CHECK(first.Compare(second) == NetworkSchemaDifference{NetworkSchemaMismatch::Field, 10, 1});
+        CHECK(second.Compare(first) == first.Compare(second));
+        wire.capture = ReplicationMetadataCapture::Build(wire.inventory, {}, {}).Value();
+        REQUIRE(wire.Build().HasError());
     }
 
-    struct Fixture final {
-        NetworkProjectSettings project = MakeProject();
-        NetworkProductCapabilityManifest product{};
-        NetworkTargetPackageInventory inventory{};
-        NetworkTargetHostFacts host{};
-        NetworkTargetRequirements requirements{};
-        NetworkTargetSelection selection{};
+    TEST_CASE("A client transport contract must also fit its selected authority provider", "[network][schema]") {
+        WireFixture wire;
+        const auto schema = wire.Build().Value();
+        Fixture client(schema.HandshakeFingerprint()), server(schema.HandshakeFingerprint());
+        server.selection.role = NetworkProjectRole::ListenServer;
+        auto policy = ParseNetworkProjectSettings(SerializeNetworkProjectSettings(client.project)).Value();
+        policy.transport.capabilities.requiredChannels = 4;
+        client.project = NetworkProjectSettings::Create(policy).Value();
+        server.product.providers[0].capabilities.maximumChannels = 2;
+        server.inventory.providers[0] = server.product.providers[0];
+        server.host.providers[0].capabilities.maximumChannels = 2;
+        const auto a = wire.Candidate(client), b = wire.Candidate(server);
+        const auto left = schema.Manifest(a), right = schema.Manifest(b);
+        REQUIRE(left.HasValue());
+        REQUIRE(right.HasValue());
+        CHECK(CompareNetworkSchemaManifests(schema, a, left.Value(), schema, b, right.Value()).Value().kind ==
+              NetworkSchemaMismatch::Provider);
+    }
 
-        Fixture() {
-            const auto provider = NetworkTransportProviderId::Create(7).Value();
-            product.build = NetworkProductBuildId::Create(100).Value();
-            product.revision = NetworkProductCapabilityRevision::Create(1).Value();
-            product.platform = NetworkTargetPlatform::Linux;
-            product.supportedRoles = project.SupportedRoles();
-            product.includesNetworkRuntime = true;
-            product.profile = project.Profile().id;
-            product.profileRevision = project.Profile().revision;
-            product.protocol = project.Protocol();
-            product.providerCount = 1;
-            product.providers[0] = {provider, std::uint32_t{1} << static_cast<std::uint8_t>(NetworkTargetPlatform::Linux), Capabilities()};
-            inventory.build = product.build;
-            inventory.platform = product.platform;
-            inventory.supportedRoles = product.supportedRoles;
-            inventory.includesNetworkRuntime = true;
-            inventory.protocol = product.protocol;
-            inventory.providerCount = 1;
-            inventory.providers[0] = product.providers[0];
-            host.revision = NetworkHostCapabilityRevision::Create(2).Value();
-            host.platform = product.platform;
-            host.supportedRoles = product.supportedRoles;
-            host.networkRuntimeInstalled = true;
-            host.protocol = product.protocol;
-            host.providerCount = 1;
-            host.providers[0] = {provider, true, true, true, Capabilities()};
-            requirements.requiredRoles = NetworkProjectRoleSet::Client;
-            requirements.requiredProvider = provider;
-            selection.role = NetworkProjectRole::Client;
-            selection.provider = provider;
-            selection.protocolVersion = {.major = 1, .minor = 0};
-            selection.expectedBuild = product.build;
-            selection.expectedProductRevision = product.revision;
-            selection.expectedHostRevision = host.revision;
-            selection.expectedProjectRevision = project.Revision();
-        }
+    TEST_CASE("Wire schema sorts codecs and isolates protocol incompatibility from build identity", "[network][schema]") {
+        WireFixture wire;
+        const auto first = wire.Build().Value();
+        std::ranges::reverse(wire.messages);
+        std::ranges::reverse(wire.codecs);
+        const auto second = wire.Build().Value();
+        REQUIRE(first.Digest() == second.Digest());
+        REQUIRE(first.Compare(second).kind == NetworkSchemaMismatch::None);
+        std::uint64_t token{};
+        for (auto byte : std::span{first.Digest().bytes}.first(8))
+            token = token * 256 + byte;
+        CHECK(token == first.HandshakeFingerprint());
+        ++wire.codecs[1].maximumPayloadBytes;
+        const auto changed = wire.Build().Value();
+        CHECK(first.Compare(changed).kind == NetworkSchemaMismatch::Protocol);
+        CHECK(first.HandshakeFingerprint() != changed.HandshakeFingerprint());
+        wire.codecs[0] = wire.codecs[1];
+        CHECK(wire.Build().HasError());
+        wire = WireFixture{};
+        wire.capture.reset();
+        CHECK(wire.Build().HasError());
+    }
 
-        NetworkTargetAssessment Assess() const {
-            return AssessNetworkTarget(project, product, inventory, host, requirements, selection);
-        }
-    };
+    TEST_CASE("Promotion revalidates exact network artifacts without rebuilding or trusting supplied JSON", "[network][schema]") {
+        WireFixture wire;
+        const auto schema = wire.Build().Value();
+        Fixture client(schema.HandshakeFingerprint()), server(schema.HandshakeFingerprint());
+        server.product.build = server.inventory.build = server.selection.expectedBuild = NetworkProductBuildId::Create(200).Value();
+        server.selection.role = NetworkProjectRole::DedicatedServer;
+        auto a = wire.Candidate(client);
+        auto b = wire.Candidate(server);
+        b.candidate.bytes[0] = 3;
+        b.archive.bytes[0] = 4;
+        const auto left = schema.Manifest(a);
+        const auto right = schema.Manifest(b);
+        REQUIRE(left.HasValue());
+        REQUIRE(right.HasValue());
+        REQUIRE(left.Value() != right.Value());
+        const auto compare = [&] {
+            return CompareNetworkSchemaManifests(schema, a, left.Value(), schema, b, right.Value());
+        };
+        CHECK(compare().Value().kind == NetworkSchemaMismatch::None);
+        CHECK(CompareNetworkSchemaManifests(schema, a, left.Value(), schema, a, left.Value()).Value().kind == NetworkSchemaMismatch::Role);
+        CHECK(CompareNetworkSchemaManifests(schema, a, left.Value() + " ", schema, b, right.Value()).HasError());
+        b.archive.bytes[0]++;
+        CHECK(compare().HasError());
+        b.archive.bytes[0]--;
+        b.candidate.bytes[0]++;
+        CHECK(compare().HasError());
+        b.candidate.bytes[0]--;
+        b.cookedReplication = {};
+        CHECK(schema.Manifest(b).HasError());
+        b.cookedReplication = wire.capture->Fingerprint();
+        server.host.providers[0].installed = false;
+        CHECK(schema.Manifest(b).HasError());
+        server.host.providers[0].installed = true;
+        REQUIRE(compare().HasValue());
+        const auto legacy = TestSupport::LegacyNetworkSettingsDocument(client.project, TestSupport::LegacyNetworkSettingsVersion::Two);
+        client.project = NetworkProjectSettings::Create(ParseNetworkProjectSettings(legacy.dump()).Value()).Value();
+        CHECK(schema.Manifest(a).HasError());
+    }
 
     TEST_CASE("Network target admits explicit client listen and dedicated roles without renderer tier", "[unit][network][target]") {
         Fixture fixture;
@@ -285,6 +360,26 @@ namespace {
         fixture = Fixture{};
         fixture.product.profileRevision = NetworkProjectProfileRevision::Create(2).Value();
         REQUIRE(fixture.Assess().diagnostic.capability == NetworkTargetCapabilityKind::ProjectProfile);
+    }
+
+    TEST_CASE("Legacy product provider order parses and canonicalizes by identity without changing selection", "[unit][network][target]") {
+        Fixture fixture;
+        const auto encoded = SerializeNetworkProductCapabilityManifest(fixture.product);
+        REQUIRE(encoded.HasValue());
+        auto legacy = nlohmann::json::parse(encoded.Value());
+        auto &providers = legacy.at("providers");
+        const auto first = providers.at(0).at("id").get<std::uint64_t>();
+        auto other = providers.at(0);
+        other["id"] = first + 1;
+        providers.insert(providers.begin(), other);
+        const auto migrated = ParseNetworkProductCapabilityManifest(legacy.dump());
+        REQUIRE(migrated.HasValue());
+        const auto canonical = SerializeNetworkProductCapabilityManifest(migrated.Value());
+        REQUIRE(canonical.HasValue());
+        auto expected = legacy;
+        std::swap(expected["providers"][0], expected["providers"][1]);
+        CHECK(canonical.Value() == expected.dump());
+        CHECK(migrated.Value().providers.front().id.Value() == first + 1);
     }
 
     TEST_CASE("Product manifest is closed bounded and deterministic for packaging automation", "[unit][network][target]") {

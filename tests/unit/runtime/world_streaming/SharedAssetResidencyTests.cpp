@@ -1,10 +1,13 @@
+#include "Horo/Assets/AssetPayloadCache.h"
 #include "Horo/WorldStreaming/SharedAssetResidency.h"
 #include "Horo/WorldStreaming/WorldStreamingErrors.h"
 #include "WorldStreamingTestUtils.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 namespace Horo::WorldStreaming {
@@ -148,6 +151,74 @@ namespace Horo::WorldStreaming {
             REQUIRE(old.State() == SharedAssetResidencyState::Closed);
             REQUIRE(CpuCharge(replacement) == 60);
             REQUIRE(replacement.Release(newLease).HasValue());
+        }
+
+        TEST_CASE("Repeated world replacement isolates delayed asset retirement with identical content and charge numbers",
+                  "[unit][world_streaming][shared_asset][qualification]") {
+            struct DrainingWorld final {
+                SharedAssetResidencyLedger ledger;
+                SharedAssetRetirement retirement;
+                Assets::AssetPayloadLease reader;
+                Assets::AssetPayloadRetainedBytes retained;
+
+                /** @brief Drain the original host only after its last external reader releases the payload. */
+                void Finish() {
+                    REQUIRE(ledger.State() == SharedAssetResidencyState::Draining);
+                    REQUIRE(retained.Bytes() > 0);
+                    REQUIRE(CpuCharge(ledger) == retained.Bytes());
+                    reader = {};
+                    REQUIRE(retained.Bytes() == 0);
+                    REQUIRE(ledger.AcknowledgeRetired(retirement).HasValue());
+                    REQUIRE(CpuCharge(ledger) == 0);
+                    REQUIRE(ledger.State() == SharedAssetResidencyState::Closed);
+                }
+            };
+
+            std::optional<DrainingWorld> previous;
+            const std::array<std::byte, 64> payload{};
+            const auto provider = IdentityFrom<StreamingRuntimeServiceId>(7);
+            for (std::uint64_t epoch = 1; epoch <= 64; ++epoch) {
+                CAPTURE(epoch);
+                auto cache = Assets::AssetPayloadCache::Create(1, 128).Value();
+                auto cellPin = cache->Admit(payload).Value();
+                auto reader = cache->Admit(payload).Value();  // Independent pin that outlives both consumers.
+                REQUIRE(cellPin.SharesAllocationWith(reader));
+                const auto retained = cache->ObserveRetainedPayloadBytes();
+                const auto bytes = retained.Bytes();
+                REQUIRE(bytes >= payload.size());
+                auto ledger = Ledger(epoch, epoch, {1, 2, Cost(bytes)});
+                const auto cell = Acquire(ledger, Key(), bytes, Consumer(1, std::nullopt, epoch)).Value();
+                const auto service = Acquire(ledger, Key(), bytes, Consumer(1, provider, epoch)).Value();
+                REQUIRE(service.charge == cell.charge);
+                REQUIRE(CpuCharge(ledger) == bytes);
+                REQUIRE(ledger.CancelAttempt(cell.consumer.fence).HasValue());
+                REQUIRE(ledger.Release(cell).HasValue());
+                cellPin = {};
+                RequireError(ledger.BeginRetire(Key(), cell.charge), WorldStreamingErrors::SharedAssetLifecycleUnavailable);
+                RequireError(Acquire(ledger, Key(2), bytes, Consumer(2, std::nullopt, epoch)),
+                             WorldStreamingErrors::SharedAssetCapacityExceeded);
+                REQUIRE(ledger.Release(service).HasValue());
+                const auto retirement = ledger.BeginRetire(Key(), service.charge).Value();
+                ledger.BeginShutdown();
+                cache.reset();
+
+                // Both ledgers are retiring the same logical content. Only the host lifetime distinguishes their tickets.
+                if (previous) {
+                    REQUIRE(previous->retirement.key == retirement.key);
+                    REQUIRE(previous->retirement.charge == retirement.charge);
+                    REQUIRE(previous->retirement.owner != retirement.owner);
+                    REQUIRE(previous->reader.Digest() == reader.Digest());
+                    REQUIRE_FALSE(previous->reader.SharesAllocationWith(reader));
+                    previous->Finish();
+                    RequireError(ledger.AcknowledgeRetired(previous->retirement), WorldStreamingErrors::SharedAssetStale);
+                    REQUIRE(ledger.State() == SharedAssetResidencyState::Draining);
+                    REQUIRE(CpuCharge(ledger) == bytes);
+                    REQUIRE(retained.Bytes() == bytes);
+                }
+                previous.emplace(std::move(ledger), retirement, std::move(reader), retained);
+            }
+            REQUIRE(previous.has_value());
+            previous->Finish();
         }
 
         TEST_CASE("Moving shared asset authority closes moved-from admission", "[unit][world_streaming][shared_asset]") {

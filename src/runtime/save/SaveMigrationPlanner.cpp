@@ -373,11 +373,20 @@ namespace Horo::Runtime::SaveMigrationDetail {
         return ComputeSha256(Bytes(canonical));
     }
 
-    Sha256Digest RouteIdentity(const SaveMigrationPlan &plan) {
-        std::string canonical{"Horo.SaveMigrationRoute.v2"};
+    Sha256Digest RouteIdentity(const SaveMigrationPlan &plan, const SaveMigrationSource &source) {
+        std::string canonical{"Horo.SaveMigrationRoute.v3"};
         AppendVersion(canonical, plan.sourceArchiveFormat.Value());
         AppendVersion(canonical, plan.sourceSaveSchema.Value());
         AppendVersion(canonical, plan.sourceProductCompatibility.Value());
+        // Bind the inventory used for planning, including opaque preservation evidence. Archive framing,
+        // gameplay payloads and known records staged after consent do not determine the route.
+        AppendCount(canonical, source.participants.size());
+        for (const auto &participant : source.participants) {
+            AppendText(canonical, participant.participant.Value());
+            AppendVersion(canonical, participant.schemaVersion.Value());
+            canonical.push_back(participant.required ? '\x01' : '\x00');
+            AppendCount(canonical, participant.preservedChunks.size());
+        }
         AppendVersion(canonical, plan.targetArchiveFormat.Value());
         AppendVersion(canonical, plan.targetSaveSchema.Value());
         AppendVersion(canonical, plan.targetProductCompatibility.Value());
@@ -428,7 +437,7 @@ namespace Horo::Runtime::SaveMigrationDetail {
         }
         if (const auto result = ValidateRequiredParticipants(source, support); result.HasError())
             return Result<SaveMigrationPlan>::Failure(result.ErrorValue());
-        plan.routeIdentity = RouteIdentity(plan);
+        plan.routeIdentity = RouteIdentity(plan, source);
         return Result<SaveMigrationPlan>::Success(std::move(plan));
     }
 }  // namespace Horo::Runtime::SaveMigrationDetail

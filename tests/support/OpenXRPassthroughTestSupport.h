@@ -11,6 +11,7 @@ namespace Horo::Tests::OpenXR {
         static inline PassthroughScript *active{};
         XrResult createResult{XR_SUCCESS};
         XrResult resumeResult{XR_SUCCESS};
+        XrResult pauseResult{XR_SUCCESS};
         bool failLayerDestroy{};
         bool liveFeature{};
         bool liveLayer{};
@@ -85,9 +86,10 @@ namespace Horo::Tests::OpenXR {
             CHECK(feature == NativeHandle<XrPassthroughFB>(29));
             CHECK(active->liveFeature);
             CHECK(active->running);
-            active->running = false;
             ++active->pauses;
-            return XR_SUCCESS;
+            if (active->pauseResult == XR_SUCCESS)
+                active->running = false;
+            return active->pauseResult;
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL DestroyLayer(XrPassthroughLayerFB layer) {

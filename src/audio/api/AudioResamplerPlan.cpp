@@ -1,9 +1,11 @@
 #include "Horo/Audio/AudioResamplerPlan.h"
 
 #include "Horo/Audio/AudioErrors.h"
+#include "Horo/Audio/AudioFormat.h"
 
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace Horo::Audio {
     namespace {
@@ -24,14 +26,8 @@ namespace Horo::Audio {
         bool ValidShape(const AudioResamplerDescriptor &descriptor) {
             return descriptor.stage <= AudioResamplerStage::MixToDevice && descriptor.quality <= AudioResamplerQuality::Sinc64 &&
                    ValidRate(descriptor.inputRate) && ValidRate(descriptor.outputRate) && descriptor.channels > 0 &&
-                   descriptor.channels <= 64 && descriptor.maximumOutputFrames > 0 && descriptor.maximumOutputFrames <= 16'384;
-        }
-
-        /** @brief Compare fully computed requirements with caller-owned reservations. */
-        bool FitsBudget(const AudioResamplerBudget &required, const AudioResamplerBudget &budget) {
-            return required.maximumSampleProducts <= budget.maximumSampleProducts &&
-                   required.maximumHistoryBytes <= budget.maximumHistoryBytes &&
-                   required.maximumLookAheadFrames <= budget.maximumLookAheadFrames;
+                   descriptor.channels <= MaximumAudioChannels && descriptor.maximumOutputFrames > 0 &&
+                   descriptor.maximumOutputFrames <= 16'384;
         }
     }  // namespace
 
@@ -54,9 +50,18 @@ namespace Horo::Audio {
             .maximumHistoryBytes = channels * taps * sizeof(float),
             .maximumLookAheadFrames = taps / 2,
         };
-        if (!FitsBudget(required, budget)) {
-            return Result<AudioResamplerPlan>::Failure(MakeError(AudioErrors::ResamplerBudgetExceeded));
-        }
+        // The order is stable when several dimensions are exhausted by the selected quality.
+        const auto reject = [](DiagnosticCode dimension, const std::uint64_t needed, const std::uint64_t available) {
+            return Result<AudioResamplerPlan>::Failure(
+                AudioErrors::BudgetFailure(AudioErrors::ResamplerBudgetExceeded, std::move(dimension), needed, available));
+        };
+        if (required.maximumSampleProducts > budget.maximumSampleProducts)
+            return reject(DiagnosticCode{"audio.budget.resampler_products"}, required.maximumSampleProducts, budget.maximumSampleProducts);
+        if (required.maximumHistoryBytes > budget.maximumHistoryBytes)
+            return reject(DiagnosticCode{"audio.budget.resampler_history_bytes"}, required.maximumHistoryBytes, budget.maximumHistoryBytes);
+        if (required.maximumLookAheadFrames > budget.maximumLookAheadFrames)
+            return reject(DiagnosticCode{"audio.budget.resampler_lookahead_frames"}, required.maximumLookAheadFrames,
+                          budget.maximumLookAheadFrames);
         return Result<AudioResamplerPlan>::Success(AudioResamplerPlan{descriptor, step, taps, required});
     }
 

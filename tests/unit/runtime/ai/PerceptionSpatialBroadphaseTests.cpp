@@ -117,6 +117,38 @@ namespace Horo::AI {
             CHECK(snapshot.Value()->Query(query).Value().count == 0);
         }
 
+        TEST_CASE("Perception broadphase narrows listener layers before spending candidate slots", "[unit][ai][perception][spatial]") {
+            auto scene = MakeScene(3);
+            const auto view = scene->View();
+            auto listener = Listener(Entity(view, 1));
+            listener.filtering.mask = 0b101;
+            const std::array sources{Source(Entity(view, 2), 1000, 0b110), Source(Entity(view, 3), 2000, 0b001)};
+            PerceptionSpatialBroadphase broadphase;
+            const auto snapshot = broadphase.Publish(view, 1, std::span{&listener, 1}, sources);
+            REQUIRE(snapshot.HasValue());
+            auto query = SightQuery(listener.entity);
+            query.maximumCandidates = 1;
+            query.visibleLayers = 0b011;
+            const auto selected = snapshot.Value()->Query(query);
+            REQUIRE(selected.HasValue());
+            REQUIRE(selected.Value().count == 1);
+            CHECK(selected.Value().candidates.front().entity == sources[1].entity);
+            CHECK_FALSE(selected.Value().truncated);
+
+            query.visibleLayers = 0b010;
+            const auto disjoint = snapshot.Value()->Query(query);
+            REQUIRE(disjoint.HasValue());
+            CHECK(disjoint.Value().count == 0);
+            CHECK(disjoint.Value().examinedSources == 0);
+
+            query.visibleLayers = 0b100;
+            const auto allowed = snapshot.Value()->Query(query);
+            REQUIRE(allowed.HasValue());
+            REQUIRE(allowed.Value().count == 1);
+            CHECK(allowed.Value().candidates.front().entity == sources[0].entity);
+            CHECK(allowed.Value().candidates.front().layers == sources[0].layers);
+        }
+
         TEST_CASE("Perception broadphase publishes spawn and despawn together at the safe point", "[unit][ai][perception][spatial]") {
             auto scene = MakeScene(2);
             const auto before = scene->View();
@@ -294,18 +326,38 @@ namespace Horo::AI {
             PerceptionSpatialBroadphase broadphase;
             const auto first = broadphase.Publish(firstView, 1, std::span{&firstListener, 1}, std::span{&firstSource, 1});
             REQUIRE(first.HasValue());
-            auto secondScene = MakeScene(2, 88);
+            auto replacementId = std::uint64_t{88};
+            SECTION("the replacement has a different runtime ID") {}
+            SECTION("the replacement reuses the numeric runtime ID") {
+                replacementId = firstView.RuntimeId().value;
+            }
+            auto secondScene = MakeScene(2, replacementId);
             const auto secondView = secondScene->View();
+            REQUIRE_FALSE(firstView.SameIncarnation(secondView));
+            CHECK(broadphase.CurrentFor(firstView) == first.Value());
+            CHECK_FALSE(broadphase.CurrentFor(secondView));
             const auto secondListener = Listener(Entity(secondView, 1));
             const auto secondSource = Source(Entity(secondView, 2), 2'000);
             const auto second = broadphase.Publish(secondView, 1, std::span{&secondListener, 1}, std::span{&secondSource, 1});
             REQUIRE(second.HasValue());
+            CHECK_FALSE(broadphase.CurrentFor(firstView));
+            CHECK(broadphase.CurrentFor(secondView) == second.Value());
+            CHECK_FALSE(first.Value()->ReadPolicyAuthorization()->IsCurrent());
+            CHECK(second.Value()->ReadPolicyAuthorization()->IsCurrent());
+            ExpectError(broadphase.Publish(secondView, 1, std::span{&secondListener, 1}, std::span{&secondSource, 1}),
+                        AIErrors::PerceptionSpatialStale);
             firstScene.reset();
             CHECK(second.Value()->Scene() == secondView.RuntimeId());
             ExpectError(first.Value()->Query(SightQuery(firstListener.entity)), AIErrors::PerceptionSpatialStale);
             CHECK(first.Value()->ListenerPosition(firstListener.entity).Value() == firstListener.position);
-            ExpectError(second.Value()->ListenerPosition(firstListener.entity), AIErrors::PerceptionSpatialInvalid);
-            ExpectError(second.Value()->Query(SightQuery(firstListener.entity)), AIErrors::PerceptionSpatialInvalid);
+            const auto admitted = second.Value()->Query(SightQuery(secondListener.entity));
+            REQUIRE(admitted.HasValue());
+            REQUIRE(admitted.Value().count == 1);
+            CHECK(admitted.Value().candidates.front().position == secondSource.position);
+            if (firstView.RuntimeId() != secondView.RuntimeId()) {
+                ExpectError(second.Value()->ListenerPosition(firstListener.entity), AIErrors::PerceptionSpatialInvalid);
+                ExpectError(second.Value()->Query(SightQuery(firstListener.entity)), AIErrors::PerceptionSpatialInvalid);
+            }
         }
     }  // namespace
 }  // namespace Horo::AI

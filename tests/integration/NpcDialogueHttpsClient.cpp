@@ -175,6 +175,8 @@ namespace {
             grant.fields = duplicateFields;
         if (mode == "approval-after-drain")
             approval.RequestCancellation();
+        if (mode == "replacement-grant-after-drain")
+            grant.lifetime = {};
         static_cast<void>(scene.Drain(timeline, grant));
         return timeline.Cues().size() == 1 && timeline.Cues().front().cue.id == sound;
     }
@@ -189,7 +191,7 @@ namespace {
         if (!PublishCaption(scene, grant, deadline + 1s))
             return 8;
         if (mode == "disable-after-drain" || mode == "cancel-after-drain" || mode == "grant-after-drain" ||
-            mode == "malformed-grant-after-drain" || mode == "approval-after-drain")
+            mode == "malformed-grant-after-drain" || mode == "approval-after-drain" || mode == "replacement-grant-after-drain")
             return CheckVisibleWithdrawal(scene, runtime, owner, turn, grant, mode, approval) ? 0 : 19;
         if (!WithdrawTurn(runtime, owner, turn, mode))
             return 14;

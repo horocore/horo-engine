@@ -182,6 +182,30 @@ namespace Horo::Animation {
         CHECK(EncodeGraphAnimationPayload(*fixture.program, payloads.inputs).HasError());
     }
 
+    TEST_CASE("Graph cook rejects stale clip bindings after same-identity skeleton replacement", "[animation][cooked][payload]") {
+        Test::Instance::Prepared original(Test::Instance::Blended());
+        Test::Instance::Prepared replacement(Test::Instance::Blended(), 7, false, Test::Instance::SocketSkeleton());
+        Payloads previous(*original.skeleton, original.compileClips);
+        Payloads current(*replacement.skeleton, replacement.compileClips);
+        REQUIRE(previous.skeleton.asset == current.skeleton.asset);
+        REQUIRE(previous.skeleton.bytes != current.skeleton.bytes);
+        REQUIRE(previous.clips.size() == 2);
+        const auto valid = Take(EncodeGraphAnimationPayload(*replacement.program, current.inputs));
+
+        for (const auto &stale : previous.clips) {
+            auto mixed = current.inputs;
+            const auto entry = std::ranges::find(mixed, stale.asset, [](const auto &input) {
+                return input.metadata.id;
+            });
+            REQUIRE(entry != mixed.end());
+            entry->payload = stale.bytes;
+            const auto rejected = EncodeGraphAnimationPayload(*replacement.program, mixed);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == AnimationAssetErrors::Malformed.code.Value());
+        }
+        CHECK(Take(EncodeGraphAnimationPayload(*replacement.program, current.inputs)).bytes == valid.bytes);
+    }
+
     TEST_CASE("Cooked additive graph retains local reference identity and executes actual base and reference operands",
               "[animation][cooked][payload][additive]") {
         Test::PoseComposition::LayerFixture fixture(Test::PoseComposition::AdditiveClipGraph(), true);

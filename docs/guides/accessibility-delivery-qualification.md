@@ -408,14 +408,22 @@ remain pending.
 `UiAccessibilityReviewLog` is an independent opt-in 64-record journal, not a speech
 queue or native adapter. Text recording requires separate consent, oversized text
 is omitted whole and policy changes scrub old rows. It consumes the exact adopted
-publisher storage lease; equal numeric revisions are insufficient. It never
-acknowledges speech. Extension forms already export accessible metadata; that
+publisher storage lease; equal numeric revisions are insufficient. Announcement
+rows include occurrence ID and priority even with text capture disabled. If a
+semantic delta overflows, record the journal before acknowledging speech to
+include pending occurrences from that revision in FIFO order. Older queued
+occurrences are excluded. Recording never acknowledges speech. Rebuild consumers
+of `UiAccessibilityReviewEntry` and `UiAccessibilityReviewLog` for the added fields.
+
+Extension forms already export accessible metadata; that
 does not supply default metadata for all built-in shared controls.
 
 The editor Contrast Checker's opt-in control inspection shows the last 12
-observed focus changes and whether an accessible name was present. It keeps
-only frame numbers and focus outcomes in history, and clears them when
-inspection stops or the panel is hidden. This helps review editor metadata.
+focus transitions and changes to a focused control's disclosed value. Only
+consecutive complete frames with the same visible focus can produce a value
+change. History retains frame numbers, naming status and change indicators,
+without retaining names or values. Stopping inspection or hiding the panel
+clears the history. This helps review editor metadata.
 Native screen-reader delivery requires separate verification.
 
 `HoroGameplayAccessibility` is Foundation-only. Each tick must capture the

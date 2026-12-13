@@ -146,6 +146,21 @@ TEST_CASE("Service source Scene unload waits for derived retirement and host shu
     REQUIRE(stopped.animation->DrainRetired().HasValue());
 }
 
+TEST_CASE("Service-backed accessibility updates stop when the source shuts down before the animation owner",
+          "[runtime_ui][animation][service][accessibility][lifetime]") {
+    ServiceSource fixture;
+    REQUIRE(fixture.animation->SetVisualAccessibility({1, true, true}).HasValue());
+    REQUIRE(fixture.service.Reload(Instance(), *fixture.animation, fixture.Replacement(2)).HasValue());
+    REQUIRE(fixture.animation->SetVisualAccessibility({2, false, false}).HasValue());
+
+    fixture.service.Shutdown();
+    const auto rejected = fixture.animation->SetVisualAccessibility({3, true, true});
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == UiErrors::AnimationLifecycleUnavailable.code.Value());
+    fixture.animation->Shutdown();
+    REQUIRE(fixture.animation->DrainRetired().HasValue());
+}
+
 TEST_CASE("Actual RuntimeHost publishes frames from the service source and coordinated participant reload",
           "[runtime_ui][animation][integration][service]") {
     ServiceSource fixture;

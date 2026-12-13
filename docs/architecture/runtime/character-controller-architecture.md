@@ -164,6 +164,8 @@ before moving it over the prior owner; failed preparation leaves prior authority
 unchanged. Shutdown/destruction revokes before releasing local state; moved-from
 owners fail closed. Existing Character command-closure semantics remain unchanged:
 revocation discards queued commands before freeze, never rewrites a frozen tick.
+A frozen command reserves its sequence against future input until the Scene
+owner commits or aborts. An abort releases revoked reservations for retry.
 Successful capture/translation/admission adds no heap allocation; creation is
 load-time and may throw `std::bad_alloc` without adopting or revoking the caller's
 grant. The boundary adds no serialized representation or asset version and changes
@@ -248,6 +250,87 @@ coordinator separately owns complete ordered producer command histories and repl
 the ordinary fixed-tick pipeline. History exhaustion or missing input ends the
 rewind horizon explicitly.
 
+The Scene coordinator can reserve a process-local `CharacterMovementJournal`
+before the first frame. Frame count and total command storage are bounded
+independently by the world's captured command capacity. `Record` copies the
+complete next movement frame, including replacements and explicit empty ticks.
+It orders by controller and sequence and checks continuity from each committed
+watermark. Sparse or duplicate sequences fail recording even when ordinary
+live input could replace an earlier intent. A rejected frame consumes no slot.
+
+For reapplication the coordinator supplies the journal to the ordinary
+`CharacterSceneFixedAccess::Stage` transaction. The exact owner, Physics
+revision, tick, quantum and controller generations must match. The owner discards revoked
+producer requests under the queue lock before checking for competing input.
+Any remaining live command rejects the attempt. During replay the producer fence covers all
+ticks until commit or abort. External Physics queries, platform targets,
+teleports and Animation packets remain separately coordinated inputs.
+The journal holds no producer callbacks or borrowed requests. It grants no
+permission to revive revoked clients, reconstruct a different world or
+restore a standalone Character checkpoint.
+
+For a fixed Physics query publication, the host may instead reserve
+`PrepareSpawnReplay` at tick zero with history explicitly enabled. The
+reservation includes the authored descriptors, initial poses, frame table
+and command storage in the retained byte limit. Frame count also obeys
+the checkpoint count limit. `ReplayFromSpawn` accepts a complete prefix up
+to the configured resimulation tick limit and the source's completed tick.
+It spawns a fresh private Character generation, checks initial placement,
+remaps every source handle and executes the ordinary fixed-step solver.
+The temporary world uses the captured world capacities and per-tick work
+limits. Cancellation or an invalid frame discards all candidate output.
+Only terminal observations keyed to the source roster leave the operation.
+
+Before replay, revalidate every controller in the original roster, including
+those without movement commands. A reserved teleport prevents a stable
+read. A committed teleport makes every prefix unsupported because the
+controller retains only the latest teleport tick. Earlier teleports may
+have changed an earlier prefix. A cancelled request or a failed clearance
+check leaves the committed movement history eligible.
+
+This profile evaluates recorded movement against one unchanged Physics view.
+The host supplies all motion through those commands. External teleports,
+changing Physics publications, independent platform targets, peer clipping,
+pushes and external Animation streams require their own histories and fall
+outside this profile. It does not install state, restore an arbitrary
+checkpoint or publish events into the live world.
+
+For an unchanged solver publication the Scene owner may capture a V1
+in-process continuation with `CharacterSceneFixedAccess::CaptureCheckpoint`.
+Capture and restore run at an idle owner fence with history enabled. Live
+checkpoints from that owner share its checkpoint count and payload byte
+limits. Each retains one Physics query grant and the original cancellation
+fences for queued movement. Capture excludes already revoked requests from
+the retained payload and byte budget without draining the live queue.
+Releasing the final copy frees the grant and
+makes its budget reusable on the next capture.
+
+`RestoreCheckpoint` requires the original active Character owner and the
+same runtime, solver generation, query publication, filter and origin.
+Reset revokes the grant even when numeric IDs and revisions repeat.
+Every retained moving base must resolve to its sampled shape, motion type
+and pose. Predicted bases that have not been published are ineligible.
+
+The result owns a detached active world and a source-to-candidate handle
+table in source slot order. Committed pose, gravity and achieved velocity,
+effective capsule, stance, ground and platform evidence, command and root
+motion watermarks and still-authorized queued requests continue together.
+Cancellation, budget failure or an invalid member discards the candidate.
+The source stays live. New producer capabilities, diagnostics and event
+delivery start independently. The Scene owner retains responsibility for
+publication. This path supplies no disk or network encoding and grants no
+permission to replace the live Physics world independently.
+
+`ReplayFromCheckpoint` advances a detached continuation through a contiguous
+movement journal. Capture before admitting that tick's inputs. The first
+record must address exactly the tick following capture. An empty tick
+consumes one unit of the resimulation limit. The limit applies to the
+distance from the checkpoint, including the requested terminal tick.
+The source must already have completed that tick. A retained queue, a
+subsequent teleport, an incompatible roster or a changed Physics view
+prevents replay. The same movement-only constraints as spawn replay apply.
+A failed attempt publishes neither a partial candidate nor live events.
+
 [ADR-100](../../adr/100-prediction-capability-tiers-and-determinism-policy.md)
 uses this contract only for an explicitly admitted `RollbackResimulation` provider
 closure. `NonPredicted` and `LocalPrediction` do not construct Character checkpoint
@@ -292,6 +375,14 @@ Attempted Fixed Tick
   Post-Physics animation pose override/finalization runs
   Tick commit publishes Physics, Character, transforms, poses and events atomically
 ```
+
+For a direct `CharacterWorld::AdvanceFixedTick`, the freeze and movement
+observers see the previous committed controller transforms and locomotion.
+The owner commits records, event evidence and the completed tick marker
+under the same registry and publication locks before invoking the final
+observer. No observer runs under those locks. A shutdown requested during
+movement observation prevents publication of that step.
+
 
 The controller moves once after animation root motion/query evidence is staged and
 before each Physics fixed step. Post-Physics Character work finalizes support and
@@ -352,7 +443,12 @@ and heading, jump intent and typed stance intent. It contains no caller delta ti
 `CharacterWorld::QueueMovementCommand` copies requests into storage reserved by the
 immutable world settings. Producers use non-blocking admission: contention returns
 `RejectedBusy`, exhaustion returns `RejectedFull`, and neither path mutates controller
-state. Exact duplicate controller/tick/sequence positions, stale producer sequences,
+state. Admission reserves both a queue slot and a slot in the requested tick's
+command scratch. Replacements each occupy a slot until freeze. Revoked requests
+release their reservation before a producer retries. A full tick can refuse
+a command while a later tick still admits work. The producer retains a
+refused request and its sequence.
+Exact duplicate controller/tick/sequence positions, stale producer sequences,
 and commands for a closed tick fail during admission with
 `character.command.order_invalid`. Queued sequences for one controller must increase
 across future ticks, independent of producer arrival order. Before movement, the owner
@@ -454,8 +550,8 @@ Ground detection determines whether the character is standing on a surface.
 Rules:
 
 - a downward sweep within `skinWidth + smallEpsilon` must hit a surface
-- the hit normal's angle from world up must be less than or equal to
-  `slopeLimitDegrees`
+- the hit normal must point above the controller's horizontal plane and its
+  angle from the descriptor's `up` must satisfy the configured slope limit
 - the hit collider must be on the ground collision layer
 - dynamic bodies do not count as ground unless configured
 
@@ -471,9 +567,12 @@ and typed `CharacterSteepSlopePolicy::{Stop, Slide}` (default Stop). Walkable
 blocking normals lift remaining displacement along the descriptor's `up` axis,
 preserving its entire horizontal vector rather than normalizing an orthogonal
 projection. Golden ramp qualification allows 0.001 m/s error in each horizontal
-velocity component, including the exact slope-limit boundary. The normal cosine
-classification tolerance is 0.00001. Normals effectively perpendicular to `up`
-never enter the division used by ramp lifting.
+velocity component, including the exact slope-limit boundary. Ground selection,
+step admission, event classification and result validation share a 0.001 degree
+angular tolerance. The angle uses the cross product magnitude and dot product
+with `atan2`, preserving shallow slopes when the dot product rounds to one.
+The tolerance cannot turn a vertical wall into supporting ground. Normals with
+an up component of 0.00001 or less never enter the division used by ramp lifting.
 
 Non-walkable upward-facing normals remove horizontal motion into the steep face
 before resolving any downward component. This cannot create ascent from horizontal
@@ -577,6 +676,15 @@ Step down:
 - if a valid ground is found, snap to it
 - preserve momentum if the drop is significant
 
+Character setup, including disabled components, and resident controller admission
+require a finite ground probe distance. The shared `CharacterGroundProbeDistance`
+in `CharacterPolicies.h` adds step height, skin width twice and the support
+tolerance of 0.00001 m in that order using binary32. The downward sweep uses
+the same calculation. Existing scenes whose extreme values overflow the probe
+must reduce step height or skin width before activation. The schema and struct
+layout are unchanged. Rebuild PhysicsModel, Physics and dependent Scene and
+editor consumers when adopting the new inline helper.
+
 The CHR-002.4 implementation uses `maximumStepHeightMeters` as the maximum
 physical rise and downward snap, excluding the maintained skin gap. A zero limit
 disables ascent and drop snapping while retaining touching-floor classification.
@@ -672,6 +780,25 @@ post-intent position for walk-off, and the start-of-tick point for explicit deta
 displacement or continuation. No later airborne tick repeats that transfer. Stale bindings,
 blocked carry and teleport do not invent departure velocity. Teleport clears the
 attachment and continuation through the existing placement lifecycle.
+
+If the captured support moves the stored local root beyond the per-tick displacement
+limit, or a kinematic target translates farther than that limit from its captured
+pose, the old binding is stale. Check each segment before deriving departure velocity,
+even when the two motions cancel. The same binding can be acquired again on a later
+tick. A different valid support can be acquired immediately. A mismatched origin
+generation rejects the tick before the support read and preserves committed state.
+
+The internal `CharacterSceneFixedAccess::Rebase` hook handles the Character
+participant of a joined origin shift. The host must fence readers and command
+production and provide the matching shifted Physics view. The hook requires the
+exact pre-shift descriptor and completed publication, a newer origin and Physics
+revision, no queued input and a fully spawned roster. It validates every translated
+root and attachment before changing any slot. Subtract the same delta from roots,
+active contacts, ground points, sampled support poses, retained event points and
+debug probe origins. Local attachment frames, velocities, source stamps, authored
+spawn defaults and simulation tick remain unchanged. The next movement checks
+the actual support generation and reports a stale or vanished base before carry.
+The hook does not shift live solver bodies or schedule a streaming transaction.
 
 This adds Horo-only data to existing Character contracts. Existing aggregate callers
 keep their default no-transfer policy; hosts supplying kinematic motion must forward
@@ -959,6 +1086,47 @@ not infer collision layers or query responses from a scene collision profile.
 Application composition may use the adapter with Scene's transform command buffer
 and the existing Gameplay Physics capability; no native API enters those contracts.
 
+## Planar controller pairs
+
+The initial query profile remains independent by default. To enable the
+owner-lane planar pair profile, pass a complete roster in
+`CharacterSceneFixedInput::peers` on every attempt. Scene binds one stable,
+nonzero authored identity to each exact spawned handle and retains that
+mapping across attempts. Character copies the roster and committed poses
+under its registry lock before probing the environment. The snapshot is
+local to the attempted tick. An omitted controller, duplicate ID or handle,
+stale generation or initial penetration rejects the frame without moving
+any participant. Spawn and teleport placement must establish separation
+before enabling this profile.
+
+The profile covers at most 64 upright, gravity-free capsules with horizontal
+intent. Each member keeps its current shape. An idle member still blocks.
+A sorted pass considers each unordered pair once using the constant vertical
+gap between the two capsule axis segments and their relative horizontal
+sweep. The earlier incoming root limits both travel fractions. The smaller
+skin provides stopping clearance. All members apply the minimum fractions
+simultaneously after a pass. At most eight shortening passes run, followed
+by an exact physical-radius check. This costs at most 2,016 pair checks per
+pass and requires fixed stack storage.
+
+A long queue can propagate a stop by only one controller per pass. If the
+physical-radius check still finds incoming pairs, the solver holds the
+remaining movers in those pairs at their starts. It then holds any mover
+whose path would enter a newly stationary capsule. Each member can enter
+this queue once, with at most 2,016 extra pair checks in total. Other paths
+keep their solved travel. Holds expire with the attempt, so the queue can
+advance when its leader moves next tick. No controller observes a partially
+committed neighbor.
+
+The ordinary movement solver consumes the shortened velocity for this attempt
+only. A second swept check of the actual start-to-end segments rejects unsafe
+results before publication. A peer stop records a side collision without a
+synthetic Physics body or surface. The profile admits straight planar paths
+only. Vertical movement, platform transport, root motion, shape changes and
+teleport are outside this profile. A failed stage retains queued commands.
+An abort discards the candidate and a retry takes a new immutable snapshot.
+No cross-platform or checkpoint compatibility is implied.
+
 ## Dynamic-Body Visibility And Push
 
 Query visibility, Character-to-body push and body-to-Character reaction are
@@ -991,6 +1159,40 @@ Requested and effective modes are inspectable. A descriptor may name one exact
 fallback; without it, missing query/impulse/proxy/reaction capability or an
 unqualified determinism tier rejects scene activation. Disabled interaction is an
 explicit mode, not a runtime error fallback.
+
+### One-way push implementation, revision 1
+
+A Scene owner can opt into `CharacterSceneFixedAccess::CommitOneWayPush`
+after staging at the next shared tick. This private operation consumes the
+attempt and advances both owners once. The existing `Commit` path creates no
+proxy, scans no contacts and schedules no impulses. The application host
+retains its default query-only behavior. Authored mode negotiation and
+bidirectional proxies remain separate work.
+
+The opt-in path requires a joined Physics publication, matching world, scene,
+filter generation and query revision, and the same fixed quantum. It requires
+an exclusive pre-step without deferred edits or staged platform targets.
+The owner checks cancellation at the commitment fence. On admission failure
+the host can abort the staged attempt and retry. A fatal solver failure after
+native integration begins follows the normal terminal world lifecycle.
+
+Only retained blocking sweeps with measured inbound velocity participate.
+The owner sorts by controller, body, authored child, point, normal and shape
+before applying any budget. A truncated result or more than 128 candidate
+contacts fails admission. The configured Character impulse capacity, Physics
+command limit and distinct-body budget can tighten these bounds.
+
+For contact velocity `v` relative to the body's point velocity, the normal
+component is `n * dot(v,n)`. Separating contacts contribute nothing. Multiply
+the normal and residual tangent by their respective transfer factors in
+[0, 1], then multiply their sum by the reduced mass
+`1 / (1 / virtualMass + inverseBodyMass)`. Clamp the magnitude to the
+smallest remaining contact, body or tick allowance in newton seconds.
+Opposite impulses both spend budget. All point velocities come from the
+same pre-step state. Physics applies the completed batch at the contact
+points and owns the resulting angular response. A sleeping body can be
+excluded explicitly. Query fixtures, sensors, statics, kinematics, locked
+translation and masses outside the inclusive profile window receive nothing.
 
 ## Crouching And Size Changes
 
@@ -1107,6 +1309,17 @@ that source tick and the world's completed tick; age is their difference. An
 explicit maximum age rejects stale evidence without replacing it. Public header
 ownership remains with `HoroPhysics`; existing callers need no migration because
 capture is an additive contract, not a replacement for locomotion publication.
+
+An owner-thread inspector can retain a copy of a selected
+`PhysicsSceneCharacterBinding` and pass it to
+`PhysicsSceneActivationCandidate::CaptureCharacterInspection`. The current
+publication must match the Scene object, component, entity incarnation and
+controller generation before any snapshot is read. An old selection cannot
+follow a newly spawned controller through a Play reset. Closing the inspector
+drops only its detached copy. Reopening captures fresh evidence and leaves the
+simulation and retained diagnostic history untouched. Consumers adopting this
+additive API rebuild against `PhysicsSceneActivation.h`; no serialized data or
+live capability is transferred.
 
 Debug visualization:
 

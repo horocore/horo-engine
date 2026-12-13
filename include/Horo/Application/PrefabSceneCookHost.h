@@ -20,6 +20,10 @@
 #include <span>
 #include <vector>
 
+namespace Horo::Assets {
+    struct AssetSourceIdentity;
+}
+
 namespace Horo::Gameplay {
     struct BehaviorComponent;
 }
@@ -175,6 +179,7 @@ namespace Horo::Application {
         /** @brief Captures and cooks while retaining exclusive project mutation ownership through joined publication.
          * @param request Complete host inputs.
          * @param limits Validated prefab bounds.
+         * @param settingsIdentity Exact project settings used to narrow the host bounds.
          * @param cancellation Cooperative stop token.
          * @param releasePlan Optional frozen release identity.
          * @param diagnostics Progress and failure evidence for host preparation.
@@ -183,6 +188,7 @@ namespace Horo::Application {
          */
         [[nodiscard]] Result<Assets::AssetCookReport> CookWithProjectLease(const PrefabSceneCookRequest &request,
                                                                            const Prefab::PrefabLimitProfile &limits,
+                                                                           const Assets::AssetSourceIdentity &settingsIdentity,
                                                                            const CancellationToken &cancellation,
                                                                            const Release::ReleaseExecutionPlan *releasePlan,
                                                                            PreparationDiagnostics &diagnostics,

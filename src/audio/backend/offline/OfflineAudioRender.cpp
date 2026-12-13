@@ -18,34 +18,13 @@ namespace Horo::Audio::Backend {
             }
         };
 
-        /** @brief Validate all sizes and timestamp arithmetic before allocation or rendering. */
-        bool ValidRequest(const OfflineAudioRenderRequest &request, const RenderPort render) noexcept {
-            constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
-            if (!MatchesAudioDeviceEpoch(request.epoch, request.epoch) || !ValidateAudioProcessingFormat(request.format) ||
-                render.process == nullptr || request.clockDomain == 0 || request.blockFrames == 0 ||
-                request.blockFrames > MaximumAudioCallbackFrames || request.contentFrames > maximum - request.tailFrames)
-                return false;
-            const auto frames = request.contentFrames + request.tailFrames;
-            const auto channels = request.format.layout.orderedChannels.size();
-            const auto bytesPerFrame = channels * sizeof(AudioSample);
-            const auto byteLimit = std::min<std::uint64_t>(request.maximumOutputBytes, std::numeric_limits<std::size_t>::max());
-            return request.maximumOutputBytes <= MaximumOfflineAudioOutputBytes && frames != 0 && frames <= byteLimit / bytesPerFrame &&
-                   frames / request.format.sampleRate < maximum / 1'000'000'000;
-        }
-
-        /** @brief Exact integer sample time, independent of block partition and wall-clock scheduling. */
-        AudioMonotonicTimestamp Timestamp(const OfflineAudioRenderRequest &request, const std::uint64_t frame) noexcept {
-            return {request.clockDomain, (frame / request.format.sampleRate) * 1'000'000'000 +
-                                             (frame % request.format.sampleRate) * 1'000'000'000 / request.format.sampleRate};
-        }
-
         /** @brief One synchronous process call with precleared canonical scratch and strict phase acknowledgement. */
         bool Process(const OfflineAudioRenderRequest &request, const RenderPort render, const RenderPhase phase, const std::uint64_t frame,
                      const AudioPlanarBlockView &block) noexcept {
             const AudioRenderEnvironment environment;
             for (auto *plane : block.planes)
                 std::fill_n(plane, block.capacityFrames, 0.0F);
-            const auto result = render.process(render.context, {request.epoch, phase, Timestamp(request, frame), frame, block});
+            const auto result = render.process(render.context, {request.epoch, phase, request.Timestamp(frame), frame, block});
             const auto expected = phase == RenderPhase::Priming     ? RenderDisposition::Ready
                                   : phase == RenderPhase::Quiescing ? RenderDisposition::Quiesced
                                                                     : RenderDisposition::Rendered;
@@ -61,11 +40,35 @@ namespace Horo::Audio::Backend {
         }
     }  // namespace
 
+    /** @copydoc OfflineAudioRenderRequest::IsValid */
+    bool OfflineAudioRenderRequest::IsValid() const noexcept {
+        constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+        if (!MatchesAudioDeviceEpoch(epoch, epoch) || !ValidateAudioProcessingFormat(format) || clockDomain == 0 || blockFrames == 0 ||
+            blockFrames > MaximumAudioCallbackFrames || contentFrames > maximum - tailFrames)
+            return false;
+        const auto frames = contentFrames + tailFrames;
+        const auto bytesPerFrame = format.layout.orderedChannels.size() * sizeof(AudioSample);
+        const auto byteLimit = std::min<std::uint64_t>(maximumOutputBytes, std::numeric_limits<std::size_t>::max());
+        return maximumOutputBytes <= MaximumOfflineAudioOutputBytes && frames != 0 && frames <= byteLimit / bytesPerFrame &&
+               frames / format.sampleRate < maximum / 1'000'000'000;
+    }
+
+    /** @copydoc OfflineAudioRenderRequest::Timestamp */
+    AudioMonotonicTimestamp OfflineAudioRenderRequest::Timestamp(const std::uint64_t frame) const noexcept {
+        return {clockDomain, (frame / format.sampleRate) * 1'000'000'000 + (frame % format.sampleRate) * 1'000'000'000 / format.sampleRate};
+    }
+
+    /** @copydoc OfflineAudioRenderRequest::FramesAt */
+    std::uint32_t OfflineAudioRenderRequest::FramesAt(const std::uint64_t frame) const noexcept {
+        const auto boundary = frame < contentFrames ? contentFrames : contentFrames + tailFrames;
+        return frame >= boundary ? 0 : static_cast<std::uint32_t>(std::min<std::uint64_t>(blockFrames, boundary - frame));
+    }
+
     /** @copydoc RenderOfflineAudio */
     Result<OfflineAudioRenderOutput> RenderOfflineAudio(const OfflineAudioRenderRequest &request, const RenderPort render) {
         if (request.cancellation.stop_requested())
             return Result<OfflineAudioRenderOutput>::Failure(MakeError(AudioErrors::OperationCancelled));
-        if (!ValidRequest(request, render))
+        if (render.process == nullptr || !request.IsValid())
             return Result<OfflineAudioRenderOutput>::Failure(MakeError(AudioErrors::DeviceFormatUnsupported));
         try {
             const auto frames = request.contentFrames + request.tailFrames;
@@ -87,11 +90,7 @@ namespace Horo::Audio::Backend {
             bool succeeded = true;
             std::uint64_t frame{};
             for (; frame < frames && succeeded && !request.cancellation.stop_requested();) {
-                block.validFrames = static_cast<std::uint32_t>(std::min<std::uint64_t>(request.blockFrames, frames - frame));
-                // A block never straddles the source/tail boundary; the prepared port receives the exact frame.
-                if (frame < request.contentFrames)
-                    block.validFrames =
-                        static_cast<std::uint32_t>(std::min<std::uint64_t>(block.validFrames, request.contentFrames - frame));
+                block.validFrames = request.FramesAt(frame);
                 succeeded = Process(request, render, RenderPhase::Rendering, frame, block);
                 for (std::uint32_t index = 0; index < block.validFrames && succeeded; ++index)
                     for (std::size_t channel = 0; channel < channels; ++channel)

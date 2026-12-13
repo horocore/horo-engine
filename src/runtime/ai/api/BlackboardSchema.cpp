@@ -137,11 +137,11 @@ namespace Horo::AI {
             return key.maximumCollectionElements != 0 && key.maximumCollectionElements <= MaximumBlackboardCollectionElements;
         }
 
-        [[nodiscard]] Result<void> ValidateKey(const BlackboardKeyDescriptor &key) {
+        [[nodiscard]] Result<void> ValidateKey(const BlackboardKeyDescriptor &key, const BlackboardValue *value) {
             if (!HasValidKeyMetadata(key) || !HasValidCardinality(key))
                 return Failure(AIErrors::BlackboardSchemaInvalid);
-            if (key.defaultValue.has_value())
-                return ValidateKnownValue(*key.defaultValue, key);
+            if (value != nullptr)
+                return ValidateKnownValue(*value, key);
             return Result<void>::Success();
         }
     }  // namespace
@@ -205,7 +205,7 @@ namespace Horo::AI {
     Result<void> ValidateBlackboardValue(const BlackboardValue &value, const BlackboardKeyDescriptor *key,
                                          const BlackboardUnknownValuePolicy unknownPolicy) {
         if (key != nullptr)
-            return ValidateKnownValue(value, *key);
+            return ValidateKey(*key, &value);
         if (!IsKnown(unknownPolicy))
             return Failure(AIErrors::BlackboardSchemaInvalid);
         if (unknownPolicy == BlackboardUnknownValuePolicy::Reject)
@@ -231,8 +231,9 @@ namespace Horo::AI {
             return Result<BlackboardSchema>::Failure(MakeError(AIErrors::BlackboardStorageUnavailable));
         std::ranges::copy(descriptor.keys, keys->begin());
         for (std::size_t index = 0; index < descriptor.keys.size(); ++index) {
-            if (const auto key = ValidateKey((*keys)[index]); key.HasError())
-                return Result<BlackboardSchema>::Failure(key.ErrorValue());
+            const auto &key = (*keys)[index];
+            if (const auto valid = ValidateKey(key, key.defaultValue ? &*key.defaultValue : nullptr); valid.HasError())
+                return Result<BlackboardSchema>::Failure(valid.ErrorValue());
         }
         std::sort(keys->begin(), keys->begin() + static_cast<std::ptrdiff_t>(descriptor.keys.size()),
                   [](const BlackboardKeyDescriptor &left, const BlackboardKeyDescriptor &right) {
@@ -253,6 +254,12 @@ namespace Horo::AI {
             return {};
         return {keys_->data(), keyCount_};
     }
+
+    /** @copydoc BlackboardSchema::BlackboardSchema(BlackboardSchema &&) */
+    BlackboardSchema::BlackboardSchema(BlackboardSchema &&other) noexcept
+        : BlackboardSchema(std::exchange(other.identity_, {}), std::exchange(other.version_, 0),
+                           std::exchange(other.unknownValuePolicy_, BlackboardUnknownValuePolicy::Reject), std::move(other.keys_),
+                           std::exchange(other.keyCount_, 0)) {}
 
     /** @brief Initializes an already validated immutable schema value. */
     BlackboardSchema::BlackboardSchema(const BlackboardSchemaId identity, const std::uint32_t version,

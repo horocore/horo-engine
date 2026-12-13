@@ -25,6 +25,11 @@ namespace Horo::Physics::Detail {
         pendingRestoreSerial = nextRestoreSerial++;
         pendingPublicationRevision = world->publication.Snapshot().publicationRevision;
         pendingNative = native;
+        const auto initial = snapshot->World();
+        pendingTick = {.completedTick = initial.completedTick,
+                       .appliedCommands = initial.appliedCommands,
+                       .eventCount = static_cast<std::uint32_t>(initial.publishedEvents.size()),
+                       .droppedEventCount = initial.droppedEventCount};
         pendingSnapshot = std::move(snapshot);
         restoreCancellation = cancellation;
         validatedRestoreSerial = 0;

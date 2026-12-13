@@ -1,18 +1,19 @@
 #include "../docking/WorkspacePathText.h"
-#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Application/ProjectCollisionSettings.h"
 #include "Horo/Application/ProjectCompatibility.h"
+#include "Horo/Application/ProjectSurfaceSettings.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Editor/PhysicsInspector.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "editor/core/workspace/ColliderViewportRequest.h"
 #include "editor/core/workspace/PhysicsInspectorChoices.h"
 #include "editor/core/workspace/PhysicsInspectorRequest.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "Horo/Editor/SceneTransactionContext.h"
+#include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryChannelChoice.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 
 #include <algorithm>
 #include <array>
@@ -20,11 +21,15 @@
 namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::RefreshPhysicsProfiles */
     void EditorWorkspaceController::RefreshPhysicsProfiles() {
+        m_viewModel->characterSurfaces.reset();
         m_viewModel->physicsProfiles.clear();
         m_viewModel->physicsQueryChannels.clear();
         const auto metadata = Application::LoadProjectMetadata(ProjectRoot());
         if (metadata.HasError())
             return;
+        const auto surfaces = Application::LoadProjectSurfaceSettings(ProjectRoot(), metadata.Value().projectId);
+        if (surfaces.HasValue())
+            m_viewModel->characterSurfaces = surfaces.Value().settings->Catalog();
         const auto document = Application::LoadProjectCollisionSettings(ProjectRoot(), metadata.Value().projectId);
         if (document.HasError())
             return;

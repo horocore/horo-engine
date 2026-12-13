@@ -19,6 +19,88 @@ namespace Horo::Application {
     struct NetworkDebuggerProjection final {
         Network::NetworkDebuggerSnapshot snapshot;
         NetworkDebuggerState state{NetworkDebuggerState::Detached};
+        bool metricsFresh{}; /**< Metric age and revision are independent of connection and capture updates. */
+    };
+
+    /** @brief Closed link simulation actions. No general transport or player mutation capability. */
+    enum class NetworkPreviewAction : std::uint8_t {
+        Clear,
+        Congested,
+        Blackout,
+        LagSpike, /**< Add latency for a fixed interval and restore the exact previous link policy. */
+        Count
+    };
+    /** @brief A queued request has no effect until checked by the owner at the network safe point. */
+    enum class NetworkPreviewOutcome : std::uint8_t {
+        Denied,
+        Queued,
+        Applied,
+        Failed
+    };
+
+    /** @brief Redacted local audit record. Revision identifies the immutable publication acted upon. */
+    struct NetworkPreviewAudit final {
+        std::uint64_t revision{};
+        NetworkPreviewAction action{};
+        NetworkPreviewOutcome outcome{};
+        std::uint64_t tick{};
+    };
+
+    /** @brief Fixed metadata for one explicitly selected isolated preview. */
+    struct NetworkPreviewStatus final {
+        Network::NetworkDiagnosticSource source;
+        Network::ConnectionHandle connection;
+        bool enabled{};
+        bool pending{};
+        Network::NetworkDiagnosticHistory<NetworkPreviewAudit, 16> audit;
+    };
+
+    /** @brief Optional application capability shared by host-authorized preview surfaces. Absent by default. */
+    class INetworkPreviewControl {
+    public:
+        virtual ~INetworkPreviewControl() = default;
+        /** @brief Copy the authorization and bounded audit for one preview only. @return Immutable status. */
+        [[nodiscard]] virtual NetworkPreviewStatus Status() const = 0;
+        /** @brief Submit one preset against exact current evidence. Does not advance a transport.
+         * @param source Pinned process, session and scene activation.
+         * @param revision Pinned debugger publication.
+         * @param action Closed preset selection.
+         * @return True only if admitted to the owner queue. */
+        [[nodiscard]] virtual bool Submit(Network::NetworkDiagnosticSource source, std::uint64_t revision, NetworkPreviewAction action) = 0;
+    };
+
+    /** @brief Optional editor host selection. Implementations re-resolve the exact occurrence before navigation. */
+    class INetworkObjectNavigation {
+    public:
+        virtual ~INetworkObjectNavigation() = default;
+        /** @brief Reveal an entity or its authored source without editing simulation data.
+         * @param source Exact display lifetime. @param revision Displayed publication.
+         * @param session World generation. @param object Stable occurrence. @param authored Select authored source when true.
+         * @return Whether the host accepted the exact current selection. */
+        [[nodiscard]] virtual bool Reveal(Network::NetworkDiagnosticSource source, std::uint64_t revision,
+                                          Network::NetworkSessionGeneration session, Network::NetworkObjectId object, bool authored) = 0;
+    };
+
+    /** @brief Redacted RPC occurrence pinned to one publication and its one-based history ordinal. */
+    struct NetworkRpcSelection final {
+        Network::NetworkDiagnosticSource source;
+        std::uint64_t revision{};
+        std::uint64_t ordinal{};
+        Network::NetworkRpcEvent event;
+
+        /** @brief Match all redacted metadata at the original ordinal in an exact live publication.
+         * @param projection Current application query result. @return False for malformed, unavailable or superseded evidence. */
+        [[nodiscard]] bool Matches(const NetworkDebuggerProjection &projection) const noexcept;
+    };
+
+    /** @brief Optional editor host capability. Only the host can resolve an approved RPC declaration to source. */
+    class INetworkRpcNavigation {
+    public:
+        virtual ~INetworkRpcNavigation() = default;
+        /** @brief Revalidate current evidence and authorization, then resolve the exact RpcId in the active host registry.
+         * @param selection Borrowed immutable selection. Never infer a source from the peer, object or a path in payload data.
+         * @return False for stale evidence, denied access, unknown declarations or unavailable source mappings. */
+        [[nodiscard]] virtual bool Reveal(const NetworkRpcSelection &selection) = 0;
     };
 
     /** @brief Read-only capability injected into the Net pane. */
@@ -39,6 +121,13 @@ namespace Horo::Application {
          * @param action Capture operation. @return True when queued; false for stale/disabled/detached evidence or backpressure. */
         [[nodiscard]] virtual bool Request(const Network::NetworkDiagnosticSource &source, std::uint64_t revision,
                                            Network::NetworkCaptureAction action) = 0;
+
+        /** @brief Request an adjacent object page if supported.
+         * @param source Displayed lifetime. @param revision Displayed publication. @param next Forward when true.
+         * @return True when accepted. Capture-only controls decline by default. */
+        [[nodiscard]] virtual bool RequestObjects(const Network::NetworkDiagnosticSource &, std::uint64_t, bool) {
+            return false;
+        }
     };
 
     /** @brief Host-owned application bridge; producer lifetime is owned here and outlives composed adapters.
@@ -65,6 +154,8 @@ namespace Horo::Application {
         /** @copydoc INetworkDebuggerControl::Request */
         [[nodiscard]] bool Request(const Network::NetworkDiagnosticSource &source, std::uint64_t revision,
                                    Network::NetworkCaptureAction action) override;
+        /** @copydoc INetworkDebuggerControl::RequestObjects */
+        [[nodiscard]] bool RequestObjects(const Network::NetworkDiagnosticSource &source, std::uint64_t revision, bool next) override;
         /** @brief Assesses immutable evidence using supplied monotonic time, for host adapters and deterministic tests.
          * @param snapshot Coherent producer evidence. @param nowNanoseconds Current process monotonic time.
          * @param staleAfterNanoseconds Positive maximum publication age. @return Explicit provenance state. */

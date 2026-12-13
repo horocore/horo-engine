@@ -1014,6 +1014,10 @@ and component padding. Minimum widths are lower bounds; UI scale applies once.
 The action group remains right aligned and the status is clipped before that
 group so long feedback cannot paint underneath the actions.
 
+Viewport Scene review actions measure and wrap localized labels with the same
+button font role and padding. Confirm impact, Apply, and Discard retain distinct
+keyboard identities within the displayed review as the label layout changes.
+
 Settings use a compact supporting-copy role: default 14 logical pixels, derived
 from the active caption size at a 14/18 ratio and bounded below by 14 times UI
 scale. This intentional settings-specific tier implements the compact settings

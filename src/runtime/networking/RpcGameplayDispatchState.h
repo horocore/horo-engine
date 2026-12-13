@@ -110,6 +110,10 @@ namespace Horo::Network {
         Runtime::EntityRef entity;
         std::vector<ReplicationRuntimeValue> values;
         CancellationToken cancellation;
+        NetworkPeerId sender;
+        RpcDirection direction;
+        DeliveryPolicy delivery;
+        std::uint64_t receiptTick;
     };
 
     struct RpcGameplayDispatch::ReplayScope final {

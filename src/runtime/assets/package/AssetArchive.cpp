@@ -442,18 +442,24 @@ namespace Horo::Assets {
             return Result<AssetArchiveProvider>::Failure(order.ErrorValue());
 
         std::vector<AssetId> visible;
-        for (const auto &chunk : authenticated)
-            if (std::ranges::find(order.Value(), chunk.id) != order.Value().end())
-                visible.insert(visible.end(), chunk.assets.begin(), chunk.assets.end());
+        std::vector<AssetChunkDefinition> mounted;
+        mounted.reserve(order.Value().size());
+        for (const auto &id : order.Value()) {
+            // The authenticated plan and parsed inventory have identical canonical indices.
+            const auto chunk = std::ranges::lower_bound(authenticated, id, {}, &AssetChunkDefinition::id);
+            if (chunk == authenticated.end() || chunk->id != id)
+                return Result<AssetArchiveProvider>::Failure(MakeError(InvalidArchive));
+            visible.insert(visible.end(), chunk->assets.begin(), chunk->assets.end());
+            const auto index = static_cast<std::size_t>(chunk - authenticated.begin());
+            mounted.push_back(std::move(provider.chunks_[index]));
+        }
+        provider.chunks_ = std::move(mounted);
         std::ranges::sort(visible);
         std::erase_if(provider.entries_, [&visible](const Entry &entry) {
             return !std::ranges::binary_search(visible, entry.id);
         });
         std::erase_if(provider.members_, [&visible](const AssetArchiveMember &member) {
             return !std::ranges::binary_search(visible, member.id);
-        });
-        std::erase_if(provider.chunks_, [&order](const AssetChunkDefinition &chunk) {
-            return std::ranges::find(order.Value(), chunk.id) == order.Value().end();
         });
         return Result<AssetArchiveProvider>::Success(std::move(provider));
     }

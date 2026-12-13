@@ -23,7 +23,7 @@ namespace Horo::Audio {
     struct AudioVoiceRenderResult final {
         const ErrorCodeDescriptor *error{}; /**< Null on success; translate on control only. */
         std::uint32_t produced{};           /**< Frames containing PCM or a discontinuity ramp; all other requested frames are silence. */
-        std::uint32_t sanitizedSamples{};
+        std::uint32_t sanitizedSamples{}; /**< Resampler faults and unrepresentable gain products replaced with silence. */
         bool terminal{}; /**< True only on this call's first terminal transition. */
     };
 

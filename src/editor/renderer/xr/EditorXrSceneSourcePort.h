@@ -21,6 +21,12 @@ namespace Horo::Editor {
         struct SourceState;
     }
 
+    /** @brief Requests optional built-in creation preview resources for a cold Edit graph. */
+    enum class EditorXrGeometryCapture {
+        AuthoredOnly,
+        AuthoredAndReviewPrimitives
+    };
+
     /** @brief Weak, attachment-owned preparation port; it cannot publish a Scene or load another asset authority. */
     class EditorXrSceneSourcePort final {
     public:
@@ -28,12 +34,14 @@ namespace Horo::Editor {
         /** @brief Captures both primitive/imported geometry from the SAME canonical Workspace owners.
          * @param revision Exact definition revision passed through the actual Play factory.
          * @param candidate Exact unpublished Scene whose authored objects must all resolve to generation-safe EntityRef values.
+         * @param capture Whether to pin optional default primitive meshes for staged creation previews.
          * @return Owned bounded preparation, or atomic original missing/stale/capacity/mesh/mapping failure.
          * @pre Creating owner lane; no source/document/cache borrow escapes. Missing imported meshes never silently disappear.
          * @throws std::bad_alloc For bounded cold ownership/topology storage only.
          */
-        [[nodiscard]] Result<std::unique_ptr<PreparedEditorXrGeometry>> Capture(Runtime::SceneDefinitionRevision revision,
-                                                                                const Runtime::RuntimeSceneView &candidate) const;
+        [[nodiscard]] Result<std::unique_ptr<PreparedEditorXrGeometry>> Capture(
+            Runtime::SceneDefinitionRevision revision, const Runtime::RuntimeSceneView &candidate,
+            EditorXrGeometryCapture capture = EditorXrGeometryCapture::AuthoredOnly) const;
 
     private:
         friend class EditorXrSceneSourceOwner;

@@ -227,6 +227,8 @@ namespace Horo::Editor {
         SemanticDocumentHistory<RowDelta> history{HistoryLimits};
         std::uint64_t revision{1};
         std::uint64_t issuedKey{};
+        // Retiring a coordinated group invalidates detached history without changing the authored revision.
+        std::uint64_t historyRetirements{};
 
         /** @brief Determines authored dirty state independently from mutation revision and current file encoding. */
         bool DirtySource() const noexcept {
@@ -292,9 +294,12 @@ namespace Horo::Editor {
     struct BlackboardSchemaDocument::PreparedReferenceChange final {
         BlackboardDocumentFence fence;
         std::shared_ptr<const BlackboardSchemaSource> expected;
+        // A save can replace the durable key set without advancing the authored revision.
+        Schema durable;
         std::shared_ptr<const BlackboardSchemaSource> candidate;
         Schema schema;
         std::unique_ptr<SemanticDocumentHistory<RowDelta>> history;
+        std::uint64_t historyRetirements{};
     };
 
     /** @copydoc BlackboardSchemaDocument::Open */
@@ -513,9 +518,9 @@ namespace Horo::Editor {
         if (cancellation.IsCancellationRequested())
             return Prepared::Failure(MakeError(Cancelled));
         auto candidate = std::move(preview).Value();
-        return Prepared::Success(
-            std::make_shared<PreparedReferenceChange>(PreparedReferenceChange{candidate.fence, state_->source, std::move(candidate.source),
-                                                                              std::move(candidate.schema), std::move(history)}));
+        return Prepared::Success(std::make_shared<PreparedReferenceChange>(
+            PreparedReferenceChange{candidate.fence, state_->source, state_->durable, std::move(candidate.source),
+                                    std::move(candidate.schema), std::move(history), state_->historyRetirements}));
     }
 
     /** @copydoc BlackboardSchemaDocument::PrepareReferenceReplay */
@@ -540,9 +545,11 @@ namespace Horo::Editor {
         return Prepared::Success(
             std::make_shared<PreparedReferenceChange>(PreparedReferenceChange{{state_->document.instance, expectedRevision},
                                                                               state_->source,
+                                                                              state_->durable,
                                                                               std::move(candidate),
                                                                               std::move(schema).Value(),
-                                                                              std::move(history)}));
+                                                                              std::move(history),
+                                                                              state_->historyRetirements}));
     }
 
     /** @copydoc BlackboardSchemaDocument::NextReferenceGroup */
@@ -557,7 +564,8 @@ namespace Horo::Editor {
     bool BlackboardSchemaDocument::CanPublishReferenceChange(const PreparedReferenceChange &prepared) const noexcept {
         return state_->lane == std::this_thread::get_id() && !state_->fileOperation && !state_->conflict && prepared.history &&
                prepared.fence.instance == state_->document.instance && prepared.fence.revision == state_->revision &&
-               prepared.expected == state_->source;
+               prepared.expected == state_->source && prepared.durable == state_->durable &&
+               prepared.historyRetirements == state_->historyRetirements;
     }
 
     /** @copydoc BlackboardSchemaDocument::PublishReferenceChange */
@@ -573,10 +581,13 @@ namespace Horo::Editor {
 
     /** @copydoc BlackboardSchemaDocument::RetireReferenceGroup */
     void BlackboardSchemaDocument::RetireReferenceGroup(std::uint64_t group) noexcept {
-        if (group && state_->lane == std::this_thread::get_id() && !state_->fileOperation)
-            state_->history.RetireUnavailable([group](const RowDelta &entry, bool) noexcept {
-                return entry.referenceGroup == group;
-            });
+        if (!group || state_->lane != std::this_thread::get_id() || state_->fileOperation)
+            return;
+        const bool retired = state_->history.RetireUnavailable([group](const RowDelta &entry, bool) noexcept {
+            return entry.referenceGroup == group;
+        });
+        if (retired)
+            ++state_->historyRetirements;
     }
 
     /** @copydoc BlackboardSchemaDocument::Execute */

@@ -1,9 +1,9 @@
-#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
-
+#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
 #include "editor/core/document/SceneDocumentPersistenceInternal.h"
+#include "editor/core/document/SceneDocumentRecoveryValidation.h"
 #include "editor/core/document/SceneFileInspection.h"
 
 #include <algorithm>
@@ -68,6 +68,12 @@ namespace Horo::Editor {
                 .status = ProjectSceneSaveStatus::Saved,
                 .fingerprint = FingerprintSceneBytes(serialized),
             });
+        }
+
+        /** @brief Applies the same revision fence before replacing a checkpoint and when reading it back. */
+        [[nodiscard]] bool ValidRecoveryRevision(const DocumentRevision saved, const DocumentRevision recovered,
+                                                 const DocumentStateId state) noexcept {
+            return state.IsValid() && recovered >= saved;
         }
 
         /** @brief Binds the redacted receipt to the exact committed scene and its authored revision. */
@@ -152,7 +158,8 @@ namespace Horo::Editor {
                 .prefabInstances = std::move(parsed.prefabInstances),
                 .childScenes = std::move(parsed.childScenes),
             };
-            if (!result.savedState.IsValid() || !result.recoveredState.IsValid() || result.recoveredRevision < result.savedRevision)
+            if (!result.savedState.IsValid() ||
+                !ValidRecoveryRevision(result.savedRevision, result.recoveredRevision, result.recoveredState))
                 return Result<ProjectSceneRecoveryRecord>::Failure(
                     PersistenceError(SceneInvalid, "Recovery revision metadata is invalid."));
             result.approval = ReadApprovalReceipt(record, result);
@@ -425,20 +432,27 @@ namespace Horo::Editor {
                                            const SceneDocumentSnapshot &snapshot, const DocumentRevision savedRevision,
                                            const DocumentStateId savedState, const ProjectMutationCoordinator &mutations,
                                            DurableFileSystem &files) {
-        return WriteProjectSceneRecovery(absoluteProjectRoot, absoluteScenePath, snapshot, savedRevision, savedState, mutations, files,
-                                         std::nullopt);
+        const auto written = WriteProjectSceneRecovery(absoluteProjectRoot, absoluteScenePath, snapshot, savedRevision, savedState,
+                                                       mutations, files, std::nullopt);
+        if (written.HasError())
+            return Result<void>::Failure(written.ErrorValue());
+        return Result<void>::Success();
     }
 
     /** @copydoc WriteProjectSceneRecovery */
-    Result<void> WriteProjectSceneRecovery(const std::filesystem::path &absoluteProjectRoot, const std::filesystem::path &absoluteScenePath,
-                                           const SceneDocumentSnapshot &snapshot, const DocumentRevision savedRevision,
-                                           const DocumentStateId savedState, const ProjectMutationCoordinator &mutations,
-                                           DurableFileSystem &files, const std::optional<SceneApprovalRecoveryReceipt> &approval) {
+    Result<SceneFileFingerprint> WriteProjectSceneRecovery(const std::filesystem::path &absoluteProjectRoot,
+                                                          const std::filesystem::path &absoluteScenePath,
+                                                          const SceneDocumentSnapshot &snapshot, const DocumentRevision savedRevision,
+                                                          const DocumentStateId savedState, const ProjectMutationCoordinator &mutations,
+                                                          DurableFileSystem &files, const std::optional<SceneApprovalRecoveryReceipt> &approval) {
         if (!absoluteProjectRoot.is_absolute() || !absoluteScenePath.is_absolute() ||
             !IsContainedBy(absoluteProjectRoot, absoluteScenePath) || !savedState.IsValid()) {
-            return Result<void>::Failure(
+            return Result<SceneFileFingerprint>::Failure(
                 PersistenceError(ScenePathInvalid, "Recovery destination must describe an absolute project scene."));
         }
+
+        if (!ValidRecoveryRevision(savedRevision, snapshot.revision, snapshot.state))
+            return Result<SceneFileFingerprint>::Failure(PersistenceError(SceneInvalid, "Recovery revision metadata is invalid."));
 
         auto lease = mutations.TryAcquire(ProjectMutationRequest{
             .projectRoot = absoluteProjectRoot,
@@ -446,19 +460,22 @@ namespace Horo::Editor {
             .operationId = std::format("scene-autosave-{}", snapshot.revision.value),
         });
         if (lease.HasError()) {
-            return Result<void>::Failure(lease.ErrorValue());
+            return Result<SceneFileFingerprint>::Failure(lease.ErrorValue());
         }
         const auto heldLease = std::move(lease).Value();
 
-        if (const auto children = SceneSource::ValidateSceneChildReferences(snapshot.childScenes); children.HasError())
-            return children;
         if (approval && !ValidApprovalReceipt(*approval, snapshot.revision, snapshot.state))
-            return Result<void>::Failure(PersistenceError(SceneInvalid, "Recovery approval does not match the captured scene."));
+            return Result<SceneFileFingerprint>::Failure(PersistenceError(SceneInvalid, "Recovery approval does not match the captured scene."));
+        // A serializable hierarchy can still fail restoration. Keep the last checkpoint until the replacement passes the same checks.
+        if (const auto valid = SceneDocumentDetail::ValidateRecoverySnapshot(snapshot); valid.HasError())
+            return Result<SceneFileFingerprint>::Failure(valid.ErrorValue());
         const std::string serialized = SerializeRecoveryRecord(absoluteScenePath, snapshot, savedRevision, savedState, approval);
         if (serialized.size() > kMaximumRecoveryBytes) {
-            return Result<void>::Failure(PersistenceError(SceneInvalid, "Recovery record exceeds the supported size limit."));
+            return Result<SceneFileFingerprint>::Failure(PersistenceError(SceneInvalid, "Recovery record exceeds the supported size limit."));
         }
-        return WriteRecoveryPayload(absoluteProjectRoot, serialized, files);
+        if (const auto written = WriteRecoveryPayload(absoluteProjectRoot, serialized, files); written.HasError())
+            return Result<SceneFileFingerprint>::Failure(written.ErrorValue());
+        return Result<SceneFileFingerprint>::Success(FingerprintSceneBytes(serialized));
     }
 
     /** @copydoc InspectProjectSceneRecovery */
@@ -498,7 +515,7 @@ namespace Horo::Editor {
 
     /** @copydoc DiscardProjectSceneRecovery */
     Result<void> DiscardProjectSceneRecovery(const std::filesystem::path &absoluteProjectRoot, const ProjectMutationCoordinator &mutations,
-                                             DurableFileSystem &files) {
+                                             DurableFileSystem &files, const SceneFileFingerprint *expected) {
         if (!absoluteProjectRoot.is_absolute()) {
             return Result<void>::Failure(PersistenceError(ScenePathInvalid, "Recovery cleanup requires an absolute project root."));
         }
@@ -518,6 +535,13 @@ namespace Horo::Editor {
             return Result<void>::Failure(lease.ErrorValue());
         }
         const auto heldLease = std::move(lease).Value();
+        if (expected != nullptr) {
+            const auto bytes = ReadBoundedFile(recoveryPath, kMaximumRecoveryBytes);
+            if (bytes.HasError())
+                return Result<void>::Failure(bytes.ErrorValue());
+            if (FingerprintSceneBytes(bytes.Value()) != *expected)
+                return Result<void>::Success();
+        }
         return files.RemoveDurable(recoveryPath);
     }
 }  // namespace Horo::Editor

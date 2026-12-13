@@ -82,12 +82,25 @@ namespace Horo::Editor {
         /** @brief Retain selected evidence outside drawing and discard any selection missing from this layout. */
         void RefreshSelectedLayout(UiCanvasPreviewPresentation &preview, const Runtime::Ui::UiElementId selection) {
             preview.selectedLayout.reset();
+            preview.selectedFocusPosition = 0;
+            preview.selectedSpatialNeighbors = {};
             if (!preview.layout || !selection.IsValid())
                 return;
             const auto &boxes = preview.layout->boxes;
             const auto box = std::ranges::find(boxes, selection, &UiCanvasPreviewBox::element);
-            if (box != boxes.end())
-                preview.selectedLayout = *box;
+            if (box == boxes.end())
+                return;
+            preview.selectedLayout = *box;
+            const auto &order = preview.layout->focusOrder;
+            const auto target = std::ranges::find(order, selection);
+            if (target == order.end())
+                return;
+            preview.selectedFocusPosition = static_cast<std::size_t>(target - order.begin()) + 1;
+            const auto neighbors = PreviewUiCanvasNeighbors(*preview.layout, selection);
+            if (neighbors.HasValue())
+                preview.selectedSpatialNeighbors = neighbors.Value();
+            else if (neighbors.ErrorValue().code.Value() != Runtime::Ui::UiErrors::FocusTargetUnavailable.code.Value())
+                preview.diagnostic = neighbors.ErrorValue();
         }
 
         /** @brief Publish geometry and failure evidence from the same evaluation. */
@@ -122,7 +135,9 @@ namespace Horo::Editor {
                 }
                 projection.state = owner.CurrentState();
             }
-            if (sourceChanged || projection.inspectorResourcePublication != resources.publication ||
+            const bool localizedAssetsChanged = projection.preview.state.assetLocales && !owner.Document().LocalizedAssets().empty() &&
+                                                projection.inspectorAssets != resources.assets.Revision();
+            if (sourceChanged || localizedAssetsChanged || projection.inspectorResourcePublication != resources.publication ||
                 projection.inspectorStyles != resources.StyleGeneration() || projection.inspectorTheme != resources.theme)
                 RefreshCanvasPreview(owner, projection.preview, resources);
             else if (selectionChanged)
@@ -135,7 +150,11 @@ namespace Horo::Editor {
             if (!action.preview || !action.preview->IsValid())
                 return Result<void>::Failure(MakeError(UiCanvasDocumentErrors::InvalidDocument));
             const bool resolve = projection.preview.state.device != action.preview->device ||
-                                 projection.preview.state.rotated != action.preview->rotated;
+                                 projection.preview.state.rotated != action.preview->rotated ||
+                                 projection.preview.state.assetLocales != action.preview->assetLocales ||
+                                 projection.preview.state.highContrast != action.preview->highContrast ||
+                                 projection.preview.state.userScalePercent != action.preview->userScalePercent ||
+                                 projection.preview.state.AvailableInput() != action.preview->AvailableInput();
             projection.preview.state = *action.preview;
             if (resolve)
                 RefreshCanvasPreview(owner, projection.preview, resources);

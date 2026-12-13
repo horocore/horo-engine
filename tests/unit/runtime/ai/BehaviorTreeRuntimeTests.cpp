@@ -209,7 +209,9 @@ namespace Horo::AI {
             CHECK(fixture.Evaluate(*instance, 4) == Succeeded);
             CHECK(fixture.probe->services[4] == 2);
             CHECK(fixture.probe->services[6] == 1);
+            const auto pumps = fixture.probe->pumps;
             CHECK(fixture.Evaluate(*instance, 5) == Succeeded);
+            CHECK(fixture.probe->pumps == pumps);
             CHECK(fixture.probe->services[4] == 2);
         }
 

@@ -48,6 +48,19 @@ namespace Horo::Network::Detail {
         return true;
     }
 
+    /** @copydoc NetworkModeWorldState::ReplaceUpdates */
+    bool NetworkModeWorldState::ReplaceUpdates(NetworkSessionGeneration session, NetworkInitialStateTarget &updates) noexcept {
+        if (!ClientStateUpdates(session))
+            return false;
+        auto &target = current_[Index(NetworkModeWorldKind::Client)]->stateUpdates;
+        const auto previous = target.receiver;
+        if (previous == updates.receiver || previous->Shutdown().HasError() || ClientStateUpdates(session) != &target ||
+            target.receiver != previous)
+            return false;
+        std::swap(target, updates);
+        return true;
+    }
+
     /** @copydoc NetworkModeWorldState::ClientStateUpdates */
     const NetworkInitialStateTarget *NetworkModeWorldState::ClientStateUpdates(NetworkSessionGeneration session) const noexcept {
         const auto *binding = ClientBinding();

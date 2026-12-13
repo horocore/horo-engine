@@ -180,7 +180,9 @@ namespace Horo::Gameplay {
         if (!Owns(agent, task))
             return Result<void>::Failure(MakeError(AI::AIErrors::HandleInvalid));
         auto released = capability_.ReleaseTask(agent, task);
-        if (released.HasValue())
+        const auto &stale = AI::AIErrors::HandleInvalid;
+        if (released.HasValue() ||
+            (released.ErrorValue().domain.Value() == stale.domain.Value() && released.ErrorValue().code.Value() == stale.code.Value()))
             for (auto &owned : tasks_)
                 if (owned.agent == agent && owned.task == task)
                     owned = {};

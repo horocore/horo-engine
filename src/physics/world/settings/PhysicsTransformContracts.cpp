@@ -91,8 +91,11 @@ namespace Horo::Physics {
             return Result<PhysicsPose>::Success(endpoints.currentPose);
         if (const auto valid = ValidatePhysicsPose(endpoints.previousPose); valid.HasError())
             return Result<PhysicsPose>::Failure(valid.ErrorValue());
+        // An intermediate difference can overflow for opposite, finite coordinates.
+        const auto &from = endpoints.previousPose.translation;
+        const auto &to = endpoints.currentPose.translation;
         return Result<PhysicsPose>::Success(
-            {.translation = Math::Lerp(endpoints.previousPose.translation, endpoints.currentPose.translation, alpha),
+            {.translation = {std::lerp(from.x, to.x, alpha), std::lerp(from.y, to.y, alpha), std::lerp(from.z, to.z, alpha)},
              .rotation = Math::Slerp(endpoints.previousPose.rotation, endpoints.currentPose.rotation, alpha)});
     }
 

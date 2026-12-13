@@ -1,5 +1,7 @@
 #include "Horo/XR/XRSimulatorScenario.h"
 
+#include "XRSimulatorCodecInternal.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -31,7 +33,12 @@ namespace Horo::XR {
             }
 
             bool number_float(number_float_t value, const string_t &text) override {
-                return std::isfinite(value) && text.size() <= XRSimulatorHardLimits::MaximumTextBytes && Scalar(value);
+                if (!std::isfinite(value) || text.size() > XRSimulatorHardLimits::MaximumTextBytes)
+                    return false;
+                // The lexer can round a nonzero significand to zero before field validation. Ignore exponent digits.
+                if (value == 0 && text.find_first_of("123456789") < text.find_first_of("eE"))
+                    return false;
+                return Scalar(value);
             }
 
             bool string(string_t &) override {
@@ -207,9 +214,17 @@ namespace Horo::XR {
             if (!Unsigned(value.at("binding"), binding) || binding >= XRSimulatorHardLimits::MaximumActions)
                 return false;
             action.bindingIndex = static_cast<std::uint32_t>(binding);
-            return Enum(value.at("role"), action.role, XRTrackedDeviceRole::Count) &&
-                   Enum(value.at("kind"), action.kind, XRTrackedActionKind::Count) && Boolean(value.at("active"), action.active) &&
-                   Float(value.at("x"), action.x) && Float(value.at("y"), action.y);
+            if (!Enum(value.at("role"), action.role, XRTrackedDeviceRole::Count) ||
+                !Enum(value.at("kind"), action.kind, XRTrackedActionKind::Count) || !Boolean(value.at("active"), action.active) ||
+                !value.at("x").is_number() || !value.at("y").is_number())
+                return false;
+            const auto x = value.at("x").get<double>();
+            const auto y = value.at("y").get<double>();
+            if (!SimulatorInternal::ValidActionValue(action.kind, action.active, x, y))
+                return false;
+            action.x = static_cast<float>(x);
+            action.y = static_cast<float>(y);
+            return true;
         }
 
         bool Joint(const Json &value, XRSimulatorJoint &joint) {
@@ -217,11 +232,13 @@ namespace Horo::XR {
                 return false;
             if (!Enum(value.at("hand"), joint.hand, XRHandedness::Count) || !Enum(value.at("joint"), joint.joint, XRHandJoint::Count))
                 return false;
-            if (!value.at("radius").is_null()) {
-                float radius{};
-                if (!Float(value.at("radius"), radius))
+            if (const auto &radius = value.at("radius"); !radius.is_null()) {
+                if (!radius.is_number() || !SimulatorInternal::ValidJointRadius(radius.get<double>()))
                     return false;
-                joint.radiusMeters = radius;
+                float meters{};
+                if (!Float(radius, meters))
+                    return false;
+                joint.radiusMeters = meters;
             }
             return Pose(value.at("pose"), joint.pose);
         }
@@ -340,6 +357,9 @@ namespace Horo::XR {
     /** @copydoc ParseXRSimulatorScenario */
     Result<XRSimulatorScenario> ParseXRSimulatorScenario(const std::span<const std::byte> bytes) {
         if (bytes.empty() || bytes.size() > XRSimulatorHardLimits::MaximumEncodedBytes)
+            return Invalid();
+        // The JSON lexer treats a raw NUL as end of input even inside a length-delimited artifact.
+        if (std::ranges::find(bytes, std::byte{}) != bytes.end())
             return Invalid();
         BoundedSax parser;
         if (const auto *first = reinterpret_cast<const char *>(bytes.data()); !Json::sax_parse(first, first + bytes.size(), &parser))

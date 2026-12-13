@@ -35,6 +35,39 @@ namespace Horo::Network {
         }
     }  // namespace
 
+    TEST_CASE("Replica presentation requires the decoded Scene mapping and a live codec at publication", "[network][state-codec][scene]") {
+        CodecFixture wire;
+        const auto replica = MakeScene();
+        const std::array fields{SceneReplicationFieldBinding{FieldIdValue(1), SceneReplicationProperty::TranslationX}};
+        const auto owner = SceneReplicationApplyOwner::Create(replica, Recipient().schema, Recipient().schemaVersion, fields).Value();
+        std::array updates{ReplicationApplyUpdate{Object(), Recipient(), wire.decoded, {}, {}}};
+        const auto before = replica->View();
+        SECTION("the network object was previously mapped to another entity") {
+            auto prior = Object();
+            prior.entity = Object(2).entity;
+            auto decoded = wire.codec->Decode(wire.full, prior);
+            REQUIRE(decoded.HasValue());
+            updates.front().state = std::move(decoded).Value();
+            CHECK(owner->Prepare(updates).HasError());
+        }
+        SECTION("a different schema cannot supply the presentation role") {
+            updates.front().role.schema = SchemaId(11);
+            CHECK(owner->Prepare(updates).HasError());
+        }
+        SECTION("a client role without a local peer grants no presentation access") {
+            updates.front().role.localPeer.reset();
+            CHECK(owner->Prepare(updates).HasError());
+        }
+        SECTION("the session retires between preparation and the Scene safe point") {
+            auto prepared = owner->Prepare(updates);
+            REQUIRE(prepared.HasValue());
+            wire.codec->Shutdown();
+            CHECK(prepared.Value()->Commit({}).HasError());
+        }
+        REQUIRE(before.IsCurrent());
+        CHECK(before.Get(Object().entity).Value().localTransform->translation == Math::Vec3{});
+    }
+
     TEST_CASE("State encoding consumes actual committed Scene snapshots without reopening owner reads", "[network][state-codec][scene]") {
         const auto scene = MakeScene();
         const auto entity = *scene->View().Find(Runtime::SceneObjectId{1});

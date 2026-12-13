@@ -10,6 +10,7 @@
 #include <array>
 #include <optional>
 #include <span>
+#include <thread>
 #include <vector>
 
 namespace Horo::XR {
@@ -153,7 +154,10 @@ namespace Horo::XR {
         virtual void Neutralize(const XRSessionId &session, std::uint64_t revision) noexcept = 0;
     };
 
-    /** @brief Owner-thread binding publication; the neutralizer must outlive this non-copyable owner. */
+    /** @brief Owner-thread binding publication; the neutralizer must outlive this non-copyable owner.
+     * @details Construct, use and destroy on the same thread. Foreign threads cannot borrow the publication,
+     * replace bindings or invoke the neutralizer. Stop all callers before destruction.
+     */
     class XRActionBindingCoordinator final {
     public:
         /** @brief Binds one exact session and host Input port without native effects.
@@ -171,30 +175,36 @@ namespace Horo::XR {
          * @param catalog Backend control catalog.
          * @param profiles Current per-role runtime profiles.
          * @param overrides Input-owned overrides.
-         * @return Success or typed failure. A resolution failure retires stale bindings before returning.
+         * @return Success or typed failure. Foreign threads receive OperationIncompatible before resolution.
+         * A resolution failure on the owner thread retires stale bindings before returning.
+         * @details Nested updates during neutralization are refused. Shutdown during the callback cancels publication.
          * @throws std::bad_alloc Bounded candidate allocation failure; prior projection is neutralized before propagation.
          */
         [[nodiscard]] Result<void> Update(const XRSessionId &session, const XRActionBindingSchema &schema,
                                           std::span<const XRProfileControl> catalog, std::span<const XRActiveInteractionProfile> profiles,
                                           std::span<const XRActionBindingOverride> overrides = {});
-        /** @brief Returns the current owned immutable plan, or null while unsupported/shut down. @return Borrow valid until
-         * Update/Shutdown. */
+        /** @brief Returns the current immutable plan, or null while neutralizing, unsupported or shut down.
+         * @return Owner-thread borrow valid until Update/Shutdown, or null on other threads. */
         [[nodiscard]] const XRResolvedActionBindings *Current() const noexcept;
-        /** @brief Returns the non-wrapping current binding generation. @return Zero before initial admission. */
+        /** @brief Returns the non-wrapping current binding generation. @return Zero before admission or off-thread. */
         [[nodiscard]] std::uint64_t Revision() const noexcept;
         /** @brief Returns the immutable canonical session supplied at construction.
-         * @return Exact existing owner; this read-only query issues no identity or admission.
+         * @return Exact existing owner, or an invalid identity off-thread or after shutdown.
          */
         [[nodiscard]] const XRSessionId &Session() const noexcept;
-        /** @brief Closes admission and neutralizes the prior projection exactly once. */
+        /** @brief Closes admission and neutralizes once on the owner thread. Ignored on other threads. */
         void Shutdown() noexcept;
 
     private:
+        /** @brief Checks thread identity before accessing mutable state. @return True only on the creating thread. */
+        [[nodiscard]] bool IsOwnerThread() const noexcept;
         void Retire() noexcept;
+        const std::thread::id owner_{std::this_thread::get_id()};
         XRSessionId session_;
         IXRBindingNeutralizer *neutralizer_;
         std::optional<XRResolvedActionBindings> current_;
         std::array<XRActiveInteractionProfile, 2> profiles_{};
         std::uint64_t revision_{};
+        bool neutralizing_{};
     };
 }  // namespace Horo::XR

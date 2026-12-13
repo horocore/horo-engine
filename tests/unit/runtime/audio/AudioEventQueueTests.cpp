@@ -1,5 +1,6 @@
 #include "AudioCommandTestProbe.h"
 #include "Horo/Audio/AudioEventQueue.h"
+#include "Horo/Audio/AudioVoiceStateMachine.h"
 
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
@@ -11,6 +12,8 @@
 #include <utility>
 
 namespace Horo::Audio {
+    static_assert(std::is_same_v<decltype(AudioVoiceTerminalEvent::reason), decltype(AudioVoiceSnapshot::terminalReason)::value_type>);
+
     namespace {
         AudioRuntimeId Owner(const std::uint64_t value = 17) {
             return AudioRuntimeId::Create(value).Value();

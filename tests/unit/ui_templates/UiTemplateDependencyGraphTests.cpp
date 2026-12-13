@@ -4,6 +4,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -124,6 +125,42 @@ namespace Horo::UiTemplates {
         auto reloaded = UiTemplateDependencyGraph::Create(descriptors, currentLock);
         REQUIRE(reloaded.HasValue());
         REQUIRE(reloaded.Value().Resolve(Ref(1)).HasValue());
+    }
+
+    TEST_CASE("Template package replacement rejects malformed version metadata before adopting the snapshot",
+              "[runtime_ui][template][package][failure]") {
+        std::array descriptors{Node(1)};
+        descriptors.front().packages.push_back(RequirePackage("com.example.ui", "2.1.0-rc.1"));
+        auto &range = descriptors.front().packages.front().versions;
+        range.kind = Packages::PackageVersionRange::Kind::Caret;
+        std::array locked{Packages::LockedPackageReference{Package("com.example.ui"), Version("2.1.0")}};
+        auto active = UiTemplateDependencyGraph::Create(descriptors, locked);
+        REQUIRE(active.HasValue());
+        REQUIRE(active.Value().Resolve(Ref(1)).HasValue());
+
+        SECTION("malformed requirement with an otherwise compatible stable pin") {
+            range.version.prerelease = "rc.01";
+        }
+        SECTION("malformed pin matched by a wildcard") {
+            range.kind = Packages::PackageVersionRange::Kind::Any;
+            locked.front().version.prerelease = "rc..1";
+        }
+        SECTION("oversized matching exact requirement and pin") {
+            range.kind = Packages::PackageVersionRange::Kind::Exact;
+            range.version.prerelease.assign(64, 'x');
+            locked.front().version = range.version;
+            REQUIRE(UiTemplateDependencyGraph::Create(descriptors, locked).HasValue());
+            range.version.prerelease.push_back('x');
+            locked.front().version = range.version;
+        }
+
+        const auto candidate = UiTemplateDependencyGraph::Create(descriptors, locked);
+        ExpectError(candidate, UiErrors::TemplateGraphInvalid);
+        CHECK(candidate.ErrorValue().message.find("com.example.ui") != std::string::npos);
+        const auto retained = active.Value().Resolve(Ref(1));
+        REQUIRE(retained.HasValue());
+        REQUIRE(retained.Value().packages.size() == 1);
+        CHECK(retained.Value().packages.front().version == Version("2.1.0"));
     }
 
     TEST_CASE("Template graph rejects malformed snapshots and traversal limits without partial results",

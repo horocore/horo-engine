@@ -43,4 +43,7 @@ namespace Horo::Application::Internal {
 
     /** @brief Validates and decodes a nonzero portable digest before it is used as evidence. */
     Sha256Digest ReadHeadlessReplayDigest(const nlohmann::json &field);
+
+    /** @brief Validates and copies the declared v4 Decision trace fields used in comparison and location. */
+    [[nodiscard]] nlohmann::json ReadHeadlessReplayDecisionRecord(const nlohmann::json &record);
 }  // namespace Horo::Application::Internal

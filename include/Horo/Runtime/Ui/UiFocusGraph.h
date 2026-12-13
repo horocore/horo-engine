@@ -319,6 +319,17 @@ namespace Horo::Runtime::Ui {
          */
         [[nodiscard]] Result<UiFocusNavigationPreview> PreviewMove(UiNavigationDirection direction) const;
 
+        /**
+         * @brief Previews automatic cardinal neighbors for authoring without publishing the candidate layout.
+         * @param layout Matching retained tree and equal or newer interaction revision, borrowed only during this call.
+         * @param source Exact eligible element with a positive-area hit-test box. It need not own focus.
+         * @return Stable IDs or invalid IDs for absent directions. Missing or ineligible sources report FocusTargetUnavailable.
+         * @details Uses candidate hit-test geometry, graph participation, modal boundaries and wrap. Authored links are ignored.
+         *          Next and Previous remain empty. Focus, restoration, presented geometry and owner revisions stay unchanged.
+         * @pre Exclusive owner-thread access outside any aggregate layout preparation or publication. Uses preallocated scratch.
+         */
+        [[nodiscard]] Result<UiFocusNeighborLinks> PreviewSpatialNeighbors(const UiLayoutSnapshot &layout, UiElementHandle source) const;
+
         /** @brief Copies a bounded restoration path before a context loses focus.
          * @return Owned stable identities or typed lifecycle failure; no allocation or retained borrow.
          */
@@ -402,7 +413,7 @@ namespace Horo::Runtime::Ui {
         friend class UiAnimationOwner;
         /** @brief Validates actual layout into existing scratch; unique aggregate ownership forbids intervening mutation. */
         [[nodiscard]] Result<void> PrepareLayout(const UiLayoutSnapshot &layout, std::span<const UiLogicalRect> projected = {},
-                                                 std::span<const std::uint8_t> eligibility = {});
+                                                 std::span<const std::uint8_t> eligibility = {}) const;
         /** @brief Publishes previously validated scratch without callbacks after the aggregate's final admission fence. */
         void PublishPreparedLayout(const UiLayoutSnapshot &layout) noexcept;
         struct Storage;

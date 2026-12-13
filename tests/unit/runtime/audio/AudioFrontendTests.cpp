@@ -1,11 +1,173 @@
 #include "AudioFrontendTestFixture.h"
 #include "Horo/Editor/AudioEditorDocument.h"
 
+#include <atomic>
+#include <thread>
+
 namespace Horo::Tests::VoiceRenderFixture {
     namespace {
         Editor::DocumentIdentity Document() {
             return {{Editor::DocumentKind::Asset, Editor::SourceDocumentId::Parse("audio/preview.horoaudio").Value()},
                     Editor::DocumentInstanceId::Create(1).Value()};
+        }
+
+        TEST_CASE("Meter reads remain coherent while the callback replaces unread pages", "[audio][frontend][meter]") {
+            const MixerMeterTap tap{IdOf<AudioBusId>(2), MixerSendTap::PostFader};
+            PreviewRig rig(16, AudioLatencyProfile::Balanced, 1, AudioBackendKind::NullAudio, tap);
+            rig.Activate();
+            rig.Control(AudioVoiceControl::Start);
+            REQUIRE(rig.frontend->Pump({1, 1'000'000'000}).HasValue());
+            std::atomic<bool> done{};
+            bool rendered = true;
+            constexpr unsigned Windows = 40;
+            std::jthread callback([&] {
+                for (unsigned block = 1; block < Windows * 300; ++block)
+                    rendered &= rig.output->null->AdvanceCallback().HasValue();
+                done.store(true);
+            });
+            bool coherent = true;
+            std::uint64_t last{};
+            MixerMeterReading reading;
+            do {
+                if (rig.frontend->ReadMixerMeter(Identity(1), reading)) {
+                    coherent &= reading.tap == tap && reading.endFrame >= last && reading.endFrame % 4800 == 0;
+                    coherent &= reading.samplePeak > 0 && reading.rms > 0;
+                    last = reading.endFrame;
+                }
+                std::this_thread::yield();
+            } while (!done.load());
+            callback.join();
+            CHECK(rendered);
+            CHECK(coherent);
+            REQUIRE(rig.frontend->ReadMixerMeter(Identity(1), reading));
+            CHECK(reading.endFrame == Windows * 4800);
+        }
+
+        TEST_CASE("Frontend publishes only complete meter windows from the acknowledged graph", "[audio][frontend][meter]") {
+            auto profile = MixerFixture::Profile();
+            profile.meter = MixerMeterTap{IdOf<AudioBusId>(2), MixerSendTap::PostFader};
+            PreviewRig rig(16, AudioLatencyProfile::Balanced, 1, AudioBackendKind::NullAudio, profile.meter);
+            auto &frontend = *rig.frontend;
+            MixerMeterReading reading;
+            reading.endFrame = 17;
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(0), reading));
+            rig.Activate();
+            rig.Control(AudioVoiceControl::Start);
+            const auto pump = [&] { REQUIRE(frontend.Pump({1, 1'000'000'000}).HasValue()); };
+            const auto render = [&](const unsigned blocks) {
+                bool ok = true;
+                const auto allocations = AllocationProbe::Count();
+                const auto frees = AllocationProbe::FreeCount();
+                for (unsigned i = 0; i < blocks; ++i)
+                    ok &= rig.output->null->AdvanceCallback().HasValue();
+                const auto allocated = AllocationProbe::Count() - allocations;
+                const auto released = AllocationProbe::FreeCount() - frees;
+                REQUIRE(ok);
+                CHECK(allocated == 0);
+                CHECK(released == 0);
+            };
+            pump();
+            render(298);
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(1), reading));
+            CHECK(reading.endFrame == 17);
+            render(1);
+            REQUIRE(frontend.ReadMixerMeter(Identity(1), reading));
+            CHECK(reading.tap == *profile.meter);
+            CHECK(reading.endFrame == 4800);
+            CHECK(reading.samplePeak > 0);
+            auto stale = Identity(1);
+            ++stale.assetRevision;
+            CHECK_FALSE(frontend.ReadMixerMeter(stale, reading));
+            stale = Identity(1);
+            ++stale.epoch;
+            CHECK_FALSE(frontend.ReadMixerMeter(stale, reading));
+            render(900);
+            REQUIRE(frontend.ReadMixerMeter(Identity(1), reading));
+            CHECK(reading.endFrame == 19200);
+            CHECK(reading.momentaryLufs.has_value());
+
+            auto asset = Asset();
+            asset.buses[1].defaults.muted = true;
+            auto next = Plan(asset, 2, nullptr, profile);
+            REQUIRE(frontend.PublishMixerReload(next, Identity(2), 1, 0).status == AudioCommandStagingStatus::Ok);
+            pump();
+            render(299);
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(1), reading));
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(2), reading));
+            pump();
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(2), reading));
+            CHECK(reading.endFrame == 19200);
+            render(1);
+            REQUIRE(frontend.ReadMixerMeter(Identity(2), reading));
+            CHECK(reading.endFrame == 4800);
+            CHECK(reading.samplePeak == 0);
+            CHECK_FALSE(reading.momentaryLufs.has_value());
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(1), reading));
+            frontend.Close();
+            CHECK_FALSE(frontend.ReadMixerMeter(Identity(2), reading));
+        }
+
+        TEST_CASE("Frontend gain and mute edits follow the playing voice only after a compatible staged swap",
+                  "[audio][frontend][mixer]") {
+            using enum AudioCommandStagingStatus;
+            PreviewRig rig;
+            auto asset = Asset();
+            asset.buses[1].defaults.gainDb = -6.0206F;
+            auto gain = Plan(asset, 2);
+            auto &frontend = *rig.frontend;
+            CHECK(frontend.PublishMixerReload(gain, Identity(2), 1, 4).status == Inactive);
+            rig.Activate();
+            CHECK(frontend.Snapshot().mixerGeneration == 0);
+            rig.Control(AudioVoiceControl::Start);
+            const auto full = rig.output->left[8];
+            REQUIRE(full > 0);
+            const auto pump = [&] { REQUIRE(frontend.Pump({1, 1'000'000'000}).HasValue()); };
+            pump();
+            const auto voice = frontend.Snapshot().voice;
+            REQUIRE(frontend.Snapshot().mixerGeneration == 1);
+            REQUIRE(frontend.PublishMixerReload(gain, Identity(2), 1, 4).status == Ok);
+            REQUIRE_FALSE(gain);
+            REQUIRE(rig.output->null->AdvanceCallback().HasValue());
+            CHECK(rig.output->left[8] == full);
+            asset.buses[1].defaults.muted = true;
+            auto mute = Plan(asset, 3);
+            pump();
+            REQUIRE(frontend.PublishMixerReload(mute, Identity(3), 2, 4).status == Busy);
+            REQUIRE(mute);
+            CHECK(frontend.Snapshot().mixerGeneration == 1);
+            const auto allocations = AllocationProbe::Count();
+            const auto frees = AllocationProbe::FreeCount();
+            const auto rendered = rig.output->null->AdvanceCallback();
+            const auto allocated = AllocationProbe::Count() - allocations;
+            const auto released = AllocationProbe::FreeCount() - frees;
+            REQUIRE(rendered.HasValue());
+            CHECK(allocated == 0);
+            CHECK(released == 0);
+            CHECK(std::abs(rig.output->left[8] - 0.5F * full) < 2e-6F);
+            CHECK(frontend.Snapshot().mixerGeneration == 1);
+            pump();
+            CHECK(frontend.Snapshot().mixerGeneration == 2);
+            CHECK(frontend.PublishMixerReload(mute, Identity(3), 1, 4).status == InvalidCommand);
+            CHECK(frontend.PublishMixerReload(mute, Identity(4), 2, 4).status == InvalidCommand);
+            REQUIRE(mute);
+            REQUIRE(rig.output->null->AdvanceCallback().HasValue());
+            CHECK(std::abs(rig.output->left[8] - 0.5F * full) < 2e-6F);
+            REQUIRE(frontend.PublishMixerReload(mute, Identity(3), 2, 4).status == Ok);
+            pump();
+            REQUIRE(rig.output->null->AdvanceCallback().HasValue());
+            CHECK(rig.output->left[0] > 0);
+            CHECK(rig.output->left[8] == 0);
+            pump();
+            CHECK(frontend.Snapshot().mixerGeneration == 3);
+            CHECK(frontend.Snapshot().voice == voice);
+            MixerFixture::Probe probe;
+            MixerFixture::Factory factory(probe);
+            auto incompatible = Plan(Asset(true), 4, &factory);
+            CHECK(frontend.PublishMixerReload(incompatible, Identity(4), 3, 4).status == InvalidCommand);
+            frontend.Close();
+            CHECK(frontend.PublishMixerReload(incompatible, Identity(4), 3, 4).status == Inactive);
+            CHECK(frontend.Snapshot().mixerGeneration == 0);
+            CHECK(incompatible);
         }
 
         TEST_CASE("AudioFrontend closes partial startup without activating a hidden replacement", "[audio][frontend][rollback]") {
@@ -151,6 +313,72 @@ namespace Horo::Tests::VoiceRenderFixture {
             CHECK(report.endToEndLatency.nanoseconds == 2000);
             CHECK(report.hardwareLatency.quality == AudioObservationQuality::Unsupported);
             CHECK(report.capturedAt.nanoseconds == observed.nanoseconds);
+        }
+
+        TEST_CASE("AudioFrontend refreshes live estimates without relabeling or backdating evidence", "[audio][frontend][timing]") {
+            constexpr AudioMonotonicTimestamp deadline{1, 1'000'000'000};
+            PreviewRig rig{8, AudioLatencyProfile::Interactive, 2, AudioBackendKind::SDL3Audio};
+            SECTION("timing starts unknown") {
+                rig.output->openedPlaybackLatency.quality = AudioObservationQuality::Unknown;
+            }
+            SECTION("timing is temporarily unavailable at open") {
+                rig.output->openedPlaybackLatency.quality = AudioObservationQuality::Unavailable;
+            }
+            rig.Activate();
+            const auto epoch = rig.frontend->Snapshot().device;
+            Audio::Backend::PlaybackLatencyEstimate estimate{
+                epoch, {AudioObservationQuality::Estimated, AudioObservationSource::BackendApi, 2'000, AudioMonotonicTimestamp{1, 10}}};
+            rig.output->playbackLatency = estimate;
+            REQUIRE(rig.frontend->Pump(deadline).HasValue());
+            const auto initial = rig.frontend->Snapshot().outputTiming.opened->observations;
+            REQUIRE(initial.endToEndLatency.nanoseconds == 2'000);
+            estimate.latency.nanoseconds = 0;
+            estimate.latency.observedAt->nanoseconds = 20;
+            rig.output->playbackLatency = estimate;
+            REQUIRE(rig.frontend->Pump(deadline).HasValue());
+            const auto refreshed = rig.frontend->Snapshot().outputTiming.opened->observations;
+            CHECK(refreshed.endToEndLatency.nanoseconds == 0);
+            CHECK(refreshed.endToEndLatency.quality == AudioObservationQuality::Estimated);
+            CHECK(refreshed.endToEndLatency.source == AudioObservationSource::BackendApi);
+            CHECK(refreshed.capturedAt.nanoseconds == 20);
+            CHECK(refreshed.hardwareLatency.quality == AudioObservationQuality::Unsupported);
+            CHECK_FALSE(refreshed.hardwareLatency.nanoseconds.has_value());
+            CHECK(initial.endToEndLatency.nanoseconds == 2'000);
+            CHECK(ValidateAudioDeviceTimingReport(refreshed, epoch, AudioBackendKind::SDL3Audio));
+
+            estimate.latency.nanoseconds = 7'000;
+            for (const auto time : {20U, 19U}) {
+                estimate.latency.observedAt->nanoseconds = time;
+                rig.output->playbackLatency = estimate;
+                REQUIRE(rig.frontend->Pump(deadline).HasValue());
+                CHECK(rig.frontend->Snapshot().outputTiming.opened->observations.endToEndLatency.nanoseconds == 0);
+            }
+            estimate.latency.observedAt->nanoseconds = 30;
+            estimate.latency.quality = AudioObservationQuality::Reported;
+            rig.output->playbackLatency = estimate;
+            REQUIRE(rig.frontend->Pump(deadline).HasValue());
+            rig.output->playbackLatency.reset();
+            REQUIRE(rig.frontend->Pump(deadline).HasValue());
+            const auto retained = rig.frontend->Snapshot().outputTiming.opened->observations;
+            CHECK(retained.endToEndLatency.nanoseconds == 0);
+            CHECK(retained.capturedAt.nanoseconds == 20);
+            rig.frontend->Close();
+            CHECK_FALSE(rig.frontend->Snapshot().outputTiming.opened.has_value());
+        }
+
+        TEST_CASE("AudioFrontend keeps reported output evidence when an estimate is available", "[audio][frontend][timing]") {
+            PreviewRig rig{16, AudioLatencyProfile::Balanced, 1, AudioBackendKind::SDL3Audio};
+            rig.output->openedPlaybackLatency = {AudioObservationQuality::Reported, AudioObservationSource::BackendApi, 4'000,
+                                                 AudioMonotonicTimestamp{1, 0}};
+            rig.Activate();
+            rig.output->playbackLatency = Audio::Backend::PlaybackLatencyEstimate{
+                rig.frontend->Snapshot().device,
+                {AudioObservationQuality::Estimated, AudioObservationSource::BackendApi, 3'000, AudioMonotonicTimestamp{1, 10}}};
+            REQUIRE(rig.frontend->Pump({1, 1'000'000'000}).HasValue());
+            const auto report = rig.frontend->Snapshot().outputTiming.opened->observations;
+            CHECK(report.endToEndLatency.quality == AudioObservationQuality::Reported);
+            CHECK(report.endToEndLatency.nanoseconds == 4'000);
+            CHECK(report.capturedAt.nanoseconds == 0);
         }
 
         TEST_CASE("AudioFrontend preserves callback allocation safety and explicit transport retry", "[audio][frontend][realtime-safety]") {

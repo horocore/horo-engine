@@ -218,6 +218,33 @@ namespace Horo::Character {
             REQUIRE(replacement.QueueMovementCommand(Movement(handle, 2, 1)).HasValue());
         }
 
+        TEST_CASE("Revocation frees a full queue for replacement commands before the next freeze",
+                  "[character][capability][capacity][revocation]") {
+            CharacterWorldSettingsDescriptor settings;
+            settings.capacities.maximumControllers = 1;
+            settings.capacities.maximumQueuedCommands = 2;
+            settings.work.maximumCommandsPerTick = 2;
+            PreparedClientController prepared(
+                CharacterWorld::Prepare(WorldDescriptor(), CharacterWorldSettings::Capture(settings).Value()).Value());
+            auto &world = *prepared.world;
+            REQUIRE(world.Activate().HasValue());
+            const auto future = Movement(prepared.handle, 2, 2);
+            const auto direct = Movement(prepared.handle, 1, 1);
+            REQUIRE(prepared.client.QueueMovementCommand(future).Value().status == CharacterCommandAdmissionStatus::Deferred);
+            REQUIRE(world.QueueMovementCommand(direct).Value().status == CharacterCommandAdmissionStatus::Deferred);
+            prepared.client.Revoke();
+
+            const auto replacement = world.IssueCapability().Value();
+            REQUIRE(replacement.QueueMovementCommand(future).Value().status == CharacterCommandAdmissionStatus::Deferred);
+            REQUIRE(world.TickStatistics().pendingCommands == 2);
+            REQUIRE(world.TickStatistics().commandOverflowCount == 0);
+            RequireError(replacement.QueueMovementCommand(direct), CharacterErrors::CommandOrderInvalid);
+            REQUIRE(world.AdvanceFixedTick(FixedTick(1)).HasValue());
+            REQUIRE(world.TickStatistics().pendingCommands == 1);
+            REQUIRE(world.AdvanceFixedTick(FixedTick(2)).HasValue());
+            REQUIRE(world.TickStatistics().pendingCommands == 0);
+        }
+
         TEST_CASE("Character tick callbacks cannot issue grants or perform structural client creation", "[character][capability][phase]") {
             auto active = SpawnedActiveWorldWithController();
             const auto client = active.world->IssueCapability().Value();

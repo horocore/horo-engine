@@ -49,6 +49,12 @@ namespace Horo::Audio {
     /** @brief Prepared single-thread-owned DSP state, independent of any device or runtime lifecycle. */
     class AudioResampler final {
     public:
+        /** @brief Compute the prepared payload held outside this owner before allocating it.
+         * @param plan Admitted conversion plan.
+         * @return State object, coefficient and history bytes, excluding allocator bookkeeping.
+         */
+        [[nodiscard]] static std::uint64_t PreparedStorageBytes(const AudioResamplerPlan &plan) noexcept;
+
         /**
          * @brief Allocate coefficients and the plan-reserved history off the callback thread.
          * @param plan Admitted immutable conversion metadata.

@@ -1,6 +1,7 @@
 #include "EnvironmentQueryAuthoringView.h"
 
 #include "Horo/AI/BuiltinQuerySchema.h"
+#include "Horo/AI/EnvironmentQueryGameplayRegistry.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 
@@ -15,9 +16,88 @@
 
 namespace Horo::Editor {
     namespace {
+        /** @brief Borrows the authored stage and descriptor for one draw after a revision change. */
+        struct RetainedGameplayStage final {
+            const AI::QueryAssetStage &stage;
+            const AI::QueryTestDescriptor &descriptor;
+        };
+
+        /** @brief Retains selection only when the exact native test stage is still admitted in the same document. */
+        std::optional<RetainedGameplayStage> FindRetainedGameplayStage(const EnvironmentQueryAuthoringFrame &frame,
+                                                                       DocumentInstanceId previousDocument, AI::QueryStageId selectedStage,
+                                                                       AI::QueryTestId selectedTest) {
+            if (frame.fence.instance != previousDocument || !selectedStage.IsValid() || !frame.schema)
+                return std::nullopt;
+            const auto stages = frame.query.Stages();
+            const auto stage = std::ranges::find(stages, selectedStage, &AI::QueryAssetStage::id);
+            if (stage == stages.end() || stage->kind != AI::QueryStageKind::Test || stage->test != selectedTest)
+                return std::nullopt;
+            const auto *descriptor = frame.schema->Find(stage->test);
+            if (!descriptor || !AI::IsGameplayPointTest(*descriptor) || !stage->descriptorVersion.Contains(descriptor->origin.version))
+                return std::nullopt;
+            return RetainedGameplayStage{*stage, *descriptor};
+        }
+
         /** @brief Correlates the emitted action to the form's exact document and recovery evidence. */
         EnvironmentQueryEditRequest MakeEditRequest(const EnvironmentQueryAuthoringFrame &frame, EnvironmentQueryEditAction action) {
             return {.fence = frame.fence, .action = action, .recovery = frame.recovery};
+        }
+
+        /** @brief Keeps unknown contributed stages distinguishable from executable stage families. */
+        std::string_view StageLabel(AI::QueryStageKind kind) {
+            using enum AI::QueryStageKind;
+            switch (kind) {
+                case Generator:
+                    return "workspace.environment_query.generator";
+                case Test:
+                    return "workspace.environment_query.test";
+                default:
+                    return "workspace.environment_query.unknown";
+            }
+        }
+
+        /** @brief Displays authored stage order and emits a move scoped to one pair of adjacent tests. */
+        std::optional<EnvironmentQueryStageMove> DrawStageOrder(const EnvironmentQueryAuthoringFrame &frame,
+                                                                const ILocalizationService &localization, const Theme::Fonts &fonts) {
+            const auto text = [&](std::string_view key) -> const std::string & {
+                return localization.Get("editor", key);
+            };
+            const auto &earlier = text("workspace.environment_query.stage_run_earlier");
+            const auto &later = text("workspace.environment_query.stage_run_later");
+            const auto stages = frame.query.Stages();
+            const bool editable = frame.point && frame.schema && !frame.conflict;
+            std::optional<EnvironmentQueryStageMove> move;
+            std::array<char, 64> scope{};
+            const auto end =
+                std::format_to_n(scope.data(), scope.size(), "##EqsStageOrder/{}/{}", frame.fence.instance.Value(), frame.fence.revision);
+            ImGui::PushID(scope.data(), end.out);
+            for (std::size_t index = 0; index < stages.size(); ++index) {
+                const auto &stage = stages[index];
+                const auto name = std::format("{} / {} ({})", text(StageLabel(stage.kind)), stage.displayName, stage.id.Value());
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, name, Theme::Text(), fonts);
+                if (!editable || stage.kind != AI::QueryStageKind::Test)
+                    continue;
+                std::array<char, std::numeric_limits<std::uint64_t>::digits10 + 1> identity{};
+                const auto converted = std::to_chars(identity.data(), identity.data() + identity.size(), stage.id.Value());
+                ImGui::PushID(identity.data(), converted.ptr);
+                const auto button = [&](const std::string &label, AI::QueryStageId neighbor) {
+                    if (Ui::Button({.label = label.c_str(),
+                                    .variant = Ui::ButtonVariant::Secondary,
+                                    .enabled = neighbor.IsValid(),
+                                    .font = fonts.sans,
+                                    .componentSize = Ui::ComponentSize::Small}))
+                        move = EnvironmentQueryStageMove{stage.id, neighbor};
+                };
+                const auto eligible = [&](std::size_t neighbor) {
+                    return neighbor < stages.size() && stages[neighbor].kind == AI::QueryStageKind::Test ? stages[neighbor].id
+                                                                                                         : AI::QueryStageId{};
+                };
+                button(earlier, index > 0 ? eligible(index - 1) : AI::QueryStageId{});
+                button(later, eligible(index + 1));
+                ImGui::PopID();
+            }
+            ImGui::PopID();
+            return move;
         }
 
         /** @brief Current localized names shared by all point controls in an editor section. */
@@ -369,6 +449,7 @@ namespace Horo::Editor {
         const auto *surface = std::get_if<AI::QueryNavigationSurfaceSettings>(&current.alternateGenerator);
         const auto fence = frame.fence;
         if (fields.fence != fence) {
+            const auto selected = FindRetainedGameplayStage(frame, fields.fence.instance, fields.gameplayStage, fields.gameplayTest);
             fields = {.fence = fence,
                       .step = current.lattice.stepMillimeters,
                       .outer = current.lattice.outerSteps,
@@ -386,6 +467,8 @@ namespace Horo::Editor {
                       .pathCostWeight = current.navigation ? current.navigation->scoreWeight : 1,
                       .providerRoom = frame.query.Stages().size() < AI::EnvironmentQuerySchemaLimits::Stages,
                       .widgetId = std::format("##EqsSettings/{}/{}", fence.instance.Value(), fence.revision)};
+            if (selected)
+                SelectGameplayQueryTest(fields, selected->descriptor, &selected->stage);
             if (const auto *points = std::get_if<std::vector<Math::WorldCoordinate64>>(&current.alternateGenerator)) {
                 fields.authoredPoints = *points;
                 fields.newDistanceRadius = 1000;
@@ -470,6 +553,7 @@ namespace Horo::Editor {
         };
         if (!frame.query.DisplayName().empty())
             label(frame.query.DisplayName(), Theme::Text());
+        const auto move = DrawStageOrder(frame, m_localization, m_fonts);
         EnvironmentQueryAuthoringOutput output;
         if (frame.perception)
             DrawPerceptionSettings(frame, output.edit);
@@ -477,6 +561,11 @@ namespace Horo::Editor {
             DrawPointSettings(frame, output.edit);
         else
             label(text("workspace.environment_query.read_only"), Theme::Muted());
+        if (move) {
+            auto edit = MakeEditRequest(frame, EnvironmentQueryEditAction::Apply);
+            edit.stageChange = *move;
+            output.edit = std::move(edit);
+        }
 
         if (frame.hasDiagnostic)
             label(text(frame.conflict ? "workspace.environment_query.edit_conflict" : "workspace.environment_query.edit_refused"),

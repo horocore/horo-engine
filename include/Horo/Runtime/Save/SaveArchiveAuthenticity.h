@@ -39,6 +39,23 @@ namespace Horo::Runtime {
                                                   std::span<const std::byte> message, std::span<const std::byte> signature) = 0;
     };
 
+    /** @brief Host-selected signature checks for a plaintext or provider-authenticated archive. */
+    struct SaveSignatureAdmission final {
+        SaveSignaturePolicy policy{SaveSignaturePolicy::Required};
+        std::span<const std::byte> trustedScope{};
+        SaveArchiveSignatureProvider *verifier{};
+
+        /**
+         * @brief Requires host authority by default. Disabled rejects signed input.
+         * @param archive Owned untrusted bytes.
+         * @param reader Bounded parser used only after signature admission.
+         * @param maximumArchiveBytes Outer framing limit.
+         * @return Validated archive or a safe policy, verification or parser failure.
+         */
+        [[nodiscard]] Result<ValidatedSaveArchive> Admit(std::vector<std::byte> archive, const SaveArchiveReader &reader,
+                                                         std::size_t maximumArchiveBytes) const;
+    };
+
     /**
      * @brief Applies host-selected signature policy before decoding a bounded v1 archive.
      * @param archive Complete untrusted v1 bytes, moved into the validated result on success.

@@ -1,6 +1,7 @@
 #include "SceneDecisionQueries.h"
 
 #include "Horo/AI/AIErrors.h"
+#include "Horo/AI/BuiltinQuerySchema.h"
 #include "Horo/AI/EnvironmentQueryCache.h"
 #include "Horo/AI/EnvironmentQueryPerception.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
@@ -114,6 +115,31 @@ namespace Horo::Application::Internal {
             return AI::UsesBuiltinPerceptionQuery(plan) || AI::UsesBuiltinPointVisibility(plan) || AI::UsesBuiltinPointNavigation(plan) ||
                    AI::UsesBuiltinNavigationSurface(plan);
         }
+
+        /** @brief Checks whether the compiled plan uses only the native detached point program and built-in contexts. */
+        bool IsBuiltinDetachedPointPlan(const AI::EnvironmentQueryPlan &plan, const AI::QuerySchemaRegistry &installed,
+                                        const AI::QuerySchemaRegistry &builtin) noexcept {
+            const auto stages = plan.Stages();
+            if (stages.empty())
+                return false;
+            const auto *item = builtin.Find(plan.ResultSchema().itemType);
+            const auto *generator = installed.Find(stages.front().generator);
+            const auto *expected = builtin.Find(stages.front().generator);
+            if (!item || item->kind != AI::QueryItemKind::Point || !generator || !expected || generator->origin != expected->origin ||
+                generator->outputItemType != expected->outputItemType || generator->outputItemVersion != expected->outputItemVersion)
+                return false;
+            return std::ranges::all_of(stages.subspan(1), [&](const AI::QueryPlanStage &stage) {
+                const auto *test = installed.Find(stage.test);
+                const auto *standard = builtin.Find(stage.test);
+                return test && standard && test->origin == standard->origin && test->inputItemType == standard->inputItemType &&
+                       test->inputItemVersion == standard->inputItemVersion;
+            }) && std::ranges::all_of(plan.RequiredContexts(), [&](const AI::QueryContextRequirement &requirement) {
+                const auto *context = installed.Find(requirement.id);
+                const auto *standard = builtin.Find(requirement.id);
+                return context && standard && context->origin == standard->origin;
+            });
+        }
+
     }  // namespace
 
     /** @copydoc SceneDecisionQueries::Create */
@@ -126,11 +152,22 @@ namespace Horo::Application::Internal {
             settings.evaluationsPerTick > AI::AiTaskSchedulerSettings::HardAgents || workUnitsLimit == 0 ||
             workUnitsLimit > AI::AiTaskSchedulerSettings::HardWorkUnits)
             return Created::Failure(MakeError(AI::AIErrors::SchedulerPolicyInvalid));
+        const bool bestEffort = settings.mode == AI::AiSchedulingMode::BestEffort;
+        if (bestEffort && cacheLimits) {
+            if (auto admitted = AI::QueryResultCache::ValidateLimits(*cacheLimits); admitted.HasError())
+                return Created::Failure(std::move(admitted).ErrorValue());
+        }
         auto contexts = AI::QueryContextProviderRegistry::Capture({}, *registry);
         if (contexts.HasError())
             return Created::Failure(contexts.ErrorValue());
         try {
             auto owner = std::make_shared<SceneDecisionQueries>();
+            if (const auto builtin = AI::CaptureBuiltinQuerySchema(); builtin.HasValue()) {
+                for (const auto &[id, entry] : plans) {
+                    if (!HasLiveProvider(*entry.plan) && IsBuiltinDetachedPointPlan(*entry.plan, *registry, builtin.Value()))
+                        owner->inspectableDetachedPoints_.push_back(id);
+                }
+            }
             if (gameplayTests && std::ranges::any_of(plans, [&](const auto &entry) {
                 return gameplayTests->UsesTests(*entry.second.plan);
             }))
@@ -140,8 +177,8 @@ namespace Horo::Application::Internal {
             owner->contexts_.emplace(std::move(contexts).Value());
             owner->maximumActive_ = settings.evaluationsPerTick;
             owner->workUnitsLimit_ = workUnitsLimit;
-            owner->bestEffort_ = settings.mode == AI::AiSchedulingMode::BestEffort;
-            if (owner->bestEffort_)
+            owner->bestEffort_ = bestEffort;
+            if (bestEffort)
                 owner->cacheLimits_ = cacheLimits;
             owner->budgets_.resize(AI::MaximumAiSceneAgents);
             return Created::Success(std::move(owner));
@@ -240,7 +277,8 @@ namespace Horo::Application::Internal {
             return AI::AdmitBuiltinNavigationSurfaceQuery(*plan.plan, *registry_, scope_->scene, owner.Value(), std::move(inputs), settings,
                                                           *this);
         if (!perception)
-            return AI::AdmitBuiltinPointQuery(*plan.plan, *registry_, scope_->scene, std::move(inputs), settings, {cache_, plan.digest});
+            return AI::AdmitBuiltinPointQuery(*plan.plan, *registry_, scope_->scene, std::move(inputs), settings,
+                                              {cache_, plan.digest, settings.debugCapture.maximumSamples != 0});
 
         auto observations = scope_->runtime.CaptureQueryPerceptionAtSafePoint(scope_->scene, operation.agent);
         if (observations.HasError())
@@ -339,9 +377,11 @@ namespace Horo::Application::Internal {
         if (native.HasError())
             return Captured::Failure(native.ErrorValue());
         const auto &binding = native.Value();
-        const auto querier = scope_->scene.Get(request.querier);
-        if (binding.scene != scope_->scene.RuntimeId() || querier.HasError())
+        if (binding.scene != scope_->scene.RuntimeId())
             return Captured::Failure(MakeError(Physics::PhysicsErrors::QuerySnapshotStale));
+        const auto body = scope_->physics->ResolveRigidBody(scope_->scene, request.querier);
+        if (body.HasError())
+            return Captured::Failure(body.ErrorValue());
         if (auto capability = PrepareVisibilityCapability(binding.physics); capability.HasError())
             return Captured::Failure(std::move(capability).ErrorValue());
 
@@ -356,11 +396,7 @@ namespace Horo::Application::Internal {
                 visibility_.ValidateQueryPublication(publication.sceneGeneration, publication.completedTick, publication.revision);
             return valid.HasValue() ? Captured::Success(result) : Captured::Failure(valid.ErrorValue());
         }
-        Physics::PhysicsQueryFilter filter{.channel = request.channel, .blockingOnly = true};
-        const auto body = std::ranges::find(binding.bodyBindings, querier.Value().authoredObject.value_or(Runtime::SceneObjectId{}),
-                                            &Physics::PhysicsSceneBodyBinding::object);
-        if (body != binding.bodyBindings.end())
-            filter.excludedBody = body->handle;
+        const Physics::PhysicsQueryFilter filter{.channel = request.channel, .excludedBody = body.Value(), .blockingOnly = true};
         auto &batches = scope_->visibilityBatches;
         if (!batches)
             batches.emplace();
@@ -404,7 +440,7 @@ namespace Horo::Application::Internal {
         const auto &compiled = *plan->second.plan;
         if (gameplayTests_ && gameplayTests_->UsesTests(compiled))
             return gameplayTests_->CanEvaluate() ? &plan->second : nullptr;
-        return HasLiveProvider(compiled) ? &plan->second : nullptr;
+        return HasLiveProvider(compiled) || std::ranges::binary_search(inspectableDetachedPoints_, query) ? &plan->second : nullptr;
     }
 
     std::optional<Sha256Digest> SceneDecisionQueries::ResolveInspectionSource(const AI::EnvironmentQueryAsset &source) const {
@@ -463,7 +499,7 @@ namespace Horo::Application::Internal {
     /** @copydoc SceneDecisionQueries::ReplayProfile */
     Sha256Digest SceneDecisionQueries::ReplayProfile() const noexcept {
         Sha256Builder hash;
-        constexpr std::string_view scheduleContract{"horo.scene-query.budget-order.v3"};
+        constexpr std::string_view scheduleContract{"horo.scene-query.budget-order.v5"};
         (void)hash.Update(std::as_bytes(std::span{scheduleContract.data(), scheduleContract.size()}));
         for (const auto &entry : plans_)
             (void)hash.Update(std::as_bytes(std::span{entry.second.digest.bytes}));

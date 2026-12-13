@@ -38,6 +38,7 @@ namespace Horo::Editor {
         /** @brief Shows only actual canonical operation stage, progress and publication outcome. */
         void DrawOperation() const;
         const EditorGuiContext &context_;
+        EditorModalHost *modals_{}; /**< Borrowed from the owning host during OnOpen. */
         std::weak_ptr<EditorPlayRuntimeBinding> binding_;
         std::shared_ptr<const PlaySaveSnapshot> snapshot_;
         Runtime::SaveManagerPage page_;

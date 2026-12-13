@@ -5,7 +5,7 @@
  * @brief Host-selected protection boundary outside the unencrypted v1 save format.
  */
 
-#include "Horo/Runtime/Save/SaveArchiveReader.h"
+#include "Horo/Runtime/Save/SaveArchiveAuthenticity.h"
 
 #include <array>
 #include <cstddef>
@@ -99,19 +99,24 @@ namespace Horo::Runtime {
      * @param provider Host-selected backend; null is unavailable.
      * @param reader Bounded v1 archive reader.
      * @param limits Trusted outer-envelope bounds.
+     * @param signature Host policy for the authenticated plaintext. Defaults to unsigned-only admission.
      * @return Owned validated v1 archive or a safe typed failure.
      */
     [[nodiscard]] Result<ValidatedSaveArchive> AdmitProtectedSaveArchive(
         const SaveProtectedArchive &archive, const SaveProtectionIdentity &expectedIdentity, std::span<const std::byte> associatedData,
-        SaveArchiveProtectionProvider *provider, const SaveArchiveReader &reader, const SaveProtectionLimits &limits = {});
+        SaveArchiveProtectionProvider *provider, const SaveArchiveReader &reader, const SaveProtectionLimits &limits = {},
+        const SaveSignatureAdmission &signature = {SaveSignaturePolicy::Disabled});
 
     /**
      * @brief Admits plaintext only under explicit local policy; required encryption never downgrades.
      * @param archive Complete untrusted v1 bytes.
      * @param policy Trusted host policy.
      * @param reader Bounded v1 archive reader.
+     * @param signature Host signature policy. Defaults to unsigned-only admission.
      * @return Owned validated archive or a typed policy/parser failure.
      */
     [[nodiscard]] Result<ValidatedSaveArchive> AdmitUnencryptedLocalSaveArchive(std::vector<std::byte> archive, SaveProtectionPolicy policy,
-                                                                                const SaveArchiveReader &reader);
+                                                                                const SaveArchiveReader &reader,
+                                                                                const SaveSignatureAdmission &signature = {
+                                                                                    SaveSignaturePolicy::Disabled});
 }  // namespace Horo::Runtime

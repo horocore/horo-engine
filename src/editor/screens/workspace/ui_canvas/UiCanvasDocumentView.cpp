@@ -13,7 +13,6 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <span>
 #include <utility>
 
 namespace Horo::Editor {
@@ -203,6 +202,37 @@ namespace Horo::Editor {
     }  // namespace
 
     namespace {
+        /** @brief Edit the virtual input set without changing the device or the authored document. */
+        bool DrawPreviewInputs(const EditorGuiContext &context, UiCanvasPreviewState &state) {
+            const auto &fonts = context.theme.fonts;
+            const auto title = state.inputCapabilities ? "workspace.ui_canvas.preview.custom_inputs" : "workspace.ui_canvas.preview.inputs";
+            const auto label = Text(context, title) + "###preview_input_button";
+            if (Ui::Button({.label = label.c_str(), .font = fonts.sans}))
+                ImGui::OpenPopup("preview_inputs");
+            if (!Ui::BeginMenuPopup("preview_inputs"))
+                return false;
+
+            using Input = Runtime::Ui::UiPresentationCapabilities;
+            const auto before = state.inputCapabilities;
+            const auto toggle = [&](const char *key, const Input input) {
+                const auto mask = static_cast<unsigned>(state.AvailableInput());
+                const auto bit = static_cast<unsigned>(input);
+                bool selected = (mask & bit) != 0;
+                if (Ui::CheckboxControl(Text(context, key).c_str(), &selected, fonts))
+                    state.inputCapabilities = static_cast<Input>(mask ^ bit);
+            };
+            toggle("workspace.ui_canvas.preview.keyboard", Input::Keyboard);
+            toggle("workspace.ui_canvas.preview.pointer", Input::Pointer);
+            toggle("workspace.ui_canvas.preview.gamepad", Input::Gamepad);
+            toggle("workspace.ui_canvas.preview.touch", Input::Touch);
+            if (Ui::Button({.label = Text(context, "workspace.ui_canvas.preview.reset_inputs").c_str(),
+                            .enabled = state.inputCapabilities.has_value(),
+                            .font = fonts.sans}))
+                state.inputCapabilities.reset();
+            Ui::EndMenuPopup();
+            return before != state.inputCapabilities;
+        }
+
         /** @brief Edits finite workspace controls through the shared editor design system. */
         bool DrawPreviewControls(const EditorGuiContext &context, UiCanvasPreviewState &state) {
             const auto label = [&](const char *key) {
@@ -215,6 +245,14 @@ namespace Horo::Editor {
             bool changed =
                 Ui::ComboControl("preview_device", &device, devices.data(), static_cast<int>(devices.size()), context.theme.fonts);
             state.device = static_cast<UiCanvasPreviewDevice>(device);
+            changed |= DrawPreviewInputs(context, state);
+            const auto *scaleLabel = label("workspace.ui_canvas.preview.user_scale");
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, scaleLabel, Theme::Muted(), context.theme.fonts);
+            const auto previousScale = state.userScalePercent;
+            Ui::SliderIntControl(scaleLabel, "##preview_user_scale", &state.userScalePercent, UiCanvasPreviewState::MinimumScalePercent,
+                                 UiCanvasPreviewState::MaximumScalePercent, Ui::SliderValueFormat::Percent, context.theme.fonts, 5);
+            changed |= previousScale != state.userScalePercent;
+            changed |= Ui::CheckboxControl(label("workspace.ui_canvas.preview.high_contrast"), &state.highContrast, context.theme.fonts);
             changed |= Ui::CheckboxControl(label("workspace.ui_canvas.preview.rotate"), &state.rotated, context.theme.fonts);
             auto tools = std::array{label("workspace.ui_canvas.preview.select"), label("workspace.ui_canvas.preview.move"),
                                     label("workspace.ui_canvas.preview.resize"), label("workspace.ui_canvas.preview.anchors")};
@@ -247,6 +285,7 @@ namespace Horo::Editor {
 
         struct PreviewGeometry final {
             ImVec2 origin;
+            ImVec2 pickEnd;
             float scale;
         };
 
@@ -255,19 +294,25 @@ namespace Horo::Editor {
             const auto &preview = *document.preview.layout;
             const auto &state = document.preview.state;
             const float padding = Theme::GetActiveTokens().spacing.propertyRowGap * 2;
-            const auto pixelWidth = static_cast<float>(preview.viewport.pixelExtent.width);
-            const auto pixelHeight = static_cast<float>(preview.viewport.pixelExtent.height);
+            const auto pixelWidth = static_cast<float>(preview.canvas.pixelExtent.width);
+            const auto pixelHeight = static_cast<float>(preview.canvas.pixelExtent.height);
             const float fit =
                 std::max(0.001F, std::min((available.x - padding * 2) / pixelWidth, (available.y - padding * 2) / pixelHeight));
             const float deviceScale = fit * static_cast<float>(state.zoomPercent) / 100;
             const auto safe = preview.canvas.ContentPixelRect();
-            const float scale = deviceScale * static_cast<float>(safe.width) / static_cast<float>(preview.canvas.logicalExtent.width);
+            // The logical extent is rounded to fixed-point units. Keep the resolved pixel ratio for both axes.
+            const auto ratio = preview.canvas.pixelsPerDip;
+            const float scale = deviceScale * static_cast<float>(ratio.pixelUnits) /
+                                (static_cast<float>(ratio.logicalDips) * Runtime::Ui::UiScalarUnitsPerDip);
             const ImVec2 deviceOrigin{start.x + padding + static_cast<float>(state.pan.x) * scale,
                                       start.y + padding + static_cast<float>(state.pan.y) * scale};
             const ImVec2 origin{deviceOrigin.x + static_cast<float>(safe.x) * deviceScale,
                                 deviceOrigin.y + static_cast<float>(safe.y) * deviceScale};
-            const float widthDip = static_cast<float>(preview.canvas.logicalExtent.width) / 64;
-            const float heightDip = static_cast<float>(preview.canvas.logicalExtent.height) / 64;
+            const float width = static_cast<float>(safe.width) * deviceScale;
+            const float height = static_cast<float>(safe.height) * deviceScale;
+            const auto logical = preview.canvas.logicalExtent;
+            const ImVec2 pickEnd{origin.x + std::min(width, static_cast<float>(logical.width) * scale),
+                                 origin.y + std::min(height, static_cast<float>(logical.height) * scale)};
             const auto point = [&](Runtime::Ui::UiLogicalPoint p) {
                 return ImVec2{origin.x + static_cast<float>(p.x) * scale, origin.y + static_cast<float>(p.y) * scale};
             };
@@ -275,11 +320,11 @@ namespace Horo::Editor {
             const auto accent = ImGui::GetColorU32(ImGuiCol_ButtonActive);
             auto *draw = ImGui::GetWindowDrawList();
             draw->AddRect(deviceOrigin, {deviceOrigin.x + pixelWidth * deviceScale, deviceOrigin.y + pixelHeight * deviceScale}, accent);
-            draw->AddRect(origin, {origin.x + widthDip * 64 * scale, origin.y + heightDip * 64 * scale}, color);
+            draw->AddRect(origin, {origin.x + width, origin.y + height}, color);
             // Rulers use bounded major divisions regardless of zoom or document extent.
             for (int i = 0; i <= 10; ++i) {
-                const float x = origin.x + widthDip * 64 * scale * static_cast<float>(i) / 10;
-                const float y = origin.y + heightDip * 64 * scale * static_cast<float>(i) / 10;
+                const float x = origin.x + width * static_cast<float>(i) / 10;
+                const float y = origin.y + height * static_cast<float>(i) / 10;
                 draw->AddLine({x, origin.y - padding}, {x, origin.y}, color);
                 draw->AddLine({origin.x - padding, y}, {origin.x, y}, color);
             }
@@ -291,13 +336,18 @@ namespace Horo::Editor {
                 const float y = point({0, state.horizontalGuides[i]}).y;
                 draw->AddLine({start.x, y}, {start.x + available.x, y}, accent);
             }
+            const auto outline = [&](const Runtime::Ui::UiLogicalRect &bounds, const ImU32 tint) {
+                const auto a = point(bounds.origin);
+                const ImVec2 b{a.x + static_cast<float>(bounds.extent.width) * scale,
+                               a.y + static_cast<float>(bounds.extent.height) * scale};
+                draw->AddRect(a, b, tint);
+            };
             for (const auto &box : preview.boxes) {
-                const auto a = point(box.bounds.origin);
-                const ImVec2 b{a.x + static_cast<float>(box.bounds.extent.width) * scale,
-                               a.y + static_cast<float>(box.bounds.extent.height) * scale};
-                draw->AddRect(a, b, box.element == document.selection ? accent : color);
+                outline(box.bounds, box.element == document.selection ? accent : color);
+                if (box.element == document.selection && box.hitTest != box.bounds)
+                    outline(box.hitTest, accent);
             }
-            return {origin, scale};
+            return {origin, pickEnd, scale};
         }
     }  // namespace
 
@@ -374,7 +424,8 @@ namespace Horo::Editor {
 
     /** @copydoc UiCanvasDocumentView::HandlePress */
     void UiCanvasDocumentView::HandlePress(const UiCanvasWorkspaceDocument &document, const ImVec2 viewportExtent, const ImVec2 origin,
-                                           const float scale, const bool changed, UiCanvasWorkspaceAction &output) const {
+                                           const ImVec2 pickEnd, const float scale, const bool changed,
+                                           UiCanvasWorkspaceAction &output) const {
         if (changed || !ImGui::IsItemHovered())
             return;
         const auto mouse = ImGui::GetIO().MousePos;
@@ -403,12 +454,15 @@ namespace Horo::Editor {
             }
             return;
         }
+        // Runtime screen picking requires both physical safe content and logical canvas coverage.
+        if (mouse.x < origin.x || mouse.y < origin.y || mouse.x >= pickEnd.x || mouse.y >= pickEnd.y)
+            return;
         const auto &boxes = document.preview.layout->boxes;
         const auto hit = std::find_if(boxes.rbegin(), boxes.rend(), [&](const auto &box) {
-            const float x = origin.x + static_cast<float>(box.bounds.origin.x) * scale;
-            const float y = origin.y + static_cast<float>(box.bounds.origin.y) * scale;
-            return mouse.x >= x && mouse.y >= y && mouse.x <= x + static_cast<float>(box.bounds.extent.width) * scale &&
-                   mouse.y <= y + static_cast<float>(box.bounds.extent.height) * scale;
+            const float x = origin.x + static_cast<float>(box.hitTest.origin.x) * scale;
+            const float y = origin.y + static_cast<float>(box.hitTest.origin.y) * scale;
+            return mouse.x >= x && mouse.y >= y && mouse.x < x + static_cast<float>(box.hitTest.extent.width) * scale &&
+                   mouse.y < y + static_cast<float>(box.hitTest.extent.height) * scale;
         });
         if (hit == boxes.rend())
             return;
@@ -442,8 +496,7 @@ namespace Horo::Editor {
     }
 
     /** @copydoc UiCanvasDocumentView::DrawPreview */
-    Runtime::Ui::UiStylePropertyId UiCanvasDocumentView::DrawPreview(const UiCanvasWorkspaceDocument &document,
-                                                                     UiCanvasWorkspaceAction &output) const {
+    bool UiCanvasDocumentView::DrawPreview(const UiCanvasWorkspaceDocument &document, UiCanvasWorkspaceAction &output) const {
         auto state = document.preview.state;
         const auto label = [&](const char *key) {
             return m_context.localization.Get("editor", key).c_str();
@@ -454,28 +507,24 @@ namespace Horo::Editor {
             output.preview = state;
             m_gesture.reset();
         }
-        if (document.preview.diagnostic || !document.preview.layout) {
+        if (document.preview.diagnostic || !document.preview.layout || !document.preview.layout->canvas.IsValid()) {
             Ui::ErrorText(label("workspace.ui_canvas.preview.unavailable"), m_context.theme.fonts);
             if (const auto &problem = document.preview.problem) {
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, problem->code.Value().c_str(), Theme::Muted(), m_context.theme.fonts);
-                for (const auto &field : std::span{problem->correlation}.first(problem->correlationCount)) {
-                    const auto *element = std::get_if<Runtime::Ui::UiElementId>(&field.value);
-                    if (field.key != Runtime::Ui::UiDiagnosticCorrelationKey::Element || !element)
-                        continue;
+                if (const auto element = document.preview.ProblemElement(); element.IsValid()) {
                     const auto target = document.preview.problemStyleProperty;
                     const auto *action = target.IsValid() ? "workspace.ui_canvas.preview.inspect_problem_property"
                                                           : "workspace.ui_canvas.preview.inspect_problem_element";
                     if (Ui::Button({.label = Text(m_context, action).c_str(), .font = m_context.theme.fonts.sans})) {
                         output.kind = UiCanvasActionKind::Select;
-                        output.element = *element;
+                        output.element = element;
                         m_gesture.reset();
-                        return target;
+                        return true;
                     }
-                    break;
                 }
             }
             m_gesture.reset();
-            return {};
+            return false;
         }
         Ui::WrappedText(ImGui::GetContentRegionAvail().x, label("workspace.ui_canvas.preview.hint"), Theme::Muted(), m_context.theme.fonts);
         // Wrapped controls may exhaust a narrow pane; retain a scrollable preview instead of removing its interaction surface.
@@ -485,7 +534,7 @@ namespace Horo::Editor {
         const auto viewportExtent = ImGui::GetWindowSize();
         if (!ImGui::BeginChild("canvas_preview", {0, height})) {
             ImGui::EndChild();
-            return {};
+            return false;
         }
         const auto start = ImGui::GetCursorScreenPos();
         const auto available = ImGui::GetContentRegionAvail();
@@ -498,10 +547,10 @@ namespace Horo::Editor {
              m_gesture->viewportExtent.y != viewportExtent.y || m_gesture->origin.x != geometry.origin.x ||
              m_gesture->origin.y != geometry.origin.y || ImGui::IsKeyPressed(ImGuiKey_Escape)))
             m_gesture.reset();
-        HandlePress(document, viewportExtent, geometry.origin, geometry.scale, changed, output);
+        HandlePress(document, viewportExtent, geometry.origin, geometry.pickEnd, geometry.scale, changed, output);
         FinishGesture(document, output);
         ImGui::EndChild();
-        return {};
+        return false;
     }
 
     /** @copydoc UiCanvasDocumentView::Draw */
@@ -513,7 +562,7 @@ namespace Horo::Editor {
         ImGui::PushID(static_cast<int>(document->identity.instance.Value()));
         DrawToolbar(m_context, *document, outCommand);
         DrawPalette(m_context, *document, outCommand);
-        const auto problemProperty = DrawPreview(*document, outCommand);
+        const bool inspectProblem = DrawPreview(*document, outCommand);
         const auto problemElement = outCommand.element;
         const float available = ImGui::GetContentRegionAvail().x;
         if (const float minimumColumn = ImGui::CalcTextSize(Text(m_context, "workspace.ui_inspector.title").c_str()).x +
@@ -534,8 +583,8 @@ namespace Horo::Editor {
             ImGui::EndChild();
         }
         ImGui::PopID();
-        if (problemProperty.IsValid() && outCommand.kind == UiCanvasActionKind::Select && outCommand.element == problemElement)
-            m_presentation->inspector.QueueStyleProblemFocus(*document, problemElement, problemProperty);
+        if (inspectProblem && outCommand.kind == UiCanvasActionKind::Select && outCommand.element == problemElement)
+            m_presentation->inspector.QueueProblemFocus(*document, problemElement);
         if (outCommand.kind != UiCanvasActionKind::None) {
             outCommand.document = document->identity.instance;
             outCommand.state = document->state;

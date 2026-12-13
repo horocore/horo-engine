@@ -10,6 +10,7 @@
 #include <bit>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -25,6 +26,43 @@ namespace Horo::Audio {
         using PlaybackTest::Playback;
         using PlaybackTest::Registry;
         using PlaybackTest::Samples;
+
+        TEST_CASE("A rejected resident PCM charge leaves the voice registry available", "[audio][voice_playback][budget]") {
+            auto registry = Registry();
+            Samples samples;
+            auto config = AudioVoicePlaybackConfig{Plan(), {}, 4, 1, 40'000'000};
+            const auto denied = AudioVoicePlayback::Create(registry, samples.Source(), config);
+            REQUIRE(denied.HasError());
+            CHECK(denied.ErrorValue().code.Value() == AudioErrors::MemoryBudgetExceeded.code.Value());
+            REQUIRE(denied.ErrorValue().diagnostics.size() == 1);
+            CHECK(denied.ErrorValue().diagnostics.front().code.Value() == "audio.budget.resident_bytes");
+            config.maximumStorageBytes = 1'000'000;
+            REQUIRE(AudioVoicePlayback::Create(registry, samples.Source(), config).HasValue());
+        }
+
+        TEST_CASE("Resident gain overflow cannot poison a held stop ramp", "[audio][voice_playback][gain]") {
+            auto registry = Registry();
+            Samples samples;
+            samples.pcm.fill(-2.0F);
+            samples.pcm[3] = 0.5F;
+            const float maximum = std::numeric_limits<float>::max();
+            auto created = AudioVoicePlayback::Create(registry, samples.Source(), {Plan(), {}, 4, 1'000'000, 40'000'000, maximum});
+            REQUIRE(created.HasValue());
+            auto voice = std::move(created).Value();
+            Control(voice, Start);
+            const auto rendered = voice.Render(samples.Destination(8));
+            REQUIRE(rendered.error == nullptr);
+            CHECK(rendered.produced == 8);
+            CHECK(rendered.sanitizedSamples == 7);
+            CHECK(samples.output[3] == maximum * 0.5F);
+            CHECK(samples.output[7] == 0.0F);
+            Control(voice, Stop);
+            const auto stopped = voice.Render(samples.Destination(4));
+            REQUIRE(stopped.terminal);
+            CHECK(stopped.sanitizedSamples == 0);
+            CHECK(std::ranges::all_of(std::span(samples.output).first(4), [](float value) { return value == 0.0F; }));
+            CHECK_FALSE(voice.Render(samples.Destination(1)).terminal);
+        }
 
         TEST_CASE("Resident voice controls render ramps and hold pause cursor", "[audio][voice_playback]") {
             auto registry = Registry();
@@ -131,6 +169,61 @@ namespace Horo::Audio {
                 CHECK(full.Cursor().fraction == 0.5);
                 CHECK_FALSE(IsTerminalAudioVoiceState(firstRegistry.State(full.Voice()).Value()));
             }
+        }
+
+        TEST_CASE("Resident playback closes exact ten millisecond intervals on both clocks", "[audio][voice_playback][rate]") {
+            const auto inputRate = GENERATE(32'000U, 44'100U, 48'000U);
+            const auto outputRate = GENERATE(32'000U, 44'100U, 48'000U);
+            CAPTURE(inputRate, outputRate);
+            const auto frames = inputRate / 100;
+            const auto duration = outputRate / 100;
+            const auto plan = AudioResamplerPlan::Prepare({.quality = Linear,
+                                                           .inputRate = inputRate,
+                                                           .outputRate = outputRate,
+                                                           .channels = 1,
+                                                           .maximumOutputFrames = 256},
+                                                          {1'000'000, 1'000'000, 4096});
+            REQUIRE(plan.HasValue());
+            auto registry = Registry();
+            Samples samples;
+            auto prepared = AudioVoicePlayback::Create(registry, samples.Source(frames), {plan.Value(), {}, 4, 1'000'000, 40'000'000});
+            REQUIRE(prepared.HasValue());
+            auto voice = std::move(prepared).Value();
+            SECTION("the linear filter and the logical clock end together") {
+                Control(voice, Start);
+                REQUIRE(voice.Render(samples.Destination(251)).produced == 251);
+                const auto end = voice.Render(samples.Destination(256));
+                CHECK(end.produced == duration - 251);
+                CHECK(end.terminal);
+            }
+            SECTION("the virtual voice finishes without another callback") {
+                Control(voice, StartVirtual);
+                REQUIRE_FALSE(voice.Render(samples.Destination(251)).terminal);
+                REQUIRE_FALSE(voice.Render(samples.Destination(duration - 252)).terminal);
+                CHECK(voice.Render(samples.Destination(1)).terminal);
+            }
+            SECTION("seek clears fractional time and realization preserves the new loop phase") {
+                REQUIRE(voice.Apply({voice.Voice(), SetLoop, 0, {true, 0, frames}}) == nullptr);
+                Control(voice, Start);
+                REQUIRE(voice.Render(samples.Destination(1)).produced == 1);
+                REQUIRE(voice.Apply({voice.Voice(), Seek, 0}) == nullptr);
+                REQUIRE(voice.Render(samples.Destination(4)).produced == 4);
+                REQUIRE(voice.Render(samples.Destination(31)).produced == 31);
+                Control(voice, Virtualize);
+                REQUIRE_FALSE(voice.Render(samples.Destination(230)).terminal);
+                Control(voice, Realize);
+                REQUIRE(voice.Render(samples.Destination(duration - 261)).produced == duration - 261);
+                CHECK(voice.Cursor().frame == 0);
+                CHECK(voice.Cursor().fraction == 0.0);
+                Control(voice, Cancel);
+                CHECK(voice.Render(samples.Destination(1)).terminal);
+                CHECK_FALSE(voice.Render(samples.Destination(1)).terminal);
+                return;
+            }
+            CHECK(voice.Cursor().frame == frames);
+            CHECK(voice.Cursor().fraction == 0.0);
+            CHECK(registry.State(voice.Voice()).Value() == AudioVoiceState::Finished);
+            CHECK_FALSE(voice.Render(samples.Destination(1)).terminal);
         }
 
         TEST_CASE("Natural EOF drains bounded tails and terminal evidence is emitted once", "[audio][voice_playback]") {

@@ -93,6 +93,54 @@ namespace Horo::Physics {
         REQUIRE(first.Value().SharesResourceWith(hit.Value()));
     }
 
+    TEST_CASE("Resident cooked shapes reject copied digests for a different owner", "[unit][physics][shape_cache][identity]") {
+        auto cache = OneShapeCache();
+        const auto cooked = CookQuad();
+        auto mismatch = cooked.descriptor;
+        SECTION("Another asset") {
+            mismatch.asset = Asset('5');
+        }
+        SECTION("Another subresource") {
+            mismatch.subresource = PhysicsShapeSubresourceId::FromValue(9);
+        }
+        CAPTURE(mismatch.asset.ToString(), mismatch.subresource.Value());
+        REQUIRE(HasPhysicsError(cache.Acquire(mismatch, cooked.payload), PhysicsErrors::ShapeArtifactInvalid));
+        const auto original = cache.Acquire(cooked.descriptor, cooked.payload).Value();
+        const auto before = cache.Stats();
+
+        REQUIRE(HasPhysicsError(cache.Acquire(mismatch, cooked.payload), PhysicsErrors::ShapeArtifactInvalid));
+        const auto removed = cache.Evict(mismatch);
+        REQUIRE(removed.HasValue());
+        REQUIRE_FALSE(removed.Value());
+        REQUIRE(cache.Stats() == before);
+        const auto retained = cache.Acquire(cooked.descriptor, {});
+        REQUIRE(retained.HasValue());
+        REQUIRE(retained.Value().SharesResourceWith(original));
+        REQUIRE(retained.Value().TriangleMesh() != nullptr);
+        REQUIRE(retained.Value().TriangleMesh()->triangles.size() == 2);
+        REQUIRE(retained.Value().TriangleMesh()->triangles[1].materialSlot == PhysicsMaterialSlotId::FromValue(5));
+    }
+
+    TEST_CASE("Retired lease release cannot unpin a reloaded shape with the same key", "[unit][physics][shape_cache][lifetime]") {
+        auto cache = OneShapeCache();
+        const auto cooked = CookCube();
+        const auto changed = CookCube('2', 2.0F);
+        CAPTURE(cooked.descriptor.asset.ToString(), cooked.descriptor.subresource.Value());
+        auto retired = cache.Acquire(cooked.descriptor, cooked.payload).Value();
+        REQUIRE(cache.Evict(cooked.descriptor).Value());
+        {
+            const auto current = cache.Acquire(cooked.descriptor, cooked.payload).Value();
+            REQUIRE_FALSE(retired.SharesResourceWith(current));
+            retired = {};
+            REQUIRE(HasPhysicsError(cache.Acquire(changed.descriptor, changed.payload), PhysicsErrors::CapacityExceeded));
+            REQUIRE(cache.Acquire(cooked.descriptor, {}).Value().SharesResourceWith(current));
+        }
+        const auto replacement = cache.Acquire(changed.descriptor, changed.payload);
+        REQUIRE(replacement.HasValue());
+        REQUIRE(replacement.Value().Descriptor().payloadDigest == changed.descriptor.payloadDigest);
+        REQUIRE_FALSE(cache.Evict(cooked.descriptor).Value());
+    }
+
     TEST_CASE("Concurrent cold acquisition publishes only one shared resource", "[unit][physics][shape_cache][thread]") {
         auto cache = PhysicsCookedShapeCache::Create(Target()).Value();
         const auto cooked = CookCube();

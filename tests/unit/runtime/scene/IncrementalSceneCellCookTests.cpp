@@ -344,6 +344,53 @@ namespace Horo::Runtime {
         service.Shutdown();
     }
 
+    TEST_CASE("Projected canvas documents require verified dependency closure on cache hits and misses",
+              "[scene][incremental_cell_cook]") {
+        const auto manifest = W::CandidateTestSupport::Manifest();
+        IncrementalSceneCellCook cache{CacheLimits()};
+        Ui::SerializedUiId id{};
+        id.back() = 1;
+        const auto document = Ui::UiDocumentId::Create(id).Value();
+        id.back() = 2;
+        std::array entities{Entity()};
+        entities.front().components.uiCanvas =
+            UiCanvasComponent{{Asset(10), document, Ui::UiCanvasId::Create(id).Value(), Ui::UiDocumentRevision::Create(1).Value()}};
+        const std::array inputs{Input(entities), Input({}, 1)};
+        const std::array edges{Asset(11)};
+        std::array catalog{SceneCellCookDependency{Asset(10), Hash(10), 1, edges}, SceneCellCookDependency{Asset(11), Hash(11), 1, {}}};
+        const auto run = [&](std::span<const SceneCellCookDependency> dependencies) {
+            return cache.Cook(manifest.Descriptor(), inputs, dependencies, Hash(), cache.Revision(), PayloadLimits());
+        };
+        auto initial = run(catalog);
+        REQUIRE(initial.HasValue());
+        const auto &original = initial.Value().cells;
+        const auto required = original[0].payload->Definition().AssetDependencies();
+        REQUIRE(required.size() == 1);
+        CHECK(required.front().id == Asset(10));
+
+        SECTION("Missing document leaves the previous publication reusable") {
+            ErrorIs(run(std::span{catalog}.subspan(1)), SceneCellPayloadErrors::Invalid);
+            CHECK(cache.Revision() == 1);
+            auto retry = run(catalog);
+            REQUIRE(retry.HasValue());
+            CHECK(retry.Value().reused == 2);
+            CHECK(retry.Value().cells[0].payload == original[0].payload);
+            return;
+        }
+        SECTION("Document content changed") {
+            catalog.front().content = Hash(12);
+        }
+        SECTION("Transitive artifact was replaced") {
+            ++catalog.back().revision;
+        }
+        auto updated = run(catalog);
+        REQUIRE(updated.HasValue());
+        CHECK(updated.Value().cooked == 1);
+        CHECK(updated.Value().reused == 1);
+        CHECK(updated.Value().cells[0].key != original[0].key);
+        CHECK(updated.Value().cells[1].payload == original[1].payload);
+    }
+
     TEST_CASE("Projected navigation artifacts invalidate cells and cached dependency ceilings remain strict",
               "[scene][incremental_cell_cook]") {
         const auto manifest = W::CandidateTestSupport::Manifest();

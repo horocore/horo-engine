@@ -1,4 +1,6 @@
 #include "PhysicsWorldInternal.h"
+#include "internal/CharacterBodyPush.h"
+#include "state/canonical/abi/CanonicalPhysicsStateFpControl.h"
 #include "state/construction/plans/PhysicsStateConstructionPlans.h"
 #include "world/lifecycle/PhysicsWorldContainmentInternal.h"
 #include "world/settings/PhysicsWorldBindingValidation.h"
@@ -7,6 +9,12 @@
 
 namespace Horo::Physics {
     namespace {
+        /** @brief Keep automatic issuance strictly above every bound or issued generation, without allocating a retirement list. */
+        void ConsumeWorldGeneration(std::uint64_t &next, std::uint64_t value) noexcept {
+            if (next != 0 && value >= next)
+                next = value == std::numeric_limits<std::uint64_t>::max() ? 0 : value + 1;
+        }
+
         /** @brief Forwards one copied native observation into the owner-thread bounded projection. */
         bool CaptureCanonicalContact(Detail::PhysicsEventProjection *context, const PhysicsContactObservation &observation) noexcept {
             return context != nullptr && context->TryCapture(observation);
@@ -49,6 +57,14 @@ namespace Horo::Physics {
                 return ready;
             if (const auto capacity = impl.CheckPublicationRevisionCapacity(); capacity.HasError())
                 return capacity;
+            if (const auto &build = impl.runtime->stateBuild; build) {
+                const auto control = Detail::ReadCanonicalPhysicsStateFpControl();
+                if (control.HasError())
+                    return Result<void>::Failure(control.ErrorValue());
+                if (control.Value() != build->floatingPoint)
+                    return Result<void>::Failure(MakeError(
+                        PhysicsErrors::ProfileUnsupported, "Fixed tick requires the floating-point controls of the bound Physics build."));
+            }
             if (const auto valid = Detail::ValidateTickInput(impl, input); valid.HasError())
                 return valid;
             return Detail::ValidateSolverJobs(impl.runtime->solverJobs, input.solverJobs);
@@ -115,6 +131,19 @@ namespace Horo::Physics {
                     return Result<void>::Failure(MakeError(PhysicsErrors::CommandOrderInvalid));
             }
             return Result<void>::Success();
+        }
+
+        /** @brief Count reservations for the consuming tick before ownership transfers, including quarantined ordering keys. */
+        [[nodiscard]] bool CommandFrameFull(const auto &impl, const std::uint64_t tick) noexcept {
+            const auto limit = impl.settings.Values().budgets.maximumCommandsPerTick;
+            if (impl.commandCount < limit)
+                return false;
+            std::uint32_t reserved{};
+            for (std::uint32_t index = 0; index < impl.commandCount; ++index) {
+                if (impl.CommandAt(index).order.simulationTick == tick && ++reserved == limit)
+                    return true;
+            }
+            return false;
         }
 
         /** @brief Validates command identity and complete mutation intent before queue transfer. */
@@ -198,7 +227,8 @@ namespace Horo::Physics {
             impl.DiscardCommands(remainingFrame.Value());
             impl.querySceneGeneration = input.sceneGeneration;
             Detail::CommitPublishedTick(impl, input.simulationTick, applied, eventResult.Value());
-            impl.statistics.completedTicks = input.simulationTick;
+            // Restore can rewind simulation time, but the publication counter includes every successful restore and step.
+            ++impl.statistics.completedTicks;
             Detail::ObservePhase(input, PublishCompletedTick);
             return Result<void>::Success();
         }
@@ -245,9 +275,7 @@ namespace Horo::Physics {
             return Result<std::unique_ptr<PhysicsWorld>>::Failure(std::move(valid).ErrorValue());
         try {
             using enum PhysicsWorldState;
-            auto worldImpl = std::make_unique<PhysicsWorld::Impl>(impl_, settings);
-            worldImpl->surfaces = simulation.surfaces;
-            worldImpl->surfaceFingerprint = PhysicsSurfaceWorldFingerprint(simulation.surfaces);
+            auto worldImpl = std::make_unique<PhysicsWorld::Impl>(impl_, settings, simulation);
             if (impl_->mode == PhysicsRuntimeMode::Canonical) {
                 const auto created = Detail::CreateCanonicalWorld(impl_->native, settings, Detail::CanonicalFailurePoint::None, simulation);
                 if (created.HasError()) {
@@ -276,12 +304,14 @@ namespace Horo::Physics {
         if (impl_->nextWorldIdentity == 0)
             return Result<PhysicsWorldId>::Failure(MakeError(PhysicsErrors::GenerationExhausted));
         const std::uint64_t issued = impl_->nextWorldIdentity;
-        impl_->nextWorldIdentity = issued == std::numeric_limits<std::uint64_t>::max() ? 0 : issued + 1;
+        ConsumeWorldGeneration(impl_->nextWorldIdentity, issued);
         return PhysicsWorldId::Create(issued);
     }
 
     /** @copydoc PhysicsRuntime::Shutdown */
     void PhysicsRuntime::Shutdown() noexcept {
+        if (impl_->ownerThread != std::this_thread::get_id())
+            return;
         impl_->state = PhysicsRuntimeState::Stopped;
         impl_->ReleaseNativeWhenIdle();
     }
@@ -352,12 +382,12 @@ namespace Horo::Physics {
 
     /** @copydoc PhysicsWorld::Activate */
     Result<void> PhysicsWorld::Activate(const PhysicsWorldId identity) {
+        if (impl_->runtime->ownerThread != std::this_thread::get_id())
+            return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         const auto state = static_cast<std::uint8_t>(impl_->state);
         const auto firstPrepared = static_cast<std::uint8_t>(PhysicsWorldState::PreparedSolver);
         const auto prepared =
             static_cast<std::uint8_t>(state - firstPrepared) <= static_cast<std::uint8_t>(PhysicsWorldState::PreparedNull) - firstPrepared;
-        if (impl_->runtime->ownerThread != std::this_thread::get_id())
-            return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (const std::array admissionConditions{prepared, impl_->runtime->state == PhysicsRuntimeState::Ready};
             !std::ranges::all_of(admissionConditions, std::identity{}))
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
@@ -368,6 +398,7 @@ namespace Horo::Physics {
         }))
             return Result<void>::Failure(
                 MakeError(PhysicsErrors::WorldInvalid, "The world generation is already active in this Physics runtime."));
+        ConsumeWorldGeneration(impl_->runtime->nextWorldIdentity, identity.Value());
         impl_->identity = identity;
         impl_->state = static_cast<PhysicsWorldState>(state + 2U);
         return Result<void>::Success();
@@ -394,12 +425,21 @@ namespace Horo::Physics {
     Result<void> PhysicsWorld::UnloadScene() {
         if (impl_->runtime->ownerThread != std::this_thread::get_id())
             return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
+        if (impl_->stepping)
+            return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
         impl_->Retire(PhysicsWorldLifecycleCause::SceneUnload);
         return Result<void>::Success();
     }
 
+    /** @copydoc PhysicsWorld::IsIdleOnOwnerThread */
+    bool PhysicsWorld::IsIdleOnOwnerThread() const noexcept {
+        return impl_->runtime->ownerThread == std::this_thread::get_id() && !impl_->stepping;
+    }
+
     /** @copydoc PhysicsWorld::Shutdown */
     void PhysicsWorld::Shutdown() noexcept {
+        if (!IsIdleOnOwnerThread())
+            return;
         impl_->Retire(PhysicsWorldLifecycleCause::ProcessShutdown);
     }
 
@@ -420,7 +460,7 @@ namespace Horo::Physics {
 
     /** @copydoc PhysicsWorld::SurfaceBinding */
     const PhysicsSurfaceWorldBinding &PhysicsWorld::SurfaceBinding() const noexcept {
-        return impl_->surfaces;
+        return impl_->simulation.surfaces;
     }
 
     /** @copydoc PhysicsWorld::SurfaceFingerprint */
@@ -460,7 +500,8 @@ namespace Horo::Physics {
             return Result<PhysicsCommandAdmission>::Failure(
                 MakeError(PhysicsErrors::InvalidState, "Validated Physics command storage is unexpectedly unavailable."));
         const bool destruction = command.order.commandKind == PhysicsStructuralCommandKind::Destroy;
-        if (const auto ordinaryLimit = capacity - 1; impl_->commandCount >= (destruction ? capacity : ordinaryLimit))
+        if (const auto ordinaryLimit = capacity - 1;
+            impl_->commandCount >= (destruction ? capacity : ordinaryLimit) || CommandFrameFull(*impl_, command.order.simulationTick))
             return Result<PhysicsCommandAdmission>::Success(Detail::RejectFullCommand(*impl_, destruction));
 
         const auto tail = (impl_->commandHead + impl_->commandCount) % capacity;
@@ -479,7 +520,7 @@ namespace Horo::Physics {
             return Result<PhysicsBodyDescriptor>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<PhysicsBodyDescriptor>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->runtime->state != PhysicsRuntimeState::Ready || impl_->stepping)
+        if (!impl_->HasIdleSolver())
             return Result<PhysicsBodyDescriptor>::Failure(MakeError(PhysicsErrors::InvalidState));
         return Detail::ReadCanonicalSceneBodyPolicy(impl_->native, impl_->identity, body);
     }
@@ -490,7 +531,7 @@ namespace Horo::Physics {
             return Result<PhysicsBodyReconciliation>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<PhysicsBodyReconciliation>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->runtime->state != PhysicsRuntimeState::Ready || impl_->stepping)
+        if (!impl_->HasIdleSolver())
             return Result<PhysicsBodyReconciliation>::Failure(MakeError(PhysicsErrors::InvalidState));
         return Detail::ReadCanonicalSceneBodyReconciliation(impl_->native, impl_->identity, body);
     }
@@ -501,10 +542,12 @@ namespace Horo::Physics {
             return Result<PhysicsQueryFixture>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<PhysicsQueryFixture>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping || Detail::HasPendingCanonicalSceneBodies(impl_->native))
+        if (!impl_->HasIdleSolver() || Detail::HasPendingCanonicalSceneBodies(impl_->native))
             return Result<PhysicsQueryFixture>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (const Result<void> valid = ValidatePhysicsQueryFixtureDescriptor(fixture, impl_->identity); valid.HasError())
             return Result<PhysicsQueryFixture>::Failure(valid.ErrorValue());
+        if (const auto origin = Detail::ValidateWorldOrigin(fixture.pose, impl_->settings); origin.HasError())
+            return Result<PhysicsQueryFixture>::Failure(origin.ErrorValue());
         if (const auto capacity = impl_->CheckPublicationRevisionCapacity(); capacity.HasError())
             return Result<PhysicsQueryFixture>::Failure(capacity.ErrorValue());
         auto recipe = Detail::PrepareQueryConstructionRecipe(impl_->runtime->stateRecipes, fixture.shape);
@@ -522,7 +565,7 @@ namespace Horo::Physics {
             return Result<void>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping || Detail::HasPendingCanonicalSceneBodies(impl_->native))
+        if (!impl_->HasIdleSolver() || Detail::HasPendingCanonicalSceneBodies(impl_->native))
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (const auto body = ValidatePhysicsHandleOwner(fixture.body, impl_->identity); body.HasError())
             return body;
@@ -538,8 +581,17 @@ namespace Horo::Physics {
 
     /** @copydoc PhysicsWorld::AdvanceFixedTick */
     Result<void> PhysicsWorld::AdvanceFixedTick(const PhysicsFixedTickInput &input) {
+        return AdvanceInternal(input, nullptr);
+    }
+
+    /** @copydoc PhysicsWorld::AdvanceInternal */
+    Result<void> PhysicsWorld::AdvanceInternal(const PhysicsFixedTickInput &input, const Character::Detail::CharacterPushFrame *push) {
         if (const auto admitted = CheckTickAdmission(*impl_, input); admitted.HasError())
             return admitted;
+        if (push &&
+            (impl_->identity != push->physicsWorld || impl_->querySceneGeneration != input.sceneGeneration ||
+             impl_->simulation.generation != push->filterGeneration || impl_->publication.Snapshot().publicationRevision != push->revision))
+            return Result<void>::Failure(MakeError(PhysicsErrors::QuerySnapshotStale));
         if (Detail::HasPendingCanonicalSceneBodies(impl_->native))
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState, "Scene group preparation must complete before stepping."));
 
@@ -558,6 +610,8 @@ namespace Horo::Physics {
         if (frame.HasError())
             return Result<void>::Failure(frame.ErrorValue());
         const std::uint32_t eligible = frame.Value();
+        if (push && eligible != 0)
+            return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState, "One-way pushes require an exclusive pre-step."));
         std::uint32_t applied{};
         if (const auto preStep = RunCanonicalPreStep(*impl_, input, eligible, applied); preStep.HasError())
             return preStep;
@@ -565,12 +619,31 @@ namespace Horo::Physics {
         if (const Result<void> jobs = Detail::RunInjectedSolverJobs(*impl_, input); jobs.HasError())
             return jobs;
 
+        if (push) {
+            const auto &settings = impl_->settings.Values();
+            const auto impulses = Detail::ApplyCanonicalPush(impl_->native, *push, settings.budgets.maximumCommandsPerTick,
+                                                             settings.bounds.localHalfExtentMeters);
+            if (impulses.HasError())
+                return Result<void>::Failure(impulses.ErrorValue());
+            applied += impulses.Value();
+        }
+
         if (const auto stepped = StepCanonicalWorldForTick(*impl_, input); stepped.HasError())
             return Result<void>::Failure(stepped.ErrorValue());
 
         if (const auto contained = Detail::ContainNonFiniteBodies(*impl_, input, impl_->containment.quarantined); contained.HasError())
             return contained;
 
+        if (impl_->jointBreaks.capacity() != 0) {
+            const auto seconds = static_cast<float>(impl_->settings.Values().world.fixedDeltaSeconds);
+            if (const auto retired = Detail::CompleteCanonicalJointBreaks(impl_->native, input, seconds, impl_->jointBreaks,
+                                                                          impl_->containment.quarantineSink);
+                retired.HasError()) {
+                impl_->queryEvents.events.AbortTick();
+                impl_->Fail(retired.ErrorValue(), input.sceneGeneration, input.simulationTick);
+                return retired;
+            }
+        }
         return RunCanonicalPostStep(*impl_, input, applied, impl_->containment.quarantined);
     }
 
@@ -584,7 +657,7 @@ namespace Horo::Physics {
         using SnapshotResult = Result<std::shared_ptr<const PhysicsDebugSnapshot>>;
         if (impl_->runtime->ownerThread != std::this_thread::get_id())
             return SnapshotResult::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping || impl_->runtime->state != PhysicsRuntimeState::Ready)
+        if (!impl_->HasIdleSolver())
             return SnapshotResult::Failure(MakeError(PhysicsErrors::InvalidState));
         const PhysicsPublishedTick published = impl_->publication.Snapshot();
         if (published.completedTick == 0)

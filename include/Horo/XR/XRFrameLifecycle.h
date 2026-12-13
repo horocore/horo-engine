@@ -106,6 +106,9 @@ namespace Horo::XR {
      * XRSessionLifecycle and the selected backend/Renderer owner outlive this gate. The gate uses the exact session
      * control thread for binding, admission, completion and teardown. Methods cannot be re-entered.
      * Calls outside the control thread fail with WrongThread, or return empty/do nothing for queries without status.
+     * Gates sharing a session coordinator share one sequence issuer and one outstanding transaction. Only the
+     * reserving gate can discharge it. Destroying a gate does not prove quiescence. Before destroying that gate,
+     * complete its transaction or explicitly reset it after proving quiescence.
      * The host reserves a frame before native wait, cancels that reservation only when native wait fails, and records
      * every successful native wait even if its prediction or render intent is unusable. Such a completed wait still
      * returns a valid frame to begin/end with zero layers while the native session remains live; the host must never
@@ -133,7 +136,8 @@ namespace Horo::XR {
          * @brief Admit an exact configuration and finite per-frame bounds while no frame is open.
          * @param configuration Currently active configuration owned by the published session.
          * @param capabilities Exact accepted system capability publication; no reference is retained.
-         * @param limits Finite runtime/product limits, no greater than the publication or XRFrameHardLimits.
+         * @param limits Finite runtime/product limits. Views must fit the accepted plan and capability publication.
+         * Images and layers must fit XRFrameHardLimits.
          * @param reprojection Exact provider/Renderer format agreement, required only for negotiated SpaceWarp.
          * @return Ok or typed invalid, stale, capacity, order, or shutdown status without partial mutation.
          */
@@ -186,7 +190,7 @@ namespace Horo::XR {
         /**
          * @brief Record one acquired and ready runtime image generation.
          * @param frame Exact located rendering frame.
-         * @param image Exact session-owned image; duplicate or over-capacity input leaves state unchanged.
+         * @param image Exact session-owned image. A frame cannot mix generations of one target or reacquire the same image slot.
          * @return Typed order, identity, duplicate, or capacity result.
          */
         [[nodiscard]] XRFrameStatus Acquire(const XRFrameId &frame, const XRSwapchainImageId &image) noexcept;
@@ -268,7 +272,7 @@ namespace Horo::XR {
         [[nodiscard]] XRFrameStatus RecordReprojectionReference(const XRFrameId &frame, const XRPoseSample &reference) noexcept;
         /** @brief Borrows proved cadence and unchanged reference for the current projection before optional registration.
          * @param frame Exact acquired/submitted frame. @param plan Its current projection plan.
-         * @return Adjacent committed history, or absence. Image completion and coverage still require native End validation.
+         * @return Adjacent committed history, or absence. Aborted frames cannot borrow history after image release.
          */
         [[nodiscard]] std::optional<XRObservedReprojectionHistory> ObserveReprojectionHistory(const XRFrameId &frame,
                                                                                               const XRViewRenderPlan &plan) const noexcept;
@@ -333,6 +337,7 @@ namespace Horo::XR {
         XRViewConfigurationId configuration_{};
         XRCapabilityRevision revision_{};
         XRFrameLimits limits_{};
+        std::uint64_t frameContinuity_{};  // Captured at reservation, before the host may enter a wait.
         XRFrameSnapshot current_{};
         XRFrameId lastEnded_{};
 
@@ -350,7 +355,6 @@ namespace Horo::XR {
         std::array<std::optional<XRReprojectionImage>, XRFrameHardLimits::MaximumImages> reprojectionImages_{};
         std::array<XRSwapchainImageId, XRFrameHardLimits::MaximumImages> images_{};
         std::array<bool, XRFrameHardLimits::MaximumImages> released_{};
-        std::uint64_t nextSequence_{1};
         bool aborted_{};
         bool submitted_{};
         bool shutdown_{};

@@ -176,6 +176,40 @@ namespace Horo::Audio {
         REQUIRE(stats.published + stats.dropped == Observations);
     }
 
+    TEST_CASE("audio extraction publishes ring depth and pressure from the same flush", "[audio][metrics][extraction]") {
+        constexpr std::uint64_t Buffers = 32'768;
+        auto queue = Queue(8);
+        bool accepted = true;
+        std::thread callback{[&] {
+            for (std::uint64_t frame = 1; frame <= Buffers; ++frame) {
+                const auto record = Record(AudioExtractionKind::MixerDuration, frame, 0.001);
+                accepted &= queue.TryRecord(record) == AudioExtractionStatus::Queued;
+                accepted &= queue.TryRecord(record) == AudioExtractionStatus::Coalesced;
+                static_cast<void>(queue.Flush());
+            }
+            queue.Close();
+        }};
+        std::uint64_t consumed{};
+        std::uint64_t inconsistent{};
+        while (!queue.IsDrained()) {
+            const auto stats = queue.Stats();
+            // Each flush represents two observations, including both samples for a full-ring drop.
+            if (stats.published != consumed + stats.depth || stats.dropped % 2 != 0 ||
+                stats.coalesced != stats.published + stats.dropped / 2)
+                ++inconsistent;
+            AudioExtractionRecord record;
+            if (queue.TryConsume(record))
+                ++consumed;
+        }
+        callback.join();
+        const auto final = queue.Stats();
+        REQUIRE(accepted);
+        CHECK(inconsistent == 0);
+        CHECK(final.coalesced == Buffers);
+        CHECK(final.published == consumed);
+        CHECK(final.dropped == 2 * (Buffers - consumed));
+    }
+
     TEST_CASE("audio metrics retain extraction pressure across queue generations", "[audio][metrics][extraction]") {
         AudioMetrics metrics{7, true};
         REQUIRE(metrics.ObserveExtractionQueue(1, {.depth = 2, .published = 3, .coalesced = 4, .dropped = 5, .rateLimited = 6}));

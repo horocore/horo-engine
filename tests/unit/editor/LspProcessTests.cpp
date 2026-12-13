@@ -3,6 +3,7 @@
 #include "Horo/Platform/PlatformErrors.h"
 #include "LspProcess.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 
 namespace {
@@ -114,6 +115,42 @@ namespace {
             REQUIRE(next.Poll(LspProcess::Clock::now()).HasValue());
             return next.Finished();
         }));
+        CHECK(source.State() == SourceLanguageSessionState::Disconnected);
+    }
+
+    TEST_CASE("Cancelling a language handshake retires queued input while the worker drains late output") {
+        struct RetiringRunner final : IExternalProcessRunner {
+            std::size_t inputBytes{};
+            bool drained{};
+
+            Result<ExternalProcessResult> Run(const ExternalProcessRequest &request, const CancellationToken &cancellation) override {
+                const auto deadline = LspProcess::Clock::now() + 5s;
+                while (!cancellation.IsCancellationRequested() && LspProcess::Clock::now() < deadline)
+                    std::this_thread::sleep_for(1ms);
+                std::array<char, 128> buffer{};
+                inputBytes = request.byteChannel->TakeInput(buffer);
+                for (int index = 0; index < 2049; ++index) {
+                    if (!request.byteChannel->AcceptOutput(std::span{buffer}.first(1)))
+                        return Result<ExternalProcessResult>::Failure(MakeError(PlatformErrors::ProcessIoFailed));
+                }
+                drained = true;
+                return Result<ExternalProcessResult>::Success({.reason = ProcessTerminationReason::Cancelled});
+            }
+        } runner;
+
+        SourceLanguageSession source;
+        LspProcess process{runner, source};
+        const auto now = LspProcess::Clock::now();
+        REQUIRE(process.Start(FixtureRequest(), "file:///project", std::nullopt, now).HasValue());
+        REQUIRE(process.Poll(now + 30s).HasError());
+        REQUIRE(Await([&] {
+            const auto terminal = process.Poll(LspProcess::Clock::now());
+            REQUIRE(terminal.HasValue());
+            CHECK_FALSE(terminal.Value());
+            return process.Finished();
+        }));
+        CHECK(runner.inputBytes == 0);
+        CHECK(runner.drained);
         CHECK(source.State() == SourceLanguageSessionState::Disconnected);
     }
 }  // namespace

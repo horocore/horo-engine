@@ -311,6 +311,75 @@ namespace Horo::Editor {
         }
     }
 
+    TEST_CASE("Immersive Edit consent binds an empty selection to its exact Scene revision", "[unit][agent][context][scene_selection]") {
+        using namespace Agent;
+        CancellationSource workspace;
+        CancellationSource scene;
+        AgentSceneSelectionSnapshot selection{.documentEpoch = 5, .documentRevision = 0, .lifetime = scene.Token()};
+        CHECK(EditorLocalAgentContext::PrepareSceneSelection(selection, "project", 1, workspace.Token(), 9).HasError());
+        auto incomplete = selection;
+        incomplete.truncated = true;
+        CHECK(EditorLocalAgentContext::PrepareImmersiveEditScope(incomplete, "project", 1, workspace.Token(), 9).HasError());
+
+        auto prepared = EditorLocalAgentContext::PrepareImmersiveEditScope(selection, "project", 1, workspace.Token(), 9);
+        REQUIRE(prepared.HasValue());
+        auto context = std::move(prepared).Value();
+        const auto approvedText = context.Items().front().candidate.text;
+        CHECK(approvedText.find(R"({"epoch":5,"revision":0})") != std::string::npos);
+        CHECK(approvedText.find("Selected object") == std::string::npos);
+        REQUIRE(context.Approve());
+
+        bool revoked{};
+        SECTION("the displayed revision is the one sent to the local model") {}
+        SECTION("leaving Edit before dispatch withholds the captured Scene evidence") {
+            scene.RequestCancellation();
+            revoked = true;
+        }
+        RecordingModel provider;
+        AgentTurnRuntime runtime;
+        const auto dispatch = context.Dispatch();
+        const ModelRequest request{.model = "local", .messages = {{.role = ModelRole::User, .text = "Plan a root creation"}}};
+        const auto result = runtime.Run(provider, nullptr, 9, request, {}, {}, &dispatch);
+        if (revoked) {
+            CHECK(result.status == AgentTurnStatus::ContextDenied);
+            CHECK(provider.sent.empty());
+        } else {
+            REQUIRE(result.status == AgentTurnStatus::Completed);
+            REQUIRE(provider.sent.size() == 2);
+            CHECK(provider.sent.front().text == approvedText);
+        }
+    }
+
+    TEST_CASE("Scene evidence needs revocable workspace and scene ownership before review", "[unit][agent][context][viewport]") {
+        CancellationSource workspace;
+        CancellationSource scene;
+        AgentSceneSelectionSnapshot snapshot{.documentEpoch = 2,
+                                             .documentRevision = 6,
+                                             .selectionRevision = 7,
+                                             .objects = {42},
+                                             .objectCount = 1,
+                                             .lifetime = scene.Token()};
+        auto project = workspace.Token();
+        SECTION("missing scene owner") {
+            snapshot.lifetime = {};
+        }
+        SECTION("missing workspace owner") {
+            project = {};
+        }
+        CHECK(EditorLocalAgentContext::PrepareSceneSelection(snapshot, "project", 1, project, 9).HasError());
+        CHECK(EditorLocalAgentContext::PrepareImmersiveEditScope(snapshot, "project", 1, project, 9).HasError());
+
+        snapshot.viewport = AgentViewportOverview{.revision = 8,
+                                                  .position = {1, 2, 3},
+                                                  .up = {0, 1, 0},
+                                                  .verticalExtent = 1,
+                                                  .nearPlane = 1,
+                                                  .farPlane = 100};
+        snapshot.transforms[0] = {42, {7, 8, 9}, {0, 0, 0, 1}, {1, 1, 1}};
+        snapshot.transformCount = 1;
+        CHECK(EditorLocalAgentContext::PrepareSceneSelection(snapshot, "project", 1, project, 9).HasError());
+    }
+
     TEST_CASE("Explicit viewport consent binds numeric camera values to the captured scene", "[unit][agent][context][viewport]") {
         using namespace Agent;
         CancellationSource workspace;
@@ -343,6 +412,10 @@ namespace Horo::Editor {
         SECTION("The exact preview is used") {}
         SECTION("The owner can revoke the viewport before send") {
             viewport.RequestCancellation();
+            retired = true;
+        }
+        SECTION("closing the workspace withdraws consent even if the viewport is still held") {
+            workspace.RequestCancellation();
             retired = true;
         }
         RecordingModel provider;
@@ -528,6 +601,35 @@ namespace Horo::Editor {
         REQUIRE(result.status == AgentTurnStatus::Completed);
         REQUIRE(model.sent.size() == 2);
         CHECK(model.sent.front().text == text);
+    }
+
+    TEST_CASE("Editor diagnostic attachments require both owners and respect the document message limit",
+              "[unit][agent][context][mcp][editor_diagnostics]") {
+        CancellationSource report;
+        CancellationSource workspace;
+        Platform::ProjectReadContext project{"project", 3, workspace.Token(), std::chrono::steady_clock::now() + std::chrono::minutes{1}};
+        AgentEditorDiagnosticsSnapshot snapshot{.document = 70, .observation = 2, .lifetime = report.Token()};
+        snapshot.messages.assign(AgentEditorDiagnosticsSnapshot::MaximumMessages, "Invalid edge");
+        const auto prepare = [&] {
+            return EditorLocalAgentContext::PrepareEditorDiagnostics(snapshot, project, 51, std::make_shared<Mcp::Test::Entropy>(), {});
+        };
+        SECTION("the report cannot be retired") {
+            snapshot.lifetime = {};
+        }
+        SECTION("the workspace cannot be retired") {
+            project.cancellation = {};
+        }
+        SECTION("one extra diagnostic still fits the shared build query budget") {
+            REQUIRE(prepare().HasValue());
+            snapshot.messages.emplace_back("Additional finding");
+            const auto oversized = prepare();
+            REQUIRE(oversized.HasError());
+            CHECK(oversized.ErrorValue().code.Value() == Application::CodeQueryErrors::Capacity.code.Value());
+            return;
+        }
+        const auto missingOwner = prepare();
+        REQUIRE(missingOwner.HasError());
+        CHECK(missingOwner.ErrorValue().code.Value() == Application::CodeQueryErrors::Invalid.code.Value());
     }
 
     TEST_CASE("Active editor diagnostics remain scoped to the reviewed report and its owner witness",

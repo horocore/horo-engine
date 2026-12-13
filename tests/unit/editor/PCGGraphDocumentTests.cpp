@@ -5,6 +5,8 @@
 #include "PCGDocumentFileTestSupport.h"
 
 #include <limits>
+#include <new>
+#include <stdexcept>
 #include <thread>
 
 namespace Horo::Editor {
@@ -262,6 +264,44 @@ namespace Horo::Editor {
         future.bytes[5] = std::byte{9};
         future.identity.digest = ComputeSha256(future.bytes);
         REQUIRE(PCGGraphDocument::Open(Asset(), Identity(), {Asset(9), 3}, future, Catalog(), {}, &migrator).HasError());
+    }
+
+    TEST_CASE("PCG migration faults preserve the edited source and allow a clean reload retry", "[unit][editor][pcg][migration]") {
+        struct FaultingMigrator final : PCG::IPCGGraphSourceMigrator {
+            bool exhausted{};
+
+            Result<std::vector<std::uint8_t>> Migrate(std::span<const std::uint8_t>, PCG::PCGGraphSchemaVersion,
+                                                      PCG::PCGGraphSchemaVersion, std::size_t) const override {
+                if (exhausted)
+                    throw std::bad_alloc{};
+                throw std::runtime_error("graph migration interrupted");
+            }
+        } migrator;
+
+        Project project;
+        auto document = project.Open();
+        REQUIRE(document.Execute(Edit(document.Snapshot().Value(), 12)).HasValue());
+        const auto edited = document.Snapshot().Value();
+        auto legacy = Capture(Graph(2, 20));
+        legacy.bytes[7] = std::byte{0};
+        legacy.identity.digest = ComputeSha256(legacy.bytes);
+        SECTION("converter exception") {}
+        SECTION("allocation failure") {
+            migrator.exhausted = true;
+        }
+        const auto &expected = migrator.exhausted ? PCG::PCGErrors::GraphSourceCapacityExceeded : PCG::PCGErrors::GraphMigrationFailed;
+        ErrorIs(document.Reload(Fence(edited), legacy, true, &migrator), expected);
+        const auto retained = document.Snapshot().Value();
+        CHECK(retained.source == edited.source);
+        CHECK(retained.acceptedSource == edited.acceptedSource);
+        CHECK(retained.revision == edited.revision);
+        CHECK(retained.dirty);
+        CHECK(document.UndoCount() == 1);
+
+        const SyntheticMigrator retry;
+        REQUIRE(document.Reload(Fence(edited), legacy, true, &retry).HasValue());
+        CHECK(document.Snapshot().Value().acceptedSource == legacy.identity);
+        CHECK(document.UndoCount() == 0);
     }
 
     TEST_CASE("PCG rejects wrong-thread commands without accessing authored storage", "[unit][editor][pcg][thread]") {

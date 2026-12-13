@@ -31,6 +31,9 @@ namespace Horo::Audio {
         std::uint32_t maximumFramesPerDecode{4'096};
         std::uint32_t maximumChannels{MaximumAudioChannels};
         std::size_t maximumWorkingBytes{8U << 20U};
+
+        /** @brief Checks whether the declared worker bounds are usable. @return True for nonzero, bounded dimensions. */
+        [[nodiscard]] bool IsValid() const noexcept;
     };
 
     /** @brief Successful provider progress; endOfStream must match the exact declared frame count. */

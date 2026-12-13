@@ -282,6 +282,23 @@ namespace Horo::AI {
         CHECK(log.facts[10].phase == StateMachineActionPhase::Entry);
     }
 
+    TEST_CASE("State-machine cancellation needs no action adapter for an active path without subplans", "[unit][ai][state-machine]") {
+        MachineFixture fixture;
+        auto instance = fixture.Instance(Hierarchy());
+        ActionLog log;
+        REQUIRE(instance->Step(1, fixture.binding, fixture.Snapshot(), {}, log.Adapter()).HasValue());
+        REQUIRE(instance->ActiveState().IsValid());
+        const auto calls = log.count;
+
+        const auto cancelled = instance->Cancel(AiTaskCancellationReason::Requested);
+        REQUIRE(cancelled.HasValue());
+        CHECK(cancelled.Value() == AiTaskTransitionDisposition::Applied);
+        CHECK_FALSE(instance->ActiveState().IsValid());
+        REQUIRE(instance->TerminalResult() != nullptr);
+        CHECK(instance->TerminalResult()->state == AiTaskState::Cancelled);
+        CHECK(log.count == calls);
+    }
+
     TEST_CASE("Failed state entry exit and update preserve an immutable coherent terminal", "[unit][ai][state-machine]") {
         using enum StateMachineActionPhase;
         MachineFixture fixture;

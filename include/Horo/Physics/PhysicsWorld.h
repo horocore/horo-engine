@@ -22,6 +22,7 @@
 #include "Horo/Physics/PhysicsWorldSimulationBinding.h"
 #include "Horo/Physics/SurfaceMaterial.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -35,11 +36,28 @@ namespace Horo {
 }
 
 namespace Horo::Character::Detail {
+    class CharacterSceneFixedAccess;
+    struct CharacterPushFrame;
     class CharacterScenePlacement;
 }
 
 namespace Horo::Physics {
     class PhysicsSceneActivationParticipant;
+
+    /** @brief Signed hinge coordinate speed in radians per second and symmetric motor torque cap in newton metres. */
+    struct PhysicsHingeVelocityDrive final {
+        float targetRadiansPerSecond{};
+        float maximumTorqueNewtonMeters{};
+    };
+
+    /** @brief Signed slider coordinate speed in metres per second and symmetric motor force cap in newtons. */
+    struct PhysicsSliderVelocityDrive final {
+        float targetMetersPerSecond{};
+        float maximumForceNewtons{};
+    };
+
+    /** @brief Runtime velocity control in the same signed coordinate as ReadSceneJointState. */
+    using PhysicsJointVelocityDrive = std::variant<PhysicsHingeVelocityDrive, PhysicsSliderVelocityDrive>;
 
     /** @brief Owned authored collider projection; native compound path ordinals are
      * never authored identity. */
@@ -64,6 +82,7 @@ namespace Horo::Physics {
     };
 
     namespace Detail {
+        class PhysicsStaticTileExecution;
         struct CanonicalRetirementSink;
         class PhysicsWorldStateRestartAccess;
     }  // namespace Detail
@@ -180,12 +199,14 @@ namespace Horo::Physics {
      * Reserved handles are not active body bindings until publication.
      */
     class PhysicsSceneBodyPreparation final {
+        friend class Detail::PhysicsStaticTileExecution;
         struct Impl;
 
     public:
         /** @brief Checked construction authority held only by the owning Physics
          * world. */
         class ConstructionKey final {
+            friend class Detail::PhysicsStaticTileExecution;
             friend class PhysicsWorld;
             ConstructionKey() = default;
         };
@@ -247,6 +268,21 @@ namespace Horo::Physics {
     private:
         friend class PhysicsWorld;
         std::unique_ptr<Impl> impl_;
+    };
+
+    /** @brief One completed input frame in canonical Physics command order, including empty ticks. */
+    struct PhysicsResimulationFrame final {
+        std::uint64_t tick{};
+        std::span<const PhysicsStructuralCommand> commands;
+    };
+
+    /** @brief Immutable same-topology history borrowed only during preparation. */
+    struct PhysicsResimulationRequest final {
+        static constexpr std::uint32_t MaximumTicks = 256;
+        std::uint64_t sceneGeneration{};
+        Duration fixedDelta{};
+        std::uint32_t tickBudget{};
+        std::span<const PhysicsResimulationFrame> frames;
     };
 
     /** @brief Compatibility of the actual bound solver and installed collision configuration. */
@@ -476,6 +512,18 @@ namespace Horo::Physics {
         [[nodiscard]] Result<PhysicsStateRestoreCandidate> PrepareStateRestore(PhysicsStateSnapshotLease snapshot,
                                                                                const CancellationToken &cancellation = {});
 
+        /** @brief Rewinds an unpublished solver and replays bounded velocity and wake commands using normal fixed ticks.
+         * @param snapshot Exact retained-topology checkpoint preceding the first frame.
+         * @param request Contiguous history with explicit scene generation, configured quantum and nonzero tick budget.
+         * @param cancellation Checked before replay, between frames and at the final publication fence.
+         * @return One restore candidate for the last completed frame or a typed error with no intermediate publication.
+         * @pre Joined owner thread with configured state capture. Inputs remain immutable until return.
+         * @post The live world is unchanged until the caller validates and publishes the candidate.
+         */
+        [[nodiscard]] Result<PhysicsStateRestoreCandidate> PrepareStateResimulation(PhysicsStateSnapshotLease snapshot,
+                                                                                    const PhysicsResimulationRequest &request,
+                                                                                    const CancellationToken &cancellation = {});
+
         /** @brief Reads the most recent explicit lifecycle cause. @return None before
          * the first reset, failure or retirement. */
         [[nodiscard]] PhysicsWorldLifecycleCause LifecycleCause() const noexcept;
@@ -522,6 +570,24 @@ namespace Horo::Physics {
          * not a cross-thread snapshot.
          */
         [[nodiscard]] Result<PhysicsBodyReconciliation> ReadSceneBodyReconciliation(BodyHandle body) const;
+
+        /** @brief Maximum number of poses staged on the owner stack for one atomic read. */
+        static constexpr std::size_t MaximumDynamicBodyReadback = 128;
+
+        /**
+         * @brief Copies one complete set of solver-authoritative body states after a fixed tick.
+         * @param expected Completed tick and publication revision from PublishedTick() on this world.
+         * @param bodies One to MaximumDynamicBodyReadback distinct resident dynamic handles in caller order.
+         * @param output Caller storage for at least bodies.size() states. The unused tail is untouched.
+         * @return Success, or a typed lifecycle, affinity, capacity, stale publication, handle or authority error.
+         * @pre Owner thread after a joined tick, before any body topology edit or pending scene preparation.
+         * @post Failure leaves output unchanged. Successful copies outlive the world and retain no native storage.
+         * @details Static and kinematic poses remain host-authoritative. The caller owns scene and skeleton
+         * binding, joint mapping and blend policy. This read neither transfers authority nor writes Animation storage.
+         */
+        [[nodiscard]] Result<void> ReadDynamicBodyStates(const PhysicsPublishedTick &expected, std::span<const BodyHandle> bodies,
+                                                         std::span<PhysicsBodyState> output) const;
+
         /**
          * @brief Copies current scene-body activation counts without exposing solver
          * islands or retaining resources.
@@ -623,7 +689,7 @@ namespace Horo::Physics {
         [[nodiscard]] Result<std::unique_ptr<PhysicsSceneBodyPreparation>> PrepareSceneGroup(
             std::span<const PhysicsSceneGroupShape> shapes, std::span<const PhysicsSceneGroupBody> bodies) const;
         /**
-         * @brief Stages one fixed, distance, hinge or slider constraint after its
+         * @brief Creates one runtime constraint after its
          * body endpoints are resident.
          * @param descriptor World-scoped body anchors and typed constraint policy.
          * @return World-scoped constraint identity or a typed
@@ -657,6 +723,34 @@ namespace Horo::Physics {
          * copy retains no joint lease.
          */
         [[nodiscard]] Result<PhysicsJointState> ReadSceneJointState(ConstraintHandle constraint) const;
+
+        /**
+         * @brief Sets or disables a persistent velocity drive on an exact resident hinge or slider.
+         * @param constraint World-scoped joint handle. @param drive Matching target and positive effort cap, or empty to disable.
+         * @return Success or a typed lifecycle, identity, descriptor, unsupported joint or snapshot profile error.
+         * @pre Owner thread between joined ticks with no pending scene group.
+         * @details Targets obey the canonical angular or linear speed bound. Caps obey the corresponding torque or force bound.
+         * A zero target brakes. Changes wake dynamic endpoints. Existing joint limits remain active. Rejection preserves the drive.
+         */
+        [[nodiscard]] Result<void> ConfigureJointVelocityDrive(ConstraintHandle constraint, std::optional<PhysicsJointVelocityDrive> drive);
+
+        /** @brief Maximum simultaneous monitored fixed joints and worst-case events in a world. */
+        static constexpr std::size_t MaximumBreakableJoints = 256;
+
+        /** @brief Arms, replaces or clears an owner-lane runtime fixed-joint break policy between joined steps.
+         * @param constraint Exact resident fixed joint. @param limits Positive force and/or torque thresholds, or empty to disarm.
+         * @return Success, or a typed lifecycle, identity, descriptor, capacity or unsupported-profile failure.
+         * @details A reaction strictly above either limit emits one event and retires the joint after solving.
+         * State-bound worlds cannot encode runtime break policies. Arming reserves the full bounded event storage.
+         */
+        [[nodiscard]] Result<void> ConfigureJointBreak(ConstraintHandle constraint, std::optional<PhysicsJointBreakLimits> limits);
+
+        /** @brief Copies the most recent joined tick's break batch in ascending handle order, without consuming it.
+         * @param expected Current PublishedTick() on this world. @param output Caller storage for the complete batch.
+         * @return Number written or typed stale-publication, lifecycle, affinity or capacity error. Failure writes nothing.
+         */
+        [[nodiscard]] Result<std::size_t> ReadJointBreakEvents(const PhysicsPublishedTick &expected,
+                                                               std::span<PhysicsJointBreakEvent> output) const;
         /**
          * @brief Executes one immediate query against the current owner-thread
          * broadphase.
@@ -743,6 +837,12 @@ namespace Horo::Physics {
 
     private:
         friend struct PhysicsWorldContainmentTestAccess;
+        friend class Detail::PhysicsStaticTileExecution;
+        friend class Character::Detail::CharacterSceneFixedAccess;
+
+        /** @brief Runs the ordinary joined step with optional preflighted Character input on the owner lane. */
+        [[nodiscard]] Result<void> AdvanceInternal(const PhysicsFixedTickInput &input, const Character::Detail::CharacterPushFrame *push);
+
         friend class Character::Detail::CharacterScenePlacement;
         friend class PhysicsSceneActivationCandidate;
         friend class PhysicsSceneBodyPreparation;
@@ -771,6 +871,9 @@ namespace Horo::Physics {
             QuarantineSink &operator=(const QuarantineSink &) = delete;
             ~QuarantineSink() = default;
         };
+
+        /** @brief Checks the owner lane and fixed-step fence independently of world state, including shutdown after failure. */
+        [[nodiscard]] bool IsIdleOnOwnerThread() const noexcept;
 
         /** @brief Binds aggregate scene tables to native quarantine retirement on the
          * owner thread. */

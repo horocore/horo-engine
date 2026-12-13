@@ -410,6 +410,8 @@ namespace Horo::Audio {
                 if (callback.residentRamp == 0)
                     callback.residentMatrix = pending->target.matrix;
             }
+            if (!resident && pending->target.pitch != 1.0)
+                streamPlayback.exactRate = false;
             callback.active = pending;
             callback.gain = 1.0F;
         }

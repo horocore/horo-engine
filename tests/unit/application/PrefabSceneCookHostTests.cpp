@@ -1,15 +1,17 @@
 #include "../packages/PackageArchiveTestSupport.h"
-#include "Horo/Foundation/OperationStore.h"
-#include "Horo/Foundation/Platform.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/Application/DecisionAssetCookHost.h"
 #include "Horo/Application/PrefabSceneCookHost.h"
+#include "Horo/Application/ProjectSourceDocument.h"
 #include "Horo/Assets/AssetArchive.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/UiCanvasDocument.h"
+#include "Horo/Foundation/OperationStore.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Packages/PackageRequest.h"
 #include "Horo/Prefab/CookedPrefab.h"
 #include "Horo/Prefab/PrefabDocument.h"
+#include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Release/ReleaseCandidatePublisher.h"
 #include "Horo/Release/ReleaseCandidateVerification.h"
 #include "Horo/Runtime/Ui/UiErrors.h"
@@ -21,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace {
     using namespace Horo;
@@ -309,7 +312,11 @@ TEST_CASE("Host cook publishes registered authored UI documents and tracks their
         Ui::UiDocumentBuilder builder{documentId, revision};
         REQUIRE(builder.AddCanvas({.id = canvasId, .rootElement = root, .renderMode = Ui::UiRenderMode::WorldSpace}).HasValue());
         REQUIRE(builder.RequireAsset(required).HasValue());
-        REQUIRE(builder.RequireAsset({missing, mesh.type, false}).HasValue());
+        REQUIRE(builder.RequireAsset({missing, required.expectedType, false}).HasValue());
+        auto binding = Ui::UiLocalizedAssetReference::Create(required.expectedType, Ui::UiLocalizedAssetFallbackPolicy::UseNeutral,
+                                                              {{Ui::UiLocaleTag::Parse("fr").Value(), missing}}, required.asset);
+        REQUIRE(binding.HasValue());
+        REQUIRE(builder.AddLocalizedAsset(std::move(binding).Value()).HasValue());
         auto document = std::move(builder).Build();
         REQUIRE(document.HasValue());
         const auto saved = Editor::SaveUiCanvasDocument(fixture.project.dir.path, fixture.project.dir.path / source.String(),
@@ -351,6 +358,12 @@ TEST_CASE("Host cook publishes registered authored UI documents and tracks their
     REQUIRE(cooked.Value().Dependencies().size() == 2);
     CHECK(cooked.Value().Dependencies().front() == Ui::UiAssetDependency{mesh.id, mesh.type, true});
     CHECK(cooked.Value().Dependencies().back() == Ui::UiAssetDependency{missing, mesh.type, false});
+    REQUIRE(cooked.Value().LocalizedAssets().size() == 1);
+    const auto &binding = cooked.Value().LocalizedAssets().front();
+    REQUIRE(binding.Variants().size() == 1);
+    CHECK(binding.Variants().front().locale.Value() == "fr");
+    CHECK(binding.Variants().front().asset == missing);
+    CHECK(binding.NeutralAsset() == mesh.id);
 
     const auto scene = emitted(fixture.sceneId);
     const auto definition =
@@ -650,11 +663,23 @@ TEST_CASE("Release cook handoff pins the actual generation and rejects changed f
 
 TEST_CASE("Release content cooking rejects invalid AI policy without replacing a valid generation",
           "[native][prefab-cook][host][release][ai]") {
+    enum class InvalidPolicy {
+        Scheduler,
+        Cache,
+        SharedModel
+    };
+    const auto policy = GENERATE(InvalidPolicy::Scheduler, InvalidPolicy::Cache, InvalidPolicy::SharedModel);
+    CAPTURE(policy);
     HostFixture fixture;
     auto host = fixture.MakeHost();
     std::optional<AssetCookGeneration> prior;
     SECTION("first cook") {}
     SECTION("replacement after a successful release cook") {
+        fixture.WriteProjectMetadata(R"({
+            "schemaVersion":1,
+            "scheduler":{"mode":"bestEffort"},
+            "query":{"maximumWorkUnitsPerTick":2048,"cache":{"maximumEntries":256,"maximumBytes":4096,"lifetimeTicks":1}}
+        })");
         const auto release = PrepareHostRelease(fixture);
         ReleaseTestFixtures::FixedReleaseFacts facts{release.facts};
         const auto cooked = host.CookForRelease(*release.preflight.plan, facts, fixture.request, {});
@@ -665,16 +690,57 @@ TEST_CASE("Release content cooking rejects invalid AI policy without replacing a
         prior = baseline.Value();
     }
 
-    fixture.WriteProjectMetadata(R"({"schemaVersion":1,"scheduler":{"maximumAgents":4,"evaluationsPerTick":8}})");
+    if (policy == InvalidPolicy::Cache)
+        fixture.WriteProjectMetadata(R"({
+            "schemaVersion":1,
+            "scheduler":{"mode":"bestEffort"},
+            "query":{"maximumWorkUnitsPerTick":2048,"cache":{"maximumEntries":1,"maximumBytes":1,"lifetimeTicks":1}}
+        })");
+    else if (policy == InvalidPolicy::SharedModel)
+        fixture.WriteProjectMetadata(R"({
+            "schemaVersion":1,
+            "localPolicy":{"packageTarget":"headless-null","interpreter":"int16-linear-v1","interpreterTarget":7,
+                "maximumModelBytes":4096,"maximumWorkUnits":128,"tasks":[20],
+                "controllers":[{"controller":3,"artifact":"00000000-0000-0000-0000-000000000042","featureKeys":[18,12]},
+                               {"controller":4,"artifact":"00000000-0000-0000-0000-000000000042","featureKeys":[18]}]}
+        })");
+    else
+        fixture.WriteProjectMetadata(R"({"schemaVersion":1,"scheduler":{"maximumAgents":4,"evaluationsPerTick":8}})");
+    const auto before = LoadProjectSourceDocument(fixture.project.dir.path);
+    REQUIRE(before.HasValue());
+    REQUIRE(before.Value().sourceFingerprint);
     const auto release = PrepareHostRelease(fixture);
     ReleaseTestFixtures::FixedReleaseFacts current{release.facts};
     const auto denied = host.CookForRelease(*release.preflight.plan, current, fixture.request, {});
     REQUIRE(denied.HasError());
-    CHECK(denied.ErrorValue().code.Value() == AI::AIErrors::SchedulerPolicyInvalid.code.Value());
+    const auto after = LoadProjectSourceDocument(fixture.project.dir.path);
+    REQUIRE(after.HasValue());
+    CHECK(after.Value().sourceFingerprint == before.Value().sourceFingerprint);
+    const auto &expected =
+        policy == InvalidPolicy::Cache ? AI::AIErrors::EnvironmentQueryLimitExceeded : AI::AIErrors::SchedulerPolicyInvalid;
+    CHECK(denied.ErrorValue().domain.Value() == expected.domain.Value());
+    CHECK(denied.ErrorValue().code.Value() == expected.code.Value());
     if (prior)
         fixture.AssertRetained(*prior);
     else
         CHECK(ResolveCurrentCookGeneration(fixture.files, fixture.cooked.path).HasError());
+}
+
+TEST_CASE("Release content cooking leaves deterministic query cache settings inactive", "[native][prefab-cook][host][release][ai]") {
+    HostFixture fixture;
+    fixture.WriteProjectMetadata(R"({
+        "schemaVersion":1,
+        "scheduler":{"mode":"deterministic"},
+        "query":{"maximumWorkUnitsPerTick":2048,"cache":{"maximumEntries":1,"maximumBytes":1,"lifetimeTicks":1}}
+    })");
+    auto host = fixture.MakeHost();
+    const auto release = PrepareHostRelease(fixture);
+    ReleaseTestFixtures::FixedReleaseFacts facts{release.facts};
+    const auto cooked = host.CookForRelease(*release.preflight.plan, facts, fixture.request, {});
+    REQUIRE(cooked.HasValue());
+    const auto generation = ResolveCurrentCookGeneration(fixture.files, fixture.cooked.path);
+    REQUIRE(generation.HasValue());
+    CHECK(generation.Value().manifestDigest == cooked.Value().bytesDigest);
 }
 
 TEST_CASE("Release executor packages the concrete static prefab cook generation", "[native][prefab-cook][host][release]") {
@@ -761,6 +827,95 @@ TEST_CASE("Player release archives an admitted model and rejects revoked task de
     fixture.AssertRetained(active.Value());
 }
 
+namespace {
+    /** @brief Exercises chunk dependencies against the same immutable release receipt as the promotion check. */
+    void CheckReleaseMountCompatibility(HostFixture &fixture, const Release::ReleaseCookedPayload &cooked,
+                                         const AssetCookGeneration &frozen, const AssetId dependency) {
+        const auto prepare = [&](const AssetChunkPlan &plan) {
+            return PreparePrefabReleaseContent(fixture.files, cooked, frozen.target, plan, fixture.request.runtimePrefabRoots);
+        };
+        AssetChunkDefinition base{.id = AssetChunkId::Parse("base").Value(), .assets = {fixture.sceneId}};
+        AssetChunkDefinition resources{.id = AssetChunkId::Parse("resources").Value(),
+                                       .kind = AssetChunkKind::Optional,
+                                       .assets = {dependency},
+                                       .requiredBaseManifest = cooked.bytesDigest};
+        AssetChunkDefinition templates{.id = AssetChunkId::Parse("templates").Value(),
+                                       .kind = AssetChunkKind::Dlc,
+                                       .assets = {fixture.prefabId},
+                                       .dependencies = {resources.id},
+                                       .requiredBaseManifest = cooked.bytesDigest};
+        base.dependencies = {templates.id};
+        const auto plan = [&] { return AssetChunkPlan::Create(std::array{templates, resources, base}).Value(); };
+        const std::array selection{templates.id, resources.id, base.id};
+        const auto reject = [&] {
+            const auto invalid = plan();
+            REQUIRE(ResolveAssetChunkMountOrder(invalid, selection, cooked.bytesDigest).HasError());
+            const auto rejected = prepare(invalid);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == Prefab::PrefabErrors::DependencyUnavailable.code.Value());
+            fixture.AssertRetained(frozen);
+        };
+        resources.mountPriority = -1;
+        reject();
+        resources.mountPriority = 0;
+        resources.requiredBaseManifest->bytes[0] ^= 1;
+        reject();
+        resources.requiredBaseManifest = cooked.bytesDigest;
+        const auto compatible = plan();
+        const auto prepared = prepare(compatible);
+        REQUIRE(prepared.HasValue());
+        REQUIRE(ResolveAssetChunkMountOrder(compatible, selection, cooked.bytesDigest).HasValue());
+    }
+
+    void CheckReleaseChunkDependencies(HostFixture &fixture, const Release::ReleaseCookedPayload &cooked,
+                                       const AssetCookGeneration &frozen, const AssetId dependency) {
+        const auto prepare = [&](const AssetChunkPlan &plan) {
+            return PreparePrefabReleaseContent(fixture.files, cooked, frozen.target, plan, fixture.request.runtimePrefabRoots);
+        };
+        // A package can contain every byte yet still lose its mesh when an unrelated optional chunk is unmounted.
+        AssetChunkDefinition base{.id = AssetChunkId::Parse("base").Value(),
+                                  .kind = AssetChunkKind::Base,
+                                  .assets = {fixture.sceneId, fixture.prefabId}};
+        const AssetChunkDefinition resources{.id = AssetChunkId::Parse("resources").Value(),
+                                             .kind = AssetChunkKind::Optional,
+                                             .assets = {dependency}};
+        const auto disconnected = AssetChunkPlan::Create(std::array{base, resources});
+        REQUIRE(disconnected.HasValue());
+        const auto rejected = prepare(disconnected.Value());
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == Prefab::PrefabErrors::DependencyUnavailable.code.Value());
+        fixture.AssertRetained(frozen);
+
+        base.dependencies = {resources.id};
+        const auto connected = AssetChunkPlan::Create(std::array{base, resources});
+        REQUIRE(connected.HasValue());
+        CHECK(prepare(connected.Value()).HasValue());
+
+        auto delayed = resources;
+        delayed.mountPriority = 1;
+        const auto reversed = AssetChunkPlan::Create(std::array{base, delayed});
+        REQUIRE(reversed.HasValue());
+        CHECK(prepare(reversed.Value()).HasError());
+
+        base.assets = {fixture.sceneId};
+        AssetChunkDefinition templates{.id = AssetChunkId::Parse("templates").Value(),
+                                       .kind = AssetChunkKind::Optional,
+                                       .assets = {fixture.prefabId},
+                                       .dependencies = {resources.id}};
+        base.dependencies = {templates.id};
+        const auto transitive = AssetChunkPlan::Create(std::array{resources, templates, base});
+        REQUIRE(transitive.HasValue());
+        CHECK(prepare(transitive.Value()).HasValue());
+
+        base.assets = {fixture.sceneId, dependency};
+        base.dependencies.clear();
+        templates.dependencies.clear();
+        const auto sharedBase = AssetChunkPlan::Create(std::array{templates, base});
+        REQUIRE(sharedBase.HasValue());
+        CHECK(prepare(sharedBase.Value()).HasValue());
+    }
+}  // namespace
+
 TEST_CASE("Player release verifies prefab archive digests and promotes only the staged bytes", "[native][prefab-cook][host][release]") {
     using namespace Release;
     HostFixture fixture;
@@ -795,6 +950,8 @@ TEST_CASE("Player release verifies prefab archive digests and promotes only the 
     const auto prepare = [&](const AssetChunkPlan &selected, std::span<const AssetId> roots, const CancellationToken &cancellation = {}) {
         return PreparePrefabReleaseContent(fixture.files, cooked.Value(), frozen.Value().target, selected, roots, {}, cancellation);
     };
+    CheckReleaseChunkDependencies(fixture, cooked.Value(), frozen.Value(), dependency);
+    CheckReleaseMountCompatibility(fixture, cooked.Value(), frozen.Value(), dependency);
     CHECK(prepare(incomplete.Value(), fixture.request.runtimePrefabRoots).HasError());
     CHECK(prepare(chunks.Value(), {}).HasError());
     CancellationSource stop;

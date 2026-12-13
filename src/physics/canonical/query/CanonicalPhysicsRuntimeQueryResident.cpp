@@ -1,6 +1,7 @@
 #include "../runtime/CanonicalPhysicsRuntimeInternal.h"
 
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <utility>
 
 namespace Horo::Physics::Detail {
@@ -10,6 +11,11 @@ namespace Horo::Physics::Detail {
         if (!record.collision || !record.shapeEvidence)
             return nullptr;
         const auto &colliders = record.collision->colliders;
+        if (record.shapeEvidence->GetSubType() == JPH::EShapeSubType::Mesh) {
+            const auto &mesh = static_cast<const JPH::MeshShape &>(*record.shapeEvidence);
+            const auto ordinal = mesh.GetTriangleUserData(subshape);
+            return ordinal > 0 && ordinal <= colliders.size() ? &colliders[ordinal - 1] : nullptr;
+        }
         if (record.shapeEvidence->GetType() != JPH::EShapeType::Compound)
             return colliders.size() == 1 ? &colliders.front() : nullptr;
         const auto &compound = static_cast<const JPH::CompoundShape &>(*record.shapeEvidence.GetPtr());

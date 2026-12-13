@@ -7,6 +7,8 @@
 #include <bit>
 #include <functional>
 #include <optional>
+#include <utility>
+#include <vector>
 
 #if defined(XR_USE_GRAPHICS_API_VULKAN)
 #include <vulkan/vulkan.h>
@@ -21,6 +23,8 @@ namespace Horo::Tests::OpenXR {
         static inline SwapchainScript *active{};
         std::vector<std::string_view> calls;
         std::string_view fail;
+        XrSwapchain failureSwapchain{XR_NULL_HANDLE};
+        std::vector<std::pair<std::string_view, XrSwapchain>> imageCalls;
         std::optional<std::int64_t> rejectCreateFormat;
         XrResult failure{XR_ERROR_RUNTIME_FAILURE};
         std::uint32_t formatCount{1};
@@ -29,6 +33,7 @@ namespace Horo::Tests::OpenXR {
         std::uint32_t imageIndex{};
         std::uint32_t creates{};
         std::uint32_t releases{};
+        std::function<void(std::string_view)> afterCall;
         std::function<void()> onRelease;
         std::uint32_t destroys{};
         bool timeout{};
@@ -38,6 +43,7 @@ namespace Horo::Tests::OpenXR {
         XrSession fixedFoveationSession{XR_NULL_HANDLE};
         std::vector<XrFoveationModeHTC> foveationModes;
         bool rejectGazeProfile{};
+        XrResult foveationDispatchResult{XR_SUCCESS};
         std::array<XrFoveationConfigurationHTC, 2> gazeConfigurations{};
 
         SwapchainScript() {
@@ -48,16 +54,22 @@ namespace Horo::Tests::OpenXR {
             active = nullptr;
         }
 
-        static XrResult Record(std::string_view operation) {
+        static XrResult Record(std::string_view operation, XrSwapchain imageOwner = XR_NULL_HANDLE) {
             active->calls.push_back(operation);
-            return active->fail == operation ? active->failure : XR_SUCCESS;
+            if (imageOwner != XR_NULL_HANDLE)
+                active->imageCalls.emplace_back(operation, imageOwner);
+            const bool matches = active->failureSwapchain == XR_NULL_HANDLE || active->failureSwapchain == imageOwner;
+            const auto result = active->fail == operation && matches ? active->failure : XR_SUCCESS;
+            if (active->afterCall)
+                active->afterCall(operation);
+            return result;
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL Formats(XrSession, std::uint32_t capacity, std::uint32_t *count, std::int64_t *formats) {
             *count = active->formatCount;
             if (capacity && *count <= capacity)
                 std::fill_n(formats, *count, active->format);
-            return Record("formats");
+            return Record(capacity == 0 ? "formats" : "read-formats");
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL Create(XrSession, const XrSwapchainCreateInfo *info, XrSwapchain *swapchain) {
@@ -73,7 +85,7 @@ namespace Horo::Tests::OpenXR {
 
         static XRAPI_ATTR XrResult XRAPI_CALL Destroy(XrSwapchain) {
             const auto result = Record("destroy");
-            if (XR_SUCCEEDED(result))
+            if (result == XR_SUCCESS)
                 ++active->destroys;
             return result;
         }
@@ -94,23 +106,23 @@ namespace Horo::Tests::OpenXR {
             (void)capacity;
             (void)images;
 #endif
-            return Record("enumerate");
+            return Record(capacity == 0 ? "enumerate" : "read-images");
         }
 
-        static XRAPI_ATTR XrResult XRAPI_CALL Acquire(XrSwapchain, const XrSwapchainImageAcquireInfo *, std::uint32_t *index) {
+        static XRAPI_ATTR XrResult XRAPI_CALL Acquire(XrSwapchain swapchain, const XrSwapchainImageAcquireInfo *, std::uint32_t *index) {
             *index = active->imageIndex;
-            return Record("acquire");
+            return Record("acquire", swapchain);
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL Wait(XrSwapchain swapchain, const XrSwapchainImageWaitInfo *info) {
             CHECK(info->timeout >= 0);
             CHECK(info->timeout <= 100'000'000);
-            const auto result = Record("wait");
+            const auto result = Record("wait", swapchain);
             return XR_SUCCEEDED(result) && (active->timeout || active->timeoutSwapchain == swapchain) ? XR_TIMEOUT_EXPIRED : result;
         }
 
-        static XRAPI_ATTR XrResult XRAPI_CALL Release(XrSwapchain, const XrSwapchainImageReleaseInfo *) {
-            const auto result = Record("release");
+        static XRAPI_ATTR XrResult XRAPI_CALL Release(XrSwapchain swapchain, const XrSwapchainImageReleaseInfo *) {
+            const auto result = Record("release", swapchain);
             if (XR_SUCCEEDED(result)) {
                 ++active->releases;
                 if (active->onRelease)
@@ -164,7 +176,7 @@ namespace Horo::Tests::OpenXR {
             if (entry == entries.end())
                 return Script::GetProc(instance, name, function);
             *function = entry->function;
-            return XR_SUCCESS;
+            return entry->name == "xrApplyFoveationHTC" ? active->foveationDispatchResult : XR_SUCCESS;
         }
     };
 

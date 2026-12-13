@@ -58,6 +58,9 @@ namespace Horo::Physics {
                                              const Math::Vec3 angularVelocity, const PhysicsMotionSafety &safety) {
             if (const auto policy = ValidateMotionSafety(safety); policy.HasError())
                 return policy;
+            if (motion != PhysicsMotionType::Static && safety.lockedAxes == PhysicsAxisLock::All)
+                return Result<void>::Failure(
+                    MakeError(PhysicsErrors::DescriptorInvalid, "A moving body cannot lock all translation and rotation axes."));
             if (const std::array velocities{linearVelocity, angularVelocity}; !std::ranges::all_of(velocities, [](const Math::Vec3 value) {
                 return Math::IsFinite(value);
             }))

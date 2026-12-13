@@ -2,6 +2,8 @@
 
 /** @file QueryResultCacheLimits.h @brief Admission limits for retained query results. */
 
+#include "Horo/Foundation/Result.h"
+
 #include <cstddef>
 #include <cstdint>
 
@@ -19,5 +21,10 @@ namespace Horo::AI {
             return maximumEntries > 0 && maximumEntries <= HardEntries && maximumBytes > 0 && maximumBytes <= HardBytes &&
                    lifetimeTicks > 0;
         }
+
+        /** @brief Validates the actual minimum metadata budget for adaptive retention without a Scene.
+         * @return Success when the limits can reserve one cache slot's metadata, or a typed limit failure.
+         */
+        [[nodiscard]] Result<void> ValidateRetentionLimits() const;
     };
 }  // namespace Horo::AI

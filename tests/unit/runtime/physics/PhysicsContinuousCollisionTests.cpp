@@ -1,12 +1,15 @@
 #include "Horo/Physics/PhysicsCollisionSchema.h"
+#include "Horo/Physics/PhysicsTransformAuthority.h"
 #include "Horo/Physics/PhysicsWorld.h"
 #include "PhysicsTestUtils.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <limits>
+#include <utility>
 
 namespace Horo::Physics {
     TEST_CASE("CCD policy fractions and unknown modes reject before world capture", "[physics][ccd][settings]") {
@@ -187,6 +190,104 @@ namespace Horo::Physics {
             return {state.Value(), std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count()};
         }
 
+        /** @brief Change one resident body's effective motion quality at a named pre-step. */
+        PhysicsStructuralCommand BodyCcdCommand(const BodyHandle body, const std::uint64_t tick) {
+            return {.order = {.simulationTick = tick,
+                              .worldGeneration = body.world.Value(),
+                              .sceneGeneration = 7,
+                              .targetKind = PhysicsCommandTargetKind::Body,
+                              .targetIdentity = static_cast<std::uint64_t>(body.slot.index) + 1,
+                              .commandKind = PhysicsStructuralCommandKind::Change,
+                              .source = PhysicsCommandSourceId::Create(1).Value(),
+                              .sourceSequence = 1},
+                    .bodyMutation = PhysicsBodyMutation{.body = body,
+                                                        .continuousCollision =
+                                                            PhysicsBodyContinuousCollision{PhysicsDefaultMotionQuality::LinearCast}}};
+        }
+
+        /** @brief Invalid fixed deltas must leave a pending launch available to the exact consuming tick. */
+        void RequireRejectedLaunchDeltas(const CcdFixture &fixture) {
+            const auto before = fixture.world->PublishedTick();
+            for (const auto nanoseconds : {16'666'666, 16'666'668}) {
+                CAPTURE(nanoseconds);
+                Test::RequireError(fixture.world->AdvanceFixedTick(
+                                       {.simulationTick = 2, .sceneGeneration = 7, .fixedDelta = Duration::FromNanoseconds(nanoseconds)}),
+                                   PhysicsErrors::DescriptorInvalid);
+                REQUIRE(fixture.world->PublishedTick().publicationRevision == before.publicationRevision);
+                REQUIRE(fixture.ReadMovingBody().state.activity == PhysicsBodyActivity::Sleeping);
+            }
+        }
+
+        /** @brief Check both sides of the launch tick against native readback. */
+        void RequireLaunchState(const PhysicsBodyReconciliation &observed, const BodyHandle body, const std::uint64_t tick) {
+            REQUIRE(observed.state.body == body);
+            REQUIRE(observed.state.activity == (tick == 1 ? PhysicsBodyActivity::Sleeping : PhysicsBodyActivity::Awake));
+            REQUIRE(observed.observedMassKilograms == (tick == 1 ? 1.0F : 2.0F));
+            REQUIRE(observed.observedMotionQuality ==
+                    (tick == 1 ? PhysicsDefaultMotionQuality::Discrete : PhysicsDefaultMotionQuality::LinearCast));
+            if (tick == 2) {
+                REQUIRE(observed.state.pose.translation.x > -0.3F);
+                REQUIRE(observed.state.pose.translation.x < 0.15F);
+            }
+        }
+
+        /** @brief Sample the copied pose pair using an integer phase so fractional rates never drift. */
+        void RequirePresentation(const PhysicsInterpolationEndpoints &pair, const unsigned renderHz, unsigned &phase) {
+            for (; phase < renderHz; phase += 60) {
+                const float alpha = static_cast<float>(phase) / static_cast<float>(renderHz);
+                CAPTURE(alpha);
+                const auto pose = EvaluatePhysicsInterpolation(pair, alpha);
+                REQUIRE(pose.HasValue());
+                const float expected = (1 - alpha) * pair.previousPose.translation.x + alpha * pair.currentPose.translation.x;
+                REQUIRE(std::abs(pose.Value().translation.x - expected) < 1.0e-5F);
+            }
+            phase -= renderHz;
+        }
+
+        /** @brief Run a four-tick sleeping-to-CCD trajectory with independent presentation samples. */
+        std::array<PhysicsBodyState, 4> LaunchAtRenderRate(const unsigned renderHz) {
+            CcdFixture fixture(PhysicsDefaultMotionQuality::Discrete, true);
+            const auto body = fixture.moving;
+            CAPTURE(renderHz, body.world.Value(), body.slot.index, body.slot.generation);
+            auto prepared = PhysicsBodyTransformAuthority::Prepare({.world = body.world, .sceneGeneration = 7});
+            REQUIRE(prepared.HasValue());
+            auto authority = std::move(prepared).Value();
+            const auto seed = fixture.ReadMovingBody().state.pose;
+            REQUIRE(authority->RegisterBody({body, PhysicsMotionType::Dynamic, seed}).HasValue());
+            REQUIRE(authority->Activate().HasValue());
+            auto launch = BodyCcdCommand(body, 2);
+            launch.bodyMutation->mass = PhysicsMass{2.0F};
+            launch.bodyMutation->linearVelocity = Math::Vec3{400, 0, 0};
+            const auto admission = fixture.world->QueueStructuralCommand(launch);
+            REQUIRE(admission.HasValue());
+            REQUIRE(admission.Value().status == PhysicsCommandAdmissionStatus::Deferred);
+
+            std::array<PhysicsBodyState, 4> history{};
+            unsigned phase = 0;
+            for (std::uint64_t tick = 1; tick <= history.size(); ++tick) {
+                CAPTURE(tick);
+                if (tick == 2)
+                    RequireRejectedLaunchDeltas(fixture);
+                REQUIRE(authority->ApplyPreStep(tick).HasValue());
+                const auto stepped = fixture.world->AdvanceFixedTick(
+                    {.simulationTick = tick, .sceneGeneration = 7, .fixedDelta = Duration::FromNanoseconds(16'666'667)});
+                REQUIRE(stepped.HasValue());
+                const auto observed = fixture.ReadMovingBody();
+                RequireLaunchState(observed, body, tick);
+                history[tick - 1] = observed.state;
+                const PhysicsDynamicTransformSnapshot snapshot{.completedTick = tick, .sceneGeneration = 7, .state = observed.state};
+                REQUIRE(authority->PublishDynamicSnapshot(snapshot).HasValue());
+                REQUIRE(authority->CommitInterpolationTick(tick).HasValue());
+                const auto pair = authority->InterpolationEndpoints(body).Value();
+                REQUIRE(pair.hasPreviousTick == (tick > 1));
+                REQUIRE(pair.previousPose == (tick == 1 ? seed : history[tick - 2].pose));
+                REQUIRE(pair.currentPose == observed.state.pose);
+                RequirePresentation(pair, renderHz, phase);
+                REQUIRE(authority->BodyTransform(body).Value().authoredPose == seed);
+            }
+            return history;
+        }
+
         PhysicsStructuralCommand WorldPolicyCommand(const std::uint64_t tick, const PhysicsContinuousCollisionPolicy policy) {
             return {.order = {.simulationTick = tick,
                               .worldGeneration = 863,
@@ -199,6 +300,19 @@ namespace Horo::Physics {
                     .continuousCollision = policy};
         }
     }  // namespace
+
+    TEST_CASE("Rigid body launch and contact are independent of presentation cadence", "[physics][body][ccd][native][qualification]") {
+        const auto reference = LaunchAtRenderRate(60);
+        for (const auto renderHz : {30U, 120U, 144U}) {
+            const auto samples = LaunchAtRenderRate(renderHz);
+            for (std::size_t i = 0; i < samples.size(); ++i) {
+                CAPTURE(renderHz, i);
+                REQUIRE(samples[i].pose == reference[i].pose);
+                REQUIRE(samples[i].linearVelocity == reference[i].linearVelocity);
+                REQUIRE(samples[i].angularVelocity == reference[i].angularVelocity);
+            }
+        }
+    }
 
     TEST_CASE("Native linear CCD resolves the canonical thin wall that discrete motion tunnels through", "[physics][ccd][native]") {
         const auto discrete = Shoot(PhysicsDefaultMotionQuality::Discrete);
@@ -356,17 +470,7 @@ namespace Horo::Physics {
     TEST_CASE("Queued body CCD override preserves its identity and applies before a real tunnelling step",
               "[physics][ccd][native][mutation]") {
         CcdFixture fixture(PhysicsDefaultMotionQuality::Discrete);
-        PhysicsStructuralCommand command{.order = {.simulationTick = 1,
-                                                   .worldGeneration = 863,
-                                                   .sceneGeneration = 7,
-                                                   .targetKind = PhysicsCommandTargetKind::Body,
-                                                   .targetIdentity = static_cast<std::uint64_t>(fixture.moving.slot.index) + 1,
-                                                   .commandKind = PhysicsStructuralCommandKind::Change,
-                                                   .source = PhysicsCommandSourceId::Create(1).Value(),
-                                                   .sourceSequence = 1},
-                                         .bodyMutation = PhysicsBodyMutation{.body = fixture.moving,
-                                                                             .continuousCollision = PhysicsBodyContinuousCollision{
-                                                                                 PhysicsDefaultMotionQuality::LinearCast}}};
+        const auto command = BodyCcdCommand(fixture.moving, 1);
         REQUIRE(fixture.world->QueueStructuralCommand(command).HasValue());
         REQUIRE(fixture.ReadMovingBody().observedMotionQuality == PhysicsDefaultMotionQuality::Discrete);
         REQUIRE(fixture.world
@@ -468,6 +572,88 @@ namespace Horo::Physics {
         std::cout << "CCD_COST samples=" << Samples << " discrete_ns=" << discreteTime << " ccd_ns=" << ccdTime << " ratio=" << ratio
                   << " budget=32 SameMachineDiagnostic\n";
         REQUIRE(ratio <= 32.0);
+    }
+
+    namespace {
+        /** @brief Place one independent dynamic sphere per contact on a shared static floor. */
+        BodyHandle PopulateContactPressure(PhysicsWorld &world, std::uint32_t count) {
+            PhysicsBodyDescriptor floor;
+            floor.shape = world.CreateSceneShape(PhysicsBoxShape{{12, 0.5F, 2}}).Value();
+            floor.pose.translation.y = -0.5F;
+            REQUIRE(world.CreateSceneBody({.body = floor, .collision = BodyCollision()}).HasValue());
+            PhysicsBodyDescriptor body;
+            body.shape = world.CreateSceneShape(PhysicsSphereShape{0.5F}).Value();
+            body.motion = PhysicsMotionType::Dynamic;
+            body.mass = PhysicsMass{};
+            BodyHandle last;
+            for (std::uint32_t i = 0; i < count; ++i) {
+                body.pose.translation = {static_cast<float>(i) * 2, 0.45F, 0};
+                const auto added = world.CreateSceneBody({.body = body, .collision = BodyCollision()});
+                REQUIRE(added.HasValue());
+                last = added.Value();
+            }
+            return last;
+        }
+    }  // namespace
+
+    TEST_CASE("Real rigid contacts distinguish pair projection loss from exhausted solver constraints",
+              "[physics][pressure][native-pairs]") {
+        constexpr std::uint32_t limit = 4;
+        const PhysicsFixedTickInput step{.simulationTick = 1, .sceneGeneration = 1, .fixedDelta = Duration::FromNanoseconds(16'666'667)};
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        for (const bool limitPairs : {false, true}) {
+            auto values = Test::SmallWorldSettings().Values();
+            values.world.gravity = {};
+            if (limitPairs) {
+                values.budgets.maximumContactPairs = limit;
+                values.budgets.maximumInFlightPairs = limit;
+            } else {
+                values.budgets.maximumContactConstraints = limit;
+            }
+            const auto captured = PhysicsWorldSettings::Capture(values);
+            REQUIRE(captured.HasValue());
+            auto prepared = runtime->PrepareWorld(captured.Value(), SimulationBinding());
+            REQUIRE(prepared.HasValue());
+            auto world = std::move(prepared).Value();
+            for (const auto count : {limit, limit + 1, limit}) {
+                CAPTURE(limitPairs, count);
+                REQUIRE(world->Activate(runtime->IssueWorldIdentity().Value()).HasValue());
+                const auto retained = PopulateContactPressure(*world, count);
+                const auto before = world->PublishedTick();
+                const auto outcome = world->AdvanceFixedTick(step);
+                const auto published = world->PublishedTick();
+                if (count > limit) {
+                    REQUIRE(world->LastDiagnostic());
+                    CHECK(world->LastDiagnostic()->code.Value() == PhysicsErrors::CapacityExceeded.code.Value());
+                }
+                if (!limitPairs && count > limit) {
+                    Test::RequireError(outcome, PhysicsErrors::CapacityExceeded);
+                    CHECK(world->State() == PhysicsWorldState::Failed);
+                    CHECK(world->LifecycleCause() == PhysicsWorldLifecycleCause::FatalSolverError);
+                    REQUIRE(world->LastFailure());
+                    CHECK(world->LastFailure()->code.Value() == PhysicsErrors::CapacityExceeded.code.Value());
+                    CHECK(published.publicationRevision == before.publicationRevision);
+                    CHECK(published.completedTick == 0);
+                    CHECK(published.eventCount == 0);
+                    Test::RequireError(world->AdvanceFixedTick(step), PhysicsErrors::InvalidState);
+                } else {
+                    REQUIRE(outcome.HasValue());
+                    CHECK(world->State() == PhysicsWorldState::ActiveSolver);
+                    CHECK_FALSE(world->LastFailure());
+                    CHECK(published.completedTick == 1);
+                    CHECK(published.eventCount == limit);
+                    CHECK(published.droppedEventCount == count - limit);
+                    CHECK(world->TickStatistics().droppedEventCount == count - limit);
+                    REQUIRE(world->ReadSceneBodyReconciliation(retained).HasValue());
+                }
+                REQUIRE(world->Reset().HasValue());
+                CHECK_FALSE(world->LastDiagnostic());
+                CHECK_FALSE(world->LastFailure());
+                CHECK(world->PublishedTick().publicationRevision == 0);
+                CHECK(world->TickStatistics().droppedEventCount == 0);
+                CHECK(world->TickStatistics().pendingCommands == 0);
+            }
+        }
     }
 #endif
 }  // namespace Horo::Physics

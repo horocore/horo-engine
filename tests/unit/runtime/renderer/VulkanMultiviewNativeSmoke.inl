@@ -35,13 +35,14 @@ namespace {
         auto layout = MultiviewTest::Layout();
         layout.parameters[0].arrayCount = 32;
         layout.parameters[2].arrayCount = 32;
-        std::array<std::uint32_t, 3> types{};
-        std::array<bool, 3> offsets{};
+        layout.parameters.push_back({MultiviewShaderParameterIds::InstanceTint, {1}, ShaderValueType::Float32, 1, 4});
+        std::array<std::uint32_t, 4> types{};
+        std::array<bool, 4> offsets{};
         for (std::size_t offset = 5; offset < words.size(); offset += words[offset] >> 16) {
             const auto count = words[offset] >> 16, opcode = words[offset] & 0xffffU;
-            if (opcode == 30 && count == 5 && words[offset + 1] == block)
-                std::copy_n(words.data() + offset + 2, 3, types.begin());
-            if (opcode != 72 || count < 4 || words[offset + 1] != block || words[offset + 2] >= 3)
+            if (opcode == 30 && count == 2 + types.size() && words[offset + 1] == block)
+                std::copy_n(words.data() + offset + 2, types.size(), types.begin());
+            if (opcode != 72 || count < 4 || words[offset + 1] != block || words[offset + 2] >= offsets.size())
                 continue;
             auto &parameter = layout.parameters[words[offset + 2]];
             const auto decoration = words[offset + 3];
@@ -109,7 +110,8 @@ TEST_CASE("Vulkan native device executes the shipped view-indexed shader in mult
         {{1}, ShaderResourceKind::UniformBuffer, ShaderResourceAccess::ReadOnly, 1, ShaderStageVisibility::Vertex}};
     fixture.metadata.manifest.parameters = {{{1}, {1}, ShaderValueType::Float32, 4, 4, 32},
                                             {{2}, {1}, ShaderValueType::Float32, 4, 4, 1},
-                                            {{3}, {1}, ShaderValueType::Uint32, 1, 1, 32}};
+                                            {{3}, {1}, ShaderValueType::Uint32, 1, 1, 32},
+                                            {MultiviewShaderParameterIds::InstanceTint, {1}, ShaderValueType::Float32, 1, 4, 1}};
     fixture.metadata.manifest.specializationInputs.clear();
     ShaderReflectionCandidate candidate{.backend = ShaderTargetBackend::Vulkan,
                                         .interfaceSchemaVersion = 1,

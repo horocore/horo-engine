@@ -23,6 +23,8 @@
 #include <array>
 #include <charconv>
 #include <format>
+#include <imgui_internal.h>
+#include <limits>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -104,8 +106,9 @@ namespace Horo::Editor {
 
         /** @brief Renders one finding and admits only actions owned by that finding and the active graph. */
         AI::DecisionNodeId DrawDecisionProblem(const DecisionGraphWorkspaceDocument &document,
-                                               const AI::DecisionAssetValidationDiagnostic &finding, const EditorGuiContext &context,
-                                               EditorWorkspaceViewCommandData &command) {
+                                               const AI::DecisionAssetValidationDiagnostic &finding, std::size_t ordinal,
+                                               const std::shared_ptr<const AI::DecisionAssetValidationReport> &report,
+                                               const EditorGuiContext &context, EditorWorkspaceViewCommandData &command) {
             const auto text = [&](const char *key) -> const std::string & {
                 return context.localization.Get("editor", key);
             };
@@ -120,20 +123,26 @@ namespace Horo::Editor {
             if (!finding.source.source.empty())
                 label(ProblemSourceLabel(finding.source), Theme::Muted());
             const auto &target = finding.target;
-            if (target.asset != document.graph->asset)
-                return {};
+            const bool local = target.asset == document.graph->asset;
             const DecisionGraphDocumentFence fence{document.identity.instance, document.revision};
-            if (target.blackboard == document.graph->blackboard && target.key.IsValid() &&
+            if (report && target.asset.IsValid() && target.blackboard.IsValid() && target.blackboard == document.graph->blackboard &&
+                target.key.IsValid() &&
                 Ui::Button({.label = text("workspace.decision_graph.open_diagnostic_key").c_str(), .font = context.theme.fonts.sans})) {
-                command.command = EditorWorkspaceViewCommand::OpenDecisionDiagnosticKey;
-                command.decisionDiagnosticKey = DecisionDiagnosticKeyRequest{fence, target.blackboard, target.key};
+                command.command = EditorWorkspaceViewCommand::OpenDecisionDiagnosticFinding;
+                command.decisionDiagnosticFinding = DecisionDiagnosticFindingRequest{fence, report, ordinal};
             }
-            if (target.node.IsValid()) {
+            if (local && target.node.IsValid()) {
                 if (!HasProblemNode(*document.graph, target.node))
                     label(text("workspace.decision_graph.problem_node_missing"), Theme::Muted());
                 else if (Ui::Button(
                              {.label = text("workspace.decision_graph.locate_problem_node").c_str(), .font = context.theme.fonts.sans}))
                     return target.node;
+            }
+            if (report && !local && target.asset.IsValid() && target.node.IsValid() &&
+                Ui::Button({.label = text("workspace.decision_graph.open_diagnostic_node").c_str(), .font = context.theme.fonts.sans})) {
+                command.command = EditorWorkspaceViewCommand::OpenDecisionDiagnosticFinding;
+                command.decisionDiagnosticFinding =
+                    DecisionDiagnosticFindingRequest{fence, report, ordinal, DecisionDiagnosticDestination::SubtreeNode};
             }
             return {};
         }
@@ -185,10 +194,14 @@ namespace Horo::Editor {
             default:
                 break;
         }
-        if (interaction.edit)
-            outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
-                          .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = interaction.edit}};
-        else if (interaction.layout)
+        if (interaction.edit) {
+            if (const auto *machine = std::get_if<StateMachineEditRequest>(&*interaction.edit))
+                outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionStateMachine,
+                              .ai = WorkspaceAiAuthoringRequests{.stateMachineEdit = *machine}};
+            else
+                outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree,
+                              .ai = WorkspaceAiAuthoringRequests{.behaviorTreeEdit = std::get<BehaviorTreeEditRequest>(*interaction.edit)}};
+        } else if (interaction.layout)
             outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionLayout,
                           .ai = WorkspaceAiAuthoringRequests{.decisionLayoutEdit = interaction.layout}};
     }
@@ -204,6 +217,9 @@ namespace Horo::Editor {
         };
         const auto documentId = std::to_string(document.identity.instance.Value());
         ImGui::PushID(documentId.c_str());
+        const auto retained =
+            document.validation ? document.validation->Diagnostics() : std::span<const AI::DecisionAssetValidationDiagnostic>{};
+        const auto report = findings.data() == retained.data() && findings.size() == retained.size() ? document.validation : nullptr;
         auto &storage = *ImGui::GetStateStorage();
         const auto pageId = ImGui::GetID("##DecisionProblemsPage");
         const auto heading = std::format("{} ({})", text("workspace.decision_graph.problems"), findings.size());
@@ -217,10 +233,22 @@ namespace Horo::Editor {
             const auto start = static_cast<std::size_t>(page) * PageSize;
             const auto visible = findings.subspan(start, std::min(PageSize, findings.size() - start));
             for (std::size_t index = 0; index < visible.size(); ++index) {
+                const auto &finding = visible[index];
+                const auto &target = finding.target;
+                constexpr std::size_t IdWidth = std::numeric_limits<std::uint64_t>::digits10 + 1;
+                std::array<char, 5 * IdWidth + 4> actionId;
+                const auto id = std::format_to_n(actionId.data(), actionId.size(), "{}:{}:{}:{}:{}", document.revision,
+                                                 target.asset.Value(), target.node.Value(), target.blackboard.Value(), target.key.Value());
+                if (report)
+                    ImGui::PushID(report.get());
                 ImGui::PushID(static_cast<int>(start + index));
-                if (const auto node = DrawDecisionProblem(document, visible[index], context, command); node.IsValid())
+                ImGui::PushID(actionId.data(), id.out);
+                if (const auto node = DrawDecisionProblem(document, finding, start + index, report, context, command); node.IsValid())
                     focus = node;
                 ImGui::PopID();
+                ImGui::PopID();
+                if (report)
+                    ImGui::PopID();
                 if (index + 1 < visible.size())
                     ImGui::Separator();
             }
@@ -244,15 +272,42 @@ namespace Horo::Editor {
     }
 
     namespace {
+        /** @brief Extends the control scope with the exact disk identity, including an absent sidecar. */
+        ImGuiID HashExternalIdentity(ImGuiID seed, const Assets::AssetSourceIdentity &source) {
+            const std::array<std::size_t, 2> shape{source.bytes, source.exists ? 1U : 0U};
+            seed = ImHashData(shape.data(), sizeof(shape), seed);
+            return ImHashData(source.digest.bytes.data(), source.digest.bytes.size(), seed);
+        }
+
+        /** @brief Keeps a pending activation attached to the document and disk pair the user saw. */
+        ImGuiID DecisionExternalActionScope(const DecisionGraphWorkspaceDocument &document) {
+            const std::array<std::uint64_t, 2> fence{document.identity.instance.Value(), document.revision};
+            auto seed = ImHashData(fence.data(), sizeof(fence), ImGui::GetID("##DecisionExternalAction"));
+            if (const auto &review = document.externalReview) {
+                seed = HashExternalIdentity(seed, review->source);
+                seed = HashExternalIdentity(seed, review->layout);
+                if (review->interruptedSave)
+                    seed = HashExternalIdentity(seed, *review->interruptedSave);
+            } else if (document.interruptedSave) {
+                seed = HashExternalIdentity(seed, *document.interruptedSave);
+            }
+            return seed;
+        }
+
+        /** @brief Draws the exact reviewed choices for editable drafts and interrupted saves. */
         void DrawDecisionExternalActions(const DecisionGraphWorkspaceDocument &document, const EditorGuiContext &context,
                                          EditorWorkspaceViewCommandData &command) {
             if (!document.conflict || !document.editable)
                 return;
+            const auto scope = DecisionExternalActionScope(document);
             const auto text = [&](const char *key) -> const std::string & {
                 return context.localization.Get("editor", key);
             };
             const auto button = [&](const char *key, DecisionExternalAction action) {
-                if (Ui::Button({.label = text(key).c_str(), .font = context.theme.fonts.sans}))
+                ImGui::PushOverrideID(scope);
+                const bool activated = Ui::Button({.label = text(key).c_str(), .font = context.theme.fonts.sans});
+                ImGui::PopID();
+                if (activated)
                     command = {.command = EditorWorkspaceViewCommand::ResolveDecisionExternalChange,
                                .ai = WorkspaceAiAuthoringRequests{
                                    .decisionExternal = DecisionExternalRequest{{document.identity.instance, document.revision},
@@ -356,6 +411,11 @@ namespace Horo::Editor {
             m_decisionGraphCanvas.RequestFocus(focus->fence, focus->node);
             m_playDecisionGraphFocusSeen = focus->request;
         }
+        if (const auto &focus = opened->diagnosticFocus;
+            focus && focus->request != m_decisionDiagnosticFocusSeen && focus->revision == opened->revision) {
+            m_decisionGraphCanvas.RequestFocus({opened->identity.instance, opened->revision}, focus->node);
+            m_decisionDiagnosticFocusSeen = focus->request;
+        }
         if (opened->validation) {
             const auto node = DrawDecisionProblems(*opened, opened->validation->Diagnostics(), m_context, outCommand);
             if (node.IsValid())
@@ -364,27 +424,18 @@ namespace Horo::Editor {
         const auto &feedback = viewModel.contentBrowserOperationError;
         if (feedback == "workspace.decision_graph.diagnostic_key_missing" ||
             feedback == "workspace.decision_graph.diagnostic_key_unavailable" ||
+            feedback == "workspace.decision_graph.diagnostic_node_unavailable" ||
             (opened->conflict && feedback == "workspace.decision_graph.invalid"))
             label(text(feedback), Theme::Warn());
-        if (opened->conflict && opened->dirty && !opened->interruptedSave && !opened->externalReview &&
-            Ui::Button({.label = text("workspace.decision_graph.merge_external").c_str(), .font = m_context.theme.fonts.sans})) {
-            outCommand = {.command = EditorWorkspaceViewCommand::MergeExternalDecisionGraph,
-                          .decisionGraphFence = DecisionGraphDocumentFence{opened->identity.instance, opened->revision}};
-            return true;
-        }
-        if (opened->conflict && opened->dirty && !opened->interruptedSave && !opened->externalReview &&
-            Ui::Button({.label = text("workspace.decision_graph.keep_local").c_str(), .font = m_context.theme.fonts.sans})) {
-            outCommand = {.command = EditorWorkspaceViewCommand::KeepLocalDecisionGraph,
-                          .decisionGraphFence = DecisionGraphDocumentFence{opened->identity.instance, opened->revision}};
-            return true;
-        }
-        if (opened->conflict &&
+        if (opened->conflict && !opened->interruptedSave && (!opened->dirty || !opened->editable) &&
             Ui::Button({.label = text("workspace.decision_graph.reload_external").c_str(), .font = m_context.theme.fonts.sans})) {
             outCommand = {.command = EditorWorkspaceViewCommand::ReloadExternalDecisionGraph,
                           .decisionGraphFence = DecisionGraphDocumentFence{opened->identity.instance, opened->revision}};
             return true;
         }
         DrawDecisionExternalActions(*opened, m_context, outCommand);
+        if (outCommand.command == EditorWorkspaceViewCommand::ResolveDecisionExternalChange)
+            return true;
         DrawDecisionRecoveryActions(*opened, m_context, outCommand);
 
         const auto *propertyMachine = std::get_if<AI::StateMachineAssetDescriptor>(&opened->graph->body);
@@ -554,7 +605,13 @@ namespace Horo::Editor {
                 emit(RemoveState, state->id);
         }
         select("workspace.decision_graph.edit_target", machine.states, selection.target);
-        if (button("workspace.decision_graph.edit_connect", canConnect && selection.target.IsValid()))
+        // A pending activation belongs to the exact graph and endpoints shown before the frame.
+        const std::array<std::uint64_t, 4> connection{instance.Value(), opened->revision, selection.state.Value(),
+                                                      selection.target.Value()};
+        ImGui::PushOverrideID(ImHashData(connection.data(), sizeof(connection), ImGui::GetID("##StateMachineConnect")));
+        const bool connect = button("workspace.decision_graph.edit_connect", canConnect && selection.target.IsValid());
+        ImGui::PopID();
+        if (connect)
             emit(Connect, selection.state, selection.target);
 
         select("workspace.decision_graph.edit_transition", machine.transitions, selection.transition);

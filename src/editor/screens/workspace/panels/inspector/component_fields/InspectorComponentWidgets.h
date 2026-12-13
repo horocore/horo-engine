@@ -41,9 +41,11 @@ namespace Horo::Editor::InspectorComponentWidgets {
 
     /** @brief Draws the Character Controller card. @param character Borrowed mutable component draft.
      * @param bindings Borrowed text and validity for stable bindings. @param context Frame services.
+     * @param surfaces Borrowed current project catalog or null when unavailable.
      * @return Card changes and commit, cancel and remove gestures for the edit session. */
     [[nodiscard]] InspectorCharacterEdit DrawCharacter(std::optional<Runtime::CharacterControllerComponent> &character,
-                                                       InspectorCharacterBindings &bindings, const EditorGuiContext &context);
+                                                       InspectorCharacterBindings &bindings, const EditorGuiContext &context,
+                                                       const Physics::SurfaceCatalogSnapshot *surfaces);
 
     /** @brief Frame-scoped view of preview admission and status supplied by the workspace adapter. */
     struct AudioPreviewView {

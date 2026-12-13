@@ -46,6 +46,10 @@ namespace Horo::Editor {
                 if (requests && requests->newTaskDecision)
                     CreateContentBrowserTaskDecision(*requests->newTaskDecision);
                 break;
+            case EditorWorkspaceViewCommand::ReviewInitialTreeQuery:
+                if (requests && requests->initialTreeQueryReview)
+                    ReviewInitialTreeQuery(*requests->initialTreeQueryReview);
+                break;
             case EditorWorkspaceViewCommand::CreateStateMachine:
                 if (requests && requests->newStateMachine)
                     CreateContentBrowserStateMachine(*requests->newStateMachine);

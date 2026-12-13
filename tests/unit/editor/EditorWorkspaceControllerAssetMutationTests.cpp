@@ -1,4 +1,8 @@
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
+#include "PrefabWorkspaceTestSupport.h"
+#include "PrefabDocumentSessionTestSupport.h"
+#include "editor/screens/workspace/prefab/assets/PrefabAssetMutation.h"
+#include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
@@ -13,8 +17,10 @@
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -53,6 +59,100 @@ namespace {
         const nlohmann::json manifest = nlohmann::json::parse(manifestStream);
         const std::filesystem::path recordedOriginal = manifest.at("originalAbsolutePath").get<std::string>();
         REQUIRE((recordedOriginal == std::filesystem::weakly_canonical(renamed)));
+    }
+
+    TEST_CASE("Retained prefab owners follow their current registry identity without a scene placement", "[editor][asset-mutation]") {
+        PrefabDocumentSessionTestSupport::Fixture fixture;
+        const auto displayed = fixture.project.registry.Snapshot();
+        const auto &original = fixture.project.record.sourcePath.String();
+        const auto moved = SceneDocumentTestSupport::ScenePrefabRecord(fixture.project.asset, "moved");
+        REQUIRE(fixture.project.registry.Publish({moved}).status == Assets::AssetRegistryBuildStatus::Complete);
+        const auto current = fixture.project.registry.Snapshot();
+        const auto documents = std::span{&fixture.document, 1};
+        CHECK(PrefabAssetMutation::HasSourceOwner(original, current, documents));
+        CHECK(PrefabAssetMutation::HasSourceOwner(moved.sourcePath.String(), current, documents));
+        CHECK(PrefabAssetMutation::HasSourceOwner(moved.sourcePath.String() + ".horo", current, documents));
+        CHECK_FALSE(PrefabAssetMutation::HasSourceOwner(original + ".copy", current, documents));
+        const std::array scene{SceneSource::ScenePrefabInstance{.instanceId = fixture.project.instance,
+                                                               .sourcePrefab = PrefabHierarchyTestSupport::PrefabAsset()}};
+        CHECK_FALSE(PrefabAssetMutation::HasLiveReference(original, current, displayed, scene, {}));
+        CHECK(PrefabAssetMutation::HasLiveReference(moved.sourcePath.String(), current, displayed, scene, {}));
+    }
+
+    TEST_CASE("Content Browser preserves a retained prefab source and its undo history", "[editor][prefab][asset-mutation]") {
+        PrefabWorkspaceTestSupport::Workspace workspace{"retained prefab ü", false, nullptr, true};
+        auto &owner = *workspace.controller;
+        auto &project = workspace.project;
+        const auto revision = project.registry.Snapshot().Revision();
+        const auto destination = project.directory.path / "assets/Other";
+        REQUIRE(std::filesystem::create_directory(destination));
+        workspace.OpenPrefab();
+        workspace.Rename("Unsaved draft");
+        const auto before = owner.ViewModel().prefabDocuments.front();
+        REQUIRE(before.dirty);
+        const auto &source = project.source;
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::NavigateContentBrowser,
+                              .stringPayload = WorkspacePathText(source.parent_path())});
+        SECTION("rename") {
+            owner.ProcessCommand({.command = EditorWorkspaceViewCommand::RenameContentBrowserEntry,
+                                  .stringPayload = WorkspacePathText(source),
+                                  .secondaryStringPayload = "changed.prefab"});
+            CHECK(owner.ViewModel().contentBrowserOperationError == "workspace.content_browser.operation.rename_failed");
+            CHECK_FALSE(std::filesystem::exists(source.parent_path() / "changed.prefab"));
+        }
+        SECTION("move") {
+            owner.ProcessCommand({.command = EditorWorkspaceViewCommand::TransferContentBrowserAsset,
+                                  .contentBrowserTransfer = ContentBrowserAssetTransferRequest{WorkspacePathText(source),
+                                                                                              WorkspacePathText(destination),
+                                                                                              ContentBrowserTransferMode::Move}});
+            CHECK(owner.ViewModel().contentBrowserOperationError == "workspace.content_browser.operation.move_failed");
+            CHECK_FALSE(std::filesystem::exists(destination / source.filename()));
+        }
+        SECTION("rename the source folder") {
+            owner.ProcessCommand({.command = EditorWorkspaceViewCommand::NavigateContentBrowser,
+                                  .stringPayload = WorkspacePathText(source.parent_path().parent_path())});
+            owner.ProcessCommand({.command = EditorWorkspaceViewCommand::RenameContentBrowserEntry,
+                                  .stringPayload = WorkspacePathText(source.parent_path()),
+                                  .secondaryStringPayload = "changed"});
+            CHECK(owner.ViewModel().contentBrowserOperationError == "workspace.content_browser.operation.rename_failed");
+        }
+        REQUIRE(std::filesystem::is_regular_file(source));
+        REQUIRE(std::filesystem::is_regular_file(std::filesystem::path{source}.concat(".horo")));
+        CHECK(project.registry.Snapshot().Revision() == revision);
+        REQUIRE(owner.ViewModel().prefabDocuments.size() == 1);
+        const auto &after = owner.ViewModel().prefabDocuments.front();
+        CHECK(after.identity == before.identity);
+        CHECK(after.fence.revision == before.fence.revision);
+        CHECK(after.dirty);
+        CHECK(after.canUndo);
+    }
+
+    TEST_CASE("Content Browser cannot trash active Scene prefab sources through a folder or file", "[editor][prefab][asset-mutation]") {
+        PrefabWorkspaceTestSupport::Workspace workspace{"scene dependency", false, nullptr, true};
+        auto &owner = *workspace.controller;
+        auto &project = workspace.project;
+        REQUIRE(owner.ViewModel().prefabDocuments.empty());
+        enum class Selection { Source, Folder, MovedSinceProjection };
+        const auto mode = GENERATE(Selection::Source, Selection::Folder, Selection::MovedSinceProjection);
+        auto source = project.source;
+        if (mode == Selection::MovedSinceProjection) {
+            const auto moved = SceneDocumentTestSupport::ScenePrefabRecord(project.asset, "moved");
+            source = project.directory.path / moved.sourcePath.String();
+            std::filesystem::rename(project.source, source);
+            std::filesystem::rename(std::filesystem::path{project.source}.concat(".horo"), std::filesystem::path{source}.concat(".horo"));
+            REQUIRE(project.registry.Publish({moved}).status == Assets::AssetRegistryBuildStatus::Complete);
+        }
+        const auto revision = project.registry.Snapshot().Revision();
+        const auto selected = mode == Selection::Folder ? source.parent_path() : source;
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::NavigateContentBrowser,
+                              .stringPayload = WorkspacePathText(selected.parent_path())});
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::DeleteContentBrowserEntry,
+                              .stringPayload = WorkspacePathText(selected)});
+        CHECK(owner.ViewModel().contentBrowserOperationError == "workspace.content_browser.operation.delete_failed");
+        CHECK(project.registry.Snapshot().Revision() == revision);
+        CHECK(std::filesystem::is_regular_file(source));
+        CHECK(std::filesystem::is_regular_file(std::filesystem::path{source}.concat(".horo")));
+        CHECK_FALSE(std::filesystem::exists(project.directory.path / ".horo/local/trash"));
     }
 
     TEST_CASE("Content Browser Rename And Delete Preserve Registry Consistency", "[unit][editor]") {

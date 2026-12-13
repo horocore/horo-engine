@@ -28,12 +28,16 @@ namespace Horo::AI {
     /** @copydoc BehaviorTreeInstance::ApplyTerminal */
     void BehaviorTreeInstance::ApplyTerminal(const std::size_t node, AiTaskTerminalResult result) const {
         auto &task = *states_[node].task;
-        if (result.state == AiTaskState::Succeeded)
+        if (result.state == AiTaskState::Succeeded) {
             static_cast<void>(task.CompleteSuccess(binding_.agent));
-        else if (result.state == AiTaskState::Failed)
-            static_cast<void>(task.CompleteFailure(binding_.agent, std::move(*result.failure)));
-        else
+        } else if (result.state == AiTaskState::Failed) {
+            // A malformed provider error cannot leave a running task open to late completions.
+            auto failed = task.CompleteFailure(binding_.agent, std::move(*result.failure));
+            if (failed.HasError())
+                static_cast<void>(task.CompleteFailure(binding_.agent, {AiTaskFailureKind::InvalidOutput, std::move(failed).ErrorValue()}));
+        } else {
             static_cast<void>(task.RequestCancellation(*result.cancellationReason));
+        }
     }
 
     /** @copydoc BehaviorTreeInstance::ApplyProviderResult */

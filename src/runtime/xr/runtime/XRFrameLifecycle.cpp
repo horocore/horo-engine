@@ -19,14 +19,24 @@ namespace Horo::XR {
         const XRSessionSnapshot session = sessions_->Snapshot();
         if (configuration.session != session.session || capabilities.System() != session.session.system)
             return XRFrameStatus::StaleSession;
-        if (capabilities.Revision() != session.capabilityRevision)
+        const auto plan = sessions_->AcceptedPlan();
+        // The outgoing plan remains visible during preparation and rollback, but callbacks cannot replace its frame binding.
+        if (!plan || sessions_->resourceTransition_)
+            return XRFrameStatus::Unavailable;
+        const auto validation = ValidateXRFeaturePlan(*plan, capabilities, session.session.system, session.capabilityRevision);
+        if (validation == XRFeatureNegotiationStatus::CapacityExceeded)
+            return XRFrameStatus::CapacityExceeded;
+        if (validation != XRFeatureNegotiationStatus::Ok)
             return XRFrameStatus::StalePlan;
-        if (limits.maximumViews > capabilities.Limits().maximumViews || limits.maximumImages > XRFrameHardLimits::MaximumImages ||
+        // A delayed configuration can carry the current capability revision even after its slot was replaced.
+        if (configuration.session == configuration_.session && configuration.slot.index == configuration_.slot.index &&
+            configuration.slot.generation < configuration_.slot.generation)
+            return XRFrameStatus::StalePlan;
+        if (limits.maximumViews > plan->Limits().maximumViews || limits.maximumImages > XRFrameHardLimits::MaximumImages ||
             limits.maximumLayers > XRFrameHardLimits::MaximumLayers)
             return XRFrameStatus::CapacityExceeded;
 
-        const auto plan = sessions_->AcceptedPlan();
-        const bool quad = plan && plan->Profile() == XRFeatureProfile::FoveatedInsetProjection;
+        const bool quad = plan->Profile() == XRFeatureProfile::FoveatedInsetProjection;
         if (quad && limits.maximumViews != plan->Limits().maximumViews)
             return XRFrameStatus::InvalidInput;
         if (const auto status = ValidateReprojectionPolicy(reprojection, limits); status != XRFrameStatus::Ok)
@@ -58,13 +68,16 @@ namespace Horo::XR {
             return {XRFrameStatus::StalePlan, {}};
         if (!active.admitsFrames)
             return {XRFrameStatus::Unavailable, {}};
-        if (current_.phase != XRFramePhase::Idle)
+        if (sessions_->outstandingFrameSequence_ != 0)
             return {XRFrameStatus::Duplicate, {}};
-        if (nextSequence_ == 0)
+        if (sessions_->nextFrameSequence_ == 0 || sessions_->frameContinuity_ == 0)
             return {XRFrameStatus::SequenceExhausted, {}};
 
-        const XRFrameId frame{session, configuration_, revision_, nextSequence_};
-        ++nextSequence_;  // Zero after the maximum sequence permanently prevents reuse.
+        if (frameContinuity_ != sessions_->frameContinuity_)
+            previousProjection_.reset();
+        frameContinuity_ = sessions_->frameContinuity_;
+        const XRFrameId frame{session, configuration_, revision_, sessions_->nextFrameSequence_++};
+        sessions_->outstandingFrameSequence_ = frame.sequence;
         current_.frame = frame;
         current_.phase = XRFramePhase::WaitReserved;
         return {XRFrameStatus::Ok, frame};
@@ -152,8 +165,12 @@ namespace Horo::XR {
             return XRFrameStatus::InvalidInput;
         if (image.target.session != frame.session)
             return XRFrameStatus::StaleSession;
-        if (FindImage(image) != XRFrameHardLimits::MaximumImages)
-            return XRFrameStatus::Duplicate;
+        for (std::uint32_t index = 0; index < current_.acquiredImages; ++index) {
+            const auto &acquired = images_[index];
+            if (acquired.target.slot.index == image.target.slot.index &&
+                (acquired.target != image.target || acquired.slot.index == image.slot.index || reprojectionImages_[index]))
+                return XRFrameStatus::Duplicate;
+        }
         if (current_.acquiredImages >= limits_.maximumImages)
             return XRFrameStatus::CapacityExceeded;
 
@@ -201,12 +218,16 @@ namespace Horo::XR {
         using enum XRFramePhase;
         if (const XRFrameStatus valid = ValidateCurrent(frame); valid != XRFrameStatus::Ok)
             return valid;
+        // Releasing the last image changes phase even on the abort path. It must not reopen cancellation.
+        if (aborted_)
+            return XRFrameStatus::OutOfOrder;
         if (!current_.renderAdmitted)
             return XRFrameStatus::Unsupported;
         if (current_.phase != Begun && current_.phase != ViewsLocated && current_.phase != ImagesAcquired &&
             current_.phase != RendererSubmitted && current_.phase != ImagesReleased)
             return XRFrameStatus::OutOfOrder;
         aborted_ = true;
+        current_.renderAdmitted = false;
         current_.phase = Aborting;
         return XRFrameStatus::Ok;
     }
@@ -254,13 +275,11 @@ namespace Horo::XR {
             return XRFrameStatus::CapacityExceeded;
         if (current_.releasedImages != current_.acquiredImages)
             return XRFrameStatus::ImageNotReleased;
+        if (aborted_)
+            return layerCount == 0 ? XRFrameStatus::Ok : XRFrameStatus::OutOfOrder;
         if (current_.renderAdmitted) {
-            if (layerCount == 0) {
-                if (!aborted_)
-                    return XRFrameStatus::OutOfOrder;
-            } else if (aborted_ || !submitted_ || current_.phase != XRFramePhase::ImagesReleased) {
+            if (layerCount == 0 || !submitted_ || current_.phase != XRFramePhase::ImagesReleased)
                 return XRFrameStatus::OutOfOrder;
-            }
         } else if (layerCount != 0 || current_.phase != XRFramePhase::Begun) {
             return XRFrameStatus::OutOfOrder;
         }
@@ -274,6 +293,8 @@ namespace Horo::XR {
             return status;
         if (!image.IsValid())
             return XRFrameStatus::InvalidInput;
+        if (image.target.session != frame.session)
+            return XRFrameStatus::StaleSession;
         const auto index = FindImage(image);
         if (index == XRFrameHardLimits::MaximumImages)
             return XRFrameStatus::ImageNotAcquired;
@@ -315,7 +336,7 @@ namespace Horo::XR {
         if (!frame.IsValid())
             return XRFrameStatus::InvalidInput;
         const XRSessionSnapshot session = sessions_->Snapshot();
-        if (frame.session != session.session)
+        if (frame.session != session.session || (current_.phase != XRFramePhase::Idle && frameContinuity_ != sessions_->frameContinuity_))
             return XRFrameStatus::StaleSession;
         if (frame.capabilityRevision != session.capabilityRevision || frame.configuration != configuration_ ||
             frame.capabilityRevision != revision_)
@@ -336,6 +357,8 @@ namespace Horo::XR {
 
     /** @copydoc XRFrameLifecycle::ClearFrame */
     void XRFrameLifecycle::ClearFrame() noexcept {
+        if (current_.frame.sequence == sessions_->outstandingFrameSequence_)
+            sessions_->outstandingFrameSequence_ = 0;
         current_ = {};
         currentPeriod_ = {};
         currentReference_.reset();

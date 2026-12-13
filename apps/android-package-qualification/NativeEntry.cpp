@@ -113,9 +113,9 @@ namespace {
         }
 
         /** @brief Pumps only the explicitly selected renderer; no renderer is substituted after admission failure. */
-        void Pump([[maybe_unused]] android_app &app) {
+        void Pump([[maybe_unused]] android_app &app, [[maybe_unused]] const Horo::Input::RawInputSnapshot &raw) {
 #if defined(HORO_ANDROID_QUALIFICATION_OPENXR_DISCOVERY)
-            discovery.Pump(app);
+            discovery.Pump(app, raw);
 #endif
 #if defined(HORO_ANDROID_QUALIFICATION_VULKAN)
             if (auto rendered = host.Pump(); rendered.HasError()) {
@@ -142,9 +142,8 @@ namespace {
             PollEvents(app);
             owner.input.Pump();
             const auto &snapshot = collector.Commit();
-            static_cast<void>(snapshot);
             if (app.destroyRequested == 0 && !owner.failed)
-                owner.Pump(app);
+                owner.Pump(app, snapshot);
         }
         app.onAppCmd = nullptr;
         app.userData = nullptr;

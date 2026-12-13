@@ -135,6 +135,8 @@ namespace Horo::Application {
         auto result = [&]() -> Result<Assets::AssetCookReport> {
             if (cancellation.IsCancellationRequested())
                 return Result<Assets::AssetCookReport>::Failure(MakeError(PrefabSceneCookErrors::Cancelled));
+            if (!request.assets.target.IsValid())
+                return Result<Assets::AssetCookReport>::Failure(MakeError(AssetCookTargetErrors::Invalid));
             if (!catalog_ || !request.assets.publicationFiles || !request.assets.newPublicationOperationId ||
                 request.runtimePrefabRoots.size() > request.assets.limits.maximumAssets)
                 return Result<Assets::AssetCookReport>::Failure(MakeError(PrefabSceneCookErrors::Invalid));
@@ -160,8 +162,8 @@ namespace Horo::Application {
                     return Result<Assets::AssetCookReport>::Failure(MakeError(Prefab::PrefabErrors::LimitProfileInvalid));
                 auto effective = request;
                 effective.prefabPolicy = validated.profile->Policy();
-                return CookWithProjectLease(effective, *validated.profile, cancellation, releasePlan, diagnostics,
-                                            std::move(projectLease).Value());
+                return CookWithProjectLease(effective, *validated.profile, settings.Value().identity, cancellation, releasePlan,
+                                            diagnostics, std::move(projectLease).Value());
             }
         }();
         if (result.HasError()) {
@@ -174,14 +176,18 @@ namespace Horo::Application {
 
     /** @copydoc PrefabSceneCookHost::CookWithProjectLease */
     Result<Assets::AssetCookReport> PrefabSceneCookHost::CookWithProjectLease(
-        const PrefabSceneCookRequest &request, const Prefab::PrefabLimitProfile &limits, const CancellationToken &cancellation,
-        const Release::ReleaseExecutionPlan *releasePlan, PreparationDiagnostics &diagnostics, Editor::ProjectMutationLease) {
+        const PrefabSceneCookRequest &request, const Prefab::PrefabLimitProfile &limits, const Assets::AssetSourceIdentity &settingsIdentity,
+        const CancellationToken &cancellation, const Release::ReleaseExecutionPlan *releasePlan, PreparationDiagnostics &diagnostics,
+        Editor::ProjectMutationLease) {
         if (const auto recovery = migrations_.InspectPendingRecovery(request.assets.sourceRoot);
             recovery.action != Editor::MigrationRecoveryAction::None)
             return Result<Assets::AssetCookReport>::Failure(recovery.diagnostic.value_or(MakeError(PrefabSceneCookErrors::Invalid)));
         auto host = PrefabCookDetail::CaptureHost(request, compatibility_, releasePlan);
         if (host.HasError())
             return Result<Assets::AssetCookReport>::Failure(host.ErrorValue());
+        // A relaxed replacement can still admit the old limits while changing the cache identity.
+        if (host.Value().prefabSettings != settingsIdentity)
+            return Result<Assets::AssetCookReport>::Failure(MakeError(PrefabSceneCookErrors::Stale));
         diagnostics.Stage("prefab.capture_sources", 0.05F);
         auto captured = Assets::AssetCookInputSnapshot::Capture(request.assets.sourceRoot, registry_.Snapshot(), request.assets.limits,
                                                                 request.maximumCapturedBytes, cancellation);

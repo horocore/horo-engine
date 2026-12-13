@@ -7,6 +7,19 @@ namespace Horo::AI {
         const DecisionGraphStepInput &values;
         std::optional<DecisionProviderFailure> *providerFailure;
         const LocalPolicyUtilityInput *localPolicy;
+
+        /** @brief Preserves a callback result and records the first live error at its authored node. */
+        template <typename T>
+        static Result<T> Observe(const DecisionGraphInstance &owner, std::size_t index, DecisionNodeId node, Result<T> result) noexcept {
+            if (result.HasError())
+                ObserveFailure(owner, index, node, result.ErrorValue());
+            return result;
+        }
+
+    private:
+        /** @brief Copies diagnostic evidence while the provider generation is still current. */
+        static void ObserveFailure(const DecisionGraphInstance &owner, std::size_t index, DecisionNodeId node,
+                                   const Error &error) noexcept;
     };
 
     struct DecisionGraphInstance::OccurrenceState final {
@@ -39,9 +52,6 @@ namespace Horo::AI {
         Result<void> Service(const BehaviorTreeEvaluationContext &) noexcept override;
         Result<AiTaskState> EvaluateSubplan(const BehaviorTreeEvaluationContext &, bool entering) noexcept override;
         void CancelSubplan(DecisionNodeId, AiTaskCancellationReason) noexcept override;
-
-        /** @brief Retains the first original task callback error without affecting task execution. */
-        void ObserveTaskFailure(DecisionNodeId node, const Result<AiTaskState> &result) const noexcept;
 
         [[nodiscard]] bool SupportsSubplans() const noexcept override {
             return true;

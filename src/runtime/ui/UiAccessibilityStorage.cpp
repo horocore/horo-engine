@@ -30,11 +30,26 @@ namespace Horo::Runtime::Ui {
         [[nodiscard]] UiAccessibilityValue CopyValue(std::vector<char> &text, const UiAccessibilityValueInput source) {
             UiAccessibilityValue value;
             value.kind = source.kind;
-            value.boolean = source.boolean;
-            value.integer = source.integer;
-            value.number = source.number;
-            if (source.kind == UiAccessibilityValueKind::Text)
-                value.text = CopyText(text, source.text);
+            switch (source.kind) {
+                case UiAccessibilityValueKind::None:
+                    break;
+                case UiAccessibilityValueKind::Boolean:
+                    value.boolean = source.boolean;
+                    break;
+                case UiAccessibilityValueKind::Integer:
+                    value.integer = source.integer;
+                    break;
+                case UiAccessibilityValueKind::Number:
+                    value.number = source.number;
+                    break;
+                case UiAccessibilityValueKind::Text:
+                    // A cleared field still owns a typed text value, unlike an absent optional label.
+                    if (source.text.text.empty())
+                        value.text = {static_cast<std::uint32_t>(text.size()), 0, source.text.source};
+                    else
+                        value.text = CopyText(text, source.text);
+                    break;
+            }
             return value;
         }
 
@@ -138,7 +153,7 @@ namespace Horo::Runtime::Ui {
     }
 
     UiAccessibilityExtractor::Storage::Storage(const UiAccessibilityExtractorDescriptor &source)
-        : descriptor(source), cycleScratch(source.limits.nodes) {
+        : descriptor(source), relationScratch(source.limits.nodes) {
         slots.reserve(source.concurrentSnapshots);
         lookupScratch.reserve(source.limits.nodes);
         preorderScratch.resize(MaximumUiTreeElements);

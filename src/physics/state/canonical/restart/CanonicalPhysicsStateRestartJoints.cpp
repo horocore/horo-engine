@@ -15,7 +15,9 @@ namespace Horo::Physics::Detail {
                 descriptor.second = PhysicsBodyAnchor{Body(bindings, *source.second), source.secondLocalOrWorldFrame};
             else
                 descriptor.second = PhysicsWorldAnchor{source.secondLocalOrWorldFrame};
-            descriptor.parameters = source.parameters;
+            std::visit([&](const auto &parameters) {
+                descriptor.parameters = parameters;
+            }, source.parameters);
             descriptor.collisionPolicy = source.collisionPolicy;
             if (auto valid = ValidatePhysicsConstraintDescriptor(descriptor, owner); valid.HasError())
                 return Result<PhysicsConstraintDescriptor>::Failure(valid.ErrorValue());

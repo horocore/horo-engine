@@ -1,6 +1,7 @@
 #include "host/OpenXRHandTracking.h"
 
 #include "Horo/Foundation/Assertions.h"
+#include "host/OpenXROwnerLoss.h"
 
 #include <bit>
 #include <cmath>
@@ -155,10 +156,14 @@ namespace Horo::XR::OpenXRInternal {
                                                   XR_HAND_JOINT_SET_DEFAULT_EXT};
             XrHandTrackerEXT tracker{XR_NULL_HANDLE};
             const auto result = create.Value()(current.Value().session, &info, &tracker);
-            if (XR_SUCCEEDED(result))
+            // A tracker can represent only one anatomical hand and must be released exactly once.
+            const bool duplicate = hand != 0 && tracker == trackers_.front();
+            if (XR_SUCCEEDED(result) && !duplicate)
                 trackers_[hand] = tracker;
             if (result != XR_SUCCESS)
                 return Result<void>::Failure(HandError("xrCreateHandTrackerEXT", result));
+            if (duplicate)
+                return Result<void>::Failure(MakeError(XRErrors::IdentityInvalid, "Both hands returned the same tracker"));
             if (tracker == XR_NULL_HANDLE)
                 return Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "Hand tracker creation returned an empty success"));
 
@@ -204,6 +209,9 @@ namespace Horo::XR::OpenXRInternal {
             XrHandJointLocationsEXT locations{XR_TYPE_HAND_JOINT_LOCATIONS_EXT, nullptr, XR_FALSE,
                                               static_cast<std::uint32_t>(nativeJoints.size()), nativeJoints.data()};
             const auto result = locate(trackers_[hand], &info, &locations);
+            // Session loss remains actionable even if the same call also revokes the provider's authority.
+            if (result == XR_SESSION_LOSS_PENDING || ClassifyOwnerLoss(result) != NativeOwnerLoss::None)
+                return Outcome::Failure(HandSampleError(result));
             provider = native_->BorrowFeatureProvider(*provider_);
             if (provider.HasError())
                 return Outcome::Failure(provider.ErrorValue());

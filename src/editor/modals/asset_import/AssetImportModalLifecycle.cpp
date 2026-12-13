@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <memory>
 #include <random>
+#include <ranges>
 #include <string>
 
 namespace Horo::Editor {
@@ -157,9 +158,19 @@ namespace Horo::Editor {
                     if (!descriptor.includeInPresets)
                         continue;
                     const std::string key = "settings." + descriptor.id;
-                    item.settings.erase(key);
-                    if (const auto value = preset.settings.find(key); value != preset.settings.end())
-                        item.settings.try_emplace(key, value->second);
+                    const auto value = preset.settings.find(key);
+                    const auto current = item.settings.find(key);
+                    if (value == preset.settings.end()) {
+                        if (current == item.settings.end())
+                            continue;
+                        item.settings.erase(current);
+                    } else {
+                        if (current != item.settings.end() && current->second == value->second)
+                            continue;
+                        item.settings.insert_or_assign(key, value->second);
+                    }
+                    if (item.preparationError)
+                        item.ClearPreparationDiagnostics();
                 }
             }
 
@@ -721,48 +732,47 @@ namespace Horo::Editor {
         if (const auto validated = ValidateImportItem(m_snapshot, index, m_operation != nullptr); validated.HasError())
             return validated;
 
-        if (const auto settingsResult = m_operation->SetItemSettings(index, m_snapshot.items[index].settings); settingsResult.HasError()) {
+        auto &targetItem = m_snapshot.items[index];
+        if (targetItem.preparationError)
+            targetItem.ClearPreparationDiagnostics();
+        if (const auto settingsResult = m_operation->SetItemSettings(index, targetItem.settings); settingsResult.HasError()) {
+            FailVisibleOperation(settingsResult.ErrorValue(), "import");
             return Result<void>::Failure(settingsResult.ErrorValue());
         }
 
-        const CancellationToken operationCancellation = m_operationCancellation ? m_operationCancellation->Token() : cancellation;
+        const auto operationCancellation =
+            m_operationCancellation ? CancellationToken::AnyOf(m_operationCancellation->Token(), cancellation) : cancellation;
         auto result = m_operation->ImportSingleItem(index, operationCancellation);
         if (result.HasError()) {
-            if (m_operationStore != nullptr && m_visibleOperationId.has_value())
-                static_cast<void>(
-                    m_operationStore->Update(*m_visibleOperationId, OperationUpdate{.state = operationCancellation.IsCancellationRequested()
-                                                                                                 ? OperationState::Cancelled
-                                                                                                 : OperationState::Failed,
-                                                                                    .phase = "import",
-                                                                                    .message = result.ErrorValue().message,
-                                                                                    .error = result.ErrorValue()}));
+            FailVisibleOperation(result.ErrorValue(), "import", operationCancellation.IsCancellationRequested());
             return Result<void>::Failure(result.ErrorValue());
         }
 
         // Merge only the imported item's fields from the operation result,
         // preserving user-modified UI state (e.g. destinationFolder) on other items.
         const auto &opSnapshot = result.Value();
-        auto &targetItem = m_snapshot.items[index];
+        targetItem.preparationError = opSnapshot.items[index].preparationError;
+        targetItem.preparationRevision = opSnapshot.items[index].preparationRevision;
         targetItem.diagnostics = opSnapshot.items[index].diagnostics;
         targetItem.result = opSnapshot.items[index].result;
         targetItem.resolvedType = opSnapshot.items[index].resolvedType;
         targetItem.sourceHash = opSnapshot.items[index].sourceHash;
         targetItem.sourceByteSize = opSnapshot.items[index].sourceByteSize;
         targetItem.sourceLastWriteTime = opSnapshot.items[index].sourceLastWriteTime;
+        m_snapshot.canCommit = opSnapshot.canCommit;
+        m_snapshot.canCancel = opSnapshot.canCancel;
         m_snapshot.phase = opSnapshot.phase;
         m_snapshot.revision = opSnapshot.revision;
 
-        LOG_INFO("editor.asset_import", "Imported item %zu: %s", index, m_snapshot.items[index].displayName.c_str());
-
-        // Check for conflicts before committing
-        auto commitItem = m_snapshot.items[index];  // mutable copy for name/folder transforms
-
-        // Skip items that failed to import (no result payload)
-        if (!commitItem.result.has_value()) {
-            LOG_INFO("editor.asset_import", "Skipping commit for %s — import produced no result.", commitItem.displayName.c_str());
-            return Result<void>::Success();
+        if (!targetItem.result) {
+            auto error = targetItem.preparationError ? *targetItem.preparationError
+                                                     : Error{ErrorCode{"editor.asset_import.no_result"}, ErrorDomainId{"horo.editor"}};
+            FailVisibleOperation(error, "import");
+            return Result<void>::Failure(std::move(error));
         }
+        LOG_INFO("editor.asset_import", "Imported item %zu: %s", index, targetItem.displayName.c_str());
 
+        auto commitItem = targetItem;  // mutable copy for name/folder transforms
         const Assets::AssetId assetId = MakeAssetId(commitItem);
 
         // Apply naming convention
@@ -811,8 +821,7 @@ namespace Horo::Editor {
                 };
 
                 FixedAssetIdGenerator idGen{assetId};
-                CancellationToken noCancel;
-                auto commitResult = m_committer->Commit(batch, idGen, noCancel);
+                auto commitResult = m_committer->Commit(batch, idGen, operationCancellation);
                 if (commitResult.HasError()) {
                     LOG_ERROR("editor.asset_import", "Commit failed for item %zu: %s", index, commitResult.ErrorValue().message.c_str());
                     FailVisibleOperation(commitResult.ErrorValue(), "commit");
@@ -859,10 +868,17 @@ namespace Horo::Editor {
                                                      .progress = progress}));
     }
 
-    void AssetImportModal::FailVisibleOperation(const Error &error, const std::string_view phase) {
+    /** @copydoc AssetImportModal::FailVisibleOperation */
+    void AssetImportModal::FailVisibleOperation(const Error &error, const std::string_view phase, const bool cancelled) {
+        const auto &stop = GuiLive::HostSymbol<&Assets::AssetSourceErrors::Cancelled>();
+        const bool wasCancelled = cancelled || (error.domain.Value() == stop.domain.Value() && error.code.Value() == stop.code.Value());
+        m_snapshot.phase = wasCancelled ? Assets::AssetImportPhase::Cancelled : Assets::AssetImportPhase::Failed;
+        m_snapshot.canCommit = false;
+        m_snapshot.canCancel = false;
         if (m_operationStore == nullptr || !m_visibleOperationId.has_value())
             return;
-        static_cast<void>(m_operationStore->Update(*m_visibleOperationId, OperationUpdate{.state = OperationState::Failed,
+        const auto state = wasCancelled ? OperationState::Cancelled : OperationState::Failed;
+        static_cast<void>(m_operationStore->Update(*m_visibleOperationId, OperationUpdate{.state = state,
                                                                                           .phase = std::string{phase},
                                                                                           .message = error.message,
                                                                                           .error = error}));
@@ -881,6 +897,11 @@ namespace Horo::Editor {
 
     bool AssetImportModal::CommitCurrentItem(const Assets::AssetImportItem &item, const ConflictChoice choice,
                                              [[maybe_unused]] bool applyAll) {
+        const auto cancellation = m_operationCancellation ? m_operationCancellation->Token() : CancellationToken{};
+        if (cancellation.IsCancellationRequested()) {
+            FailVisibleOperation(MakeError(GuiLive::HostSymbol<&Assets::AssetSourceErrors::Cancelled>()), "commit");
+            return false;
+        }
         if (choice == ConflictChoice::Skip) {
             LOG_INFO("editor.asset_import", "Skipped import for %s (user chose Skip)", item.displayName.c_str());
             return true;
@@ -926,12 +947,11 @@ namespace Horo::Editor {
 
         FixedAssetIdGenerator idGen{assetId};
 
-        CancellationToken noCancel;
         if (!m_committer) {
             FailVisibleOperation(MakeError(GuiLive::HostSymbol<&Assets::AssetSourceErrors::Authority>()), "commit");
             return false;
         }
-        if (const auto commitResult = m_committer->Commit(batch, idGen, noCancel); commitResult.HasError()) {
+        if (const auto commitResult = m_committer->Commit(batch, idGen, cancellation); commitResult.HasError()) {
             LOG_ERROR("editor.asset_import", "Commit failed for %s: %s", assetName.c_str(), commitResult.ErrorValue().message.c_str());
             FailVisibleOperation(commitResult.ErrorValue(), "commit");
             return false;

@@ -914,6 +914,37 @@ resolver/tick/seed/lifecycle/budget outcomes and extracted semantics against a r
 harness; GPU image/performance comparisons remain qualified, not cross-device bitwise
 claims.
 
+### Effect import dependencies
+
+A host registering `Application::VfxEffectImporter` in its asset importer catalog
+supplies a bounded format decoder and an immutable project registry snapshot.
+The decoder returns the editor payload and every authored material, texture and
+child effect site with a field path and one-based source line. The strategy
+checks each site before sorting and deduplicating dependency IDs. Missing or
+mistyped references fail preparation with a navigable source diagnostic.
+The host replaces the contribution when the project registry changes. Active
+jobs retain their original snapshot. The application supplies no global effect
+registration or default document decoder.
+
+For graph imports, register a separate strategy with a nonempty snapshot of
+`EffectNodeSchema` signatures. Its decoder must provide `EffectGraphSource`
+alongside the editor bytes. Stack imports use an empty catalog. The host
+rebuilds the graph strategy on node catalog or project registry replacement.
+
+`Application::PlanEffectGraph` checks V1 synchronous topology at import and
+can be called again on the cook snapshot. V1 accepts up to 1,024 nodes and
+catalog types, 32 ports per direction per type and 4,096 connections. A type
+has one exact schema version and context. Each required input has one writer
+of the declared type. Edges may stay in a context or advance toward Output.
+Every chain must terminate at an Output. Delayed events require a separate
+validated contract and cannot be encoded as synchronous cycles.
+
+The result orders ready nodes by context and stable ID. A cycle reports an
+involved node and its authored line. This source order is transient. It does
+not authorize a kernel, validate simulation behavior or define a second
+runtime payload. Other graph source versions require explicit migration
+before this check. Cooked artifact compatibility remains governed by ADR-126.
+
 ## VFX Graph Asset & Compilation
 
 A VFX graph is an authored node graph that defines a complex effect composed of

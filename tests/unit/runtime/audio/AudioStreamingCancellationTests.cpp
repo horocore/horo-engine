@@ -1,7 +1,87 @@
 #include "AllocationProbe.h"
 #include "AudioStreamingTestFixture.h"
+#include "Horo/Audio/AudioExtensionLifetime.h"
 
 namespace Horo::Audio::StreamingTests {
+    TEST_CASE("Package cancellation closes first port admission during stop and shutdown retry", "[unit][audio][streaming][stop]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        auto service = Service(jobs, fixture);
+        const auto first = service->Admit(Request()).Value();
+        const auto second = service->Admit(Request(2)).Value();
+        SECTION("An explicitly stopped stream cannot acquire its first callback") {
+            REQUIRE(service->Stop(second).HasValue());
+            const auto closed = service->RenderPort(second);
+            REQUIRE(closed.HasError());
+            CHECK(closed.ErrorValue().code.Value() == AudioErrors::VoiceAdmissionClosed.code.Value());
+            CHECK(service->RetainedRenderPort(first).HasValue());
+        }
+        SECTION("A partial shutdown cannot admit a late retirement pin") {
+            auto pin = service->RetainedRenderPort(first);
+            REQUIRE(pin.HasValue());
+            REQUIRE(service->Shutdown().HasError());
+            const auto closed = service->RetainedRenderPort(second);
+            REQUIRE(closed.HasError());
+            CHECK(closed.ErrorValue().code.Value() == AudioErrors::VoiceAdmissionClosed.code.Value());
+        }
+        REQUIRE(service->Shutdown().HasValue());
+        CHECK(service->Snapshot().activeStreams == 0);
+    }
+
+    TEST_CASE("Package cancellation interrupts unpublished replacements without retiring their owners",
+              "[unit][audio][streaming][stop][reload]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        auto service = Service(jobs, fixture);
+        const auto previous = service->Admit(Request()).Value();
+        REQUIRE(PumpUntil(*service, previous, 4));
+        auto next = std::make_shared<PackageFixture>();
+        next->holdFirstDecode.store(true);
+        const auto candidate =
+            service->StageReplacement(previous, {BorrowedCallbackContext{next.get()}, &Open, next}, Request()).Value();
+        REQUIRE(Until([&] {
+            service->Pump();
+            return next->firstDecodeEntered.load();
+        }));
+        SECTION("Stop during decode") { REQUIRE(service->Stop(previous).HasValue()); }
+        SECTION("Detached retirement and reuse") {
+            REQUIRE(service->Retire(previous).HasValue());
+            const auto reused = service->Admit(Request()).Value();
+            CHECK(reused.slot == previous.slot);
+            CHECK(reused.generation != previous.generation);
+            CHECK_FALSE(service->Snapshot(reused).Value().stopped);
+        }
+        REQUIRE(service->Snapshot(candidate).Value().stopped);
+        REQUIRE(Until([&] { return next->privateCancellationObserved.load(); }));
+        CHECK_FALSE(next->privateCancellationTimedOut.load());
+        CHECK(service->CommitReplacement(previous, candidate).HasError());
+        CHECK(next->releases.load() == 0);
+        REQUIRE(service->Retire(candidate).HasValue());
+        CHECK(next->releases.load() == 1);
+    }
+
+    TEST_CASE("Package cancellation preserves the published successor and its own staged update", "[unit][audio][streaming][reload]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        auto service = Service(jobs, fixture, {4, 1, 1U << 20U});
+        const auto previous = service->Admit(Request()).Value();
+        auto next = std::make_shared<PackageFixture>();
+        const AudioStreamPackageSource source{BorrowedCallbackContext{next.get()}, &Open, next};
+        const auto winner = service->StageReplacement(previous, source, Request()).Value();
+        REQUIRE(PumpUntil(*service, winner, 4));
+        REQUIRE(service->CommitReplacement(previous, winner).HasValue());
+        const auto independent = service->StageReplacement(winner, source, Request()).Value();
+        const auto abandoned = service->StageReplacement(previous, source, Request()).Value();
+        REQUIRE(service->Stop(previous).HasValue());
+        CHECK(service->Snapshot(abandoned).Value().stopped);
+        CHECK_FALSE(service->Snapshot(winner).Value().stopped);
+        CHECK_FALSE(service->Snapshot(independent).Value().stopped);
+        REQUIRE(PumpUntil(*service, independent, 4));
+        REQUIRE(service->CommitReplacement(winner, independent).HasValue());
+        REQUIRE(service->RetainedRenderPort(winner).HasValue());
+        REQUIRE(service->RetainedRenderPort(independent).HasValue());
+    }
+
     TEST_CASE("Streaming service cancellation joins package open and releases worker ownership", "[unit][audio][streaming]") {
         JobSystem jobs({.workerCount = 1});
         PackageFixture fixture;
@@ -97,7 +177,11 @@ namespace Horo::Audio::StreamingTests {
         PackageFixture fixture;
         fixture.holdOpen.store(true);
         fixture.ignoreCancellation.store(true);
-        auto service = Service(jobs, fixture, {2, 1, 1U << 20U, 1});
+        auto lifetime = AudioExtensionLifetime::Create(9, std::make_shared<int>(17)).Value();
+        auto created = AudioStreamingService::Create(jobs, {BorrowedCallbackContext{&fixture}, &Open, lifetime.Pin(9).Value()},
+                                                     {2, 1, 1U << 20U, 1});
+        REQUIRE(created.HasValue());
+        auto service = std::move(created).Value();
         const auto handle = service->Admit(Request()).Value();
         service->Pump();
         REQUIRE(Until([&] {
@@ -105,6 +189,7 @@ namespace Horo::Audio::StreamingTests {
         }));
         const auto first = service->Shutdown();
         CHECK(first.HasError());
+        CHECK(lifetime.TryUnload(9) == AudioExtensionUnload::InUse);
         CHECK(service->Snapshot(handle).HasValue());
         CHECK(service->Admit(Request(2)).HasError());
         fixture.holdOpen.store(false);
@@ -113,6 +198,7 @@ namespace Horo::Audio::StreamingTests {
         }));
         CHECK(service->Snapshot(handle).HasError());
         CHECK(service->Shutdown().HasValue());
+        CHECK(lifetime.TryUnload(9) == AudioExtensionUnload::Retired);
     }
 
     TEST_CASE("Streaming starvation recovers and cancellation interrupts an active decoder before release", "[unit][audio][streaming]") {

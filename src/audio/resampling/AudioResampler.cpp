@@ -1,5 +1,7 @@
 #include "Horo/Audio/AudioResampler.h"
 
+#include "Horo/Audio/AudioFormat.h"
+#include "Horo/Audio/Internal/AudioRatePhase.h"
 #include "ResamplerKernel.h"
 
 #include <algorithm>
@@ -71,6 +73,8 @@ namespace Horo::Audio {
         std::uint32_t oldest{};
         std::uint32_t needed{};
         std::uint32_t padding{};
+        Detail::AudioRatePhase ratePhase;
+        bool exactRate{};
         double fraction{};
         double step{};
         double targetStep{};
@@ -90,6 +94,8 @@ namespace Horo::Audio {
             oldest = 0;
             needed = plan.Taps() / 2 + 1;
             padding = plan.Taps();
+            ratePhase = {};
+            exactRate = plan.Descriptor().pitch == 1.0;
             fraction = 0.0;
             targetStep = plan.InputStep();
             step = targetStep;
@@ -167,12 +173,16 @@ namespace Horo::Audio {
 
         /** @brief Produce one shared-phase output frame and advance only the bounded relative input position. */
         void Emit(const AudioResamplerOutput output, AudioResamplerProgress &progress) {
-            std::ranges::for_each(std::views::iota(std::size_t{0}, output.planes.size()), [&](const std::size_t channel) {
-                const auto samples = std::span<const float>{history}.subspan(channel * plan.Taps(), plan.Taps());
-                output.planes[channel][progress.produced] =
-                    SafeSample(kernel.Evaluate(samples, oldest, fraction), progress.sanitizedSamples);
-            });
+            std::array<double, MaximumAudioChannels> samples{};
+            kernel.EvaluateFrame(history, oldest, fraction, std::span{samples}.first(output.planes.size()));
+            for (std::size_t channel = 0; channel < output.planes.size(); ++channel)
+                output.planes[channel][progress.produced] = SafeSample(samples[channel], progress.sanitizedSamples);
             ++progress.produced;
+            if (exactRate) {
+                needed = ratePhase.Advance(plan.Descriptor(), fraction);
+                progress.sourceAdvance = progress.produced * step;
+                return;
+            }
             if (pitchRamp != 0) {
                 step += (targetStep - step) / pitchRamp;
                 --pitchRamp;
@@ -183,6 +193,11 @@ namespace Horo::Audio {
             fraction = advanced - needed;
         }
     };
+
+    /** @copydoc AudioResampler::PreparedStorageBytes */
+    std::uint64_t AudioResampler::PreparedStorageBytes(const AudioResamplerPlan &plan) noexcept {
+        return sizeof(State) + Detail::ResamplerKernel::CoefficientBytes(plan.Taps()) + plan.Requirements().maximumHistoryBytes;
+    }
 
     /** @copydoc AudioResampler::Create */
     Result<AudioResampler> AudioResampler::Create(const AudioResamplerPlan &plan, const std::uint64_t maximumCoefficientBytes,
@@ -218,6 +233,9 @@ namespace Horo::Audio {
         if (descriptor.stage != AudioResamplerStage::ClipToMix || descriptor.quality != AudioResamplerQuality::Linear ||
             step < 1.0 / 64.0 || step > 64.0)
             return false;
+        // A pitch change leaves the rational clock grid. Preserve the current phase until reset.
+        if (pitch != 1.0)
+            state_->exactRate = false;
         state_->targetStep = step;
         state_->pitchRamp = rampFrames;
         if (rampFrames == 0)

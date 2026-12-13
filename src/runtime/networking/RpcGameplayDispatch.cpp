@@ -18,6 +18,7 @@ namespace Horo::Network {
           diagnosticSource_(debugger ? debugger->Source() : NetworkDiagnosticSource{}) {
         peers_.reserve(limits.maximumPeers);
         objects_.reserve(limits.maximumObjects);
+        handoffs_.reserve(limits.maximumObjects);
         bindings_.reserve(limits.maximumBindings);
         pending_.reserve(limits.maximumPending);
         replay_.reserve(limits.maximumReplayScopes);
@@ -87,13 +88,53 @@ namespace Horo::Network {
         return Result<void>::Success();
     }
 
+    /** @copydoc RpcGameplayDispatch::Classify */
+    NetworkRpcOutcome RpcGameplayDispatch::Classify(const Error &error, NetworkRpcOutcome fallback) noexcept {
+        const auto code = error.code.Value();
+        using enum NetworkRpcOutcome;
+        if (code == NetworkErrors::RpcPermissionDenied.code.Value() || code == NetworkErrors::ReplicationAuthorityDenied.code.Value())
+            return Permission;
+        if (code == NetworkErrors::RpcRateLimited.code.Value())
+            return Rate;
+        if (code == NetworkErrors::RpcCapacityExceeded.code.Value())
+            return Capacity;
+        if (code == NetworkErrors::RpcGameplayFailed.code.Value())
+            return HandlerFailed;
+        if (code == NetworkErrors::NetworkObjectMappingUnknown.code.Value())
+            return Target;
+        if (code == NetworkErrors::SessionCancelled.code.Value())
+            return Cancelled;
+        if (code == NetworkErrors::TransportDeliveryUnsupported.code.Value())
+            return Invalid;
+        return fallback;
+    }
+
+    /** @copydoc RpcGameplayDispatch::ObserveTerminal */
+    void RpcGameplayDispatch::ObserveTerminal(const Pending &command, NetworkRpcOutcome outcome,
+                                              std::uint64_t executionTick) const noexcept {
+        if (!debugger_)
+            return;
+        (void)debugger_->Observe(diagnosticSource_,
+                                 NetworkRpcEvent{command.connection, command.generation.Value(),
+                                                 executionTick ? executionTick : command.receiptTick, command.sender, command.direction,
+                                                 command.delivery, command.id, command.object, command.sequence,
+                                                 executionTick ? NetworkRpcPhase::Execute : NetworkRpcPhase::Retired, outcome});
+    }
+
+    /** @copydoc RpcGameplayDispatch::RetireIf */
+    bool RpcGameplayDispatch::RetireIf(const Pending &command, bool matches) const noexcept {
+        if (matches)
+            ObserveTerminal(command, NetworkRpcOutcome::Cancelled);
+        return matches;
+    }
+
     /** @copydoc RpcGameplayDispatch::RevokePeer */
     void RpcGameplayDispatch::RevokePeer(const ConnectionHandle connection) noexcept {
         if (std::this_thread::get_id() != owner_)
             return;
         ++revocationRevision_;
-        terminals_.cancelled += std::erase_if(pending_, [connection](const Pending &entry) {
-            return entry.connection == connection;
+        terminals_.cancelled += std::erase_if(pending_, [this, connection](const Pending &entry) {
+            return RetireIf(entry, entry.connection == connection);
         });
         std::erase_if(peers_, [connection](const Peer &entry) {
             return entry.connection == connection;
@@ -106,12 +147,15 @@ namespace Horo::Network {
             return owner;
         if (!object.IsValid() || !role)
             return Result<void>::Failure(MakeError(NetworkErrors::GameplayDispatchRejected));
-        if (const auto snapshot = role->Snapshot(); snapshot.HasError() || snapshot.Value().object != object)
+        const auto snapshot = role->Snapshot();
+        if (snapshot.HasError() || snapshot.Value().object != object)
             return Result<void>::Failure(MakeError(NetworkErrors::GameplayDispatchRejected));
         if (std::ranges::any_of(objects_, [object](const Object &entry) {
             return entry.identity == object;
         }))
             return Result<void>::Failure(MakeError(NetworkErrors::RpcDescriptorConflict));
+        if (!PreservesHandoff(snapshot.Value()))
+            return Result<void>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
         if (objects_.size() == limits_.maximumObjects)
             return Result<void>::Failure(MakeError(NetworkErrors::RpcCapacityExceeded));
         objects_.emplace_back(object, role);
@@ -123,8 +167,8 @@ namespace Horo::Network {
         if (std::this_thread::get_id() != owner_)
             return;
         ++revocationRevision_;
-        terminals_.cancelled += std::erase_if(pending_, [object](const Pending &entry) {
-            return entry.object == object;
+        terminals_.cancelled += std::erase_if(pending_, [this, object](const Pending &entry) {
+            return RetireIf(entry, entry.object == object);
         });
         std::erase_if(objects_, [object](const Object &entry) {
             return entry.identity == object;
@@ -208,8 +252,8 @@ namespace Horo::Network {
         if (std::this_thread::get_id() != owner_)
             return;
         ++revocationRevision_;
-        terminals_.cancelled += std::erase_if(pending_, [id](const Pending &entry) {
-            return entry.id == id;
+        terminals_.cancelled += std::erase_if(pending_, [this, id](const Pending &entry) {
+            return RetireIf(entry, entry.id == id);
         });
         std::erase_if(bindings_, [id](const Binding &entry) {
             return entry.id == id;
@@ -225,6 +269,9 @@ namespace Horo::Network {
         stopped_ = true;
         terminals_.cancelled += pending_.size();
         if (debugger_)
+            for (const auto &command : pending_)
+                ObserveTerminal(command, NetworkRpcOutcome::Cancelled);
+        if (debugger_)
             (void)debugger_->Observe(diagnosticSource_,
                                      NetworkRpcRecord{terminals_.accepted, terminals_.succeeded, terminals_.failed, terminals_.cancelled});
         pending_.clear();
@@ -233,6 +280,7 @@ namespace Horo::Network {
         work_.clear();
         bindings_.clear();
         objects_.clear();
+        handoffs_.clear();
         peers_.clear();
     }
 

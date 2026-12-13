@@ -44,7 +44,9 @@ namespace Horo::Audio::Backend {
 
         /** @brief Checks consumer-side route evidence before acquiring the unread input block. */
         bool AdmittedMonitorInput(const AudioCaptureMonitorRoute &route, const AudioCaptureBufferDescriptor &capture) noexcept {
-            return BoundCapture(route, capture) && HasScopedBus(route) && ValidPolicy(route);
+            // The host checks liveness. Reject incomplete endpoint evidence here before advancing the capture FIFO.
+            return BoundCapture(route, capture) && MatchesAudioDeviceEpoch(route.output, route.output) &&
+                   HasScopedBus(route) && ValidPolicy(route);
         }
 
         /** @brief Bounds the playable output, including finite source overload and invalid native sample values. */
@@ -52,11 +54,12 @@ namespace Horo::Audio::Backend {
             return std::isfinite(sample) ? std::clamp(sample * gain, -1.0F, 1.0F) : 0.0F;
         }
 
-        /** @brief Rejects partial or oversized reference blocks before any echo processor can read them. */
+        /** @brief Require a complete finite reference while preserving the program tap's floating-point headroom. */
         bool CompleteReference(const AudioEchoReferenceBlock &reference) noexcept {
             const auto channels = reference.format.layout.orderedChannels.size();
             return ValidateAudioProcessingFormat(reference.format) && reference.frames > 0 &&
-                   reference.frames <= MaximumAudioCallbackFrames && reference.samples.size() == reference.frames * channels;
+                   reference.frames <= MaximumAudioCallbackFrames && reference.samples.size() == reference.frames * channels &&
+                   std::ranges::all_of(reference.samples, [](const AudioSample sample) { return std::isfinite(sample); });
         }
     }  // namespace
 
@@ -79,7 +82,7 @@ namespace Horo::Audio::Backend {
                                            const AudioMonotonicTimestamp now, AudioCapturedBlock &block,
                                            const std::span<AudioSample> output) noexcept {
         const auto *descriptor = buffer.Descriptor();
-        if (!descriptor || !AdmittedMonitorInput(route, *descriptor))
+        if (!descriptor || now.clockDomain != route.clockDomain || !AdmittedMonitorInput(route, *descriptor))
             return AudioMonitorRead::Cancelled;
         AudioCapturedBlock candidate;
         switch (buffer.TryRead(candidate, output)) {

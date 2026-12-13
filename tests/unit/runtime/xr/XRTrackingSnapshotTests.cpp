@@ -117,6 +117,45 @@ namespace Horo::XR {
         }
     }  // namespace
 
+    TEST_CASE("XR Stage advice cannot combine two generations of one reference slot", "[xr][tracking-snapshot][comfort]") {
+        TrackingFixture fixture;
+        const auto view = TrackingSpace(fixture.session, XRSpaceKind::View, 11);
+        auto stage = TrackingSpace(fixture.session, XRSpaceKind::Stage, 11);
+        ++stage.id.slot.generation;
+        const XRReferenceSpaceSnapshot references{fixture.session, view, TrackingSpace(fixture.session, XRSpaceKind::Local, 13), stage,
+                                                  XRStageBounds{4, 6}};
+        const auto &prior = fixture.poses.front().sample;
+        auto head = XRPoseSample::Create({fixture.session, view, stage, prior.Purpose(), prior.Time(), prior.Components()}, fixture.session,
+                                         fixture.origin);
+        REQUIRE(head.HasValue());
+        fixture.poses.front().sample = head.Value();
+        const auto snapshot = fixture.Snapshot();
+        const auto advisory = QueryXRStageBoundary(snapshot, DescribeXRInteractionCutoff(snapshot), references, 0.25F);
+        CHECK(HasErrorIdentity(advisory, XRErrors::CoordinateSpaceIncompatible));
+        CHECK(HasErrorIdentity(ClassifyXRStageBoundary(head.Value(), references, fixture.sampledAt, 0.25F),
+                               XRErrors::CoordinateSpaceIncompatible));
+    }
+
+    TEST_CASE("XR Stage advice rejects a Local space reusing the View or Stage slot", "[xr][tracking-snapshot][comfort]") {
+        TrackingFixture fixture;
+        const auto head = PoseSample(fixture.session, fixture.sampledAt, XRSpaceKind::Stage);
+        fixture.poses.front().sample = head;
+        const auto snapshot = fixture.Snapshot();
+        const auto cutoff = DescribeXRInteractionCutoff(snapshot);
+        const XRReferenceSpaceSnapshot references{fixture.session, head.Source(), TrackingSpace(fixture.session, XRSpaceKind::Local, 13),
+                                                  head.Target(), XRStageBounds{4, 6}};
+        for (const auto &space : {head.Source(), head.Target()}) {
+            auto conflicting = references;
+            conflicting.local.id = space.id;
+            ++conflicting.local.id.slot.generation;
+            CHECK(HasErrorIdentity(QueryXRStageBoundary(snapshot, cutoff, conflicting, 0.25F), XRErrors::CoordinateSpaceIncompatible));
+            CHECK(HasErrorIdentity(ClassifyXRStageBoundary(head, conflicting, fixture.sampledAt, 0.25F),
+                                   XRErrors::CoordinateSpaceIncompatible));
+        }
+        CHECK(QueryXRStageBoundary(snapshot, cutoff, references, 0.25F).HasValue());
+        CHECK(ClassifyXRStageBoundary(head, references, fixture.sampledAt, 0.25F).HasValue());
+    }
+
     TEST_CASE("XR Stage boundary proximity requires exact current Stage-relative tracking", "[xr][tracking-snapshot][comfort]") {
         TrackingFixture fixture;
         const XRReferenceSpaceSnapshot referenceSpaces{fixture.session, TrackingSpace(fixture.session, XRSpaceKind::View, 11),
@@ -307,6 +346,60 @@ namespace Horo::XR {
         REQUIRE(HasErrorIdentity(QueryXRTrackedPose(snapshot, fixture.controller.id, XRTrackedPoseKind::Count, fixture.session,
                                                     fixture.revision, fixture.origin),
                                  XRErrors::OperationInvalid));
+    }
+
+    TEST_CASE("One controller publishes Grip Aim and Palm against consistent space slots and simulation time",
+              "[unit][xr][tracking-snapshot]") {
+        TrackingFixture fixture;
+        fixture.devices.back().capabilities.values[static_cast<std::size_t>(XRTrackedDeviceCapability::PalmPose)] = true;
+        const auto base = fixture.poses.back().sample;
+        XRPoseDescriptor grip{.session = fixture.session,
+                              .source = TrackingSpace(fixture.session, XRSpaceKind::Action, 13),
+                              .target = base.Target(),
+                              .time = base.Time(),
+                              .components = base.Components()};
+        auto aim = grip;
+        aim.source.id.slot = {14, 2};
+        auto palm = grip;
+        palm.source.id.slot = {15, 3};
+        bool valid = false;
+        auto expected = XRErrors::CoordinateSpaceIncompatible;
+        SECTION("independent source slots may have different generations") {
+            valid = true;
+        }
+        SECTION("a shared source remains valid") {
+            aim.source = grip.source;
+            valid = true;
+        }
+        SECTION("Aim retains a retired Grip source") {
+            aim.source.id.slot.index = grip.source.id.slot.index;
+        }
+        SECTION("Aim targets a replaced reference") {
+            ++aim.target.id.slot.generation;
+        }
+        SECTION("Aim reuses its target slot under a different generation") {
+            aim.source.id.slot.index = aim.target.id.slot.index;
+        }
+        SECTION("Palm aliases a nonadjacent Grip source as its target") {
+            palm.target.id = grip.source.id;
+        }
+        SECTION("one runtime sample cannot represent two simulation cutoffs") {
+            aim.time.simulation = Horo::Tests::IdentityValue<XRSimulationTime>(81);
+            expected = XRErrors::TimeDomainIncompatible;
+        }
+        fixture.poses.pop_back();
+        const auto append = [&](const XRTrackedPoseKind kind, const XRPoseDescriptor &pose) {
+            const auto sample = XRPoseSample::Create(pose, fixture.session, fixture.origin);
+            REQUIRE(sample.HasValue());
+            fixture.poses.emplace_back(XRTrackedPoseRecord{fixture.controller.id, kind, sample.Value()});
+        };
+        append(XRTrackedPoseKind::Grip, grip);
+        append(XRTrackedPoseKind::Aim, aim);
+        append(XRTrackedPoseKind::Palm, palm);
+        if (valid)
+            CHECK(SnapshotHasValue(fixture.Descriptor(), fixture));
+        else
+            CHECK(SnapshotHasError(fixture.Descriptor(), fixture, expected));
     }
 
     TEST_CASE("Controller Grip and Aim produce distinct geometry from the same XR cutoff", "[xr][interaction]") {

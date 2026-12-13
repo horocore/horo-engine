@@ -4,6 +4,7 @@
 
 #include <AssetErrors.h>
 #include "Horo/Assets/AssetImporter.h"
+#include "Horo/Foundation/Utf8.h"
 
 #include <algorithm>
 #include <cctype>
@@ -15,6 +16,17 @@
 
 namespace Horo::Assets {
     namespace {
+        /** @brief Package ownership must survive metadata serialization and extension callback boundaries. */
+        [[nodiscard]] bool ValidIdentity(const std::string_view value) noexcept {
+            return !value.empty() && value.find('\0') == std::string_view::npos && IsValidUtf8ScalarSequence(value);
+        }
+
+        /** @brief Validate every supplied route, including those after the primary extension. */
+        [[nodiscard]] bool ValidRoutes(const AssetImporterContribution &entry) noexcept {
+            return std::ranges::all_of(entry.fileExtensions, AssetImporterContribution::IsValidSourceExtension) &&
+                   std::ranges::all_of(entry.assetTypes, [](const AssetTypeId &type) { return !type.Value().empty(); });
+        }
+
         [[nodiscard]] bool ValidateSemanticVersionCore(const std::string_view core) {
             std::size_t componentStart = 0;
             for (int component = 0; component < 3; ++component) {
@@ -78,6 +90,13 @@ namespace Horo::Assets {
     // AssetImporterContribution
     // ---------------------------------------------------------------------------
 
+    /** @copydoc AssetImporterContribution::IsValidSourceExtension */
+    bool AssetImporterContribution::IsValidSourceExtension(const std::string_view extension) noexcept {
+        return !extension.empty() && std::ranges::all_of(extension, [](const char ch) {
+            return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+        });
+    }
+
     bool AssetImporterContribution::HandlesExtension(std::string_view extension) const noexcept {
         return std::ranges::find(fileExtensions, extension) != fileExtensions.end();
     }
@@ -93,8 +112,12 @@ namespace Horo::Assets {
         using Snapshot = Result<std::shared_ptr<const AssetImporterCatalogSnapshot>>;
         if (!host)
             return Snapshot::Failure(MakeError(CookErrors::MalformedArtifact));
-        if (project.empty())
+        AssetImporterCatalog candidate;
+        if (project.empty()) {
+            if (auto valid = candidate.ValidateBatch(host->entries_); valid.HasError())
+                return Snapshot::Failure(std::move(valid).ErrorValue());
             return Snapshot::Success(std::move(host));
+        }
 
         std::vector<AssetImporterContribution> entries = host->entries_;
         for (const auto &catalog : project) {
@@ -102,7 +125,6 @@ namespace Horo::Assets {
                 return Snapshot::Failure(MakeError(CookErrors::MalformedArtifact));
             entries.insert(entries.end(), catalog->entries_.begin(), catalog->entries_.end());
         }
-        AssetImporterCatalog candidate;
         if (auto valid = candidate.ValidateBatch(entries); valid.HasError())
             return Snapshot::Failure(std::move(valid).ErrorValue());
         struct RetainedCatalog final {
@@ -179,13 +201,17 @@ namespace Horo::Assets {
         std::vector<std::string_view> incomingIds;
         incomingIds.reserve(entries.size());
         for (const auto &entry : entries) {
-            if (entry.contributionId.empty() || entry.packageId.empty() || entry.moduleId.empty() ||
+            if (!ValidIdentity(entry.contributionId) || !ValidIdentity(entry.packageId) || !ValidIdentity(entry.moduleId) ||
                 !IsCanonicalSemanticVersion(entry.moduleVersion) || !IsCanonicalSemanticVersion(entry.version) ||
                 entry.strategy == nullptr) {
                 return Result<void>::Failure(
                     MakeError(CookErrors::MalformedArtifact,
                               "Importer contributions require stable package/module identities and canonical module/importer versions."));
             }
+
+            if (!ValidRoutes(entry))
+                return Result<void>::Failure(MakeError(CookErrors::MalformedArtifact,
+                                                       "Importer routes require lowercase extensions and valid asset types."));
 
             if (std::ranges::any_of(state_->entries,
                                     [&entry](const AssetImporterContribution &existing) {

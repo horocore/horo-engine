@@ -290,6 +290,58 @@ namespace Horo::Character {
             REQUIRE(Math::LengthSquared(forward.movement.achievedVelocityMetersPerSecond) <= 72.0F + 1.0e-4F);
         }
 
+        TEST_CASE("Character rejects incomplete observer root feedback without consuming the admitted source",
+                  "[physics][character][root-motion][root-feedback]") {
+            auto spawned = SpawnedActiveWorldWithController();
+            auto &world = *spawned.world;
+            const auto before = world.ControllerTransform(spawned.controller).Value();
+            const auto yaw = Math::Quaternion::FromAxisAngle({0, 1, 0}, Math::Pi / 2.F);
+            auto request = Movement(spawned.controller, 1, 1);
+            request.rootMotion = CharacterRootMotionIntent{{7, 11},
+                                                           {{2, 0, 0}, yaw},
+                                                           CharacterRootTranslation::Override,
+                                                           CharacterRootRotation::Override};
+            const CharacterRootMotionFeedback valid{request.rootMotion->source, {{1, 0, 0}, yaw}, {{0, 0, 1}, {0, 0, 0, -1}}};
+            auto feedback = valid;
+            auto &remaining = feedback.remaining;
+            SECTION("Remainder lost") {
+                remaining.translation = {};
+            }
+            SECTION("Remainder supplied in the starting frame instead of the applied frame") {
+                remaining.translation = {1, 0, 0};
+            }
+            SECTION("Unexpected residual rotation") {
+                remaining.rotation = yaw;
+            }
+            const auto resolve = [](void *context, const CharacterMovementRequest &command,
+                                    const CharacterTransformPublication &previous) noexcept {
+                const auto &motion = *static_cast<const CharacterRootMotionFeedback *>(context);
+                CharacterMovementResult result{.controller = command.controller,
+                                               .tick = command.tick,
+                                               .sequence = command.sequence,
+                                               .finalPosition = previous.position + motion.applied.translation,
+                                               .finalHeading = motion.applied.rotation,
+                                               .rootMotion = motion};
+                return Result<CharacterMovementResult>::Success(result);
+            };
+            const CharacterTickObserver observer{.context = &feedback, .movementResult = resolve};
+            REQUIRE(world.QueueMovementCommand(request).HasValue());
+            RequireError(world.AdvanceFixedTick(FixedTick(1, observer)), CharacterErrors::RequestInvalid);
+            CHECK(world.PublishedTick().completedTick == 0);
+            CHECK(world.ControllerTransform(spawned.controller).Value().publicationRevision == before.publicationRevision);
+            CHECK(world.ControllerLocomotionSnapshot(spawned.controller).HasError());
+
+            request.tick = 2;
+            request.sequence = 2;
+            feedback = valid;
+            REQUIRE(world.QueueMovementCommand(request).HasValue());
+            REQUIRE(world.AdvanceFixedTick(FixedTick(2, observer)).HasValue());
+            const auto committed = world.ControllerLocomotionSnapshot(spawned.controller).Value();
+            REQUIRE(committed.movement.rootMotion);
+            CHECK(committed.movement.rootMotion->source == request.rootMotion->source);
+            CHECK(committed.movement.rootMotion->remaining.translation == valid.remaining.translation);
+        }
+
         TEST_CASE("Character reports attributed root travel through the actual capsule wall sweep", "[physics][character][root-motion]") {
             auto spawned = SpawnedActiveWorldWithController();
             SweepProbe probe;
@@ -317,6 +369,65 @@ namespace Horo::Character {
             request.tick = 2;
             request.sequence = 2;
             CHECK(spawned.world->QueueMovementCommand(request).HasError());
+        }
+
+        TEST_CASE("Character consumes additive root travel canceled by gameplay before and after a ceiling clip",
+                  "[physics][character][root-motion]") {
+            auto spawned = SpawnedActiveWorldWithController();
+            SweepProbe probe;
+            auto input = FixedTick(1);
+            auto request = Movement(spawned.controller, 1, 1);
+            request.desiredVelocityMetersPerSecond = Math::Vec3{-15, 0, 0};
+            const auto yaw = Math::Quaternion::FromAxisAngle({0, 1, 0}, Math::Pi / 2.0F);
+            request.rootMotion = CharacterRootMotionIntent{{7, 11},
+                                                           {{0.25F, 0, 0}, yaw},
+                                                           CharacterRootTranslation::Additive,
+                                                           CharacterRootRotation::Additive};
+            float expectedRise{};
+            SECTION("Backend-free movement") {
+                REQUIRE_FALSE(input.query.sweep);
+            }
+            SECTION("Empty sweep") {
+                input.query = probe.Context(spawned.world->Descriptor(), 1);
+            }
+            SECTION("Ceiling blocks only the vertical part") {
+                request.rootMotion->delta.translation.y = 0.1F;
+                probe.configuredHits[0] = SweepHit(spawned.world->Descriptor(), 7, {0, -1, 0}, 0.05F);
+                probe.configuredHitCount = 1;
+                input.query = probe.Context(spawned.world->Descriptor(), 1);
+                expectedRise = 0.03F;
+            }
+            REQUIRE(spawned.world->QueueMovementCommand(request).HasValue());
+            REQUIRE(spawned.world->AdvanceFixedTick(input).HasValue());
+            const auto snapshot = spawned.world->ControllerLocomotionSnapshot(spawned.controller);
+            REQUIRE(snapshot.HasValue());
+            const auto &movement = snapshot.Value().movement;
+            REQUIRE(movement.rootMotion);
+            const auto &feedback = *movement.rootMotion;
+            CHECK(movement.finalPosition.x == Catch::Approx(0.0F).margin(1.0e-6F));
+            CHECK(feedback.applied.translation.x == Catch::Approx(0.25F));
+            CHECK(feedback.applied.translation.y == Catch::Approx(expectedRise));
+            CHECK(feedback.applied.rotation.y == Catch::Approx(yaw.y));
+            CHECK(feedback.remaining.translation.y == Catch::Approx(request.rootMotion->delta.translation.y - expectedRise));
+            CHECK(feedback.remaining.translation.z == Catch::Approx(0.0F).margin(1.0e-6F));
+            CHECK(feedback.remaining.rotation.w == Catch::Approx(1.0F));
+        }
+
+        TEST_CASE("Character retains unswept root travel below the minimum movement distance", "[physics][character][root-motion]") {
+            auto spawned = SpawnedActiveWorldWithController();
+            SweepProbe probe;
+            auto input = FixedTick(1);
+            input.query = probe.Context(spawned.world->Descriptor(), 1);
+            auto request = Movement(spawned.controller, 1, 1);
+            request.rootMotion = CharacterRootMotionIntent{{7, 11}, {{0.0005F, 0, 0}, {}}, CharacterRootTranslation::Override};
+            REQUIRE(spawned.world->QueueMovementCommand(request).HasValue());
+            REQUIRE(spawned.world->AdvanceFixedTick(input).HasValue());
+            const auto snapshot = spawned.world->ControllerLocomotionSnapshot(spawned.controller);
+            REQUIRE(snapshot.HasValue());
+            const auto &movement = snapshot.Value().movement;
+            REQUIRE(movement.rootMotion);
+            CHECK(movement.rootMotion->applied.translation == Math::Vec3{});
+            CHECK(movement.rootMotion->remaining.translation == request.rootMotion->delta.translation);
         }
 
         TEST_CASE("Character root motion distinguishes explicit zero intent and preserves capsule up",
@@ -473,6 +584,116 @@ namespace Horo::Character {
             CHECK(world.PublishedTick().completedTick == 1);
         }
 
+        TEST_CASE("Character movement journal owns complete ordered frames and retries through the ordinary Scene solver",
+                  "[physics][character][journal]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto spawned = SpawnedActiveWorldWithController();
+            auto &world = *spawned.world;
+            const auto delta = FixedTick(1).fixedDelta;
+            auto journal = Access::PrepareJournal(world, 2, 2).Value();
+            std::array commands{Movement(spawned.controller, 1, 2), Movement(spawned.controller, 1, 1)};
+            commands[0].desiredVelocityMetersPerSecond = Math::Vec3{6, 0, 0};
+            const Detail::CharacterSceneFixedInput input{.delta = delta, .history = journal.get()};
+            CHECK(Access::Stage(world, {1, 1}, input).HasError());
+            const auto before = Tests::AllocationProbe::Count();
+            const auto recorded = Access::Record(world, *journal, 1, delta, commands);
+            const auto after = Tests::AllocationProbe::Count();
+            REQUIRE(recorded.HasValue());
+            CHECK(after == before);
+            CHECK(journal->Size() == 1);
+            CHECK(Access::Record(world, *journal, 1, delta, commands).HasError());
+            commands[0].desiredVelocityMetersPerSecond = Math::Vec3{30, 0, 0};
+            REQUIRE(Access::Stage(world, {1, 2}, input).HasValue());
+            CHECK(world.QueueMovementCommand(Movement(spawned.controller, 2, 1)).HasError());
+            const auto staged = Access::ReadMovement(world, {1, 2}, spawned.controller);
+            REQUIRE(staged.HasValue());
+            REQUIRE(staged.Value());
+            CHECK(staged.Value()->finalPosition.x == Catch::Approx(0.1F));
+            Access::Abort(world, {1, 2});
+            CHECK(world.PublishedTick().completedTick == 0);
+            CHECK(world.TickStatistics().pendingCommands == 0);
+            REQUIRE(Access::Stage(world, {1, 3}, input).HasValue());
+            Access::Commit(world, {1, 3});
+            REQUIRE(world.PublishedTick().appliedCommands == 1);
+            CHECK(world.ControllerTransform(spawned.controller).Value().position.x == Catch::Approx(0.1F));
+            CHECK(world.QueueMovementCommand(Movement(spawned.controller, 2, 2)).HasError());
+            const auto next = Movement(spawned.controller, 2, 3);
+            const auto full = Access::Record(world, *journal, 2, delta, std::array{next});
+            REQUIRE(full.HasError());
+            CHECK(full.ErrorValue().code.Value() == CharacterErrors::CapacityExceeded.code.Value());
+            REQUIRE(Access::Record(world, *journal, 2, delta, {}).HasValue());
+            REQUIRE(Access::Stage(world, {2, 4}, input).HasValue());
+            Access::Commit(world, {2, 4});
+            CHECK(world.PublishedTick().appliedCommands == 0);
+            CHECK(world.ControllerTransform(spawned.controller).Value().position.x == Catch::Approx(0.1F));
+            CHECK(Access::Record(world, *journal, 3, delta, {}).HasError());
+        }
+
+        TEST_CASE("Character movement journal rejects incomplete history and stale routing without consuming live input",
+                  "[physics][character][journal]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto spawned = SpawnedActiveWorldWithController();
+            auto &world = *spawned.world;
+            const auto delta = FixedTick(1).fixedDelta;
+            auto journal = Access::PrepareJournal(world, 2, 2).Value();
+            const auto first = Movement(spawned.controller, 1, 1);
+            CHECK(Access::Record(world, *journal, 2, delta, {}).HasError());
+            CHECK(Access::Record(world, *journal, 1, delta, std::array{first, first}).HasError());
+            const auto gap = Movement(spawned.controller, 1, 3);
+            CHECK(Access::Record(world, *journal, 1, delta, std::array{first, gap}).HasError());
+            CHECK(journal->Size() == 0);
+            REQUIRE(Access::Record(world, *journal, 1, delta, std::array{first}).HasValue());
+            const Detail::CharacterSceneFixedInput input{.delta = delta, .history = journal.get()};
+            SECTION("A reused slot never receives its previous generation's command") {
+                auto prepared = PreparedWorld(1);
+                const auto descriptor = ControllerDescriptor(prepared->Descriptor());
+                const auto old = prepared->CreateController(descriptor).Value();
+                REQUIRE(prepared->DestroyController(old).HasValue());
+                const auto replacement = prepared->CreateController(descriptor).Value();
+                CHECK(replacement.slot.index == old.slot.index);
+                CHECK(replacement.slot.generation != old.slot.generation);
+                REQUIRE(prepared->Activate().HasValue());
+                auto recorded = Access::PrepareJournal(*prepared, 1, 1).Value();
+                RequireError(Access::Record(*prepared, *recorded, 1, delta, std::array{Movement(old, 1, 1)}), CharacterErrors::HandleStale);
+                CHECK(recorded->Size() == 0);
+                REQUIRE(Access::Record(*prepared, *recorded, 1, delta, std::array{Movement(replacement, 1, 1)}).HasValue());
+            }
+            SECTION("Live commands remain available after rejected replay") {
+                REQUIRE(world.QueueMovementCommand(first).HasValue());
+                CHECK(Access::Stage(world, {1, 1}, input).HasError());
+                CHECK(world.TickStatistics().pendingCommands == 1);
+                REQUIRE(Access::Stage(world, {1, 2}, {.delta = delta}).HasValue());
+                Access::Commit(world, {1, 2});
+                CHECK(world.PublishedTick().appliedCommands == 1);
+            }
+            SECTION("Only live input blocks replay and revoked future commands cannot occupy the queue") {
+                auto cancelled = world.IssueCapability().Value();
+                auto active = world.IssueCapability().Value();
+                REQUIRE(cancelled.QueueMovementCommand(Movement(spawned.controller, 2, 2)).Value().status ==
+                        CharacterCommandAdmissionStatus::Deferred);
+                REQUIRE(active.QueueMovementCommand(first).Value().status == CharacterCommandAdmissionStatus::Deferred);
+                cancelled.Revoke();
+                RequireError(Access::Stage(world, {1, 1}, input), CharacterErrors::InvalidState);
+                CHECK(world.TickStatistics().pendingCommands == 1);
+                active.Revoke();
+                REQUIRE(Access::Stage(world, {1, 2}, input).HasValue());
+                Access::Abort(world, {1, 2});
+                CHECK(world.TickStatistics().pendingCommands == 0);
+                CHECK(world.PublishedTick().completedTick == 0);
+                REQUIRE(Access::Stage(world, {1, 3}, input).HasValue());
+                Access::Commit(world, {1, 3});
+                CHECK(world.PublishedTick().appliedCommands == 1);
+                CHECK(world.PublishedTick().completedTick == 1);
+            }
+            SECTION("Mismatched quantum and world identity never stage") {
+                CHECK(Access::Stage(world, {1, 1}, {.delta = Duration::FromNanoseconds(1), .history = journal.get()}).HasError());
+                auto foreign = SpawnedActiveWorldWithController();
+                CHECK(Access::Stage(*foreign.world, {1, 1}, input).HasError());
+                CHECK(world.PublishedTick().completedTick == 0);
+                CHECK(foreign.world->PublishedTick().completedTick == 0);
+            }
+        }
+
         TEST_CASE("Scene Character root feedback stays private until the exact attempt commits", "[physics][character][root-motion]") {
             using Detail::CharacterSceneFixedAccess;
             auto spawned = SpawnedActiveWorldWithController();
@@ -537,6 +758,36 @@ namespace Horo::Character {
             CHECK(world.TickStatistics().pendingCommands == 0);
             CHECK(world.PublishedTick().completedTick == 0);
             CHECK(CharacterSceneFixedAccess::ReadRootMotion(world, attempt, spawned.controller).HasError());
+        }
+
+        TEST_CASE("Character rechecks queued root motion after a Scene-only source advances",
+                  "[physics][character][root-motion]") {
+            using Detail::CharacterSceneFixedAccess;
+            auto spawned = SpawnedActiveWorldWithController();
+            auto &world = *spawned.world;
+            auto future = Movement(spawned.controller, 2, 1);
+            future.rootMotion = CharacterRootMotionIntent{{8, 2}, {{0.2F, 0, 0}, {}}, CharacterRootTranslation::Override};
+            REQUIRE(world.QueueMovementCommand(future).HasValue());
+
+            const std::array roots{Detail::CharacterSceneRootMotion{spawned.controller, {{8, 1}, {{0.1F, 0, 0}, {}}}}};
+            REQUIRE(CharacterSceneFixedAccess::Stage(world, {1, 1}, {.delta = FixedTick(1).fixedDelta, .rootMotion = roots}).HasValue());
+            CharacterSceneFixedAccess::Commit(world, {1, 1});
+
+            const Detail::CharacterSceneFixedInput input{.delta = FixedTick(2).fixedDelta};
+            const auto stale = CharacterSceneFixedAccess::Stage(world, {2, 2}, input);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == CharacterErrors::CommandOrderInvalid.code.Value());
+            CHECK(world.PublishedTick().completedTick == 1);
+            CHECK(world.TickStatistics().pendingCommands == 1);
+            CHECK(world.ControllerTransform(spawned.controller).Value().position.x == Catch::Approx(0.1F));
+
+            ++future.sequence;
+            future.rootMotion->source = {9, 3};
+            REQUIRE(world.QueueMovementCommand(future).HasValue());
+            REQUIRE(CharacterSceneFixedAccess::Stage(world, {2, 3}, input).HasValue());
+            CharacterSceneFixedAccess::Commit(world, {2, 3});
+            CHECK(world.ControllerTransform(spawned.controller).Value().position.x == Catch::Approx(0.3F));
+            CHECK(world.TickStatistics().pendingCommands == 0);
         }
 
         TEST_CASE("Scene root motion combines with the selected gameplay command and preserves its sequence",
@@ -651,6 +902,60 @@ namespace Horo::Character {
             REQUIRE(Tests::AllocationProbe::Count() == before);
         }
 
+        TEST_CASE("Resolve observers cannot see controller state from a later tick than the published marker",
+                  "[physics][character][world][publication-fence]") {
+            auto spawned = SpawnedActiveWorldWithController();
+            auto &world = *spawned.world;
+
+            struct Observation final {
+                CharacterWorld &world;
+                CharacterControllerHandle handle;
+                MovementResolver resolver;
+                std::array<std::uint64_t, 3> markers{}, snapshots{}, revisions{};
+                std::array<float, 3> positions{};
+                bool stop{};
+            } observed{world, spawned.controller, GroundedMovementResolver(world.Descriptor())};
+
+            CharacterTickObserver observer{.context = &observed};
+            observer.movementResult = [](void *context, const CharacterMovementRequest &command,
+                                         const CharacterTransformPublication &previous) noexcept {
+                return MovementResolver::Resolve(&static_cast<Observation *>(context)->resolver, command, previous);
+            };
+            observer.phase = [](void *context, CharacterTickPhase phase, std::uint64_t) noexcept {
+                auto &state = *static_cast<Observation *>(context);
+                const auto index = static_cast<std::size_t>(phase);
+                state.markers[index] = state.world.PublishedTick().completedTick;
+                state.positions[index] = state.world.ControllerTransform(state.handle).Value().position.x;
+                if (const auto copy = state.world.ControllerLocomotionSnapshot(state.handle); copy.HasValue()) {
+                    state.snapshots[index] = copy.Value().tick;
+                    state.revisions[index] = copy.Value().stateRevision;
+                }
+                if (state.stop && phase == CharacterTickPhase::ResolveMovement)
+                    state.world.Shutdown();
+            };
+            REQUIRE(world.QueueMovementCommand(Movement(spawned.controller, 1, 1)).HasValue());
+            REQUIRE(world.AdvanceFixedTick(FixedTick(1, observer)).HasValue());
+            CHECK(observed.markers == std::array<std::uint64_t, 3>{0, 0, 1});
+            CHECK(observed.snapshots == observed.markers);
+            CHECK(observed.positions == std::array<float, 3>{0, 0, 1});
+            REQUIRE(world.QueueMovementCommand(Movement(spawned.controller, 2, 2)).HasValue());
+            SECTION("a completed step publishes both the record and its marker") {
+                REQUIRE(world.AdvanceFixedTick(FixedTick(2, observer)).HasValue());
+                CHECK(observed.markers == std::array<std::uint64_t, 3>{1, 1, 2});
+                CHECK(observed.snapshots == observed.markers);
+                CHECK(observed.revisions == observed.markers);
+                CHECK(observed.positions == std::array<float, 3>{1, 1, 2});
+            }
+            SECTION("shutdown in the observer exposes only the previous completed state") {
+                observed.stop = true;
+                RequireError(world.AdvanceFixedTick(FixedTick(2, observer)), CharacterErrors::InvalidState);
+                CHECK(observed.snapshots[1] == 1);
+                CHECK(observed.positions[1] == 1);
+                CHECK(world.State() == CharacterWorldState::Destroyed);
+                CHECK(world.PublishedTick().completedTick == 1);
+            }
+        }
+
         TEST_CASE("Character fixed ticks canonically order commands and select the final replacement",
                   "[physics][character][world][command]") {
             auto [world, controllers] = ActiveWorldWithControllers(2);
@@ -706,7 +1011,7 @@ namespace Horo::Character {
             REQUIRE((world->PublishedTick() == CharacterPublishedTick{1, 1, 1}));
         }
 
-        TEST_CASE("Character command admission rejects duplicates and preserves an over-budget tick",
+        TEST_CASE("Character admission leaves every accepted tick drainable under command pressure",
                   "[physics][character][world][command][capacity]") {
             CharacterWorldSettingsDescriptor values;
             values.capacities.maximumControllers = 2;
@@ -723,17 +1028,96 @@ namespace Horo::Character {
 
             REQUIRE(world->QueueMovementCommand(Movement(first, 1, 1)).HasValue());
             RequireError(world->QueueMovementCommand(Movement(first, 1, 1)), CharacterErrors::CommandOrderInvalid);
-            REQUIRE(world->QueueMovementCommand(Movement(second, 1, 1)).HasValue());
-            REQUIRE(world->QueueMovementCommand(Movement(first, 2, 2)).Value().status == CharacterCommandAdmissionStatus::RejectedFull);
-            REQUIRE(world->TickStatistics().commandOverflowCount == 1);
-            RequireError(world->AdvanceFixedTick(FixedTick(1)), CharacterErrors::CapacityExceeded);
-            REQUIRE((world->PublishedTick() == CharacterPublishedTick{}));
+            const auto overflow = world->QueueMovementCommand(Movement(second, 1, 1));
+            REQUIRE(overflow.HasValue());
+            REQUIRE(overflow.Value().status == CharacterCommandAdmissionStatus::RejectedFull);
+            CHECK(overflow.Value().pendingCommands == 1);
+            // The rejected sequence remains available for a future frame.
+            REQUIRE(world->QueueMovementCommand(Movement(second, 2, 1)).Value().status == CharacterCommandAdmissionStatus::Deferred);
+            REQUIRE(world->QueueMovementCommand(Movement(first, 3, 2)).Value().status == CharacterCommandAdmissionStatus::RejectedFull);
+            CHECK(world->TickStatistics().commandOverflowCount == 2);
             REQUIRE(world->TickStatistics().pendingCommands == 2);
-
             RequireError(world->AdvanceFixedTick(FixedTick(2)), CharacterErrors::CommandOrderInvalid);
             auto invalid = FixedTick(1);
             invalid.fixedDelta = {};
             RequireError(world->AdvanceFixedTick(invalid), CharacterErrors::CommandOrderInvalid);
+            REQUIRE((world->PublishedTick() == CharacterPublishedTick{}));
+            REQUIRE(world->AdvanceFixedTick(FixedTick(1)).HasValue());
+            CHECK(world->PublishedTick().appliedCommands == 1);
+            REQUIRE(world->AdvanceFixedTick(FixedTick(2)).HasValue());
+            CHECK(world->PublishedTick().appliedCommands == 1);
+            CHECK(world->TickStatistics().pendingCommands == 0);
+        }
+
+        TEST_CASE("Revocation after scene freeze preserves the pending sequence until commit or abort",
+                  "[physics][character][world][command][frozen-grant]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto spawned = SpawnedActiveWorldWithController();
+            auto &world = *spawned.world;
+            auto grant = world.IssueCapability().Value();
+            const auto first = Movement(spawned.controller, 1, 2);
+            REQUIRE(grant.QueueMovementCommand(first).Value().status == CharacterCommandAdmissionStatus::Deferred);
+            REQUIRE(Access::Stage(world, {1, 1}, {.delta = FixedTick(1).fixedDelta}).HasValue());
+            grant.Revoke();
+            const auto duplicate = Movement(spawned.controller, 2, 2);
+            const auto stale = Movement(spawned.controller, 2, 1);
+            RequireError(world.QueueMovementCommand(duplicate), CharacterErrors::CommandOrderInvalid);
+            RequireError(world.QueueMovementCommand(stale), CharacterErrors::CommandOrderInvalid);
+            CHECK(world.TickStatistics().pendingCommands == 1);
+            SECTION("Commit retires the sequence and allows newer movement") {
+                REQUIRE(world.QueueMovementCommand(Movement(spawned.controller, 2, 3)).Value().status ==
+                        CharacterCommandAdmissionStatus::Deferred);
+                Access::Commit(world, {1, 1});
+                CHECK(world.PublishedTick().appliedCommands == 1);
+                RequireError(world.QueueMovementCommand(duplicate), CharacterErrors::CommandOrderInvalid);
+                REQUIRE(world.AdvanceFixedTick(FixedTick(2)).HasValue());
+                CHECK(world.PublishedTick().appliedCommands == 1);
+            }
+            SECTION("Abort releases the revoked reservation for a retry") {
+                Access::Abort(world, {1, 1});
+                REQUIRE(world.QueueMovementCommand(first).Value().status == CharacterCommandAdmissionStatus::Deferred);
+                REQUIRE(Access::Stage(world, {1, 2}, {.delta = FixedTick(1).fixedDelta}).HasValue());
+                Access::Commit(world, {1, 2});
+                CHECK(world.TickStatistics().pendingCommands == 0);
+                CHECK(world.PublishedTick().appliedCommands == 1);
+            }
+        }
+
+        TEST_CASE("Per-tick reservations count replacements and release revoked slots before the queue is full",
+                  "[physics][character][world][command][capacity]") {
+            CharacterWorldSettingsDescriptor values;
+            values.capacities.maximumControllers = 1;
+            values.capacities.maximumQueuedCommands = 8;
+            values.work.maximumCommandsPerTick = 2;
+            auto world = CharacterWorld::Prepare(WorldDescriptor(), CharacterWorldSettings::Capture(values).Value()).Value();
+            const auto handle = world->CreateController(ControllerDescriptor(world->Descriptor())).Value();
+            REQUIRE(world->Activate().HasValue());
+            auto grant = world->IssueCapability().Value();
+            auto first = Movement(handle, 1, 1);
+            auto second = Movement(handle, 1, 2);
+            auto final = Movement(handle, 1, 3);
+            const auto before = Tests::AllocationProbe::Count();
+            const auto original = world->QueueMovementCommand(first);
+            const auto replacement = grant.QueueMovementCommand(second);
+            const auto full = world->QueueMovementCommand(final);
+            grant.Revoke();
+            const auto retry = world->QueueMovementCommand(final);
+            const auto after = Tests::AllocationProbe::Count();
+            REQUIRE(original.HasValue());
+            REQUIRE(replacement.HasValue());
+            REQUIRE(full.HasValue());
+            REQUIRE(retry.HasValue());
+            REQUIRE(original.Value().status == CharacterCommandAdmissionStatus::Deferred);
+            REQUIRE(replacement.Value().status == CharacterCommandAdmissionStatus::Deferred);
+            CHECK(full.Value().status == CharacterCommandAdmissionStatus::RejectedFull);
+            CHECK(retry.Value().status == CharacterCommandAdmissionStatus::Deferred);
+            CHECK(after == before);
+            CommandTrace trace;
+            REQUIRE(world->AdvanceFixedTick(FixedTick(1, trace.Observer())).HasValue());
+            REQUIRE(trace.movementCount == 1);
+            CHECK(trace.movements[0].sequence == 3);
+            CHECK(world->TickStatistics().commandOverflowCount == 1);
+            CHECK(world->TickStatistics().pendingCommands == 0);
         }
 
         struct ReentrantProducer final {

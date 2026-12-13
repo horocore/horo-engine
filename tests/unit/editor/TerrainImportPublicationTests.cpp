@@ -126,6 +126,37 @@ TEST_CASE("Explicit terrain importer publishes a complete real canonical asset p
     REQUIRE(CaptureAssetSource(project.directory.Path(), project.Payload(), 4096).Value().identity == before);
 }
 
+TEST_CASE("Terrain RAW import admits only projected CRS values the canonical source can reopen", "[terrain][import]") {
+    Project project;
+    const auto contribution = Editor::TerrainRawImporterContribution();
+    auto &item = project.batch.items.front();
+    const std::vector<std::uint8_t> bytes(9 * 9 * 4);
+    const auto importWithCrs = [&](const std::string &crs) {
+        item.settings.at("settings.terrain-crs") = crs;
+        const auto settings = ResolveImportSettings(contribution, item.settings);
+        REQUIRE(settings.HasValue());
+        return contribution.strategy->Import({bytes, "terrainraw", settings.Value(), {}}, {});
+    };
+
+    const std::string maximumCrs = "EPSG:12345678901";
+    const auto rejected = importWithCrs(maximumCrs + '2');
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == Terrain::TerrainSourceErrors::InvalidCoordinates.code.Value());
+
+    auto imported = importWithCrs(maximumCrs);
+    REQUIRE(imported.HasValue());
+    item.result = std::move(imported).Value();
+    REQUIRE(project.committer.Commit(project.batch, project.ids, {}).HasValue());
+    const auto metadata = ReadAssetImportMetadata(project.Sidecar());
+    REQUIRE(metadata.HasValue());
+    const auto source = CaptureAssetSource(project.directory.Path(), project.Payload(), 4096);
+    REQUIRE(source.HasValue());
+    const auto canonical =
+        Editor::DecodeTerrainAsset(metadata.Value(), source.Value().bytes, Terrain::TerrainSourceRevision::Create(1).Value());
+    REQUIRE(canonical.HasValue());
+    CHECK(canonical.Value().coordinates.projectedCrs == maximumCrs);
+}
+
 TEST_CASE("Terrain initial import stages both files and compensates only its own new destinations", "[terrain][import]") {
     Project project;
     SECTION("Second private stage fails before any promotion") {

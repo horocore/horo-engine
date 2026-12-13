@@ -53,6 +53,17 @@ namespace Horo::Runtime::Ui {
                    static_cast<std::int64_t>(viewport.origin.y) + viewport.extent.height <= Limit;
         }
 
+        /** @brief Rounds each margin inward once, preserving exact thousandths-of-a-percent settings. */
+        std::int32_t CaptionInset(const std::int32_t extent, const float percent) noexcept {
+            constexpr std::int64_t unitsPerPercent = 1'000;
+            constexpr auto unitsPerViewport = 100 * unitsPerPercent;
+            const auto units = std::llround(static_cast<double>(percent) * unitsPerPercent);
+            if (static_cast<float>(units) / unitsPerPercent == percent)
+                return static_cast<std::int32_t>((extent * units + unitsPerViewport - 1) / unitsPerViewport);
+            // Direct appearance callers can supply finer margins than the settings schema.
+            return static_cast<std::int32_t>(std::ceil(extent * static_cast<double>(percent) / 100.0));
+        }
+
         struct CaptionBand final {
             std::int32_t top;
             std::int32_t bottom;
@@ -147,10 +158,8 @@ namespace Horo::Runtime::Ui {
         if (!CaptionViewportValid(viewport) || !appearance.IsValid() || !AreMeasuredCaptionsValid(measured))
             return Result<CaptionLayout>::Failure(MakeError(UiErrors::CaptionInvalid));
         CaptionLayout output;
-        const auto marginX =
-            static_cast<std::int32_t>(std::ceil(viewport.extent.width * static_cast<double>(appearance.safeAreaMarginPercent) / 100.0));
-        const auto marginY =
-            static_cast<std::int32_t>(std::ceil(viewport.extent.height * static_cast<double>(appearance.safeAreaMarginPercent) / 100.0));
+        const auto marginX = CaptionInset(viewport.extent.width, appearance.safeAreaMarginPercent);
+        const auto marginY = CaptionInset(viewport.extent.height, appearance.safeAreaMarginPercent);
         output.safeArea = {{viewport.origin.x + marginX, viewport.origin.y + marginY},
                            {viewport.extent.width - 2 * marginX, viewport.extent.height - 2 * marginY}};
         if (output.safeArea.extent.width <= 0 || output.safeArea.extent.height <= 0)
@@ -280,6 +289,8 @@ namespace Horo::Runtime::Ui {
 
     /** @copydoc CaptionTimeline::Drain */
     std::size_t CaptionTimeline::Drain(CaptionCueQueue &queue) noexcept {
+        if (queue.Session() > lastSession_)
+            return 0;
         std::size_t dropped = 0;
         CaptionCue cue;
         for (std::size_t i = 0; i < MaximumCaptionCues && queue.TryDequeue(cue); ++i) {

@@ -71,18 +71,35 @@ namespace Horo::Audio {
         std::optional<AudioCommandRecord> swap;
         std::array<std::pair<std::uint64_t, const ErrorCodeDescriptor *>, MaximumAudioFrontendOperations> completed;
         std::size_t completedCount = 0;
-        for (std::uint32_t count = 0; count < 64 && owned.staging.TryConsume(record); ++count) {
+        for (std::uint32_t count = 0; count < MaximumAudioFrontendOperations; ++count) {
+            if (playback.deferred) {
+                record = *playback.deferred;
+                playback.deferred.reset();
+            } else if (!owned.staging.TryConsume(record)) {
+                break;
+            }
             if (std::holds_alternative<AudioSwapGraphCommand>(record.command.payload)) {
                 swap = record;
+                if (record.sequence == pendingGraph.sequence)
+                    renderedGraph = pendingGraph.identity;
             } else {
-                completed[completedCount++] = {record.sequence, owned.voice->Apply(record)};
+                const ErrorCodeDescriptor *error{};
+                if (!Dispatch(record, invocation.sampleFrame, error))
+                    break;
+                completed[completedCount++] = {record.sequence, error};
             }
         }
         const auto voice = owned.voice->Render(invocation.output.validFrames);
         std::array<MixerVoiceInput, 1> input{voice.input};
+        // PublishReload proves identical ordered bus IDs, layouts and routes. Only the original pinned voice may follow it.
+        if (input.front().graphGeneration == voiceGraph)
+            input.front().graphGeneration = renderedGraph.generation;
         const std::span<const MixerVoiceInput> inputs =
             voice.input.voice.IsValid() ? std::span<const MixerVoiceInput>{input} : std::span<const MixerVoiceInput>{};
         const auto mixed = owned.mixer->Render(owned.scope, swap.has_value() ? &*swap : nullptr, inputs, invocation.output);
+        // A swap or fault invalidates the last window even before the replacement has collected 100 ms of samples.
+        if (mixed.meter || swap || mixed.status != MixerRenderStatus::Rendered)
+            meter.Publish(renderedGraph, mixed);
         owned.voice->EndBlock();
         for (std::size_t index = 0; index < completedCount; ++index)
             CompleteOperation(completed[index].first, completed[index].second);
@@ -100,6 +117,10 @@ namespace Horo::Audio {
         for (auto &receipt : receipts) {
             if (receipt.sequence.load(std::memory_order_acquire) != sequence)  // NOSONAR - Acquires initialized receipt input.
                 continue;
+            if (error == &AudioErrors::OperationCancelled && receipt.timing.generation != 0) {
+                receipt.status.store(OperationStatus::Cancelled, std::memory_order_release);  // NOSONAR - Releases the cancelled slot.
+                return;
+            }
             receipt.error = error;
             receipt.status.store(error == nullptr ? OperationStatus::Applied : OperationStatus::Rejected,
                                  std::memory_order_release);  // NOSONAR - Publishes the error after final mixed-input use to the drain
@@ -192,12 +213,35 @@ namespace Horo::Audio {
         }
         (void)resources->staging.Pump(64);
         (void)resources->voice->Reconcile();
-        (void)resources->mixer->Reconcile();
+        reconciledGraph = resources->mixer->Reconcile().generation;
         if (const auto *error =
                 callbackFailure.exchange(nullptr, std::memory_order_acq_rel))  // NOSONAR - Acquires the published static descriptor and
                                                                                // atomically clears the mailbox.
             return Failure(*error);
         return Result<void>::Success();
+    }
+
+    /** @copydoc AudioFrontend::PublishMixerReload */
+    AudioCommandAdmission AudioFrontend::PublishMixerReload(std::unique_ptr<MixerRenderPlan> &plan, const MixerPlanIdentity &current,
+                                                            const std::uint64_t sourceGeneration, const std::uint32_t fadeFrames) noexcept {
+        if (state_->phase != AudioFrontendPhase::Active || state_->closing)
+            return {AudioCommandStagingStatus::Inactive};
+        auto &owned = *state_->resources;
+        const auto admitted = owned.mixer->PublishReload(plan, current, owned.staging, sourceGeneration, fadeFrames);
+        if (admitted.status == AudioCommandStagingStatus::Ok)
+            state_->pendingGraph = {admitted.sequence, current};
+        return admitted;
+    }
+
+    /** @copydoc AudioFrontend::ReadMixerMeter */
+    bool AudioFrontend::ReadMixerMeter(const MixerPlanIdentity &identity, MixerMeterReading &output) const noexcept {
+        if (state_->phase != AudioFrontendPhase::Active || identity.generation == 0 || identity.generation != state_->reconciledGraph)
+            return false;
+        const auto &page = state_->meter.Latest();
+        if (page.identity != identity || !page.reading)
+            return false;
+        output = *page.reading;
+        return true;
     }
 
     /** @copydoc AudioFrontend::Transport */
@@ -206,12 +250,20 @@ namespace Horo::Audio {
             return Result<AudioCommandAdmission>::Failure(MakeError(AudioErrors::RuntimeInactive));
         if (control.voice != state_->resources->voice->Voice() || !ValidateAudioVoiceControlRequest(control))
             return Result<AudioCommandAdmission>::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
-        for (auto &receipt : state_->receipts) {
+        if (state_->cinematic.lane.session != 0)
+            return Result<AudioCommandAdmission>::Failure(MakeError(AudioErrors::OperationUnsupported));
+        return state_->Stage(control, {});
+    }
+
+    /** @copydoc AudioFrontend::State::Stage */
+    Result<AudioCommandAdmission> AudioFrontend::State::Stage(const AudioVoiceControlRequest &control, const Timing timing) {
+        for (auto &receipt : receipts) {
             if (receipt.sequence.load(std::memory_order_acquire) != 0)  // NOSONAR - Owner alone observes/recycles released slots.
                 continue;
-            const auto admitted = state_->resources->staging.Submit({state_->resources->scope, control});
+            const auto admitted = resources->staging.Submit({resources->scope, control});
             if (admitted.status == AudioCommandStagingStatus::Ok) {
                 receipt.error = nullptr;
+                receipt.timing = timing;
                 receipt.status.store(State::OperationStatus::Pending,
                                      std::memory_order_relaxed);  // NOSONAR - Owner resets status before sequence release; the callback
                                                                   // cannot consume this record yet.
@@ -240,6 +292,7 @@ namespace Horo::Audio {
                 disposition = AudioFrontendOperationDisposition::Applied;
             else if (status == State::OperationStatus::Rejected)
                 disposition = AudioFrontendOperationDisposition::Rejected;
+            state_->ReconcileCinematic(sequence, receipt.timing.intent, status);
             output[count++] = {state_->resources->scope.owner, sequence, disposition, receipt.error};
             receipt.sequence.store(0, std::memory_order_release);  // NOSONAR - Releases reuse only after terminal acquire proves the
                                                                    // callback has finished this receipt.
@@ -266,6 +319,8 @@ namespace Horo::Audio {
         const bool outputAdmitted = state_->phase == AudioFrontendPhase::Starting || state_->phase == AudioFrontendPhase::Active;
         AudioFrontendSnapshot snapshot{state_->phase, state_->resources->scope.owner, state_->voiceIdentity, open.plannedEpoch,
                                        state_->failure};
+        if (state_->phase == AudioFrontendPhase::Active)
+            snapshot.mixerGeneration = state_->reconciledGraph;
         snapshot.terminalVoice = state_->terminalVoice;
         snapshot.outputTiming = {open.latency,
                                  open.format.preferred.sampleRate,
@@ -307,6 +362,8 @@ namespace Horo::Audio {
             // make_unique is outside the friend factory and cannot access the private constructor.
             std::unique_ptr<AudioFrontend> owner{new AudioFrontend(std::move(state))};  // NOSONAR - Friend-only construction.
             owner->state_->maximumFrames = resources.plan->MaximumFrames();
+            owner->state_->voiceGraph = resources.plan->Identity().generation;
+            owner->state_->renderedGraph = resources.plan->Identity();
             owner->state_->mixerDspLatency = {resources.plan->DspLatencyFrames(), resources.plan->SampleRate()};
             owner->state_->resamplerLookAhead = resources.voice->ResamplerLookAhead();
             owner->state_->voiceIdentity = resources.voice->Voice();

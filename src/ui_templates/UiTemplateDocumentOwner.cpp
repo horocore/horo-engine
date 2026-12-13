@@ -22,6 +22,8 @@ namespace Horo::UiTemplates {
             for (std::size_t i = 0; i < leases.size(); ++i) {
                 if (!leases[i].catalog)
                     return Result<void>::Failure(MakeError(UiErrors::TemplateMissing));
+                if (const auto resolved = leases[i].catalog->Resolve(leases[i].reference); resolved.HasError())
+                    return Result<void>::Failure(resolved.ErrorValue());
                 for (std::size_t j = 0; j < i; ++j)
                     if (leases[i].reference.asset == leases[j].reference.asset &&
                         leases[i].reference.revision == leases[j].reference.revision)
@@ -235,6 +237,8 @@ namespace Horo::UiTemplates {
                 return Result<std::shared_ptr<const State>>::Failure(valid.ErrorValue());
             if (!authoringSchemas)
                 return Result<std::shared_ptr<const State>>::Failure(MakeError(UiErrors::TemplateMissing));
+            if (!authoringSchemas->IsActive())
+                return Result<std::shared_ptr<const State>>::Failure(MakeError(UiErrors::TemplateGraphShutdown));
             Canonicalize(source, catalogs);
             if (const auto valid = ValidateAttachments(source, *authoringSchemas); valid.HasError())
                 return Result<std::shared_ptr<const State>>::Failure(valid.ErrorValue());
@@ -400,7 +404,17 @@ namespace Horo::UiTemplates {
         const auto record = std::ranges::find(state_->source.instances, instance, &UiTemplateInstanceRecord::id);
         if (record == state_->source.instances.end() || available.asset != record->accepted.asset)
             return Result<bool>::Failure(MakeError(UiErrors::TemplateRebaseInvalid));
-        return Result<bool>::Success(available.revision != record->accepted.revision);
+        if (!available.IsValid())
+            return Result<bool>::Failure(MakeError(UiErrors::TemplateGraphInvalid));
+        if (available.minimumInterface.major != record->accepted.minimumInterface.major)
+            return Result<bool>::Failure(MakeError(UiErrors::TemplateVersionIncompatible));
+        if (available.revision != record->accepted.revision)
+            return Result<bool>::Success(true);
+        const auto index = static_cast<std::size_t>(record - state_->source.instances.begin());
+        const auto current = state_->catalogs[index]->Resolve(available);
+        if (current.HasError())
+            return Result<bool>::Failure(current.ErrorValue());
+        return Result<bool>::Success(false);
     }
 
     /** @copydoc UiTemplateDocumentOwner::AdmitPublication */

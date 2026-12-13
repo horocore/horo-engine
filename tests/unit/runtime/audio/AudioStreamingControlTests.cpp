@@ -1,6 +1,7 @@
 #include "AllocationProbe.h"
 #include "AudioStreamState.h"
 #include "AudioStreamingTestFixture.h"
+#include "Horo/Audio/AudioExtensionLifetime.h"
 
 #include <limits>
 
@@ -85,6 +86,94 @@ namespace Horo::Audio::StreamingTests {
         REQUIRE(service->Retire(handle).HasValue());
     }
 
+    TEST_CASE("Seeking out of a loop cannot stop playback while the target decode is pending", "[unit][audio][streaming][gapless]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        fixture.holdFinalDecode.store(true);
+        auto service = Service(jobs, fixture);
+        auto request = Request();
+        request.decoder.seekable = true;
+        request.underrunPolicy = AudioStreamUnderrunPolicy::StopWithSilence;
+        const auto handle = service->Admit(request).Value();
+        auto port = std::move(service->RenderPort(handle)).Value();
+        REQUIRE(port.RequestPosition(2, {true, 2, 5}));
+        REQUIRE(PumpUntil(*service, handle, 4));
+        REQUIRE(port.RequestPosition(7));
+        REQUIRE(Until([&] {
+            service->Pump();
+            return fixture.finalDecodeEntered.load();
+        }));
+
+        CallbackBlock block;
+        CHECK_FALSE(port.PositionReady());
+        CHECK(service->Snapshot(handle).Value().starvationCause == AudioStreamStarvationCause::Positioning);
+        const auto pending = block.Render(port, 2);
+        CHECK(pending.silentFrames == 2);
+        CHECK_FALSE(pending.stopped);
+        CHECK_FALSE(pending.ended);
+        CHECK_FALSE(port.RequestPosition(0));
+        CHECK(service->Snapshot(handle).Value().underrunCallbacks == 0);
+
+        fixture.holdFinalDecode.store(false);
+        REQUIRE(PumpUntil(*service, handle, 1));
+        REQUIRE(port.PositionReady());
+        const auto final = block.Render(port, 2);
+        CHECK(final.availableFrames == 1);
+        CHECK(final.ended);
+        CHECK_FALSE(final.stopped);
+        CHECK(block.left[0] == 8.0F);
+        CHECK(block.right[0] == 8.0F);
+        CHECK(block.left[1] == 0.0F);
+        CHECK(service->Snapshot(handle).Value().underrunFrames == 0);
+
+        REQUIRE(port.RequestPosition(request.decoder.frameCount));
+        REQUIRE(Until([&] {
+            service->Pump();
+            return port.PositionReady();
+        }));
+        const auto eof = block.Render(port, 2);
+        CHECK(eof.ended);
+        CHECK(eof.silentFrames == 2);
+        CHECK_FALSE(eof.stopped);
+        REQUIRE(service->Retire(handle).HasValue());
+    }
+
+    TEST_CASE("Failed seek decode retains preparation silence until control reconciles", "[unit][audio][streaming][gapless]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        fixture.decodeFailure = true;
+        auto service = Service(jobs, fixture);
+        auto request = Request();
+        request.decoder.seekable = true;
+        const auto handle = service->Admit(request).Value();
+        auto port = std::move(service->RenderPort(handle)).Value();
+        REQUIRE(port.RequestPosition(3));
+        REQUIRE(PumpUntilFailure(*service, handle));
+        CHECK_FALSE(port.PositionReady());
+        CallbackBlock block;
+        CHECK(block.Render(port, 2).silentFrames == 2);
+        CHECK(service->Snapshot(handle).Value().underrunFrames == 0);
+        REQUIRE(service->Retire(handle).HasValue());
+    }
+
+    TEST_CASE("Streaming slot exhaustion reports a distinct budget and allows reuse after retirement", "[audio][streaming][budget]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        auto service = Service(jobs, fixture, {1, 1, 4'096});
+        const auto first = service->Admit(Request());
+        REQUIRE(first.HasValue());
+        const auto denied = service->Admit(Request());
+        REQUIRE(denied.HasError());
+        CHECK(denied.ErrorValue().code.Value() == AudioErrors::StreamCapacityExceeded.code.Value());
+        REQUIRE(denied.ErrorValue().diagnostics.size() == 1);
+        CHECK(denied.ErrorValue().diagnostics.front().code.Value() == "audio.budget.stream_slots");
+        REQUIRE(service->Retire(first.Value()).HasValue());
+        const auto replacement = service->Admit(Request());
+        REQUIRE(replacement.HasValue());
+        REQUIRE(service->Retire(replacement.Value()).HasValue());
+        CHECK(service->Snapshot().reservedBytes == 0);
+    }
+
     TEST_CASE("Streaming telemetry separates reservation rejection from callback starvation", "[unit][audio][streaming]") {
         JobSystem jobs({.workerCount = 1});
         PackageFixture fixture;
@@ -92,7 +181,11 @@ namespace Horo::Audio::StreamingTests {
         const auto handle = service->Admit(Request()).Value();
         CHECK(service->Snapshot().activeStreams == 1);
         CHECK(service->Snapshot().reservedBytes == 1'088);
-        CHECK(service->Admit(Request()).HasError());
+        const auto exhausted = service->Admit(Request());
+        REQUIRE(exhausted.HasError());
+        REQUIRE(exhausted.ErrorValue().diagnostics.size() == 1);
+        CHECK(exhausted.ErrorValue().diagnostics.front().code.Value() == "audio.budget.stream_bytes");
+        CHECK(exhausted.ErrorValue().diagnostics.front().message == "Required 1088, available 960.");
         CHECK(service->Snapshot().budgetRejections == 1);
         auto invalid = Request();
         invalid.lookaheadFrames = 0;
@@ -136,6 +229,60 @@ namespace Horo::Audio::StreamingTests {
         CHECK(old.releases.load() == 0);
         REQUIRE(service->Retire(candidate).HasValue());
         REQUIRE(service->Retire(previous).HasValue());
+    }
+
+    TEST_CASE("Only one concurrent stream replacement can publish for an exact predecessor", "[unit][audio][streaming][reload]") {
+        JobSystem jobs({.workerCount = 2});
+        PackageFixture old;
+        auto service = Service(jobs, old, {5, 2, 1U << 20U});
+        const auto previous = service->Admit(Request()).Value();
+        const auto independent = service->Admit(Request()).Value();
+        auto port = std::move(service->RenderPort(previous)).Value();
+        REQUIRE(PumpUntil(*service, previous, 4));
+        REQUIRE(PumpUntil(*service, independent, 4));
+        auto first = std::make_shared<PackageFixture>();
+        auto next = std::make_shared<PackageFixture>();
+        const AudioStreamPackageSource binding{BorrowedCallbackContext{next.get()}, &Open, next};
+        const auto sibling = service->StageReplacement(previous, {BorrowedCallbackContext{first.get()}, &Open, first}, Request()).Value();
+        const auto winner = service->StageReplacement(previous, binding, Request()).Value();
+        const auto unrelated = service->StageReplacement(independent, binding, Request()).Value();
+        CHECK(service->CommitReplacement(previous, winner).HasError());
+        CHECK_FALSE(service->Snapshot(sibling).Value().stopped);
+
+        SECTION("A prefetched sibling loses publication rights but retains its media until retirement") {
+            REQUIRE(PumpUntil(*service, sibling, 4));
+        }
+        SECTION("A sibling still opening its package receives cancellation") {
+            first->holdOpen.store(true);
+            REQUIRE(Until([&] {
+                service->Pump();
+                return first->opening.load();
+            }));
+        }
+        REQUIRE(PumpUntil(*service, winner, 4));
+        REQUIRE(PumpUntil(*service, unrelated, 4));
+        REQUIRE(service->CommitReplacement(previous, winner).HasValue());
+        CHECK(service->Snapshot(sibling).Value().stopped);
+        const auto late = service->CommitReplacement(previous, sibling);
+        REQUIRE(late.HasError());
+        CHECK(late.ErrorValue().code.Value() == AudioErrors::HandleStale.code.Value());
+        CHECK(service->RetainedRenderPort(sibling).HasError());
+        CHECK(first->releases.load() == 0);
+        CHECK(service->Snapshot().activeStreams == 5);
+        REQUIRE(service->Retire(sibling).HasValue());
+        CHECK(first->releases.load() == first->opens.load());
+
+        REQUIRE(service->CommitReplacement(independent, unrelated).HasValue());
+        auto replacement = std::move(service->RenderPort(winner)).Value();
+        CallbackBlock output;
+        CHECK(output.Render(port, 2).availableFrames == 2);
+        CHECK(output.Render(replacement, 2).availableFrames == 2);
+        CHECK(old.releases.load() == 0);
+        REQUIRE(service->Retire(winner).HasValue());
+        REQUIRE(service->Retire(unrelated).HasValue());
+        REQUIRE(service->Retire(independent).HasValue());
+        REQUIRE(service->Retire(previous).HasValue());
+        CHECK(service->Snapshot().reservedBytes == 0);
     }
 
     TEST_CASE("Stream replacement preserves active old media through prepare failure and publication", "[unit][audio][streaming][reload]") {
@@ -416,6 +563,71 @@ namespace Horo::Audio::StreamingTests {
             CHECK(service->Snapshot().reservedBytes == 0);
             CHECK(request.decoder.outputFormat.layout.orderedChannels.size() == 2);
         }
+        CHECK(fixture.opens.load() == 0);
+    }
+
+    TEST_CASE("Stream module release waits for callback port detachment and decoder release", "[audio][streaming][unload]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        auto lifetime = AudioExtensionLifetime::Create(7, std::make_shared<int>(17)).Value();
+        auto created = AudioStreamingService::Create(jobs, {BorrowedCallbackContext{&fixture}, &Open, lifetime.Pin(7).Value()});
+        REQUIRE(created.HasValue());
+        auto service = std::move(created).Value();
+        const auto stream = service->Admit(Request()).Value();
+        REQUIRE(PumpUntil(*service, stream, 4));
+        {
+            auto port = service->RetainedRenderPort(stream);
+            REQUIRE(port.HasValue());
+            REQUIRE(service->Shutdown().HasError());
+            CHECK(fixture.releases.load() == 0);
+            CHECK(lifetime.TryUnload(7) == AudioExtensionUnload::InUse);
+            CHECK(lifetime.Pin(7).HasError());
+        }
+        REQUIRE(service->Shutdown().HasValue());
+        CHECK(fixture.releases.load() == 1);
+        CHECK(lifetime.TryUnload(7) == AudioExtensionUnload::Retired);
+        REQUIRE(service->Shutdown().HasValue());
+    }
+
+    TEST_CASE("Discarding a staged decoder releases only its own activation", "[audio][streaming][reload][unload]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture old, replacement;
+        auto service = Service(jobs, old);
+        const auto stream = service->Admit(Request()).Value();
+        REQUIRE(PumpUntil(*service, stream, 4));
+        auto lifetime = AudioExtensionLifetime::Create(8, std::make_shared<int>(18)).Value();
+        const auto staged = service->StageReplacement(stream, {BorrowedCallbackContext{&replacement}, &Open, lifetime.Pin(8).Value()},
+                                                      Request());
+        REQUIRE(staged.HasValue());
+        REQUIRE(PumpUntil(*service, staged.Value(), 4));
+        REQUIRE(service->RenderPort(staged.Value()).HasError());
+        REQUIRE(service->Stop(staged.Value()).HasValue());
+        CHECK(lifetime.TryUnload(8) == AudioExtensionUnload::InUse);
+        REQUIRE(service->Retire(staged.Value()).HasValue());
+        CHECK(replacement.releases.load() == 1);
+        CHECK(lifetime.TryUnload(8) == AudioExtensionUnload::Retired);
+        CHECK(old.releases.load() == 0);
+        {
+            auto original = service->RetainedRenderPort(stream);
+            REQUIRE(original.HasValue());
+            CallbackBlock output;
+            CHECK(output.Render(original.Value(), 4).availableFrames == 4);
+        }
+        REQUIRE(service->Retire(stream).HasValue());
+        CHECK(old.releases.load() == 1);
+    }
+
+    TEST_CASE("Stream providers reject non-owning aliases before initial and replacement admission", "[audio][streaming][unload]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        const std::shared_ptr<const void> alias{std::shared_ptr<const void>{}, &fixture};
+        const AudioStreamPackageSource unowned{BorrowedCallbackContext{&fixture}, &Open, alias};
+        REQUIRE(AudioStreamingService::Create(jobs, unowned).HasError());
+        auto service = Service(jobs, fixture);
+        const auto stream = service->Admit(Request()).Value();
+        REQUIRE(service->StageReplacement(stream, unowned, Request()).HasError());
+        CHECK(service->Snapshot().activeStreams == 1);
+        REQUIRE(service->Retire(stream).HasValue());
         CHECK(fixture.opens.load() == 0);
     }
 

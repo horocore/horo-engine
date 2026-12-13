@@ -54,7 +54,9 @@ namespace Horo::Physics::Detail {
     }
 
     /** @copydoc CanonicalSceneBodyBatch::Publish */
-    void CanonicalSceneBodyBatch::Publish() const noexcept {}
+    bool CanonicalSceneBodyBatch::Publish() const noexcept {
+        return false;
+    }
 
     /** @copydoc PrepareCanonicalSceneBodies */
     Result<CanonicalSceneBodyBatch> PrepareCanonicalSceneBodies(CanonicalWorldHandle, PhysicsWorldId,
@@ -132,6 +134,32 @@ namespace Horo::Physics::Detail {
     /** @copydoc ReadCanonicalSceneBodyPolicy */
     Result<PhysicsBodyDescriptor> ReadCanonicalSceneBodyPolicy(const CanonicalWorldHandle, const PhysicsWorldId, const BodyHandle) {
         return Result<PhysicsBodyDescriptor>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
+    }
+
+    /** @copydoc PrepareCanonicalStaticTile */
+    Result<CanonicalSceneBodyBatch> PrepareCanonicalStaticTile(CanonicalWorldHandle, StaticTilePlan &) {
+        return Result<CanonicalSceneBodyBatch>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
+    }
+
+    /** @copydoc ConfigureCanonicalJointVelocityDrive */
+    Result<void> ConfigureCanonicalJointVelocityDrive(CanonicalWorldHandle, ConstraintHandle, std::optional<PhysicsJointVelocityDrive>) {
+        return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
+    }
+
+    /** @copydoc ConfigureCanonicalJointBreak */
+    Result<void> ConfigureCanonicalJointBreak(CanonicalWorldHandle, ConstraintHandle, std::optional<PhysicsJointBreakLimits>) {
+        return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
+    }
+
+    /** @copydoc CompleteCanonicalJointBreaks */
+    Result<void> CompleteCanonicalJointBreaks(CanonicalWorldHandle, const PhysicsFixedTickInput &, float,
+                                              std::vector<PhysicsJointBreakEvent> &, const CanonicalRetirementSink &) {
+        return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
+    }
+
+    /** @copydoc ApplyCanonicalPush */
+    Result<std::uint32_t> ApplyCanonicalPush(CanonicalWorldHandle, const Character::Detail::CharacterPushFrame &, std::uint32_t, float) {
+        return Result<std::uint32_t>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
     }
 
     /** @copydoc ReadCanonicalSceneBodyReconciliation */

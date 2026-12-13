@@ -69,6 +69,7 @@ namespace Horo::Audio {
         std::atomic<std::uint64_t> underrunCallbacks{};
         std::atomic<std::uint64_t> decodeNanoseconds{}; /**< Serialized worker writes; control observes atomically. */
         std::uint64_t fillSubmissionRejections{};       /**< Control-owned scheduler rejection count. */
+        std::uint64_t liveCapacityRejectedFrames{};     /**< Control-owned rejected live input, in complete frames. */
         bool schedulerRejected{};
         std::atomic<bool> stopped{false};
         bool failed{};
@@ -97,6 +98,8 @@ namespace Horo::Audio {
         [[nodiscard]] static bool ValidSamples(std::span<const AudioSample> samples) noexcept;
         /** @brief Publishes a validated bounded block from the slot's sole producer. */
         void PublishBlock(std::uint64_t written, AudioStreamDecodedBlock progress, std::span<const AudioSample> samples) noexcept;
+        /** @brief Accounts for a whole live block refused on the control lane, including any prefix that would fit. */
+        void RecordLiveCapacityRejection(std::uint64_t frames) noexcept;
         /** @brief Scrubs queued live PCM after the callback and producer have detached. */
         void ScrubLivePcm() noexcept;
 

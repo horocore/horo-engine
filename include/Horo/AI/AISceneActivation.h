@@ -28,6 +28,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -276,7 +277,7 @@ namespace Horo::AI {
         /** @brief Stages exact spatial authority while the whole Scene aggregate is still private. */
         [[nodiscard]] Result<void> PreparePerception(const Runtime::RuntimeSceneView &scene, const AiScenePerceptionActivationInput &input);
 
-        AiSceneRuntime *runtime_{};
+        AiSceneRuntime *const runtime_;
         AiSceneActivationBinding binding_;
         std::unique_ptr<Detail::PerceptionGroupPublication> perception_;
         std::shared_ptr<Detail::AiSceneRuntimeState> state_;
@@ -371,7 +372,9 @@ namespace Horo::AI {
     /**
      * @brief Owner-thread AI runtime bound to one exact RuntimeScene publication.
      * @details All active state is detached before publication. Handles include an AI incarnation and never outlive replacement,
-     * destruction, or shutdown. Disable retires owned task work before clearing blackboard and capability state.
+     * destruction, or shutdown. Creation binds the simulation owner thread, including through moves. Live operations reject
+     * other threads before accessing Scene state. Destroy the runtime and its activation candidates on the owner thread.
+     * Disable retires owned task work before clearing blackboard and capability state.
      */
     class AiSceneRuntime final {
     public:
@@ -389,7 +392,7 @@ namespace Horo::AI {
                                                            AiSceneCookedDecisionExecution decisionExecution);
 
         /** @brief Issues weak access to this exact publication on its simulation safe-point thread.
-         * @return Empty/unavailable access when inactive; replacement permanently invalidates retained access. */
+         * @return Empty/unavailable access on another thread or when inactive; replacement invalidates retained access. */
         [[nodiscard]] AiRuntimeCapability CapabilityAtSafePoint() const;
 
         AiSceneRuntime(const AiSceneRuntime &) = delete;
@@ -400,7 +403,7 @@ namespace Horo::AI {
 
         /**
          * @brief Prepares the complete AI population for one RuntimeScene activation.
-         * @param binding Exact AI and RuntimeScene incarnation pair.
+         * @param binding Exact AI and RuntimeScene incarnation pair. The AI incarnation must advance on each publication.
          * @param agents Typed entity-owned component values.
          * @param descriptors Immutable controller descriptor catalog.
          * @return Detached candidate; active state is unchanged on any failure.
@@ -500,7 +503,7 @@ namespace Horo::AI {
                                                              const PerceptionSpatialBroadphase &spatial, std::uint64_t tick,
                                                              Duration fixedStep, const PerceptionEventFeed &events);
 
-        /** @brief Reads owned memory for one exact existing recipient, filtering stale subjects and emitters.
+        /** @brief Reads owned memory for one exact existing recipient under current subject and emitter visibility policy.
          * @param scene Current Scene publication. @param recipient Exact recipient entity generation.
          * @return Bounded snapshot, the original provider error for a suspended recipient, or a typed unavailable/stale error.
          */
@@ -522,6 +525,34 @@ namespace Horo::AI {
          */
         [[nodiscard]] Result<void> ActivateCookedDecisionsAtSafePoint(AiSceneCookedDecisionExecution execution);
 
+        /** @brief Installs the immutable controller catalog used by reloadable Scene and structural activation.
+         * @param descriptors Complete authored controller catalog for this runtime.
+         * @return Success or typed refusal, leaving the runtime unconfigured on failure.
+         * @pre Owner lane, before the first Scene preparation, with deterministic cooked execution configured.
+         * @details Pass empty descriptor spans to activation and structural adapters in this mode. This mode
+         * excludes restore, Perception, reduced populations, query tasks, learned policies and external intents.
+         */
+        [[nodiscard]] Result<void> UseCookedControllerCatalogAtSafePoint(std::vector<AiControllerDescriptor> descriptors);
+
+        /** @brief Pins the exact plan currently published by the owned controller catalog.
+         * @param controller Catalog identity to read.
+         * @return The current immutable plan, or empty when no owned publication or matching plan exists.
+         * @pre Call on the Scene owner lane. */
+        [[nodiscard]] std::shared_ptr<const CookedDecisionPlan> ReadCookedControllerPlanAtSafePoint(
+            ControllerTypeId controller) const noexcept;
+
+        /** @brief Atomically renews an exact controller's cooked plan for current and future Scene agents.
+         * @param scene Exact current published Scene.
+         * @param controller Catalog identity whose plan is being replaced.
+         * @param previous Exact expected catalog plan.
+         * @param replacement New plan of the same kind, root, schema, provider generation and capabilities.
+         * @return Success or typed rejection preserving the current catalog, Blackboard and task registrations.
+         * @pre Owner lane, at a completed deterministic tick boundary, with the owned catalog configured.
+         */
+        [[nodiscard]] Result<void> ReplaceCookedControllerAtSafePoint(const Runtime::RuntimeSceneView &scene, ControllerTypeId controller,
+                                                                      std::shared_ptr<const CookedDecisionPlan> previous,
+                                                                      std::shared_ptr<const CookedDecisionPlan> replacement);
+
         /** @brief Replaces one budgeted cooked decision at the owner's completed tick boundary.
          * @param agent Exact active Scene agent generation.
          * @param previous Exact currently published cooked plan and image owner.
@@ -532,6 +563,9 @@ namespace Horo::AI {
          * retires active nodes with PlanReplaced and restarts the root. A schema migration stages a new Blackboard and revokes
          * the previous read, write and task reservation leases at publication. Agents with separate live task or sensing
          * authorities require coordinated Scene replacement for a schema migration. All other accepted closures restart as a unit.
+         * An owned reloadable controller catalog requires the controller-wide replacement operation instead.
+         * Consume or discard pending Scene trace or replay evidence before replacing a plan. Provider callbacks
+         * cannot arm new evidence during replacement.
          * @pre Actual Scene owner lane, before the first evaluation or after the current intent dispatch. */
         [[nodiscard]] Result<void> ReplaceCookedDecisionAtSafePoint(AgentHandle agent, std::shared_ptr<const CookedDecisionPlan> previous,
                                                                     std::shared_ptr<const CookedDecisionPlan> replacement,
@@ -619,7 +653,13 @@ namespace Horo::AI {
          * Scheduler budgets, callbacks and evaluation order are unchanged. */
         [[nodiscard]] Result<void> ArmDecisionReplayAtSafePoint(AgentHandle agent, std::uint64_t tick) const;
 
-        /** @brief Arms the same bounded evidence for inspection, including decisions backed by a local policy model. */
+        /** @brief Arms a bounded read-only trace for the next scheduled cooked Decision tick.
+         * @param agent Exact active Scene agent generation selected by the host.
+         * @param tick Next fixed tick, or the initial positive tick before scheduling starts.
+         * @return Success or typed owner, phase, capacity or plan failure.
+         * @details Supports deterministic and best-effort Decisions, including local policy models. A deferred or
+         *          skipped evaluation produces no trace. This starts no work and confers no canonical replay authority.
+         */
         [[nodiscard]] Result<void> ArmDecisionTraceAtSafePoint(AgentHandle agent, std::uint64_t tick) const;
 
         /** @brief Drops an unconsumed replay arm or observation on the simulation owner.
@@ -687,14 +727,27 @@ namespace Horo::AI {
         [[nodiscard]] Result<AiAgentRuntimeRecord> Find(AgentHandle agent) const;
         /** @brief Returns the exact active AI/Scene binding. */
         [[nodiscard]] Result<AiSceneActivationBinding> ActiveBinding() const;
+        /** @brief Returns the active binding only for the current Scene and its stored owner incarnation. */
+        [[nodiscard]] Result<AiSceneActivationBinding> ActiveBinding(const Runtime::RuntimeSceneView &scene) const;
 
-        /** @brief Cancels owned work and closes admission; retained external snapshots remain valid. */
+        /** @brief Bounds a detached structural addition batch by the currently available canonical agent slots.
+         * @param requested Maximum number of additions the Scene host would propose without retiring any current owners.
+         * @return The admitted capacity limit or a typed unavailable-owner failure.
+         * @details Includes never-used and recyclable retired slots. Existing owners reserve their slots regardless of scheduler
+         * registration or activation state. Consumes no slots, invokes no callbacks and does not replace transaction validation.
+         * @pre Call on the active Scene's simulation owner lane.
+         */
+        [[nodiscard]] Result<std::size_t> LimitStructuralAdditionsAtSafePoint(std::size_t requested) const;
+
+        /** @brief Cancels owned work and closes admission; retained external snapshots remain valid.
+         * @details A call from another thread leaves shutdown to the simulation owner.
+         */
         void BeginShutdown() noexcept;
 
         /** @brief Creates an explicit owner-lane adapter for atomic entity-group additions and retirement.
          * @param descriptors Immutable controller catalog copied into the owned adapter.
          * @param perception Optional host-owned atomic endpoint publication.
-         * @return Adapter borrowing this runtime, which must outlive the Scene service using it.
+         * @return Adapter borrowing this runtime, which must outlive the Scene service using it, or null on another thread.
          * @details Preparation never replaces existing agents/tasks. Detached candidates retain their publication
          * across shutdown and reject publication after any owner mutation. Public C++ consumers must rebuild.
          */
@@ -715,13 +768,14 @@ namespace Horo::AI {
             std::function<Result<Math::WorldCoordinate64>(const Runtime::RuntimeSceneView &, Runtime::EntityRef)> positions,
             std::optional<AiScenePerceptionGroupInput> perception = std::nullopt);
 
-        /** @brief Reports whether the runtime rejects new activation and safe-point operations. */
-        [[nodiscard]] constexpr bool IsShutdown() const noexcept {
-            return shutdown_;
+        /** @brief Reports whether the runtime rejects new activation and safe-point operations on the calling thread. */
+        [[nodiscard]] bool IsShutdown() const noexcept {
+            return !IsOwnerThread() || shutdown_;
         }
 
     private:
         friend class AiSceneActivationCandidate;
+        friend class AiSceneActivationParticipant;
         friend class Detail::AiSceneStructuralParticipant;
 
         struct PerceptionPollWindow;
@@ -742,6 +796,15 @@ namespace Horo::AI {
                                                           std::span<DecisionActiveTask> output) const;
 
         explicit AiSceneRuntime(AiSceneRuntimeSettings settings, std::optional<AiSceneCookedDecisionExecution> execution) noexcept;
+
+        /** @brief Tests immutable owner identity before accessing live publication storage. */
+        [[nodiscard]] bool IsOwnerThread() const noexcept {
+            return std::this_thread::get_id() == owner_;
+        }
+
+        /** @brief Captures one base agent while omitting its exact admitted transient projection. */
+        [[nodiscard]] static Result<AiAgentCanonicalState> CaptureCanonicalAgent(const Detail::AgentRuntimeState &slot,
+                                                                                 Runtime::RuntimeSceneView scene);
 
         /** @brief Stages one exact Scene-owned execution and exclusive task interval without publishing the cursor. */
         [[nodiscard]] Result<AiScheduledDecisionRegistration> PrepareCookedDecisionRegistration(
@@ -766,17 +829,20 @@ namespace Horo::AI {
             AiSceneActivationBinding binding, std::span<const AiSceneAgentDescriptor> agents,
             std::span<const AiControllerDescriptor> descriptors, const Detail::SceneRestoreInput *restore);
 
-        [[nodiscard]] Result<void> ValidateCandidate(const AiSceneActivationBinding &binding) const;
+        [[nodiscard]] Result<void> ValidateCandidate(const AiSceneActivationBinding &binding, std::uint64_t publicationToken) const;
         [[nodiscard]] bool PublishCandidate(std::shared_ptr<Detail::AiSceneRuntimeState> &state, const AiSceneActivationBinding &binding,
                                             std::uint64_t publicationToken) noexcept;
         void ShutdownState(Detail::AiSceneRuntimeState &state) const noexcept;
         void RetirePublication(std::uint64_t publicationToken) noexcept;
 
+        const std::thread::id owner_{std::this_thread::get_id()};
         AiSceneRuntimeSettings settings_;
         std::optional<AiSceneCookedDecisionExecution> decisionExecution_;
+        std::shared_ptr<const std::vector<AiControllerDescriptor>> controllerCatalog_;
         std::shared_ptr<Detail::AiSceneRuntimeState> active_;
         std::uint64_t nextPublicationToken_{1};
-        std::uint64_t activePublicationToken_{};
+        std::uint64_t lastPublishedToken_{};
+        AiRuntimeIncarnation lastPublishedIncarnation_;
         bool shutdown_{};
     };
 

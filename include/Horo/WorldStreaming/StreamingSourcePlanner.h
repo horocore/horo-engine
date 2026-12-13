@@ -237,7 +237,7 @@ namespace Horo::WorldStreaming {
          * @brief Polls destination readiness without blocking or starting any load.
          * @param source Exact live destination registration.
          * @param revision Exact source revision; replacement makes old travel requests stale.
-         * @param evidence Fresh immutable actual residency supplied by the authority.
+         * @param evidence Fresh authority facts. Revisions may repeat but cannot regress within a partition binding.
          * @param serviceTimeMilliseconds Current monotonic time.
          * @param maximumEvidenceAgeMilliseconds Explicit positive freshness bound.
          * @return Ready only for actual sufficient destination facts, Pending, Failed, or typed invalid/stale/lifecycle failure.

@@ -4,6 +4,10 @@ target_include_directories(HoroAudioBackendContract INTERFACE
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/audio/backend/include>")
 target_link_libraries(HoroAudioBackendContract INTERFACE HoroEngine::AudioApi)
 
+add_library(HoroAudioMiddlewareOutput STATIC audio/backend/AudioMiddlewareOutput.cpp)
+target_compile_features(HoroAudioMiddlewareOutput PUBLIC cxx_std_20)
+target_link_libraries(HoroAudioMiddlewareOutput PUBLIC HoroAudioBackendContract HoroEngine::AudioMetrics)
+
 add_library(HoroAudioCaptureBuffer STATIC
         audio/capture/AudioCaptureBuffer.cpp
         audio/capture/AudioCaptureMonitor.cpp)

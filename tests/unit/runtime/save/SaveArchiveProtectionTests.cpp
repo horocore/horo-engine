@@ -3,6 +3,7 @@
 #include "Horo/Runtime/Save/SaveArchiveAuthenticity.h"
 #include "Horo/Runtime/Save/SaveArchiveProtection.h"
 #include "Horo/Runtime/Save/SaveErrors.h"
+#include "SaveArchiveReaderTestHelpers.h"
 
 #include <algorithm>
 #include <array>
@@ -10,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,16 +44,20 @@ namespace {
     class MockProvider final : public SaveArchiveProtectionProvider {
     public:
         std::array<std::uint8_t, 16> Id() const noexcept override {
+            callbacksSuppressed &= Log::DiagnosticsSuppressed();
             return Identity().providerId;
         }
 
         SaveProtectionCapabilities Capabilities() const noexcept override {
+            callbacksSuppressed &= Log::DiagnosticsSuppressed();
             return capabilities;
         }
 
         Result<SaveProtectedArchive> Seal(std::array<std::uint8_t, 16>, std::span<const std::byte>, std::span<const std::byte>) override {
             ++sealCalls;
             CheckProviderDiagnosticScope();
+            if (throwFailure)
+                throw std::runtime_error("private-token-must-not-escape");
             if (failure != nullptr)
                 return Result<SaveProtectedArchive>::Failure(MakeError(*failure, "private-token-must-not-escape"));
             return Result<SaveProtectedArchive>::Success(Protected());
@@ -60,13 +66,18 @@ namespace {
         Result<std::vector<std::byte>> Open(const SaveProtectedArchive &, std::span<const std::byte>) override {
             ++openCalls;
             CheckProviderDiagnosticScope();
+            if (throwFailure)
+                throw std::runtime_error("private-token-must-not-escape");
             if (failure != nullptr)
                 return Result<std::vector<std::byte>>::Failure(MakeError(*failure, "private-token-must-not-escape"));
-            return Result<std::vector<std::byte>>::Success({std::byte{7}});
+            return Result<std::vector<std::byte>>::Success(plaintext);
         }
 
         const ErrorCodeDescriptor *failure{&SaveErrors::ProtectionAuthenticationFailed};
         SaveProtectionCapabilities capabilities{true, 12, 12, 1024};
+        std::vector<std::byte> plaintext{std::byte{7}};
+        mutable bool callbacksSuppressed{true};
+        bool throwFailure{};
         int openCalls{};
         int sealCalls{};
     };
@@ -102,6 +113,7 @@ namespace {
     class MockSignatureProvider final : public SaveArchiveSignatureProvider {
     public:
         bool SupportsEd25519() const noexcept override {
+            callbacksSuppressed &= Log::DiagnosticsSuppressed();
             return supported;
         }
 
@@ -109,18 +121,22 @@ namespace {
                             std::span<const std::byte> signature) override {
             ++verifyCalls;
             CheckProviderDiagnosticScope();
+            if (throwFailure)
+                throw std::runtime_error("private-token-must-not-escape");
             CHECK(keyId.front() == 7);
             CHECK(scope.size() == AssociatedData.size());
             CHECK(std::equal(scope.begin(), scope.end(), AssociatedData.begin(), AssociatedData.end()));
             CHECK(signature.size() == 64);
             CHECK(message.size() == std::string_view("HoroSave.Signature.v1").size() + 1 + 2 + 16 + 2 + 32);
-            if (failure)
-                return Result<void>::Failure(MakeError(SaveErrors::ProtectionAuthenticationFailed, "private-token-must-not-escape"));
+            if (failure != nullptr)
+                return Result<void>::Failure(MakeError(*failure, "private-token-must-not-escape"));
             return Result<void>::Success();
         }
 
+        mutable bool callbacksSuppressed{true};
+        bool throwFailure{};
         bool supported{true};
-        bool failure{true};
+        const ErrorCodeDescriptor *failure{&SaveErrors::ProtectionAuthenticationFailed};
         int verifyCalls{};
     };
 }  // namespace
@@ -246,7 +262,7 @@ TEST_CASE("Save signature verification precedes archive metadata decode and sani
     CheckCode(failed.ErrorValue(), SaveErrors::ProtectionAuthenticationFailed);
     CHECK(provider.verifyCalls == 1);
 
-    provider.failure = false;
+    provider.failure = nullptr;
     auto admitted = AdmitSignedSaveArchive(SignedFixture(true), SaveSignaturePolicy::Required, AssociatedData, &provider, reader);
     REQUIRE(admitted.HasError());
     CHECK(admitted.ErrorValue().code.Value() == SaveErrors::ArchiveContentHashMismatch.code.Value());
@@ -265,4 +281,109 @@ TEST_CASE("Save signature admission rejects missing verifier and unsupported cap
     REQUIRE(unsupported.HasError());
     CheckCode(unsupported.ErrorValue(), SaveErrors::ProtectionUnsupported);
     CHECK(provider.verifyCalls == 0);
+}
+
+TEST_CASE("Save protection never treats an unverified signature as unsigned local data", "[runtime][save]") {
+    const auto bytes = ArchiveReaderTest::MakeArchive().bytes;
+    const auto signedBytes = ArchiveReaderTest::Signed(bytes);
+    SaveArchiveReader reader;
+    const auto noAuthority = SaveSignatureAdmission{}.Admit(bytes, reader, bytes.size());
+    REQUIRE(noAuthority.HasError());
+    CheckCode(noAuthority.ErrorValue(), SaveErrors::ProtectionInvalid);
+    REQUIRE(AdmitUnencryptedLocalSaveArchive(bytes, SaveProtectionPolicy::UnencryptedLocal, reader).HasValue());
+    auto local = AdmitUnencryptedLocalSaveArchive(signedBytes, SaveProtectionPolicy::UnencryptedLocal, reader);
+    CHECK(local.HasError());
+    if (local.HasError())
+        CheckCode(local.ErrorValue(), SaveErrors::SignatureDisallowed);
+
+    MockProvider provider;
+    provider.failure = nullptr;
+    provider.plaintext = bytes;
+    REQUIRE(AdmitProtectedSaveArchive(Protected(), Identity(), AssociatedData, &provider, reader).HasValue());
+    provider.plaintext = signedBytes;
+    auto opened = AdmitProtectedSaveArchive(Protected(), Identity(), AssociatedData, &provider, reader);
+    REQUIRE(opened.HasError());
+    CheckCode(opened.ErrorValue(), SaveErrors::SignatureDisallowed);
+}
+
+TEST_CASE("Save protection suppresses provider discovery diagnostics and contains provider exceptions", "[runtime][save]") {
+    SaveArchiveReader reader;
+    MockProvider provider;
+    MockSignatureProvider verifier;
+    SECTION("Seal") {
+        provider.throwFailure = true;
+        const auto result = ProtectSaveArchive(AssociatedData, Identity(), AssociatedData, &provider);
+        REQUIRE(result.HasError());
+        CheckCode(result.ErrorValue(), SaveErrors::ProtectionUnavailable);
+    }
+    SECTION("Open") {
+        provider.throwFailure = true;
+        const auto result = AdmitProtectedSaveArchive(Protected(), Identity(), AssociatedData, &provider, reader);
+        REQUIRE(result.HasError());
+        CheckCode(result.ErrorValue(), SaveErrors::ProtectionUnavailable);
+    }
+    SECTION("Verify") {
+        verifier.throwFailure = true;
+        const auto result = AdmitSignedSaveArchive(SignedFixture(true), SaveSignaturePolicy::Optional, AssociatedData, &verifier, reader);
+        REQUIRE(result.HasError());
+        CheckCode(result.ErrorValue(), SaveErrors::ProtectionUnavailable);
+    }
+    SECTION("Unavailable capabilities") {
+        verifier.supported = false;
+        provider.capabilities.authenticatedEncryption = false;
+        REQUIRE(AdmitProtectedSaveArchive(Protected(), Identity(), AssociatedData, &provider, reader).HasError());
+        REQUIRE(AdmitSignedSaveArchive(SignedFixture(true), SaveSignaturePolicy::Optional, AssociatedData, &verifier, reader).HasError());
+    }
+    CHECK(provider.callbacksSuppressed);
+    CHECK(verifier.callbacksSuppressed);
+    CHECK_FALSE(Log::DiagnosticsSuppressed());
+}
+
+TEST_CASE("Save protection composes outer authentication and independent host signature policy", "[runtime][save]") {
+    const auto bytes = ArchiveReaderTest::MakeArchive().bytes;
+    const auto signedBytes = ArchiveReaderTest::Signed(bytes);
+    SaveArchiveReader reader;
+    MockProvider provider;
+    MockSignatureProvider verifier;
+    SaveSignatureAdmission admission{SaveSignaturePolicy::Required, AssociatedData, &verifier};
+    const auto open = [&] {
+        return AdmitProtectedSaveArchive(Protected(), Identity(), AssociatedData, &provider, reader, {}, admission);
+    };
+    provider.plaintext = signedBytes;
+    auto denied = open();
+    REQUIRE(denied.HasError());
+    CheckCode(denied.ErrorValue(), SaveErrors::ProtectionAuthenticationFailed);
+    CHECK(verifier.verifyCalls == 0);
+
+    provider.failure = nullptr;
+    provider.plaintext = bytes;
+    auto unsignedInput = open();
+    REQUIRE(unsignedInput.HasError());
+    CheckCode(unsignedInput.ErrorValue(), SaveErrors::SignatureRequired);
+    CHECK(verifier.verifyCalls == 0);
+    admission.policy = SaveSignaturePolicy::Optional;
+    REQUIRE(open().HasValue());
+    provider.plaintext = signedBytes;
+    for (const auto *failure :
+         {&SaveErrors::ProtectionKeyRevoked, &SaveErrors::ProtectionKeyRotated, &SaveErrors::ProtectionAuthenticationFailed}) {
+        verifier.failure = failure;
+        const auto rejected = open();
+        REQUIRE(rejected.HasError());
+        CheckCode(rejected.ErrorValue(), *failure);
+    }
+    verifier.failure = nullptr;
+    admission.policy = SaveSignaturePolicy::Required;
+    REQUIRE(open().HasValue());
+    REQUIRE(AdmitUnencryptedLocalSaveArchive(signedBytes, SaveProtectionPolicy::UnencryptedLocal, reader, admission).HasValue());
+    CHECK(verifier.verifyCalls == 5);
+    provider.plaintext.at(SaveArchivePreambleByteLength) ^= std::byte{1};
+    const auto modified = open();
+    REQUIRE(modified.HasError());
+    CheckCode(modified.ErrorValue(), SaveErrors::ArchiveContentHashMismatch);
+    CHECK(verifier.verifyCalls == 6);
+    admission.trustedScope = {};
+    auto missingScope = open();
+    REQUIRE(missingScope.HasError());
+    CheckCode(missingScope.ErrorValue(), SaveErrors::ProtectionInvalid);
+    CHECK(verifier.verifyCalls == 6);
 }

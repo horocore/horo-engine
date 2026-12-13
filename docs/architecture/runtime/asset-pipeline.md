@@ -382,6 +382,13 @@ Import is triggered by:
 - MCP: `import_asset` tool
 - project open / asset discovery scan
 
+Each queued item has its own preparation revision. New attempts and changed
+settings discard that item's old source facts, diagnostics, progress and
+payload. A late provider callback cannot publish after a settings change,
+even if the user restores the previous values. The worker receives
+`asset.import.superseded`. Adding files revokes commit readiness until
+all items are prepared, preserving unrelated completed items.
+
 ### Importer Interface
 
 `HoroEngine::Assets` owns import, reimport and source preview, including the
@@ -1888,7 +1895,11 @@ replace `current.json`, or relax digest and envelope verification on a later hit
 
 ## Errors And Diagnostics
 
-Import and cook errors are surfaced as structured diagnostics:
+Import and cook errors surface as structured diagnostics. When an importer
+or cooker throws, the owning operation reports `asset.import.provider_failed`
+or `asset.cook.cooker_failed` with source context. Raw exception text stays
+out of job results, import snapshots and build output. Providers should return
+typed errors with actionable diagnostics for expected failures.
 
 The current asset cook service also publishes typed `BuildOutputStore` records
 under one session and, when operation admission succeeds, one `OperationId`.

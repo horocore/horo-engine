@@ -47,10 +47,22 @@ namespace Horo::Editor {
     [[nodiscard]] GameDecisionProblemAction DrawGameDecisionProblem(const GameDecisionProblemView &view, bool canRequestAction,
                                                                     const GameInspectionDrawContext &context);
 
+    /** @brief Draws the active Scene's read-only policy in a bounded disclosure independent of agent selection.
+     * @param policy Current Scene policy. @param context Borrowed message catalog and fonts.
+     */
+    void DrawGameAiPolicy(const EditorPlayAiPolicy &policy, const GameInspectionDrawContext &context);
+
+    /** @brief The exact reload capability and status projected for this Game inspection draw. */
+    struct GameDecisionReloadView final {
+        const EditorPlayDecisionReloadRequest *request{};
+        const EditorPlayDecisionReloadOutcome *outcome{};
+    };
+
     /** @brief Visibility evidence and optional debugger command from one inspection draw. */
     struct GameAgentInspectionResult final {
         std::optional<AI::AgentHandle> visibleAgent;          /**< Exact generation whose inspector child was visible. */
         std::optional<EditorPlayDecisionDebugCommand> action; /**< The first admitted control activated this frame. */
+        std::optional<EditorPlayDecisionReloadRequest> reload;
     };
 
     /** @brief Owns transient Game Play inspection preferences for one panel instance. */
@@ -61,11 +73,12 @@ namespace Horo::Editor {
          * @param debug Debug state, if available. Only the exact visible agent generation may use it.
          * @param canRequestAction Whether the host's command slot is still available.
          * @param context Borrowed message catalog and fonts.
-         * @return Exact visibility evidence and at most one debugger command.
+         * @param reload Borrowed capability and status for the current reloadable selection.
+         * @return Exact visibility evidence and at most one Decision command.
          */
         [[nodiscard]] GameAgentInspectionResult Draw(std::span<const EditorPlayAgentInspection> history,
                                                      const EditorPlayDecisionDebugState *debug, bool canRequestAction,
-                                                     const GameInspectionDrawContext &context);
+                                                     const GameInspectionDrawContext &context, GameDecisionReloadView reload = {});
 
     private:
         AI::AgentHandle inspectedAgent_;

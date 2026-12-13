@@ -29,6 +29,7 @@ namespace Horo::Tests::OpenXR {
         XrResult failureResult{XR_ERROR_RUNTIME_FAILURE};
         std::string_view absent;
         std::string_view instanceDispatchAbsent;
+        std::string_view malformedDispatch;
         PFN_xrGetInstanceProcAddr resolveExtra{};
         std::vector<std::string_view> calls;
         std::vector<std::string> enabledExtensions;
@@ -161,7 +162,7 @@ namespace Horo::Tests::OpenXR {
             const auto result = Record("destroy-instance");
             if (active->failInstanceRetirement)
                 return XR_ERROR_RUNTIME_FAILURE;
-            if (XR_SUCCEEDED(result))
+            if (result == XR_SUCCESS)
                 --active->liveInstances;
             return result;
         }
@@ -192,7 +193,7 @@ namespace Horo::Tests::OpenXR {
             const auto result = Record("destroy-session");
             if (active->failRetirement)
                 return XR_ERROR_RUNTIME_FAILURE;
-            if (XR_SUCCEEDED(result))
+            if (result == XR_SUCCESS)
                 --active->liveSessions;
             return result;
         }
@@ -220,7 +221,7 @@ namespace Horo::Tests::OpenXR {
             if (entry == dispatch.end())
                 return active->resolveExtra ? active->resolveExtra(instance, name, function) : XR_ERROR_FUNCTION_UNSUPPORTED;
             *function = entry->function;
-            return XR_SUCCESS;
+            return active->malformedDispatch == name ? XR_TIMEOUT_EXPIRED : XR_SUCCESS;
         }
     };
 

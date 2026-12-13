@@ -1,3 +1,4 @@
+#include "Horo/Runtime/Ui/UiCanvasSpace.h"
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "Horo/Runtime/Ui/UiLayout.h"
 
@@ -645,6 +646,11 @@ namespace Horo::Runtime::Ui {
             REQUIRE(baseline.HasValue());
             REQUIRE(baseline.Value().Get(text).Value().measurement.desired.width == 128);
             const auto imageCalls = provider.imageCalls;
+            SECTION("Scale changes in the current reading direction") {}
+            SECTION("Scale and reading direction change together") {
+                request.inlineDirection = UiLayoutInlineDirection::RightToLeft;
+                provider.failImage = true;
+            }
             request.fontScale = {3, 2};
             const auto scaled = engine.Update(tree, request);
             REQUIRE(scaled.HasValue());
@@ -842,6 +848,13 @@ namespace Horo::Runtime::Ui {
             REQUIRE(right.HasValue());
             CHECK(right.Value().Descriptor().inlineDirection == UiLayoutInlineDirection::RightToLeft);
             CHECK(right.Value().Descriptor().interaction > left.Value().Descriptor().interaction);
+            for (const auto element : {root, group, leaf, physical}) {
+                const auto work = right.Value().Get(element).Value().work;
+                CHECK(work.HasCause(UiLayoutWorkCause::RootInputs));
+                CHECK(work.constraintResolutions == 0);
+                CHECK(work.measurements == 0);
+                CHECK(work.arrangements == 1);
+            }
             const auto groupBox = right.Value().Get(group).Value().arrangement.contentBox;
             CHECK(groupBox.origin.x == request.rootContent.extent.width - groupBox.extent.width);
             const auto leafBoxes = right.Value().Get(leaf).Value().arrangement;
@@ -1154,6 +1167,66 @@ namespace Horo::Runtime::Ui {
             REQUIRE(snapshot.Value().Get(third).Value().arrangement.contentBox.origin.x == 24);
         }
 
+        TEST_CASE("Minimum targets stay separate after main-axis margins in an inset viewport",
+                  "[runtime_ui][layout][containers][accessibility]") {
+            constexpr auto dip = UiScalarUnitsPerDip;
+            const UiCanvasDescriptor canvas{.id = Stable<UiCanvasId>(2),
+                                            .rootElement = Stable<UiElementId>(1),
+                                            .renderMode = UiRenderMode::ScreenSpaceOverlay,
+                                            .referenceResolution = {200, 200},
+                                            .scaleMode = UiScaleMode::ConstantPhysicalSize,
+                                            .presentation = {.safeArea = UiSafeAreaMode::Inset}};
+            const UiCanvasViewportEvidence viewport{{200, 200}, {192, 96}, {12, 12, 18, 18}, {1, 1}, 24};
+            const auto resolved = ResolveUiScreenCanvasWithEvidence(canvas, viewport);
+            REQUIRE(resolved.HasValue());
+            const auto extent = resolved.Value().logicalExtent;
+            REQUIRE(extent == UiCanvasLogicalExtent{85 * dip, 85 * dip});
+
+            auto tree = FlatTree();
+            const auto first = tree.Find(Stable<UiElementId>(2)).Value();
+            const auto second = tree.Find(Stable<UiElementId>(3)).Value();
+            const auto third = tree.Find(Stable<UiElementId>(4)).Value();
+            UiLayoutStyle parent;
+            parent.container.gap = 2 * dip;
+            UiLayoutStyle control;
+            control.width = control.height = UiLength::Dip(4 * dip);
+            UiLayoutEdges margin;
+            std::array<UiScalar, 3> expected{};
+            SECTION("a vertical stack reserves the full outer slot") {
+                margin = {0, 8 * dip, 0, dip};
+                expected = {8, 35, 61};
+            }
+            SECTION("a right-to-left flex row shrinks to the target floor") {
+                parent.container.kind = UiLayoutContainerKind::Flex;
+                parent.container.orientation = UiLayoutOrientation::Horizontal;
+                control.width = UiLength::Dip(32 * dip);
+                control.flex.shrink = 1;
+                margin = {8 * dip, 0, dip, 0};
+                expected = {53, 26, 0};
+            }
+            const bool row = parent.container.orientation == UiLayoutOrientation::Horizontal;
+            std::array descriptors{Descriptor(tree.Root().Value().handle, parent), Descriptor(first, control), Descriptor(second, control),
+                                   Descriptor(third, control)};
+            descriptors[1].style.margin = margin;
+            for (auto &item : std::span{descriptors}.subspan(1))
+                item.minimumInteractiveExtent = static_cast<UiScalar>(viewport.minimumControlTargetDips) * dip;
+            const auto evaluator = UiDeclarativeLayoutEvaluator::Create(descriptors);
+            REQUIRE(evaluator.HasValue());
+            auto request = Request(evaluator.Value());
+            request.rootConstraints.maximum = {extent.width, extent.height};
+            request.rootContent.extent = request.rootConstraints.maximum;
+            if (row)
+                request.inlineDirection = UiLayoutInlineDirection::RightToLeft;
+            const auto snapshot = Engine().Update(tree, request);
+            REQUIRE(snapshot.HasValue());
+            for (std::size_t index = 0; index < expected.size(); ++index) {
+                CAPTURE(index, row);
+                const auto hit = snapshot.Value().Get(descriptors[index + 1].element).Value().arrangement.hitTest;
+                CHECK(hit.extent == UiLogicalExtent{24 * dip, 24 * dip});
+                CHECK((row ? hit.origin.x : hit.origin.y) == expected[index] * dip);
+            }
+        }
+
         TEST_CASE("Declarative flex distributes positive space and wraps deterministically", "[runtime_ui][layout][containers][flex]") {
             auto tree = FlatTree();
             const auto root = tree.Root().Value().handle;
@@ -1314,6 +1387,59 @@ namespace Horo::Runtime::Ui {
             REQUIRE(snapshot.HasValue());
             REQUIRE(snapshot.Value().Get(first).Value().arrangement.contentBox == UiLogicalRect{{0, 0}, {50'000'000, 20}});
             REQUIRE(snapshot.Value().Get(second).Value().arrangement.contentBox == UiLogicalRect{{50'000'000, 0}, {50'000'000, 20}});
+        }
+
+        TEST_CASE("Grid preserves a minimum control target across bounded responsive tracks",
+                  "[runtime_ui][layout][containers][grid][accessibility]") {
+            constexpr auto dip = UiScalarUnitsPerDip;
+            auto tree = FlatTree();
+            const auto first = tree.Find(Stable<UiElementId>(2)).Value();
+            UiLayoutStyle rootStyle;
+            auto &grid = rootStyle.container;
+            grid.kind = UiLayoutContainerKind::Grid;
+            grid.columnCount = 2;
+            grid.gap = 2 * dip;
+            UiLayoutStyle control;
+            control.grid.columnSpan = control.grid.rowSpan = 2;
+            control.width = control.height = UiLength::Dip(4 * dip);
+            control.margin.left = control.margin.bottom = 2 * dip;
+            UiScalar expected = 24 * dip;
+            UiScalar floor = 24 * dip;
+            SECTION("the remaining auto track can satisfy the floor") {
+                grid.columns[0].maximum = UiLength::Percent(dip / 8);
+                grid.rows[1].maximum = UiLength::Dip(8 * dip);
+            }
+            SECTION("a sibling lane leaves only partial room for recovery") {
+                grid.columnCount = grid.rowCount = 3;
+                grid.columns[0].maximum = grid.rows[1].maximum = UiLength::Dip(8 * dip);
+                grid.columns[2] = grid.rows[2] = UiGridTrack::Dip(38 * dip);
+                expected = 22 * dip;
+            }
+            SECTION("disabled target policy preserves the authored extent") {
+                floor = 0;
+                expected = 4 * dip;
+            }
+            SECTION("fixed lanes can still restrict the target") {
+                grid.columns[0].maximum = grid.rows[1].maximum = UiLength::Dip(8 * dip);
+                grid.columns[1] = UiGridTrack::Dip(8 * dip);
+                grid.rows[0] = UiGridTrack::Dip(8 * dip);
+                expected = 16 * dip;
+            }
+            std::array descriptors{Descriptor(tree.Root().Value().handle, rootStyle), Descriptor(first, control),
+                                   Descriptor(tree.Find(Stable<UiElementId>(3)).Value(), {}),
+                                   Descriptor(tree.Find(Stable<UiElementId>(4)).Value(), {})};
+            descriptors[1].minimumInteractiveExtent = floor;
+            auto evaluator = UiDeclarativeLayoutEvaluator::Create(descriptors);
+            REQUIRE(evaluator.HasValue());
+            auto request = Request(evaluator.Value());
+            request.rootConstraints.maximum = {64 * dip, 64 * dip};
+            request.rootContent.extent = request.rootConstraints.maximum;
+            auto snapshot = Engine().Update(tree, request);
+            REQUIRE(snapshot.HasValue());
+            const auto arrangement = snapshot.Value().Get(first).Value().arrangement;
+            CHECK(arrangement.borderBox.extent.width == expected);
+            CHECK(arrangement.borderBox.extent.height == expected);
+            CHECK(arrangement.hitTest == arrangement.borderBox);
         }
 
         TEST_CASE("Declarative grid resolves fractional columns, auto rows, gaps and authored placement",

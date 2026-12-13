@@ -148,6 +148,15 @@
       }
     },
     {
+      "name": "ci-network-core",
+      "inherits": "ci-network-base",
+      "binaryDir": "${sourceDir}/build/ci-network-core",
+      "cacheVariables": {
+        "HORO_NETWORK_CORE_ONLY": "ON",
+        "HORO_BUILD_NETWORK_GNS": "OFF"
+      }
+    },
+    {
       "name": "ci-network-gns",
       "inherits": "ci-network-base",
       "binaryDir": "${sourceDir}/build/ci-network-gns",
@@ -335,6 +344,11 @@
       "jobs": 2
     },
     {
+      "name": "ci-network-core",
+      "configurePreset": "ci-network-core",
+      "jobs": 2
+    },
+    {
       "name": "ci-network-gns",
       "configurePreset": "ci-network-gns",
       "targets": [
@@ -503,6 +517,17 @@
       }
     },
     {
+      "name": "ci-network-core",
+      "inherits": "ci-test-base",
+      "configurePreset": "ci-network-core",
+      "output": {
+        "outputJUnitFile": "${sourceDir}/build/ci-network-core/ctest.xml"
+      },
+      "execution": {
+        "jobs": 2
+      }
+    },
+    {
       "name": "ci-network-gns",
       "inherits": "ci-test-base",
       "configurePreset": "ci-network-gns",
@@ -550,6 +575,25 @@
       "execution": {
         "jobs": 4
       }
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "ci-network-core",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ci-network-core"
+        },
+        {
+          "type": "build",
+          "name": "ci-network-core"
+        },
+        {
+          "type": "test",
+          "name": "ci-network-core"
+        }
+      ]
     }
   ]
 }

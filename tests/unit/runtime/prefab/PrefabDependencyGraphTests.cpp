@@ -102,6 +102,39 @@ namespace Horo::Prefab {
             REQUIRE(error.code.Value() == descriptor.code.Value());
         }
 
+        TEST_CASE("Stale variant revisions identify the serialized source member without blocking authoring rebase",
+                  "[unit][prefab][dependency]") {
+            const auto variant = Asset(1);
+            const auto base = Asset(2);
+            Assets::AssetRegistry registry;
+            PublishRegistry(registry, {Record(variant, "core.prefab", "assets/variant.prefab"),
+                                       Record(base, "core.prefab", "assets/base.prefab")});
+            auto authored = Revision(2);
+            authored.projectVersion = Application::ParseHoroVersion("1.2.2").Value();
+            const auto source = Variant(variant, base, authored).SerializeCanonical().Value();
+            const auto parsed = PrefabDocument::Parse(source, Limits());
+            REQUIRE(parsed.HasValue());
+            const std::vector<PrefabDependencySource> sources{{parsed.Value(), Revision(1)}, {Concrete(base), Revision(2)}};
+            const auto stale = BuildPrefabDependencyGraph(registry.Snapshot(), sources, Limits());
+            REQUIRE(stale.HasError());
+            RequireCode(stale.ErrorValue(), PrefabErrors::DependencyRevisionMismatch);
+            REQUIRE(stale.ErrorValue().diagnostics.size() == 1);
+            const auto &note = stale.ErrorValue().diagnostics.front();
+            CHECK(note.location.source == variant.ToString());
+            CHECK(note.path == "/composition/variantAuthoredAgainst");
+            CHECK(stale.ErrorValue().message.find(base.ToString()) != std::string::npos);
+            CHECK(stale.ErrorValue().message.find(variant.ToString()) != std::string::npos);
+            CHECK(note.message.find("1.2.2") != std::string::npos);
+            CHECK(note.message.find("1.2.3") != std::string::npos);
+
+            const auto rebase = BuildPrefabDependencyGraph(registry.Snapshot(), sources, Limits(), {},
+                                                           PrefabSourceRevisionPolicy::PreserveLayerRebase);
+            REQUIRE(rebase.HasValue());
+            REQUIRE(rebase.Value().RevisionSkews().size() == 1);
+            CHECK(rebase.Value().RevisionSkews().front().authored == authored);
+            CHECK(rebase.Value().RevisionSkews().front().actual == Revision(2));
+        }
+
         TEST_CASE("Prefab dependency graph is canonical revision-pinned and deduplicated", "[unit][prefab][dependency]") {
             const Assets::AssetId outer = Asset(1);
             const Assets::AssetId nested = Asset(2);
@@ -167,6 +200,65 @@ namespace Horo::Prefab {
             const auto missingRoot = graph.DependencyClosure(std::array{Asset(99)});
             REQUIRE(missingRoot.HasError());
             RequireCode(missingRoot.ErrorValue(), PrefabErrors::DependencyUnavailable);
+        }
+
+        TEST_CASE("Missing variant bases identify the affected retained graph through deletion and recovery",
+                  "[unit][prefab][dependency][reload]") {
+            const auto outer = Asset(1);
+            const auto variant = Asset(2);
+            const auto base = Asset(3);
+            const auto mesh = Asset(4);
+            const auto unrelated = Asset(5);
+            Assets::AssetRegistry registry;
+            std::vector records{Record(outer, "core.prefab", "assets/outer.prefab"),
+                                Record(variant, "core.prefab", "assets/variant.prefab"),
+                                Record(mesh, "core.mesh", "assets/mesh.obj"),
+                                Record(unrelated, "core.prefab", "assets/unrelated.prefab"),
+                                Record(base, "core.prefab", "assets/base.prefab")};
+            PublishRegistry(registry, records);
+            const std::vector<PrefabDependencySource> sources{{Nested(outer, variant, mesh, Revision(2)), Revision(1)},
+                                                               {Variant(variant, base, Revision(3)), Revision(2)},
+                                                               {Concrete(unrelated), Revision(5)},
+                                                               {Concrete(base), Revision(3)}};
+            const auto retained = BuildPrefabDependencyGraph(registry.Snapshot(), sources, Limits());
+            REQUIRE(retained.HasValue());
+            records.pop_back();
+            auto candidate = sources;
+            const ErrorCodeDescriptor *reason = &PrefabErrors::DependencyUnavailable;
+            SECTION("the provider omitted a registered base") {
+                candidate.pop_back();
+                reason = &PrefabErrors::MissingPrefabSource;
+            }
+            SECTION("the registry and source no longer contain the base") {
+                candidate.pop_back();
+                PublishRegistry(registry, records);
+            }
+            SECTION("the registry dropped a still-captured base") {
+                PublishRegistry(registry, records);
+            }
+            const auto rejected = BuildPrefabDependencyGraph(registry.Snapshot(), candidate, Limits());
+            REQUIRE(rejected.HasError());
+            const auto &error = rejected.ErrorValue();
+            RequireCode(error, PrefabErrors::DependencyUnavailable);
+            REQUIRE(error.diagnostics.size() == 1);
+            const auto &diagnostic = error.diagnostics.front();
+            CHECK(diagnostic.code.Value() == reason->code.Value());
+            CHECK(diagnostic.message == reason->remediationHint);
+            if (candidate.size() < sources.size()) {
+                CHECK(error.message.find("VariantParent") != std::string::npos);
+                CHECK(error.message.find(variant.ToString()) != std::string::npos);
+            }
+            const auto missing = Assets::AssetId::Parse(diagnostic.location.source);
+            REQUIRE(missing.HasValue());
+            CHECK(missing.Value() == base);
+            CHECK(retained.Value().InvalidatedPrefabs(std::array{missing.Value()}) == std::vector{outer, variant, base});
+
+            records.push_back(Record(base, "core.prefab", "assets/moved/base.prefab"));
+            PublishRegistry(registry, records);
+            const auto repaired = BuildPrefabDependencyGraph(registry.Snapshot(), sources, Limits());
+            REQUIRE(repaired.HasValue());
+            CHECK(repaired.Value().RegistryRevision() != retained.Value().RegistryRevision());
+            CHECK(std::ranges::equal(repaired.Value().Edges(), retained.Value().Edges()));
         }
 
         TEST_CASE("Prefab dependency snapshots survive registry replacement without source document ownership",
@@ -259,6 +351,15 @@ namespace Horo::Prefab {
             REQUIRE(stale.HasError());
             RequireCode(stale.ErrorValue(), PrefabErrors::DependencyRevisionMismatch);
 
+            REQUIRE(stale.ErrorValue().diagnostics.size() == 1);
+            const auto &note = stale.ErrorValue().diagnostics.front();
+            CHECK(note.location.source == outer.ToString());
+            CHECK(note.path == "/composition/nestedPlacements/0/authoredAgainst");
+            CHECK(stale.ErrorValue().message.find(nested.ToString()) != std::string::npos);
+            CHECK(stale.ErrorValue().message.find("NestedPlacement 1") != std::string::npos);
+            CHECK(note.message.find(FormatSha256(Revision(9).contentDigest)) != std::string::npos);
+            CHECK(note.message.find(FormatSha256(Revision(2).contentDigest)) != std::string::npos);
+
             PrefabSourceRevision wrongProjectVersion = Revision(1);
             wrongProjectVersion.projectVersion = Application::ParseHoroVersion("1.2.4").Value();
             auto incoherent =
@@ -271,6 +372,31 @@ namespace Horo::Prefab {
                                            {PrefabDependencySource{Nested(outer, nested, mesh, Revision(2)), Revision(1)}}, Limits());
             REQUIRE(incomplete.HasError());
             RequireCode(incomplete.ErrorValue(), PrefabErrors::DependencyUnavailable);
+        }
+
+        TEST_CASE("Ambiguous prefab sources take precedence over order-dependent admission errors", "[unit][prefab][dependency]") {
+            const auto owner = Asset(1);
+            const auto base = Asset(2);
+            const auto mesh = Asset(3);
+            Assets::AssetRegistry registry;
+            PublishRegistry(registry, {Record(base, "core.prefab", "assets/prefabs/base.prefab")});
+            PrefabProjectPolicy policy;
+            policy.maximumReferencedAssets = 1;
+            const auto limits = Limits(policy);
+            std::vector<PrefabDependencySource> sources{
+                {Variant(owner, base, Revision(2)), Revision(1)},
+                {Nested(owner, base, mesh, Revision(2)), Revision(3)},
+            };
+
+            // The variant lacks a registry record and the nested source exceeds the captured limit.
+            for (const auto mode : {PrefabSourceRevisionPolicy::RequireExact, PrefabSourceRevisionPolicy::PreserveLayerRebase}) {
+                for (int order = 0; order < 2; ++order) {
+                    const auto rejected = BuildPrefabDependencyGraph(registry.Snapshot(), sources, limits, {}, mode);
+                    REQUIRE(rejected.HasError());
+                    RequireCode(rejected.ErrorValue(), PrefabErrors::DependencyGraphInvalid);
+                    std::ranges::reverse(sources);
+                }
+            }
         }
 
         TEST_CASE("Prefab dependency graph rejects duplicate sources and exhausts captured work budget transactionally",

@@ -1,0 +1,241 @@
+#include "Horo/Application/NetworkTransportPackage.h"
+
+#include "Horo/Network/NetworkErrors.h"
+
+#include <algorithm>
+#include <array>
+#include <limits>
+#include <new>
+#include <utility>
+
+namespace Horo::Application {
+    namespace {
+        namespace Net = Network;
+        namespace Pkg = Packages;
+        using namespace Net::NetworkErrors;
+        using Activation = Result<std::unique_ptr<Pkg::IPackageModuleActivation>>;
+        using FactsResult = Result<Net::NetworkTargetHostFacts>;
+        constexpr std::string_view TransportCapability = "network.transport";
+        constexpr auto BackendRole = Extensions::ExtensionModuleRole::BackendCapability;
+
+        /** @brief Require an exact native target in addition to the package resolver's SDK and engine admission. */
+        bool MatchesPlatform(const NetworkTransportPackageBinding &binding, const Pkg::PackagePlatform &installed) {
+            if (installed != binding.platform || installed.sdkAbi.empty() ||
+                (installed.architecture != "arm64" && installed.architecture != "x64"))
+                return false;
+            using enum Net::NetworkTargetPlatform;
+            return (binding.target == Linux && installed.operatingSystem == "linux") ||
+                   (binding.target == Windows && installed.operatingSystem == "windows") ||
+                   (binding.target == MacOS && installed.operatingSystem == "macos");
+        }
+
+        /** @brief This host binds one isolated contribution, never an arbitrary enabled native module. */
+        bool Matches(const NetworkTransportPackageBinding &binding, const Pkg::VerifiedPackageModule &verified) {
+            const auto &lock = verified.Package().lock;
+            const auto &module = verified.Module();
+            const auto &manifest = verified.Manifest();
+            if (lock.package != binding.package.package || lock.version != binding.package.version || binding.archive == Sha256Digest{} ||
+                lock.artifactDigest != binding.archive || verified.Package().archive->Digest() != binding.archive ||
+                verified.Descriptor().Value() != binding.descriptor.Value() || verified.Artifact().Value() != binding.artifact.Value() ||
+                !MatchesPlatform(binding, verified.Install()->Graph()->platform))
+                return false;
+            if (module.id != binding.module || module.kind != "native" || module.version != binding.moduleVersion.ToString() ||
+                module.roles.size() != 1 || module.roles.front() != BackendRole || !module.dependencies.empty() ||
+                !module.imports.empty() || !module.exports.empty() || module.requiredCapabilities.size() != 1 ||
+                module.requiredCapabilities.front() != TransportCapability || verified.Capabilities().size() != 1 ||
+                verified.Capabilities().front().Capability().value != TransportCapability)
+                return false;
+            if (manifest.contributions.size() != 1)
+                return false;
+            const auto &item = manifest.contributions.front();
+            return item.type == TransportCapability && item.id == binding.backend.id.value && item.owningModule == binding.module &&
+                   binding.provider.IsValid() && binding.backend.factory && binding.protocol.protocol.IsValid() &&
+                   binding.protocol.supportedVersions.IsValid() && binding.protocol.schemaFingerprint != 0;
+        }
+
+        /** @brief Repeated activation is idempotent only for this same admitted runtime configuration. */
+        struct RuntimeSelection final {
+            Net::NetworkProjectSettingsFingerprint project;
+            Net::NetworkProductBuildId build;
+            Net::NetworkProductCapabilityRevision productRevision;
+            Net::NetworkProjectRole role;
+            Net::ProtocolVersion protocol;
+            bool operator==(const RuntimeSelection &) const noexcept = default;
+        };
+
+        /** @brief Keep the verified generation alive through the last factory call and transport teardown. */
+        struct Registration final {
+            explicit Registration(const Pkg::VerifiedPackageModule &value) : module(value) {}
+
+            Pkg::VerifiedPackageModule module;
+            Net::TransportBackendComposition composition;
+            Net::NetworkTargetHostFacts facts;
+            std::optional<RuntimeSelection> started;
+            bool retired{};
+
+            bool Live() const noexcept {
+                return !retired && module.Activation().IsUsable();
+            }
+
+            void Withdraw() noexcept {
+                if (retired)
+                    return;
+                retired = true;
+                composition.Shutdown();
+            }
+        };
+
+        /** @brief A package receipt represents a registered adapter, independently of explicit transport activation. */
+        class Receipt final : public Pkg::IPackageModuleActivation {
+        public:
+            explicit Receipt(std::shared_ptr<Registration> value) : state_(std::move(value)) {}
+
+            ~Receipt() override {
+                Retire();
+            }
+
+            /** @copydoc Pkg::IPackageModuleActivation::IsActive */
+            bool IsActive() const noexcept override {
+                return state_ && state_->Live();
+            }
+
+            /** @copydoc Pkg::IPackageModuleActivation::Retire */
+            void Retire() noexcept override {
+                if (const auto current = state_)
+                    current->Withdraw();
+            }
+
+            /** @copydoc Pkg::IPackageModuleActivation::Finalize */
+            bool Finalize() noexcept override {
+                if (!state_)
+                    return true;
+                // Start pins this generation even when a foreign factory requests synchronous removal.
+                if (!state_->retired || state_.use_count() != 1)
+                    return false;
+                state_.reset();
+                return true;
+            }
+
+        private:
+            std::shared_ptr<Registration> state_;
+        };
+    }  // namespace
+
+    /** @brief Single owner-lane revision namespace. A draining registration prevents a second owner. */
+    struct NetworkTransportPackageHost::Impl final {
+        std::shared_ptr<const NetworkTransportPackageBinding> binding;
+        std::weak_ptr<Registration> registration;
+        std::uint64_t revision{};
+    };
+
+    /** @copydoc NetworkTransportPackageHost::NetworkTransportPackageHost */
+    NetworkTransportPackageHost::NetworkTransportPackageHost(NetworkTransportPackageBinding binding) : impl_(std::make_unique<Impl>()) {
+        impl_->binding = std::make_shared<const NetworkTransportPackageBinding>(std::move(binding));
+    }
+
+    NetworkTransportPackageHost::~NetworkTransportPackageHost() = default;
+
+    /** @copydoc NetworkTransportPackageHost::Identity */
+    std::string_view NetworkTransportPackageHost::Identity() const noexcept {
+        return "network.transport";
+    }
+
+    /** @copydoc NetworkTransportPackageHost::Supports */
+    bool NetworkTransportPackageHost::Supports(Extensions::ExtensionModuleRole role) const noexcept {
+        return role == BackendRole;
+    }
+
+    /** @copydoc NetworkTransportPackageHost::Activate */
+    Activation NetworkTransportPackageHost::Activate(const Pkg::VerifiedPackageModule &module,
+                                                     std::span<const std::shared_ptr<Pkg::IPackageModuleActivation>> dependencies,
+                                                     const CancellationToken &cancellation) {
+        if (cancellation.IsCancellationRequested() || !module.Activation().IsUsable())
+            return Activation::Failure(MakeError(TransportBackendCancelled));
+        if (!impl_->registration.expired())
+            return Activation::Failure(MakeError(TransportBackendConflict));
+        if (impl_->revision == std::numeric_limits<std::uint64_t>::max())
+            return Activation::Failure(MakeError(TransportBackendCapacityExceeded));
+        try {
+            const auto binding = impl_->binding;
+            if (!dependencies.empty() || module.Identity().host != Identity() || !Supports(module.Identity().role) ||
+                !Matches(*binding, module))
+                return Activation::Failure(MakeError(TransportBackendInvalid));
+            auto current = std::make_shared<Registration>(module);
+            const auto &approved = binding->backend;
+            auto registered =
+                current->composition.Register({approved.id, approved.hostSupported, approved.configured, approved.capabilities, [binding] {
+                return binding->backend.factory();
+            }});
+            if (registered.HasError())
+                return Activation::Failure(registered.ErrorValue());
+            if (auto sealed = current->composition.Seal(); sealed.HasError())
+                return Activation::Failure(sealed.ErrorValue());
+            const std::array mapping{Net::TransportTargetBinding{binding->provider, approved.id}};
+            const auto facts = Net::CaptureNetworkTargetHostFacts(current->composition,
+                                                                  Net::NetworkHostCapabilityRevision::Create(impl_->revision + 1).Value(),
+                                                                  binding->target, binding->roles, binding->protocol, mapping);
+            if (facts.HasError())
+                return Activation::Failure(facts.ErrorValue());
+            current->facts = facts.Value();
+            auto receipt = std::make_unique<Receipt>(current);
+            if (cancellation.IsCancellationRequested() || !current->Live())
+                return Activation::Failure(MakeError(TransportBackendCancelled));
+            impl_->registration = current;
+            ++impl_->revision;
+            return Activation::Success(std::move(receipt));
+        } catch (const std::bad_alloc &) {
+            return Activation::Failure(MakeError(TransportBackendCapacityExceeded));
+        }
+    }
+
+    /** @copydoc NetworkTransportPackageHost::Facts */
+    FactsResult NetworkTransportPackageHost::Facts() const {
+        const auto current = impl_->registration.lock();
+        if (!current || !current->Live())
+            return FactsResult::Failure(MakeError(TransportBackendUnavailable));
+        return FactsResult::Success(current->facts);
+    }
+
+    /** @copydoc NetworkTransportPackageHost::Status */
+    Net::TransportBackendStatus NetworkTransportPackageHost::Status() const noexcept {
+        const auto current = impl_->registration.lock();
+        if (!current || !current->Live())
+            return {};
+        return current->composition.Status(impl_->binding->backend.id).Value();
+    }
+
+    /** @copydoc NetworkTransportPackageHost::Start */
+    Result<void> NetworkTransportPackageHost::Start(const Net::NetworkProjectSettings &project,
+                                                    const Net::NetworkProductCapabilityManifest &product,
+                                                    const Net::NetworkTargetPackageInventory &inventory,
+                                                    Net::NetworkTargetRequirements requirements, Net::NetworkTargetSelection selection) {
+        const auto current = impl_->registration.lock();
+        const auto binding = impl_->binding;
+        if (!current || !current->Live() || selection.provider != binding->provider ||
+            selection.expectedHostRevision != current->facts.revision)
+            return Result<void>::Failure(MakeError(TransportBackendUnavailable));
+        if (!Net::AssessNetworkTarget(project, product, inventory, current->facts, requirements, selection).Admitted())
+            return Result<void>::Failure(MakeError(NetworkTargetManifestInvalid));
+        const auto packaged = std::span{product.providers}.first(product.providerCount);
+        const auto found = std::ranges::find(packaged, selection.provider, &Net::NetworkPackagedTransport::id);
+        if (found == packaged.end() || found->capabilities != binding->backend.capabilities)
+            return Result<void>::Failure(MakeError(NetworkTargetManifestInvalid));
+        const RuntimeSelection requested{project.Fingerprint(), product.build, product.revision, selection.role, selection.protocolVersion};
+        if (current->started && *current->started != requested)
+            return Result<void>::Failure(MakeError(TransportBackendConflict));
+        const auto &module = current->module;
+        const auto use = module.Capabilities().front().AcquireUse(module.Manifest().id, module.Module().id, module.Identity().generation);
+        if (use.HasError())
+            return Result<void>::Failure(use.ErrorValue());
+        if (auto selected = current->composition.Select(binding->backend.id); selected.HasError())
+            return selected;
+        auto started = current->composition.Activate();
+        if (!current->Live() || !use.Value().IsUsable()) {
+            current->Withdraw();
+            return Result<void>::Failure(MakeError(TransportBackendCancelled));
+        }
+        if (started.HasValue())
+            current->started = requested;
+        return started;
+    }
+}  // namespace Horo::Application

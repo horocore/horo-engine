@@ -135,6 +135,9 @@ namespace Horo::Assets {
         }
 
         [[nodiscard]] Result<Detail::RegistryJson> ParseStrictJson(const std::string &contents, const ErrorCodeDescriptor &descriptor) {
+            // The JSON lexer treats a raw NUL as EOF even when the supplied buffer continues.
+            if (contents.find('\0') != std::string_view::npos)
+                return Result<Detail::RegistryJson>::Failure(Failure(descriptor, "Registry JSON contains a raw NUL byte."));
             Detail::RegistryJsonValidation validation;
             if (!Json::sax_parse(contents, &validation))
                 return Result<Detail::RegistryJson>::Failure(Failure(descriptor, validation.ErrorMessage()));

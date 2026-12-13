@@ -10,6 +10,12 @@
 
 namespace Horo::Network {
     namespace {
+        /** @brief Avoid wrapping long transmission or propagation delays into an earlier tick. */
+        [[nodiscard]] std::uint64_t AddDelay(const std::uint64_t tick, const std::uint64_t delay) noexcept {
+            constexpr auto last = std::numeric_limits<std::uint64_t>::max();
+            return delay > last - tick ? last : tick + delay;
+        }
+
         [[nodiscard]] bool ValidRate(const std::uint16_t value) noexcept {
             return value <= 10'000;
         }
@@ -107,7 +113,25 @@ namespace Horo::Network {
         return rate != 0 && NextRandom() % 10'000U < rate;
     }
 
-    std::uint64_t DeterministicTransport::DeliveryTick() noexcept {
+    DeterministicTransport::Transmission DeterministicTransport::LastTransmission(const ConnectionHandle connection) const noexcept {
+        Transmission latest{tick_};
+        if (descriptor_.mode != DeterministicTransportMode::Simulated || descriptor_.scenario.bandwidthBytesPerTick == 0)
+            return latest;
+        // Pending deliveries own their reservations. Removing stale or replaced work releases its tail automatically.
+        for (std::size_t index = 0; index < descriptor_.maximumScheduledDeliveries; ++index) {
+            const auto &delivery = deliveries_[index];
+            if (!delivery.occupied || delivery.connection != connection)
+                continue;
+            const auto &candidate = delivery.transmission;
+            if (candidate.tick > latest.tick || (candidate.tick == latest.tick && candidate.bytesUsed > latest.bytesUsed))
+                latest = candidate;
+        }
+        return latest;
+    }
+
+    std::uint64_t DeterministicTransport::DeliveryTick(Transmission &transmission, const std::size_t bytes) noexcept {
+        if (descriptor_.mode != DeterministicTransportMode::Simulated)
+            return tick_;
         const auto &scenario = descriptor_.scenario;
         std::uint64_t delay = scenario.latencyTicks;
         if (scenario.jitterTicks != 0) {
@@ -120,7 +144,20 @@ namespace Horo::Network {
         }
         if (Draw(scenario.reorderPerTenThousand))
             ++delay;
-        return tick_ > std::numeric_limits<std::uint64_t>::max() - delay ? std::numeric_limits<std::uint64_t>::max() : tick_ + delay;
+        const auto rate = scenario.bandwidthBytesPerTick;
+        if (rate == 0)
+            return AddDelay(tick_, delay);
+
+        // Reserve wire time independently of propagation. Even zero-latency packets first drain on the next tick.
+        const auto available = rate - std::min(rate, transmission.bytesUsed);
+        if (bytes <= available) {
+            transmission.bytesUsed += static_cast<std::uint32_t>(bytes);
+        } else {
+            const auto remaining = bytes - available;
+            transmission.tick = AddDelay(transmission.tick, 1 + (remaining - 1) / rate);
+            transmission.bytesUsed = static_cast<std::uint32_t>(1 + (remaining - 1) % rate);
+        }
+        return AddDelay(transmission.tick, std::max<std::uint64_t>(1, delay));
     }
 
     std::size_t DeterministicTransport::DeliveryCapacity() const noexcept {
@@ -162,6 +199,7 @@ namespace Horo::Network {
     Result<void> DeterministicTransport::ScheduleCopy(const ConnectionHandle connection, const ChannelId channel,
                                                       const TransportQueueTicket ticket, const std::uint64_t replaceableKey,
                                                       const std::span<const std::byte> payload, const std::size_t fragmentCount) {
+        auto transmission = LastTransmission(connection);
         std::size_t sourceOffset{};
         for (std::size_t fragment = 0; fragment < fragmentCount; ++fragment) {
             std::size_t slot{};
@@ -172,8 +210,10 @@ namespace Horo::Network {
             const auto bytes = std::min(descriptor_.scenario.maximumFragmentBytes, payload.size() - sourceOffset);
             auto *destination = payloadStorage_.get() + slot * descriptor_.scenario.maximumFragmentBytes;
             std::copy_n(payload.data() + sourceOffset, bytes, destination);
+            const auto dueTick = DeliveryTick(transmission, bytes);
             deliveries_[slot] = {
-                .dueTick = DeliveryTick(),
+                .transmission = transmission,
+                .dueTick = dueTick,
                 .sequence = ++sequence_,
                 .connection = connection,
                 .channel = channel,

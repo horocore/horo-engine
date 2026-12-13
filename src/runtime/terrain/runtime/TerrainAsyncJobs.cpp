@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <new>
 #include <ranges>
 #include <thread>
 #include <utility>
@@ -53,7 +54,10 @@ namespace Horo::Terrain {
 
         Impl(JobSystem &scheduler, const TerrainAsyncWorkFence &fence, const TerrainFoliageCapabilitySet capabilities,
              const TerrainAsyncJobLimits bounds)
-            : jobs(scheduler), currentFence(fence), available(capabilities), limits(bounds) {}
+            : jobs(scheduler), currentFence(fence), available(capabilities), limits(bounds) {
+            // After Foundation accepts a worker, retaining its handle must not allocate.
+            records.reserve(limits.maximumTracked);
+        }
 
         [[nodiscard]] bool OnOwnerThread() const noexcept {
             return std::this_thread::get_id() == ownerThread;
@@ -64,6 +68,39 @@ namespace Horo::Terrain {
                 return record->snapshot.id == id;
             });
             return found == records.end() ? nullptr : found->get();
+        }
+
+        /** @brief Prepare ownership before dispatch and move the accepted handle into a reserved slot. */
+        Result<TerrainAsyncWorkId> Dispatch(TerrainAsyncWorkKind kind, TerrainAsyncWorkId id, TerrainAsyncWorkRequest request) {
+            auto record = std::make_unique<Record>(request.parentCancellation);
+            record->snapshot.id = id;
+            record->snapshot.kind = kind;
+            record->snapshot.fence = currentFence;
+            record->publish = std::move(request.publish);
+            const JobDescriptor descriptor{.parentCancellation = record->cancellation.Token(),
+                                           .operationId = request.operationId,
+                                           .configuration = std::move(request.configuration)};
+            auto submitted = jobs.SubmitContext(descriptor, [prepare = std::move(request.prepare)](const JobExecutionContext &context) {
+                if (context.Cancellation().IsCancellationRequested())
+                    return JobCancelled();
+                Result<void> result = prepare(context);
+                if (context.Cancellation().IsCancellationRequested()) {
+                    if (result.HasError()) {
+                        if (IsJobCancelled(result.ErrorValue()))
+                            return result;
+                        return JobCancelled(result.ErrorValue());
+                    }
+                    return JobCancelled();
+                }
+                return result;
+            });
+            if (submitted.HasError())
+                return Result<TerrainAsyncWorkId>::Failure(std::move(submitted).ErrorValue());
+            record->job = std::move(submitted).Value();
+            record->snapshot.jobId = record->job.Id();
+            records.push_back(std::move(record));
+            ++nextId;
+            return Result<TerrainAsyncWorkId>::Success(id);
         }
 
         /** @brief Runs one prepared candidate's owner callback and records its exact terminal result. */
@@ -99,9 +136,13 @@ namespace Horo::Terrain {
                                                                        const TerrainAsyncJobLimits limits) {
         if (!fence.IsValid() || !available.IsValid() || !limits.IsValid())
             return Result<std::unique_ptr<TerrainAsyncJobs>>::Failure(MakeError(TerrainErrors::WorkInvalid));
-        auto owner = std::unique_ptr<TerrainAsyncJobs>(  // NOSONAR(cpp:S5950) make_unique cannot access the validated private constructor.
-            new TerrainAsyncJobs(std::make_unique<Impl>(jobs, fence, available, limits)));
-        return Result<std::unique_ptr<TerrainAsyncJobs>>::Success(std::move(owner));
+        try {
+            auto owner = std::unique_ptr<TerrainAsyncJobs>(  // NOSONAR(cpp:S5950) make_unique cannot access the private constructor.
+                new TerrainAsyncJobs(std::make_unique<Impl>(jobs, fence, available, limits)));
+            return Result<std::unique_ptr<TerrainAsyncJobs>>::Success(std::move(owner));
+        } catch (const std::bad_alloc &) {
+            return Result<std::unique_ptr<TerrainAsyncJobs>>::Failure(MakeError(TerrainErrors::CapacityExceeded));
+        }
     }
 
     /** @copydoc TerrainAsyncJobs::SubmitCook */
@@ -139,36 +180,11 @@ namespace Horo::Terrain {
         const auto id = TerrainAsyncWorkId::Create(impl_->nextId);
         if (id.HasError())
             return Result<TerrainAsyncWorkId>::Failure(id.ErrorValue());
-        auto record = std::make_unique<Impl::Record>(request.parentCancellation);
-        record->snapshot.id = id.Value();
-        record->snapshot.kind = kind;
-        record->snapshot.fence = impl_->currentFence;
-        record->publish = std::move(request.publish);
-        JobDescriptor descriptor{.parentCancellation = record->cancellation.Token(),
-                                 .operationId = request.operationId,
-                                 .configuration = std::move(request.configuration)};
-        auto submitted =
-            impl_->jobs.SubmitContext(std::move(descriptor), [prepare = std::move(request.prepare)](const JobExecutionContext &context) {
-            if (context.Cancellation().IsCancellationRequested())
-                return JobCancelled();
-            Result<void> result = prepare(context);
-            if (context.Cancellation().IsCancellationRequested()) {
-                if (result.HasError()) {
-                    if (IsJobCancelled(result.ErrorValue()))
-                        return result;
-                    return JobCancelled(result.ErrorValue());
-                }
-                return JobCancelled();
-            }
-            return result;
-        });
-        if (submitted.HasError())
-            return Result<TerrainAsyncWorkId>::Failure(submitted.ErrorValue());
-        record->job = std::move(submitted).Value();
-        record->snapshot.jobId = record->job.Id();
-        impl_->records.push_back(std::move(record));
-        ++impl_->nextId;
-        return Result<TerrainAsyncWorkId>::Success(id.Value());
+        try {
+            return impl_->Dispatch(kind, id.Value(), std::move(request));
+        } catch (const std::bad_alloc &) {
+            return Result<TerrainAsyncWorkId>::Failure(MakeError(TerrainErrors::CapacityExceeded));
+        }
     }
 
     /** @copydoc TerrainAsyncJobs::Advance */

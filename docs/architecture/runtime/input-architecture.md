@@ -60,8 +60,11 @@ Accessibility sticky modifiers, hold/repeat thresholds and toggle actions are
 semantic interpretation in `InputMapping`/router after collection; they never
 rewrite physical transitions in `RawInputSnapshot`. Focus loss, disconnect,
 binding replacement and context removal release synthetic action state before it
-can leak into another context. Mapping adds no per-event allocations or unbounded
-waits. See [Accessibility Architecture](./accessibility-architecture.md).
+can leak into another context. Gamepad reassignment retires mappings for the
+transferred and displaced controllers while preserving other players' toggles.
+Confirming the same assignment or removing an unassigned generation leaves the
+assignment revision and action state unchanged. Mapping adds no per-event
+allocations or unbounded waits. See [Accessibility Architecture](./accessibility-architecture.md).
 
 ## Raw Snapshot
 
@@ -74,6 +77,7 @@ struct RawInputSnapshot {
     TextInput text;
     ModifierState modifiers;
     WindowInputState window;
+    bool focusLostThisFrame;
 };
 ```
 
@@ -85,6 +89,16 @@ It includes held state and transitions:
 - repeated text/navigation events where applicable
 
 Scroll, pointer delta, and text input are frame-local values.
+
+`window.focused` records the final state. The collector latches
+`focusLostThisFrame` on loss and clears it at the next collection boundary.
+A host that supplies snapshots directly must also retain that interruption
+when focus returns in the same frame. Rebuild consumers of `RawInputSnapshot`.
+Runtime UI cancels pending pointer gestures and keyboard drag alternatives
+before interpreting another activation. A fresh action in a subsequent
+frame starts with no pending drop. Collected actions commit neutral values
+on an interrupted frame. Player ports remain ineligible for that frame, so
+a held XR action can generate a fresh edge on the next focused commit.
 
 ## Event Collection
 
@@ -242,9 +256,10 @@ The Input router grants text focus to one eligible GUI, modal, or native-dialog
 context. Committed text is taken at most once in its collection frame; a context
 without text focus, including gameplay, cannot take it. A text-focus transfer,
 context destruction, window-focus loss, or modal preemption cancels the old
-pre-edit and discards already-collected committed text for that frame. Pre-edit
-is never copied to the new owner: only a subsequent native composition update
-can establish it there. A native commit clears the previous pre-edit. The raw
+pre-edit and discards already-collected committed text for that frame. Regaining
+window focus in the same collection still requires an explicit text-focus grant.
+Only a subsequent native composition update can establish pre-edit for the new
+owner. A native commit clears the previous pre-edit. The raw
 snapshot remains immutable evidence, not permission to deliver text to a widget.
 
 SDL hosts that own their own text surfaces start native text input and update its
@@ -328,12 +343,20 @@ are latched across presentation frames with no fixed tick, then assigned to the
 next tick exactly once. A second capture of the same committed snapshot is
 ignored. Losing focus or gameplay context ownership clears both held values and
 pending edges so input cannot leak through a modal or resume later. A replacement
-context or binding revision, an assignment change in the captured player scope,
-or a committed withdrawal of a collected source also clears the previous
-capture before sampling the new frame. An unrelated player's reassignment
+context or binding revision, a backwards sample clock, an assignment change in the
+captured player scope or withdrawal of a collected source clears the previous
+capture before sampling the new frame. A per-player revision records both ends
+of an explicit transfer, even when ownership returns before the next capture.
+Confirming the same assignment or changing an unrelated player's devices
 preserves pending edges when the captured scope and its sources stay valid.
+Pointer loss, including removal and reconnection within one frame, withdraws
+queued pointer presses and repeats. Independent edges survive even when a
+pointer binding activated the same action. Ordinary releases preserve taps.
 A cutoff with no samples from a previously contributing source withdraws its
-gameplay authority for that cutoff. A valid sample reporting a released control
+gameplay authority for that cutoff. Within a still-contributing source, omitting
+one action withdraws its queued press independently of other actions. The
+same action can retain an independent press from another source or physical
+binding. A valid sample reporting a released control
 preserves an earlier tap until the next tick. The same registration can resume
 contributing after suspension.
 `Reset()` clears a builder when the host replaces the player or session.
@@ -711,7 +734,13 @@ gamepad baselines on the owner thread. Polling uses committed frames, exact
 context/configuration/assignment/device generations and the router's existing
 weak lifecycle anchor. It retains no snapshot references and allocates no normal
 poll storage. Focus loss, preemption, Escape, retired owners and changed device
-generations cancel capture. Resting raw trigger axes require deliberate motion.
+generations cancel capture. A per-context revision preserves these interruptions
+across skipped polls, including a pointer disconnect followed by a reconnect,
+an intervening gamepad topology change, or a temporarily preempting widget.
+Fresh captures start from the current revision. A continuously absent pointer
+does not block keyboard capture. Rebuild consumers of the changed private
+capture storage before exchanging capture objects across modules.
+Resting raw trigger axes require deliberate motion.
 The host declares `RawAxisCaptureRange`: centered stick, trigger resting at -1,
 or trigger resting at +1. The initial sample alone cannot distinguish a held
 stick from a resting trigger. Moving a raw axis that did not start near neutral
@@ -759,13 +788,36 @@ revive a stale embedded profile.
 Input Mapping offers a read-only validation of saved profile layers. The check uses the
 same layer precedence and registered action projection as reload. An explicit
 empty override of a required action appears as a missing binding in the check.
+A required axis needs at least one binding with a nonzero scale. For a 2D
+axis with radial gamepad filtering, validation also checks that the combined
+deflection of keys, buttons and normalized axes can exceed the deadzone for
+at least one exact modifier combination. A mandatory radial filter applies
+even to keyboard alternatives when no pad is assigned. Gyroscope rates saturate at
+their calibrated full scale. Wheel deltas can exceed one, so a nonzero
+wheel binding skips this bound. Axes requiring different modifiers cannot form a
+diagonal. A chord-gated axis can contribute only when its own deadzone
+also applies. Axes requiring a subset of the same keys, including no
+keys, impose their deadzones even at zero scale. Digital actions still
+deliver press and release edges when the scale is zero. Each wheel impulse
+starts a new press, so a wheel binding with a positive hold duration cannot
+satisfy a required digital action on its own. It still consumes the impulse
+before a later binding on the same wheel axis. An immediate alternative
+cannot fire when it uses the same modifier state and sticky policy and
+requires all the keys of that earlier hold. The editor clears a saved-profile
+verdict when the router configuration changes.
 
 Keyboard/pointer player ownership is explicit through `AssignKeyboardMouse`.
 Player zero owns those controls initially. Player-filtered reads exclude other
-owners; aggregate reads retain editor/global delivery. Gamepad bindings without
+owners. Reassignment releases the former player's keyboard, pointer and
+keyboard-dependent chord mappings once. It clears the player sticky latch
+without transferring it to the new owner. Aggregate reads retain editor/global
+delivery and their sequential modifiers. Gamepad bindings without
 keyboard chords remain eligible while another player holds keyboard modifiers.
-Pointer-device loss retires pointing controls while keyboard/gamepad ownership
-continues. Focus loss retires every control and rejects later unfocused events.
+Pointer-device loss retires pointing controls, including remapped button
+and wheel toggles, while keyboard and gamepad ownership continues. The
+committed snapshot records even a disconnect and reconnect in one frame,
+so capture and accessible pointer gestures cannot span that boundary.
+Focus loss retires every control and rejects later unfocused events.
 When SDL reports loss and regain in one collection frame, the adapter commits
 the neutral frame before resuming controls in the next frame. The router can
 then retire pointer capture, text focus, and queued gameplay input at that cutoff.
@@ -784,7 +836,10 @@ text for missing or unsupported package presentation. Runtime UI retains the
 provider through its descriptor/presentation lifetime. The SDL adapter accepts
 host-admitted mapping records. Raw-to-canonical upgrades and mapping changes
 publish a fresh device generation through ordinary event collection, requiring
-explicit reassignment. Rumble checks native capability, validates finite
+explicit reassignment. Installing a mapping also schedules device discovery on
+the next input frame so a raw controller can upgrade when its add event was
+already drained. A joystick that remains attached after losing its canonical
+mapping can return through the raw device path. Rumble checks native capability, validates finite
 amplitudes and stops on focus/window/mapping retirement and adapter shutdown.
 
 ### INP-001.6/7 consumer migration
@@ -891,8 +946,11 @@ registered action slots total) and allocate no frame storage.
 One explicit collection transaction stages normalized scalar candidates, then commits
 through the existing raw-snapshot publication and consumption ledger. Atomic rejection,
 cancellation, late callbacks and stale map/assignment/source/frame tokens cannot publish
-partial values. Cancellation withholds routing until the next actual commit. A revoked
-registration remains reserved until a real neutral commit; its release evidence remains
+partial values. A device-bound append checks the staged raw snapshot, so disconnect or
+slot reuse returns a stale-source error before commit. Cancellation withholds routing
+until the next actual commit. Revocation immediately withdraws held values and
+invalidates pending commands at the next gameplay capture. The registration
+remains reserved until a real neutral commit. Its release evidence remains
 readable during that frame. Replacement cannot become eligible before this boundary.
 Map/profile replacement invalidates registrations and requires the same neutral commit.
 

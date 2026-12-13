@@ -1,9 +1,17 @@
+#include "AllocationProbe.h"
 #include "Horo/Physics/PhysicsWorld.h"
 #include "PhysicsTestUtils.h"
 
+#include <algorithm>
 #include <array>
+#include <barrier>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
+#include <cmath>
+#include <iostream>
 #include <memory>
+#include <span>
+#include <optional>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -200,6 +208,36 @@ namespace Horo::Physics {
         Test::RequireError(replacement.Value().ReadEvents(EventsAt(replacement.Value(), {}), events), PhysicsErrors::CapabilityStale);
     }
 
+    TEST_CASE("Withdrawing a full generation of module grants detaches retained clients before replacement",
+              "[physics][query-event-capability][module]") {
+        auto active = MakeActiveWorld(897);
+        auto &world = *active.world;
+        PublishTick(world, 1);
+        const auto publication = world.PublishedTick();
+        CancellationSource module;
+        std::vector<PhysicsQueryEventCapability> grants;
+        for (std::uint32_t i = 0; i < MaximumPhysicsQueryEventCapabilitiesPerWorld; ++i)
+            grants.push_back(world.IssueQueryEventCapability(module.Token()).Value());
+        Test::RequireError(world.IssueQueryEventCapability(), PhysicsErrors::CapacityExceeded);
+
+        const auto retained = grants.front();
+        const auto originalCommand = RayAt(retained, publication);
+        module.RequestCancellation();
+        Test::RequireError(world.IssueQueryEventCapability(module.Token()), PhysicsErrors::CapabilityRevoked);
+        CancellationSource replacement;
+        const auto current = world.IssueQueryEventCapability(replacement.Token()).Value();
+        CHECK(current.Identity().capabilityGeneration > grants.back().Identity().capabilityGeneration);
+        Test::RequireError(world.RevokeQueryEventCapability(retained), PhysicsErrors::CapabilityStale);
+        std::array<PhysicsQueryHit, 1> hits{};
+        Test::RequireError(retained.Submit(originalCommand, hits), PhysicsErrors::CapabilityRevoked);
+        Test::RequireError(current.Submit(originalCommand, hits), PhysicsErrors::CapabilityStale);
+        REQUIRE(current.Submit(RayAt(current, publication), hits).HasValue());
+        world.Shutdown();
+        active.world.reset();
+        Test::RequireError(retained.Submit(originalCommand, hits), PhysicsErrors::CapabilityRevoked);
+        Test::RequireError(current.Submit(RayAt(current, publication), hits), PhysicsErrors::CapabilityStale);
+    }
+
     TEST_CASE("Query/event access rejects foreign threads", "[physics][query-event-capability]") {
         auto active = MakeActiveWorld(55);
         auto &world = *active.world;
@@ -367,6 +405,241 @@ namespace Horo::Physics {
         REQUIRE(world.Reset().HasValue());
         Test::RequireError(retired.Poll(), PhysicsErrors::CapabilityStale);
         REQUIRE(world.ProcessQueryBatch().HasValue());
+    }
+
+    TEST_CASE("Pending query batches honor the revocation fence without polling", "[physics][query-batch][qualification]") {
+        auto active = MakeActiveWorld(60);
+        auto &world = *active.world;
+        PublishTick(world, 1);
+        CancellationSource lifetime;
+        const auto capability = world.IssueQueryEventCapability(lifetime.Token()).Value();
+        const auto publication = world.PublishedTick();
+        CAPTURE(capability.Identity().world.Value(), publication.publicationRevision);
+        const auto batch = capability.SubmitBatch(std::array{RayAt(capability, publication)}).Value();
+
+        SECTION("A revoked batch no longer occupies the world's pending slot") {
+            lifetime.RequestCancellation();
+            const auto next = world.IssueQueryEventCapability().Value();
+            const auto replacement = next.SubmitBatch(std::array{RayAt(next, publication)});
+            REQUIRE(replacement.HasValue());
+            REQUIRE(world.ProcessQueryBatch().HasValue());
+            REQUIRE(replacement.Value().Poll().Value());
+        }
+        SECTION("Handle cancellation cannot replace prior revocation") {
+            lifetime.RequestCancellation();
+            REQUIRE_FALSE(batch.Cancel());
+        }
+        SECTION("Unload cannot replace prior revocation") {
+            lifetime.RequestCancellation();
+            REQUIRE(world.UnloadScene().HasValue());
+            active.world.reset();
+        }
+        SECTION("A committed cancellation survives later revocation") {
+            REQUIRE(batch.Cancel());
+            lifetime.RequestCancellation();
+            Test::RequireError(batch.Poll(), PhysicsErrors::QueryCancelled);
+            return;
+        }
+        Test::RequireError(batch.Poll(), PhysicsErrors::CapabilityRevoked);
+    }
+
+    TEST_CASE("Concurrent batch readers retain completed hits across scene unload", "[physics][query-batch][qualification]") {
+        auto active = MakeActiveWorld(61);
+        auto &world = *active.world;
+        const auto fixture = CreateQueryFixture(world, -5);
+        PublishTick(world, 1);
+        const auto capability = world.IssueQueryEventCapability().Value();
+        const auto commands = std::array{RayAt(capability, world.PublishedTick())};
+        CAPTURE(capability.Identity().world.Value(), commands.front().expectedPublicationRevision);
+        const auto completed = capability.SubmitBatch(commands).Value();
+        REQUIRE(world.ProcessQueryBatch().HasValue());
+        const auto expected = completed.Poll().Value();
+        REQUIRE(expected);
+        REQUIRE(expected->entries.size() == 1);
+        REQUIRE(expected->entries.front().hits.size() == 1);
+        const auto pending = capability.SubmitBatch(commands).Value();
+
+        using PollResult = decltype(pending.Poll());
+
+        struct Observations {
+            PollResult during;
+            PollResult retained;
+            PollResult retired;
+            PollResult after;
+        };
+
+        std::barrier sync{3};
+        std::array<std::optional<Observations>, 2> observations{};
+        const auto read = [&](const std::size_t reader) {
+            sync.arrive_and_wait();
+            const auto during = pending.Poll();
+            const auto retained = completed.Poll();
+            sync.arrive_and_wait();
+            observations[reader] = Observations{during, retained, pending.Poll(), completed.Poll()};
+        };
+        std::thread first(read, 0);
+        std::thread second(read, 1);
+        sync.arrive_and_wait();
+        const auto unloaded = world.UnloadScene();
+        active.world.reset();
+        sync.arrive_and_wait();
+        first.join();
+        second.join();
+        REQUIRE(unloaded.HasValue());
+        for (std::size_t reader = 0; reader < observations.size(); ++reader) {
+            CAPTURE(reader);
+            REQUIRE(observations[reader]);
+            const auto &seen = *observations[reader];
+            if (seen.during.HasValue())
+                REQUIRE_FALSE(seen.during.Value());
+            else
+                Test::RequireError(seen.during, PhysicsErrors::CapabilityStale);
+            REQUIRE(seen.retained.HasValue());
+            REQUIRE(seen.retained.Value() == expected);
+            Test::RequireError(seen.retired, PhysicsErrors::CapabilityStale);
+            REQUIRE(seen.after.HasValue());
+            REQUIRE(seen.after.Value() == expected);
+            REQUIRE(seen.after.Value()->entries.front().hits.front().body == fixture.body);
+        }
+    }
+
+    TEST_CASE("Queued filters order exact ties and reject overflow atomically", "[physics][query-batch][qualification]") {
+        auto active = MakeActiveWorld(62);
+        auto &world = *active.world;
+        const auto first = CreateQueryFixture(world, -5);
+        const auto second = CreateQueryFixture(world, -5);
+        PublishTick(world, 1);
+        CancellationSource lifetime;
+        const auto capability = world.IssueQueryEventCapability(lifetime.Token()).Value();
+        auto all = RayAt(capability, world.PublishedTick());
+        CAPTURE(capability.Identity().world.Value(), all.expectedPublicationRevision);
+        all.descriptor.collection = PhysicsQueryCollection::All;
+        all.descriptor.maximumHitCount = 2;
+        auto filtered = all;
+        filtered.descriptor.filter.excludedBody = first.body;
+        filtered.descriptor.maximumHitCount = 1;
+        const auto batch = capability.SubmitBatch(std::array{filtered, all}).Value();
+        REQUIRE(world.ProcessQueryBatch().HasValue());
+        const auto result = batch.Poll().Value();
+        REQUIRE(result);
+        REQUIRE(result->entries.size() == 2);
+        REQUIRE(result->entries[0].hits.size() == 1);
+        REQUIRE(result->entries[0].hits[0].body == second.body);
+        const auto &hits = result->entries[1].hits;
+        REQUIRE(hits.size() == 2);
+        REQUIRE(hits[0].distanceMeters == hits[1].distanceMeters);
+        REQUIRE(hits[0].body == first.body);
+        REQUIRE(hits[1].body == second.body);
+
+        all.descriptor.maximumHitCount = 1;
+        const auto overflow = capability.SubmitBatch(std::array{filtered, all}).Value();
+        REQUIRE(world.ProcessQueryBatch().HasValue());
+        lifetime.RequestCancellation();
+        Test::RequireError(overflow.Poll(), PhysicsErrors::CapacityExceeded);
+        REQUIRE(batch.Poll().Value() == result);
+    }
+
+    namespace {
+        /** @brief Measures synchronous submission only, excluding Catch2 checks and owned batch storage. */
+        struct MixedQuerySample final {
+            std::chrono::nanoseconds elapsed{};
+            std::chrono::nanoseconds slowest{};
+
+            /** @brief Times a ray, sweep and overlap inside a single allocation probe. */
+            auto Submit(const PhysicsQueryEventCapability &access, const std::array<PhysicsQueryCommand, 3> &commands,
+                        std::array<PhysicsQueryHit, 3> &hits) {
+                Tests::AllocationProbe::Measurement allocations;
+                const auto measured = [&] {
+                    const Tests::AllocationProbe::ScopedMeasurement probe;
+                    const auto start = std::chrono::steady_clock::now();
+                    const std::array results{access.Submit(commands[0], std::span{hits}.subspan(0, 1)),
+                                             access.Submit(commands[1], std::span{hits}.subspan(1, 1)),
+                                             access.Submit(commands[2], std::span{hits}.subspan(2, 1))};
+                    const auto cost = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
+                    allocations = probe.Snapshot();
+                    elapsed += cost;
+                    slowest = std::max(slowest, cost);
+                    return results;
+                }();
+                CAPTURE(allocations.requestedBytes);
+                REQUIRE(allocations.requests == 0);
+                return measured;
+            }
+        };
+
+        /** @brief Requires exact agreement between immediate and queued hits on a single publication. */
+        void CheckMixedHits(const PhysicsPublishedTick &published, const PhysicsQueryFixture &target,
+                            const std::array<Result<PhysicsQueryCompletion>, 3> &direct, const std::array<PhysicsQueryHit, 3> &hits,
+                            const PhysicsQueryBatchCompletion &batch) {
+            constexpr std::array distances{4.5F, 4.0F, 0.0F};
+            for (std::size_t index{}; index < hits.size(); ++index) {
+                CAPTURE(index);
+                REQUIRE(direct[index].HasValue());
+                REQUIRE(direct[index].Value().completedTick == published.completedTick);
+                REQUIRE(direct[index].Value().publicationRevision == published.publicationRevision);
+                REQUIRE(direct[index].Value().result.hitCount == 1);
+                REQUIRE(hits[index].body == target.body);
+                REQUIRE(hits[index].shape == target.shape);
+                REQUIRE(std::abs(hits[index].distanceMeters - distances[index]) < 0.01F);
+                const auto &entry = batch.entries[index];
+                REQUIRE(entry.completion.completedTick == published.completedTick);
+                REQUIRE(entry.completion.publicationRevision == published.publicationRevision);
+                REQUIRE(entry.completion.result.hitCount == 1);
+                REQUIRE(entry.hits.size() == 1);
+                REQUIRE(entry.hits.front().body == target.body);
+                REQUIRE(entry.hits.front().shape == target.shape);
+                REQUIRE(entry.hits.front().distanceMeters == hits[index].distanceMeters);
+            }
+        }
+    }  // namespace
+
+    TEST_CASE("Native mixed queries retain exact hits and bounded work across fixed ticks and fixture replacement",
+              "[physics][native][query-batch][mixed-gate]") {
+        auto settings = Test::SmallWorldSettings().Values();
+        settings.budgets.maximumQueries = 3;
+        settings.budgets.maximumQueriesPerTick = 3;
+        auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+        auto world = runtime->PrepareWorld(PhysicsWorldSettings::Capture(settings).Value()).Value();
+        REQUIRE(world->Activate(PhysicsWorldId::Create(9260).Value()).HasValue());
+        const auto source = CreateQueryFixture(*world, 5);
+        auto target = CreateQueryFixture(*world, -5);
+        const auto access = world->IssueQueryEventCapability().Value();
+        MixedQuerySample sample;
+        constexpr std::uint64_t ticks = 120;
+        for (std::uint64_t tick = 1; tick <= ticks; ++tick) {
+            CAPTURE(access.Identity().world.Value(), tick);
+            if (tick == 61) {
+                const auto old = target;
+                const auto obsolete = RayAt(access, world->PublishedTick());
+                REQUIRE(world->DestroyQueryFixture(old).HasValue());
+                target = CreateQueryFixture(*world, -5);
+                REQUIRE(target.body != old.body);
+                std::array<PhysicsQueryHit, 1> hits{};
+                Test::RequireError(access.Submit(obsolete, hits), PhysicsErrors::QuerySnapshotStale);
+            }
+            PublishTick(*world, tick);
+            const auto published = world->PublishedTick();
+            REQUIRE(published.completedTick == tick);
+            CAPTURE(published.publicationRevision, target.body.slot.index, target.body.slot.generation);
+            const auto ray = RayAt(access, published);
+            std::array commands{ray, ray, ray};
+            commands[1].descriptor.geometry = PhysicsSweepQuery{source.shape, {}, {0, 0, -1}, 10};
+            commands[2].descriptor.geometry = PhysicsOverlapQuery{source.shape, {{0, 0, -5}, {}}};
+            std::array<PhysicsQueryHit, 3> hits{};
+            const auto direct = sample.Submit(access, commands, hits);
+            const auto submitted = access.SubmitBatch(commands);
+            REQUIRE(submitted.HasValue());
+            REQUIRE(world->ProcessQueryBatch().HasValue());
+            const auto batch = submitted.Value().Poll();
+            REQUIRE(batch.HasValue());
+            REQUIRE(batch.Value());
+            REQUIRE(batch.Value()->entries.size() == commands.size());
+            Test::RequireError(access.SubmitBatch(std::array{ray}), PhysicsErrors::CapacityExceeded);
+            CheckMixedHits(published, target, direct, hits, *batch.Value());
+        }
+        REQUIRE(world->UnloadScene().HasValue());
+        std::cout << "PHYSICS_MIXED_QUERY commands=" << ticks * 3 << " immediate_ns=" << sample.elapsed.count()
+                  << " max_triple_ns=" << sample.slowest.count() << '\n';
     }
 
     TEST_CASE("Revocation and shutdown terminate queued Physics batches without native retention", "[physics][query-batch]") {

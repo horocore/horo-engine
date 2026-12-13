@@ -178,9 +178,8 @@ namespace Horo::Prefab {
             if (assetId.HasError())
                 return Result<PrefabDocumentData>::Failure(assetId.ErrorValue());
             const PrefabProjectPolicy &policy = limits.Policy();
+            // Match document validation: only the variable reference list contributes identity bytes to the dynamic payload.
             std::size_t payloadBytes{};
-            if (!AddPayloadBytes(payloadBytes, assetId.Value().Bytes().size(), policy.maximumSourcePayloadBytes))
-                return Failed<PrefabDocumentData>(PrefabErrors::PayloadTooLarge, "Prefab identities exceed the document bound.");
             auto references = ParseReferences(root.at("referencedAssets"), policy, payloadBytes);
             if (references.HasError())
                 return Result<PrefabDocumentData>::Failure(references.ErrorValue());
@@ -205,6 +204,8 @@ namespace Horo::Prefab {
         /** @brief Parses one bounded JSON DOM while retaining duplicate-key and depth
          * diagnostics. */
         [[nodiscard]] Result<Json> ParseJsonSource(const std::string_view source, const std::size_t maximumDepth) {
+            if (source.find('\0') != std::string_view::npos)
+                return Failed<Json>(PrefabErrors::DocumentInvalid, "Prefab source contains a raw NUL byte.");
             Json root;
             try {
                 {

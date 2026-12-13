@@ -1,5 +1,6 @@
 #include "Horo/Scene/CookedSceneDefinition.h"
 #include "PrefabSceneCookHostFixture.h"
+#include "RecordingImmutableFiles.h"
 
 #include <algorithm>
 #include <catch2/generators/catch_generators.hpp>
@@ -122,6 +123,66 @@ TEST_CASE("Production prefab cook qualifies repeated hierarchy resource closure 
         CHECK(RequirePublishedReference(fixture, hit.Value().generation, instances) == reference);
         CHECK(fixture.jobs.AdmissionSnapshot().queued == std::array<std::size_t, 3>{});
     }
+}
+
+TEST_CASE("Repeated prefab placements count once against the cook asset limit", "[native][prefab-cook][host][closure-key]") {
+    HostFixture fixture;
+    constexpr std::size_t instances = 8;
+    WriteReferenceScene(fixture, instances);
+    auto host = fixture.MakeHost();
+    // The scene, parent prefab, nested prefab and mesh are the only distinct inputs.
+    fixture.request.assets.limits.maximumAssets = 4;
+    const auto cold = host.Cook(fixture.request);
+    REQUIRE(cold.HasValue());
+    const auto reference = RequirePublishedReference(fixture, cold.Value().generation, instances);
+    const auto hit = host.Cook(fixture.request);
+    REQUIRE(hit.HasValue());
+    CHECK(hit.Value().cacheHits == 2);
+    CHECK(RequirePublishedReference(fixture, hit.Value().generation, instances) == reference);
+
+    --fixture.request.assets.limits.maximumAssets;
+    REQUIRE(host.Cook(fixture.request).HasError());
+    fixture.AssertRetained(hit.Value().generation);
+}
+
+TEST_CASE("Prefab cook attributes failed cache writes and retains the previous generation for retry",
+          "[native][prefab-cook][qualification][cache]") {
+    HostFixture fixture;
+    auto host = fixture.MakeHost();
+    const auto previous = host.Cook(fixture.request);
+    REQUIRE(previous.HasValue());
+    fixture.WritePrefab(7);
+    const auto nativeCache = fixture.request.assets.cacheFiles;
+    auto cache = std::make_shared<TestSupport::RecordingImmutableFiles>();
+    const bool cancelled = GENERATE(false, true);
+    const auto &failure = cancelled ? FileStorageErrors::Cancelled : FileStorageErrors::Conflict;
+    cache->storeError = MakeError(failure);
+    fixture.request.assets.cacheFiles = cache;
+    BuildOutputStore output{16};
+    fixture.request.assets.buildOutputStore = &output;
+
+    const auto rejected = host.Cook(fixture.request);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == failure.code.Value());
+    REQUIRE(cache->stores == 1);
+    fixture.AssertRetained(previous.Value().generation);
+    const auto snapshot = output.SnapshotIfChanged(0);
+    REQUIRE(snapshot);
+    CHECK(std::ranges::none_of(snapshot->records, [](const auto &row) {
+        return row.code.Value() == "asset.cook.asset_cooked";
+    }));
+    const auto record = std::ranges::find(snapshot->records, "cache_store", &BuildOutputRecord::stage);
+    REQUIRE(record != snapshot->records.end());
+    CHECK(record->result == (cancelled ? BuildOutputResult::Cancelled : BuildOutputResult::Failed));
+    CHECK(record->code.Value() == failure.code.Value());
+    REQUIRE(record->source);
+    CHECK(std::filesystem::path{record->source->absolutePath} == fixture.project.dir.path / "assets/test_mesh.fbx");
+
+    fixture.request.assets.cacheFiles = nativeCache;
+    const auto retry = host.Cook(fixture.request);
+    REQUIRE(retry.HasValue());
+    CHECK(retry.Value().cacheHits == 1);
+    CHECK(retry.Value().generation.manifestDigest != previous.Value().generation.manifestDigest);
 }
 
 TEST_CASE("Production repeated prefab cook retains generation across malformed boundary and stale completion failures",

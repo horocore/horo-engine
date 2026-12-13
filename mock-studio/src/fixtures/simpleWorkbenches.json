@@ -1,16 +1,50 @@
 {
   "architecture/runtime/network-debugger.html": {
     "title": "Network Debugger",
-    "subtitle": "Replication inspector · bandwidth monitor · RPC log · latency sim",
-    "status": ["Protocol: authenticated typed", "Schema: v7", "Server tick: 64 Hz", "Client: Player2", "3 connected"],
+    "subtitle": "Live preview example · host-authorized controls and source navigation",
+    "status": ["Live", "Deterministic preview", "Process 2 · Session 4 · Scene 6 · Generation 8 · Revision 10"],
     "tabs": [
-      { "title": "Overview", "blocks": [
-        { "type": "metrics", "items": [{ "label": "PING", "value": "24", "unit": "ms" }, { "label": "IN", "value": "14.2", "unit": "KB/s" }, { "label": "OUT", "value": "8.7", "unit": "KB/s" }, { "label": "PKT LOSS", "value": "0.1", "unit": "%" }] },
-        { "type": "table", "title": "Replicated Objects", "headers": ["Object", "Replication"], "rows": [["PlayerPawn 01", "12 props · owner"], ["PlayerPawn 02", "12 props · simulated"], ["Weapon Rifle 01", "4 props · owner"], ["Door 03", "2 props · replicated"]] }
+      { "title": "All activity", "blocks": [
+        {"type": "table", "title": "Records 4 · Dropped 0", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Connections", "3:5", "Bytes 128"], ["2", "Replication", "—", "Published 2"], ["3", "RPC", "—", "Accepted 1"], ["4", "Interest", "—", "Relevant 2"]], "searchable": true},
+        {"type": "actions", "labels": ["Next process or client", "Pause capture", "Clear"]}
       ] },
-      { "title": "Replication", "blocks": [{ "type": "table", "title": "Replicated Objects", "headers": ["Object", "Replication"], "rows": [["PlayerPawn 01", "12 props · owner"], ["PlayerPawn 02", "12 props · simulated"], ["Weapon Rifle 01", "4 props · owner"], ["Door 03", "2 props · replicated"]] }] },
-      { "title": "RPC Log", "blocks": [{ "type": "empty", "title": "RPC Log" }] },
-      { "title": "Simulation", "blocks": [{ "type": "empty", "title": "Latency Simulation" }] }
+      { "title": "Connections", "blocks": [
+        {"type": "table", "title": "Session totals (all connections)", "headers": ["Metric", "Value"], "rows": [["Active connections", "1"], ["Mean RTT", "Unavailable"], ["Packet loss", "Unavailable"], ["Receive / send", "14540 B/s · 8910 B/s"], ["Queue depth", "0 / 1 / 0"]], "searchable": false},
+        {"type": "table", "title": "Connections", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Transport connected", "3:5", "Bytes: No measured evidence"], ["2", "Gameplay session admitted", "3:5", "Peer session generation 6 · Negotiated protocol 7 / 1.0"]], "searchable": true},
+        {"type": "actions", "labels": ["Restore link", "Simulate congestion", "Simulate packet blackout", "Trigger lag spike"]},
+        {"type": "table", "title": "Play profiles · Project conditions (separate modal)", "headers": ["Preset 21", "Link timeline"], "rows": [["Initial conditions", "7 ticks latency · ±3 jitter · 1024 bytes/tick"], ["Tick 2", "Stall delivery"], ["Tick 10", "Resume delivery"]], "searchable": false},
+        {"type": "actions", "labels": ["Add step", "Remove step", "Back", "Save conditions"]}
+      ] },
+      { "title": "Replication", "blocks": [
+        {"type": "table", "title": "Replication", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Replication", "—", "Published 2"]], "searchable": true},
+        {"type": "table", "title": "Inspector · Behavior (separate panel, read only)", "headers": ["Replication schema 7182 · 2.3", "game.fixture · Script"], "rows": [["Accepted versions", "2.1–2.4"], ["Field 463", "Required · Server writes · Owner only"]], "searchable": false},
+        {"type": "table", "title": "Inspector · Project replication", "headers": ["Blocking", "Declaration"], "rows": [["Missing module", "Replication schema 9123 · game.absent · Expected 1.1"]], "searchable": false}
+      ] },
+      { "title": "RPC", "blocks": [
+        {"type": "table", "title": "RPC", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "RPC", "—", "Succeeded 1"]], "searchable": true}
+      ] },
+      { "title": "Timing / prediction", "blocks": [
+        {"type": "table", "title": "Timing / prediction", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Timing / prediction", "—", "Local tick 42"]], "searchable": true}
+      ] },
+      { "title": "Interest", "blocks": [
+        {"type": "table", "title": "Interest", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Interest", "—", "Recipient 15 · 23:56:9 · Spatial match"]], "searchable": true}
+      ] },
+      { "title": "Divergence", "blocks": [
+        {"type": "table", "title": "Divergence", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Divergence", "—", "23:56:9 · Physics · Acknowledged sequences 1–3 · Correction (millionths) 2500"]], "searchable": true}
+      ] },
+      { "title": "Budget", "blocks": [
+        {"type": "table", "title": "Budget", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Budget", "—", "Recipient 15 · 23:56:9 · Byte limit"]], "searchable": true}
+      ] },
+      { "title": "RPC log", "blocks": [
+        {"type": "table", "title": "RPC log · metadata only", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "RPC receipt", "3:5", "Duplicate invocation · Client to authority · Sender 15 · 81 · 23:56:9 · Reliable ordered"], ["2", "RPC receipt", "3:5", "Rate limited · Client to authority · Sender 15 · Unavailable · Unavailable · Reliable ordered"]], "searchable": true},
+        {"type": "table", "title": "Selected record 1", "headers": ["Field", "Value"], "rows": [["Receipt tick", "42"], ["RPC identifier", "81"], ["Sequence", "3"], ["Peer session generation", "6"]], "searchable": false},
+        {"type": "actions", "labels": ["RPC source"]}
+      ] },
+      { "title": "Objects", "blocks": [
+        {"type": "table", "title": "Objects 1–2 / 2", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Objects", "—", "Recipient 15 · 23:56:9 · Schema 19 · Authority · Group mask 0x40 · Dormant"], ["2", "Objects", "—", "Recipient 15 · 23:61:1 · Schema 23 · Authority · Group mask 0x40 · Active"]], "searchable": true},
+        {"type": "table", "title": "Selected record 1", "headers": ["Field", "Value"], "rows": [["Last capture tick", "42"], ["Baseline revision", "4"], ["Field IDs (shown / total)", "2 / 2 · 81 · 83"]], "searchable": false},
+        {"type": "actions", "labels": ["Reveal entity", "Reveal authored source"]}
+      ] }
     ]
   },
   "architecture/runtime/platform-services-config.html": {

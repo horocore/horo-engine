@@ -62,10 +62,10 @@ namespace Horo::Editor {
     };
 
     /** @brief One request captured during an Asset Browser frame. */
-    using AssetBrowserCommand =
-        std::variant<std::monostate, AssetBrowserAction, AssetBrowserPathRequest, AssetBrowserNameRequest,
-                     ContentBrowserAssetTransferRequest, AssetBrowserImportRequest, AssetBrowserRecentRequest, SourceOpenRequest,
-                     BlackboardCreationRequest, StateMachineCreationRequest, TaskDecisionCreationRequest, EnvironmentQueryCreationRequest>;
+    using AssetBrowserCommand = std::variant<std::monostate, AssetBrowserAction, AssetBrowserPathRequest, AssetBrowserNameRequest,
+                                             ContentBrowserAssetTransferRequest, AssetBrowserImportRequest, AssetBrowserRecentRequest,
+                                             SourceOpenRequest, BlackboardCreationRequest, StateMachineCreationRequest,
+                                             TaskDecisionCreationRequest, EnvironmentQueryCreationRequest, InitialTreeQueryReviewRequest>;
 
     /** @brief Synchronous command output borrowed for the duration of a panel draw. */
     using AssetBrowserCommandSink = std::function<void(AssetBrowserCommand)>;

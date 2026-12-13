@@ -92,6 +92,22 @@ Preparation resolves each root's complete declared graph closure before output w
 
 Generation staging, cache admission, the writer lease and pointer replacement remain exclusively owned by `AssetCookService`. Preparation failure, invalid source, cancellation before replacement, provider retirement, source drift or failed publication cannot replace the previous complete generation. Post-commit outcomes follow the existing durable publication receipt semantics; this adapter adds no second transaction or rollback authority.
 
+## Reload a cooked plan in Editor Play
+
+Save the graph and publish a new generation through the project's configured
+cook. In **Game**, select an agent and choose **Reload cooked plan** in the
+agent inspector when the action is available. A background job verifies one
+published cook snapshot for that request. At a Scene update, the editor applies the
+plan to the controller's current agents and to agents created later. Compatible
+running tasks continue with their current identities. A change that needs a
+restart retires the old tasks together before the next Decision evaluation.
+
+This operation is available for deterministic cooked Play with the same Scene,
+Blackboard schemas, and provider generation. An incompatible publication leaves
+the running plan in place. Play configurations with live World streaming, Save,
+Perception, query tasks, learned policies, or reduced-population scheduling need
+a new Play session to adopt a different cook.
+
 ## Qualification
 
 The full native macOS Debug batch passed 33 authored test functions and 5,490 assertions with no failures, errors or skips. The compiler/runtime/codec/provider binary executed 41 cases/sections and 4,932 assertions; the real-file cook binary executed 9 cases/sections and 558 assertions. All 20 new production implementation files compiled. The cases exercise actual generated native images, isolated Lua VMs and native source/sidecar/cache/publication files, including accepted-task cleanup after the native owner is destroyed.

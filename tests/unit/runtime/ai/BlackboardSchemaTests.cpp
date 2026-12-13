@@ -179,6 +179,32 @@ namespace Horo::AI {
             ExpectError(DeserializeBlackboardEntityReference({}), AIErrors::BlackboardValueInvalid);
         }
 
+        TEST_CASE("Blackboard empty collections cannot bypass key validation", "[unit][ai][blackboard]") {
+            std::array keys{
+                BlackboardKeyDescriptor{.key = MakeIdentity<BlackboardKeyId>(1), .cardinality = BlackboardValueCardinality::Collection}};
+            auto &key = keys.front();
+            BlackboardCollectionValue values;
+            constexpr auto policy = BlackboardUnknownValuePolicy::Reject;
+            REQUIRE(ValidateBlackboardValue(BlackboardValue{values}, &key, policy).HasValue());
+
+            SECTION("an unknown cardinality cannot fall through to collection handling") {
+                key.cardinality = BlackboardValueCardinality::Count;
+            }
+            SECTION("matching unknown kinds cannot substitute for a known element type") {
+                key.kind = BlackboardValueKind::Count;
+                values.elementKind = key.kind;
+            }
+            SECTION("a collection must allow at least one element") {
+                key.maximumCollectionElements = 0;
+            }
+            SECTION("the declared limit must fit inline storage") {
+                key.maximumCollectionElements = MaximumBlackboardCollectionElements + 1;
+            }
+            ExpectError(ValidateBlackboardValue(BlackboardValue{values}, &key, policy), AIErrors::BlackboardSchemaInvalid);
+            ExpectError(BlackboardSchema::Capture({MakeIdentity<BlackboardSchemaId>(1), 1, policy, keys}),
+                        AIErrors::BlackboardSchemaInvalid);
+        }
+
         TEST_CASE("Blackboard collections are flat homogeneous and bounded by their key", "[unit][ai][blackboard]") {
             BlackboardKeyDescriptor key = Key(1, BlackboardValueKind::SignedInteger, Scalar(BlackboardScalarValue{std::int64_t{0}}));
             key.cardinality = BlackboardValueCardinality::Collection;

@@ -194,6 +194,8 @@ namespace Horo::Editor {
         [[nodiscard]] std::optional<EditorPlayContactSnapshot> ReadAgentSceneContacts(Runtime::EntityRef object);
         /** @brief Reads the selected ready host's completed Decision problem. */
         [[nodiscard]] std::optional<EditorPlayDecisionProblem> ReadDecisionProblem() const;
+        /** @brief Copies the current ready Play Scene's admitted AI policy, if any. */
+        [[nodiscard]] std::optional<EditorPlayAiPolicy> ReadActiveAiPolicy() const noexcept;
         static constexpr std::uint64_t AgentInspectionTickSpacing = EditorPlayAgentInspectionTickSpacing;
         static constexpr std::size_t AgentInspectionHistoryLimit = 8;
 
@@ -206,6 +208,14 @@ namespace Horo::Editor {
         /** @brief Copies the live control state separately from the bounded inspection history. */
         [[nodiscard]] std::optional<EditorPlayDecisionDebugState> ReadDecisionDebugState() const noexcept;
 
+        /** @brief Copies the reload capability of the currently inspected Play entity and agent. */
+        [[nodiscard]] std::optional<EditorPlayDecisionReloadRequest> ReadDecisionReloadRequest() const;
+        /** @brief Routes an exact still-current reload request between fixed attempts. */
+        [[nodiscard]] Result<void> QueueDecisionReload(const EditorPlayDecisionReloadRequest &request);
+        /** @brief Copies the scoped outcome, including a synchronous rejection of the current selection. */
+        [[nodiscard]] std::optional<EditorPlayDecisionReloadOutcome> ReadDecisionReloadOutcome(
+            const EditorPlayDecisionReloadRequest &scope) const;
+
         /** @brief Borrows chronological detached snapshots until the next refresh or Play transition. */
         [[nodiscard]] std::span<const EditorPlayAgentInspection> AgentInspectionHistory() const noexcept;
         /** @brief Resolves a saved source through the current Play schema and committed query inventory. */
@@ -214,6 +224,14 @@ namespace Horo::Editor {
         [[nodiscard]] EditorPlayQueryInspection InspectQuery(std::optional<EditorPlayQueryInspectionSelection> selection);
         /** @brief Indicates whether legacy viewport extraction is outside the selected Play composition. */
         [[nodiscard]] bool UsesMountedViewport() const noexcept;
+
+        /** @brief Capture only a stable playing or paused session. Transitions withdraw the observation. */
+        [[nodiscard]] std::shared_ptr<const EditorPhysicsDebugFrame> ReadPhysicsDebugger() const {
+            if (!sceneHost_ || (state_ != EditorPlaySessionState::Playing && state_ != EditorPlaySessionState::Paused))
+                return {};
+            return sceneHost_->ReadPhysicsDebugger();
+        }
+
         /** @brief Borrows the actual Play host receipt synchronously; absence never implies no Physics. */
         [[nodiscard]] std::optional<EditorSceneCollisionReceipt> CollisionReceipt() const noexcept;
         [[nodiscard]] const std::optional<Error> &LastError() const noexcept;
@@ -302,6 +320,7 @@ namespace Horo::Editor {
         std::unique_ptr<EditorPlaySceneHost> sceneHost_;
         std::array<EditorPlayAgentInspection, AgentInspectionHistoryLimit> inspectionHistory_{};
         std::optional<Runtime::EntityRef> inspectedOwner_;
+        std::optional<EditorPlayDecisionReloadOutcome> decisionReloadRejection_;
         std::size_t inspectionCount_{};
         std::uint64_t lastInspectionTick_{};
         const Gameplay::BehaviorRegistry *pendingRegistry_{}; /**< Frozen module owner remains alive while Starting. */

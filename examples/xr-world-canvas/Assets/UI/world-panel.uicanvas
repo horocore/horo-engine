@@ -1,0 +1,145 @@
+{
+  "format": "horo.ui_canvas",
+  "formatVersion": 2,
+  "document": {
+    "schemaVersion": {"major": 1, "minor": 4},
+    "documentId": "c4cbbf5c50e64a54a848f001bbc47a11",
+    "revision": 1,
+    "canvases": [
+      {
+        "id": "c4cbbf5c50e64a54a848f001bbc47a12",
+        "rootElement": "c4cbbf5c50e64a54a848f001bbc47a13",
+        "renderMode": "world",
+        "referenceResolution": {"width": 512, "height": 256},
+        "scaleMode": "screenSize"
+      }
+    ],
+    "elements": [
+      {
+        "id": "c4cbbf5c50e64a54a848f001bbc47a13",
+        "parent": null,
+        "type": "horo.ui.canvas",
+        "properties": [],
+        "references": [],
+        "presentation": {
+          "version": 1,
+          "layout": {
+            "lengths": [[2, 64], [2, 64], [1, 0], [1, 0], [0, 0], [0, 0]],
+            "aspect": [0, 0],
+            "margin": [0, 0, 0, 0],
+            "padding": [0, 0, 0, 0],
+            "border": [0, 0, 0, 0],
+            "offsets": [0, 0, 0, 0],
+            "anchors": [[null, null, 0, false], [null, null, 0, false]],
+            "pivot": [32, 32],
+            "alignment": [0, 0],
+            "positioning": 0,
+            "container": {
+              "kind": 0,
+              "orientation": 1,
+              "wrap": 0,
+              "gap": 0,
+              "main": 0,
+              "cross": 0,
+              "columns": [
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]]
+              ],
+              "rows": [
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]]
+              ],
+              "columnCount": 0,
+              "rowCount": 0
+            },
+            "flex": [0, 1],
+            "grid": [0, 0, 1, 1]
+          },
+          "intrinsic": [0, false, 0, 0],
+          "styleAsset": null,
+          "typeClass": null,
+          "classes": [],
+          "inlineStyle": []
+        }
+      },
+      {
+        "id": "c4cbbf5c50e64a54a848f001bbc47a14",
+        "parent": "c4cbbf5c50e64a54a848f001bbc47a13",
+        "type": "horo.ui.panel",
+        "properties": [],
+        "references": [],
+        "presentation": {
+          "version": 1,
+          "layout": {
+            "lengths": [[2, 64], [2, 64], [1, 0], [1, 0], [0, 0], [0, 0]],
+            "aspect": [0, 0],
+            "margin": [0, 0, 0, 0],
+            "padding": [0, 0, 0, 0],
+            "border": [0, 0, 0, 0],
+            "offsets": [0, 0, 0, 0],
+            "anchors": [[null, null, 0, false], [null, null, 0, false]],
+            "pivot": [32, 32],
+            "alignment": [0, 0],
+            "positioning": 0,
+            "container": {
+              "kind": 0,
+              "orientation": 1,
+              "wrap": 0,
+              "gap": 0,
+              "main": 0,
+              "cross": 0,
+              "columns": [
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]]
+              ],
+              "rows": [
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]],
+                  [0, 0, [1, 0], [0, 0]], [0, 0, [1, 0], [0, 0]]
+              ],
+              "columnCount": 0,
+              "rowCount": 0
+            },
+            "flex": [0, 1],
+            "grid": [0, 0, 1, 1]
+          },
+          "intrinsic": [0, false, 0, 0],
+          "styleAsset": null,
+          "typeClass": null,
+          "classes": [],
+          "inlineStyle": [
+            {"property": "8dc94e717a694ce1a212953e6354b804", "source": {"literal": {"category": 0, "value": [0, 1, 0, 1, 0]}}}
+          ]
+        }
+      }
+    ],
+    "localizedTexts": [],
+    "localizedAssets": [],
+    "dependencies": [],
+    "routes": [],
+    "presentationProfiles": []
+  }
+}

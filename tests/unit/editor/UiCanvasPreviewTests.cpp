@@ -1,3 +1,4 @@
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Runtime/Ui/UiDocumentSerialization.h"
 #include "Horo/Runtime/Ui/UiStyleAsset.h"
 #include "UiCanvasPreview.h"
@@ -17,7 +18,9 @@ namespace {
         return T::Create(bytes).Value();
     }
 
-    UiDocument Document(bool profiles = false, const UiElementPresentation *presentation = nullptr) {
+    UiDocument Document(bool profiles = false, const UiElementPresentation *presentation = nullptr,
+                        UiPresentationProfileSelector selector = {.formFactor = UiPresentationFormFactor::Handheld},
+                        const UiLocalizedAssetReference *localized = nullptr) {
         UiDocumentBuilder builder{Id<UiDocumentId>(1), UiDocumentRevision::Create(1).Value()};
         REQUIRE(builder
                     .AddCanvas({.id = Id<UiCanvasId>(2),
@@ -43,9 +46,11 @@ namespace {
                     .AddPresentationProfiles(
                         {Id<UiCanvasId>(2),
                          UiPresentationProfileRevision::Create(1).Value(),
-                         {{Id<UiPresentationProfileId>(5), 1, {.formFactor = UiPresentationFormFactor::Handheld}, {{panel.id, compact}}}}})
+                         {{Id<UiPresentationProfileId>(5), 1, selector, {{panel.id, compact}}}}})
                     .HasValue());
         }
+        if (localized)
+            REQUIRE(builder.AddLocalizedAsset(*localized).HasValue());
         auto source = std::move(builder).Build();
         REQUIRE(source.HasValue());
         return std::move(source).Value();
@@ -114,6 +119,155 @@ TEST_CASE("Canvas preview evaluates real Runtime UI layout and device profiles w
     REQUIRE(rotated.HasValue());
     CHECK(rotated.Value().viewport.pixelExtent == UiCanvasPixelExtent{2532, 1170});
     CHECK(rotated.Value().viewport.safeAreaInsets.left == 102);
+    CHECK(SerializeUiDocument(source).Value() == before);
+}
+
+TEST_CASE("Desktop preview supplies keyboard and pointer profile evidence together", "[ui_canvas][preview][input]") {
+    using enum UiPresentationCapabilities;
+    constexpr auto desktop = static_cast<UiPresentationCapabilities>(static_cast<unsigned>(Keyboard) | static_cast<unsigned>(Pointer));
+    const auto source = Document(true, nullptr, {.required = desktop});
+    const auto preview = BuildUiCanvasPreview(source, {}, Instance());
+    REQUIRE(preview.HasValue());
+    CHECK(preview.Value().profile == Id<UiPresentationProfileId>(5));
+    CHECK(preview.Value().boxes.back().bounds.extent.width == 40 * 64);
+}
+
+TEST_CASE("Virtual gamepad and touch capabilities select authored layouts independently of device", "[ui_canvas][preview][input]") {
+    using enum UiPresentationCapabilities;
+    constexpr auto both = static_cast<UiPresentationCapabilities>(static_cast<unsigned>(Touch) | static_cast<unsigned>(Gamepad));
+    const auto source = Document(true, nullptr, {.required = both});
+    const auto before = SerializeUiDocument(source).Value();
+    UiCanvasPreviewState state;
+    state.device = GENERATE(UiCanvasPreviewDevice::Desktop, UiCanvasPreviewDevice::Phone, UiCanvasPreviewDevice::Tablet);
+    const auto instance = Instance();
+    for (const auto input : {None, Touch, Gamepad, both}) {
+        state.inputCapabilities = input;
+        const auto preview = BuildUiCanvasPreview(source, state, instance);
+        REQUIRE(preview.HasValue());
+        CHECK(preview.Value().profile.has_value() == (input == both));
+        CHECK(preview.Value().boxes.back().bounds.extent.width == (input == both ? 40 : 100) * 64);
+    }
+    state.inputCapabilities = static_cast<UiPresentationCapabilities>(128);
+    CHECK(BuildUiCanvasPreview(source, state, instance).HasError());
+    state.inputCapabilities.reset();
+    const auto restored = BuildUiCanvasPreview(source, state, instance);
+    REQUIRE(restored.HasValue());
+    CHECK_FALSE(restored.Value().profile.has_value());
+    CHECK(SerializeUiDocument(source).Value() == before);
+}
+
+TEST_CASE("Canvas focus preview uses authored participation and ancestor eligibility on reload", "[ui_canvas][preview][focus]") {
+    const auto root = Id<UiElementId>(3);
+    const auto group = Id<UiElementId>(4);
+    const auto nested = Id<UiElementId>(9);
+    const auto sibling = Id<UiElementId>(5);
+    const auto document = [&](const std::uint64_t revision, bool visible, bool enabled) {
+        UiDocumentBuilder builder{Id<UiDocumentId>(1), UiDocumentRevision::Create(revision).Value()};
+        REQUIRE(builder.AddCanvas({.id = Id<UiCanvasId>(2), .rootElement = root}).HasValue());
+        auto canvas = CreateUiElement(UiElementKind::Canvas, root, {}).Value();
+        canvas.presentation->state.focusable = false;
+        REQUIRE(builder.AddElement(canvas).HasValue());
+        auto panel = CreateUiElement(UiElementKind::Panel, group, root).Value();
+        panel.presentation->state = {.visible = visible, .enabled = enabled, .focusable = false};
+        REQUIRE(builder.AddElement(panel).HasValue());
+        REQUIRE(builder.AddElement(CreateUiElement(UiElementKind::Button, nested, group).Value()).HasValue());
+        REQUIRE(builder.AddElement(CreateUiElement(UiElementKind::Button, sibling, root).Value()).HasValue());
+        auto source = std::move(builder).Build();
+        REQUIRE(source.HasValue());
+        return std::move(source).Value();
+    };
+    const auto instance = Instance();
+    const auto initial = BuildUiCanvasPreview(document(1, true, true), {}, instance);
+    REQUIRE(initial.HasValue());
+    CHECK(initial.Value().focusOrder == std::vector{nested, sibling});
+    const bool visible = GENERATE(true, false);
+    const auto source = document(2, visible, !visible);
+    const auto before = SerializeUiDocument(source).Value();
+    const auto replaced = BuildUiCanvasPreview(source, {}, instance);
+    REQUIRE(replaced.HasValue());
+    CHECK(replaced.Value().focusOrder == std::vector{sibling});
+    CHECK(initial.Value().focusOrder == std::vector{nested, sibling});
+    CHECK(SerializeUiDocument(source).Value() == before);
+}
+
+TEST_CASE("Canvas spatial simulation uses candidate hit boxes independently of sequential focus order", "[ui_canvas][preview][focus]") {
+    const auto root = Id<UiElementId>(3);
+    const auto left = Id<UiElementId>(4);
+    const auto right = Id<UiElementId>(5);
+    const auto middle = Id<UiElementId>(6);
+    const auto document = [&](const std::uint64_t revision, const bool enabled) {
+        UiDocumentBuilder builder{Id<UiDocumentId>(1), UiDocumentRevision::Create(revision).Value()};
+        REQUIRE(builder.AddCanvas({.id = Id<UiCanvasId>(2), .rootElement = root}).HasValue());
+        auto canvas = CreateUiElement(UiElementKind::Canvas, root, {}).Value();
+        canvas.presentation->state.focusable = false;
+        REQUIRE(builder.AddElement(canvas).HasValue());
+        const auto button = [&](const UiElementId id, const UiScalar x) {
+            auto control = CreateUiElement(UiElementKind::Button, id, root).Value();
+            control.presentation->state.enabled = id != middle || enabled;
+            auto &layout = control.presentation->layout;
+            layout.positioning = UiLayoutPositioning::Absolute;
+            layout.width = UiLength::Dip(50 * 64);
+            layout.height = UiLength::Dip(30 * 64);
+            layout.offsets.left = x * 64;
+            REQUIRE(builder.AddElement(control).HasValue());
+        };
+        button(left, 10);
+        button(right, 210);
+        button(middle, 110);
+        return std::move(builder).Build().Value();
+    };
+    const auto instance = Instance();
+    const auto first = BuildUiCanvasPreview(document(1, true), {}, instance);
+    REQUIRE(first.HasValue());
+    CHECK(first.Value().focusOrder == std::vector{left, right, middle});
+    const auto retained = first.Value();
+    using enum UiNavigationDirection;
+    const auto links = PreviewUiCanvasNeighbors(retained, middle);
+    REQUIRE(links.HasValue());
+    CHECK(links.Value().Target(Left) == left);
+    CHECK(links.Value().Target(Right) == right);
+    CHECK_FALSE(links.Value().Target(Up).IsValid());
+    CHECK_FALSE(links.Value().Target(Down).IsValid());
+    CHECK(PreviewUiCanvasNeighbors(retained, root).HasError());
+    CHECK(PreviewUiCanvasNeighbors(retained, Id<UiElementId>(100)).HasError());
+    const auto reloaded = BuildUiCanvasPreview(document(2, false), {}, instance);
+    REQUIRE(reloaded.HasValue());
+    CHECK(PreviewUiCanvasNeighbors(reloaded.Value(), middle).HasError());
+    CHECK(PreviewUiCanvasNeighbors(reloaded.Value(), left).Value().Target(Right) == right);
+    CHECK(PreviewUiCanvasNeighbors(retained, left).Value().Target(Right) == middle);
+    CHECK(PreviewUiCanvasNeighbors({}, left).HasError());
+}
+
+TEST_CASE("Preview user scale selects responsive layouts independently of canvas zoom", "[ui_canvas][preview][accessibility]") {
+    const auto source = Document(true, nullptr, {.width = {.maximum = 600 * 64}});
+    const auto before = SerializeUiDocument(source).Value();
+    const auto instance = Instance();
+    UiCanvasPreviewState state;
+    const auto baseline = BuildUiCanvasPreview(source, state, instance);
+    REQUIRE(baseline.HasValue());
+    REQUIRE_FALSE(baseline.Value().profile);
+    state.zoomPercent = 200;
+    state.userScalePercent = 200;
+    const auto scaled = BuildUiCanvasPreview(source, state, instance);
+    REQUIRE(scaled.HasValue());
+    CHECK(scaled.Value().viewport.userUiScale == UiCanvasScaleFactor{2, 1});
+    CHECK(scaled.Value().canvas.userUiScale == UiCanvasScaleFactor{2, 1});
+    CHECK(scaled.Value().canvas.fontScale == baseline.Value().canvas.fontScale);
+    CHECK(scaled.Value().canvas.pixelExtent == baseline.Value().canvas.pixelExtent);
+    CHECK(scaled.Value().profile == Id<UiPresentationProfileId>(5));
+    CHECK(scaled.Value().boxes.back().bounds.extent.width == 40 * 64);
+    for (const int invalid : {49, 301}) {
+        state.userScalePercent = invalid;
+        CHECK(BuildUiCanvasPreview(source, state, instance).HasError());
+    }
+    for (const int percent : {50, 125, 300, 100}) {
+        state.userScalePercent = percent;
+        const auto preview = BuildUiCanvasPreview(source, state, instance);
+        REQUIRE(preview.HasValue());
+        const auto factor = preview.Value().canvas.userUiScale;
+        CHECK(factor.numerator * 100 == factor.denominator * percent);
+        CHECK(preview.Value().profile.has_value() == (percent == 300));
+    }
     CHECK(SerializeUiDocument(source).Value() == before);
 }
 
@@ -402,4 +556,172 @@ TEST_CASE("Preview preserves typed missing style and intrinsic capability failur
     CHECK(SerializeUiDocument(source).Value() == before);
     REQUIRE(BuildUiCanvasPreview(Document(), {}, Instance(), nullptr, &problem).HasValue());
     CHECK_FALSE(problem);
+}
+
+TEST_CASE("Canvas preview resolves only the simulated locale against the pinned registry", "[ui_canvas][preview][localization]") {
+    const auto french = UiLocaleTag::Parse("fr").Value();
+    const auto german = UiLocaleTag::Parse("de").Value();
+    const auto selected = Assets::AssetId::FromBytes(Id<UiDocumentId>(7).Bytes());
+    const auto other = Assets::AssetId::FromBytes(Id<UiDocumentId>(8).Bytes());
+    const auto type = Assets::AssetTypeId::Parse("game.ui.image").Value();
+    const auto reference =
+        UiLocalizedAssetReference::Create(type, UiLocalizedAssetFallbackPolicy::Required, {{french, selected}, {german, other}}).Value();
+    const auto document = Document(false, nullptr, {}, &reference);
+    const auto instance = Instance();
+    UiCanvasPreviewState state;
+    REQUIRE(BuildUiCanvasPreview(document, state, instance).Value().localizedAssets.empty());
+    state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(
+        UiLocaleFallbackChain::Create({UiLocaleTag::Parse("fr-CA").Value(), french}).Value());
+    std::optional<Assets::AssetRegistry> registry{std::in_place};
+    Assets::AssetRecord image{selected, type, ProjectPath::Parse("Assets/image.horoasset").Value(),
+                              ProjectPath::Parse("Assets/image.horoasset.horo").Value()};
+    REQUIRE(registry->Publish(std::vector{image}).status == Assets::AssetRegistryBuildStatus::Complete);
+    const UiInspectorResourceSnapshot pinned{.assets = registry->Snapshot()};
+    std::optional<UiDiagnosticRecord> problem;
+    const auto preview = BuildUiCanvasPreview(document, state, instance, &pinned, &problem);
+    REQUIRE(preview.HasValue());
+    REQUIRE(preview.Value().localizedAssets.size() == 1);
+    CHECK(preview.Value().localizedAssets.front() == selected);
+    state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(UiLocaleFallbackChain::Create({german}).Value());
+    REQUIRE(BuildUiCanvasPreview(document, state, instance, &pinned, &problem).HasError());
+    REQUIRE(problem);
+    CHECK(problem->code.Value() == UiErrors::AssetMissing.code.Value());
+    CHECK(problem->category == UiDiagnosticCategory::Document);
+    REQUIRE(problem->correlationCount == 2);
+    CHECK(std::get<UiDocumentId>(problem->correlation[0].value) == document.Id());
+    CHECK(std::get<UiCanvasId>(problem->correlation[1].value) == document.Canvases().front().id);
+    state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(UiLocaleFallbackChain::Create({french}).Value());
+    image.type = Assets::AssetTypeId::Parse("core.font").Value();
+    REQUIRE(registry->Publish(std::vector{image}).status == Assets::AssetRegistryBuildStatus::Complete);
+    const UiInspectorResourceSnapshot replaced{.assets = registry->Snapshot()};
+    REQUIRE(BuildUiCanvasPreview(document, state, instance, &replaced, &problem).HasError());
+    REQUIRE(problem);
+    CHECK(problem->code.Value() == UiErrors::AssetTypeMismatch.code.Value());
+    registry.reset();
+    CHECK(BuildUiCanvasPreview(document, state, instance, &pinned, &problem).HasValue());
+    CHECK_FALSE(problem);
+}
+
+TEST_CASE("Canvas preview preserves runtime localized asset fallback policies", "[ui_canvas][preview][localization]") {
+    using enum UiLocalizedAssetFallbackPolicy;
+    const auto policy = GENERATE(Required, UseNeutral, Omit);
+    const auto variant = Assets::AssetId::FromBytes(Id<UiDocumentId>(7).Bytes());
+    const auto neutral = Assets::AssetId::FromBytes(Id<UiDocumentId>(8).Bytes());
+    const auto type = Assets::AssetTypeId::Parse("game.ui.image").Value();
+    const auto reference = UiLocalizedAssetReference::Create(type, policy, {{UiLocaleTag::Parse("fr").Value(), variant}},
+                                                            policy == UseNeutral ? std::optional{neutral} : std::nullopt).Value();
+    const auto document = Document(false, nullptr, {}, &reference);
+    UiCanvasPreviewState state;
+    state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(
+        UiLocaleFallbackChain::Create({UiLocaleTag::Parse("de").Value()}).Value());
+    Assets::AssetRegistry registry;
+    Assets::AssetRecord image{neutral, type, ProjectPath::Parse("Assets/image.horoasset").Value(),
+                              ProjectPath::Parse("Assets/image.horoasset.horo").Value()};
+    REQUIRE(registry.Publish(std::vector{image}).status == Assets::AssetRegistryBuildStatus::Complete);
+    const UiInspectorResourceSnapshot resources{.assets = registry.Snapshot()};
+    std::optional<UiDiagnosticRecord> problem;
+    const auto preview = BuildUiCanvasPreview(document, state, Instance(), &resources, &problem);
+    if (policy == Required) {
+        REQUIRE(preview.HasError());
+        REQUIRE(problem);
+        CHECK(problem->code.Value() == UiErrors::LocalizedAssetUnavailable.code.Value());
+    } else {
+        REQUIRE(preview.HasValue());
+        REQUIRE(preview.Value().localizedAssets.size() == 1);
+        CHECK(preview.Value().localizedAssets.front() == (policy == UseNeutral ? std::optional{neutral} : std::nullopt));
+    }
+}
+
+TEST_CASE("Canvas high contrast composes with authored availability without changing the document", "[ui_canvas][preview][styles]") {
+    UiElementPresentation presentation;
+    presentation.state.enabled = false;
+    presentation.state.visible = GENERATE(true, false);
+    const auto source = Document(false, &presentation);
+    const auto before = SerializeUiDocument(source).Value();
+    UiStyleAssetDocument style{UiStyleContentRevision::Create(1).Value(), {.id = Id<RuntimeStyleAssetId>(8)}, {}, {}};
+    const auto fill = CoreUiStylePropertyId(UiCoreStyleProperty::Fill);
+    const auto width = CoreUiStylePropertyId(UiCoreStyleProperty::Width);
+    style.style.assignments = {{fill, UiStyleValueSource::Literal(UiStyleColor{0.25F, 0, 0, 1}), false},
+                               {width, UiStyleValueSource::Literal(UiStyleDimension{42 * 64}), false}};
+    style.style.states.push_back({UiVisualState::HighContrast | UiVisualState::Disabled,
+                                  {},
+                                  UiStateLayer::Availability,
+                                  {{fill, UiStyleValueSource::Literal(UiStyleColor{1, 1, 1, 1}), false},
+                                   {width, UiStyleValueSource::Literal(UiStyleDimension{72 * 64}), false}}});
+    auto resources = Resources(style);
+    UiCanvasPreviewState state;
+    for (const bool contrast : {false, true, false}) {
+        state.highContrast = contrast;
+        const auto result = BuildUiCanvasPreview(source, state, Instance(), &resources);
+        REQUIRE(result.HasValue());
+        const auto &panel = result.Value().boxes.back();
+        REQUIRE(panel.surface);
+        const UiLinearColor expected = contrast ? UiLinearColor{1, 1, 1, 1} : UiLinearColor{0.25F, 0, 0, 1};
+        CHECK(panel.surface->fill == expected);
+        CHECK(panel.surface->opacity == (presentation.state.visible ? 1.0F : 0.0F));
+        CHECK(panel.bounds.extent.width == (contrast ? 72 : 42) * 64);
+    }
+    state.highContrast = true;
+    resources.theme = Id<RuntimeStyleAssetId>(9);
+    CHECK(BuildUiCanvasPreview(source, state, Instance(), &resources).HasError());
+    const auto unstyled = BuildUiCanvasPreview(source, state, Instance());
+    REQUIRE(unstyled.HasValue());
+    CHECK_FALSE(unstyled.Value().boxes.back().surface);
+    CHECK(SerializeUiDocument(source).Value() == before);
+}
+
+TEST_CASE("Canvas focus target advisories use the initial hit box including padding", "[ui_canvas][preview][focus]") {
+    const auto root = Id<UiElementId>(3);
+    const auto narrow = Id<UiElementId>(4);
+    const auto shortButton = Id<UiElementId>(5);
+    constexpr auto unit = UiScalarUnitsPerDip;
+    constexpr auto floor = static_cast<UiScalar>(DefaultUiAccessibleTargetDips) * unit;
+    const auto document = [&](const bool repaired) {
+        UiDocumentBuilder builder{Id<UiDocumentId>(1), UiDocumentRevision::Create(repaired ? 2 : 1).Value()};
+        REQUIRE(builder.AddCanvas({.id = Id<UiCanvasId>(2), .rootElement = root}).HasValue());
+        auto canvas = CreateUiElement(UiElementKind::Canvas, root, {}).Value();
+        canvas.presentation->state.focusable = false;
+        REQUIRE(builder.AddElement(canvas).HasValue());
+        const auto button = [&](UiElementId id, UiScalar width, UiScalar height, UiScalar padding, bool visible = true) {
+            auto control = CreateUiElement(UiElementKind::Button, id, root).Value();
+            control.presentation->state.visible = visible;
+            auto &layout = control.presentation->layout;
+            layout.positioning = UiLayoutPositioning::Absolute;
+            layout.width = UiLength::Dip(width);
+            layout.height = UiLength::Dip(height);
+            layout.padding = {padding, padding, padding, padding};
+            REQUIRE(builder.AddElement(control).HasValue());
+        };
+        button(narrow, repaired ? floor : floor - 1, floor, 0);
+        button(Id<UiElementId>(6), floor - 8 * unit, floor - 8 * unit, 4 * unit);
+        button(shortButton, floor, repaired ? floor : 0, 0);
+        button(Id<UiElementId>(7), unit, unit, 0, false);
+        return std::move(builder).Build().Value();
+    };
+    const auto source = document(false);
+    const auto before = SerializeUiDocument(source).Value();
+    const auto instance = Instance();
+    UiCanvasPreviewState state;
+    state.userScalePercent = GENERATE(50, 100, 200);
+    const auto preview = BuildUiCanvasPreview(source, state, instance);
+    REQUIRE(preview.HasValue());
+    const auto &padded = preview.Value().boxes.at(2);
+    CHECK(padded.element == Id<UiElementId>(6));
+    CHECK(padded.bounds.extent == UiLogicalExtent{floor - 8 * unit, floor - 8 * unit});
+    CHECK(padded.hitTest.extent == UiLogicalExtent{floor, floor});
+    CHECK(padded.hitTest.origin.x == padded.bounds.origin.x - 4 * unit);
+    CHECK(padded.hitTest.origin.y == padded.bounds.origin.y - 4 * unit);
+    const auto &issues = preview.Value().smallTargets;
+    REQUIRE(issues.size() == 2);
+    CHECK(issues[0].position == 1);
+    CHECK(issues[0].element == narrow);
+    CHECK(issues[0].extent.width == floor - 1);
+    CHECK(issues[1].position == 3);
+    CHECK(issues[1].element == shortButton);
+    CHECK(issues[1].extent.height == 0);
+    const auto fixed = BuildUiCanvasPreview(document(true), state, instance);
+    REQUIRE(fixed.HasValue());
+    CHECK(fixed.Value().smallTargets.empty());
+    CHECK(issues.size() == 2);
+    CHECK(SerializeUiDocument(source).Value() == before);
 }

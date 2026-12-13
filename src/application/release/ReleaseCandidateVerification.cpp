@@ -19,6 +19,14 @@ namespace Horo::Release {
             return true;
         }
 
+        /** @brief Require the Save-owned probe whenever either side of the final declaration is present. */
+        [[nodiscard]] bool HasSaveCoverage(const ReleaseArtifactManifestData &data, std::span<const ReleaseCandidateSmokeKind> checks) {
+            const bool enabled = std::ranges::find(data.runtimeFeatures, "runtime-save") != data.runtimeFeatures.end();
+            const auto extension = std::ranges::find(data.extensions, "horo.saveCompatibility", &ReleaseManifestExtension::name);
+            const bool selected = std::ranges::find(checks, ReleaseCandidateSmokeKind::SaveCompatibility) != checks.end();
+            return enabled == selected && enabled == (extension != data.extensions.end());
+        }
+
         /** @brief Selects the exact-tree contract from explicit host policy. */
         [[nodiscard]] Result<std::optional<ReleaseManifestSignatureIdentity>> VerifyFinalTree(
             const std::filesystem::path &root, const ReleaseArtifactManifest &manifest,
@@ -96,7 +104,7 @@ namespace Horo::Release {
                                                             IReleaseCandidateSignatureVerifier *const signatureVerifier,
                                                             const std::span<IReleaseCandidateSmokeProbe *const> probes,
                                                             const IReleaseManifestSignatureVerifier *manifestVerifier) {
-        if (!ValidRequiredSmoke(requiredSmoke))
+        if (!ValidRequiredSmoke(requiredSmoke) || !HasSaveCoverage(manifest.Data(), requiredSmoke))
             return Result<VerifiedReleaseCandidate>::Failure(MakeError(ReleaseErrors::PipelineOutputInvalid));
         const auto before = VerifyFinalTree(root, manifest, manifestVerifier);
         if (before.HasError())

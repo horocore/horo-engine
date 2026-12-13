@@ -2,11 +2,13 @@
 #include "editor/screens/workspace/ui_canvas/UiCanvasDocumentView.h"
 #include "support/UiCanvasRenderFixture.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/generators/catch_generators.hpp>
 #include <cstdint>
 #include <imgui_internal.h>
 #include <limits>
+#include <string_view>
 
 using namespace Horo::Editor;
 using namespace Horo::Editor::Tests::UiCanvasRendering;
@@ -125,6 +127,43 @@ namespace {
         return source;
     }
 
+    /** @brief Submit one real canvas frame, optionally queuing a document-scoped activation for the next frame. */
+    UiCanvasWorkspaceAction DrawCanvas(UiCanvasDocumentView &view, const UiCanvasWorkspaceDocument &source, const char *item = nullptr) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({540, 800});
+        ImGui::Begin("UiCanvasDocumentHost", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        UiCanvasWorkspaceAction action;
+        REQUIRE(view.Draw(&source, action));
+        if (item) {
+            ImGui::PushID(static_cast<int>(source.identity.instance.Value()));
+            ImGui::ActivateItemByID(ImGui::GetID(item));
+            ImGui::PopID();
+        }
+        ImGui::End();
+        ImGui::Render();
+        return action;
+    }
+
+    /** @brief Click a physical pixel in an unpanned device preview without reproducing the logical transform under test. */
+    UiCanvasWorkspaceAction ClickPreviewPixel(UiCanvasDocumentView &view, const UiCanvasWorkspaceDocument &source, const ImVec2 pixel) {
+        for (int frame = 0; frame < 3; ++frame)
+            REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+        ImGuiWindow *preview = nullptr;
+        for (auto *window : GImGui->Windows)
+            if (std::string_view{window->Name}.find("/canvas_preview_") != std::string_view::npos)
+                preview = window;
+        REQUIRE(preview);
+        const auto device = source.preview.layout->viewport.pixelExtent;
+        const float padding = Theme::GetActiveTokens().spacing.propertyRowGap * 2;
+        const float fit = std::min((preview->WorkRect.GetWidth() - 2 * padding) / static_cast<float>(device.width),
+                                   (preview->WorkRect.GetHeight() - 2 * padding) / static_cast<float>(device.height));
+        const auto origin = preview->DC.CursorStartPos;
+        auto &io = ImGui::GetIO();
+        io.AddMousePosEvent(origin.x + padding + pixel.x * fit, origin.y + padding + pixel.y * fit);
+        REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        return DrawCanvas(view, source);
+    }
 }  // namespace
 
 TEST_CASE("UI inspector shared layout and style controls render bounded localized and disabled frames", "[editor][ui][inspector][render]") {
@@ -167,7 +206,7 @@ TEST_CASE("UI canvas inspector follows an exact diagnostic override only in the 
                                                          {property, UiStyleValueSource::Token({asset, token}), false}};
     source.preview.problemStyleProperty = property;
     UiCanvasInspectorPanel panel;
-    panel.QueueStyleProblemFocus(source, source.selection, property);
+    panel.QueueProblemFocus(source, source.selection);
     bool expectedTokenField = true;
     SECTION("the accepted diagnostic selects the token override") {}
     SECTION("resource replacement abandons the stale focus") {
@@ -176,6 +215,175 @@ TEST_CASE("UI canvas inspector follows an exact diagnostic override only in the 
     }
     DrawSource(panel, source, harness);
     CHECK(harness.localization.Saw("workspace.ui_inspector.token_asset") == expectedTokenField);
+}
+
+TEST_CASE("Canvas accessibility problem navigation focuses the inspector only for the accepted target",
+          "[editor][ui][canvas][diagnostics][accessibility]") {
+    UiRenderHarness harness;
+    auto &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    auto source = SelectedSource();
+    source.root = source.selection;
+    const auto element = source.selection;
+    auto &problem = source.preview.problem.emplace();
+    problem.category = UiDiagnosticCategory::Accessibility;
+    problem.code = Horo::DiagnosticCode{"runtime_ui.accessibility.name_missing"};
+    problem.correlation[0] = {UiDiagnosticCorrelationKey::Element, element};
+    problem.correlationCount = 1;
+    UiCanvasDocumentView view{harness.context};
+    const auto &inspect = harness.localization.Get("editor", "workspace.ui_canvas.preview.inspect_problem_element");
+    REQUIRE(DrawCanvas(view, source, inspect.c_str()).kind == UiCanvasActionKind::None);
+    const auto action = DrawCanvas(view, source);
+    REQUIRE(action.kind == UiCanvasActionKind::Select);
+    REQUIRE(action.element == element);
+    bool focus = true;
+    SECTION("same diagnostic and source") {}
+    SECTION("replacement resource generation") {
+        ++source.inspectorResourcePublication;
+        focus = false;
+    }
+    SECTION("diagnostic cleared") {
+        source.preview.problem.reset();
+        focus = false;
+    }
+    CHECK(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    CHECK(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    auto *context = ImGui::GetCurrentContext();
+    auto *inspector = context->NavWindow;
+    if (!focus) {
+        CHECK_FALSE((inspector && std::string_view{inspector->Name}.find("ui_inspector") != std::string_view::npos));
+        return;
+    }
+    REQUIRE(inspector);
+    REQUIRE(std::string_view{inspector->Name}.find("ui_inspector") != std::string_view::npos);
+    const auto &bytes = element.Bytes();
+    const auto seed = ImHashStr(reinterpret_cast<const char *>(bytes.data()), bytes.size(), inspector->IDStack.front());
+    const auto &label = harness.localization.Get("editor", "workspace.ui_inspector.accessibility_enabled");
+    CHECK(context->NavId == ImHashStr(label.c_str(), 0, seed));
+    CHECK(context->NavIdIsAlive);
+    CHECK(inspector->Scroll.y > 0);
+}
+
+TEST_CASE("Canvas inspector follows the cached focus order with the keyboard", "[editor][ui][inspector][focus]") {
+    UiRenderHarness harness;
+    auto &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    auto source = SelectedSource();
+    SerializedUiId bytes{};
+    bytes.back() = 9;
+    const auto neighbor = UiElementId::Create(bytes).Value();
+    auto &order = source.preview.layout.emplace().focusOrder;
+    order = {source.selection, neighbor};
+    source.preview.selectedLayout.emplace().element = source.selection;
+    source.preview.selectedFocusPosition = 1;
+    const char *key = "workspace.ui_inspector.focus_next";
+    bool allowed = true;
+    int tabs = 1;
+    auto expected = neighbor;
+    SECTION("review the next small target from the keyboard") {
+        ++bytes.back();
+        expected = UiElementId::Create(bytes).Value();
+        order.push_back(expected);
+        source.preview.layout->smallTargets = {{1, source.selection, {0, 0}}, {3, expected, {128, 128}}};
+    }
+    SECTION("review wraps to the first small target from the end") {
+        ++bytes.back();
+        order = {neighbor, UiElementId::Create(bytes).Value(), source.selection};
+        source.preview.selectedFocusPosition = 3;
+        source.preview.layout->smallTargets = {{1, neighbor, {128, 128}}};
+    }
+    SECTION("stale target evidence cannot select a different participant") {
+        source.preview.layout->smallTargets = {{1, neighbor, {128, 128}}};
+        key = "workspace.ui_inspector.focus_small_next";
+        allowed = false;
+    }
+    SECTION("one small target cannot select itself") {
+        source.preview.layout->smallTargets = {{1, source.selection, {0, 0}}};
+        key = "workspace.ui_inspector.focus_small_next";
+        allowed = false;
+    }
+    SECTION("forward from the first participant") {}
+    SECTION("automatic directions select the cached target instead of the next participant") {
+        using enum UiNavigationDirection;
+        const auto direction = GENERATE(Up, Down, Left, Right);
+        for (const auto edge : {Up, Down, Left, Right}) {
+            ++bytes.back();
+            const auto target = UiElementId::Create(bytes).Value();
+            order.push_back(target);
+            source.preview.selectedSpatialNeighbors.targets[static_cast<std::size_t>(edge)] = target;
+            if (edge == direction) {
+                expected = target;
+                tabs = static_cast<int>(order.size()) - 1;
+            }
+        }
+    }
+    SECTION("keyboard skips missing directions and stale self-links") {
+        ++bytes.back();
+        expected = UiElementId::Create(bytes).Value();
+        order.push_back(expected);
+        auto &targets = source.preview.selectedSpatialNeighbors.targets;
+        targets[static_cast<std::size_t>(UiNavigationDirection::Up)] = source.selection;
+        targets[static_cast<std::size_t>(UiNavigationDirection::Left)] = expected;
+        tabs = 2;
+    }
+    SECTION("backward from the last participant") {
+        order = {neighbor, source.selection};
+        source.preview.selectedFocusPosition = 2;
+        key = "workspace.ui_inspector.focus_previous";
+    }
+    SECTION("start of the order does not wrap") {
+        key = "workspace.ui_inspector.focus_previous";
+        allowed = false;
+    }
+    SECTION("the only participant has no neighbor") {
+        order.resize(1);
+        allowed = false;
+    }
+    SECTION("a refreshed order no longer matches the selected position") {
+        order = {neighbor, source.selection};
+        allowed = false;
+    }
+    SECTION("a refreshed order is shorter than the cached position") {
+        source.preview.selectedFocusPosition = 3;
+        allowed = false;
+    }
+    UiCanvasInspectorPanel panel;
+    const auto draw = [&](const bool activate = false) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({540, 800});
+        ImGui::Begin("Focus order", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        UiCanvasWorkspaceAction output;
+        panel.Draw(source, harness.context, output);
+        if (activate) {
+            const auto &id = source.selection.Bytes();
+            const auto *start = reinterpret_cast<const char *>(id.data());
+            ImGui::PushID(start, start + id.size());
+            ImGui::ActivateItemByID(ImGui::GetID(harness.localization.Get("editor", key).c_str()));
+            ImGui::PopID();
+        }
+        ImGui::End();
+        ImGui::Render();
+        return output;
+    };
+    REQUIRE(draw().kind == UiCanvasActionKind::None);
+    REQUIRE(draw().kind == UiCanvasActionKind::None);
+    if (allowed) {
+        for (int step = 0; step < tabs; ++step) {
+            io.AddKeyEvent(ImGuiKey_Tab, true);
+            REQUIRE(draw().kind == UiCanvasActionKind::None);
+            io.AddKeyEvent(ImGuiKey_Tab, false);
+            REQUIRE(draw().kind == UiCanvasActionKind::None);
+        }
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+    } else {
+        REQUIRE(draw(true).kind == UiCanvasActionKind::None);
+    }
+    const auto action = draw();
+    CHECK(action.kind == (allowed ? UiCanvasActionKind::Select : UiCanvasActionKind::None));
+    CHECK(action.element == (allowed ? expected : UiElementId{}));
+    CHECK_FALSE(action.presentation);
+    io.AddKeyEvent(ImGuiKey_Enter, false);
+    CHECK(draw().kind == UiCanvasActionKind::None);
 }
 
 TEST_CASE("UI canvas inspector host surface captures and releases exact selected source frames", "[editor][ui][inspector][render]") {
@@ -254,25 +462,9 @@ TEST_CASE("Canvas presentation publishes a save intent fenced to the visible doc
     source.dirty = true;
     UiCanvasDocumentView view{harness.context};
 
-    const auto draw = [&](bool activateSave) {
-        ImGui::NewFrame();
-        ImGui::SetNextWindowSize({540, 800});
-        ImGui::Begin("UiCanvasDocumentHost", nullptr, ImGuiWindowFlags_NoSavedSettings);
-        UiCanvasWorkspaceAction action;
-        REQUIRE(view.Draw(&source, action));
-        if (activateSave) {
-            ImGui::PushID(static_cast<int>(source.identity.instance.Value()));
-            const auto &label = harness.localization.Get("editor", "workspace.documents.save");
-            ImGui::ActivateItemByID(ImGui::GetID(label.c_str()));
-            ImGui::PopID();
-        }
-        ImGui::End();
-        ImGui::Render();
-        return action;
-    };
-
-    CHECK(draw(true).kind == UiCanvasActionKind::None);
-    const auto saved = draw(false);
+    const auto &label = harness.localization.Get("editor", "workspace.documents.save");
+    CHECK(DrawCanvas(view, source, label.c_str()).kind == UiCanvasActionKind::None);
+    const auto saved = DrawCanvas(view, source);
     CHECK(saved.kind == UiCanvasActionKind::Save);
     CHECK(saved.document == source.identity.instance);
     CHECK(saved.state == source.state);
@@ -280,4 +472,154 @@ TEST_CASE("Canvas presentation publishes a save intent fenced to the visible doc
     UiCanvasWorkspaceAction inactive;
     CHECK_FALSE(view.Draw(nullptr, inactive));
     CHECK(inactive.kind == UiCanvasActionKind::None);
+}
+
+TEST_CASE("Canvas pointer selection includes the padded target outside its content", "[editor][ui][canvas][render]") {
+    UiRenderHarness harness;
+    auto source = SelectedSource();
+    source.root = source.selection;
+    auto &preview = source.preview.layout.emplace();
+    preview.viewport.pixelExtent = {100, 100};
+    preview.canvas.pixelExtent = preview.viewport.pixelExtent;
+    preview.canvas.logicalExtent = {6400, 6400};
+    preview.canvas.pixelsPerDip = {1, 1};
+    SerializedUiId bytes{};
+    bytes.back() = 4;
+    const auto button = UiElementId::Create(bytes).Value();
+    preview.boxes.push_back({.element = button, .bounds = {{3200, 3200}, {1280, 1280}}, .hitTest = {{640, 640}, {5120, 5120}}});
+    UiCanvasDocumentView view{harness.context};
+    const bool insidePadding = GENERATE(true, false);
+    const auto pixel = insidePadding ? 30.0F : 5.0F;
+    const auto action = ClickPreviewPixel(view, source, {pixel, pixel});
+    if (insidePadding) {
+        REQUIRE(action.kind == UiCanvasActionKind::Select);
+        CHECK(action.element == button);
+        CHECK(action.document == source.identity.instance);
+    } else {
+        CHECK(action.kind == UiCanvasActionKind::None);
+    }
+}
+
+TEST_CASE("Canvas picking respects inset and rounded logical viewport edges", "[editor][ui][canvas][render]") {
+    UiRenderHarness harness;
+    auto source = SelectedSource();
+    source.root = source.selection;
+    auto &preview = source.preview.layout.emplace();
+    SerializedUiId bytes{};
+    bytes.back() = 4;
+    const auto button = UiElementId::Create(bytes).Value();
+    const bool roundDown = GENERATE(true, false);
+    const UiCanvasDescriptor canvas{.id = UiCanvasId::Create(bytes).Value(),
+                                    .rootElement = source.root,
+                                    .referenceResolution = {1, 1},
+                                    .presentation = {.safeArea = UiSafeAreaMode::Inset, .uiScale = {roundDown ? 8U : 7U, 1}}};
+    source.preview.state.userScalePercent = 200;
+    preview.viewport = {{100, 100}, {1, 1}, {20, 20, 20, 20}, {2, 1}};
+    const auto resolved = ResolveUiScreenCanvasWithEvidence(canvas, preview.viewport);
+    REQUIRE(resolved.HasValue());
+    preview.canvas = resolved.Value();
+    // Magnify fixed-point rounding: the 60-pixel safe extent rounds down to two logical units or up to three.
+    const auto extent = roundDown ? 2 : 3;
+    REQUIRE(preview.canvas.logicalExtent == UiCanvasLogicalExtent{extent, extent});
+    preview.boxes.push_back({.element = button, .bounds = {{-1, -1}, {5, 5}}});
+    const float pixel = GENERATE(10.0F, 40.0F, 75.0F, 83.0F, 90.0F);
+    const bool horizontal = GENERATE(true, false);
+    UiCanvasDocumentView view{harness.context};
+    const auto action = ClickPreviewPixel(view, source, horizontal ? ImVec2{pixel, 40} : ImVec2{40, pixel});
+    CAPTURE(roundDown, horizontal, pixel);
+    const bool inside = pixel == 40 || (pixel == 75 && !roundDown);
+    CHECK(action.kind == (inside ? UiCanvasActionKind::Select : UiCanvasActionKind::None));
+}
+
+TEST_CASE("Canvas preview input controls publish combined capabilities and restore device defaults", "[editor][ui][canvas][render]") {
+    UiRenderHarness harness;
+    auto source = SelectedSource();
+    source.root = source.selection;
+    source.preview.state.device = UiCanvasPreviewDevice::Phone;
+    UiCanvasDocumentView view{harness.context};
+
+    REQUIRE(DrawCanvas(view, source, "###preview_input_button").kind == UiCanvasActionKind::None);
+    REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    const auto activate = [&](const char *key) {
+        REQUIRE_FALSE(GImGui->OpenPopupStack.empty());
+        auto *popup = GImGui->OpenPopupStack.back().Window;
+        REQUIRE(popup != nullptr);
+        const auto &label = harness.localization.Get("editor", key);
+        ImGui::ActivateItemByID(popup->GetID(label.c_str()));
+        const auto action = DrawCanvas(view, source);
+        REQUIRE(action.kind == UiCanvasActionKind::UpdatePreview);
+        CHECK(action.document == source.identity.instance);
+        CHECK(action.state == source.state);
+        REQUIRE(action.preview.has_value());
+        CHECK(action.preview->device == UiCanvasPreviewDevice::Phone);
+        source.preview.state = *action.preview;
+    };
+    using Input = UiPresentationCapabilities;
+    const auto &state = source.preview.state;
+    activate("workspace.ui_canvas.preview.touch");
+    CHECK(state.inputCapabilities == Input::None);
+    activate("workspace.ui_canvas.preview.keyboard");
+    CHECK(state.inputCapabilities == Input::Keyboard);
+    activate("workspace.ui_canvas.preview.pointer");
+    CHECK(state.inputCapabilities == UiCanvasPreviewState{}.AvailableInput());
+    activate("workspace.ui_canvas.preview.gamepad");
+    CHECK(state.inputCapabilities == static_cast<Input>(static_cast<unsigned>(Input::Keyboard) | static_cast<unsigned>(Input::Pointer) |
+                                                       static_cast<unsigned>(Input::Gamepad)));
+    activate("workspace.ui_canvas.preview.reset_inputs");
+    CHECK_FALSE(state.inputCapabilities.has_value());
+    CHECK(state.AvailableInput() == Input::Touch);
+    CHECK(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+}
+
+TEST_CASE("Keyboard preview scaling publishes a workspace update without changing zoom", "[editor][ui][canvas][render]") {
+    UiRenderHarness harness;
+    auto &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    auto source = SelectedSource();
+    source.root = source.selection;
+    source.preview.state.zoomPercent = 175;
+    UiCanvasDocumentView view{harness.context};
+    for (int frame = 0; frame < 3; ++frame)
+        REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    auto *window = ImGui::FindWindowByName("UiCanvasDocumentHost");
+    REQUIRE(window);
+    const auto owner = window->GetID(static_cast<int>(source.identity.instance.Value()));
+    const auto slider = ImHashStr("slider", 0, ImHashStr("##preview_user_scale", 0, owner));
+    ImGui::SetFocusID(slider, window);
+    io.AddKeyEvent(ImGuiKey_RightArrow, true);
+    const auto action = DrawCanvas(view, source);
+    REQUIRE(action.kind == UiCanvasActionKind::UpdatePreview);
+    REQUIRE(action.preview);
+    CHECK(action.document == source.identity.instance);
+    CHECK(action.state == source.state);
+    CHECK(action.preview->userScalePercent == 105);
+    CHECK(action.preview->zoomPercent == 175);
+    source.preview.state = *action.preview;
+    io.AddKeyEvent(ImGuiKey_RightArrow, false);
+    CHECK(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+}
+
+TEST_CASE("High contrast toggles the virtual canvas without altering the input preset", "[editor][ui][canvas][render]") {
+    UiRenderHarness harness;
+    auto source = SelectedSource();
+    source.root = source.selection;
+    source.preview.state.device = UiCanvasPreviewDevice::Tablet;
+    UiCanvasDocumentView view{harness.context};
+    for (int frame = 0; frame < 3; ++frame)
+        REQUIRE(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    auto *window = ImGui::FindWindowByName("UiCanvasDocumentHost");
+    REQUIRE(window);
+    const auto owner = window->GetID(static_cast<int>(source.identity.instance.Value()));
+    const auto &label = harness.localization.Get("editor", "workspace.ui_canvas.preview.high_contrast");
+    for (const bool contrast : {true, false}) {
+        ImGui::ActivateItemByID(ImHashStr(label.c_str(), 0, owner));
+        const auto action = DrawCanvas(view, source);
+        REQUIRE(action.kind == UiCanvasActionKind::UpdatePreview);
+        REQUIRE(action.preview);
+        auto expected = source.preview.state;
+        expected.highContrast = contrast;
+        CHECK(*action.preview == expected);
+        source.preview.state = *action.preview;
+        CHECK(DrawCanvas(view, source).kind == UiCanvasActionKind::None);
+    }
 }

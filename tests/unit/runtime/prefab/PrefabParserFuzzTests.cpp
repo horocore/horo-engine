@@ -154,6 +154,18 @@ namespace Horo::Prefab {
         });
     }
 
+    TEST_CASE("Prefab sources and identity sidecars reject raw NUL after a valid document", "[prefab][prefab-fuzz][sidecar]") {
+        const auto source = Baseline("multi.prefab");
+        const std::string sidecar = R"({"schemaVersion":1,"assetId":"00000000-0000-0000-0000-000000000002","assetType":"core.prefab"})";
+        for (const auto *suffix : {"", "{}", "trailing"}) {
+            CAPTURE(suffix);
+            const auto parsed = PrefabDocument::Parse(source + '\0' + suffix, Profile());
+            CHECK(parsed.HasError());
+            const auto identity = Assets::DecodeAssetIdentitySidecar("assets/multi.prefab", sidecar + '\0' + suffix);
+            CHECK(identity.HasError());
+        }
+    }
+
     TEST_CASE("Prefab sidecar fuzz rejects ambiguous identity version and path inputs without publishing",
               "[prefab][prefab-fuzz][sidecar]") {
         constexpr auto baseline = R"({"schemaVersion":1,"assetId":"00000000-0000-0000-0000-000000000002","assetType":"core.prefab"})";
@@ -340,7 +352,7 @@ namespace Horo::Prefab {
         REQUIRE(cyclic.HasValue());
         const auto rejected = cyclic.Value().Resolve(Test::Asset(4), PrefabInstanceId::Create(41).Value(), Profile());
         REQUIRE(rejected.HasError());
-        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::DependencyGraphInvalid.code.Value());
+        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::CyclicComposition.code.Value());
         const auto repeated = retained.Resolve(Test::Asset(4), PrefabInstanceId::Create(41).Value(), Profile());
         REQUIRE(repeated.HasValue());
         CHECK(std::ranges::equal(repeated.Value().Objects(), before.Objects()));

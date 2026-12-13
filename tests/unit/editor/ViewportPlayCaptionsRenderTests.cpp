@@ -109,3 +109,43 @@ TEST_CASE("Desktop Play caption preview draws localized dialogue inside the view
     CHECK(timeline.NextSessionId() == 2);
     gui.EndFrame();
 }
+
+TEST_CASE("Desktop Play wraps sound descriptions to the rounded caption safe area", "[unit][editor][viewport][captions]") {
+    using namespace Horo;
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ConfigurationSchema schema;
+    for (const auto &setting : MakeCaptionSettingsContribution().settings)
+        REQUIRE(schema.Register(setting).HasValue());
+    REQUIRE(schema.Seal().HasValue());
+    ConfigurationResolutionRequest settings;
+    settings.user.emplace(SettingKey{"accessibility.captions.enabled"}, ConfigurationInputValue{true, {}});
+    // Make every emitted vertex belong to the text. At 160 DIP, inward rounding leaves exactly 6714/64 DIP.
+    settings.user.emplace(SettingKey{"accessibility.captions.background_opacity"}, ConfigurationInputValue{std::int64_t{0}, {}});
+    settings.user.emplace(SettingKey{"accessibility.captions.safe_area_margin_percent"},
+                          ConfigurationInputValue{std::int64_t{17211}, {}});
+    ConfigurationService configuration{std::move(schema), nullptr, settings};
+    LocalizationService localization{Horo::Editor::LocaleTag{"en-US"}};
+    const auto sound = LocalizedMessageRef::Create(UiMessageKey::Create("game.dialogue", "bell").Value(), "Bell rings").Value();
+    auto queue = std::move(CaptionCueQueue::Create(1, {sound}, CaptionProducerKind::AudioOnly)).Value();
+    CaptionTimeline timeline;
+    REQUIRE(timeline.Reset(1).HasValue());
+    REQUIRE(queue->TryEnqueue({{1, 1}, CaptionCueKind::Sound, 0, 0, 10, 20}) == CaptionAdmission::Accepted);
+    timeline.BeginFrame(10);
+    REQUIRE(timeline.Drain(*queue) == 0);
+
+    const Horo::Editor::Tests::HeadlessEditorGuiFixture gui;
+    gui.BeginFrame();
+    auto &draw = *ImGui::GetForegroundDrawList();
+    const int first = draw.VtxBuffer.Size;
+    DrawViewportPlayCaptions(draw, {0, 0}, {160, 320}, gui.Fonts(), {timeline, configuration, localization});
+    // The full line needs slightly more than the rounded safe width. Both words fit on their own lines.
+    REQUIRE(draw.VtxBuffer.Size - first == 9 * 4);
+    CHECK(draw.VtxBuffer[first + 4 * 4].pos.y > draw.VtxBuffer[first].pos.y + Theme::TextPx::Body() * 0.5F);
+    for (int index = first; index < draw.VtxBuffer.Size; ++index) {
+        const auto point = draw.VtxBuffer[index].pos;
+        CHECK(point.x >= 1763.0F / 64.0F);
+        CHECK(point.x <= 160.0F - 1763.0F / 64.0F);
+    }
+    gui.EndFrame();
+}

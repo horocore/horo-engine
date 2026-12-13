@@ -17,6 +17,12 @@ namespace Horo::Agent {
         bool operator==(const AgentHistoryProject &) const = default;
     };
 
+    /** @brief Host-captured age policy and wall time for one project open. */
+    struct AgentHistoryArchivePolicy final {
+        std::uint64_t nowUnixSeconds{};
+        std::uint32_t idleDays{}; /**< Zero disables automatic archiving. */
+    };
+
     enum class AgentHistorySessionPhase : std::uint8_t {
         NoProject,
         Opening,
@@ -63,7 +69,7 @@ namespace Horo::Agent {
         AgentHistoryProjectRevision project;
     };
 
-    /** @brief Serializes store lifetime changes and history writes on the existing editor I/O lane.
+    /** @brief Serializes project changes and history writes on the existing editor I/O lane.
      * @details The editor lane only requests changes and publishes immutable display snapshots. No project
      * selection, SQLite access, file reads, or history recovery is part of editor startup completion.
      * The JobSystem, filesystem, and any objects borrowed by the filter outlive this session. The filter
@@ -85,10 +91,11 @@ namespace Horo::Agent {
 
         /** @brief Select the committed project or clear history when the project closes.
          * @param project Exact committed project metadata or empty on close.
+         * @param archive Optional idle archive policy captured by the same editor owner.
          * @details Immediately invalidates the old display snapshot. Superseded opens can never publish.
          * This operation is called only after the actual project transaction has committed.
          */
-        void SelectProject(std::optional<AgentHistoryProject> project);
+        void SelectProject(std::optional<AgentHistoryProject> project, AgentHistoryArchivePolicy archive = {});
 
         /** @brief Advance background history lifecycle once on the editor lane without waiting. */
         void Poll();
@@ -135,10 +142,11 @@ namespace Horo::Agent {
          * @param project Current settled project incarnation.
          * @param conversation Exact conversation in that project.
          * @param archived True to archive, false to restore.
+         * @param nowUnixSeconds Host wall time to count as activity on restore, or zero to keep the last activity.
          * @return Exact accepted operation ID or typed denial.
          */
         [[nodiscard]] Result<AgentHistoryOperationId> SetArchived(AgentHistoryProjectRevision project, AgentConversationId conversation,
-                                                                  bool archived);
+                                                                  bool archived, std::uint64_t nowUnixSeconds = 0);
 
         /** @brief Queue deletion after the editor has received explicit user confirmation.
          * @param project Current settled project incarnation.
@@ -157,8 +165,9 @@ namespace Horo::Agent {
         /** @brief Consume the one exact write completion after Poll publishes it. Switching projects clears old completions. */
         [[nodiscard]] std::optional<AgentHistoryMutationCompletion> TakeMutation();
 
-        /** @brief Drain accepted work and release the store at the cold editor shutdown boundary.
-         * @pre Called outside scheduler callbacks, before the borrowed jobs and filesystem are destroyed.
+        /** @brief Drain the owned operation and release its quiescent store at the cold editor shutdown boundary.
+         * @details Releasing the store does not schedule another I/O operation.
+         * @pre Called on the editor owner lane outside scheduler callbacks, before the borrowed jobs and filesystem are destroyed.
          */
         void Shutdown() noexcept;
 

@@ -1,5 +1,7 @@
 #include "host/XRFakeRuntimeHostComposition.h"
 
+#include <algorithm>
+
 namespace Horo::XR::RuntimeInternal {
     XRFakeRuntimeHostComposition::XRFakeRuntimeHostComposition(IXRSessionResources *children) noexcept : children_(children) {
         fake_.resources_.composition = this;
@@ -113,34 +115,50 @@ namespace Horo::XR::RuntimeInternal {
         return Result<XRFakeOutcome>::Success(std::move(outcome));
     }
 
-    Result<void> XRFakeRuntimeHostComposition::ObserveSources(const XRSessionId &session,
-                                                              const std::span<const TrackingSourceEvidence> sources) {
+    /** @copydoc XRFakeRuntimeHostComposition::AdmitSampleAt */
+    Result<void> XRFakeRuntimeHostComposition::AdmitSampleAt(const XRSessionId &session, const XRRuntimeTime time) const {
         if (auto admitted = AdmitSample(session); admitted.HasError())
             return admitted;
-        return active_.tracking->ObserveSources(sources);
-    }
-
-    Result<void> XRFakeRuntimeHostComposition::Publish(const XRSessionId &session, const TrackingPublicationRequest &request) {
-        if (auto admitted = AdmitSample(session); admitted.HasError())
-            return admitted;
-        if (request.time.runtimeSample != sampledAt_) {
+        if (time != sampledAt_) {
             active_.tracking->Revoke();
             return Result<void>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
         }
+        return Result<void>::Success();
+    }
+
+    Result<void> XRFakeRuntimeHostComposition::ObserveSources(const XRSessionId &session, const XRTimeEvidence &time,
+                                                              const std::span<const TrackingSourceEvidence> sources) {
+        if (auto admitted = AdmitSampleAt(session, time.runtimeSample); admitted.HasError())
+            return admitted;
+        return active_.tracking->ObserveSources(time, sources);
+    }
+
+    Result<void> XRFakeRuntimeHostComposition::Publish(const XRSessionId &session, const TrackingPublicationRequest &request) {
+        if (auto admitted = AdmitSampleAt(session, request.time.runtimeSample); admitted.HasError())
+            return admitted;
         return active_.tracking->Publish(request);
     }
 
+    /** @copydoc XRFakeRuntimeHostComposition::ObserveDevice */
     Result<XRDeviceId> XRFakeRuntimeHostComposition::ObserveDevice(const XRSessionId &session, const XRTrackedDeviceRole role,
                                                                    const XRTrackedDeviceState state,
                                                                    const XRTrackedDeviceCapabilities capabilities) {
         if (auto admitted = AdmitSample(session); admitted.HasError())
             return Result<XRDeviceId>::Failure(admitted.ErrorValue());
+        if (state != XRTrackedDeviceState::Disconnected)
+            return Result<XRDeviceId>::Failure(MakeError(XRErrors::OperationUnavailable));
+        const auto devices = active_.tracking->Devices();
+        const auto found = std::ranges::find(devices, role, &XRTrackedDeviceRecord::role);
+        if (found == devices.end() || found->capabilities != capabilities)
+            return Result<XRDeviceId>::Failure(MakeError(XRErrors::IdentityStale));
         return active_.tracking->ObserveDevice(role, state, capabilities);
     }
 
     void XRFakeRuntimeHostComposition::RevokeTracking() noexcept {
-        if (std::this_thread::get_id() == lane_ && !busy_ && active_.tracking)
+        if (std::this_thread::get_id() == lane_ && !busy_ && active_.tracking) {
+            sampledAt_ = {};
             active_.tracking->Revoke();
+        }
     }
 
     std::span<const XRTrackedDeviceRecord> XRFakeRuntimeHostComposition::Devices() const noexcept {

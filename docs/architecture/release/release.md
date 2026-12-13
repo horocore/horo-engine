@@ -491,6 +491,25 @@ product semantic versions are provenance, not save-codec selectors. The legacy f
 `saveFormatVersion` and `minimumReadableSaveFormatVersion` fields are read-only
 migration input and are not emitted by new manifests.
 
+Products with runtime saves declare the `runtime-save` feature and include
+`SaveReleaseMetadata` as the versioned `horo.saveCompatibility` extension before
+signing. Existing products without saves retain their current smoke checks. A
+save-capable release must select `ReleaseCandidateSmokeKind::SaveCompatibility`
+with a host-installed `SaveReleaseProbe`. Neither the candidate nor a build
+script may choose the verification corpus. The release owner supplies the same
+frozen profile, approved decision digest and historical input inventory at
+staging and promotion. Each directly readable and migration-source version on
+each required axis needs a fixture. The ordered inventory digest binds both
+the expected disposition and the independently expected restored state.
+
+The platform release host implements `ISaveReleaseReader` with its packaged
+launcher. It runs only the exact verified candidate against disposable copies
+under an isolated save namespace, reports typed failures and binds observations
+to the manifest and fixture digests. A dropped case requires explicit rejection
+by the packaged reader. The probe never treats launch failure as a rejection.
+Promotion rechecks the tree after the probe and never builds the candidate.
+A missing host adapter or incomplete corpus blocks qualification.
+
 A game update must not silently make existing user saves unreadable. If a save
 migration is required, the game release profile declares whether migration is:
 

@@ -19,8 +19,8 @@ namespace Horo::Runtime {
     }
 
     /** @copydoc SaveSlotLifecycle::Cleanup */
-    Result<bool> SaveSlotLifecycle::Cleanup(Operation &operation) const {
-        if (auto selected = VerifySelected(operation); selected.HasError())
+    Result<bool> SaveSlotLifecycle::Cleanup(Operation &operation, const CleanupReason reason) const {
+        if (auto selected = VerifySelected(operation, reason); selected.HasError())
             return Result<bool>::Failure(selected.ErrorValue());
         // Establish selection durability before any journal or last-known-good retirement.
         if (operation.catalog.revision != 1 || !operation.catalog.records.empty() || !operation.catalog.retired.empty() ||
@@ -34,17 +34,16 @@ namespace Horo::Runtime {
     }
 
     /** @copydoc SaveSlotLifecycle::VerifySelected */
-    Result<void> SaveSlotLifecycle::VerifySelected(const Operation &operation) const {
-        // Never retire last-known-good evidence while a selected generation is missing or damaged.
-        // Reconciliation checks existence for every selected record and admits complete selected
-        // bytes before retiring any prior generation, including when its journal was already removed.
+    Result<void> SaveSlotLifecycle::VerifySelected(const Operation &operation, const CleanupReason reason) const {
+        // A crash may leave a selected file damaged even after journal and retirement cleanup.
+        // Normal mutations keep their existence-only check until they would retire prior evidence.
         for (const auto &record : operation.catalog.records) {
             auto absent = state_->storage.VerifyLifecycleGenerationAbsent(record.entry.publication.generation);
             if (absent.HasValue())
                 return Result<void>::Failure(MakeError(SaveErrors::SlotCommitRecoveryFailed));
             if (absent.ErrorValue().code.Value() != SaveErrors::SlotGenerationConflict.code.Value())
                 return Result<void>::Failure(absent.ErrorValue());
-            if (!operation.catalog.retired.empty()) {
+            if (reason == CleanupReason::Reconciliation || !operation.catalog.retired.empty()) {
                 auto bytes = state_->storage.ReadLifecycleGeneration(record.entry.publication.generation,
                                                                      state_->policy.archiveLimits.maximumArchiveBytes);
                 if (bytes.HasError())

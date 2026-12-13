@@ -64,6 +64,7 @@ namespace Horo::WorldStreaming {
         std::thread::id lane{std::this_thread::get_id()};
         std::uint64_t revision{1};
         std::uint64_t lastServiceTime{};
+        std::uint64_t latestResidencyRevision{};
         bool closed{};
 
         StreamingSourcePlannerState(StreamingSourcePlannerConfig configValue, WorldPartitionRegistrySnapshot partitionValue)

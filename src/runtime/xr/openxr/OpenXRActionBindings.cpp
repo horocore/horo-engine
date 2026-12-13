@@ -6,6 +6,14 @@
 #include <limits>
 
 namespace Horo::XR::OpenXRInternal {
+    const ErrorCodeDescriptor NativeActionSyncUnfocused{.domain = ErrorDomainId{"horo.xr.openxr.action"},
+                                                        .code = ErrorCode{"xr.openxr.action.sync_unfocused"},
+                                                        .defaultSeverity = ErrorSeverity::Info,
+                                                        .summary = "The current OpenXR session is not focused.",
+                                                        .remediationHint = {},
+                                                        .retryable = true,
+                                                        .deprecatedBy = std::nullopt};
+
     namespace {
         /** @brief Preserves phase and native evidence while translating to Horo-owned error categories. */
         Error NativeFailure(const char *phase, const XrResult result) {
@@ -15,12 +23,25 @@ namespace Horo::XR::OpenXRInternal {
             return MakeError(descriptor, std::format("OpenXR {} failed; native result={}", phase, static_cast<std::int32_t>(result)));
         }
 
+        /** @brief Retires a creation prefix in reverse order, keeping the failed and earlier handles available for retry. */
+        template <typename Records, typename Destroy>
+        Result<void> RetireNativeHandles(Records &records, const Destroy destroy, const char *phase) {
+            for (auto record = records.rbegin(); record != records.rend(); ++record) {
+                if (record->native == XR_NULL_HANDLE)
+                    continue;
+                if (const auto result = destroy(record->native); result != XR_SUCCESS)
+                    return Result<void>::Failure(NativeFailure(phase, result));
+                record->native = XR_NULL_HANDLE;
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Resolves only official instance-scoped functions before acquiring any action handle. */
         template <typename GetProc, typename Function>
         Result<void> Load(GetProc getProc, XrInstance instance, const char *name, Function &function) {
             PFN_xrVoidFunction raw{};
-            if (const XrResult result = getProc(instance, name, &raw); XR_FAILED(result) || !raw)
-                return Result<void>::Failure(NativeFailure(name, XR_FAILED(result) ? result : XR_ERROR_FUNCTION_UNSUPPORTED));
+            if (const XrResult result = getProc(instance, name, &raw); result != XR_SUCCESS || !raw)
+                return Result<void>::Failure(NativeFailure(name, result == XR_SUCCESS ? XR_ERROR_FUNCTION_UNSUPPORTED : result));
             function = std::bit_cast<Function>(raw);
             return Result<void>::Success();
         }
@@ -192,7 +213,7 @@ namespace Horo::XR::OpenXRInternal {
         const auto getProc = dispatch.getProc;
         if (auto lane = ControlLane(); lane.HasError())
             return lane;
-        if (sampling_ || !active_ || !getProc || !tracking_.request || tracking_.world == XR_NULL_HANDLE || dispatch_.locateViews)
+        if (sampling_ || !active_ || !getProc || !tracking_.request || tracking_.base == XR_NULL_HANDLE || dispatch_.locateViews)
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible));
         const Operation operation{sampling_};
         auto current = Current(owner_);
@@ -225,7 +246,7 @@ namespace Horo::XR::OpenXRInternal {
         if (auto fenced = Current(owner_); fenced.HasError())
             return Result<void>::Failure(fenced.ErrorValue());
         // Cold reserve from the SAME session/space allocator only after real configuration census.
-        // LocatePresentation exposes them only alongside a fully successful actual view observation.
+        // Location exposes them only alongside a validated view observation.
         for (auto &eye : tracking_.eyeIdentities)
             eye = {{owner_, {tracking_.nextSpaceSlot++, tracking_.generation}}, XRSpaceKind::View, tracking_.request->origin};
         dispatch_.locateViews = locate;
@@ -252,8 +273,8 @@ namespace Horo::XR::OpenXRInternal {
             const auto label = std::ranges::find(labels.sets, set.id, &NativeActionSetLabel::set);
             std::ranges::copy(label->label, info.localizedActionSetName);
             const auto result = dispatch_.createSet(native_.instance, &info, &set.native);
-            if (XR_FAILED(result) || set.native == XR_NULL_HANDLE)
-                return Result<void>::Failure(NativeFailure("create action set", XR_FAILED(result) ? result : XR_ERROR_RUNTIME_FAILURE));
+            if (result != XR_SUCCESS || set.native == XR_NULL_HANDLE)
+                return Result<void>::Failure(NativeFailure("create action set", result == XR_SUCCESS ? XR_ERROR_RUNTIME_FAILURE : result));
         }
         for (const auto *action : ordered) {
             const auto set = std::ranges::find(sets_, action->set, &Set::id);
@@ -268,8 +289,8 @@ namespace Horo::XR::OpenXRInternal {
             info.subactionPaths = &hands_[role];
             actions_.emplace_back(action->action, XR_NULL_HANDLE, action->valueType, action->role);
             const auto result = dispatch_.createAction(set->native, &info, &actions_.back().native);
-            if (XR_FAILED(result) || actions_.back().native == XR_NULL_HANDLE)
-                return Result<void>::Failure(NativeFailure("create action", XR_FAILED(result) ? result : XR_ERROR_RUNTIME_FAILURE));
+            if (result != XR_SUCCESS || actions_.back().native == XR_NULL_HANDLE)
+                return Result<void>::Failure(NativeFailure("create action", result == XR_SUCCESS ? XR_ERROR_RUNTIME_FAILURE : result));
         }
         return Result<void>::Success();
     }
@@ -290,9 +311,9 @@ namespace Horo::XR::OpenXRInternal {
             const std::string component{control->path};
             XrPath nativePath{};
             if (const auto result = dispatch_.stringToPath(native_.instance, component.c_str(), &nativePath);
-                XR_FAILED(result) || nativePath == XR_NULL_PATH)
+                result != XR_SUCCESS || nativePath == XR_NULL_PATH)
                 return Result<std::uint32_t>::Failure(
-                    NativeFailure("resolve control path", XR_FAILED(result) ? result : XR_ERROR_PATH_INVALID));
+                    NativeFailure("resolve control path", result == XR_SUCCESS ? XR_ERROR_PATH_INVALID : result));
             suggestions[count++] = {action->native, nativePath};
         }
         return Result<std::uint32_t>::Success(count);
@@ -307,10 +328,16 @@ namespace Horo::XR::OpenXRInternal {
         for (auto &profile : profiles_) {
             const auto source = std::ranges::find(profiles, profile.id, &NativeInteractionProfilePath::profile);
             const std::string path{source->path};
-            auto result = dispatch_.stringToPath(native_.instance, path.c_str(), &profile.native);
-            if (XR_FAILED(result) || profile.native == XR_NULL_PATH)
+            const auto result = dispatch_.stringToPath(native_.instance, path.c_str(), &profile.native);
+            if (result != XR_SUCCESS || profile.native == XR_NULL_PATH)
                 return Result<void>::Failure(
-                    NativeFailure("resolve interaction profile path", XR_FAILED(result) ? result : XR_ERROR_PATH_INVALID));
+                    NativeFailure("resolve interaction profile path", result == XR_SUCCESS ? XR_ERROR_PATH_INVALID : result));
+            if (std::ranges::find(hands_, profile.native) != hands_.end() ||
+                std::ranges::count(profiles_, profile.native, &Profile::native) != 1)
+                return Result<void>::Failure(
+                    MakeError(XRErrors::OperationIncompatible, "OpenXR interaction profile aliases another profile or controller path."));
+        }
+        for (const auto &profile : profiles_) {
             const std::array active{XRActiveInteractionProfile{XRTrackedDeviceRole::LeftController, profile.id},
                                     XRActiveInteractionProfile{XRTrackedDeviceRole::RightController, profile.id}};
             auto resolved = ResolveXRActionBindings(schema, catalog, active, overrides);
@@ -333,8 +360,8 @@ namespace Horo::XR::OpenXRInternal {
                 continue;
             const XrInteractionProfileSuggestedBinding info{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING, nullptr, profile.native, count,
                                                             suggestions.data()};
-            result = dispatch_.suggest(native_.instance, &info);
-            if (XR_FAILED(result))
+            const auto result = dispatch_.suggest(native_.instance, &info);
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(NativeFailure("suggest bindings", result));
         }
         return Result<void>::Success();
@@ -370,9 +397,13 @@ namespace Horo::XR::OpenXRInternal {
         constexpr std::array hands{"/user/hand/left", "/user/hand/right"};
         for (std::size_t index = 0; index < hands.size(); ++index) {
             const auto result = dispatch_.stringToPath(native_.instance, hands[index], &hands_[index]);
-            if (XR_FAILED(result) || hands_[index] == XR_NULL_PATH)
-                return Result<void>::Failure(NativeFailure("resolve controller role", XR_FAILED(result) ? result : XR_ERROR_PATH_INVALID));
+            if (result != XR_SUCCESS || hands_[index] == XR_NULL_PATH)
+                return Result<void>::Failure(
+                    NativeFailure("resolve controller role", result == XR_SUCCESS ? XR_ERROR_PATH_INVALID : result));
         }
+        if (hands_[0] == hands_[1])
+            return Result<void>::Failure(
+                MakeError(XRErrors::OperationIncompatible, "OpenXR resolved both controllers to the same input path."));
         if (auto result = CreateActions(schema, labels); result.HasError())
             return result;
         if (auto result = tracking_.CreatePoseActions(TrackingContext{*this}, poses); result.HasError())
@@ -395,9 +426,13 @@ namespace Horo::XR::OpenXRInternal {
         const XrSessionActionSetsAttachInfo info{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO, nullptr, static_cast<std::uint32_t>(sets_.size()),
                                                  sets.data()};
         const auto result = dispatch_.attach(native_.session, &info);
-        if (XR_FAILED(result))
+        // A nonnegative result can leave the sets attached, including when session loss is pending.
+        if (XR_SUCCEEDED(result))
+            attached_ = {native_.session, native_.incarnation, owner_};
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeFailure("attach action sets", result));
-        attached_ = {native_.session, native_.incarnation, owner_};
+        if (auto valid = ValidateOwner(); valid.HasError())
+            return valid;
         if (auto spaces = tracking_.PrepareSpaces(TrackingContext{*this}); spaces.HasError())
             return spaces;
         return ValidateOwner();
@@ -423,11 +458,13 @@ namespace Horo::XR::OpenXRInternal {
 
     /** @copydoc OpenXRActionBindings::Profiles */
     Result<std::array<XRActiveInteractionProfile, 2>> OpenXRActionBindings::Profiles(const XRSessionId &session) const {
+        using Profiles = std::array<XRActiveInteractionProfile, 2>;
         if (auto lane = ControlLane(); lane.HasError())
-            return Result<std::array<XRActiveInteractionProfile, 2>>::Failure(lane.ErrorValue());
+            return Result<Profiles>::Failure(lane.ErrorValue());
+        if (sampling_)
+            return Result<Profiles>::Failure(MakeError(XRErrors::OperationUnavailable));
         const Operation operation{sampling_};
         const auto native = Current(session);
-        using Profiles = std::array<XRActiveInteractionProfile, 2>;
         if (native.HasError())
             return Result<Profiles>::Failure(native.ErrorValue());
         auto profiles = dispatch_.ReadProfiles(native.Value().session, hands_, profiles_);
@@ -505,7 +542,10 @@ namespace Horo::XR::OpenXRInternal {
             return XrActiveActionSet{set.native, XR_NULL_PATH};
         });
         const XrActionsSyncInfo info{XR_TYPE_ACTIONS_SYNC_INFO, nullptr, static_cast<std::uint32_t>(sets_.size()), sets.data()};
-        if (const auto result = dispatch_.sync(native.Value().session, &info); result != XR_SUCCESS)
+        const auto result = dispatch_.sync(native.Value().session, &info);
+        if (result == XR_SESSION_NOT_FOCUSED)
+            return Result<void>::Failure(WithCause(NativeFailure("synchronize action sets", result), MakeError(NativeActionSyncUnfocused)));
+        if (result != XR_SUCCESS)
             return Result<void>::Failure(NativeFailure("synchronize action sets", result));
         if (auto valid = session_->Validate(session); valid.HasError())
             return valid;
@@ -531,22 +571,10 @@ namespace Horo::XR::OpenXRInternal {
             return retired;
         if (auto retired = tracking_.ClosePoseActions(TrackingContext{*this}); retired.HasError())
             return retired;
-        for (auto action = actions_.rbegin(); action != actions_.rend(); ++action) {
-            if (action->native == XR_NULL_HANDLE)
-                continue;
-            const auto result = dispatch_.destroyAction(action->native);
-            if (XR_FAILED(result))
-                return Result<void>::Failure(NativeFailure("destroy action", result));
-            action->native = XR_NULL_HANDLE;
-        }
-        for (auto set = sets_.rbegin(); set != sets_.rend(); ++set) {
-            if (set->native == XR_NULL_HANDLE)
-                continue;
-            const auto result = dispatch_.destroySet(set->native);
-            if (XR_FAILED(result))
-                return Result<void>::Failure(NativeFailure("destroy action set", result));
-            set->native = XR_NULL_HANDLE;
-        }
+        if (auto retired = RetireNativeHandles(actions_, dispatch_.destroyAction, "destroy action"); retired.HasError())
+            return retired;
+        if (auto retired = RetireNativeHandles(sets_, dispatch_.destroySet, "destroy action set"); retired.HasError())
+            return retired;
         actions_.clear();
         sets_.clear();
         profiles_.clear();
@@ -559,10 +587,7 @@ namespace Horo::XR::OpenXRInternal {
         syncSequence_ = 0;
         sampledSequence_ = 0;
         preparation_.reset();
-        tracking_.actions.clear();
-        tracking_.request.reset();
-        tracking_.sampledSequence = 0;
-        tracking_.gazeSequence = 0;
+        tracking_.ResetRetiredState();
         return Result<void>::Success();
     }
 }  // namespace Horo::XR::OpenXRInternal

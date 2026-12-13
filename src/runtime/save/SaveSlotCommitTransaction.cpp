@@ -106,7 +106,13 @@ namespace Horo::Runtime {
             if (auto stored = store.StoreJournal(journal); stored.HasError())
                 return stored;
             journal.phase = SaveSlotCommitPhase::Publishing;
-            return store.StoreJournal(journal);
+            // A lost sync acknowledgement can leave the publication intent visible to restart.
+            // Recovery may then select the candidate even though PublishGeneration has not run yet.
+            if (auto stored = store.StoreJournal(journal); stored.HasError())
+                return Result<void>::Failure(
+                    WrapError(SaveErrors::SlotCommitOutcomeUnknown, stored.ErrorValue(),
+                              "Publication intent may have persisted. Recover under the slot lease before retrying."));
+            return Result<void>::Success();
         }
 
         [[nodiscard]] Result<void> Publish(ISaveSlotCommitStore &store, SaveSlotCommitJournal &journal) {
@@ -122,13 +128,12 @@ namespace Horo::Runtime {
             return Result<void>::Success();
         }
 
-        [[nodiscard]] Result<SaveSlotRecoveryAction> RecoverUnpublished(ISaveSlotCommitStore &store, const SaveSlotCommitJournal &journal,
-                                                                        const SaveSlotCommitObservation &observation) {
-            if (observation.candidatePrepared) {
-                if (auto discarded = store.DiscardPrepared(journal); discarded.HasError())
-                    return Result<SaveSlotRecoveryAction>::Failure(
-                        RecoveryFailure(discarded.ErrorValue(), "Unpublished candidate generation could not be discarded."));
-            }
+        [[nodiscard]] Result<SaveSlotRecoveryAction> RecoverUnpublished(ISaveSlotCommitStore &store, const SaveSlotCommitJournal &journal) {
+            // A short write can leave operation-owned staging without a complete candidate.
+            // The idempotent discard must succeed before removing its only ownership evidence.
+            if (auto discarded = store.DiscardPrepared(journal); discarded.HasError())
+                return Result<SaveSlotRecoveryAction>::Failure(
+                    RecoveryFailure(discarded.ErrorValue(), "Unpublished candidate generation could not be discarded."));
             if (auto removed = store.RemoveJournal(journal); removed.HasError())
                 return Result<SaveSlotRecoveryAction>::Failure(
                     RecoveryFailure(removed.ErrorValue(), "Unpublished slot journal could not be removed."));
@@ -159,13 +164,16 @@ namespace Horo::Runtime {
                     Invalid("A published journal does not match the catalog's selected generation."));
             if (journal.phase == Published)
                 return RemovePublishedJournal(store, journal, SaveSlotRecoveryAction::FinalizedPublished);
+            if (candidatePublished && journal.phase != Publishing)
+                return Result<SaveSlotRecoveryAction>::Failure(
+                    Invalid("The selected candidate contradicts a journal without publication intent."));
             if (candidatePublished)
                 return RemovePublishedJournal(store, journal, SaveSlotRecoveryAction::PublishedCandidate);
             if (!IsPreviousOrEmpty(journal, observation))
                 return Result<SaveSlotRecoveryAction>::Failure(
                     Invalid("Slot recovery found an unrelated catalog generation and will not overwrite it."));
             if (journal.phase == Preparing || journal.phase == Prepared)
-                return RecoverUnpublished(store, journal, observation);
+                return RecoverUnpublished(store, journal);
             return RecoverPublishing(store, std::move(journal), observation);
         }
 

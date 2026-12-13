@@ -10,7 +10,7 @@ namespace Horo::Runtime::Ui::ReloadTests {
             const auto loaded = Load(1, authored, false);
             REQUIRE(loaded.document.Canvases().size() == 1);
             CHECK(loaded.document.Canvases().front() == authored);
-            CHECK(loaded.document.Payload()[8] == CurrentCookedUiDocumentFormatVersion);
+            CHECK(loaded.document.Payload()[8] == BaseCookedUiDocumentFormatVersion);
         }
 
         TEST_CASE("Legacy v1 cooked HUD canvas decodes with neutral presentation defaults", "[runtime_ui][hud][cook][migration]") {
@@ -65,7 +65,7 @@ namespace Horo::Runtime::Ui::ReloadTests {
                 REQUIRE(rejected.HasError());
                 CHECK(rejected.ErrorValue().code.Value() == UiErrors::CookedPayloadMalformed.code.Value());
             }
-            for (const std::uint8_t version : {0, 5}) {
+            for (const std::uint8_t version : {0, 6}) {
                 auto unsupported = original;
                 unsupported[8] = version;
                 const auto rejected = CookedUiDocument::Decode(unsupported);

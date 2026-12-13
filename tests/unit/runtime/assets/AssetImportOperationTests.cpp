@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -30,10 +31,30 @@ namespace {
         CHECK(decoded.Value().assetId == AssetId::Parse("00000000-0000-0000-0000-000000000081").Value());
         CHECK(decoded.Value().assetType.Value() == "core.terrain");
         CHECK(decoded.Value().importerContributionId.empty());
+        const std::string prefab = R"({"schemaVersion":1,"assetId":"00000000-0000-0000-0000-000000000081","assetType":"core.prefab"})";
+        REQUIRE(DecodeAssetImportMetadata(prefab).HasValue());
+        CHECK(DecodeAssetImportMetadata(prefab + '\0' + "{}").HasError());
         CHECK(DecodeAssetImportMetadata("").HasError());
         CHECK(DecodeAssetImportMetadata("{invalid").HasError());
         CHECK(DecodeAssetImportMetadata(std::string(1024 * 1024 + 1, ' ')).HasError());
         CHECK(DecodeAssetImportMetadata(R"({"schemaVersion":2})").HasError());
+        CHECK(DecodeAssetImportMetadata(
+                  R"({"schemaVersion":4294967297,"assetId":"00000000-0000-0000-0000-000000000081","assetType":"core.terrain"})")
+                  .HasError());
+    }
+
+    TEST_CASE("Retained numeric import settings require complete finite values", "[assets][reimport-source]") {
+        AssetImporterContribution contribution;
+        contribution.settings = {{.id = "mode", .kind = ImportSettingKind::Choice, .choices = {{.value = true}}},
+                                 {.id = "scale", .kind = ImportSettingKind::Float}};
+        const auto valid = ResolveImportSettings(contribution, {{"settings.mode", "0"}, {"settings.scale", "-1.25e2"}});
+        REQUIRE(valid.HasValue());
+        CHECK(std::get<bool>(valid.Value()[0]));
+        CHECK(std::get<double>(valid.Value()[1]) == -125.0);
+        for (const auto *invalid : {"0x1", "0.5", "-0", "18446744073709551616"})
+            CHECK(ResolveImportSettings(contribution, {{"settings.mode", invalid}}).HasError());
+        for (const auto *invalid : {"nan", "inf", "1.0x", "1e", "1e400", ""})
+            CHECK(ResolveImportSettings(contribution, {{"settings.scale", invalid}}).HasError());
     }
 
     using ScopedTempDirectory = Tests::ScopedAssetImportTempDirectory;
@@ -83,6 +104,7 @@ namespace {
                     return released_;
                 });
             }
+            input.progress.Report(2, 2, "done");
             return Result<PreparedAssetImport>::Success(Tests::MakeBasicPreparedAssetImport(input));
         }
 
@@ -177,6 +199,8 @@ TEST_CASE("AssetImportOperation diagnostics for unsupported extension", "[native
     auto &item = result.Value().items[0];
     REQUIRE((!item.diagnostics.empty()));
     REQUIRE((item.diagnostics[0].code == "asset.import.no_importer"));
+    REQUIRE(item.preparationError);
+    CHECK(item.preparationError->code.Value() == item.diagnostics.front().code);
 
     const auto importResult = operation.ImportSingleItem(0, cancellation);
     REQUIRE(importResult.HasValue());
@@ -336,4 +360,156 @@ TEST_CASE("AssetImportOperation publishes worker progress and cancellation witho
     worker.join();
     REQUIRE(importResult.has_value());
     CHECK(importResult->HasError());
+}
+
+TEST_CASE("Importer exceptions fail the item without exposing provider text and permit retry", "[native][assets][exception]") {
+    struct FaultingImporter final : IAssetImporter {
+        bool fail{true};
+        bool foreign{};
+        Result<PreparedAssetImport> Import(const AssetImportInput &input, const CancellationToken &) const override {
+            if (!fail)
+                return Result<PreparedAssetImport>::Success(Tests::MakeBasicPreparedAssetImport(input));
+            if (foreign)
+                throw 42;
+            throw std::runtime_error{"private-importer-detail"};
+        }
+    };
+    const ScopedTempDirectory temp{"asset-import-throw"};
+    const auto source = temp.Path() / "throw.obj";
+    std::ofstream{source} << "source";
+    auto importer = std::make_shared<FaultingImporter>();
+    SECTION("foreign exception") { importer->foreign = true; }
+    SECTION("standard exception") {}
+    auto contribution = BasicContribution();
+    contribution.strategy = importer;
+    JobSystem jobs;
+    AssetImportOperation operation{jobs, Tests::PublishAssetImporterCatalog(std::move(contribution))};
+    const AssetImportRequest request{.projectRoot = temp.Path(), .sourceFiles = {source}};
+    REQUIRE(operation.Start(request, {}).HasValue());
+    const auto failed = operation.ImportSingleItem(0, {});
+    REQUIRE(failed.HasValue());
+    CHECK(failed.Value().phase == AssetImportPhase::Failed);
+    CHECK_FALSE(failed.Value().canCommit);
+    const auto &item = failed.Value().items.front();
+    CHECK_FALSE(item.result);
+    REQUIRE(item.diagnostics.size() == 1);
+    CHECK(item.diagnostics.front().code == "asset.import.provider_failed");
+    CHECK(item.diagnostics.front().message.find("private-importer-detail") == std::string::npos);
+    REQUIRE(item.preparationError);
+    CHECK(item.preparationError->message == item.diagnostics.front().message);
+    CHECK(operation.SetItemSettings(0, item.settings).Value().items.front().preparationError == item.preparationError);
+    const auto edited = operation.SetItemSettings(0, {{"settings.optimize", "true"}});
+    REQUIRE(edited.HasValue());
+    CHECK_FALSE(edited.Value().items.front().preparationError);
+    CHECK(edited.Value().items.front().diagnostics.empty());
+    REQUIRE(operation.SetItemSettings(0, item.settings).HasValue());
+    REQUIRE(operation.ImportSingleItem(0, {}).Value().items.front().preparationError);
+    importer->fail = false;
+    const auto retried = operation.ImportSingleItem(0, {});
+    REQUIRE(retried.HasValue());
+    CHECK(retried.Value().canCommit);
+    CHECK_FALSE(retried.Value().items.front().preparationError);
+    CHECK(retried.Value().items.front().diagnostics.empty());
+    CHECK(item.preparationError->code.Value() == "asset.import.provider_failed");
+}
+
+TEST_CASE("Settings replacement invalidates only the affected prepared item and its source evidence", "[native][assets][revision]") {
+    const ScopedTempDirectory temp{"asset-import-settings-replace"};
+    const auto first = temp.Path() / "a.obj";
+    const auto second = temp.Path() / "b.obj";
+    std::ofstream{first} << "first";
+    std::ofstream{second} << "second";
+    JobSystem jobs;
+    auto importer = std::make_shared<SettingsCapturingImporter>();
+    AssetImportOperation operation{jobs, Tests::PublishAssetImporterCatalog(SettingsContribution(importer))};
+    REQUIRE(operation.Start({.projectRoot = temp.Path(), .sourceFiles = {first}}, {}).HasValue());
+    const auto prepared = operation.ImportSingleItem(0, {}).Value();
+    REQUIRE(prepared.canCommit);
+    const auto unchanged = operation.SetItemSettings(0, prepared.items.front().settings).Value();
+    CHECK(unchanged.canCommit);
+    CHECK(unchanged.revision == prepared.revision);
+    const auto appended = operation.AddFiles({second}, temp.Path(), {}).Value();
+    CHECK_FALSE(appended.canCommit);
+    CHECK(appended.canCancel);
+    CHECK(appended.phase == AssetImportPhase::Selecting);
+    REQUIRE(operation.ImportSingleItem(1, {}).Value().canCommit);
+    auto settings = prepared.items.front().settings;
+    settings["settings.quality"] = "9";
+    const auto changed = operation.SetItemSettings(0, settings).Value();
+    CHECK_FALSE(changed.canCommit);
+    CHECK(changed.canCancel);
+    CHECK(changed.phase == AssetImportPhase::Selecting);
+    CHECK_FALSE(changed.items.front().result);
+    CHECK_FALSE(changed.items.front().resolvedType);
+    CHECK(changed.items.front().sourceHash.empty());
+    CHECK(changed.items.front().sourceByteSize == 0);
+    CHECK(changed.items.back().result.has_value());
+    const auto fresh = operation.ImportSingleItem(0, {}).Value();
+    REQUIRE(fresh.canCommit);
+    CHECK(std::get<std::int64_t>(importer->receivedSettings.at(1)) == 9);
+}
+
+TEST_CASE("An in-flight importer cannot revive previous settings even after an ABA edit", "[native][assets][revision]") {
+    const ScopedTempDirectory temp{"asset-import-settings-pending"};
+    const auto source = temp.Path() / "test.obj";
+    std::ofstream{source} << "source";
+    auto importer = std::make_shared<BlockingReportingImporter>();
+    auto contribution = SettingsContribution(std::make_shared<SettingsCapturingImporter>());
+    contribution.strategy = importer;
+    JobSystem jobs;
+    AssetImportOperation operation{jobs, Tests::PublishAssetImporterCatalog(std::move(contribution))};
+    const auto initial = operation.Start({.projectRoot = temp.Path(), .sourceFiles = {source}}, {}).Value();
+    auto settings = initial.items.front().settings;
+    settings["settings.quality"] = "9";
+    std::optional<Result<AssetImportSnapshot>> late;
+    std::thread worker{[&] { late = operation.ImportSingleItem(0, {}); }};
+    importer->WaitUntilProviderEntered();
+    const auto replaced = operation.SetItemSettings(0, settings);
+    const auto restored = operation.SetItemSettings(0, initial.items.front().settings);
+    importer->Release();
+    worker.join();
+    REQUIRE(replaced.HasValue());
+    REQUIRE(restored.HasValue());
+    REQUIRE(late->HasError());
+    CHECK(late->ErrorValue().code.Value() == "asset.import.superseded");
+    const auto snapshot = operation.Snapshot();
+    CHECK(snapshot.revision == restored.Value().revision);
+    CHECK(snapshot.items.front().progressMessage.empty());
+    CHECK_FALSE(snapshot.items.front().result);
+    CHECK_FALSE(snapshot.canCommit);
+    CHECK(operation.ImportSingleItem(0, {}).Value().canCommit);
+}
+
+TEST_CASE("Cancellation during a sibling import permanently revokes queued progress and results", "[native][assets][revision]") {
+    const ScopedTempDirectory temp{"asset-import-cancel-sibling"};
+    const auto source = temp.Path() / "item.obj";
+    std::ofstream{source} << "source";
+    auto importer = std::make_shared<BlockingReportingImporter>();
+    auto contribution = BasicContribution();
+    contribution.strategy = importer;
+    JobSystem jobs;
+    AssetImportOperation operation{jobs, Tests::PublishAssetImporterCatalog(std::move(contribution))};
+    const AssetImportRequest request{.projectRoot = temp.Path(), .sourceFiles = {source, source}};
+    REQUIRE(operation.Start(request, {}).HasValue());
+    std::optional<Result<AssetImportSnapshot>> late;
+    std::thread worker{[&] { late = operation.ImportSingleItem(0, {}); }};
+    importer->WaitUntilProviderEntered();
+    CancellationSource stop;
+    stop.RequestCancellation();
+    const auto rejected = operation.ImportSingleItem(1, stop.Token());
+    const auto cancelled = operation.Snapshot();
+    importer->Release();
+    worker.join();
+    REQUIRE(rejected.HasError());
+    REQUIRE(late->HasError());
+    operation.Cancel();
+    CHECK(operation.AddFiles({source}, temp.Path(), {}).HasError());
+    CHECK(operation.SetItemSettings(0, {}).HasError());
+    const auto final = operation.Snapshot();
+    CHECK(final.phase == AssetImportPhase::Cancelled);
+    CHECK(final.revision == cancelled.revision);
+    CHECK_FALSE(final.items.front().result);
+    CHECK(final.items.front().progressMessage == "blocked");
+    REQUIRE(operation.Start(request, {}).HasValue());
+    CHECK(operation.ImportSingleItem(0, {}).Value().items.front().result.has_value());
 }

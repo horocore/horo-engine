@@ -197,6 +197,41 @@ namespace Horo::Prefab {
                            PrefabErrors::DiagnosticBudgetExceeded);
         }
 
+        TEST_CASE("Prefab navigation evidence retains only canonical owner and dependency revisions",
+                  "[prefab][diagnostics][navigation]") {
+            auto context = Context();
+            std::array chain{PrefabDiagnosticDependency{Asset(2), PrefabDependencyKind::NestedPrefab, Revision(2)}};
+            const auto version = Application::ParseHoroVersion("1.2.3-" + std::string(58, 'a'));
+            REQUIRE(version.HasValue());
+            context.revision.projectVersion = version.Value();
+            chain.front().revision->projectVersion = version.Value();
+            const auto error = MakeError(PrefabErrors::DependencyGraphInvalid);
+            const auto retained = MakePrefabDiagnosticRecord(
+                PrefabDiagnosticRecordInput{PrefabDiagnosticCategory::Graph, PrefabDiagnosticOperation::BuildGraph, context, chain}, error);
+            REQUIRE(retained.HasValue());
+
+            SECTION("noncanonical owner") {
+                context.revision.projectVersion.prerelease = "rc.01";
+            }
+            SECTION("owner exceeds the diagnostic identity bound") {
+                context.revision.projectVersion.prerelease.assign(MaximumPrefabDiagnosticIdentityBytes + 1, 'a');
+            }
+            SECTION("dependency exceeds the project version limit") {
+                chain.front().revision->projectVersion.prerelease.push_back('a');
+            }
+            SECTION("malformed dependency") {
+                chain.front().revision->projectVersion.prerelease = "rc..1";
+            }
+
+            const auto rejected = MakePrefabDiagnosticRecord(PrefabDiagnosticCategory::Graph, PrefabDiagnosticOperation::BuildGraph,
+                                                             error, context, chain);
+            RequireFailure(rejected, PrefabErrors::DiagnosticInvalid);
+            CHECK(retained.Value().revision.projectVersion == version.Value());
+            REQUIRE(retained.Value().DependencyChain().size() == 1);
+            REQUIRE(retained.Value().DependencyChain().front().revision.has_value());
+            CHECK(retained.Value().DependencyChain().front().revision->projectVersion == version.Value());
+        }
+
         TEST_CASE("Prefab diagnostic construction rejects malformed identity, target and source context transactionally",
                   "[prefab][diagnostics]") {
             const auto error = MakeError(PrefabErrors::DocumentInvalid);

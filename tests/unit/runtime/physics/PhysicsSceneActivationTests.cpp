@@ -10,6 +10,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -385,6 +386,52 @@ namespace Horo::Physics {
             REQUIRE(play.Stop(Runtime::RuntimePhase::CommitDeferredLifecycleChanges).HasValue());
         }
 
+        TEST_CASE("Play reload requires the exact prepared scene owner and structural revision", "[physics][play][lifecycle]") {
+            auto runtime = RequireRuntime();
+            const auto definition = Definition();
+            auto scene = RequireScene(definition);
+            PhysicsPlayWorldSession play{*runtime, Settings(1)};
+            constexpr auto safePoint = Runtime::RuntimePhase::CommitDeferredLifecycleChanges;
+            REQUIRE(play.Prepare(definition, scene->View()).HasValue());
+            REQUIRE(play.Commit(safePoint, scene->View()).HasValue());
+            const auto active = play.WorldIdentity();
+            const auto prepared = scene->View();
+            REQUIRE(play.Prepare(definition, prepared).HasValue());
+
+            auto other = RequireScene(definition);
+            auto source = scene->View();
+            SECTION("An unrelated owner reuses every numeric identity") {
+                source = other->View();
+                REQUIRE_FALSE(source.SameIncarnation(prepared));
+                REQUIRE(source.StructuralRevision() == prepared.StructuralRevision());
+            }
+            SECTION("A new borrow hides a structural commit on the original owner") {
+                Runtime::SceneCommandBuffer commands;
+                Math::Transform moved;
+                moved.translation.x = 5.0F;
+                commands.SetLocalTransform(*prepared.Find({1}), moved);
+                REQUIRE(scene->Commit(commands).HasValue());
+                source = scene->View();
+                REQUIRE(source.SameIncarnation(prepared));
+                REQUIRE(source.StructuralRevision() != prepared.StructuralRevision());
+            }
+            REQUIRE(source.IsCurrent());
+            REQUIRE(source.RuntimeId() == prepared.RuntimeId());
+            REQUIRE(source.DefinitionId() == prepared.DefinitionId());
+            REQUIRE(source.DefinitionRevision() == prepared.DefinitionRevision());
+            REQUIRE(source.AssetRegistryRevision() == prepared.AssetRegistryRevision());
+            const auto rejected = play.Commit(safePoint, source);
+            Test::RequireError(rejected, PhysicsErrors::QuerySnapshotStale);
+            CHECK(rejected.ErrorValue().message.find("play-world source") != std::string::npos);
+            CHECK_FALSE(play.HasPendingCandidate());
+            CHECK(play.WorldIdentity() == active);
+
+            REQUIRE(play.Prepare(definition, scene->View()).HasValue());
+            REQUIRE(play.Commit(safePoint, scene->View()).HasValue());
+            CHECK(play.WorldIdentity() != active);
+            REQUIRE(play.Stop(safePoint).HasValue());
+        }
+
         TEST_CASE("Play candidate cannot publish after its process runtime shuts down", "[physics][play][shutdown]") {
             auto runtime = RequireRuntime();
             const auto definition = Definition();
@@ -446,6 +493,56 @@ namespace Horo::Physics {
             REQUIRE(first.Stop(Runtime::RuntimePhase::CommitDeferredLifecycleChanges).HasValue());
             Test::RequireError(first.ValidateBody(firstBody), PhysicsErrors::InvalidState);
             REQUIRE(second.ValidateBody(secondBody).HasValue());
+        }
+
+        TEST_CASE("Play reload and stop cannot retire the world from its fixed tick", "[physics][play][lifecycle][canonical]") {
+            auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
+            AssetSceneFixture assets;
+            const auto definition = PhysicsDefinition(assets.material, assets.materialType, 1, false);
+            const auto original = assets.Prepare(definition);
+            const auto sceneGeneration = original.RuntimeId().value;
+            PhysicsPlayWorldSession play{*runtime, Settings()};
+            constexpr auto safePoint = Runtime::RuntimePhase::CommitDeferredLifecycleChanges;
+            REQUIRE(play.Prepare(definition, original).HasValue());
+            REQUIRE(play.Commit(safePoint, original).HasValue());
+            const auto body = play.ResolveBody({1}, {100}).Value();
+            const auto replacement = PhysicsDefinition(assets.material, assets.materialType, 2, false, 2);
+            const auto source = assets.Prepare(replacement);
+            REQUIRE(play.Prepare(replacement, source).HasValue());
+
+            struct Probe {
+                PhysicsPlayWorldSession &play;
+                const Runtime::RuntimeSceneView &source;
+                std::optional<Result<void>> reload;
+                std::optional<Result<void>> stop;
+            } probe{play, source};
+
+            const auto observe = [](void *context, const PhysicsTickPhase phase, std::uint64_t) noexcept {
+                auto &state = *static_cast<Probe *>(context);
+                if (phase == PhysicsTickPhase::ApplyDeferredPreStep)
+                    state.reload = state.play.Commit(safePoint, state.source);
+                if (phase == PhysicsTickPhase::PublishCompletedTick)
+                    state.stop = state.play.Stop(safePoint);
+            };
+            REQUIRE(play.AdvanceFixedTick({.simulationTick = 1,
+                                           .sceneGeneration = sceneGeneration,
+                                           .fixedDelta = Duration::FromNanoseconds(16'666'667),
+                                           .observer = {.context = &probe, .phase = observe}})
+                        .HasValue());
+            REQUIRE(probe.reload);
+            Test::RequireError(*probe.reload, PhysicsErrors::InvalidState);
+            REQUIRE(probe.stop);
+            Test::RequireError(*probe.stop, PhysicsErrors::InvalidState);
+            REQUIRE(play.HasPendingCandidate());
+            REQUIRE(play.ValidateBody(body).HasValue());
+            REQUIRE(play.PublishedTick().Value().completedTick == 1);
+
+            REQUIRE(play.Commit(safePoint, source).HasValue());
+            Test::RequireError(play.ValidateBody(body), PhysicsErrors::HandleWorldMismatch);
+            REQUIRE(play.ResolveBody({2}, {101}).HasValue());
+            REQUIRE(play.Stop(safePoint).HasValue());
+            REQUIRE(play.Stop(safePoint).HasValue());
+            REQUIRE_FALSE(play.IsActive());
         }
 
         TEST_CASE("Failed play-world replacement preserves the old world and its bindings", "[physics][play][rollback]") {

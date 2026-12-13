@@ -19,6 +19,7 @@ namespace Horo::Physics::Detail {
 
     /** @brief Detached native storage; the weak world registration lets teardown invalidate retained candidates safely. */
     struct CanonicalSceneBodyBatchState final {
+        bool tileTransaction{}; /**< Allows retirement of an exact prior streamed shape. */
         CanonicalSceneBodyBatchState() = default;
         CanonicalSceneBodyBatchState(const CanonicalSceneBodyBatchState &) = delete;
         CanonicalSceneBodyBatchState &operator=(const CanonicalSceneBodyBatchState &) = delete;

@@ -338,6 +338,10 @@ copying the current effective profile. A stale draft, removed/replaced binding o
 non-digital action cannot publish. The ordinary `SetProfile` performs conflict
 admission and lifecycle cancellation; peer bindings and action defaults remain
 intact. Existing profile save/reload controls persist these same version-two values.
+When capture replaces one binding, the new physical control inherits that
+binding's toggle, hold, repeat and sticky-modifier settings. A newly added
+binding starts with its own defaults. The usual conflict checks run before
+the selected profile is saved and activated.
 The edit form wraps localized labels without shrinking typography. The existing
 deadzone edit returns after profile replacement so its old binding references are
 not read after invalidation.

@@ -2,6 +2,7 @@
 
 #include "Horo/Mcp/McpErrors.h"
 #include "Horo/Mcp/McpToolRegistry.h"
+#include "JsonUtils.h"
 
 #include <algorithm>
 #include <thread>
@@ -13,28 +14,22 @@ namespace Horo::Agent {
         using Json = nlohmann::json;
         using Clock = std::chrono::steady_clock;
 
-        struct ArgumentDepthExceeded final {};
-
-        /** @brief Decodes one bounded object without retaining unbounded recursive input. */
+        /** @brief Requires a single interpretation of every field before planning or dispatching a tool. */
         Json DecodeArguments(const std::string_view arguments) {
-            if (arguments.size() > (64U << 10U))
+            if (arguments.size() > ModelToolIntent::MaximumArgumentBytes)
                 return nullptr;
-            try {
-                return Json::parse(arguments, [](const int depth, Json::parse_event_t, const Json &) {
-                    if (depth > 32)
-                        throw ArgumentDepthExceeded{};
-                    return true;
-                }, false);
-            } catch (const ArgumentDepthExceeded &) {
+            // Events at depths zero through 32 are admitted.
+            Foundation::JsonParseGuard guard{33};
+            if (!guard.Validate(arguments.begin(), arguments.end()))
                 return nullptr;
-            }
+            return Json::parse(arguments, nullptr, false);
         }
 
         /** @brief Projects stable MCP failure codes onto the editor's terminal outcomes. */
         AgentTurnStatus ErrorStatus(const std::string_view code) {
             using namespace Mcp::McpErrors;
             if (code == AuthorizationDenied.code.Value() || code == ApprovalRequired.code.Value() || code == ToolUnavailable.code.Value() ||
-                code == ToolCapabilityUnavailable.code.Value())
+                code == ToolCapabilityUnavailable.code.Value() || code == SessionUnavailable.code.Value())
                 return ToolDenied;
             if (code == RequestCancelled.code.Value())
                 return Cancelled;
@@ -231,33 +226,52 @@ namespace Horo::Agent {
             return Call::Failure(MakeError(RequestTimedOut));
         if (stopped())
             return Call::Failure(MakeError(RequestCancelled));
-        auto state = adapter_->Call({.id = id, .method = "tools/call", .params = {{"name", name}, {"arguments", std::move(arguments)}}});
+        const auto interrupted = [&]() -> const ErrorCodeDescriptor * {
+            if (adapter_->Session() != session_)
+                return &AuthorizationDenied;
+            if (stopped() || Clock::now() >= deadline) {
+                static_cast<void>(adapter_->CancelForSession(session_, id));
+                return Clock::now() >= deadline ? &RequestTimedOut : &RequestCancelled;
+            }
+            return nullptr;
+        };
+        auto state =
+            adapter_->CallForSession(session_,
+                                     {.id = id, .method = "tools/call", .params = {{"name", name}, {"arguments", std::move(arguments)}}});
         std::uint64_t operation{};
         for (;;) {
-            if (adapter_->Session() != session_)
-                return Call::Failure(MakeError(AuthorizationDenied));
-            if (stopped() || Clock::now() >= deadline) {
-                static_cast<void>(adapter_->Cancel(id));
-                return Call::Failure(MakeError(Clock::now() >= deadline ? RequestTimedOut : RequestCancelled));
-            }
+            if (const auto *failure = interrupted())
+                return Call::Failure(MakeError(*failure));
             if (state.HasError())
                 return state;
             const bool accepted = operation == 0;
             if (!ReadOperationId(state.Value(), operation))
                 return Call::Failure(MakeError(ToolOutputInvalid));
-            if (accepted)
+            if (accepted && observeOperation_) {
                 ObserveOperation(observeOperation_, operation);
+                if (const auto *failure = interrupted())
+                    return Call::Failure(MakeError(*failure));
+            }
             if (auto outcome = ReadToolOutcome(std::move(state).Value()))
                 return std::move(*outcome);
             if (pump_) {
-                if (const auto pumped = pump_(); pumped.HasError()) {
-                    static_cast<void>(adapter_->Cancel(id));
+                auto pumped = Result<void>::Success();
+                try {
+                    pumped = pump_();
+                } catch (...) {
+                    // The owner can still drain this request after the turn reports a bridge failure.
+                    static_cast<void>(adapter_->CancelForSession(session_, id));
+                    throw;
+                }
+                if (pumped.HasError()) {
+                    static_cast<void>(adapter_->CancelForSession(session_, id));
                     return Call::Failure(pumped.ErrorValue());
                 }
             }
             std::this_thread::sleep_until(std::min(Clock::now() + 10ms, deadline));
             if (!stopped() && Clock::now() < deadline)
-                state = adapter_->Call({.id = id + "/poll", .method = "operations/get", .params = {{"operationId", operation}}});
+                state = adapter_->CallForSession(session_,
+                                                 {.id = id + "/poll", .method = "operations/get", .params = {{"operationId", operation}}});
         }
     }
 

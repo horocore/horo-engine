@@ -55,10 +55,10 @@ namespace Horo::XR {
         XRLocomotionScope scope;
         std::uint64_t tick{};
         std::uint64_t sequence{};
-        std::int64_t fixedStepNanoseconds{}; /**< Duration of the destination Character tick. */
-        Math::Vec2 move;                     /**< Unit gameplay axis with positive Y forward. */
-        float turn{};                        /**< Signed unit turn action. */
-        bool teleportPressed{};
+        std::int64_t fixedStepNanoseconds{};                  /**< Duration of the destination Character tick. */
+        Math::Vec2 move;                                      /**< Unit gameplay axis with positive Y forward. */
+        std::optional<float> turn{0.0F};                      /**< Signed unit turn action. Empty withdraws the action. */
+        std::optional<bool> teleportPressed{false};           /**< Empty withdraws the action without observing a release. */
         float gameplayYawRadians{};                           /**< Gameplay's current heading around World +Y. */
         std::optional<Math::Vec3> head;                       /**< Tracked head position before presentation-late sampling. */
         std::optional<Math::Vec3> leftHand;                   /**< Tracked left hand position from the same cutoff. */
@@ -67,6 +67,8 @@ namespace Horo::XR {
         std::optional<std::array<XRDeviceId, 2>> handSources; /**< Exact left and right device generations when supplied. */
         std::optional<XRDeviceId> headSource;                 /**< Generation of the independently sampled head. */
         std::optional<float> trackingToGameplayYawRadians;    /**< Rotates physical room-scale deltas into gameplay World. */
+        std::optional<XRDeviceId> turnSource;                 /**< Optional connected device generation in the current snapshot. */
+        std::optional<XRDeviceId> teleportSource;             /**< Optional connected device generation in the current snapshot. */
     };
 
     /** @brief Gameplay navigation or physics owner that checks a teleport action against its live query cutoff. */
@@ -117,9 +119,12 @@ namespace Horo::XR {
          * @param sample Committed gameplay input and pose evidence for the requested tick. The host projects tracked
          * positions into calibrated World axes with a fixed tracking reference independent of the Character root.
          * @param tracking Current immutable tracking publication.
-         * @return Optional adapter-ready intent or typed failure. Errors preserve history and allow an exact retry.
-         * @details Loss of focus or tracking clears history and emits no command. Recovery inserts a neutral tick before
-         * movement resumes. The caller can retry a produced intent at the Character adapter while its dispatch is current.
+         * @return Optional adapter-ready intent or typed failure. Rejected input does not consume the tick or sequence.
+         * @details Current tracking supersedes delayed input. Loss of focus or tracking clears history even when the
+         * input is rejected. No command is emitted during loss. Recovery inserts a neutral tick before movement resumes.
+         * The latest verified tracking cutoff survives both recovery and profile replacement, even when
+         * the associated input or destination must be retried. A later tick may reuse that cutoff or advance to a newer
+         * publication. The caller can retry a produced intent at the Character adapter while its dispatch is current.
          */
         [[nodiscard]] Result<std::optional<XRLocomotionIntent>> Evaluate(const XRLocomotionSample &sample,
                                                                          const XRTrackingSnapshot &tracking);
@@ -136,12 +141,13 @@ namespace Horo::XR {
 
     private:
         struct History final {
-            XRInteractionCutoff cutoff;
             std::optional<Math::Vec3> head;
             std::optional<Math::Vec3> leftHand;
             std::optional<Math::Vec3> rightHand;
             std::optional<std::array<XRDeviceId, 2>> handSources;
             std::optional<XRDeviceId> headSource;
+            std::optional<XRDeviceId> turnSource;
+            std::optional<XRDeviceId> teleportSource;
             bool snapArmed{};
             bool teleportArmed{};
             bool neutralRequired{true};
@@ -155,15 +161,19 @@ namespace Horo::XR {
                                                          std::int64_t elapsed) const noexcept;
         [[nodiscard]] static Math::Vec3 ArmVelocity(const XRArmSwingMove &policy, const XRLocomotionSample &sample, const History &previous,
                                                     std::int64_t elapsed) noexcept;
-        [[nodiscard]] Result<void> ValidateScope(const XRLocomotionSample &sample, const XRTrackingSnapshot &tracking) const;
+        [[nodiscard]] Result<void> ValidateScope(const XRLocomotionScope &scope, const XRInteractionCutoff &current) const;
         [[nodiscard]] Result<std::optional<XRLocomotionOperation>> ResolveOperation(const XRLocomotionSample &sample, History &next);
         void Commit(const XRLocomotionSample &sample, History &next);
+        /** @brief Advances admission even when the current publication cannot emit motion. */
+        void RecordAcceptedSample(const XRLocomotionSample &sample) noexcept;
         [[nodiscard]] float VignetteOpacity(const XRLocomotionOperation &operation) const noexcept;
         XRLocomotionProfile profile_;
         XRSessionId session_;
         Input::PlayerId player_{};
         std::uint64_t assignmentRevision_{};
         std::weak_ptr<const IXRLocomotionDestinationOwner> destination_;
+        XRInteractionCutoff latestCutoff_;
+        XRInteractionCutoff lastCutoff_;
         History history_;
         std::uint64_t tick_{};
         std::uint64_t sequence_{};

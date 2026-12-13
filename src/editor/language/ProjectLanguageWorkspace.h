@@ -15,6 +15,7 @@ namespace Horo {
 }
 
 namespace Horo::Editor {
+    class SourceDocumentService;
     class SourceFileOpenService;
 }
 

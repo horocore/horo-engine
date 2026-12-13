@@ -132,7 +132,9 @@ namespace Horo::Audio {
             REQUIRE(plan.HasValue());
             const auto exact = plan.Value().Requirements();
             REQUIRE(AudioResamplerPlan::Prepare(request, exact).HasValue());
-            for (unsigned index = 0; index < 3; ++index) {
+            constexpr std::array reasons{"audio.budget.resampler_products", "audio.budget.resampler_history_bytes",
+                                         "audio.budget.resampler_lookahead_frames"};
+            for (unsigned index = 0; index < reasons.size(); ++index) {
                 auto budget = exact;
                 if (index == 0) {
                     --budget.maximumSampleProducts;
@@ -146,7 +148,13 @@ namespace Horo::Audio {
                 const auto result = AudioResamplerPlan::Prepare(request, budget);
                 REQUIRE(result.HasError());
                 REQUIRE(result.ErrorValue().code.Value() == AudioErrors::ResamplerBudgetExceeded.code.Value());
+                REQUIRE(result.ErrorValue().diagnostics.size() == 1);
+                CHECK(result.ErrorValue().diagnostics.front().code.Value() == reasons[index]);
             }
+            const auto exhausted = AudioResamplerPlan::Prepare(request, {});
+            REQUIRE(exhausted.HasError());
+            REQUIRE(exhausted.ErrorValue().diagnostics.size() == 1);
+            CHECK(exhausted.ErrorValue().diagnostics.front().code.Value() == reasons.front());
         }
     }  // namespace
 }  // namespace Horo::Audio

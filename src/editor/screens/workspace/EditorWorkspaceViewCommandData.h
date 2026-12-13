@@ -72,6 +72,7 @@ namespace Horo::Editor {
     struct ColliderViewportRequest;
     struct DocumentRecoveryRecord;
     struct EditorPlayDecisionDebugCommand;
+    struct EditorPlayDecisionReloadRequest;
     struct InspectorExtensionEdit;
     struct PrefabApplyRecoveryCandidate;
     struct PrefabWorkspaceDocumentRequest;
@@ -131,6 +132,7 @@ namespace Horo::Editor {
         NavigatePlayDecisionProblem,
         NavigatePlayDecisionGraphProblem,
         ControlPlayDecision,
+        ReloadPlayDecision,
         PausePlay,
         ResumePlay,
         StepPlay,
@@ -197,6 +199,7 @@ namespace Horo::Editor {
         CreateBlackboardSchema,
         CreateStateMachine,
         CreateTaskDecision,
+        ReviewInitialTreeQuery,
         CreateLuaBehavior,
         CreateNativeBehavior,
         ReimportContentBrowserAsset,
@@ -210,7 +213,7 @@ namespace Horo::Editor {
         EditDecisionUtilityGraph,
         EditDecisionLayout,
         ResolveDecisionExternalChange,
-        OpenDecisionDiagnosticKey,
+        OpenDecisionDiagnosticFinding,
         ReloadExternalDecisionGraph,
         MergeExternalDecisionGraph,
         KeepLocalDecisionGraph,
@@ -260,6 +263,7 @@ namespace Horo::Editor {
         std::optional<PlayDecisionGraphNavigationRequest> playDecisionGraphNavigation;
         std::optional<AI::AgentHandle> visiblePlayDecisionInspector;
         std::shared_ptr<const EditorPlayDecisionDebugCommand> playDecisionDebugCommand;
+        std::shared_ptr<const EditorPlayDecisionReloadRequest> playDecisionReload;
         std::optional<DocumentInstanceId> documentMoveBefore;
         std::shared_ptr<const PrefabWorkspaceDocumentRequest> prefabDocument;
         std::shared_ptr<const PrefabApplyRecoveryCandidate> prefabApplyRecovery;
@@ -318,7 +322,7 @@ namespace Horo::Editor {
         std::optional<SourceOpenRequest> sourceOpenRequest = std::nullopt;
         std::optional<Assets::AssetId> recentAiAsset = std::nullopt;
         std::optional<EnvironmentQueryPreviewRequest> environmentQueryPreview;
-        std::optional<DecisionDiagnosticKeyRequest> decisionDiagnosticKey;
+        std::optional<DecisionDiagnosticFindingRequest> decisionDiagnosticFinding;
         std::optional<DecisionGraphDocumentFence> decisionGraphFence;
         std::shared_ptr<const DocumentRecoveryRecord> decisionGraphRecovery;
         std::optional<DiagnosticSourceRequest> diagnosticSource = std::nullopt;

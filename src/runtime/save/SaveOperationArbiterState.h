@@ -30,6 +30,25 @@ namespace Horo::Runtime::SaveOperationArbiterDetail {
         std::uint64_t nextEnqueueOrder{1};
         std::optional<std::uint64_t> retryClock;
         bool closed{};
+        bool mutating{}; /**< Owner-thread only. Synchronous observers may inspect records but must not invalidate them. */
+    };
+
+    /** @brief Keeps producer references stable across callbacks, including exceptional exits. */
+    class MutationScope final {
+    public:
+        explicit MutationScope(State &state) noexcept : state_(state) {
+            state_.mutating = true;
+        }
+
+        ~MutationScope() {
+            state_.mutating = false;
+        }
+
+        MutationScope(const MutationScope &) = delete;
+        MutationScope &operator=(const MutationScope &) = delete;
+
+    private:
+        State &state_;
     };
 
     using RecordIterator = std::vector<State::Record>::iterator;

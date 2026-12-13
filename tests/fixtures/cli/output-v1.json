@@ -39,6 +39,10 @@
     "horo.prefab.cook": {"command": "prefab.cook", "version": 1, "fields": {"committed": "boolean", "durabilityConfirmed": "boolean", "manifestDigest": "string", "artifacts": "integer", "cacheHits": "integer"}},
     "horo.prefab.migration-plan": {"command": "prefab.migration-plan", "version": 1, "fields": {"prefabAdoptionRequired": "boolean", "sourceBaseline": "string", "targetBaseline": "string", "definitionCount": "integer", "definitionChain": "string", "verified": "boolean", "changedFileCount": "integer", "changedProjectPaths": "string", "changedPathsOmitted": "boolean"}},
     "horo.platform-services.cook": {"command": "platform-services.cook", "version": 1, "fields": {"committed": "boolean", "durabilityConfirmed": "boolean", "sourceFingerprint": "string", "generationFingerprint": "string"}},
+    "horo.save.list": {"command": "save.list", "version": 1, "fields": {"count": "integer"}},
+    "horo.save.inspect": {"command": "save.inspect", "version": 1, "fields": {"archiveFormatVersion": "integer", "saveSchemaVersion": "integer", "productCompatibilityVersion": "integer", "participantCount": "integer", "chunkCount": "integer", "archiveBytes": "integer", "decodedBytes": "integer", "signaturePresent": "boolean", "slot": "string", "generation": "string"}},
+    "horo.save.validate": {"command": "save.validate", "version": 1, "fields": {"chunksVerified": "boolean", "generation": "string"}},
+    "horo.save.diagnostics": {"command": "save.diagnostics", "version": 1, "fields": {"archiveFormatVersion": "integer", "saveSchemaVersion": "integer", "productCompatibilityVersion": "integer", "participantCount": "integer", "chunkCount": "integer", "archiveBytes": "integer", "decodedBytes": "integer", "signaturePresent": "boolean"}},
     "horo.navigation.bake": {"command": "navigation.bake", "version": 1, "fields": {"operationId": "string", "revision": "string", "validated": "boolean", "published": "boolean", "surfaceCount": "integer", "tileCount": "integer", "inputFingerprint": "string"}, "publicationFields": {"manifestDigest": "string", "target": "string", "rebuiltTiles": "integer", "reusedTiles": "integer"}}
   },
   "successCases": [

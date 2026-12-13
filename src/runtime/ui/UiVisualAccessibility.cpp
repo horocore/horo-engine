@@ -22,6 +22,9 @@ namespace Horo::Runtime::Ui::UiErrors {
 
 namespace Horo::Runtime::Ui {
     namespace {
+        constexpr std::int64_t UiScaleUnit = 1000;
+        constexpr SettingIntegerRange UiScaleRange{UiScaleUnit / 2, 3 * UiScaleUnit};
+
         /** @brief Inert UI-owned keys, initialized before frame capture by explicit contribution composition. */
         const std::array<SettingKey, 2> &Keys() {
             static const std::array<SettingKey, 2> keys{SettingKey{"accessibility.visual.ui.ui_scale"},
@@ -46,13 +49,14 @@ namespace Horo::Runtime::Ui {
                                                      .ownerPrefix = "accessibility.visual.ui"};
         const auto &keys = Keys();
         for (std::size_t i = 0; i < keys.size(); ++i) {
-            const SettingValue value = i == 0 ? SettingValue{std::int64_t{1000}} : SettingValue{false};
+            const SettingValue value = i == 0 ? SettingValue{UiScaleUnit} : SettingValue{false};
             contribution.settings.push_back(
                 {keys[i], i == 0 ? SettingValueType::Integer : SettingValueType::Boolean, value, SettingScope::User,
                  ReloadPolicy::NextFrame, SettingSensitivity::Public,
                  ConfigurationSourcePolicy{ConfigurationSourceMask::User | ConfigurationSourceMask::Session |
                                                ConfigurationSourceMask::Invocation | ConfigurationSourceMask::PackagedProfile,
-                                           false}});
+                                           false},
+                 false, i == 0 ? SettingValidation{UiScaleRange} : SettingValidation{}});
         }
         return contribution;
     }
@@ -64,10 +68,11 @@ namespace Horo::Runtime::Ui {
         const auto *contrastEntry = snapshot.FindResolved(keys[1]);
         const auto *scale = scaleEntry ? std::get_if<std::int64_t>(&scaleEntry->value) : nullptr;
         const auto *contrast = contrastEntry ? std::get_if<bool>(&contrastEntry->value) : nullptr;
-        if (!scale || !contrast || *scale < 500 || *scale > 3000)
+        if (!scale || !contrast || *scale < UiScaleRange.minimum || *scale > UiScaleRange.maximum)
             return Result<UiVisualAccessibilitySnapshot>::Failure(MakeError(UiErrors::VisualAccessibilityInvalid));
-        const auto divisor = std::gcd(*scale, std::int64_t{1000});
-        const UiCanvasScaleFactor multiplier{static_cast<std::uint32_t>(*scale / divisor), static_cast<std::uint32_t>(1000 / divisor)};
+        const auto divisor = std::gcd(*scale, UiScaleUnit);
+        const UiCanvasScaleFactor multiplier{static_cast<std::uint32_t>(*scale / divisor),
+                                             static_cast<std::uint32_t>(UiScaleUnit / divisor)};
         return Result<UiVisualAccessibilitySnapshot>::Success(UiVisualAccessibilitySnapshot{std::move(snapshot), multiplier, *contrast});
     }
 

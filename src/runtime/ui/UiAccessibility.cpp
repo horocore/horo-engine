@@ -12,6 +12,8 @@
 #include <limits>
 #include <new>
 #include <ranges>
+#include <string_view>
+#include <utf8proc.h>
 #include <utility>
 
 namespace Horo::Runtime::Ui {
@@ -47,6 +49,7 @@ namespace Horo::Runtime::Ui {
         using AccessibilityInternal::IsValueCompatible;
         using AccessibilityInternal::ProjectionLookup;
         using AccessibilityInternal::ProjectionLookupEntry;
+        using AccessibilityInternal::RelationVisit;
         using AccessibilityInternal::RequiresName;
 
         [[nodiscard]] Result<void> BuildProjectionLookup(const std::span<const UiAccessibilityNodeInput> nodes,
@@ -62,10 +65,22 @@ namespace Horo::Runtime::Ui {
             return Result<void>::Success();
         }
 
-        [[nodiscard]] bool HasLabelRelation(const UiAccessibilityNodeInput &node) noexcept {
-            return std::ranges::any_of(node.relations, [](const UiAccessibilityRelationInput &relation) {
-                return relation.kind == UiAccessibilityRelationKind::LabelledBy;
-            });
+        /** @brief Separators, controls and formatting alone cannot supply an accessible name. */
+        [[nodiscard]] bool HasNameContent(std::string_view text) noexcept {
+            while (!text.empty()) {
+                utf8proc_int32_t scalar{};
+                const auto length = utf8proc_iterate(reinterpret_cast<const utf8proc_uint8_t *>(text.data()),
+                                                     static_cast<utf8proc_ssize_t>(text.size()), &scalar);
+                if (length <= 0)
+                    return false;
+                const auto *property = utf8proc_get_property(scalar);
+                const auto category = property->category;
+                if (!property->ignorable && category != UTF8PROC_CATEGORY_ZS && category != UTF8PROC_CATEGORY_ZL &&
+                    category != UTF8PROC_CATEGORY_ZP && category != UTF8PROC_CATEGORY_CC && category != UTF8PROC_CATEGORY_CF)
+                    return true;
+                text.remove_prefix(static_cast<std::size_t>(length));
+            }
+            return false;
         }
 
         [[nodiscard]] Result<void> ValidateText(const UiAccessibilityTextInput &text, const bool allowEmpty = true) {
@@ -96,6 +111,19 @@ namespace Horo::Runtime::Ui {
             if (!IsKnownErrorKind(error.kind))
                 return Failure<void>(UiErrors::AccessibilitySchemaInvalid);
             return ValidateText(error.message, error.kind == UiAccessibilityErrorKind::None);
+        }
+
+        /** @brief Keeps integer comparisons exact when adjacent values would round to the same double. */
+        [[nodiscard]] bool WithinBounds(const UiAccessibilityValueInput &value, const double minimum, const double maximum) noexcept {
+            if (value.kind == UiAccessibilityValueKind::Number)
+                return value.number >= minimum && value.number <= maximum;
+
+            constexpr double first = static_cast<double>(std::numeric_limits<std::int64_t>::min());
+            constexpr double pastLast = -first;
+            if (minimum >= pastLast || maximum < first)
+                return false;
+            return (minimum <= first || value.integer >= static_cast<std::int64_t>(std::ceil(minimum))) &&
+                   (maximum >= pastLast || value.integer <= static_cast<std::int64_t>(std::floor(maximum)));
         }
 
         [[nodiscard]] Result<void> ValidateActionArgument(const UiAccessibilityActionInput &action) {
@@ -154,7 +182,7 @@ namespace Horo::Runtime::Ui {
                     break;
                 case ActionKind::Select:
                 case ActionKind::ClearSelection:
-                    admitted = node.hasSelection && AllowsSelection(node.role);
+                    admitted = node.hasSelection && node.selection.mode != UiAccessibilitySelectionMode::None && AllowsSelection(node.role);
                     break;
                 case ActionKind::Dismiss:
                     admitted = AllowsDismiss(node.role);
@@ -180,7 +208,7 @@ namespace Horo::Runtime::Ui {
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);
             if (node.state.Has(UiAccessibilityStateFlag::Selected) && !AllowsSelected(node.role))
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);
-            if (node.state.Has(UiAccessibilityStateFlag::Selected) && !node.hasSelection)
+            if (node.state.Has(UiAccessibilityStateFlag::Selected) != (node.hasSelection && node.selection.selected))
                 return Failure<void>(UiErrors::AccessibilitySelectionInvalid);
             if (node.state.Has(UiAccessibilityStateFlag::Expanded) && !AllowsExpanded(node.role))
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);
@@ -194,10 +222,23 @@ namespace Horo::Runtime::Ui {
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);
             if (node.state.Has(UiAccessibilityStateFlag::HasPopup) && !AllowsPopup(node.role))
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);
-            if (node.state.Has(UiAccessibilityStateFlag::Focused) && !node.state.Has(UiAccessibilityStateFlag::Focusable))
+            if (AccessibilityInternal::InvalidFocus(node))
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);
             if (node.state.Has(UiAccessibilityStateFlag::Invalid) && node.error.kind == UiAccessibilityErrorKind::None)
                 return Failure<void>(UiErrors::AccessibilityStateInvalid);
+            return Result<void>::Success();
+        }
+
+        /** @brief Checks local declarations before a standalone node can use a label to satisfy its name requirement. */
+        [[nodiscard]] Result<void> ValidateRelationDeclarations(const UiAccessibilityNodeInput &node) {
+            for (std::size_t index = 0; index < node.relations.size(); ++index) {
+                const auto &relation = node.relations[index];
+                if (!IsKnownRelationKind(relation.kind) || !relation.target.IsValid() || relation.target == node.element)
+                    return Failure<void>(UiErrors::AccessibilityRelationInvalid);
+                for (const auto &previous : node.relations.first(index))
+                    if (previous.kind == relation.kind && previous.target == relation.target)
+                        return Failure<void>(UiErrors::AccessibilityRelationInvalid);
+            }
             return Result<void>::Success();
         }
 
@@ -229,8 +270,10 @@ namespace Horo::Runtime::Ui {
             if (node.value.kind != UiAccessibilityValueKind::None &&
                 (!AllowsValue(node.role) || !IsValueCompatible(node.role, node.value.kind)))
                 return Failure<void>(UiErrors::AccessibilityValueInvalid);
-            if (RequiresName(node.role) && node.name.text.empty() && !HasLabelRelation(node))
-                return Failure<void>(UiErrors::AccessibilityNameMissing);
+            // A ranged control may omit its scalar, but both representations must report the same reading.
+            if (node.hasRange && node.value.kind != UiAccessibilityValueKind::None &&
+                !WithinBounds(node.value, node.range.current, node.range.current))
+                return Failure<void>(UiErrors::AccessibilityValueInvalid);
             for (const auto &action : node.actions)
                 if (const auto validation = ValidateAction(action, node); validation.HasError())
                     return validation;
@@ -238,39 +281,54 @@ namespace Horo::Runtime::Ui {
                 for (std::size_t previous = 0; previous < index; ++previous)
                     if (node.actions[index].id == node.actions[previous].id)
                         return Failure<void>(UiErrors::AccessibilityActionInvalid);
-            return Result<void>::Success();
+            return ValidateRelationDeclarations(node);
         }
 
-        [[nodiscard]] Result<void> ValidateRelations(const std::span<const UiAccessibilityNodeInput> nodes, const ProjectionLookup lookup) {
-            for (const auto &node : nodes) {
-                for (const auto &relation : node.relations) {
-                    if (!IsKnownRelationKind(relation.kind) || !relation.target.IsValid() ||
-                        FindProjectionIndex(lookup, relation.target) == std::numeric_limits<std::size_t>::max())
+        /** @brief Checks that all declared targets survive in this projection, including after hidden nodes are filtered. */
+        [[nodiscard]] Result<void> ValidateRelationTargets(const std::span<const UiAccessibilityNodeInput> nodes,
+                                                           const ProjectionLookup lookup) {
+            for (const auto &node : nodes)
+                for (const auto &relation : node.relations)
+                    if (FindProjectionIndex(lookup, relation.target) == std::numeric_limits<std::size_t>::max())
                         return Failure<void>(UiErrors::AccessibilityRelationInvalid);
-                }
-                for (std::size_t index = 0; index < node.relations.size(); ++index)
-                    for (std::size_t previous = 0; previous < index; ++previous)
-                        if (node.relations[index].kind == node.relations[previous].kind &&
-                            node.relations[index].target == node.relations[previous].target)
-                            return Failure<void>(UiErrors::AccessibilityRelationInvalid);
-            }
             return Result<void>::Success();
         }
 
-        [[nodiscard]] bool HasRelationCycle(const std::size_t nodeIndex, const std::span<const UiAccessibilityNodeInput> nodes,
-                                            const ProjectionLookup lookup, std::vector<std::uint8_t> &colors) {
-            if (colors[nodeIndex] == 1)
-                return true;
-            if (colors[nodeIndex] == 2)
-                return false;
-            colors[nodeIndex] = 1;
+        /** @brief Visits each node once, checking all edges for cycles but inheriting names only through explicit labels. */
+        [[nodiscard]] bool VisitRelations(const std::size_t nodeIndex, const std::span<const UiAccessibilityNodeInput> nodes,
+                                          const ProjectionLookup lookup, const std::span<RelationVisit> visits) {
+            auto &visit = visits[nodeIndex];
+            if (visit.state != RelationVisit::State::Unvisited)
+                return visit.state != RelationVisit::State::Visiting;
+            visit.state = RelationVisit::State::Visiting;
+            if (HasNameContent(nodes[nodeIndex].name.text))
+                visit.nameProvider = static_cast<std::uint32_t>(nodeIndex);
             for (const auto &relation : nodes[nodeIndex].relations) {
                 const auto target = FindProjectionIndex(lookup, relation.target);
-                if (target != std::numeric_limits<std::size_t>::max() && HasRelationCycle(target, nodes, lookup, colors))
-                    return true;
+                if (target == std::numeric_limits<std::size_t>::max() || !VisitRelations(target, nodes, lookup, visits))
+                    return false;
+                // Prefer an explicit name, then the first meaningful label in authored order.
+                if (relation.kind == UiAccessibilityRelationKind::LabelledBy && visit.nameProvider == NoUiAccessibilityIndex)
+                    visit.nameProvider = visits[target].nameProvider;
             }
-            colors[nodeIndex] = 2;
-            return false;
+            visit.state = RelationVisit::State::Complete;
+            return true;
+        }
+
+        /** @brief Shares the retained label's owned text and provenance without charging it twice to the text budget. */
+        void ResolvePublishedNames(const std::span<UiAccessibilityNode> nodes, const UiAccessibilityProjection &input,
+                                   const std::span<const RelationVisit> visits, const ProjectionLookup reading) {
+            for (std::size_t index = 0; index < visits.size(); ++index) {
+                const auto provider = visits[index].nameProvider;
+                if (provider == NoUiAccessibilityIndex || provider == index)
+                    continue;
+                const auto retained = FindProjectionIndex(reading, input.nodes[index].element);
+                if (retained == std::numeric_limits<std::size_t>::max())
+                    continue;
+                // All links from retained nodes survived hidden-subtree filtering in PrepareReading.
+                const auto label = FindProjectionIndex(reading, input.nodes[provider].element);
+                nodes[retained].name = nodes[label].name;
+            }
         }
 
         struct ProjectionTotals final {
@@ -308,7 +366,7 @@ namespace Horo::Runtime::Ui {
                                                       const UiAccessibilityProjection &projection,
                                                       const UiAccessibilityExtractorDescriptor &owner,
                                                       const UiAccessibilitySemanticRevision lastRevision,
-                                                      std::vector<std::uint8_t> &cycleScratch,
+                                                      std::vector<RelationVisit> &relationScratch,
                                                       std::vector<ProjectionLookupEntry> &lookupScratch) {
             if (!descriptor.IsValid() || descriptor.limits.nodes > owner.limits.nodes ||
                 descriptor.limits.relations > owner.limits.relations || descriptor.limits.actions > owner.limits.actions ||
@@ -337,12 +395,15 @@ namespace Horo::Runtime::Ui {
                 return Failure<void>(UiErrors::CapacityExceeded);
             if (totals.focused > 1)
                 return Failure<void>(UiErrors::AccessibilityFocusConflict);
-            if (const auto relations = ValidateRelations(projection.nodes, lookupScratch); relations.HasError())
+            if (const auto relations = ValidateRelationTargets(projection.nodes, lookupScratch); relations.HasError())
                 return relations;
-            cycleScratch.assign(projection.nodes.size(), 0);
-            for (std::size_t index = 0; index < projection.nodes.size(); ++index)
-                if (HasRelationCycle(index, projection.nodes, lookupScratch, cycleScratch))
+            relationScratch.assign(projection.nodes.size(), RelationVisit{});
+            for (std::size_t index = 0; index < projection.nodes.size(); ++index) {
+                if (!VisitRelations(index, projection.nodes, lookupScratch, relationScratch))
                     return Failure<void>(UiErrors::AccessibilityRelationInvalid);
+                if (RequiresName(projection.nodes[index].role) && relationScratch[index].nameProvider == NoUiAccessibilityIndex)
+                    return Failure<void>(UiErrors::AccessibilityNameMissing);
+            }
             return Result<void>::Success();
         }
 
@@ -420,7 +481,7 @@ namespace Horo::Runtime::Ui {
     Result<void> UiAccessibilityExtractor::Storage::PrepareReading(const UiElementTree &tree,
                                                                    const UiAccessibilitySnapshotDescriptor &source,
                                                                    const UiAccessibilityProjection &projection) {
-        if (const auto validation = ValidateProjection(tree, source, projection, descriptor, lastRevision, cycleScratch, lookupScratch);
+        if (const auto validation = ValidateProjection(tree, source, projection, descriptor, lastRevision, relationScratch, lookupScratch);
             validation.HasError())
             return validation;
         if (const auto reading =
@@ -430,7 +491,7 @@ namespace Horo::Runtime::Ui {
         const UiAccessibilityProjection reading{readingScratch};
         if (const auto lookup = BuildProjectionLookup(reading.nodes, lookupScratch); lookup.HasError())
             return lookup;
-        return ValidateRelations(reading.nodes, lookupScratch);
+        return ValidateRelationTargets(reading.nodes, lookupScratch);
     }
 
     /** @copydoc UiAccessibilityExtractor::ExtractPrepared */
@@ -443,6 +504,8 @@ namespace Horo::Runtime::Ui {
             return Failure<UiAccessibilitySnapshot>(UiErrors::AccessibilityLifecycleUnavailable);
         if (const auto validation = storage_->PrepareReading(tree, descriptor, projection); validation.HasError())
             return Result<UiAccessibilitySnapshot>::Failure(validation.ErrorValue());
+        if (const auto exposure = storage_->ValidateFocusExposure(focusOrder); exposure.HasError())
+            return Result<UiAccessibilitySnapshot>::Failure(exposure.ErrorValue());
         const UiAccessibilityProjection reading{storage_->readingScratch};
         auto slot = storage_->TryAcquire();
         if (!slot)
@@ -472,6 +535,7 @@ namespace Horo::Runtime::Ui {
 
         try {
             slot->Publish(tree, descriptor, reading, storage_->lookupScratch);
+            ResolvePublishedNames(slot->nodes, projection, storage_->relationScratch, storage_->lookupScratch);
             slot->PublishFocus(focusOrder, focusState);
         } catch (const std::bad_alloc &) {
             return Failure<UiAccessibilitySnapshot>(UiErrors::CapacityExceeded);
@@ -484,10 +548,16 @@ namespace Horo::Runtime::Ui {
     /** @copydoc ValidateUiAccessibilityActionRequest */
     Result<void> ValidateUiAccessibilityActionRequest(const UiAccessibilitySnapshot &snapshot,
                                                       const UiAccessibilityActionRequest &request) {
+        if (!snapshot.IsValid())
+            return Failure<void>(UiErrors::AccessibilityActionStale);
         const auto &descriptor = snapshot.Descriptor();
         if (request.instance != descriptor.instance || request.canvas != descriptor.canvas || request.document != descriptor.document ||
             request.documentRevision != descriptor.documentRevision || request.treeRevision != descriptor.treeRevision ||
             request.interactionRevision != descriptor.interactionRevision || request.semanticRevision != descriptor.semanticRevision)
+            return Failure<void>(UiErrors::AccessibilityActionStale);
+        const auto *focus = snapshot.FocusState();
+        if (focus ? request.audience != focus->owner.scope || request.activeModal != focus->activeModal
+                  : request.audience.has_value() || request.activeModal.has_value())
             return Failure<void>(UiErrors::AccessibilityActionStale);
         if (!request.action.IsValid())
             return Failure<void>(UiErrors::AccessibilityActionInvalid);
@@ -504,15 +574,33 @@ namespace Horo::Runtime::Ui {
         });
         if (found == actions.end())
             return Failure<void>(UiErrors::AccessibilityActionStale);
+        // For read-only value controls, focus is the only declared action that does not edit the value.
+        if (node.state.Has(UiAccessibilityStateFlag::ReadOnly) && found->kind != UiAccessibilityActionKind::Focus)
+            return Failure<void>(UiErrors::AccessibilityActionRejected);
         if (ActionArgumentKind(request.argument.kind) != found->argumentKind)
             return Failure<void>(UiErrors::AccessibilityActionRejected);
         if (const auto value = ValidateValue(request.argument); value.HasError())
             return value;
+        if (found->kind == UiAccessibilityActionKind::SetValue &&
+            !WithinBounds(request.argument, node.range.minimum, node.range.maximum))
+            return Failure<void>(UiErrors::AccessibilityActionRejected);
         return Result<void>::Success();
     }
 
     /** @copydoc ValidateUiAccessibilityNodeInput */
     Result<void> ValidateUiAccessibilityNodeInput(const UiAccessibilityNodeInput &node) {
-        return ValidateNode(node);
+        constexpr UiAccessibilityLimits limits{1, MaximumUiAccessibilityRelations, MaximumUiAccessibilityActions,
+                                                MaximumUiAccessibilityTextBytes};
+        if (const auto bounds = AccessibilityInternal::ValidateInputBounds({std::span{&node, 1}}, limits); bounds.HasError())
+            return bounds;
+        if (const auto valid = ValidateNode(node); valid.HasError())
+            return valid;
+        // A standalone node can declare a label reference. The full projection resolves its target.
+        if (RequiresName(node.role) && !HasNameContent(node.name.text) &&
+            std::ranges::none_of(node.relations, [](const UiAccessibilityRelationInput &relation) {
+                return relation.kind == UiAccessibilityRelationKind::LabelledBy;
+            }))
+            return Failure<void>(UiErrors::AccessibilityNameMissing);
+        return Result<void>::Success();
     }
 }  // namespace Horo::Runtime::Ui

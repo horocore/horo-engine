@@ -120,7 +120,9 @@ namespace Horo::Agent {
             return {*status};
         if (!supported.Succeeded()) {
             const auto &failure = *supported.error;
-            return {.status = AgentTurnStatus::ProviderFailed, .providerError = failure.code, .retryAfter = failure.retryAfter};
+            return {.status = AgentTurnStatus::ProviderFailed,
+                    .providerError = failure.code,
+                    .retryAfter = BoundedModelRetryAfter(failure.code, failure.retryAfter)};
         }
         const Json input = {{"type", "object"}, {"additionalProperties", false}};
         const auto session = OpenSceneTool(objectCount, input, std::move(entropy), observeAudit);

@@ -193,6 +193,7 @@ to the replacement.
 | [179](179-device-loss-and-renderer-restart-lifecycle.md) | Device Loss and Renderer Restart Lifecycle | Proposed | 2026-09-20 |
 | [180](180-runtime-ui-interactive-control-state-machines-and-default-actions.md) | Runtime UI Interactive Control State Machines and Default Actions | Proposed | 2026-09-21 |
 | [182](182-advanced-gameplay-ai-provider-authority.md) | Advanced Gameplay AI Provider Authority | Proposed | 2026-11-10 |
+| [183](183-persistent-world-scope-and-consistency.md) | Persistent World Scope and Consistency | Proposed | 2026-12-12 |
 
 ## Conventions
 

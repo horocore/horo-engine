@@ -49,10 +49,11 @@ namespace Horo::Prefab::TestSupport {
             return memory_;
         }
 
-        void Block() {
+        void Block(Assets::AssetId only = {}) {
             std::scoped_lock lock{mutex_};
+            blockedAsset_ = only;
             blocked_ = true;
-            entered_ = false;
+            entered_ = 0;
         }
 
         void Release() noexcept {
@@ -61,9 +62,9 @@ namespace Horo::Prefab::TestSupport {
             wake_.notify_all();
         }
 
-        bool Entered() const {
+        bool Entered(std::size_t count = 1) const {
             std::scoped_lock lock{mutex_};
-            return entered_;
+            return entered_ >= count;
         }
 
         Result<bool> Exists(Assets::AssetId id, const CancellationToken &token) const override {
@@ -73,10 +74,12 @@ namespace Horo::Prefab::TestSupport {
         Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &token) const override {
             {
                 std::unique_lock lock{mutex_};
-                entered_ = true;
-                wake_.wait(lock, [this] {
-                    return !blocked_;
-                });
+                if (!blockedAsset_.IsValid() || blockedAsset_ == id) {
+                    ++entered_;
+                    wake_.wait(lock, [this] {
+                        return !blocked_;
+                    });
+                }
             }
             return memory_.Load(id, token);
         }
@@ -85,7 +88,8 @@ namespace Horo::Prefab::TestSupport {
         Assets::MemoryAssetProvider memory_;
         mutable std::mutex mutex_;
         mutable std::condition_variable wake_;
-        mutable bool entered_{};
+        mutable std::size_t entered_{};
+        Assets::AssetId blockedAsset_;
         bool blocked_{};
     };
 

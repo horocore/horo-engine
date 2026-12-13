@@ -2,6 +2,7 @@
 
 #include "Horo/XR/XRSessionErrors.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -87,11 +88,27 @@ namespace Horo::XR {
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
         if (limits.maximumAnchors > MaximumAnchors || lifecycle.trackingContinuity_ == 0)
             return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
-        if (scope.grant <= scope_.grant)
+        const bool sameSession = scope.space.id.session == scope_.space.id.session;
+        if (scope.grant <= scope_.grant ||
+            (sameSession && (scope.provider < scope_.provider || scope.space.worldOriginRevision < scope_.space.worldOriginRevision)))
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
         if (const auto available = CheckSupport(support); available.HasError())
             return available;
 
+        // Slot indices are opaque. Keep the highest generation even when a grant temporarily uses another space.
+        const auto slot = scope.space.id.slot;
+        if (!sameSession)
+            spaces_ = {};
+        const auto stamp = std::ranges::find_if(spaces_, [&](const SpaceStamp &prior) {
+            return !prior.slot.IsValid() || prior.slot.index == slot.index;
+        });
+        if (stamp == spaces_.end())
+            return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded));
+        if (stamp->slot.IsValid() &&
+            (slot.generation < stamp->slot.generation || (slot.generation == stamp->slot.generation && scope.space.kind != stamp->kind)))
+            return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
+
+        *stamp = {slot, scope.space.kind};
         slots_ = {};
         scope_ = scope;
         limits_ = limits;
@@ -144,9 +161,11 @@ namespace Horo::XR {
         const auto found = Find(scope, id);
         if (found.HasError())
             return Outcome::Failure(found.ErrorValue());
-        const auto &current = slots_[found.Value()].observation;
-        if (now < current.sampledAt)
+        const auto &slot = slots_[found.Value()];
+        const auto &current = slot.observation;
+        if (now < current.sampledAt || now < slot.lastReadAt)
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+        slot.lastReadAt = now;
         if (now.Nanoseconds() - current.sampledAt.Nanoseconds() > limits_.maximumSampleAge.ToNanoseconds())
             return Outcome::Success({id, scope, {current.sampledAt, XRAnchorLocalization::Expired, std::nullopt}});
         return Outcome::Success({id, scope, current});

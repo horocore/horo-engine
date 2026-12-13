@@ -135,6 +135,8 @@ namespace Horo::Audio::Backend {
 
             bool operator()(const Open &request) const noexcept {
                 return backend.callback.lifecycle.load() == Sdl3AudioBackendState::Closed && request.access == AccessMode::Shared &&
+                       backend.callback.read.load() == backend.callback.write.load() &&
+                       request.plannedEpoch.callbackEpoch > backend.lastCallbackEpoch &&
                        MatchesAudioDeviceEpoch(request.plannedEpoch, request.plannedEpoch) &&
                        ValidateAudioDeviceFormatRequest(request.format);
             }
@@ -191,6 +193,7 @@ namespace Horo::Audio::Backend {
         SDL_AudioDeviceID logicalDevice{};
         SDL_AudioStream *stream{};
         AudioDeviceEpoch epoch;
+        std::uint64_t lastCallbackEpoch{}; /**< Control retains the last successful Open across Close and cancelled retries. */
 
         /** @brief Uses only the currently rendering, non-faulted playback epoch as a monitor destination. */
         [[nodiscard]] AudioDeviceEpoch MonitorOutput() const noexcept {
@@ -301,13 +304,14 @@ namespace Horo::Audio::Backend {
 #if !defined(NDEBUG)
             const auto started = std::chrono::steady_clock::now();
 #endif
+            const AudioMonotonicTimestamp startedAt{config.clockDomain, SDL_GetTicksNS()};
             for (auto *plane : planes)
                 std::fill_n(plane, callbackFrames, 0.0F);
             const auto frame = callback.sampleFrame.load();
             const auto phase = Phase();
             const RenderInvocation invocation{.epoch = epoch,
                                               .phase = phase,
-                                              .startedAt = {config.clockDomain, SDL_GetTicksNS()},
+                                              .startedAt = startedAt,
                                               .sampleFrame = frame,
                                               .output = {.layout = ViewAudioChannelLayout(format.layout),
                                                          .sampleRate = format.sampleRate,
@@ -326,7 +330,7 @@ namespace Horo::Audio::Backend {
             if (const auto elapsed =
                     std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - started).count();
                 elapsed > 0)
-                watchdog.ObserveDuration(epoch, frame, static_cast<std::uint64_t>(elapsed));
+                watchdog.ObserveDuration(epoch, frame, static_cast<std::uint64_t>(elapsed), startedAt);
 #endif
             if (!submitted)
                 return false;
@@ -535,6 +539,7 @@ namespace Horo::Audio::Backend {
                                                  .adapterLatency = Sdl3Detail::UnknownDuration(),
                                                  .queuedLatency = Sdl3Detail::UnknownDuration(),
                                                  .endToEndLatency = Sdl3Detail::UnknownDuration()};
+            lastCallbackEpoch = epoch.callbackEpoch;
             callback.lifecycle.store(Sdl3AudioBackendState::Opened);
             Finish(operation, Opened{std::move(negotiated), timing, AccessMode::Shared});
             return Result<void>::Success();

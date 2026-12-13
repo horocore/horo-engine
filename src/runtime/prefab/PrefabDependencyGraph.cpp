@@ -4,8 +4,10 @@
 #include "Horo/Prefab/PrefabErrors.h"
 
 #include <algorithm>
+#include <format>
 #include <map>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -39,6 +41,33 @@ namespace Horo::Prefab {
             return PrefabDependencyKind::Resource;
         }
 
+        /** @brief Retains the missing identity for reverse lookup on the last good graph, without publishing partial edges. */
+        Error UnavailableDependency(Assets::AssetId target, const ErrorCodeDescriptor &reason, const PrefabDocumentData *owner = nullptr) {
+            const auto identity = target.ToString();
+            auto message = std::format("{} Asset {}", reason.summary, identity);
+            if (owner) {
+                std::string_view role;
+                switch (DependencyKind(*owner, target)) {
+                    case PrefabDependencyKind::VariantParent:
+                        role = "VariantParent";
+                        break;
+                    case PrefabDependencyKind::NestedPrefab:
+                        role = "NestedPlacement";
+                        break;
+                    case PrefabDependencyKind::Resource:
+                        role = "Resource";
+                        break;
+                }
+                message += std::format(" ({} of {})", role, owner->assetId.ToString());
+            }
+            auto error = MakeError(PrefabErrors::DependencyUnavailable, std::move(message));
+            error.diagnostics.push_back({.code = DiagnosticCode{reason.code.Value()},
+                                         .severity = DiagnosticSeverity::Note,
+                                         .message = std::string{reason.remediationHint},
+                                         .location = {.source = identity}});
+            return error;
+        }
+
         /** @brief Charges work before inserting a graph-owned item. */
         [[nodiscard]] Result<void> Charge(PrefabExpansionBudget &budget) {
             return budget.Consume(1);
@@ -66,39 +95,32 @@ namespace Horo::Prefab {
             return true;
         }
 
-        /** @brief Canonicalizes borrowed source identity order before node validation can select a failure. */
-        std::vector<const PrefabDependencySource *> OrderedSources(const std::vector<PrefabDependencySource> &sources) {
-            std::vector<const PrefabDependencySource *> ordered;
-            ordered.reserve(sources.size());
-            for (const auto &source : sources)
-                ordered.push_back(&source);
-            std::ranges::sort(ordered, {}, [](const auto *source) {
-                return source->document.Data().assetId;
-            });
-            return ordered;
-        }
-
         /** @brief Admits source identities in stable order before collecting any semantic edge. */
         [[nodiscard]] Result<void> ValidateAndCaptureNodes(const Assets::AssetRegistrySnapshot &registry,
                                                            const std::vector<PrefabDependencySource> &sources,
                                                            const PrefabLimitProfile &limits, PrefabExpansionBudget &budget,
                                                            SourceMap &sourceById, NodeMap &nodes) {
-            for (const auto *entry : OrderedSources(sources)) {
-                const auto &source = *entry;
-                const PrefabDocumentData &document = source.document.Data();
+            // Reject impossible inventories before allocating the ordered source index.
+            if (sources.size() > budget.Remaining())
+                return Result<void>::Failure(MakeError(PrefabErrors::WorkBudgetExceeded));
+            // No conflicting document may choose a policy or registry error for the same identity.
+            for (const auto &source : sources)
+                if (!sourceById.try_emplace(source.document.Data().assetId, std::addressof(source)).second)
+                    return Result<void>::Failure(MakeError(PrefabErrors::DependencyGraphInvalid));
+            for (const auto &[id, source] : sourceById) {
+                const PrefabDocumentData &document = source->document.Data();
                 if (document.referencedAssets.size() > limits.Policy().maximumReferencedAssets)
                     return Result<void>::Failure(MakeError(PrefabErrors::ReferenceCountExceeded));
                 if (document.composition && document.composition->nestedPlacements.size() > limits.Policy().maximumDirectNestedPlacements)
                     return Result<void>::Failure(MakeError(PrefabErrors::NestedPlacementCountExceeded));
-                const Assets::AssetId id = document.assetId;
-                if (!RevisionMatchesDocument(source) || !sourceById.try_emplace(id, std::addressof(source)).second)
+                if (!RevisionMatchesDocument(*source))
                     return Result<void>::Failure(MakeError(PrefabErrors::DependencyGraphInvalid));
                 const Assets::AssetRecord *record = registry.Find(id);
                 if (record == nullptr)
-                    return Result<void>::Failure(MakeError(PrefabErrors::DependencyUnavailable));
+                    return Result<void>::Failure(UnavailableDependency(id, PrefabErrors::DependencyUnavailable));
                 if (record->type.Value() != PrefabAssetType)
                     return Result<void>::Failure(MakeError(PrefabErrors::DependencyTypeMismatch));
-                if (const auto captured = CaptureNode(nodes, *record, source.sourceRevision, budget); captured.HasError())
+                if (const auto captured = CaptureNode(nodes, *record, source->sourceRevision, budget); captured.HasError())
                     return captured;
             }
             return Result<void>::Success();
@@ -116,12 +138,29 @@ namespace Horo::Prefab {
 
         /** @brief Retains both revisions only for explicitly admitted authoring rebases. */
         Result<void> AppendRevisionSkew(EdgeCapture &capture, const PrefabDocumentData &owner, Assets::AssetId target,
-                                        PrefabDependencyKind kind, std::optional<LocalObjectId> placement,
+                                        PrefabDependencyKind kind, std::optional<std::size_t> placementIndex,
                                         const PrefabSourceRevision &authored, const PrefabSourceRevision &actual) {
             if (authored == actual)
                 return Result<void>::Success();
-            if (capture.policy == PrefabSourceRevisionPolicy::RequireExact)
-                return Result<void>::Failure(MakeError(PrefabErrors::DependencyRevisionMismatch));
+            std::optional<LocalObjectId> placement;
+            if (placementIndex)
+                placement = owner.composition->nestedPlacements[*placementIndex].placementLocalId;
+            if (capture.policy == PrefabSourceRevisionPolicy::RequireExact) {
+                auto error = MakeError(PrefabErrors::DependencyRevisionMismatch);
+                const auto role = placement ? std::format("NestedPlacement {}", placement->value) : "VariantParent";
+                error.message += std::format(" {} of {} targets {}.", role, owner.assetId.ToString(), target.ToString());
+                auto message = std::format("Authored against {} ({}), resolved {} ({}).",
+                                           Application::FormatHoroVersion(authored.projectVersion), FormatSha256(authored.contentDigest),
+                                           Application::FormatHoroVersion(actual.projectVersion), FormatSha256(actual.contentDigest));
+                auto path = placementIndex ? std::format("/composition/nestedPlacements/{}/authoredAgainst", *placementIndex)
+                                           : "/composition/variantAuthoredAgainst";
+                error.diagnostics.push_back({.code = DiagnosticCode{error.code.Value()},
+                                             .severity = DiagnosticSeverity::Note,
+                                             .message = std::move(message),
+                                             .location = {.source = owner.assetId.ToString()},
+                                             .path = std::move(path)});
+                return Result<void>::Failure(std::move(error));
+            }
             if (auto charged = Charge(capture.budget); charged.HasError())
                 return charged;
             capture.skews.emplace_back(owner.assetId, target, kind, placement, authored, actual);
@@ -134,12 +173,14 @@ namespace Horo::Prefab {
             const auto &composition = *document.composition;
             if (kind == PrefabDependencyKind::VariantParent)
                 return AppendRevisionSkew(capture, document, target, kind, {}, *composition.variantAuthoredAgainst, actual);
-            for (const auto &placement : composition.nestedPlacements)
-                if (placement.sourcePrefab.Asset() == target)
-                    if (auto accepted = AppendRevisionSkew(capture, document, target, kind, placement.placementLocalId,
-                                                           placement.authoredAgainst, actual);
-                        accepted.HasError())
-                        return accepted;
+            for (std::size_t index = 0; index < composition.nestedPlacements.size(); ++index) {
+                const auto &placement = composition.nestedPlacements[index];
+                if (placement.sourcePrefab.Asset() != target)
+                    continue;
+                auto accepted = AppendRevisionSkew(capture, document, target, kind, index, placement.authoredAgainst, actual);
+                if (accepted.HasError())
+                    return accepted;
+            }
             return Result<void>::Success();
         }
 
@@ -147,13 +188,13 @@ namespace Horo::Prefab {
         Result<PrefabDependencyEdge> CaptureEdge(EdgeCapture &capture, const PrefabDocumentData &document, Assets::AssetId target) {
             const auto *record = capture.registry.Find(target);
             if (!record)
-                return Result<PrefabDependencyEdge>::Failure(MakeError(PrefabErrors::DependencyUnavailable));
+                return Result<PrefabDependencyEdge>::Failure(UnavailableDependency(target, PrefabErrors::DependencyUnavailable, &document));
+            const auto source = capture.sources.find(target);
+            if (record->type.Value() == PrefabAssetType && source == capture.sources.end())
+                return Result<PrefabDependencyEdge>::Failure(UnavailableDependency(target, PrefabErrors::MissingPrefabSource, &document));
             const auto kind = DependencyKind(document, target);
             if (kind != PrefabDependencyKind::Resource && record->type.Value() != PrefabAssetType)
                 return Result<PrefabDependencyEdge>::Failure(MakeError(PrefabErrors::DependencyTypeMismatch));
-            const auto source = capture.sources.find(target);
-            if (record->type.Value() == PrefabAssetType && source == capture.sources.end())
-                return Result<PrefabDependencyEdge>::Failure(MakeError(PrefabErrors::DependencyUnavailable));
             if (kind != PrefabDependencyKind::Resource)
                 if (auto revisions = CaptureEdgeRevisions(capture, document, target, kind, source->second->sourceRevision);
                     revisions.HasError())

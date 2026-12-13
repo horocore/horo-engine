@@ -13,7 +13,7 @@ namespace Horo::AI {
         }
 
         /** @brief Detects repeated stable identities within one bounded descriptor domain. */
-        template <typename Descriptor> [[nodiscard]] bool HasDuplicateIds(const std::vector<Descriptor> &descriptors) {
+        template <typename Descriptor> [[nodiscard]] bool HasDuplicateIds(const std::span<const Descriptor> descriptors) {
             for (std::size_t outer = 0; outer < descriptors.size(); ++outer)
                 for (std::size_t inner = outer + 1; inner < descriptors.size(); ++inner)
                     if (descriptors[outer].id == descriptors[inner].id)
@@ -75,8 +75,6 @@ namespace Horo::AI {
                 return Result<void>::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
             if (stage.contexts.size() == EnvironmentQuerySchemaLimits::DescriptorContexts)
                 return Result<void>::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
-            if (const auto valid = ValidateContexts(choice.options); valid.HasError())
-                return valid;
             for (const auto &option : choice.options)
                 if (std::ranges::find(stage.contexts, option.id, &QueryContextRequirement::id) != stage.contexts.end())
                     return Result<void>::Failure(MakeError(AIErrors::EnvironmentQueryIdentityConflict));
@@ -108,7 +106,7 @@ namespace Horo::AI {
         }
 
         /** @brief Validates bounded item payload contracts before any dependency resolution. */
-        [[nodiscard]] Result<void> ValidateItems(const std::vector<QueryItemTypeDescriptor> &items) {
+        [[nodiscard]] Result<void> ValidateItems(const std::span<const QueryItemTypeDescriptor> items) {
             for (const auto &item : items)
                 if (!item.id.IsValid() || !ValidOrigin(item.origin) || item.kind >= QueryItemKind::Count ||
                     (item.kind == QueryItemKind::Custom
@@ -119,7 +117,7 @@ namespace Horo::AI {
         }
 
         /** @brief Validates bounded context payload contracts before any dependency resolution. */
-        [[nodiscard]] Result<void> ValidateContextDescriptors(const std::vector<QueryContextDescriptor> &contexts) {
+        [[nodiscard]] Result<void> ValidateContextDescriptors(const std::span<const QueryContextDescriptor> contexts) {
             for (const auto &context : contexts)
                 if (!context.id.IsValid() || !ValidOrigin(context.origin) || context.maximumPayloadBytes == 0 ||
                     context.maximumPayloadBytes > EnvironmentQuerySchemaLimits::CanonicalBytes ||
@@ -129,29 +127,34 @@ namespace Horo::AI {
             return Result<void>::Success();
         }
 
+        /** @brief Bounds every nested contribution while it is still borrowed from the provider. */
+        template <typename Stage> [[nodiscard]] Result<void> ValidateStageInputs(const Stage &stage) {
+            if (const auto properties = ValidateProperties(stage.properties); properties.HasError())
+                return properties;
+            if (const auto contexts = ValidateContexts(stage.contexts); contexts.HasError())
+                return contexts;
+            return stage.contextChoice ? ValidateContexts(stage.contextChoice->options) : Result<void>::Success();
+        }
+
         /** @brief Validates generator identity and its bounded typed property/context declarations. */
-        [[nodiscard]] Result<void> ValidateGeneratorDescriptors(const std::vector<QueryGeneratorDescriptor> &generators) {
+        [[nodiscard]] Result<void> ValidateGeneratorDescriptors(const std::span<const QueryGeneratorDescriptor> generators) {
             for (const auto &generator : generators) {
                 if (!generator.id.IsValid() || !ValidOrigin(generator.origin) || !generator.outputItemType.IsValid() ||
                     !generator.outputItemVersion.IsValid())
                     return Result<void>::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-                if (const auto properties = ValidateProperties(generator.properties); properties.HasError())
-                    return properties;
-                if (const auto contexts = ValidateContexts(generator.contexts); contexts.HasError())
-                    return contexts;
+                if (const auto valid = ValidateStageInputs(generator); valid.HasError())
+                    return valid;
             }
             return Result<void>::Success();
         }
 
         /** @brief Validates test identity and its bounded typed property/context declarations. */
-        [[nodiscard]] Result<void> ValidateTestDescriptors(const std::vector<QueryTestDescriptor> &tests) {
+        [[nodiscard]] Result<void> ValidateTestDescriptors(const std::span<const QueryTestDescriptor> tests) {
             for (const auto &test : tests) {
                 if (!test.id.IsValid() || !ValidOrigin(test.origin) || !test.inputItemType.IsValid() || !test.inputItemVersion.IsValid())
                     return Result<void>::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-                if (const auto properties = ValidateProperties(test.properties); properties.HasError())
-                    return properties;
-                if (const auto contexts = ValidateContexts(test.contexts); contexts.HasError())
-                    return contexts;
+                if (const auto valid = ValidateStageInputs(test); valid.HasError())
+                    return valid;
             }
             return Result<void>::Success();
         }
@@ -165,23 +168,23 @@ namespace Horo::AI {
             contributions.tests.size() > EnvironmentQuerySchemaLimits::Tests)
             return Result<QuerySchemaRegistry>::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
 
+        if (const auto items = ValidateItems(contributions.items); items.HasError())
+            return Result<QuerySchemaRegistry>::Failure(items.ErrorValue());
+        if (const auto contexts = ValidateContextDescriptors(contributions.contexts); contexts.HasError())
+            return Result<QuerySchemaRegistry>::Failure(contexts.ErrorValue());
+        if (const auto generators = ValidateGeneratorDescriptors(contributions.generators); generators.HasError())
+            return Result<QuerySchemaRegistry>::Failure(generators.ErrorValue());
+        if (const auto tests = ValidateTestDescriptors(contributions.tests); tests.HasError())
+            return Result<QuerySchemaRegistry>::Failure(tests.ErrorValue());
+        if (HasDuplicateIds(contributions.items) || HasDuplicateIds(contributions.contexts) || HasDuplicateIds(contributions.generators) ||
+            HasDuplicateIds(contributions.tests))
+            return Result<QuerySchemaRegistry>::Failure(MakeError(AIErrors::EnvironmentQueryIdentityConflict));
+
         QuerySchemaRegistry registry;
         registry.items_.assign(contributions.items.begin(), contributions.items.end());
         registry.contexts_.assign(contributions.contexts.begin(), contributions.contexts.end());
         registry.generators_.assign(contributions.generators.begin(), contributions.generators.end());
         registry.tests_.assign(contributions.tests.begin(), contributions.tests.end());
-
-        if (const auto items = ValidateItems(registry.items_); items.HasError())
-            return Result<QuerySchemaRegistry>::Failure(items.ErrorValue());
-        if (const auto contexts = ValidateContextDescriptors(registry.contexts_); contexts.HasError())
-            return Result<QuerySchemaRegistry>::Failure(contexts.ErrorValue());
-        if (const auto generators = ValidateGeneratorDescriptors(registry.generators_); generators.HasError())
-            return Result<QuerySchemaRegistry>::Failure(generators.ErrorValue());
-        if (const auto tests = ValidateTestDescriptors(registry.tests_); tests.HasError())
-            return Result<QuerySchemaRegistry>::Failure(tests.ErrorValue());
-        if (HasDuplicateIds(registry.items_) || HasDuplicateIds(registry.contexts_) || HasDuplicateIds(registry.generators_) ||
-            HasDuplicateIds(registry.tests_))
-            return Result<QuerySchemaRegistry>::Failure(MakeError(AIErrors::EnvironmentQueryIdentityConflict));
 
         for (const auto &generator : registry.generators_)
             if (const auto resolved = ResolveGenerator(registry, generator); resolved.HasError())

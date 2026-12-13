@@ -28,7 +28,9 @@ namespace Horo::Application::Internal {
         [[nodiscard]] Result<void> Pause();
         /** @return Actual pause release and simulator run admission. */
         [[nodiscard]] Result<void> Resume();
-        /** @return Actual scheduler single-step receipt and matching simulator sampling admission. */
+        /** @brief Queues one scheduler single step with a matching simulator sample while paused.
+         * @return Success when both owners admit the step. A duplicate while the current step is pending returns a typed error.
+         */
         [[nodiscard]] Result<void> Step();
         /** @return Borrowed weak-port model, never the Scene-owned fake runtime. */
         [[nodiscard]] Editor::XRSimulatorModel &Model() noexcept;

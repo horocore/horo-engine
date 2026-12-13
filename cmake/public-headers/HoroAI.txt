@@ -1,4 +1,5 @@
 Horo/AI/AICanonicalState.h
+Horo/AI/AIEvaluationEvidence.h
 Horo/AI/AICapabilityDescriptors.h
 Horo/AI/AIReplayEvidence.h
 Horo/AI/AISceneComponents.h

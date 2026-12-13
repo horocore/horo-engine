@@ -38,6 +38,9 @@ namespace Horo::UiTemplates {
 
     /** @copydoc Detail::Codec::ParseBoundedTemplateJson */
     Detail::Codec::Json Detail::Codec::ParseBoundedTemplateJson(const std::string_view source) {
+        // The JSON lexer treats a raw NUL as EOF even when more bytes follow it.
+        if (source.find('\0') != std::string_view::npos)
+            Reject();
         Foundation::JsonParseGuard guard{256};
         std::size_t nodes = 0;
         auto callback = [&nodes, &guard](const int depth, const Json::parse_event_t event, const Json &value) {

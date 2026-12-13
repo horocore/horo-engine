@@ -163,6 +163,10 @@ namespace Horo::AI {
             const auto &node = nodes[index];
             if (node.execution.operation == BehaviorTreeOperation::TimeLimit)
                 include(state.startedTick, node.execution.durationTicks);
+            // A yielded iteration reset its child, so no task remains to signal the next iteration.
+            if (node.execution.operation == BehaviorTreeOperation::Loop &&
+                states_[plan_->Children()[node.firstChild]].status == AiTaskState::Idle)
+                include(tick_, 1);
             for (std::size_t service = node.firstService; service < node.firstService + node.serviceCount; ++service) {
                 if (services[service].mode == BehaviorTreeServiceMode::Periodic && services_[service].active)
                     include(services_[service].tick, services[service].intervalTicks);
@@ -209,11 +213,11 @@ namespace Horo::AI {
     }
 
     Result<AiTaskState> BehaviorTreeInstance::EvaluateBody(const BlackboardSnapshot &blackboard) {
+        if (Terminal(states_[0].status))
+            return Result<AiTaskState>::Success(states_[0].status);
         executor_->Pump();
         if (EvaluationCancelled(binding_.agent))
             return CancelEvaluation(binding_.agent);
-        if (Terminal(states_[0].status))
-            return Result<AiTaskState>::Success(states_[0].status);
         const auto observed = ObservePriority(blackboard);
         if (EvaluationCancelled(binding_.agent))
             return CancelEvaluation(binding_.agent);
@@ -256,6 +260,7 @@ namespace Horo::AI {
         auto &state = states_[node];
         if (state.checkedEvaluation == evaluation_)
             return Result<bool>::Success(state.condition);
+        state.lastVisitTick = tick_;
         const auto checked = executor_->Check(Context(plan_->Nodes()[node].execution.id, blackboard));
         if (checked.HasValue()) {
             state.condition = checked.Value();
@@ -302,6 +307,7 @@ namespace Horo::AI {
         using enum BehaviorTreeOperation;
         const auto &record = plan_->Nodes()[node];
         auto &state = states_[node];
+        state.lastVisitTick = tick_;
         const bool entering = state.status == Idle;
         if (entering) {
             state.status = Running;
@@ -425,20 +431,25 @@ namespace Horo::AI {
                     executor_->CancelSubplan(plan_->Nodes()[index].execution.id, reason);
                 state.status = AiTaskState::Cancelled;
             }
+            state.lastVisitTick = tick_;
         }
     }
 
     /** @copydoc BehaviorTreeInstance::ResetRange */
     void BehaviorTreeInstance::ResetRange(const std::size_t node) const noexcept {
-        for (std::size_t index = node; index < plan_->Nodes()[node].subtreeEnd; ++index) {
+        const auto nodes = plan_->Nodes();
+        for (std::size_t index = node; index < nodes[node].subtreeEnd; ++index) {
             auto &state = states_[index];
+            // A loop or priority change may reset the branch before the current step is traced.
+            if (state.lastVisitTick == tick_ && Terminal(state.status))
+                state.retired = {state.TraceHandle(), state.status};
             state.status = AiTaskState::Idle;
             state.cursor = 0;
             state.iterations = 0;
             state.task.reset();
             state.continuation = {};
             // Cooldown and this evaluation's pure condition cache intentionally survive a branch restart.
-            const auto &record = plan_->Nodes()[index];
+            const auto &record = nodes[index];
             for (std::size_t service = record.firstService; service < record.firstService + record.serviceCount; ++service)
                 services_[service] = {};
         }
@@ -574,15 +585,15 @@ namespace Horo::AI {
         const auto nodes = plan_->Nodes();
         for (std::size_t index = 0; index < nodes.size(); ++index) {
             const auto &state = states_[index];
-            if (state.status == AiTaskState::Idle)
+            if (state.lastVisitTick != trace.Header().tick)
                 continue;
+            const bool retired = state.status == AiTaskState::Idle;
             const auto &node = nodes[index].execution;
-            const auto *context = state.task ? state.task->Context() : nullptr;
             trace.Append({.occurrence = occurrence,
                           .node = node.id,
                           .task = node.task,
-                          .handle = context ? context->task : TaskHandle{},
-                          .state = state.status});
+                          .handle = retired ? state.retired.handle : state.TraceHandle(),
+                          .state = retired ? state.retired.status : state.status});
         }
     }
 
@@ -633,6 +644,9 @@ namespace Horo::AI {
         }
         if (auto admitted = AdmitReplacement(candidate, replacementExecutor.get()); admitted.HasError())
             return Result<bool>::Failure(admitted.ErrorValue());
+        // A restart needs fresh task handles. Retention above can still resume the final live generation.
+        if (nextGeneration_ == 0 && candidate->TaskSlots() != 0)
+            return Failure<bool>(AIErrors::GenerationExhausted);
         EvaluationGuard guard(evaluating_);
         try {
             auto states = std::make_unique<NodeState[]>(candidate->Nodes().size());
@@ -640,12 +654,13 @@ namespace Horo::AI {
             auto frames = std::make_unique<Frame[]>(candidate->Depth());
             auto mailbox = std::make_shared<Detail::AiTaskMailbox>(candidate->TaskSlots());
             CancelRange(0, AiTaskCancellationReason::PlanReplaced);
+            // Retire the host adapter while the old plan and its indexed state still agree.
+            if (replacementExecutor)
+                executor_ = std::move(replacementExecutor);
             states_ = std::move(states);
             services_ = std::move(services);
             frames_ = std::move(frames);
             mailbox_ = std::move(mailbox);
-            if (replacementExecutor)
-                executor_ = std::move(replacementExecutor);
             plan_ = std::move(candidate);
             replacementTick_ = tick_;
             return Result<bool>::Success(false);
@@ -673,11 +688,12 @@ namespace Horo::AI {
 
     /** @copydoc BehaviorTreeInstance::AdmitReplacement */
     Result<void> BehaviorTreeInstance::AdmitReplacement(const std::shared_ptr<const BehaviorTreeExecutionPlan> &candidate,
-                                                        const IBehaviorTreeExecutor *replacementExecutor) const {
+                                                        const IBehaviorTreeExecutor *replacementExecutor) {
         if (!candidate || shutdown_ || evaluating_)
             return Failure<void>(AIErrors::DecisionAssetActivationInvalid);
         if (candidate->Bindings().BlackboardSchema() != plan_->Bindings().BlackboardSchema())
             return Failure<void>(AIErrors::DecisionAssetSchemaIncompatible);
+        const EvaluationGuard guard(evaluating_);
         const auto &executor = replacementExecutor ? *replacementExecutor : *executor_;
         if (!ValidInstanceTasks(binding_, *candidate) || !SupportsCalls(*candidate, executor))
             return Failure<void>(AIErrors::TaskContextInvalid);

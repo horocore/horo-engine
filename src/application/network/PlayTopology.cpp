@@ -4,6 +4,7 @@
 #include "PlayTopologyInternal.h"
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace Horo::Application {
@@ -117,6 +118,31 @@ namespace Horo::Application {
                    std::ranges::find(capabilities.simulationPresets, profile.simulationPreset) != capabilities.simulationPresets.end();
         }
 
+        /** @brief Match simulated transport probability and delivery-time bounds before launch. */
+        bool ValidPresets(const std::vector<PlayConditionPreset> &presets) {
+            if (presets.size() > 16)
+                return false;
+            for (const auto &value : presets) {
+                if (!value.id || !ValidPlayConditionTimeline(value.timeline) || value.lossPerTenThousand > 10'000 ||
+                    value.duplicatePerTenThousand > 10'000 || value.reorderPerTenThousand > 10'000 ||
+                    value.latencyTicks > std::numeric_limits<std::uint32_t>::max() - value.jitterTicks ||
+                    std::ranges::count(presets, value.id, &PlayConditionPreset::id) != 1)
+                    return false;
+            }
+            return true;
+        }
+
+        /** @brief Resolve local overrides only for the already authorized profile reference. */
+        std::optional<PlayConditionPreset> Conditions(const PlayTopologyCatalog &catalog, const PlayTopologyUserSettings &user,
+                                                      std::uint64_t id) {
+            for (const auto *source : {&user.presets, &catalog.presets}) {
+                const auto found = std::ranges::find(*source, id, &PlayConditionPreset::id);
+                if (found != source->end())
+                    return *found;
+            }
+            return std::nullopt;
+        }
+
         /** @brief Apply a machine override to the owned plan, never to the portable project snapshot. */
         Result<void> ApplyOverride(PlayTopologyProfile &profile, const PlayTopologyUserSettings &user) {
             const auto portOverride = std::ranges::find(user.overrides, profile.id, &PlayTopologyOverride::profile);
@@ -129,10 +155,42 @@ namespace Horo::Application {
         }
     }  // namespace
 
+    /** @copydoc ValidPlayConditionTimeline */
+    bool ValidPlayConditionTimeline(std::span<const PlayConditionStep> steps) noexcept {
+        if (steps.size() > MaximumPlayConditionSteps)
+            return false;
+        std::uint64_t prior{};
+        bool stalled{};
+        bool connected = true;
+        for (const auto &step : steps) {
+            if (step.tick <= prior || step.action >= PlayConditionAction::Count)
+                return false;
+            prior = step.tick;
+            using enum PlayConditionAction;
+            switch (step.action) {
+                case Stall:
+                case Resume:
+                    if (stalled == (step.action == Stall))
+                        return false;
+                    stalled = !stalled;
+                    break;
+                case Disconnect:
+                case Restart:
+                    if (stalled || (step.action == Disconnect && !connected))
+                        return false;
+                    connected = step.action == Restart;
+                    break;
+                default:
+                    break;
+            }
+        }
+        return true;
+    }
+
     namespace Detail {
         /** @brief Validates all finite catalog identities, including entries not selected for launch. */
         bool ValidPlayTopologyCatalog(const PlayTopologyCatalog &catalog) {
-            if (catalog.revision == 0 || catalog.profiles.size() > 16)
+            if (catalog.revision == 0 || catalog.profiles.size() > 16 || !ValidPresets(catalog.presets))
                 return false;
             for (std::size_t index = 0; index < catalog.profiles.size(); ++index) {
                 if (ValidatePlayTopology(catalog.profiles[index]).HasError())
@@ -146,7 +204,7 @@ namespace Horo::Application {
 
         /** @brief Validates independent user overrides before applying an exact profile match. */
         bool ValidPlayTopologyOverrides(const PlayTopologyUserSettings &user) {
-            if (user.revision == 0 || user.overrides.size() > 16)
+            if (user.revision == 0 || user.overrides.size() > 16 || !ValidPresets(user.presets))
                 return false;
             for (std::size_t index = 0; index < user.overrides.size(); ++index) {
                 if (user.overrides[index].profile == 0 || user.overrides[index].port == 0)
@@ -187,6 +245,9 @@ namespace Horo::Application {
                               .projectRevision = catalog.revision,
                               .userRevision = user.revision,
                               .generation = capabilities.generation};
+        plan.conditions = Conditions(catalog, user, found->simulationPreset);
+        if (plan.conditions && (!capabilities.customConditions || (!plan.conditions->timeline.empty() && !capabilities.conditionTimeline)))
+            return Plan::Failure(MakeError(PlayTopologyErrors::Unsupported));
         if (const auto applied = ApplyOverride(plan.profile, user); applied.HasError())
             return Plan::Failure(applied.ErrorValue());
         plan.participants[plan.participantCount++] = {.role = HostRole(found->kind), .port = plan.profile.port};
@@ -203,7 +264,8 @@ namespace Horo::Application {
         const auto current = PreflightPlayTopology(catalog, user, plan.profile.id, capabilities);
         if (current.HasError())
             return Result<void>::Failure(current.ErrorValue());
-        if (current.Value().profile != plan.profile || current.Value().participantCount != plan.participantCount)
+        if (current.Value().profile != plan.profile || current.Value().conditions != plan.conditions ||
+            current.Value().participantCount != plan.participantCount)
             return Result<void>::Failure(MakeError(PlayTopologyErrors::Stale));
         for (std::size_t index = 0; index < plan.participantCount; ++index)
             if (current.Value().participants[index].role != plan.participants[index].role ||

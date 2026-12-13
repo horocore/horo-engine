@@ -1608,6 +1608,146 @@ def write_case_regex(path, cases):
     destination.write_text(pattern, encoding="utf-8")
 
 
+# Headless XR contract qualification
+
+# Pin the behaviors in the qualification matrix, while including newly discovered tests in each suite.
+XR_INPUT_EVIDENCE = {
+    "binding conflicts": "HoroXRActionBindingTests::XR duplicate overrides and shared controls within one context are conflicts",
+    "independent disconnect": "HoroXRActionBindingTests::XR loss withdraws only unavailable presses in a shared projection",
+    "hand loss": "HoroXRRuntimeTests::Fake tracking focus loss cutoff errors and session loss revoke stale hand evidence",
+    "haptic cancellation": "HoroEditorXrSetupModalTests::XR Setup queues and cancels only its exact session test",
+    "gaze rejection": "HoroEditorXrSetupModalTests::XR Setup retains the consent scope on retry and follows current eye tracking after rejection",
+    "hand confidence": "HoroXRCoreTests::Gesture policies cannot turn a fully lost hand into a candidate",
+    "controller identity": "HoroXRActionBindingTests::XR projection refuses stale plan and session provenance before any Input candidate escapes",
+    "partial tracking": "HoroXRSimulatorTests::Simulator replay preserves independent grip and aim loss on the same controller",
+    "focus loss": "HoroXRSimulatorTests::Simulator preserves controller disconnects while input is unfocused",
+    "fixed ticks": "HoroXRSimulatorTests::Fixed ticks receive only committed controller movement from a simulator replay",
+    "replacement": "HoroXRSimulatorTests::Controller aim discovery replaces grip and action ownership once during capture and replay",
+    "shutdown": "HoroXRSimulatorTests::Simulator replacement cannot report success after outgoing input requests shutdown",
+    "unsupported output": "HoroXRRuntimeTests::Fake XR cannot promise cancellable haptics or replace a running script with a tracked interaction plan",
+    "haptic receipts": "HoroEditorXrSetupModalTests::XR Setup distinguishes vibration admission failures and retains only accepted receipts",
+    "gaze consent": "HoroEditorXrSetupModalTests::XR Setup offers separate gaze rendering consent and withdraws both uses together",
+}
+
+
+XR_FOUNDATION_EVIDENCE = {
+    "session affinity": "HoroXRRuntimeTests::XR session rejects off-thread activation, event, admission and retirement",
+    "frame ordering": "HoroXRRuntimeTests::XR frame gate rejects skipped and duplicate operations without advancing state",
+    "loss retirement": "HoroXRRuntimeTests::XR loss and shutdown invalidate admission and retire exact resources once",
+    "binding retirement": "HoroXRActionBindingTests::XR hot profile replacement unsupported profile and shutdown commit neutral boundaries",
+    "public shutdown": "HoroXRFakeRuntimePublicHeaderConsumer",
+    "loader lifetime": "HoroXRCoreTests::XR loader preflight revalidation fences replacement and shutdown",
+    "owner identity": "HoroXRCoreTests::XR identities preserve exact owner generations and reject replacement",
+    "pose spaces": "HoroXRCoreTests::XR poses reject replacement shutdown foreign spaces and stale origins",
+    "unsupported views": "HoroXRApiTests::XR implementation admission rejects unsupported complete configurations without truncation",
+    "profile matrix": "HoroXRRuntimeTests::XR required capability plans retain every unavailable state across both profiles",
+    "partial initialization": "HoroXRRuntimeTests::XR activation rolls each failed candidate back in reverse order",
+    "cancellation": "HoroXRRuntimeTests::XR cancellation rolls back only the interrupted preparation and never publishes it",
+    "frame boundaries": "HoroXRRuntimeTests::XR frame admission rejects invalid unsupported stale and over-capacity inputs",
+    "late completion": "HoroXRRuntimeTests::XR loss between image releases fences late completion until quiescent recovery",
+    "restart": "HoroXRRuntimeTests::XR native Ready restarts the same retained owner across two complete cycles",
+    "shutdown reentry": "HoroXRRuntimeTests::XR resource callbacks cannot replace or resurrect the publishing lifecycle",
+    "controller identity": XR_INPUT_EVIDENCE["controller identity"],
+}
+
+
+def require_xr_labels(name, labels):
+    """Match complete labels in CTest discovery and any label metadata recorded during execution."""
+    if not isinstance(labels, list) or "headless" not in labels or "xr" not in labels:
+        raise ValueError(f"Missing headless XR labels: {name}")
+
+
+def require_headless_xr(name, properties):
+    """Reject disabled tests and registrations outside the headless XR labels."""
+    if not isinstance(properties, list) or not all(isinstance(prop, dict) for prop in properties):
+        raise ValueError(f"Missing XR test properties: {name}")
+    if any(prop.get("name") == "DISABLED" and prop.get("value") for prop in properties):
+        raise ValueError(f"Disabled XR test: {name}")
+    if any(prop.get("name") in ("WILL_FAIL", "PASS_REGULAR_EXPRESSION") and prop.get("value") for prop in properties):
+        raise ValueError(f"XR test overrides process exit status: {name}")
+    labels = next((prop.get("value") for prop in properties if prop.get("name") == "LABELS"), None)
+    require_xr_labels(name, labels)
+
+
+def xr_registration(test, suites, standalone):
+    """Accept Catch cases from selected suites and only explicitly required standalone tests."""
+    name = test.get("name") if isinstance(test, dict) else None
+    if not isinstance(name, str):
+        raise ValueError("Missing XR registration name")
+    suite, _, case = name.partition("::")
+    if name not in standalone and (suite not in suites or not case):
+        raise ValueError(f"Unexpected XR registration: {name}")
+    require_headless_xr(name, test.get("properties"))
+    command = test.get("command")
+    if not isinstance(command, list) or not command or not isinstance(command[0], str) or not command[0]:
+        raise ValueError(f"Missing XR test command: {name}")
+    executable = command[0].replace("\\", "/").rsplit("/", 1)[-1]
+    if executable not in (suite, suite + ".exe"):
+        raise ValueError(f"Wrong XR test executable: {name}")
+    # Mirror CatchAddTests.cmake. A bare comma is a filter union, not one literal test name.
+    for delimiter in "\\,[];":
+        case = case.replace(delimiter, "\\" + delimiter)
+    expected_args = [] if name in standalone else [case]
+    if command[1:] != expected_args:
+        raise ValueError(f"Unexpected XR test arguments: {name}")
+    return name
+
+
+def xr_discovery(document, evidence):
+    """Require each matrix scenario, including when another case from the same suite still exists."""
+    suites = {name.partition("::")[0] for name in evidence.values() if "::" in name}
+    standalone = {name for name in evidence.values() if "::" not in name}
+    tests = document.get("tests") if isinstance(document, dict) else None
+    if not isinstance(tests, list):
+        raise ValueError("Expected CTest JSON discovery for XR")
+    names = set()
+    for test in tests:
+        name = xr_registration(test, suites, standalone)
+        if name in names:
+            raise ValueError(f"Duplicate XR registration: {name}")
+        names.add(name)
+    missing = [area for area, name in evidence.items() if name not in names]
+    if missing:
+        raise ValueError(f"Missing XR coverage: {', '.join(missing)}")
+    return names
+
+
+def xr_execution(report, expected):
+    """Match actual CTest results to discovery, including unpinned cases added to the selected suites."""
+    from defusedxml import ElementTree
+    from defusedxml.common import DefusedXmlException
+
+    try:
+        suite = ElementTree.parse(report, forbid_dtd=True).getroot()
+    except (ElementTree.ParseError, DefusedXmlException) as error:
+        raise ValueError("Invalid XR JUnit report") from error
+    if suite.tag != "testsuite" or suite.get("tests") != str(len(expected)) or suite.find(".//testsuite") is not None:
+        raise ValueError("XR suite size differs from discovery")
+    for field in ("failures", "errors", "disabled", "skipped"):
+        if suite.get(field, "0") != "0":
+            raise ValueError(f"XR suite has nonzero {field}")
+    results = list(suite.iter("testcase"))
+    if len(results) != len(expected) or {case.get("name") for case in results} != expected:
+        raise ValueError("XR execution differs from discovery")
+    for case in results:
+        # Older CTest output omits label properties. When present they must agree with discovery.
+        for prop in case.findall("./properties/property[@name='cmake_labels']"):
+            require_xr_labels(case.get("name"), prop.get("value", "").split(";"))
+        if case.get("status") != "run" or any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
+            raise ValueError(f"XR test did not pass: {case.get('name')}")
+
+
+def xr_headless_main(matrix, evidence, argv=None):
+    """Verify local headless coverage without making a native device qualification claim."""
+    parser = argparse.ArgumentParser(description=f"Verify headless XR {matrix} evidence from CTest discovery and JUnit.")
+    parser.add_argument("--discovery", required=True, type=evidence_workspace_path)
+    parser.add_argument("--output-junit", required=True, type=evidence_workspace_path)
+    args = parser.parse_args(argv)
+    expected = xr_discovery(json.loads(args.discovery.read_text(encoding="utf-8-sig")), evidence)
+    xr_execution(args.output_junit, expected)
+    print(f"XR {matrix}: {len(expected)} headless cases passed. Physical device evidence not evaluated.")
+
+
 # Scene
 
 #!/usr/bin/env python3
@@ -5412,6 +5552,8 @@ TOOL_COMMANDS = {
     "verify-release-archive": partial(_run_release_notes_command, "verify-release-archive"),
     "verify-release-notes": partial(_run_release_notes_command, "verify-release-notes"),
     "pr-annotations": pr_main,
+    "qualify-xr-input": partial(xr_headless_main, "input", XR_INPUT_EVIDENCE),
+    "qualify-xr-foundation": partial(xr_headless_main, "foundation", XR_FOUNDATION_EVIDENCE),
     "qualify-scene": scene_main,
     "qualify-character": character_main,
     "qualify-extension": extension_main,

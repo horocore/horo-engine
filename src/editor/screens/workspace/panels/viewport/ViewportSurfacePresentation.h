@@ -17,6 +17,7 @@ namespace Horo::Editor {
     class IEditorViewportSurface;
     class ILocalizationService;
     struct AgentSceneReviewView;
+    struct ViewportSceneReviewScrollState;
 
     namespace Theme {
         struct Fonts;
@@ -49,12 +50,13 @@ namespace Horo::Editor {
 
         /** @brief Draws an optional review and measures the surface below it.
          * @param review Current validated review, borrowed for this call.
+         * @param scrollState Presentation state owned by the viewport across draws.
          * @param fonts Borrowed fonts for the current frame.
          * @param localization Borrowed localization catalog for the current frame.
          * @return Logical content bounds and the detached review decision.
          */
-        [[nodiscard]] ViewportSurfaceFrame BeginContent(const AgentSceneReviewView *review, const Theme::Fonts &fonts,
-                                                        const ILocalizationService &localization) const;
+        [[nodiscard]] ViewportSurfaceFrame BeginContent(const AgentSceneReviewView *review, ViewportSceneReviewScrollState &scrollState,
+                                                        const Theme::Fonts &fonts, const ILocalizationService &localization) const;
 
     private:
         ImVec2 size_;

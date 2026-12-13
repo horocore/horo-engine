@@ -23,6 +23,10 @@ namespace Horo::Network {
         std::uint64_t descriptorGeneration{};
     };
 
+    /** @brief Fixed reliable transition or exact echo. The first word is distinct from initial state versions. */
+    inline constexpr std::size_t OwnershipBarrierBytes = 104;
+    using OwnershipBarrier = std::array<std::byte, OwnershipBarrierBytes>;
+
     struct NetworkWorldBindingController::Impl final {
         struct BusyScope final {
             explicit BusyScope(bool &ownerBusy) noexcept : busy(ownerBusy) {
@@ -65,6 +69,17 @@ namespace Horo::Network {
                 }
             };
 
+            struct Handoff final {
+                OwnershipBarrier wire{};
+                std::shared_ptr<const NetworkInitialUpdateCohort> next;
+                CancellationToken delivery;
+                std::uint64_t tick{};
+                std::uint64_t deadline{};
+                std::uint64_t received{};
+                bool sent{};
+                bool applied{};
+            };
+
             struct PrefabChange final {
                 NetworkObjectId occurrence;
                 bool spawn;
@@ -94,8 +109,12 @@ namespace Horo::Network {
             NetworkSessionGeneration prefabSession;
             std::uint64_t prefabRevision{};
             Peer::InitialTransfer initial;
+            Peer::InitialTransfer travelInitial; /**< Candidate fields stay isolated until local travel publication. */
             std::shared_ptr<const NetworkInitialUpdateCohort> initialUpdateCohort;
+            std::optional<Handoff> handoff;
+            std::uint64_t ownershipTick{};
             std::uint32_t updateSequence{};
+            std::shared_ptr<ReplicationUpdateWindow> updateWindow;
             std::uint64_t lastUpdateTick{};
             std::uint64_t lastUpdateFlush{};
             bool initialFramePending{};
@@ -144,6 +163,19 @@ namespace Horo::Network {
         void CompleteBindingSend(Peer &peer, std::uint64_t tick) const noexcept;
         /** @brief Guards normal traffic until the exact current occurrence is confirmed. */
         [[nodiscard]] bool InitialConfirmed(const Peer &peer) const noexcept;
+        /** @brief Checks an explicit successor against the last committed projection before reserving reliable delivery. */
+        [[nodiscard]] Result<void> StageHandoff(Peer &peer, const NetworkOwnershipChange &change, std::uint64_t tick, std::uint64_t now,
+                                                std::span<const std::byte> received = {});
+        /** @brief Admits a new transition or its exact echo only on the negotiated protected route. */
+        [[nodiscard]] Result<void> AcceptHandoff(Peer &peer, std::span<const std::byte> payload, const InboundMessageContext &context);
+        /** @brief Rebuilds the whole Update projection for one changed grant without replaying Spawn effects. */
+        [[nodiscard]] Result<void> ApplyHandoff(Peer &peer, const CancellationToken &cancellation);
+        /** @brief Checks that every prepared codec represents the exact session, descriptor and projected ownership. */
+        [[nodiscard]] bool MatchesCohort(const Peer &peer, const NetworkInitialUpdateCohort &cohort,
+                                         const NetworkInitialStateTarget &updates);
+        /** @brief Retains the acknowledged initial roster separately from historical ownership. */
+        [[nodiscard]] Result<void> SeedClientCohort(Peer &peer, std::span<const ReplicationInitialOwnership> rows,
+                                                    const NetworkInitialStateTarget &updates);
         [[nodiscard]] Result<void> AcceptStateUpdate(const MessageEnvelope &message, const InboundMessageContext &context);
         [[nodiscard]] Result<void> FlushStateUpdates(Peer &peer, std::uint64_t now);
         void ApplyStateUpdates(std::uint64_t localSimulationTick, const CancellationToken &cancellation);
@@ -181,10 +213,12 @@ namespace Horo::Network {
                                                                              std::span<const ReplicationInitialOwnership> ownership,
                                                                              std::uint64_t tick);
         /** @brief Binds the first accepted frame to the live local recipient and exact receiving Scene. */
-        [[nodiscard]] Result<void> OpenInitialInbox(Peer &peer, NetworkInitialStateStamp stamp, Runtime::SceneRuntimeId scene,
-                                                    std::uint64_t tick);
+        [[nodiscard]] Result<void> OpenInitialInbox(const Peer &peer, Peer::InitialTransfer &stream, NetworkInitialStateStamp stamp,
+                                                    Runtime::SceneRuntimeId scene, std::uint64_t tick);
         /** @brief Projects the exact receipt and apply authority for an admitted client peer. */
-        [[nodiscard]] ReplicationInboundAuthority InitialAuthority(const Peer &peer) const;
+        [[nodiscard]] ReplicationInboundAuthority InitialAuthority(const Peer &peer, const Peer::InitialTransfer &stream) const;
+        /** @brief Promotes only the newly committed client's inbox and drops cancelled travel resources. */
+        void FinishInitialTravel() noexcept;
         /** @brief Releases captured storage and advances receipt eligibility only after native acceptance. */
         static void CompleteInitialSend(Peer &peer) noexcept;
         [[nodiscard]] Result<void> Send(Peer &peer, std::uint64_t nowTick);

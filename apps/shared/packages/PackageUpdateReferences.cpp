@@ -239,8 +239,14 @@ namespace Horo::Application::Internal {
         const auto previous = ReadUpdateArchive(cache, *change.current);
         if (previous.HasError())
             ReportMissingUpdateArchive(diagnostics, *change.current, "Current", previous.ErrorValue(), firstFailure);
-        if (previous.HasError() || candidate.HasError())
+        if (candidate.HasError())
             return;
+        if (previous.HasError()) {
+            // Validate the sealed candidate independently. A missing baseline cannot establish a rename or removal.
+            if (IsAssetOnly(*change.candidate))
+                reportAssets(ReviewAddedArchive(*change.candidate, candidate.Value(), diagnostics));
+            return;
+        }
         const auto behavior = Packages::InspectPackageBehaviorRenames(*change.current, previous.Value(), *change.candidate, candidate.Value());
         auto reviewed = behavior.HasError() ? Result<void>::Failure(behavior.ErrorValue())
                                             : AppendBehaviorClaims(*change.current, *change.candidate, behavior.Value(), claims);

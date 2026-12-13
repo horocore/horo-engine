@@ -105,6 +105,44 @@ namespace Horo::Prefab {
         CHECK(fixture.provider.ValidateAdmission(lease).HasError());
     }
 
+    TEST_CASE("Rejected template results release request pins while observation handles survive", "[prefab][provider]") {
+        Fixture fixture({.maximumTemplates = 1});
+        auto handle = fixture.Load();
+        fixture.PumpUntil([&handle] {
+            return handle.State() != PrefabTemplateLoadState::Loading;
+        });
+        REQUIRE(handle.State() == PrefabTemplateLoadState::Succeeded);
+        REQUIRE(fixture.provider.PayloadSnapshot().retainedPayloadBytes > 0);
+
+        SECTION("Registry replacement retires the unclaimed generation") {
+            REQUIRE(fixture.registry.Publish(fixture.records).status == Assets::AssetRegistryBuildStatus::Complete);
+            REQUIRE(fixture.provider.Advance().HasValue());
+            const auto stale = fixture.provider.TakeResult(handle);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == PrefabErrors::ResolutionStale.code.Value());
+            CHECK(handle.State() == PrefabTemplateLoadState::Failed);
+        }
+        SECTION("Late cancellation preserves an independent cache-hit lease") {
+            auto lease = fixture.Ready();
+            fixture.provider.Evict(Test::Asset());
+            handle.RequestCancel();
+            const auto cancelled = fixture.provider.TakeResult(handle);
+            REQUIRE(cancelled.HasError());
+            CHECK(cancelled.ErrorValue().code.Value() == PrefabErrors::Cancelled.code.Value());
+            CHECK(handle.State() == PrefabTemplateLoadState::Cancelled);
+            CHECK(fixture.provider.ValidateAdmission(lease).HasValue());
+            CHECK(lease.Artifact().Digest() == Digest(fixture.root));
+            REQUIRE(lease.Dependencies().size() == 1);
+            CHECK(lease.Dependencies().front().artifact.Digest() == Digest(fixture.dependency));
+            CHECK(fixture.provider.PayloadSnapshot().retainedPayloadBytes > 0);
+        }
+
+        CHECK(fixture.provider.PayloadSnapshot().retainedPayloadBytes == 0);
+        auto replacement = fixture.Ready();
+        CHECK(replacement.RegistryRevision() == fixture.registry.Snapshot().Revision());
+        CHECK(fixture.provider.ValidateAdmission(replacement).HasValue());
+    }
+
     TEST_CASE("Malformed or wrong-generation canonical bytes never become a template lease", "[prefab][provider]") {
         Fixture fixture;
         auto corrupt = fixture.root;
@@ -125,6 +163,44 @@ namespace Horo::Prefab {
             return wrongHandle.State() != PrefabTemplateLoadState::Loading;
         });
         CHECK(fixture.provider.TakeResult(wrongHandle).HasError());
+    }
+
+    TEST_CASE("Cancelled template releases partial payloads while the dependency worker still owns its slot",
+              "[prefab][provider][lifetime]") {
+        Fixture fixture({.maximumOutstanding = 1, .maximumConcurrentLoads = 1, .maximumTemplates = 1});
+        fixture.bytes.Block(Test::Asset(2));
+        auto pending = fixture.Load();
+        fixture.PumpUntil([&fixture] {
+            return fixture.bytes.Entered();
+        });
+        REQUIRE(fixture.provider.PayloadSnapshot().retainedPayloadBytes > 0);
+        const auto *reason = &PrefabErrors::Cancelled;
+        SECTION("Caller cancellation") {
+            pending.RequestCancel();
+        }
+        SECTION("Registry replacement") {
+            REQUIRE(fixture.registry.Publish(fixture.records).status == Assets::AssetRegistryBuildStatus::Complete);
+            reason = &PrefabErrors::ResolutionStale;
+        }
+        REQUIRE(fixture.provider.Advance().HasValue());
+        CHECK(fixture.provider.PayloadSnapshot().residentEntries == 0);
+        CHECK(fixture.provider.PayloadSnapshot().retainedPayloadBytes == 0);
+        CHECK(pending.State() == PrefabTemplateLoadState::Loading);
+        const auto denied = fixture.provider.LoadAsync({Test::Asset(), Digest(fixture.root), Target()});
+        REQUIRE(denied.HasError());
+        CHECK(denied.ErrorValue().code.Value() == PrefabErrors::AdmissionRejected.code.Value());
+
+        fixture.bytes.Release();
+        fixture.PumpUntil([&pending] {
+            return pending.State() != PrefabTemplateLoadState::Loading;
+        });
+        const auto cancelled = fixture.provider.TakeResult(pending);
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == reason->code.Value());
+        const auto retry = fixture.Ready();
+        CHECK(retry.Artifact().Digest() == Digest(fixture.root));
+        REQUIRE(retry.Dependencies().size() == 1);
+        CHECK(retry.Dependencies().front().artifact.Digest() == Digest(fixture.dependency));
     }
 
     TEST_CASE("Dropped observation cannot refund a still-running load slot", "[prefab][provider]") {
@@ -170,8 +246,20 @@ namespace Horo::Prefab {
         });
         fixture.provider.Shutdown();
         CHECK(pending.State() == PrefabTemplateLoadState::Cancelled);
-        CHECK(fixture.provider.TakeResult(pending).HasError());
+        const auto cancelled = fixture.provider.TakeResult(pending);
         fixture.bytes.Release();
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == PrefabErrors::Cancelled.code.Value());
+
+        // The shared loader remains usable while the cancelled template handle is still observed.
+        auto independent = fixture.loads.LoadAsync(fixture.registry.Snapshot(), Test::Asset(2));
+        REQUIRE(independent.HasValue());
+        auto load = std::move(independent).Value();
+        REQUIRE(load.Wait().HasValue());
+        const auto loaded = load.TakeResult();
+        REQUIRE(loaded.HasValue());
+        CHECK(loaded.Value().bytes == fixture.dependency);
+        CHECK(pending.State() == PrefabTemplateLoadState::Cancelled);
     }
 
     TEST_CASE("Move assignment cancels the replaced request without abandoning worker accounting", "[prefab][provider]") {
@@ -180,7 +268,8 @@ namespace Horo::Prefab {
         auto replaced = fixture.Load();
         auto retained = fixture.Load(Test::Asset(3));
         fixture.PumpUntil([&fixture] {
-            return fixture.bytes.Entered();
+            // A queued cancellation can release capacity immediately. Both workers must be running here.
+            return fixture.bytes.Entered(2);
         });
         replaced = std::move(retained);
         REQUIRE(fixture.provider.Advance().HasValue());

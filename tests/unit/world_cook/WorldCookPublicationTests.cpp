@@ -954,6 +954,84 @@ namespace Horo::WorldCook {
         CHECK(current.Value().manifestDigest == result.Value().publication->manifestDigest);
     }
 
+    TEST_CASE("World cook rejects base assets masquerading as generated world artifacts", "[world_cook][native][inventory]") {
+        using namespace PublicationTestSupport;
+        Fixture fixture{true};
+        const auto initial = fixture.Publish();
+        REQUIRE(initial.HasValue());
+        REQUIRE(initial.Value().publication);
+        const auto retained = initial.Value().publication->manifestDigest;
+        const auto revision = fixture.cache.Revision();
+        auto envelope = A::DecodeCookedArtifact(fixture.baseArtifacts.front());
+        REQUIRE(envelope.HasValue());
+        auto artifact = std::move(envelope).Value();
+        artifact.type = T::Type(GENERATE("world.index", "world.dependencies", "world.cell"));
+        auto encoded = A::EncodeCookedArtifact(artifact);
+        REQUIRE(encoded.HasValue());
+        fixture.baseArtifacts.front() = std::move(encoded).Value();
+        std::get<BaseObjectBinding>(fixture.objects.back()).artifactHash = T::DigestOf(fixture.baseArtifacts.front());
+
+        const auto rejected = fixture.Publish();
+        REQUIRE(rejected.HasValue());
+        CHECK_FALSE(rejected.Value().validation->CanPublish());
+        CHECK_FALSE(rejected.Value().publication);
+        CHECK(fixture.cache.Revision() == revision);
+        const auto active = A::ResolveCurrentCookGeneration(Horo::NativeDurableFileSystem{}, fixture.directory.path);
+        REQUIRE(active.HasValue());
+        CHECK(active.Value().manifestDigest == retained);
+    }
+
+    TEST_CASE("World cell assets require matching envelopes in the cell package closure", "[world_cook][native][inventory]") {
+        Fixture fixture{false, false};
+        A::AssetDependency mesh{Asset(8), T::Type("core.mesh")};
+        fixture.inputs.front().source.dependencies = {&mesh, 1};
+        fixture.baseArtifacts.push_back(T::MakePayload(mesh.id, 16));
+        fixture.dependencyArtifacts.push_back({mesh.id, T::DigestOf(fixture.baseArtifacts.front()), 1, {}});
+        const auto base = A::AssetChunkId::Parse("base").Value();
+        const auto resources = A::AssetChunkId::Parse("resources").Value();
+        const auto cells = A::AssetChunkId::Parse("cells").Value();
+        std::array chunks{A::AssetChunkDefinition{base, A::AssetChunkKind::Base, {Asset(5), Asset(6), Asset(7)}},
+                          A::AssetChunkDefinition{resources, A::AssetChunkKind::Optional, {mesh.id}, {base}, 1},
+                          A::AssetChunkDefinition{cells, A::AssetChunkKind::Optional, {Asset(4)}, {resources}, 2}};
+        fixture.packages = A::AssetChunkPlan::Create(chunks).Value();
+        const auto initial = fixture.Publish();
+        REQUIRE(initial.HasValue());
+        REQUIRE(initial.Value().publication);
+        const auto revision = fixture.cache.Revision();
+
+        SECTION("Missing from both the package plan and the release inventory") {
+            fixture.baseArtifacts.clear();
+            fixture.packages = Fixture::Packages();
+        }
+        SECTION("Matching identity with the wrong provider type") {
+            auto artifact = A::DecodeCookedArtifact(fixture.baseArtifacts.front()).Value();
+            artifact.type = T::Type("core.texture");
+            fixture.baseArtifacts.front() = A::EncodeCookedArtifact(artifact).Value();
+            fixture.dependencyArtifacts.front().content = T::DigestOf(fixture.baseArtifacts.front());
+        }
+        SECTION("A generated World envelope cannot stand in for an external Scene dependency") {
+            mesh = {Asset(6), T::Type("world.index")};
+            fixture.dependencyArtifacts.front().id = mesh.id;
+        }
+        SECTION("Present in the release but absent from the cell's required packages") {
+            chunks.back().dependencies = {base};
+            fixture.packages = A::AssetChunkPlan::Create(chunks).Value();
+        }
+
+        const auto rejected = fixture.Publish();
+        REQUIRE(rejected.HasValue());
+        REQUIRE_FALSE(rejected.Value().validation->CanPublish());
+        REQUIRE_FALSE(rejected.Value().publication);
+        const auto &finding = rejected.Value().validation->findings.front();
+        CHECK(finding.diagnostic.code.Value() == "world.build.missing_package_content");
+        CHECK(finding.cause.code.Value() == Errors::Invalid.code.Value());
+        CHECK(finding.cause.message.find(mesh.id.ToString()) != std::string::npos);
+        CHECK(fixture.cache.Revision() == revision);
+        const auto active = A::ResolveCurrentCookGeneration(Horo::NativeDurableFileSystem{}, fixture.directory.path);
+        REQUIRE(active.HasValue());
+        CHECK(active.Value().manifestDigest == initial.Value().publication->manifestDigest);
+    }
+
     TEST_CASE("World package omission and object content mismatch publish no partial generation", "[world_cook][native]") {
         Fixture fixture;
         SECTION("Missing actual authored binding") {

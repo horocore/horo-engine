@@ -1,5 +1,6 @@
 #include "EditorLocalAgentPatch.h"
 
+#include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Foundation/Platform.h"
 
 #include <algorithm>
@@ -75,31 +76,69 @@ namespace Horo::Editor {
             return card.destination ? &*card.destination : nullptr;
         }
 
-        /** @brief Adds the opt-in destination to the offer once, preserving the original source order. */
-        void AllowSelectedPatchDestination(const EditorPatchDestination *destination, std::vector<SourceDocumentId> &offeredPaths,
-                                           std::vector<Proposals::PathRule> &rules) {
-            if (!destination || std::ranges::find(offeredPaths, destination->path) != offeredPaths.end())
-                return;
-            rules.push_back({destination->path, false});
-            offeredPaths.push_back(destination->path);
-        }
-
-        /** @brief Verifies the selected destination appears in the proposal before observing its filesystem evidence. */
-        Result<void> ObserveSelectedPatchDestination(const std::span<const EditorPatchFileCard> cards,
-                                                     const EditorPatchDestination *destination,
-                                                     std::vector<Proposals::SourcePathObservation> &observations) {
-            if (!destination)
-                return Result<void>::Success();
-            const bool matches = std::ranges::any_of(cards, [destination](const auto &card) {
+        /** @brief Validates every selected operand before observing any destination. */
+        Result<void> ObserveSelectedPatchDestinations(const std::span<const EditorPatchFileCard> cards, const EditorPatchReviewFiles *files,
+                                                      std::vector<Proposals::SourcePathObservation> &observations) {
+            const auto paths = files ? files->destinations : std::span<const SourceDocumentId>{};
+            const bool allOperandsSelected = std::ranges::all_of(cards, [paths](const auto &card) {
                 const auto *path = DestinationPath(card);
-                return path && *path == destination->path;
+                return !path || std::ranges::find(paths, *path) != paths.end();
             });
-            if (!matches)
+            const bool allSelectionsMatch = std::ranges::all_of(paths, [cards](const auto &selected) {
+                return std::ranges::any_of(cards, [&selected](const auto &card) {
+                    const auto *path = DestinationPath(card);
+                    return path && *path == selected;
+                });
+            });
+            if (!allOperandsSelected || !allSelectionsMatch)
                 return Result<void>::Failure(MakeError(Proposals::Errors::PolicyDenied));
-            ObserveEditorPatchDestinations(cards, destination->root, destination->files, observations, destination->stop);
+            if (!files)
+                return Result<void>::Success();
+            for (const auto &path : paths) {
+                if (files->stop.IsCancellationRequested())
+                    return Result<void>::Failure(MakeError(SourceDocumentErrors::Cancelled));
+                if (std::ranges::find(observations, path, &Proposals::SourcePathObservation::path) == observations.end())
+                    observations.push_back({path, Proposals::ObserveSourceDestination(path, files->root, files->files, files->stop)});
+            }
+            if (files->stop.IsCancellationRequested())
+                return Result<void>::Failure(MakeError(SourceDocumentErrors::Cancelled));
             return Result<void>::Success();
         }
     }  // namespace
+
+    /** @copydoc ObserveEditorPatchSourceBases */
+    Result<void> ObserveEditorPatchSourceBases(const std::span<const EditorPatchFileCard> cards, const std::filesystem::path &root,
+                                               const DurableFileSystem &files, Proposals::WorkspaceEditPlan &plan,
+                                               const CancellationToken &stop) {
+        using enum Proposals::PlanConflictReason;
+        for (std::size_t index = 0; index < cards.size(); ++index) {
+            auto &entry = plan.entries[index];
+            const auto *preview = std::get_if<Proposals::FilePreview>(&entry);
+            if (!preview || !preview->before.BaseRevision())
+                continue;
+            const std::span source{&preview->before, 1};
+            const auto disk = SourceBatchDiskEvidence::Capture(root, source, files, stop);
+            if (disk.HasValue())
+                continue;
+            const auto &error = disk.ErrorValue();
+            const auto matches = [&error](const ErrorCodeDescriptor &descriptor) {
+                return ErrorChainContains(error, descriptor.domain, descriptor.code);
+            };
+            if (matches(SourceDocumentErrors::Cancelled))
+                return Result<void>::Failure(error);
+            auto reason = SourceUnavailable;
+            if (matches(SourceDocumentErrors::SaveConflict) || matches(SourceDocumentErrors::DiskChanged))
+                reason = SourceChangedOnDisk;
+            else if (matches(SourceDocumentErrors::Removed))
+                reason = SourceMissing;
+            else if (matches(SourceDocumentErrors::Stale))
+                reason = SourceStale;
+            entry = Proposals::PlanConflict{cards[index].path, reason};
+        }
+        if (stop.IsCancellationRequested())
+            return Result<void>::Failure(MakeError(SourceDocumentErrors::Cancelled));
+        return Result<void>::Success();
+    }
 
     /** @copydoc DescribeEditorPatchFiles */
     std::vector<EditorPatchFileCard> DescribeEditorPatchFiles(const Proposals::ChangeSet &proposal) {
@@ -118,6 +157,9 @@ namespace Horo::Editor {
             if (!review.decisions.HasAcceptedChanges(index))
                 continue;
             const auto kind = review.files[index].kind;
+            const auto *preview = std::get_if<Proposals::FilePreview>(&review.plan->entries[index]);
+            if (!preview || (kind != Create && !preview->before.IsCurrent()))
+                return std::nullopt;
             if (!selected || *selected == Edit || kind == Delete || kind == Rename)
                 selected = kind;
         }
@@ -147,7 +189,7 @@ namespace Horo::Editor {
     Result<EditorLocalAgentPatchReview> PrepareEditorLocalPatchReview(const std::string_view answer,
                                                                       const EditorLocalAgentPatchSource &offered,
                                                                       const std::string_view project, const std::uint64_t generation,
-                                                                      const EditorPatchDestination *destination) {
+                                                                      const EditorPatchReviewFiles *files) {
         using namespace Proposals;
         if (offered.sources.empty())
             return ReviewResult::Failure(MakeError(Errors::StaleBase));
@@ -163,7 +205,16 @@ namespace Horo::Editor {
             observations.push_back({path, source});
             offeredPaths.push_back(path);
         }
-        AllowSelectedPatchDestination(destination, offeredPaths, rules);
+        if (files) {
+            if (files->destinations.size() > Limits{}.maximumFiles)
+                return ReviewResult::Failure(MakeError(Errors::PolicyDenied));
+            for (const auto &path : files->destinations) {
+                if (std::ranges::find(offeredPaths, path) == offeredPaths.end()) {
+                    rules.push_back({path, false});
+                    offeredPaths.push_back(path);
+                }
+            }
+        }
         auto policy = ProjectPolicy::Capture(std::string{project}, generation, std::move(rules));
         if (policy.HasError())
             return ReviewResult::Failure(policy.ErrorValue());
@@ -175,14 +226,20 @@ namespace Horo::Editor {
         if (proposal.HasError())
             return ReviewResult::Failure(proposal.ErrorValue());
         auto cards = DescribeEditorPatchFiles(proposal.Value());
-        if (const auto observed = ObserveSelectedPatchDestination(cards, destination, observations); observed.HasError())
+        if (const auto observed = ObserveSelectedPatchDestinations(cards, files, observations); observed.HasError())
             return ReviewResult::Failure(observed.ErrorValue());
-        auto plan = PlanWorkspaceEdits(proposal.Value(), policy.Value(), observations);
-        if (plan.HasError())
-            return ReviewResult::Failure(plan.ErrorValue());
+        auto planned = PlanWorkspaceEdits(proposal.Value(), policy.Value(), observations);
+        if (planned.HasError())
+            return ReviewResult::Failure(planned.ErrorValue());
+        auto plan = std::move(planned).Value();
+        if (files) {
+            const auto checked = ObserveEditorPatchSourceBases(cards, files->root, files->files, plan, files->stop);
+            if (checked.HasError())
+                return ReviewResult::Failure(checked.ErrorValue());
+        }
         ReviewDecisions decisions{proposal.Value()};
         return ReviewResult::Success({std::move(proposal).Value(),
-                                      std::make_shared<const WorkspaceEditPlan>(std::move(plan).Value()),
+                                      std::make_shared<const WorkspaceEditPlan>(std::move(plan)),
                                       std::move(cards),
                                       std::move(decisions),
                                       std::move(offeredPaths),

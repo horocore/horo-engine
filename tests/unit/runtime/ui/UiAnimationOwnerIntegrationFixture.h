@@ -196,6 +196,7 @@ namespace Horo::Runtime::Ui::AnimationTests {
         bool focusAccess{}; /**< Test-only quiescent borrow; never exposed by a production owner contract. */
         bool reflowText{};  /**< Let the explicit intrinsic provider determine the test control's block extent. */
         bool flashTrack{};  /**< Adds an independent flashing fill with a semantic marker. */
+        UiRenderMode renderMode{UiRenderMode::ScreenSpaceOverlay};
     };
 
     inline UiAnimationOwner OwnerAggregate(UiElementSlotAllocator &allocator, const HostOptions &options,
@@ -203,6 +204,7 @@ namespace Horo::Runtime::Ui::AnimationTests {
                                            UiActionRouter **routeActions = nullptr, UiFocusGraph **attachedFocus = nullptr) {
         ReloadTests::LayerOptions layer;
         layer.profiles = options.profiles;
+        layer.renderMode = options.renderMode;
         auto initial = Generation(allocator, options.version, 32, false, 0, 0, 4, layer);
         const auto &canvas = initial.Canvases().front();
         if (attachedFocus)

@@ -245,7 +245,7 @@ namespace Horo::Audio::Backend {
             REQUIRE(clock.clock.discontinuityRevision == 5);
         }
 
-        TEST_CASE("Null audio retains lifecycle facts and completes quiesce before detachment", "[unit][audio][null_backend]") {
+        TEST_CASE("Null audio retains lifecycle facts and monotonic time through an output switch", "[unit][audio][null_backend]") {
             auto backend = Backend();
             auto trace = Trace();
             OpenAndStart(*backend, trace);
@@ -272,6 +272,76 @@ namespace Horo::Audio::Backend {
             REQUIRE(count == 2);
             REQUIRE(std::holds_alternative<AudioCallbackReady>(std::get<AudioCallbackEvent>(events[0].fact).fact));
             REQUIRE(std::holds_alternative<AudioCallbackQuiesced>(std::get<AudioCallbackEvent>(events[1].fact).fact));
+
+            // A rate switch starts a new sample cursor and remainder in the same monotonic clock domain.
+            const auto stoppedAt = std::get<AudioCallbackEvent>(events[1].fact).timestamp.nanoseconds;
+            auto next = OpenRequest();
+            ++next.plannedEpoch.callbackEpoch;
+            ++next.plannedEpoch.formatRevision;
+            next.format.preferred.sampleRate = 44'100;
+            next.format.period.preferredFrames = 96;
+            const auto opened = std::get<Opened>(Complete(*backend, next).outcome);
+            CHECK(opened.timing.capturedAt.nanoseconds == stoppedAt);
+            CHECK(backend->SampleFrame() == 0);
+            auto fresh = Trace();
+            fresh.expected = next.format.preferred;
+            REQUIRE(std::holds_alternative<Started>(Complete(*backend, Start{next.plannedEpoch, {&fresh, Render}}).outcome));
+            const auto ready = backend->AdvanceCallback();
+            REQUIRE(ready.HasValue());
+            CHECK(fresh.frames[0] == 0);
+            CHECK(fresh.times[0] == stoppedAt);
+            CHECK(ready.Value().clock.epoch == next.plannedEpoch.callbackEpoch);
+            CHECK(ready.Value().clock.sampleFrame == 96);
+            CHECK(ready.Value().producerNanoseconds == stoppedAt + 96ULL * 1'000'000'000 / 44'100);
+            REQUIRE(backend->DrainEvents(events) == 1);
+            const auto &fact = std::get<AudioCallbackEvent>(events.front().fact);
+            CHECK(fact.epoch == next.plannedEpoch);
+            CHECK(fact.timestamp.nanoseconds == ready.Value().producerNanoseconds);
+            CHECK(backend->Begin(Probe{}, {Config().clockDomain, stoppedAt}).HasError());
+        }
+
+        TEST_CASE("Null recovery drains loss and admits a fresh callback epoch once", "[unit][audio][null_backend][recovery]") {
+            auto backend = Backend();
+            REQUIRE(std::holds_alternative<Opened>(Complete(*backend, OpenRequest()).outcome));
+            REQUIRE(backend->InjectDeviceLoss(DeviceLossCause::ServiceRestart).HasValue());
+            REQUIRE(std::holds_alternative<Closed>(Complete(*backend, Close{}).outcome));
+
+            auto next = OpenRequest();
+            ++next.plannedEpoch.callbackEpoch;
+            ++next.plannedEpoch.formatRevision;
+            next.format.preferred.sampleRate = 44'100;
+            const AudioMonotonicTimestamp deadline{Config().clockDomain, 1'000'000'000};
+            REQUIRE(backend->Begin(next, deadline).HasError());
+            std::array<Event, 1> events;
+            REQUIRE(backend->DrainEvents(events) == 1);
+            CHECK(std::get<DeviceLost>(events.front().fact).epoch == Epoch());
+            REQUIRE(backend->Begin(OpenRequest(), deadline).HasError());
+            auto stale = next;
+            stale.plannedEpoch.callbackEpoch = Epoch().callbackEpoch - 1;
+            REQUIRE(backend->Begin(stale, deadline).HasError());
+
+            const auto cancelled = Begin(*backend, next);
+            REQUIRE(backend->Cancel(cancelled).Value() == CancelDisposition::Requested);
+            REQUIRE(std::holds_alternative<Cancelled>(backend->Poll(cancelled).Value()->outcome));
+            REQUIRE(backend->Cancel(cancelled).Value() == CancelDisposition::AlreadyTerminal);
+            REQUIRE(backend->AcknowledgeCompletion(cancelled).HasValue());
+            CHECK(backend->Poll(cancelled).HasError());
+            const auto opened = std::get<Opened>(Complete(*backend, next).outcome);
+            CHECK(opened.timing.epoch == next.plannedEpoch);
+            CHECK(opened.format.effective.sampleRate == 44'100);
+
+            auto trace = Trace();
+            trace.expected = next.format.preferred;
+            REQUIRE(backend->Begin(Start{Epoch(), {&trace, Render}}, deadline).HasError());
+            REQUIRE(std::holds_alternative<Started>(Complete(*backend, Start{next.plannedEpoch, {&trace, Render}}).outcome));
+            REQUIRE(backend->AdvanceCallback().HasValue());
+            REQUIRE(backend->DrainEvents(events) == 1);
+            CHECK(std::get<AudioCallbackEvent>(events.front().fact).epoch == next.plannedEpoch);
+            CHECK(backend->CommitRendering(Epoch()).HasError());
+            REQUIRE(backend->CommitRendering(next.plannedEpoch).HasValue());
+            REQUIRE(backend->AdvanceCallback().HasValue());
+            CHECK(trace.frames[0] == 0);
+            CHECK(trace.phases[1] == RenderPhase::Rendering);
         }
 
         TEST_CASE("Null audio cancellation and operation slots preserve transactional state", "[unit][audio][null_backend]") {

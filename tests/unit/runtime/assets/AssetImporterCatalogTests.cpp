@@ -2,6 +2,7 @@
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/CancellationToken.h"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <memory>
@@ -92,6 +93,38 @@ TEST_CASE("Importer catalog rejects duplicate contribution ID", "[native]") {
 
     auto result = catalog.Register(MakeContribution("test.obj", "fbx", "B"));
     REQUIRE((result.HasError()));
+}
+
+TEST_CASE("Malformed package routes cannot partially register or replace a host importer catalog", "[native][assets][packages]") {
+    AssetImporterCatalog host;
+    REQUIRE(host.Register(MakeContribution("host.obj", "obj", "H")).HasValue());
+    const auto published = host.Publish().Value();
+    auto invalid = MakeContribution("project.raw", "raw", "B");
+    SECTION("empty extension") { invalid.fileExtensions.emplace_back(); }
+    SECTION("noncanonical extension") { invalid.fileExtensions.push_back(".RAW"); }
+    SECTION("embedded terminator") { invalid.fileExtensions.emplace_back("raw\0hidden", 10); }
+    SECTION("missing type identity") { invalid.assetTypes.emplace_back(); }
+    SECTION("malformed module text") { invalid.moduleId += "\xc0\x80"; }
+    SECTION("truncated owner") { invalid.packageId.push_back('\0'); }
+
+    auto first = MakeContribution("project.mesh", "mesh", "A");
+    AssetImporterCatalog project;
+    CHECK(project.RegisterBatch({first, invalid}).HasError());
+    CHECK_FALSE(project.IsSealed());
+    REQUIRE(project.Register(first).HasValue());
+
+    const auto malformed = std::make_shared<const AssetImporterCatalogSnapshot>(std::vector{invalid});
+    const std::array candidates{malformed};
+    CHECK(AssetImporterCatalogSnapshot::Compose(published, candidates).HasError());
+    CHECK(AssetImporterCatalogSnapshot::Compose(malformed, {}).HasError());
+    CHECK_FALSE(published->FindByExtension("mesh"));
+
+    REQUIRE(project.Register(MakeContribution("project.raw", "raw", "B")).HasValue());
+    const auto retry = project.Publish().Value();
+    const auto merged = AssetImporterCatalogSnapshot::Compose(published, std::array{retry});
+    REQUIRE(merged.HasValue());
+    CHECK(merged.Value()->FindByExtension("obj") == published->FindByExtension("obj"));
+    CHECK(merged.Value()->FindByExtension("raw") == retry->FindByExtension("raw"));
 }
 
 TEST_CASE("Importer catalog requires independent canonical module and importer versions", "[native]") {

@@ -1,4 +1,5 @@
 #include "AllocationProbe.h"
+#include "AudioReferenceSignal.h"
 #include "Horo/Audio/CoreAudioDSPNode.h"
 
 #include <array>
@@ -23,7 +24,7 @@ namespace Horo::Audio {
             std::array<float *, MaximumAudioChannels> outputPlanes{};
             std::array<AudioDSPPortBuffer, 1> inputs{};
             std::array<AudioDSPPortBuffer, 1> outputs{};
-            std::array<AudioDSPParameterValue, 1> parameters{};
+            std::array<AudioDSPParameterValue, 2> parameters{};
             AudioDSPProcessContext process;
 
             explicit Fixture(CoreAudioDSPKind kind, AudioChannelLayout layout = MakeAudioSpeakerLayout(AudioSpeakerPreset::Mono))
@@ -36,9 +37,12 @@ namespace Horo::Audio {
                 const auto &descriptor = node.Descriptor();
                 inputs[0] = {.connected = true, .block = Block(descriptor.inputs[0].format, inputPlanes, Frames)};
                 outputs[0] = {.connected = true, .block = Block(descriptor.outputs[0].format, outputPlanes, 0)};
-                parameters[0] = {descriptor.parameters[0].identity, descriptor.parameters[0].defaultValue,
-                                 descriptor.parameters[0].defaultValue, 0};
-                process = {.inputs = inputs, .outputs = outputs, .parameters = parameters, .stateStorage = state, .frames = Frames};
+                auto values = std::span{parameters}.first(descriptor.parameters.size());
+                for (std::size_t index = 0; index < values.size(); ++index) {
+                    const auto &parameter = descriptor.parameters[index];
+                    values[index] = {parameter.identity, parameter.defaultValue, parameter.defaultValue, 0};
+                }
+                process = {.inputs = inputs, .outputs = outputs, .parameters = values, .stateStorage = state, .frames = Frames};
             }
 
             static AudioPlanarBlockView Block(const AudioProcessingFormat &format, const std::array<float *, MaximumAudioChannels> &planes,
@@ -55,6 +59,128 @@ namespace Horo::Audio {
                 REQUIRE(node.Process(process).status == AudioDSPProcessStatus::Processed);
             }
         };
+
+        TEST_CASE("Compressor links channels at a hard knee and retains finite internal headroom", "[audio][dsp][core]") {
+            Fixture fixture(CoreAudioDSPKind::Compressor, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo));
+            fixture.process.frames = 3;
+            fixture.input[0] = 0.5F;
+            fixture.input[1] = -2.0F;
+            fixture.input[Frames + 1] = 0.5F;
+            fixture.input[2] = std::numeric_limits<float>::max();
+            fixture.parameters[1].value = fixture.parameters[1].target = 2.0F;
+            fixture.Run();
+            REQUIRE(fixture.output[0] == 0.5F);
+            REQUIRE(fixture.output[1] == Catch::Approx(-1.0).margin(SampleTolerance));
+            REQUIRE(fixture.output[Frames + 1] == Catch::Approx(0.25).margin(SampleTolerance));
+            REQUIRE(std::isfinite(fixture.output[2]));
+            REQUIRE(fixture.output[2] > 1.0F);
+            const auto meters = fixture.node.DynamicsMeters();
+            REQUIRE(meters.inputPeak == std::numeric_limits<float>::max());
+            REQUIRE(meters.outputPeak == fixture.output[2]);
+            REQUIRE(meters.inputOverloads == 2);
+            REQUIRE(meters.outputOverloads == 1);
+            REQUIRE(meters.reducedFrames == 2);
+            fixture.node.Reset();
+            fixture.parameters[1].value = fixture.parameters[1].target = 1.0F;
+            fixture.Run();
+            REQUIRE(fixture.output[2] == fixture.input[2]);
+            REQUIRE(fixture.node.DynamicsMeters().reducedFrames == 0);
+        }
+
+        TEST_CASE("In-place master limiting measures overloads before writing and honors the active range", "[audio][dsp][core]") {
+            Fixture fixture(CoreAudioDSPKind::Limiter, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo));
+            fixture.process.frames = 2;
+            fixture.Value(0.75F);
+            fixture.input[0] = 1.0F;
+            fixture.input[Frames] = -4.0F;
+            fixture.input[1] = -std::numeric_limits<float>::max();
+            fixture.input[Frames + 1] = std::numeric_limits<float>::max();
+            fixture.input[2] = 5.0F;
+            fixture.outputPlanes = fixture.inputPlanes;
+            fixture.Run();
+            REQUIRE(fixture.input[0] == 0.1875F);
+            REQUIRE(fixture.input[Frames] == -0.75F);
+            REQUIRE(fixture.input[1] == -0.75F);
+            REQUIRE(fixture.input[Frames + 1] == 0.75F);
+            REQUIRE(fixture.input[2] == 5.0F);
+            REQUIRE(fixture.outputs[0].block.validFrames == 2);
+            const auto meters = fixture.node.DynamicsMeters();
+            REQUIRE(meters.inputOverloads == 3);
+            REQUIRE(meters.outputOverloads == 0);
+            REQUIRE(meters.outputPeak == 0.75F);
+            REQUIRE(meters.reducedFrames == 2);
+            REQUIRE(meters.minimumGain > 0.0);
+            REQUIRE(meters.minimumGain * std::numeric_limits<float>::max() == Catch::Approx(0.75));
+        }
+
+        TEST_CASE("Master ceiling automation constrains every frame while bypass exposes overloads", "[audio][dsp][core]") {
+            Fixture fixture(CoreAudioDSPKind::Limiter);
+            fixture.process.frames = 4;
+            fixture.input.fill(-2.0F);
+            fixture.parameters[0] = {fixture.parameters[0].identity, 1.0F, 0.5F, 4};
+            fixture.Run();
+            for (std::size_t frame = 0; frame < 4; ++frame)
+                REQUIRE(fixture.output[frame] == -1.0F + (frame + 1) * 0.125F);
+            fixture.process.bypass = AudioDSPBypassMode::CopyMainInput;
+            REQUIRE(fixture.node.Process(fixture.process).status == AudioDSPProcessStatus::Bypassed);
+            REQUIRE(fixture.node.DynamicsMeters().outputOverloads == 4);
+            REQUIRE(fixture.node.DynamicsMeters().outputPeak == 2.0F);
+            fixture.process.bypass = AudioDSPBypassMode::Silence;
+            REQUIRE(fixture.node.Process(fixture.process).status == AudioDSPProcessStatus::Bypassed);
+            REQUIRE(fixture.node.DynamicsMeters().outputOverloads == 0);
+            REQUIRE(fixture.node.DynamicsMeters().inputOverloads == 4);
+            REQUIRE(fixture.node.DynamicsMeters().outputPeak == 0.0F);
+        }
+
+        TEST_CASE("Dynamics release is block invariant and returns meters to idle", "[audio][dsp][core]") {
+            for (const auto kind : {CoreAudioDSPKind::Compressor, CoreAudioDSPKind::Limiter}) {
+                Fixture whole(kind);
+                Fixture split(kind);
+                whole.input[0] = split.input[0] = 4.0F;
+                whole.input[1] = 0.25F;
+                whole.Run();
+                split.process.frames = 1;
+                split.Run();
+                const double initialGain = split.node.DynamicsMeters().minimumGain;
+                split.input[0] = 0.25F;
+                split.process.bypass = AudioDSPBypassMode::CopyMainInput;
+                REQUIRE(split.node.Process(split.process).status == AudioDSPProcessStatus::Bypassed);
+                REQUIRE(split.output[0] == 0.25F);
+                REQUIRE(split.node.DynamicsMeters().reducedFrames == 0);
+                split.process.bypass = AudioDSPBypassMode::Process;
+                split.Run();
+                REQUIRE(split.output[0] == whole.output[1]);
+                const double released = 1.0 - (1.0 - initialGain) * std::exp(-1.0 / (0.05 * 48'000));
+                REQUIRE(split.output[0] == Catch::Approx(0.25 * released).margin(SampleTolerance));
+                whole.input.fill(0.0F);
+                for (std::uint32_t block = 0; block < 48'000 / Frames; ++block)
+                    whole.Run();
+                REQUIRE(whole.node.DynamicsMeters().reducedFrames == 0);
+                REQUIRE(whole.node.DynamicsMeters().minimumGain == 1.0);
+            }
+        }
+
+        TEST_CASE("Dynamics reject malformed controls and recover from nonfinite input", "[audio][dsp][core]") {
+            for (const auto kind : {CoreAudioDSPKind::Compressor, CoreAudioDSPKind::Limiter}) {
+                Fixture fixture(kind);
+                fixture.input[0] = 2.0F;
+                fixture.Run();
+                fixture.Value(0.0F);
+                REQUIRE(fixture.node.Process(fixture.process).status == AudioDSPProcessStatus::Rejected);
+                REQUIRE(fixture.node.DynamicsMeters().inputPeak == 2.0F);
+                fixture.Value(1.0F);
+                fixture.input[Frames - 1] = std::numeric_limits<float>::quiet_NaN();
+                REQUIRE(fixture.node.Process(fixture.process).fault == AudioDSPFault::InvalidInput);
+                REQUIRE(fixture.node.DynamicsMeters().inputPeak == 0.0F);
+                REQUIRE(fixture.output[0] == 0.0F);
+                fixture.input[0] = 0.25F;
+                fixture.input[Frames - 1] = -std::numeric_limits<float>::denorm_min();
+                fixture.Run();
+                REQUIRE(fixture.output[0] == 0.25F);
+                REQUIRE(fixture.output[Frames - 1] == 0.0F);
+                REQUIRE_FALSE(std::signbit(fixture.output[Frames - 1]));
+            }
+        }
 
         TEST_CASE("Core gain preserves headroom and explicit sample-boundary smoothing", "[audio][dsp][core]") {
             Fixture fixture(CoreAudioDSPKind::Gain);
@@ -119,8 +245,7 @@ namespace Horo::Audio {
                 Fixture fixture(kind);
                 for (const double frequency : {187.5, 750.0, 3000.0, 6000.0, 12000.0}) {
                     fixture.node.Reset();
-                    for (std::size_t frame = 0; frame < Frames; ++frame)
-                        fixture.input[frame] = static_cast<float>(std::sin(2.0 * std::numbers::pi * frequency * frame / 48000.0));
+                    Tests::AudioReference::Sweep(std::span{fixture.input}.first(Frames), 48'000, frequency, frequency);
                     fixture.Run();  // settle history, then measure a complete integer-period block
                     fixture.Run();
                     double energy = 0.0;
@@ -237,7 +362,8 @@ namespace Horo::Audio {
         }
 
         TEST_CASE("Filter tail accounting is bounded and bypass preserves the remaining budget", "[audio][dsp][core]") {
-            Fixture fixture(CoreAudioDSPKind::LowPass);
+            Fixture fixture(CoreAudioDSPKind::LowPass, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo));
+            fixture.Value(1.0F);  // Minimum cutoff leaves measurable history through the final admitted frame.
             fixture.process.frames = 1;
             fixture.input[0] = 1.0F;
             const auto active = fixture.node.Process(fixture.process);
@@ -252,21 +378,32 @@ namespace Horo::Audio {
             while (remaining != 0) {
                 fixture.process.frames = std::min(remaining, Frames);
                 const auto tail = fixture.node.Process(fixture.process);
-                bounded = bounded && tail.processedFrames == fixture.process.frames;
-                remaining = tail.remainingTailFrames;
+                remaining -= fixture.process.frames;
+                bounded = bounded && tail.processedFrames == fixture.process.frames && tail.remainingTailFrames == remaining;
             }
             REQUIRE(bounded);
+            REQUIRE(fixture.output[fixture.process.frames - 1] > 0.0F);
             fixture.process.frames = 1;
-            REQUIRE(fixture.node.Process(fixture.process).remainingTailFrames == 0);
-            REQUIRE(fixture.output[0] == 0.0F);
+            SECTION("The next frame is silent") {
+                REQUIRE(fixture.node.Process(fixture.process).remainingTailFrames == 0);
+            }
+            SECTION("The next frame starts a new tail on the other channel") {
+                fixture.input[Frames] = 1.0F;
+                REQUIRE(fixture.node.Process(fixture.process).remainingTailFrames == active.remainingTailFrames);
+                CHECK(fixture.output[Frames] > 0.0F);
+                fixture.input[Frames] = 0.0F;
+            }
+            REQUIRE(std::fpclassify(fixture.output[0]) == FP_ZERO);
             fixture.node.Reset();
             REQUIRE(fixture.node.Process(fixture.process).remainingTailFrames == 0);
             REQUIRE(fixture.output[0] == 0.0F);
         }
 
         TEST_CASE("Core callbacks allocate nothing and reject sample storage aliasing state", "[audio][dsp][core]") {
-            for (const auto kind : {CoreAudioDSPKind::Gain, CoreAudioDSPKind::Pan, CoreAudioDSPKind::LowPass, CoreAudioDSPKind::HighPass}) {
+            for (const auto kind : {CoreAudioDSPKind::Gain, CoreAudioDSPKind::Pan, CoreAudioDSPKind::LowPass, CoreAudioDSPKind::HighPass,
+                                    CoreAudioDSPKind::Compressor, CoreAudioDSPKind::Limiter}) {
                 Fixture fixture(kind);
+                fixture.input[0] = 2.0F;
                 const auto before = Tests::AllocationProbe::Count();
                 const auto result = fixture.node.Process(fixture.process);
                 fixture.node.Reset();

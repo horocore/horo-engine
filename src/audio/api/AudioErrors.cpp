@@ -1,8 +1,20 @@
 #include "Horo/Audio/AudioErrors.h"
 
+#include <string>
+#include <utility>
+
 namespace Horo::Audio::AudioErrors {
     namespace {
         const ErrorDomainId AudioDomain{"horo.audio"};
+    }
+
+    /** @copydoc BudgetFailure */
+    Error BudgetFailure(const ErrorCodeDescriptor &descriptor, DiagnosticCode dimension, const std::uint64_t required,
+                        const std::uint64_t available) {
+        auto error = MakeError(descriptor);
+        error.diagnostics.push_back({.code = std::move(dimension),
+                                     .message = "Required " + std::to_string(required) + ", available " + std::to_string(available) + "."});
+        return error;
     }
 
     const ErrorCodeDescriptor EventQueueInvalid{

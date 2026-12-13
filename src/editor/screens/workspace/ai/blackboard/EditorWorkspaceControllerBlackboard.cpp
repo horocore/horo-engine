@@ -148,7 +148,15 @@ namespace Horo::Editor {
     void EditorWorkspaceController::OpenEmbeddedBlackboardSource(const SourceOpenResult &result) {
         const auto &opened = *result.document;
         auto &host = *m_workspacePanelHost;
-        if (FindBlackboardDocument(opened.identity.instance)) {
+        if (const auto *existing = FindBlackboardDocument(opened.identity.instance)) {
+            // A path can be reused while a draft for its former asset remains open.
+            const auto *record = m_assetRegistry.FindByPath(opened.identity.key.source.Value());
+            const auto snapshot = existing->Snapshot();
+            if (!record || record->type.Value() != AI::BlackboardSchemaAssetType || snapshot.HasError() ||
+                snapshot.Value().source->asset != record->id) {
+                m_viewModel->contentBrowserOperationError = "workspace.blackboard.invalid";
+                return;
+            }
             static_cast<void>(host.FocusDocument(opened.identity.instance));
             return;
         }

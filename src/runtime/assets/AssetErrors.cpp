@@ -151,6 +151,12 @@ namespace Horo::Assets::ImportErrors {
     const ErrorCodeDescriptor NoImporter{kImportDomain, ErrorCode{"asset.import.no_importer"}, kImportError,
                                          "No importer registered for this file extension.",
                                          "Install or enable a matching importer extension."};
+    const ErrorCodeDescriptor ProviderFailed{kImportDomain, ErrorCode{"asset.import.provider_failed"}, kImportError,
+                                             "The asset importer threw before preparing a result.",
+                                             "Check or replace the selected importer and retry."};
+    const ErrorCodeDescriptor Superseded{kImportDomain, ErrorCode{"asset.import.superseded"}, kImportError,
+                                         "The import item was replaced during preparation.",
+                                         "Use the latest queue snapshot and settings."};
     const ErrorCodeDescriptor ObjNoVertices{kImportDomain, ErrorCode{"asset.import.obj.no_vertices"}, kImportError,
                                             "OBJ file contains no vertex positions.", "Ensure the file has valid vertex data."};
     const ErrorCodeDescriptor FbxMalformed{kImportDomain, ErrorCode{"asset.import.fbx.malformed"}, kImportError,
@@ -225,6 +231,8 @@ namespace Horo::Assets {
                                      &CookErrors::OutputIdentityExhausted,
                                      &CookErrors::OperationAdmissionFailed,
                                      &ImportErrors::NoImporter,
+                                     &ImportErrors::ProviderFailed,
+                                     &ImportErrors::Superseded,
                                      &ImportErrors::ObjNoVertices,
                                      &ImportErrors::FbxMalformed,
                                      &ImportErrors::ImportCancelled,

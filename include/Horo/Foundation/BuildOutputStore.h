@@ -181,6 +181,14 @@ namespace Horo {
         /** @brief Appends a record and returns the exact sequence from the same locked publication. */
         [[nodiscard]] std::uint64_t AppendWithSequence(BuildOutputRecord record);
 
+        /** @brief Reads the retention floor without copying records.
+         * @return Oldest retained sequence, or no value when the store is empty.
+         * @details Read under the record lock. Append allocates consecutive sequences and overwrites the oldest
+         *          record at capacity, so any previously issued sequence at or above this floor is still retained
+         *          at the time of the read.
+         */
+        [[nodiscard]] std::optional<std::uint64_t> OldestRetainedSequence() const;
+
         /** @copydoc IBuildOutputQuery::SnapshotIfChanged */
         [[nodiscard]] std::optional<BuildOutputSnapshot> SnapshotIfChanged(std::uint64_t knownRevision) const override;
         /** @copydoc IBuildOutputQuery::CaptureOperationTail */

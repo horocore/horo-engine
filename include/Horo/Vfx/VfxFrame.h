@@ -7,7 +7,9 @@
 #include <cstdint>
 
 namespace Horo::Vfx {
-    /** @brief Host-projected preference for tagged particle output at the immutable extraction cutoff. */
+    /** @brief Host-projected preference for tagged particle output at the immutable extraction cutoff.
+     * @details Only Present permits tagged flashes. Unknown values suppress them while ordinary output and simulation continue.
+     */
     enum class VfxFlashPolicy : std::uint8_t {
         Present,
         Suppress

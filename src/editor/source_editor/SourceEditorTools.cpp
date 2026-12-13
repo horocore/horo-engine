@@ -2,6 +2,7 @@
 
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/SourceEditingPlan.h"
 #include "editor/input/EditorInputActions.h"
@@ -38,6 +39,20 @@ namespace Horo::Editor {
                 Ui::ShowTooltip(label.c_str(), &context.theme.fonts);
             ImGui::SameLine();
             return clicked;
+        }
+
+        /** @brief Keeps a long rename destination readable without pushing the review actions and source out of view. */
+        void RenameDestination(const std::string &path, const Theme::Fonts &fonts) {
+            const Theme::ScopedTextStyle style{fonts.sans, Theme::TextPx::Body(), Theme::FontPx::Sans};
+            const auto width = ImGui::GetContentRegionAvail().x;
+            const auto maximumHeight = 4.0F * ImGui::GetTextLineHeight();
+            if (ImGui::CalcTextSize(path.c_str(), nullptr, false, width).y <= maximumHeight) {
+                Ui::WrappedText(width, path, Theme::Muted(), fonts);
+                return;
+            }
+            const Ui::ScopedContentRegion region({.id = "##renameDestination", .size = {0, maximumHeight}});
+            if (region.IsVisible())
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, path, Theme::Muted(), fonts);
         }
 
         /** @brief Returns the token spacing between adjacent source toolbar buttons. */
@@ -177,9 +192,26 @@ namespace Horo::Editor {
         const auto status = widget.ReviewStatus();
         if (status == SourceReviewStatus::None)
             return;
-        if (status == SourceReviewStatus::Ready) {
+        const auto revision = widget.ReviewPresentationRevision();
+        ImGui::PushID(static_cast<int>(revision >> 32U));
+        ImGui::PushID(static_cast<int>(revision & 0xffffffffU));
+        const auto *structure = widget.ReviewStructure();
+        const bool deletesFile = structure && std::holds_alternative<SourceReviewFileDeletion>(*structure);
+        if (structure) {
+            const auto width = ImGui::GetContentRegionAvail().x;
+            if (const auto *destination = std::get_if<SourceDocumentId>(structure)) {
+                Ui::WrappedText(width, Text(context, "workspace.source_review.rename_destination"), Theme::Text(), context.theme.fonts);
+                RenameDestination(destination->Value(), context.theme.fonts);
+            } else {
+                Ui::WrappedText(width, Text(context, "workspace.source_review.delete_file"), Theme::ConsoleWarning(), context.theme.fonts);
+            }
+        }
+        bool navigationFocused{};
+        if (status == SourceReviewStatus::Ready && widget.HasReviewLocations()) {
             const auto step = [&](const char *key, const bool forward) {
-                if (!Button(context, key) || !widget.NavigateReview(forward))
+                const bool activated = Button(context, key);
+                navigationFocused |= ImGui::IsItemFocused();
+                if (!activated || !widget.NavigateReview(forward))
                     return;
                 // Keep keyboard navigation on the review action so Enter cannot reach the source editor.
                 if (ImGui::GetCurrentContext()->NavActivateDownId != ImGui::GetItemID())
@@ -187,13 +219,21 @@ namespace Horo::Editor {
             };
             step("workspace.source_review.previous", false);
             step("workspace.source_review.next", true);
-        } else {
-            Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(context, "workspace.source_review.conflict"), Theme::ConsoleWarning(),
+        } else if (!deletesFile) {
+            const bool conflict = status == SourceReviewStatus::Conflicted;
+            const auto *key = conflict ? "workspace.source_review.conflict" : "workspace.source_review.no_text_changes";
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(context, key), conflict ? Theme::ConsoleWarning() : Theme::Muted(),
                             context.theme.fonts);
         }
         if (Button(context, "workspace.source_review.dismiss"))
             widget.ClearReview();
+        ImGui::PopID();
+        ImGui::PopID();
         ImGui::NewLine();
+        if (!navigationFocused)
+            widget.ClearReviewReadout();
+        else if (const auto excerpt = widget.ReviewReadout(); !excerpt.empty())
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, excerpt, Theme::Text(), context.theme.fonts);
     }
 
     /** @copydoc SourceEditorTools::Draw */

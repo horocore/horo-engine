@@ -202,6 +202,116 @@ TEST_CASE("Authoring stale source capture preserves conflict evidence but strict
     CHECK(accepted.Revision() == oldRevision);
 }
 
+TEST_CASE("Unrelated prefab revision skew cannot change direct or cached resolution of a valid variant",
+          "[prefab][override][revision][cache]") {
+    using namespace Horo::Prefab;
+    using namespace LayerTest;
+    Graph graph;
+    graph.AddVariant(92, 91, Revision(1), graph.Assign(Asset(), Property(), 3.0));
+    graph.AddParent(93, 91, Revision(1));
+    graph.AddNested(94, 93, Revision(93));
+    graph.AddParent(95, 94, Revision(94));
+    constexpr auto policy = PrefabSourceRevisionPolicy::PreserveLayerRebase;
+    const auto instance = PrefabInstanceId::Create(9).Value();
+    const auto before = graph.Snapshot(policy);
+    PrefabExpansionCache warm;
+    const auto retained = Take(warm.Resolve(before, Id(92), instance, Limits()));
+    const auto previous = Take(warm.Resolve(before, Id(95), instance, Limits()));
+
+    std::vector affected{Id(94), Id(95)};
+    SECTION("a sibling variant targets an old base") {
+        graph.sources.erase(graph.sources.begin() + 2);
+        graph.AddParent(93, 91, Revision(2));
+        affected.push_back(Id(93));
+    }
+    SECTION("a nested placement targets an old variant") {
+        graph.sources.erase(graph.sources.begin() + 3);
+        graph.AddNested(94, 93, Revision(3));
+    }
+
+    // Keep the registry and schema fixed so only reachable authored edges can invalidate cache entries.
+    const auto registry = graph.registry.Snapshot();
+    REQUIRE(BuildPrefabSourceResolverSnapshot(registry, graph.sources, Limits(), {}, graph.schemas).HasError());
+    const auto after = Take(BuildPrefabSourceResolverSnapshot(registry, graph.sources, Limits(), {}, graph.schemas, policy));
+    CHECK(Take(warm.Resolve(after, Id(92), instance, Limits())) == retained);
+    CHECK(after.ValidateRevisionPublication(Id(92), retained->Revision(), {}, Limits()).HasValue());
+    CHECK(after.ValidateRevisionPublication(Id(95), previous->Revision(), {}, Limits()).HasError());
+    PrefabExpansionCache cold;
+    for (const auto root : affected) {
+        const auto evidence = Take(after.ResolveOverrides(root, instance, Limits()));
+        REQUIRE_FALSE(evidence.effective);
+        REQUIRE(evidence.revision.revisionSkews.size() == 1);
+        CHECK(evidence.layers.empty());
+        const auto direct = after.Resolve(root, instance, Limits());
+        REQUIRE(direct.HasError());
+        CHECK(direct.ErrorValue().code.Value() == PrefabErrors::DependencyRevisionMismatch.code.Value());
+        for (auto *cache : {&warm, &cold}) {
+            const auto rejected = cache->Resolve(after, root, instance, Limits());
+            REQUIRE(rejected.HasError());
+            CheckSameError(direct.ErrorValue(), rejected.ErrorValue());
+            CHECK_FALSE(cache->Find(Take(cache->CaptureKey(after, root, instance, Limits()))));
+        }
+    }
+    CHECK(Take(warm.Resolve(before, Id(95), instance, Limits())) == previous);
+    const auto direct = after.Resolve(Id(92), instance, Limits());
+    REQUIRE(direct.HasValue());
+    CHECK(direct.Value().Revision() == retained->Revision());
+    const auto fresh = Take(cold.Resolve(after, Id(92), instance, Limits()));
+    CHECK(fresh->Revision() == retained->Revision());
+    CHECK(Speed(*fresh, Object()) == 3.0);
+}
+
+TEST_CASE("Variant base replacement bounds the combined conflict and orphan evidence before publication",
+          "[prefab][override][revision][budget]") {
+    using namespace Horo::Prefab;
+    using namespace LayerTest;
+    Graph graph;
+    const auto source = graph.Resolve(Asset());
+    const auto assigned = graph.Assign(Asset(), Property(), 3.0);
+    const PrefabValueEdit moved{PrefabValueEditKind::Assign, Object(), Math::Transform{{1, 2, 3}}};
+    const auto layer = Take(PreparePrefabValueEdit(source, assigned, moved, graph.schemas.get(), Limits())).rebased;
+    graph.AddVariant(92, 91, Revision(1), layer);
+    const auto accepted = graph.Resolve(Id(92));
+
+    auto replacement = graph.sources.front().document.Data();
+    replacement.objects.front().components.clear();
+    replacement.objects.front().localTransform.translation.x = 4;
+    graph.sources.front() = {Take(PrefabDocument::Create(std::move(replacement), Limits())), Revision(2)};
+    const auto snapshot = graph.Snapshot(PrefabSourceRevisionPolicy::PreserveLayerRebase);
+    const auto instance = PrefabInstanceId::Create(9).Value();
+    const auto exact = Take(PrefabLimitProfile::Create({.maximumConflictAndOrphanRecords = 2}));
+    const auto result = Take(snapshot.ResolveOverrides(Id(92), instance, exact));
+    CHECK_FALSE(result.effective);
+    REQUIRE(result.layers.size() == 1);
+    const auto &rebased = result.layers.front().rebased;
+    REQUIRE(rebased.conflicts.size() == 1);
+    REQUIRE(rebased.orphans.size() == 1);
+    CHECK(rebased.orphans.front().reason == PrefabValueOverrideIssue::TargetRemoved);
+    CHECK(rebased.orphans.front().original == assigned.records.front());
+    const auto bytes = Take(SerializePrefabValueOverrides(rebased, exact));
+    CHECK(Take(ParsePrefabValueOverrides(bytes, exact)) == rebased);
+
+    auto policy = exact.Policy();
+    SECTION("The combined issue count exceeds the profile") {
+        policy.maximumConflictAndOrphanRecords = 1;
+    }
+    SECTION("The preserved evidence exceeds the byte limit by one") {
+        policy.maximumOverrideSetBytes = bytes.size() - 1;
+        policy.maximumOverrideValueBytes = policy.maximumOverrideSetBytes;
+    }
+    const auto lowered = Take(PrefabLimitProfile::Create(policy));
+    REQUIRE(ValidatePrefabValueOverrideSet(layer, lowered).HasValue());
+    const auto rejected = snapshot.ResolveOverrides(Id(92), instance, lowered);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::WorkBudgetExceeded.code.Value());
+    REQUIRE(rejected.ErrorValue().diagnostics.size() == 1);
+    CHECK(rejected.ErrorValue().diagnostics.front().message == "VariantParent " + Id(92).ToString() + " -> " + Asset().ToString());
+    CHECK(Speed(accepted, Object()) == 3.0);
+    const auto &variant = snapshot.Sources().back().document.Data().composition;
+    REQUIRE(variant);
+    CHECK(variant->variantOverrides == layer);
+}
+
 TEST_CASE("Missing exact schemas retain layer intent as orphans and reject runtime candidates", "[prefab][override][schema]") {
     using namespace Horo::Prefab;
     using namespace LayerTest;
@@ -235,6 +345,29 @@ TEST_CASE("Variant preflight admits the exact eight-edge boundary and rejects th
     CHECK(Speed(accepted, Object()) == 10.0);
 }
 
+TEST_CASE("A variant cycle below the root retains the full path in either source order", "[prefab][override][cycle]") {
+    using namespace Horo::Prefab;
+    using namespace LayerTest;
+    Graph graph;
+    graph.AddParent(92, 93, Revision(93));
+    graph.AddParent(93, 94, Revision(94));
+    graph.AddParent(94, 93, Revision(93));
+    const auto instance = PrefabInstanceId::Create(9).Value();
+    const auto rejected = graph.Snapshot().ResolveOverrides(Id(92), instance, Limits());
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::CyclicComposition.code.Value());
+    const auto &edges = rejected.ErrorValue().diagnostics;
+    REQUIRE(edges.size() == 3);
+    CHECK(edges[0].message == "VariantParent " + Id(92).ToString() + " -> " + Id(93).ToString());
+    CHECK(edges[1].message == "VariantParent " + Id(93).ToString() + " -> " + Id(94).ToString());
+    CHECK(edges[2].message == "VariantParent " + Id(94).ToString() + " -> " + Id(93).ToString());
+
+    std::ranges::reverse(graph.sources);
+    const auto reordered = graph.Snapshot().Resolve(Id(92), instance, Limits());
+    REQUIRE(reordered.HasError());
+    CheckSameError(rejected.ErrorValue(), reordered.ErrorValue());
+}
+
 TEST_CASE("Mixed dependency cycles are rejected before any source expansion and cancellation leaves accepted values intact",
           "[prefab][override][lifecycle]") {
     using namespace Horo::Prefab;
@@ -246,7 +379,7 @@ TEST_CASE("Mixed dependency cycles are rejected before any source expansion and 
         graph.AddNested(93, 92, Revision(92));
         const auto rejected = graph.Snapshot().Resolve(Id(92), PrefabInstanceId::Create(9).Value(), Limits());
         REQUIRE(rejected.HasError());
-        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::DependencyGraphInvalid.code.Value());
+        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::CyclicComposition.code.Value());
         const auto &edges = rejected.ErrorValue().diagnostics;
         REQUIRE(edges.size() == 2);
         CHECK(edges[0].message == "VariantParent " + Id(92).ToString() + " -> " + Id(93).ToString());

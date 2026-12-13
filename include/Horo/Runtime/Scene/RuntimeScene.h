@@ -711,6 +711,13 @@ namespace Horo::Runtime {
          * the transform safe point, and the caller still supplies the exact active Scene view and per-command admissions.
          * A replacement Scene may bind on the same owner lane during its live travel callback. */
         [[nodiscard]] Result<void> BindReplicaTransformDispatch(RuntimeDispatchSource source);
+        /** @brief Checks whether replica presentation can publish at the current Scene safe point without writing a pose.
+         * @param expected Exact Scene incarnation and revision staged by the receiver.
+         * @param evidence Live callback evidence from the bound structural dispatch.
+         * @return Success only while the same Scene is current and free of pending lifecycle changes.
+         */
+        [[nodiscard]] Result<void> ValidateReplicaPresentation(const RuntimeSceneView &expected,
+                                                               const RuntimeDispatchEvidence &evidence) const;
         /** @brief Atomically publishes one admitted replica transform batch during the bound Scene safe point.
          * @param expected Exact currently published incarnation and structural revision, borrowed on the owner lane.
          * @param commands Nonempty local transform batch with each command's Scene and cancellation admission. Other mutation kinds are
@@ -767,6 +774,11 @@ namespace Horo::Runtime {
          * TakeOperationError(). Forced Shutdown revokes directly and never depends on fallible retirement preparation.
          */
         [[nodiscard]] Result<void> QueueUnload();
+        /** @brief Reads the current catalog revision checked at structural admission and publication.
+         * @return The configured registry's current revision, or the empty revision without asset services.
+         * @details Use for owner-lane removal of an existing baseline. Prepared resources must keep their original revision.
+         */
+        [[nodiscard]] Assets::AssetRegistryRevision StructuralRegistryRevision() const noexcept;
         /** @brief Queues one structural batch against the current active scene. @param commands Batch consumed on success.
          * @return Success or a typed state/pending-operation error. */
         [[nodiscard]] Result<void> QueueStructuralCommands(SceneCommandBuffer commands);

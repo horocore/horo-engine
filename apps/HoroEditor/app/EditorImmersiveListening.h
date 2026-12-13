@@ -60,6 +60,7 @@ namespace Horo::Editor {
             AgentSceneReferenceSource source) const;
         /** @brief Borrows a fresh plane publication before returning any captured surface coordinates. */
         [[nodiscard]] std::optional<ImmersiveSurfaceHits> ReviewSurfaces() const;
+
         /** @brief Current consent and host readiness for the explicit listening controls. */
         struct StartAvailability final {
             enum class Blocker : std::uint8_t {
@@ -99,9 +100,9 @@ namespace Horo::Editor {
 
     private:
         using Scope = Application::Internal::OpenXRPlayListeningScope;
-        /** @brief Checks the listening lineage and any final envelope's Input cutoff. */
+        /** @brief Checks the listening Scene and XR lineage independently of the capture result. */
         [[nodiscard]] std::optional<Scope> Current() const;
-        /** @brief Rechecks the live XR scope and current microphone and speech consent. */
+        /** @brief Rechecks the XR cutoff, consent, and any final envelope's lifetime before presentation. */
         [[nodiscard]] std::optional<Scope> CurrentPresentation() const;
         /** @brief Rechecks presentation and the exact preview generation after querying an external owner. */
         [[nodiscard]] bool CanPresentPreview(std::uint64_t generation) const;

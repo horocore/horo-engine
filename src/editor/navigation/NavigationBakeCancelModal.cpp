@@ -33,6 +33,9 @@ namespace Horo::Editor {
         const auto text = [this](const char *key) -> const std::string & {
             return LocalizedText(context_.localization, key);
         };
+        const auto controlLabel = [&text](const char *key) {
+            return text(key) + "###" + key;
+        };
         const auto &fonts = context_.theme.fonts;
         Ui::ScopedModalShell shell({.id = "NavigationBakeCancel",
                                     .title = text("cancel_title").c_str(),
@@ -47,19 +50,20 @@ namespace Horo::Editor {
             Ui::ErrorText(text("action_failed").c_str(), fonts);
             Ui::Hint(error_->code.Value().c_str(), fonts);
         }
-        const bool keep = Ui::Button({.label = text("keep_running").c_str(),
+        const bool keep = Ui::Button({.label = controlLabel("keep_running").c_str(),
                                       .variant = Ui::ButtonVariant::Secondary,
                                       .font = fonts.sans,
                                       .style = {.width = Ui::StyleWidth::FillAvailable}});
-        const bool back = Ui::Button({.label = text("return").c_str(),
+        const bool back = Ui::Button({.label = controlLabel("return").c_str(),
                                       .variant = Ui::ButtonVariant::Secondary,
                                       .font = fonts.sans,
                                       .style = {.width = Ui::StyleWidth::FillAvailable}});
         ImGui::EndChild();
         const float padding = DesignSystem::SpacingFor(Theme::GetActiveTokens(), DesignSystem::SpacingSize::Small);
         shell.BeginFooter({padding, padding});
-        const bool confirm =
-            Ui::Button({.label = text("confirm_cancel").c_str(), .font = fonts.sans, .style = {.width = Ui::StyleWidth::FillAvailable}});
+        const bool confirm = Ui::Button({.label = controlLabel("confirm_cancel").c_str(),
+                                         .font = fonts.sans,
+                                         .style = {.width = Ui::StyleWidth::FillAvailable}});
         shell.EndFooter();
         if (confirm) {
             const auto result = decision_.Confirm();

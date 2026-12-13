@@ -47,11 +47,14 @@ namespace Horo::Audio {
     const ErrorCodeDescriptor *AudioVoiceRenderRuntime::State::RealizeStream() noexcept {
         if (callback.streamState != AudioVoiceState::Virtual || streamPlayback.realizing)
             return &AudioErrors::VoiceInvalidTransition;
-        if (!stream->RequestPosition(streamPlayback.cursor.frame, streamPlayback.loop))
+        // Virtualization may have suspended an earlier seek before its fill. Resume that work, then
+        // force the existing catch-up reseek before consuming any PCM or EOF from the stale position.
+        const bool pending = !stream->PositionReady();
+        if (stream->IsStopped() || (!pending && !stream->RequestPosition(streamPlayback.cursor.frame, streamPlayback.loop)))
             return &AudioErrors::VoiceAdmissionClosed;
         stream->SuspendFills(false);
         streamPlayback.realizing = true;
-        streamPlayback.catchupFrames = 0;
+        streamPlayback.catchupFrames = pending ? std::numeric_limits<std::uint64_t>::max() : 0;
         callback.buffered = 0;
         callback.sourceEnded = false;
         spatial->Reset();
@@ -65,18 +68,16 @@ namespace Horo::Audio {
             return &AudioErrors::VoiceInvalidTransition;
         if (!ValidStreamPosition(request))
             return &AudioErrors::PlaybackRequestInvalid;
-        auto next = streamPlayback.cursor;
-        auto loop = streamPlayback.loop;
-        if (request.control == Seek) {
-            next = {.frame = request.seekFrame};
-        } else {
-            loop = request.loop;
-            if (loop.enabled && next.frame >= loop.end)
-                next = {.frame = loop.begin};
-        }
-        if (!streamPlayback.virtualMode && !stream->RequestPosition(next.frame, loop))
+        const auto loop = request.control == SetLoop ? request.loop : streamPlayback.loop;
+        auto frame = request.control == Seek ? request.seekFrame : streamPlayback.cursor.frame;
+        if (loop.enabled && frame >= loop.end)
+            frame = loop.begin;
+        if (!streamPlayback.virtualMode && !stream->RequestPosition(frame, loop))
             return &AudioErrors::VoiceAdmissionClosed;
-        streamPlayback.cursor = next;
+        // An explicit loop edit restarts the converter at an integer frame, unlike a continuous loop wrap.
+        streamPlayback.ratePhase = {};
+        streamPlayback.exactRate = !callback.active || callback.active->target.pitch == 1.0;
+        streamPlayback.cursor = {.frame = frame};
         streamPlayback.loop = loop;
         callback.buffered = 0;
         callback.sourceEnded = false;
@@ -102,11 +103,17 @@ namespace Horo::Audio {
     }
 
     /** @copydoc AudioVoiceRenderRuntime::State::AdvanceStream */
-    void AudioVoiceRenderRuntime::State::AdvanceStream(const double sourceAdvance) noexcept {
+    void AudioVoiceRenderRuntime::State::AdvanceStream(const double sourceAdvance, const std::uint32_t outputFrames) noexcept {
         auto &position = streamPlayback.cursor;
-        const double advanced = position.fraction + sourceAdvance;
-        const auto whole = static_cast<std::uint64_t>(advanced);
-        position.fraction = advanced - static_cast<double>(whole);
+        std::uint64_t whole{};
+        if (streamPlayback.exactRate) {
+            whole = streamPlayback.ratePhase.Advance(conversion, position.fraction, outputFrames);
+        } else {
+            // A spatial pitch ramp advances by its measured steps, not by the last target.
+            const double advanced = position.fraction + sourceAdvance;
+            whole = static_cast<std::uint64_t>(advanced);
+            position.fraction = advanced - static_cast<double>(whole);
+        }
         const auto frame = position.frame + std::min(whole, std::numeric_limits<std::uint64_t>::max() - position.frame);
         if (const auto loop = streamPlayback.loop; loop.enabled && frame >= loop.end)
             position.frame = loop.begin + (frame - loop.begin) % (loop.end - loop.begin);
@@ -155,11 +162,6 @@ namespace Horo::Audio {
     /** @copydoc AudioVoiceRenderRuntime::State::RenderVirtualStream */
     AudioVoiceMixRenderResult AudioVoiceRenderRuntime::State::RenderVirtualStream(const std::uint32_t frames) noexcept {
         auto &logical = streamPlayback;
-        if (stream->IsStopped()) {
-            (void)registry->TryCancel(voice);
-            logical.terminalReported = true;
-            return {.terminal = true};
-        }
         if (!logical.loop.enabled && logical.cursor.frame == sourceFrames)
             return FinishVirtualStream();
         bool rendered{};
@@ -168,7 +170,7 @@ namespace Horo::Audio {
             return realized;
         const double step = static_cast<double>(conversion.inputRate) / conversion.outputRate * callback.active->target.pitch;
         for (std::uint32_t frame = 0; frame < frames; ++frame) {
-            AdvanceStream(step);
+            AdvanceStream(step, 1);
             if (!logical.loop.enabled && logical.cursor.frame == sourceFrames)
                 return FinishVirtualStream();
         }
@@ -184,18 +186,19 @@ namespace Horo::Audio {
             streamPlayback.terminalReported = true;
             return {.terminal = first};
         }
-        if (!sourceFrames && stream->IsStopped())
-            return CancelLiveStream(frames);
+        // Paused voices and buffered playback can skip ring reads, so observe stop before dispatch.
+        if (stream->IsStopped())
+            return CancelStoppedStream(frames);
         if (callback.streamState == AudioVoiceState::Virtual)
             return RenderVirtualStream(frames);
         if (callback.streamState != AudioVoiceState::Playing)
             return {};
         const auto rendered = RenderStreamPcm(frames);
-        return !sourceFrames && stream->IsStopped() ? CancelLiveStream(frames) : rendered;
+        return !sourceFrames && stream->IsStopped() ? CancelStoppedStream(frames) : rendered;
     }
 
-    /** @copydoc AudioVoiceRenderRuntime::State::CancelLiveStream */
-    AudioVoiceMixRenderResult AudioVoiceRenderRuntime::State::CancelLiveStream(const std::uint32_t frames) noexcept {
+    /** @copydoc AudioVoiceRenderRuntime::State::CancelStoppedStream */
+    AudioVoiceMixRenderResult AudioVoiceRenderRuntime::State::CancelStoppedStream(const std::uint32_t frames) noexcept {
         if (callback.streamState != AudioVoiceState::Cancelled)
             (void)registry->TryCancel(voice);
         callback.streamState = AudioVoiceState::Cancelled;
@@ -264,7 +267,7 @@ namespace Horo::Audio {
             return progress;
         for (std::uint32_t channel = 0; channel < 2; ++channel)
             std::copy_n(scratch.converted[channel].samples.begin(), progress.produced, scratch.output[channel].samples.begin() + produced);
-        AdvanceStream(progress.sourceAdvance);
+        AdvanceStream(progress.sourceAdvance, progress.produced);
         callback.buffered -= progress.consumed;
         for (std::uint32_t channel = 0; channel < conversion.channels; ++channel)
             std::move(scratch.raw[channel].samples.begin() + progress.consumed,

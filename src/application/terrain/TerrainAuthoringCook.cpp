@@ -71,7 +71,7 @@ namespace Horo::Application {
         std::optional<Work> pending;
         std::optional<TerrainAuthoringCookCompletion> completed;
         std::atomic<bool> running{};
-        std::atomic<bool> stopping{};
+        bool stopping{};
         std::jthread control;
 
         explicit State(TerrainAuthoringCookEnvironment services)
@@ -82,7 +82,7 @@ namespace Horo::Application {
         std::optional<Work> Await() {
             std::unique_lock lock(transfer);
             wake.wait(lock, [this] {
-                return stopping.load() || pending.has_value();
+                return stopping || pending.has_value();
             });
             if (!pending)
                 return {};
@@ -103,7 +103,11 @@ namespace Horo::Application {
         }
 
         void Stop() noexcept {
-            stopping.store(true);
+            {
+                // Serialize shutdown with the predicate check so Await cannot miss the notification.
+                std::lock_guard lock(transfer);
+                stopping = true;
+            }
             wake.notify_one();
             if (control.joinable())
                 control.join();

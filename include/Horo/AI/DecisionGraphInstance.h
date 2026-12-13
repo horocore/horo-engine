@@ -121,7 +121,7 @@ namespace Horo::AI {
          * @param budget Scheduler-owned allowance for the current slice.
          * @param policy Model proposal input and independent inference allowance.
          * @param trace Optional caller-reserved decision evidence.
-         * @param providerFailure Optional advisory destination for the first live task callback error.
+         * @param providerFailure Optional advisory destination for the first live provider callback error.
          * @return The same scheduler slice outcome as the overload without task diagnostics.
          */
         [[nodiscard]] Result<std::optional<AiTaskState>> StepBudgetedWithLocalPolicy(
@@ -190,6 +190,10 @@ namespace Horo::AI {
          * @return True after a no-callback compatible replacement, false for a safely restartable mismatch, or owner error.
          * @pre The Scene owner has validated its exact predecessor and completed the current scheduler tick. */
         [[nodiscard]] Result<bool> TryRetainCompatibleClosure(const std::shared_ptr<const CookedDecisionPlan> &candidate);
+        /** @brief Checks whether the entire live closure can be retained without changing any occurrence. */
+        [[nodiscard]] Result<bool> ValidateRetainedClosure(const std::shared_ptr<const CookedDecisionPlan> &candidate) const;
+        /** @brief Rebinds every occurrence after successful validation under the same owner fence. */
+        void PublishRetainedClosure(const std::shared_ptr<const CookedDecisionPlan> &candidate) noexcept;
         /** @brief Validates one occurrence's layout, callback bindings and instance before any rebind. */
         [[nodiscard]] Result<bool> ValidateRetainedOccurrence(std::size_t index, const CookedDecisionPlan &candidate) const;
         /** @brief Rebinds one validated occurrence without restarting work or invoking a provider. */
@@ -233,7 +237,7 @@ namespace Horo::AI {
         [[nodiscard]] TaskId InferUtilityPreference(const LocalPolicyUtilityInput &policy,
                                                     const DecisionGraphStepInput &input) const noexcept;
         /** @brief Prepares Utility action runners with disjoint owner-issued task slots. */
-        [[nodiscard]] Result<void> BuildUtility(std::size_t index);
+        [[nodiscard]] Result<void> BuildUtility(std::size_t index, IDecisionQueryTaskBinder *queryTasks);
         /** @brief Advances one admitted state-machine occurrence and captures its optional step evidence. */
         [[nodiscard]] Result<AiTaskState> AdvanceMachine(std::size_t index);
         [[nodiscard]] Result<AiTaskState> Call(std::size_t parent, DecisionNodeId node, bool entering);

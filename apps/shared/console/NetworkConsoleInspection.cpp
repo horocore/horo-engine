@@ -115,6 +115,61 @@ namespace Horo::Application::Internal {
             std::size_t limit_;
             std::thread::id owner_;
         };
+
+        constexpr std::array<std::string_view, 4> Actions{"clear", "congested", "blackout", "lag_spike"};
+        static_assert(Actions.size() == static_cast<std::size_t>(NetworkPreviewAction::Count));
+
+        /** @brief Reject substituted owner, availability, audit or argument policies before binding any mutation. */
+        bool IsPreviewDescriptor(const Debug::DebugCommandDescriptor &actual) {
+            const auto canonical = NetworkConsolePreviewDescriptor();
+            return actual.name == canonical.name && actual.permissions == canonical.permissions &&
+                   actual.threadPolicy == canonical.threadPolicy && actual.availability == canonical.availability &&
+                   actual.flags == canonical.flags &&
+                   std::ranges::equal(actual.arguments, canonical.arguments, [](const auto &left, const auto &right) {
+                return left.name == right.name && left.type == right.type && left.required == right.required &&
+                       left.option == right.option && left.sensitive == right.sensitive && left.minimum == right.minimum &&
+                       left.maximum == right.maximum && std::ranges::equal(left.enumeration, right.enumeration);
+            });
+        }
+
+        /** @brief Forward only validated typed arguments to a selected host capability, never to a transport. */
+        class PreviewCommand final : public Debug::ICommandHandler {
+        public:
+            /** @brief Retain the selected owner until command retirement. */
+            explicit PreviewCommand(std::shared_ptr<INetworkPreviewControl> control)
+                : control_(std::move(control)), owner_(std::this_thread::get_id()) {}
+
+            /** @copydoc Debug::ICommandHandler::Execute */
+            Result<Debug::DebugCommandOutput> Execute(const Debug::DebugCommandContext &, std::span<const Debug::ArgumentValue> args,
+                                                      const CancellationToken &cancellation, const JobExecutionContext *) override {
+                using Output = Result<Debug::DebugCommandOutput>;
+                if (std::this_thread::get_id() != owner_)
+                    return Output::Failure(Debug::MakeCommandError(Debug::CommandError::WrongThread));
+                if (cancellation.IsCancellationRequested())
+                    return Output::Failure(JobCancelled().ErrorValue());
+                std::array<std::uint64_t, 5> stamp{};
+                if (args.size() != stamp.size() + 1)
+                    return Output::Failure(Debug::MakeCommandError(Debug::CommandError::Usage));
+                for (std::size_t i = 0; i < stamp.size(); ++i) {
+                    const auto *number = std::get_if<std::int64_t>(&args[i]);
+                    if (!number || *number <= 0)
+                        return Output::Failure(Debug::MakeCommandError(Debug::CommandError::Usage));
+                    stamp[i] = static_cast<std::uint64_t>(*number);
+                }
+                const auto *action = std::get_if<std::string>(&args.back());
+                const auto found = action ? std::ranges::find(Actions, *action) : Actions.end();
+                if (found == Actions.end())
+                    return Output::Failure(Debug::MakeCommandError(Debug::CommandError::Usage));
+                if (!control_->Submit({stamp[0], stamp[1], stamp[2], stamp[3]}, stamp[4],
+                                      static_cast<NetworkPreviewAction>(found - Actions.begin())))
+                    return Output::Failure(Debug::MakeCommandError(Debug::CommandError::PermissionDenied));
+                return Output::Success({"queued"});
+            }
+
+        private:
+            std::shared_ptr<INetworkPreviewControl> control_;
+            std::thread::id owner_;
+        };
     }  // namespace
 
     /** @copydoc ReadNetworkConsoleInspection */
@@ -161,5 +216,44 @@ namespace Horo::Application::Internal {
         std::vector<Debug::CommandBinding> bindings;
         bindings.push_back({NetworkConsoleStatusId, std::make_shared<StatusCommand>(std::move(query), registry->Limits().outputBytes)});
         return Result<std::vector<Debug::CommandBinding>>::Success(std::move(bindings));
+    }
+
+    /** @copydoc NetworkConsolePreviewDescriptor */
+    Debug::DebugCommandDescriptor NetworkConsolePreviewDescriptor() noexcept {
+        using enum Debug::DebugArgumentType;
+        static constexpr Debug::DebugArgumentDescriptor
+            args[]{{"process", "Process generation", Int64, true, {}, false, false, {}, 1, {}},
+                   {"session", "Diagnostic session", Int64, true, {}, false, false, {}, 1, {}},
+                   {"scene", "Scene identity", Int64, true, {}, false, false, {}, 1, {}},
+                   {"generation", "Scene activation generation", Int64, true, {}, false, false, {}, 1, {}},
+                   {"revision", "Diagnostic revision", Int64, true, {}, false, false, {}, 1, {}},
+                   {"preset", "Simulation preset", Enum, true, {}, false, false, Actions, {}, {}}};
+        return {NetworkConsolePreviewId,
+                "net.preview_link",
+                "Queue a local simulated link preset",
+                "net.preview_link <process> <session> <scene> <generation> <revision> <preset>",
+                args,
+                Debug::CommandPermission::Developer,
+                Debug::CommandThreadPolicy::OwnerThreadNextFrame,
+                Debug::CommandAvailability::DevelopmentOnly,
+                Debug::CommandFlags::AuditLogged};
+    }
+
+    /** @copydoc BindNetworkConsolePreview */
+    Result<std::vector<Debug::CommandBinding>> BindNetworkConsolePreview(std::shared_ptr<const Debug::CommandRegistry> registry,
+                                                                         std::shared_ptr<INetworkPreviewControl> control) {
+        using Bindings = Result<std::vector<Debug::CommandBinding>>;
+        if (!registry)
+            return Bindings::Failure(Debug::MakeCommandError(Debug::CommandError::InvalidDescriptor));
+        const auto descriptor = registry->Resolve(NetworkConsolePreviewId, {15, true, true});
+        if (descriptor.HasError())
+            return Bindings::Success({});
+        if (!IsPreviewDescriptor(descriptor.Value()))
+            return Bindings::Failure(Debug::MakeCommandError(Debug::CommandError::InvalidDescriptor));
+        if (!control)
+            return Bindings::Failure(Debug::MakeCommandError(Debug::CommandError::MissingCapability));
+        std::vector<Debug::CommandBinding> bindings;
+        bindings.push_back({NetworkConsolePreviewId, std::make_shared<PreviewCommand>(std::move(control))});
+        return Bindings::Success(std::move(bindings));
     }
 }  // namespace Horo::Application::Internal

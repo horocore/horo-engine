@@ -70,6 +70,8 @@ namespace Horo::AI::TestSupport {
             if (step.resume >= AiTaskResumeReason::Count || step.outcome >= ScriptedTaskOutcome::Count ||
                 step.fault >= AiTaskHarnessFault::Count)
                 return Result<void>::Failure(MakeError(AIErrors::TaskContextInvalid));
+            if (lifecycle_.Context() == nullptr)
+                return Result<void>::Failure(MakeError(AIErrors::TaskTransitionInvalid));
             if (stepCount_ >= descriptor_.maximumSteps || step.fault == AiTaskHarnessFault::RejectForCapacity)
                 return Result<void>::Failure(MakeError(AIErrors::TaskCapacityExceeded));
             ++stepCount_;

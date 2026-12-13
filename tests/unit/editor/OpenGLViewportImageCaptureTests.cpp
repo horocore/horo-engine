@@ -2,6 +2,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <memory>
 #include <utility>
 
 namespace {
@@ -20,13 +21,19 @@ namespace {
     };
 
     struct FakeCapture {
+        static constexpr GLuint CaptureBuffer = 12;
         GLuint framebuffer{8};
         GLuint buffer{7};
         GLenum readBuffer{GL_COLOR_ATTACHMENT1};
         GLint packAlignment{4};
         GLenum waitStatus{GL_TIMEOUT_EXPIRED};
+        GLenum framebufferStatus{GL_FRAMEBUFFER_COMPLETE};
         std::array<GLint, 4> region{};
         std::array<std::byte, 16> pixels{};
+        GLenum error{GL_NO_ERROR};
+        bool rejectCaptureBind{};
+        unsigned allocations{};
+        unsigned deletedBuffers{};
         unsigned copies{};
         unsigned maps{};
         unsigned retired{};
@@ -62,15 +69,19 @@ namespace {
         }
 
         static GLenum GLAD_API_PTR CheckFramebuffer(GLenum) {
-            return GL_FRAMEBUFFER_COMPLETE;
+            return current->framebufferStatus;
         }
 
         static void GLAD_API_PTR BindBuffer(GLenum, GLuint name) {
+            if (name == CaptureBuffer && current->rejectCaptureBind) {
+                current->error = GL_INVALID_OPERATION;
+                return;
+            }
             current->buffer = name;
         }
 
         static void GLAD_API_PTR GenBuffers(GLsizei, GLuint *name) {
-            *name = 12;
+            *name = CaptureBuffer;
         }
 
         static void GLAD_API_PTR PixelStore(GLenum field, GLint value) {
@@ -78,7 +89,9 @@ namespace {
                 current->packAlignment = value;
         }
 
-        static void GLAD_API_PTR BufferData(GLenum, GLsizeiptr, const void *, GLenum) {}
+        static void GLAD_API_PTR BufferData(GLenum, GLsizeiptr, const void *, GLenum) {
+            ++current->allocations;
+        }
 
         static void GLAD_API_PTR ReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum, GLenum, void *) {
             current->region = {x, y, width, height};
@@ -98,12 +111,14 @@ namespace {
             ++current->retired;
         }
 
-        static void GLAD_API_PTR DeleteBuffers(GLsizei, const GLuint *) {}
+        static void GLAD_API_PTR DeleteBuffers(GLsizei, const GLuint *) {
+            ++current->deletedBuffers;
+        }
 
         static void GLAD_API_PTR Flush() {}
 
         static GLenum GLAD_API_PTR GetError() {
-            return GL_NO_ERROR;
+            return std::exchange(current->error, GL_NO_ERROR);
         }
 
         static void *GLAD_API_PTR Map(GLenum, GLintptr, GLsizeiptr, GLbitfield) {
@@ -186,6 +201,39 @@ namespace {
         CHECK(gl.fake.retired == 1);
     }
 
+    TEST_CASE("OpenGL capture never uses the application pack buffer after a failed bind", "[editor][opengl][image-capture]") {
+        ScopedCaptureDispatch gl;
+        OpenGLViewportImageCapture capture;
+        const auto id = capture.Request({0, 0, 2, 2}, Target, 10, 10, [] {
+            return true;
+        });
+        REQUIRE(id.HasValue());
+
+        SECTION("submission fails before allocating or copying into the application buffer") {
+            gl.fake.rejectCaptureBind = true;
+            capture.Advance(Target, 10, 10, false, 20);
+            CHECK(gl.fake.allocations == 0);
+            CHECK(gl.fake.copies == 0);
+            CHECK(gl.fake.retired == 0);
+        }
+        SECTION("a completed copy cannot map pixels from a different buffer") {
+            capture.Advance(Target, 10, 10, false, 20);
+            REQUIRE(gl.fake.copies == 1);
+            gl.fake.rejectCaptureBind = true;
+            gl.fake.waitStatus = GL_ALREADY_SIGNALED;
+            capture.Advance(Target, 10, 10, false, std::nullopt);
+            CHECK(gl.fake.retired == 1);
+        }
+        CHECK(gl.fake.maps == 0);
+        CHECK(gl.fake.buffer == 7);
+        CHECK(gl.fake.deletedBuffers == 1);
+        const auto failed = capture.Read(id.Value());
+        REQUIRE(failed);
+        CHECK(failed->phase == EditorViewportImagePhase::Failed);
+        CHECK_FALSE(failed->artifact);
+        CHECK(failed->publication.expired());
+    }
+
     TEST_CASE("OpenGL viewport capture withdraws pending and ready evidence when authority ends", "[editor][opengl][image-capture]") {
         ScopedCaptureDispatch gl;
         OpenGLViewportImageCapture capture;
@@ -246,6 +294,46 @@ namespace {
         REQUIRE(resized);
         CHECK(resized->phase == expected);
         CHECK_FALSE(resized->artifact);
+    }
+
+    TEST_CASE("OpenGL viewport failure and resize release the approval callback before later reads", "[editor][opengl][image-capture]") {
+        ScopedCaptureDispatch gl;
+        OpenGLViewportImageCapture capture;
+        const auto authorized = std::make_shared<bool>(true);
+        const auto id = capture.Request({0, 0, 2, 2}, Target, 10, 10, [authorized] {
+            return *authorized;
+        });
+        REQUIRE(id.HasValue());
+        auto expected = EditorViewportImagePhase::Failed;
+        SECTION("incomplete framebuffer") {
+            gl.fake.framebufferStatus = GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT;
+            capture.Advance(Target, 10, 10, false, 20);
+        }
+        SECTION("failed fence") {
+            capture.Advance(Target, 10, 10, false, 20);
+            gl.fake.waitStatus = GL_WAIT_FAILED;
+            capture.Advance(Target, 10, 10, false, std::nullopt);
+        }
+        SECTION("failed frame with a pending copy") {
+            capture.Advance(Target, 10, 10, false, 20);
+            capture.Advance(Target, 10, 10, true, std::nullopt);
+        }
+        SECTION("resize with a pending copy") {
+            capture.Advance(Target, 10, 10, false, 20);
+            capture.Advance(Target, 11, 10, false, std::nullopt);
+            expected = EditorViewportImagePhase::Resized;
+        }
+        CHECK(authorized.use_count() == 1);
+        *authorized = false;
+        gl.fake.waitStatus = GL_ALREADY_SIGNALED;
+        capture.Advance(Target, 10, 10, false, std::nullopt);
+        const auto snapshot = capture.Read(id.Value());
+        REQUIRE(snapshot);
+        CHECK(snapshot->phase == expected);
+        CHECK_FALSE(snapshot->artifact);
+        CHECK(snapshot->publication.expired());
+        CHECK(gl.fake.maps == 0);
+        CHECK(gl.fake.retired == gl.fake.copies);
     }
 
     TEST_CASE("OpenGL viewport capture suppresses copied pixels after retirement", "[editor][opengl][image-capture]") {

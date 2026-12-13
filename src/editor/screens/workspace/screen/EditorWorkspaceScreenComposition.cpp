@@ -243,6 +243,10 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             .surfaceEvents = nullptr,
             .networkDebuggerQuery = panelServices_.networkDebuggerQuery,
             .networkDebuggerControl = panelServices_.networkDebuggerControl,
+            .readPhysicsDebugger =
+                [this] {
+            return controller_->ReadPhysicsDebugger();
+        },
             .extensionInspectors = services_.TryGet<Extensions::EditorInspectorHost>(),
             .navigationOverlays = services_.TryGetConst<NavigationViewportAccess>(),
             .extensionViewport = services_.TryGet<Extensions::EditorViewportHost>(),
@@ -369,6 +373,7 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         if (std::ranges::any_of(contributions_.panels.GetAllPanels(), [](const auto &panel) {
             return panel->GetId() == LocalAgentWorkspacePanelId;
         })) {
+            controller_->EnsureRightPanelActivity(LocalAgentWorkspacePanelId);
             const auto viewportOffer = std::make_shared<std::optional<AgentSceneSelectionSnapshot>>();
             panelContext.takeAgentViewportReview = [viewportOffer] {
                 return std::exchange(*viewportOffer, std::nullopt);

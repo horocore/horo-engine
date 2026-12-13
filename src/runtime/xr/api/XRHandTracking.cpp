@@ -2,6 +2,7 @@
 
 #include "Horo/XR/XRErrors.h"
 #include "Horo/XR/XRTrackingSnapshot.h"
+#include "XRHandJointSpaces.h"
 
 #include <algorithm>
 #include <cmath>
@@ -32,25 +33,51 @@ namespace Horo::XR {
                                                 .time = sample.Time(),
                                                 .components = sample.Components()},
                                                session, origin);
-        return pose.HasError() ? Result<void>::Failure(pose.ErrorValue()) : Result<void>::Success();
+        if (pose.HasError())
+            return Result<void>::Failure(pose.ErrorValue());
+        if (HandTrackingInternal::SpaceConflict(sample.Source(), sample.Target()))
+            return Result<void>::Failure(MakeError(XRErrors::CoordinateSpaceIncompatible));
+        return Result<void>::Success();
     }
 
     /** @copydoc XRContactPinchGesturePolicy::Classify */
     std::optional<std::pair<XRHandGestureKind, XRTrackingConfidence>> XRContactPinchGesturePolicy::Classify(
         std::span<const XRHandJointRecord> joints) const noexcept {
-        const auto thumb = std::ranges::find(joints, XRHandJoint::ThumbTip, &XRHandJointRecord::joint);
-        const auto index = std::ranges::find(joints, XRHandJoint::IndexTip, &XRHandJointRecord::joint);
-        const auto admitsTip = [&](const auto &joint) {
-            return joint != joints.end() && joint->radiusMeters && *joint->radiusMeters > 0 && joint->sample &&
+        if (!HandTrackingInternal::ConsistentHandSpaces(joints))
+            return std::nullopt;
+        const auto &first = joints.front();
+        if (!first.device.IsValid() || first.device.session != first.sample->Session() ||
+            first.sample->Purpose() != XRPosePurpose::SimulationInput)
+            return std::nullopt;
+
+        const XRHandJointRecord *thumb = nullptr;
+        const XRHandJointRecord *index = nullptr;
+        for (std::size_t i = 0; i < joints.size(); ++i) {
+            const auto &joint = joints[i];
+            if (!ValidJointShape(joint) || joint.device != first.device || joint.hand != first.hand ||
+                joint.sample->Time() != first.sample->Time() || (i > 0 && joints[i - 1].joint >= joint.joint))
+                return std::nullopt;
+            if (joint.joint == XRHandJoint::ThumbTip)
+                thumb = &joint;
+            if (joint.joint == XRHandJoint::IndexTip)
+                index = &joint;
+        }
+        const auto admitsTip = [](const XRHandJointRecord *joint) {
+            return joint && joint->radiusMeters && *joint->radiusMeters > 0 &&
                    joint->sample->Components().confidence == XRTrackingConfidence::High &&
                    joint->sample->Components().positionMeters.validity == XRPoseComponentValidity::Tracked;
         };
-        if (!admitsTip(thumb) || !admitsTip(index) || thumb->sample->Target() != index->sample->Target())
+        if (!admitsTip(thumb) || !admitsTip(index))
             return std::nullopt;
-        const auto separation = *thumb->sample->Components().positionMeters.value - *index->sample->Components().positionMeters.value;
-        const float contact = *thumb->radiusMeters + *index->radiusMeters;
-        const float contactSquared = contact * contact;
-        const float distanceSquared = Math::LengthSquared(separation);
+        const auto &thumbPosition = *thumb->sample->Components().positionMeters.value;
+        const auto &indexPosition = *index->sample->Components().positionMeters.value;
+        // Widen before subtracting and squaring so finite tip geometry cannot underflow or overflow here.
+        const double x = static_cast<double>(thumbPosition.x) - indexPosition.x;
+        const double y = static_cast<double>(thumbPosition.y) - indexPosition.y;
+        const double z = static_cast<double>(thumbPosition.z) - indexPosition.z;
+        const double contact = static_cast<double>(*thumb->radiusMeters) + *index->radiusMeters;
+        const double contactSquared = contact * contact;
+        const double distanceSquared = x * x + y * y + z * z;
         if (!std::isfinite(contactSquared) || !std::isfinite(distanceSquared) || distanceSquared > contactSquared)
             return std::nullopt;
         return std::pair{XRHandGestureKind::Pinch, XRTrackingConfidence::High};
@@ -77,14 +104,19 @@ namespace Horo::XR {
                 return joint.device != source.device;
             });
             const auto count = static_cast<std::size_t>(end - joints.begin());
-            if (const auto classified = policy.Classify(joints.first(count))) {
+            const auto hand = joints.first(count);
+            joints = joints.subspan(count);
+            if (std::ranges::all_of(hand, [](const XRHandJointRecord &joint) {
+                return joint.sample->Components().loss == XRTrackingLossState::FullyLost;
+            }))
+                continue;
+            if (const auto classified = policy.Classify(hand)) {
                 const auto [kind, confidence] = *classified;
                 if (kind >= XRHandGestureKind::Count || confidence == XRTrackingConfidence::None ||
                     confidence >= XRTrackingConfidence::Count || output.count_ == output.values_.size())
                     return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
                 output.values_[output.count_++] = {source.device, source.hand, kind, confidence};
             }
-            joints = joints.subspan(count);
         }
         return Outcome::Success(output);
     }

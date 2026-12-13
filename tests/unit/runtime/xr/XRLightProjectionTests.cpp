@@ -119,6 +119,16 @@ namespace Horo::XR {
             RequireFailureIdentity(projection.Update(scope, Make<XRRuntimeTime>(131), &sample), XRErrors::TrackingSnapshotStale);
             RequireFailureIdentity(projection.Update(scope, Make<XRRuntimeTime>(130), &sample), XRErrors::TimeDomainIncompatible);
         }
+        SECTION("a foreign observation cannot roll back the active clock") {
+            auto foreign = Estimate(scope, 140);
+            foreign.scope.grant = Make<XRLightEstimateGrant>(4);
+            RequireFailureIdentity(projection.Update(scope, Make<XRRuntimeTime>(140), &foreign), XRErrors::IdentityStale);
+            const auto expired = Estimate(scope, 102);
+            RequireFailureIdentity(projection.Update(scope, Make<XRRuntimeTime>(103), &expired), XRErrors::TimeDomainIncompatible);
+            RequireFailureIdentity(projection.Update(scope, Make<XRRuntimeTime>(140), &expired), XRErrors::TrackingSnapshotStale);
+            const auto fresh = Estimate(scope, 139);
+            REQUIRE(projection.Update(scope, Make<XRRuntimeTime>(140), &fresh).Value());
+        }
         SECTION("a different origin permanently retires this owner") {
             auto replacement = scope;
             replacement.space.worldOriginRevision = Make<XRWorldOriginRevision>(4);
@@ -141,12 +151,34 @@ namespace Horo::XR {
             auto invalidChannels = Estimate(scope, 102);
             invalidChannels.directional->intensity.relativeRgb.x = 100.0F;
             RequireFailureIdentity(projection.Update(scope, Make<XRRuntimeTime>(102), &invalidChannels), XRErrors::OperationInvalid);
+            RequireFailureIdentity(projection.Update(scope, Make<XRRuntimeTime>(103), &valid), XRErrors::TrackingSnapshotStale);
         }
         SECTION("an invalid repeated timestamp clears the held estimate") {
             auto invalidChannels = valid;
             invalidChannels.ambient->relativeRgb.x = -1.0F;
             RequireFailureIdentity(projection.Update(scope, Make<XRRuntimeTime>(102), &invalidChannels), XRErrors::OperationInvalid);
+            CHECK_FALSE(projection.Update(scope, Make<XRRuntimeTime>(103), &valid).Value());
         }
-        CHECK_FALSE(projection.Update(scope, Make<XRRuntimeTime>(103), &valid).Value());
+    }
+
+    TEST_CASE("XR light projection fences delayed and repeated observations after malformed samples", "[xr][lighting]") {
+        const auto scope = Scope();
+        auto created = XRLightProjection::Create(scope, Policy());
+        REQUIRE(created.HasValue());
+        auto projection = std::move(created).Value();
+        const auto valid = Estimate(scope, 100);
+        REQUIRE(projection.Update(scope, Make<XRRuntimeTime>(101), &valid).Value());
+
+        auto invalidChannels = Estimate(scope, 103);
+        invalidChannels.ambient->relativeRgb.x = -1.0F;
+        RequireFailureIdentity(projection.Update(scope, Make<XRRuntimeTime>(103), &invalidChannels), XRErrors::OperationInvalid);
+        const auto delayed = Estimate(scope, 102);
+        RequireFailureIdentity(projection.Update(scope, Make<XRRuntimeTime>(104), &delayed), XRErrors::TrackingSnapshotStale);
+        const auto repeated = Estimate(scope, 103);
+        const auto held = projection.Update(scope, Make<XRRuntimeTime>(105), &repeated);
+        REQUIRE(held.HasValue());
+        CHECK_FALSE(held.Value());
+        const auto fresh = Estimate(scope, 104);
+        REQUIRE(projection.Update(scope, Make<XRRuntimeTime>(106), &fresh).Value());
     }
 }  // namespace Horo::XR

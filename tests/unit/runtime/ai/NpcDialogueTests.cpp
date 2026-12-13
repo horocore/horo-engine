@@ -21,7 +21,7 @@ namespace Horo::AI {
             const NpcDialogueCueId selected{IdOf<NpcDialogueCueId>(5)};
             const std::array<NpcDialogueCueId, 2> cues{fallback, selected};
             std::array<NpcDialogueFact, 2> facts{NpcDialogueFact{IdOf<NpcDialogueFactId>(1), IdOf<NpcDialogueValueId>(19)},
-                                               NpcDialogueFact{fields.front(), IdOf<NpcDialogueValueId>(20)}};
+                                                 NpcDialogueFact{fields.front(), IdOf<NpcDialogueValueId>(20)}};
             static constexpr std::uint64_t Deadline = 10;
 
             auto Capture() const {
@@ -46,10 +46,36 @@ namespace Horo::AI {
         denied.route.destination = IdOf<NpcDialogueDestinationId>(5);
         CHECK_FALSE(result.Value().Context(scenario.request, denied, 1, {}));
         CHECK(NpcDialogueTurn::Capture(scenario.request, scenario.route, denied, scenario.facts, scenario.cues, scenario.fallback,
-                                       Scenario::Deadline).HasError());
+                                       Scenario::Deadline)
+                  .HasError());
         denied = scenario.grant;
         denied.fields = {};
         CHECK_FALSE(result.Value().Context(scenario.request, denied, 1, {}));
+    }
+
+    TEST_CASE("A withdrawn NPC field grant cannot be restored by an identical replacement", "[ai][npc-dialogue]") {
+        const Scenario scenario;
+        CancellationSource disclosure;
+        auto grant = scenario.grant;
+        grant.lifetime = disclosure.Token();
+        SECTION("withdrawn at capture") {
+            disclosure.RequestCancellation();
+        }
+        SECTION("withdrawn after capture") {}
+        auto result = NpcDialogueTurn::Capture(scenario.request, scenario.route, grant, scenario.facts, scenario.cues, scenario.fallback,
+                                               Scenario::Deadline);
+        REQUIRE(result.HasValue());
+        auto turn = std::move(result).Value();
+        CHECK(turn.Context(scenario.request, grant, 1, {}).has_value() == !disclosure.Token().IsCancellationRequested());
+        disclosure.RequestCancellation();
+        CHECK_FALSE(turn.Context(scenario.request, grant, 1, {}));
+
+        CancellationSource replacement;
+        grant.lifetime = replacement.Token();
+        CHECK_FALSE(turn.Context(scenario.request, grant, 1, {}));
+        const auto outcome = turn.Resolve(scenario.request, grant, 1, {}, NpcDialogueReply{scenario.request, scenario.selected, true});
+        CHECK(outcome.status == NpcDialogueStatus::Fallback);
+        CHECK(outcome.cue == scenario.fallback);
     }
 
     TEST_CASE("NPC dialogue admits an authored cue exactly once", "[ai][npc-dialogue]") {
@@ -77,11 +103,21 @@ namespace Horo::AI {
         auto grant = scenario.grant;
         auto tick = 1ULL;
         std::optional reply{NpcDialogueReply{scenario.request, scenario.selected, true}};
-        SECTION("offline") { reply.reset(); }
-        SECTION("rejected by moderation") { reply->approved = false; }
-        SECTION("not an authored cue") { reply->cue = IdOf<NpcDialogueCueId>(18); }
-        SECTION("revoked activation") { ++grant.providerGeneration; }
-        SECTION("exclusive deadline elapsed") { tick = Scenario::Deadline; }
+        SECTION("offline") {
+            reply.reset();
+        }
+        SECTION("rejected by moderation") {
+            reply->approved = false;
+        }
+        SECTION("not an authored cue") {
+            reply->cue = IdOf<NpcDialogueCueId>(18);
+        }
+        SECTION("revoked activation") {
+            ++grant.providerGeneration;
+        }
+        SECTION("exclusive deadline elapsed") {
+            tick = Scenario::Deadline;
+        }
         auto turn = std::move(result).Value();
         const auto outcome = turn.Resolve(scenario.request, grant, tick, {}, reply);
         CHECK(outcome.status == NpcDialogueStatus::Fallback);
@@ -105,7 +141,8 @@ namespace Horo::AI {
         Scenario scenario;
         std::array<NpcDialogueFact, NpcDialogueTurn::MaximumFacts + 1> oversize{};
         CHECK(NpcDialogueTurn::Capture(scenario.request, scenario.route, scenario.grant, oversize, scenario.cues, scenario.fallback,
-                                       Scenario::Deadline).HasError());
+                                       Scenario::Deadline)
+                  .HasError());
         scenario.facts.front().field = scenario.fields.front();
         CHECK(scenario.Capture().HasError());
     }
@@ -122,7 +159,7 @@ namespace Horo::AI {
             mutable std::size_t factCount{};
 
             Result<NpcDialogueCueId> RequestCue(std::span<const NpcDialogueFact> facts, std::chrono::steady_clock::time_point,
-                                               const CancellationToken &) const override {
+                                                const CancellationToken &) const override {
                 worker = std::this_thread::get_id();
                 factCount = facts.size();
                 if (!facts.empty())
@@ -152,7 +189,9 @@ namespace Horo::AI {
         const auto provider = std::make_shared<ScriptedDialogueProvider>();
         auto expected = NpcDialogueStatus::Selected;
         auto cue = scenario.selected;
-        SECTION("provider admits the authored cue") { provider->answer = scenario.selected; }
+        SECTION("provider admits the authored cue") {
+            provider->answer = scenario.selected;
+        }
         SECTION("provider failure selects the authored fallback") {
             expected = NpcDialogueStatus::Fallback;
             cue = scenario.fallback;
@@ -190,9 +229,15 @@ namespace Horo::AI {
         unsigned ioWorkers = 1;
         CancellationSource approval;
         auto lifetime = approval.Token();
-        SECTION("there is no I/O lane") { ioWorkers = 0; }
-        SECTION("there is no host approval lifetime") { lifetime = {}; }
-        SECTION("the host revoked approval before admission") { approval.RequestCancellation(); }
+        SECTION("there is no I/O lane") {
+            ioWorkers = 0;
+        }
+        SECTION("there is no host approval lifetime") {
+            lifetime = {};
+        }
+        SECTION("the host revoked approval before admission") {
+            approval.RequestCancellation();
+        }
         JobSystem jobs({.ioWorkerCount = ioWorkers});
         const auto provider = std::make_shared<ScriptedDialogueProvider>();
         const NpcDialogueProviderBinding binding{scenario.route, scenario.request.providerGeneration, std::make_shared<int>(1), provider,
@@ -201,13 +246,68 @@ namespace Horo::AI {
         REQUIRE(captured.HasValue());
         auto turn = std::move(captured).Value();
         CHECK(NpcDialogueJob::Start(jobs, std::move(turn), scenario.request, scenario.grant, binding, 1,
-                                    std::chrono::steady_clock::now() + 5s, {}).HasError());
+                                    std::chrono::steady_clock::now() + 5s, {})
+                  .HasError());
         CHECK(turn.Resolve(scenario.request, scenario.grant, 1, {}, std::nullopt).cue == scenario.fallback);
         jobs.Shutdown(ShutdownPolicy::Drain);
         CHECK(provider->worker == std::thread::id{});
     }
 
-    TEST_CASE("Queued NPC dialogue cannot disclose context after the owner revokes its grant", "[ai][npc-dialogue][jobs]") {
+    TEST_CASE("Queued NPC dialogue cannot disclose context after grant withdrawal or turn expiry", "[ai][npc-dialogue][jobs]") {
+        const Scenario scenario;
+        std::promise<void> release;
+        JobSystem jobs({.ioWorkerCount = 1});
+        const auto blocker = jobs.Submit({.resource = JobResource::Io}, [ready = release.get_future().share()](const CancellationToken &) {
+            static_cast<void>(ready.wait_for(2s));
+        });
+        REQUIRE(blocker.HasValue());
+        const auto provider = std::make_shared<ScriptedDialogueProvider>();
+        CancellationSource approval;
+        const NpcDialogueProviderBinding binding{scenario.route, scenario.request.providerGeneration, std::make_shared<int>(1), provider,
+                                                 approval.Token()};
+        CancellationSource disclosure;
+        auto grant = scenario.grant;
+        grant.lifetime = disclosure.Token();
+        auto captured = NpcDialogueTurn::Capture(scenario.request, scenario.route, grant, scenario.facts, scenario.cues, scenario.fallback,
+                                                 Scenario::Deadline);
+        REQUIRE(captured.HasValue());
+        auto queued = NpcDialogueJob::Start(jobs, std::move(captured).Value(), scenario.request, grant, binding, 1,
+                                            std::chrono::steady_clock::now() + 5s, {});
+        REQUIRE(queued.HasValue());
+        auto job = std::move(queued).Value();
+        std::optional<NpcDialogueOutcome> outcome;
+        SECTION("the owner polls with fewer disclosed fields") {
+            auto revoked = grant;
+            revoked.fields = {};
+            outcome = job.Poll(scenario.request, revoked, 1);
+            release.set_value();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+        }
+        SECTION("the host withdraws endpoint approval before the next owner poll") {
+            approval.RequestCancellation();
+            release.set_value();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            outcome = job.Poll(scenario.request, grant, 1);
+        }
+        SECTION("field disclosure ends before dispatch while the endpoint stays approved") {
+            disclosure.RequestCancellation();
+            release.set_value();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+            CHECK_FALSE(approval.Token().IsCancellationRequested());
+            outcome = job.Poll(scenario.request, grant, 1);
+        }
+        SECTION("the owner reaches the exclusive deadline before dispatch") {
+            outcome = job.Poll(scenario.request, grant, Scenario::Deadline);
+            release.set_value();
+            jobs.Shutdown(ShutdownPolicy::Drain);
+        }
+        REQUIRE(outcome.has_value());
+        CHECK(outcome->status == NpcDialogueStatus::Fallback);
+        CHECK(outcome->cue == scenario.fallback);
+        CHECK(provider->worker == std::thread::id{});
+    }
+
+    TEST_CASE("Queued NPC dialogue retires when the owner tick goes backwards", "[ai][npc-dialogue][jobs]") {
         const Scenario scenario;
         std::promise<void> release;
         JobSystem jobs({.ioWorkerCount = 1});
@@ -221,27 +321,47 @@ namespace Horo::AI {
                                                  approval.Token()};
         auto captured = scenario.Capture();
         REQUIRE(captured.HasValue());
+        auto queued = NpcDialogueJob::Start(jobs, std::move(captured).Value(), scenario.request, scenario.grant, binding, 2,
+                                            std::chrono::steady_clock::now() + 5s, {});
+        REQUIRE(queued.HasValue());
+        auto job = std::move(queued).Value();
+        std::uint64_t staleTick = 1;
+        SECTION("the first poll predates submission") {}
+        SECTION("a subsequent poll predates the last observed tick") {
+            CHECK_FALSE(job.Poll(scenario.request, scenario.grant, 4));
+            staleTick = 3;
+        }
+        const auto outcome = job.Poll(scenario.request, scenario.grant, staleTick);
+        release.set_value();
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        REQUIRE(outcome);
+        CHECK(outcome->status == NpcDialogueStatus::Stale);
+        CHECK_FALSE(outcome->cue.IsValid());
+        CHECK(provider->worker == std::thread::id{});
+        CHECK(job.Poll(scenario.request, scenario.grant, 4)->status == NpcDialogueStatus::Consumed);
+    }
+
+    TEST_CASE("An approved NPC dialogue reply cannot overrun the owner presentation deadline", "[ai][npc-dialogue][jobs]") {
+        const Scenario scenario;
+        JobSystem jobs({.ioWorkerCount = 1});
+        const auto provider = std::make_shared<ScriptedDialogueProvider>();
+        provider->answer = scenario.selected;
+        CancellationSource approval;
+        const NpcDialogueProviderBinding binding{scenario.route, scenario.request.providerGeneration, std::make_shared<int>(1), provider,
+                                                 approval.Token()};
+        auto captured = scenario.Capture();
+        REQUIRE(captured.HasValue());
         auto queued = NpcDialogueJob::Start(jobs, std::move(captured).Value(), scenario.request, scenario.grant, binding, 1,
                                             std::chrono::steady_clock::now() + 5s, {});
         REQUIRE(queued.HasValue());
         auto job = std::move(queued).Value();
-        std::optional<NpcDialogueOutcome> outcome;
-        SECTION("the owner polls with fewer disclosed fields") {
-            auto revoked = scenario.grant;
-            revoked.fields = {};
-            outcome = job.Poll(scenario.request, revoked, 1);
-            release.set_value();
-            jobs.Shutdown(ShutdownPolicy::Drain);
-        }
-        SECTION("the host withdraws endpoint approval before the next owner poll") {
-            approval.RequestCancellation();
-            release.set_value();
-            jobs.Shutdown(ShutdownPolicy::Drain);
-            outcome = job.Poll(scenario.request, scenario.grant, 1);
-        }
+        jobs.Shutdown(ShutdownPolicy::Drain);
+        REQUIRE(provider->worker != std::thread::id{});
+
+        const auto outcome = job.Poll(scenario.request, scenario.grant, Scenario::Deadline);
         REQUIRE(outcome.has_value());
         CHECK(outcome->status == NpcDialogueStatus::Fallback);
         CHECK(outcome->cue == scenario.fallback);
-        CHECK(provider->worker == std::thread::id{});
+        CHECK(job.Poll(scenario.request, scenario.grant, Scenario::Deadline)->status == NpcDialogueStatus::Consumed);
     }
 }  // namespace Horo::AI

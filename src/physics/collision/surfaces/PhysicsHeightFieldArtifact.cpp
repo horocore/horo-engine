@@ -181,9 +181,11 @@ namespace Horo::Physics {
                 return Failure<void>(PhysicsErrors::ShapeArtifactInvalid, "Heightfield artifact has trailing bytes.");
             if (const auto mapping = ValidateMappings(loaded.cellHoles, loaded.cellMaterials, loaded.materialSlots); mapping.HasError())
                 return Failure<void>(PhysicsErrors::ShapeArtifactInvalid, mapping.ErrorValue().message);
-            if (const auto measured = ComputeBounds(
-                    {loaded.width, loaded.height, loaded.origin, loaded.spacingX, loaded.spacingZ, loaded.sampleScaleY, loaded.samples});
-                measured.HasError() || measured.Value().minimum != bounds.minimum || measured.Value().maximum != bounds.maximum)
+            const auto measured = ComputeBounds(
+                {loaded.width, loaded.height, loaded.origin, loaded.spacingX, loaded.spacingZ, loaded.sampleScaleY, loaded.samples});
+            if (measured.HasError())
+                return Failure<void>(PhysicsErrors::ShapeArtifactInvalid, measured.ErrorValue().message);
+            if (measured.Value().minimum != bounds.minimum || measured.Value().maximum != bounds.maximum)
                 return Failure<void>(PhysicsErrors::ShapeArtifactInvalid, "Heightfield artifact bounds do not match its sample grid.");
             return Result<void>::Success();
         }

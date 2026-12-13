@@ -74,10 +74,34 @@ namespace Horo::Network {
                                                                                 std::uint64_t now) = 0;
     };
 
+    /** @brief Explicit committed successor of one live object on the peer's current projection. */
+    struct NetworkOwnershipChange final {
+        NetworkPeerId recipient;
+        std::uint64_t descriptorGeneration{};
+        ReplicationInitialOwnership successor;
+    };
+
     /** @brief Bounded recipient-specific full Update frames from one committed simulation observation. */
     struct NetworkStateUpdateBatch final {
         std::uint64_t simulationTick{};
         std::vector<std::vector<std::byte>> records;
+        std::optional<NetworkOwnershipChange> ownershipChange; /**< Mutually exclusive with Update records. */
+    };
+
+    class ReplicationUpdateWindow;
+
+    /** @brief Borrowed owner-thread context, valid only during the capture callback. */
+    struct NetworkStateUpdateRequest final {
+        const ReplicationWorldReadLease &world;
+        const ReplicationWorldLifecycle &lifecycle;
+        const PeerSessionLifecycle &peer;
+        std::span<const ReplicationInitialOwnership> ownership;
+        std::uint64_t now{};
+        const NetworkStateUpdatePolicy &policy;
+        ReplicationUpdateWindow &window;   /**< Exact connection ledger retained by the binding. */
+        std::uint64_t afterTick{};         /**< Initial or last published full-state tick, exclusive. */
+        std::uint64_t maximumFrameBytes{}; /**< Minimum of negotiated, live transport and codec bounds. */
+        std::uint32_t maximumPeers{};      /**< Configured world-binding capacity for equal work reservations. */
     };
 
     /** @brief Composition for the explicitly negotiated post-initial state lane. */
@@ -88,17 +112,25 @@ namespace Horo::Network {
          * @param world Current authority mapping.
          * @param lifecycle Borrowed read-only world lifecycle.
          * @param peer Exact authenticated recipient.
-         * @param ownership Exact ordered cohort from the recipient's confirmed initial snapshot.
+         * @param ownership Exact ordered cohort from the initial snapshot and confirmed ownership changes.
          * @param now Current owner clock.
          * @param policy Exact negotiated lane and this connection's finite per-tick allowance.
-         * @return Full HRS1 Update payloads at one committed tick, pending, or typed rejection. */
+         * @return Full HRS1 updates or one explicit negotiated ownership change at a committed tick, pending, or typed rejection. */
         [[nodiscard]] virtual Result<std::optional<NetworkStateUpdateBatch>> CaptureUpdates(
             const ReplicationWorldReadLease &world, const ReplicationWorldLifecycle &lifecycle, const PeerSessionLifecycle &peer,
             std::span<const ReplicationInitialOwnership> ownership, std::uint64_t now, const NetworkStateUpdatePolicy &policy) = 0;
+
+        /** @brief Capture using the binding's per-connection budget window. Existing providers keep their own budgets.
+         * @param request Exact authority, confirmed cohort and borrowed scheduling state.
+         * @return A complete batch, no change or typed rejection. */
+        [[nodiscard]] virtual Result<std::optional<NetworkStateUpdateBatch>> CaptureBoundUpdates(const NetworkStateUpdateRequest &request) {
+            return CaptureUpdates(request.world, request.lifecycle, request.peer, request.ownership, request.now, request.policy);
+        }
+
         /** @brief Prepares an incremental receiver detached from Scene and network publication.
          * @param authority Exact accepted authority and registered Snapshot identity.
          * @param world Borrowed lifecycle retained before this receiver is retired.
-         * @param ownership Exact initial cohort to admit with the first Scene publication.
+         * @param ownership Exact initial cohort or proposed successor roster for detached Update preparation.
          * @param now Current owner clock.
          * @return Detached route and its owner or typed rejection. */
         [[nodiscard]] virtual Result<NetworkInitialStateTarget> PrepareUpdates(const ReplicationInboundAuthority &authority,

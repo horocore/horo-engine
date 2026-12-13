@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <new>
+#include <optional>
 #include <ranges>
 #include <utility>
 
@@ -211,18 +212,12 @@ namespace Horo::Runtime::Ui {
 
     Result<void> UiLayoutClipEngine::Storage::SetRevealOffset(const std::uint32_t scrollElement, const UiFocusBringIntoViewPolicy policy,
                                                               const UiLogicalRect target) {
-        const auto desiredX = DesiredOffset(policy, target, viewports[scrollElement], true);
-        const auto desiredY = DesiredOffset(policy, target, viewports[scrollElement], false);
+        const auto desiredX = DesiredOffset(policy, target, viewports[scrollElement], true, offsets[scrollElement].x);
+        const auto desiredY = DesiredOffset(policy, target, viewports[scrollElement], false, offsets[scrollElement].y);
         if (desiredX.HasError() || desiredY.HasError())
             return Failure(UiErrors::LayoutClipInvalid);
-        const auto nextX = policy == UiFocusBringIntoViewPolicy::Nearest
-                               ? ClampOffset(static_cast<std::int64_t>(offsets[scrollElement].x) + desiredX.Value(),
-                                             minimumOffsets[scrollElement].x, maximumOffsets[scrollElement].x)
-                               : ClampOffset(desiredX.Value(), minimumOffsets[scrollElement].x, maximumOffsets[scrollElement].x);
-        const auto nextY = policy == UiFocusBringIntoViewPolicy::Nearest
-                               ? ClampOffset(static_cast<std::int64_t>(offsets[scrollElement].y) + desiredY.Value(),
-                                             minimumOffsets[scrollElement].y, maximumOffsets[scrollElement].y)
-                               : ClampOffset(desiredY.Value(), minimumOffsets[scrollElement].y, maximumOffsets[scrollElement].y);
+        const auto nextX = ClampOffset(desiredX.Value(), minimumOffsets[scrollElement].x, maximumOffsets[scrollElement].x);
+        const auto nextY = ClampOffset(desiredY.Value(), minimumOffsets[scrollElement].y, maximumOffsets[scrollElement].y);
         if (nextX.HasError() || nextY.HasError())
             return Failure(UiErrors::LayoutClipInvalid);
         offsets[scrollElement] = {nextX.Value(), nextY.Value()};
@@ -230,47 +225,59 @@ namespace Horo::Runtime::Ui {
         return Result<void>::Success();
     }
 
-    Result<void> UiLayoutClipEngine::Storage::RevealScrollContainer(const std::span<const UiLayoutRecord> records,
-                                                                    const std::size_t pathIndex, const std::uint32_t target,
-                                                                    const UiFocusBringIntoViewPolicy policy,
-                                                                    const UiLogicalPoint innerTranslation) {
-        const auto scrollElement = path[pathIndex];
-        if (scrollIndexes[scrollElement] == NoIndex)
-            return Result<void>::Success();
-        const auto targetBeforeScroll = Translate(records[target].arrangement.hitTest, innerTranslation);
-        if (targetBeforeScroll.HasError())
-            return Result<void>::Failure(targetBeforeScroll.ErrorValue());
-        const auto currentTranslation = OffsetDelta(offsets[scrollElement]);
-        if (currentTranslation.HasError())
-            return Result<void>::Failure(currentTranslation.ErrorValue());
-        const auto visibleTarget = Translate(targetBeforeScroll.Value(), currentTranslation.Value());
-        if (visibleTarget.HasError())
-            return Result<void>::Failure(visibleTarget.ErrorValue());
-        const auto &targetForPolicy = policy == UiFocusBringIntoViewPolicy::Nearest ? visibleTarget.Value() : targetBeforeScroll.Value();
-        return SetRevealOffset(scrollElement, policy, targetForPolicy);
-    }
-
     Result<void> UiLayoutClipEngine::Storage::ApplyBringIntoView(const std::span<const UiLayoutRecord> records,
-                                                                 const UiFocusBringIntoViewRequest &request) {
-        const auto target = FindRecord(records, request.target.element);
+                                                                 const UiLayoutClipUpdateRequest &request) {
+        if (!request.bringIntoView)
+            return Result<void>::Success();
+        const auto &bring = *request.bringIntoView;
+        const auto target = FindRecord(records, bring.target.element);
         if (target == NoIndex)
             return Failure(UiErrors::LayoutClipSourceStale);
         if (const auto pathResult = BuildRevealPath(target); pathResult.HasError())
             return pathResult;
-        UiLogicalPoint innerTranslation{};
-        for (std::size_t pathIndex = 1; pathIndex < path.size(); ++pathIndex) {
-            const auto scrollElement = path[pathIndex];
-            if (scrollIndexes[scrollElement] == NoIndex)
+        auto visible = records[target].arrangement.hitTest;
+        const auto empty = [](const UiLogicalRect &rect) { return rect.extent.width == 0 || rect.extent.height == 0; };
+        if (empty(visible))
+            return Result<void>::Success();
+        // A nested scroll can rely on its ancestors only for the distance they can actually travel.
+        // Keep the published viewport unchanged and restrict reveal to the reachable part of each viewport.
+        const auto ancestors = std::span{path}.subspan(1);
+        std::optional<UiLogicalRect> reachable;
+        for (const auto ancestor : ancestors | std::views::reverse) {
+            if (request.elements[ancestor].overflow == UiLayoutOverflowPolicy::Visible)
                 continue;
-            if (const auto reveal = RevealScrollContainer(records, pathIndex, target, request.policy, innerTranslation); reveal.HasError())
-                return reveal;
-            const auto delta = OffsetDelta(offsets[scrollElement]);
-            if (delta.HasError())
-                return Result<void>::Failure(delta.ErrorValue());
-            const auto translated = Add(innerTranslation, delta.Value());
-            if (translated.HasError())
-                return Result<void>::Failure(translated.ErrorValue());
-            innerTranslation = translated.Value();
+            auto &viewport = viewports[ancestor];
+            if (reachable)
+                viewport = UiLayoutClippingInternal::Intersect(viewport, *reachable);
+            if (empty(viewport))
+                return Result<void>::Success();
+            // The swept rectangle is bounded by the validated scroll content. Fixed clips have zero travel.
+            const auto minimum = minimumOffsets[ancestor];
+            const auto maximum = maximumOffsets[ancestor];
+            reachable = viewport;
+            reachable->origin.x += minimum.x;
+            reachable->origin.y += minimum.y;
+            reachable->extent.width += maximum.x - minimum.x;
+            reachable->extent.height += maximum.y - minimum.y;
+        }
+        for (const auto ancestor : ancestors) {
+            if (request.elements[ancestor].overflow == UiLayoutOverflowPolicy::Visible)
+                continue;
+            if (scrollIndexes[ancestor] != NoIndex) {
+                if (const auto reveal = SetRevealOffset(ancestor, bring.policy, visible); reveal.HasError())
+                    return reveal;
+                const auto delta = OffsetDelta(offsets[ancestor]);
+                if (delta.HasError())
+                    return Result<void>::Failure(delta.ErrorValue());
+                const auto translated = Translate(visible, delta.Value());
+                if (translated.HasError())
+                    return Result<void>::Failure(translated.ErrorValue());
+                visible = translated.Value();
+            }
+            // An outer container cannot reveal any part already hidden by an inner clip.
+            visible = UiLayoutClippingInternal::Intersect(visible, viewports[ancestor]);
+            if (empty(visible))
+                break;
         }
         return Result<void>::Success();
     }
@@ -313,7 +320,7 @@ namespace Horo::Runtime::Ui {
         if (scrollIndexes[index] == NoIndex)
             return Result<void>::Success();
         auto &scroll = candidate.scrolls[scrollIndexes[index]];
-        const auto viewport = Translate(viewports[index], translations[index]);
+        const auto viewport = Translate(scroll.viewport, translations[index]);
         const auto content = Translate(contents[index], translations[index]);
         if (viewport.HasError() || content.HasError())
             return Failure(UiErrors::LayoutClipInvalid);
@@ -445,10 +452,8 @@ namespace Horo::Runtime::Ui {
             return Result<PreparedUpdate>::Failure(topology.ErrorValue());
         if (const auto bounds = storage_->BuildScrollBounds(records, request.elements); bounds.HasError())
             return Result<PreparedUpdate>::Failure(bounds.ErrorValue());
-        if (request.bringIntoView.has_value()) {
-            if (const auto reveal = storage_->ApplyBringIntoView(records, *request.bringIntoView); reveal.HasError())
-                return Result<PreparedUpdate>::Failure(reveal.ErrorValue());
-        }
+        if (const auto reveal = storage_->ApplyBringIntoView(records, request); reveal.HasError())
+            return Result<PreparedUpdate>::Failure(reveal.ErrorValue());
         if (const auto projection = storage_->BuildProjection(records, request.elements); projection.HasError())
             return Result<PreparedUpdate>::Failure(projection.ErrorValue());
         if (const auto projection = storage_->ValidateProjection(records.size()); projection.HasError())

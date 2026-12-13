@@ -41,6 +41,7 @@ namespace Horo::Input {
             Value current;
             Value previous;
             bool appended{};
+            bool committed{}; /**< Explicitly supplied at the last admitted cutoff, including a neutral release. */
             bool consumed{};
         };
 
@@ -59,13 +60,14 @@ namespace Horo::Input {
         void Reconfigure() noexcept;
         void ReclaimNeutral() noexcept;
         void CommitEmpty() noexcept;
-        /** @brief Checks whether one registered action still belongs to the current routing authority. */
+        /** @brief Checks registration against the staged raw cutoff during collection and the committed snapshot otherwise. */
         [[nodiscard]] bool SourceCurrent(const Source &source, std::uint64_t generation) const noexcept;
         void CommitValues(bool focused) noexcept;
         /** @brief Copies the covered generations in stable registration slot order. */
         [[nodiscard]] std::array<std::uint64_t, MaximumCollectedInputSources> CommittedGenerations(
             std::uint64_t context, std::optional<PlayerId> player) const noexcept;
-        void Accumulate(std::uint64_t context, std::size_t action, std::optional<PlayerId> player, ActionValue &value) noexcept;
+        void Accumulate(std::uint64_t context, std::size_t action, std::optional<PlayerId> player, ActionValue &value,
+                        InputRouter::ActivationEdges *edges) noexcept;
         InputRouter *router;
         const std::thread::id thread{std::this_thread::get_id()};
         std::array<Source, MaximumCollectedInputSources> sources{};

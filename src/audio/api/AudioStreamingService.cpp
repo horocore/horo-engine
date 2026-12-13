@@ -18,10 +18,13 @@ namespace Horo::Audio {
         std::unique_ptr<AudioStreamState> state;
         std::optional<JobHandle> fill;
         std::uint64_t generation{1};
+        bool mayHaveCandidates{}; /**< Control-only hint avoids a scan on ordinary stream shutdown. */
+        /** @brief Notify the job and decoder without joining or releasing any storage. */
+        void Cancel();
         /** @brief Reaps a proved terminal job; returns whether its storage is still in use. */
         bool Reap();
-        /** @brief Reconciles completed work before admitting replacement of an active predecessor. */
-        bool CanReplace();
+        /** @brief Reconciles completed work before attaching a port or staging a replacement for a live predecessor. */
+        bool CanAttach();
         /** @brief Tests whether this idle stream needs a prioritized lookahead fill. */
         bool NeedsFill() const;
         /** @brief Selects the highest-priority eligible slot, retaining stable ties. */
@@ -103,19 +106,16 @@ namespace Horo::Audio {
             return Result<void>::Success();
         }
 
-        /** @brief Commit a callback-requested position on the sole worker before acknowledging ring reuse. */
-        Result<void> ApplyPosition(AudioStreamState &state, const CancellationToken &cancellation) {
-            if (const auto target = state.transport.seekTarget.load(); target != std::numeric_limits<std::uint64_t>::max()) {
-                if (auto positioned = state.decoder->Seek(target); positioned.HasError())
-                    return positioned;
-                if (cancellation.IsCancellationRequested() || state.stopped.load())
-                    return JobCancelled();
-                state.transport.produced.store(0);
-                const auto loop = state.transport.requestedLoop.load();
-                state.workerLoop = {loop != 0, static_cast<std::uint32_t>(loop >> 32U), static_cast<std::uint32_t>(loop)};
-                state.transport.seekTarget.store(std::numeric_limits<std::uint64_t>::max());
-                state.transport.positionReady.store(true);
-            }
+        /** @brief Reset the ring on the sole worker while the callback remains in preparation silence. */
+        Result<void> ApplyPosition(AudioStreamState &state, const std::uint64_t target, const CancellationToken &cancellation) {
+            if (auto positioned = state.decoder->Seek(target); positioned.HasError())
+                return positioned;
+            if (cancellation.IsCancellationRequested() || state.stopped.load())
+                return JobCancelled();
+            state.transport.produced.store(0);
+            const auto loop = state.transport.requestedLoop.load();
+            state.workerLoop = {loop != 0, static_cast<std::uint32_t>(loop >> 32U), static_cast<std::uint32_t>(loop)};
+            state.transport.seekTarget.store(std::numeric_limits<std::uint64_t>::max());
             return Result<void>::Success();
         }
 
@@ -166,15 +166,23 @@ namespace Horo::Audio {
                 return JobCancelled();
             if (auto ready = EnsureDecoder(state, source, cancellation); ready.HasError())
                 return ready;
-            if (auto positioned = ApplyPosition(state, cancellation); positioned.HasError())
-                return positioned;
+            const auto target = state.transport.seekTarget.load();
+            const bool repositioning = target != std::numeric_limits<std::uint64_t>::max();
+            if (repositioning) {
+                if (auto positioned = ApplyPosition(state, target, cancellation); positioned.HasError())
+                    return positioned;
+            }
             const std::uint64_t written = state.transport.produced.load(std::memory_order_seq_cst) & CursorMask;
             const auto admitted = DecodeFrames(state, written);
             if (admitted.HasError())
                 return Result<void>::Failure(admitted.ErrorValue());
             if (admitted.Value() == 0)
                 return Result<void>::Success();
-            return DecodePublish(state, written, admitted.Value(), cancellation);
+            auto published = DecodePublish(state, written, admitted.Value(), cancellation);
+            // Only the fill that applied the seek may acknowledge it, after publishing target PCM or EOF.
+            if (repositioning && published.HasValue())
+                state.transport.positionReady.store(true);
+            return published;
         }
 
         /** @brief Checks service storage and join bounds before allocation. */
@@ -198,13 +206,13 @@ namespace Horo::Audio {
 
         /** @brief Project current control observations; this does not infer historical callback causality. */
         AudioStreamStarvationCause StarvationCause(const AudioStreamState &state, const bool filling, const std::uint64_t buffered,
-                                                   const bool ended, const bool ready) noexcept {
+                                                   const bool ended, const bool ready, const bool stopped) noexcept {
             using enum AudioStreamStarvationCause;
             if (state.failed)
                 return Failed;
             if (state.cancelled)
                 return Cancelled;
-            if (state.stopped.load())
+            if (stopped)
                 return Stopped;
             if (!ready)
                 return Positioning;
@@ -214,6 +222,11 @@ namespace Horo::Audio {
         }
     }  // namespace
 
+    /** @copydoc AudioStreamState::RecordLiveCapacityRejection */
+    void AudioStreamState::RecordLiveCapacityRejection(const std::uint64_t frames) noexcept {
+        liveCapacityRejectedFrames = SaturatingAdd(liveCapacityRejectedFrames, frames);
+    }
+
     /** @copydoc AudioStreamingService::AudioStreamingService */
     AudioStreamingService::AudioStreamingService(ConstructionKey, JobSystem &jobs, AudioStreamPackageSource source,
                                                  const AudioStreamingLimits limits)
@@ -222,7 +235,7 @@ namespace Horo::Audio {
     /** @copydoc AudioStreamingService::Create */
     Result<std::unique_ptr<AudioStreamingService>> AudioStreamingService::Create(JobSystem &jobs, AudioStreamPackageSource source,
                                                                                  const AudioStreamingLimits limits) {
-        if (!source.context.IsValid() || source.open == nullptr)
+        if (!source.context.IsValid() || source.open == nullptr || (source.ownerLease && source.ownerLease.use_count() == 0))
             return Result<std::unique_ptr<AudioStreamingService>>::Failure(MakeError(AudioErrors::StreamCapacityExceeded));
         return CreateService(jobs, std::move(source), limits);
     }
@@ -273,23 +286,24 @@ namespace Horo::Audio {
     Result<AudioStreamHandle> AudioStreamingService::StageReplacement(const AudioStreamHandle previous, AudioStreamPackageSource source,
                                                                       const AudioStreamRequest &request) {
         const auto *old = Find(previous);
-        if (!old || !slots_[previous.slot - 1].CanReplace())
+        if (!old || !slots_[previous.slot - 1].CanAttach())
             return Result<AudioStreamHandle>::Failure(MakeError(AudioErrors::HandleStale));
         if (old->request.asset != request.asset || old->request.decoder.outputFormat != request.decoder.outputFormat ||
-            !source.context.IsValid() || source.open == nullptr || !source.ownerLease)
+            !source.context.IsValid() || source.open == nullptr || !source.ownerLease || source.ownerLease.use_count() == 0)
             return Result<AudioStreamHandle>::Failure(MakeError(AudioErrors::CookPayloadInvalid));
         auto admitted = AdmitWithSource(request, std::move(source));
         if (admitted.HasValue()) {
             auto *candidate = Find(admitted.Value());
             candidate->replacementOf = previous;
             candidate->staged = true;
+            slots_[previous.slot - 1].mayHaveCandidates = true;
         }
         return admitted;
     }
 
     /** @copydoc AudioStreamingService::CommitReplacement */
     Result<void> AudioStreamingService::CommitReplacement(const AudioStreamHandle previous, const AudioStreamHandle candidate) {
-        if (!Find(previous) || !slots_[previous.slot - 1].CanReplace())
+        if (!Find(previous) || !slots_[previous.slot - 1].CanAttach())
             return Result<void>::Failure(MakeError(AudioErrors::HandleStale));
         auto *state = Find(candidate);
         if (!state || !state->staged || state->replacementOf != previous)
@@ -302,7 +316,22 @@ namespace Horo::Audio {
             (snapshot.bufferedFrames < state->request.lookaheadFrames && !snapshot.sourceEnded) || snapshot.bufferedFrames == 0)
             return Result<void>::Failure(MakeError(AudioErrors::RuntimeInactive));
         state->staged = false;
+        state->replacementOf = {};
+        CancelStagedReplacements(previous);
         return Result<void>::Success();
+    }
+
+    /** @copydoc AudioStreamingService::CancelStagedReplacements */
+    void AudioStreamingService::CancelStagedReplacements(const AudioStreamHandle previous) {
+        if (!std::exchange(slots_[previous.slot - 1].mayHaveCandidates, false))
+            return;
+        // A staged candidate can never itself own replacements. Published ports remain independent.
+        for (auto &slot : slots_) {
+            if (!slot.state || !slot.state->staged || slot.state->replacementOf != previous)
+                continue;
+            slot.state->replacementOf = {};
+            slot.Cancel();
+        }
     }
 
     /** @copydoc AudioStreamingService::AdmitWithSource */
@@ -318,9 +347,11 @@ namespace Horo::Audio {
     /** @copydoc AudioStreamingService::Reserve */
     Result<AudioStreamHandle> AudioStreamingService::Reserve(const AudioStreamRequest &request, AudioStreamPackageSource source,
                                                             const std::size_t bytes) {
-        if (bytes > limits_.maximumBytes - reservedBytes_) {
+        const auto available = limits_.maximumBytes - reservedBytes_;
+        if (bytes > available) {
             budgetRejections_ = SaturatingAdd(budgetRejections_);
-            return Result<AudioStreamHandle>::Failure(MakeError(AudioErrors::StreamCapacityExceeded));
+            return Result<AudioStreamHandle>::Failure(AudioErrors::BudgetFailure(
+                AudioErrors::StreamCapacityExceeded, DiagnosticCode{"audio.budget.stream_bytes"}, bytes, available));
         }
         for (std::uint32_t index = 0; index < limits_.maximumStreams; ++index) {
             auto &slot = slots_[index];
@@ -336,7 +367,8 @@ namespace Horo::Audio {
             return Result<AudioStreamHandle>::Success({index + 1, slot.generation});
         }
         budgetRejections_ = SaturatingAdd(budgetRejections_);
-        return Result<AudioStreamHandle>::Failure(MakeError(AudioErrors::StreamCapacityExceeded));
+        return Result<AudioStreamHandle>::Failure(
+            AudioErrors::BudgetFailure(AudioErrors::StreamCapacityExceeded, DiagnosticCode{"audio.budget.stream_slots"}, 1, 0));
     }
 
     AudioStreamState *AudioStreamingService::Find(const AudioStreamHandle handle) noexcept {
@@ -368,7 +400,8 @@ namespace Horo::Audio {
         auto *state = Find(handle);
         if (state == nullptr)
             return Result<AudioStreamRenderPort>::Failure(MakeError(AudioErrors::HandleStale));
-        if (state->portIssued || state->staged)
+        // A late first attachment must not pin a generation after worker failure, cancellation or shutdown.
+        if (closed_ || state->portIssued || !slots_[handle.slot - 1].CanAttach())
             return Result<AudioStreamRenderPort>::Failure(MakeError(AudioErrors::VoiceAdmissionClosed));
         state->portIssued = true;
         state->retainedPort = retained;
@@ -409,8 +442,8 @@ namespace Horo::Audio {
         return false;
     }
 
-    /** @copydoc AudioStreamingService::Slot::CanReplace */
-    bool AudioStreamingService::Slot::CanReplace() {
+    /** @copydoc AudioStreamingService::Slot::CanAttach */
+    bool AudioStreamingService::Slot::CanAttach() {
         (void)Reap();
         return state && !state->staged && !state->failed && !state->cancelled && !state->stopped.load() &&
                !state->cancellation.Token().IsCancellationRequested();
@@ -462,8 +495,10 @@ namespace Horo::Audio {
             auto *state = selected->state.get();
             JobDescriptor descriptor;
             descriptor.parentCancellation = state->cancellation.Token();
-            auto submitted = jobs_.SubmitResult(descriptor, [state, source = state->source](const CancellationToken &token) {
-                return Fill(*state, source, token);
+            // The slot owns the immutable provider through terminal completion and decoder destruction.
+            // A separate lease in the job functor could outlive Wait and release the provider on a worker.
+            auto submitted = jobs_.SubmitResult(descriptor, [state](const CancellationToken &token) {
+                return Fill(*state, state->source, token);
             });
             if (submitted.HasError()) {
                 state->fillSubmissionRejections = SaturatingAdd(state->fillSubmissionRejections);
@@ -481,13 +516,21 @@ namespace Horo::Audio {
         auto *state = Find(handle);
         if (state == nullptr)
             return Result<void>::Failure(MakeError(AudioErrors::HandleStale));
+        slots_[handle.slot - 1].Cancel();
+        // Shutdown already visits every slot, including unpublished candidates.
+        if (!closed_)
+            CancelStagedReplacements(handle);
+        return Result<void>::Success();
+    }
+
+    /** @copydoc AudioStreamingService::Slot::Cancel */
+    void AudioStreamingService::Slot::Cancel() {
         state->stopped.store(true, std::memory_order_seq_cst);
         state->cancellation.RequestCancellation();
         if (auto *decoder = state->publishedDecoder.load(std::memory_order_seq_cst); decoder != nullptr)
             decoder->Cancel();
-        if (auto &fill = slots_[handle.slot - 1].fill; fill)
+        if (fill)
             (void)fill->RequestCancel();
-        return Result<void>::Success();
     }
 
     /** @copydoc AudioStreamingService::Retire */
@@ -526,13 +569,16 @@ namespace Horo::Audio {
         const auto publication = state->transport.produced.load(std::memory_order_seq_cst);
         const auto written = publication & CursorMask;
         const auto ready = state->transport.positionReady.load();
-        const auto buffered = ready && written >= read ? std::min<std::uint64_t>(written - read, state->request.ringFrames) : 0;
+        const bool stopped = state->stopped.load(std::memory_order_seq_cst);
+        const bool playable = ready && !(stopped && state->IsLivePcm());
+        const auto buffered = playable && written >= read ? std::min<std::uint64_t>(written - read, state->request.ringFrames) : 0;
         return Result<AudioStreamSnapshot>::Success(
             {static_cast<std::uint32_t>(buffered), state->underrunFrames.load(std::memory_order_seq_cst),
              state->underrunCallbacks.load(std::memory_order_seq_cst), ready && (publication & EndMarker) != 0, state->failed,
-             state->cancelled, state->stopped.load(std::memory_order_seq_cst), state->failure, state->chargedBytes,
-             state->request.ringFrames, state->decodeNanoseconds.load(), state->fillSubmissionRejections,
-             StarvationCause(*state, slots_[handle.slot - 1].fill.has_value(), buffered, (publication & EndMarker) != 0, ready)});
+             state->cancelled, stopped, state->failure, state->chargedBytes, state->request.ringFrames, state->decodeNanoseconds.load(),
+             state->fillSubmissionRejections,
+             StarvationCause(*state, slots_[handle.slot - 1].fill.has_value(), buffered, (publication & EndMarker) != 0, ready, stopped),
+             state->liveCapacityRejectedFrames});
     }
 
     /** @copydoc AudioStreamingService::Snapshot() const */
@@ -575,6 +621,7 @@ namespace Horo::Audio {
             }
         }
         shutdownComplete_ = true;
+        source_ = {};  // Every decoder has released its session and every worker has joined.
         return Result<void>::Success();
     }
 }  // namespace Horo::Audio

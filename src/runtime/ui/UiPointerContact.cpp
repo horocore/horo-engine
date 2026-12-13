@@ -72,8 +72,10 @@ namespace Horo::Runtime::Ui {
         });
         if (found != slots.end())
             return Result<void>::Failure(MakeError(UiErrors::PointerCaptureBusy));
-        if (!hit)
+        if (!hit) {
+            lastTap_.CancelWorldPointer(sample.pointer);
             return Result<void>::Success();
+        }
         found = std::ranges::find_if(slots, [](const Contact &contact) {
             return contact.capture.State() == UiPointerCaptureState::Inactive;
         });
@@ -101,8 +103,10 @@ namespace Horo::Runtime::Ui {
             return Result<void>::Failure(emitted.ErrorValue());
         if (!found->capture.IsActive())
             return Result<void>::Failure(MakeError(UiErrors::PointerCaptureSourceStale));
-        if (!emitted.Value())
+        if (!emitted.Value()) {
+            lastTap_.CancelWorldPointer(sample.pointer);
             *found = {};
+        }
         return Result<void>::Success();
     }
 
@@ -188,19 +192,21 @@ namespace Horo::Runtime::Ui {
         auto &result = context.result;
         const auto position = context.position;
         const auto target = contact.capture.Request().route.target;
-        const bool doubleTap = lastTap_ == target && time_ - lastTapTime_ <= descriptor_.doubleTapMilliseconds &&
-                               Distance(lastTapPosition_, position) < descriptor_.dragThreshold;
+        const auto worldPointer = contact.modality == UiPointerModality::WorldRay ? context.sample.pointer : UiPointerId{};
+        const bool sameSource =
+            lastTap_.worldPointer == worldPointer && (!worldPointer.IsValid() || lastTap_.button == context.sample.button);
+        const bool doubleTap = sameSource && lastTap_.target == target && time_ - lastTap_.time <= descriptor_.doubleTapMilliseconds &&
+                               Distance(lastTap_.position, position) < descriptor_.dragThreshold;
         gesture.kind = doubleTap ? UiGestureKind::DoubleTap : UiGestureKind::Tap;
         const auto emitted = Emit(environment, target, gesture, position, nextSequence, result);
         if (emitted.HasError())
             return Result<void>::Failure(emitted.ErrorValue());
         if (!contact.capture.IsActive())
             return Result<void>::Failure(MakeError(UiErrors::PointerCaptureSourceStale));
-        if (emitted.Value()) {
-            lastTap_ = doubleTap ? UiElementHandle{} : target;
-            lastTapPosition_ = position;
-            lastTapTime_ = time_;
-        }
+        if (emitted.Value())
+            lastTap_ = doubleTap ? TapHistory{} : TapHistory{target, position, time_, worldPointer, context.sample.button};
+        else
+            lastTap_.CancelWorldPointer(context.sample.pointer);
         return Result<void>::Success();
     }
 
@@ -212,6 +218,10 @@ namespace Horo::Runtime::Ui {
         auto &result = context.result;
         const auto position = context.position;
         const auto target = contact.capture.Request().route.target;
+        const bool canTap =
+            !contact.panning && !contact.longPressed && !contact.multiTouch && !contact.exceededSlop && hit && hit->element == target;
+        if (!canTap)
+            lastTap_.CancelWorldPointer(context.sample.pointer);
         if (contact.dragging && hit) {
             const auto *policy = Policy(hit->element);
             if (policy && policy->dropTarget) {
@@ -219,8 +229,7 @@ namespace Horo::Runtime::Ui {
                 if (const auto emitted = Emit(environment, hit->element, gesture, position, nextSequence, result); emitted.HasError())
                     return Result<void>::Failure(emitted.ErrorValue());
             }
-        } else if (!contact.panning && !contact.longPressed && !contact.multiTouch && !contact.exceededSlop && hit &&
-                   hit->element == target) {
+        } else if (canTap) {
             if (const auto tapped = TapContact(contact, gesture, context); tapped.HasError())
                 return tapped;
         }

@@ -30,6 +30,7 @@ namespace Horo::Physics::Detail {
                                        admitted, not during fallible cold staging. */
         std::shared_ptr<PhysicsStateRestoreCandidate::Impl> restoreControl;
         PhysicsStateSnapshotLease pendingSnapshot;
+        PhysicsPublishedTick pendingTick; /**< Final candidate publication, including any private resimulation. */
         CancellationToken restoreCancellation;
         CanonicalWorldHandle pendingNative;
         std::uint64_t pendingPublicationRevision{};

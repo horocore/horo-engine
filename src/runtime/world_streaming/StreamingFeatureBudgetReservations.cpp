@@ -62,6 +62,8 @@ namespace Horo::WorldStreaming {
         try {
             ledger.entries_.reserve(config.runtime.schedulerLimits.concurrentOperations);
             ledger.chargeSlices_.reserve(config.sharedEntries);
+            ledger.claimLimit_ = config.sharedEntries;
+            ledger.claims_.reserve(config.sharedEntries);
         } catch (const std::bad_alloc &) {
             return Failure<StreamingFeatureBudgetReservations>(FeatureBudgetCapacityExceeded);
         } catch (const std::length_error &) {
@@ -200,10 +202,82 @@ namespace Horo::WorldStreaming {
         const auto index = Find(reservation);
         if (index.HasError())
             return Result<void>::Failure(index.ErrorValue());
+        if (std::ranges::find(claims_, reservation, &StreamingSharedPeakClaim::reservation) != claims_.end())
+            return Failure<void>(FeatureBudgetLifecycleUnavailable);
         if (const auto released = runtime_.Scheduler().Release(reservation.scheduler); released.HasError())
             return released;
         Apply(entries_[index.Value()].remaining, true);
         entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(index.Value()));
+        Publish();
+        return Result<void>::Success();
+    }
+
+    /** @copydoc StreamingFeatureBudgetReservations::ClaimSharedPeak */
+    Result<StreamingSharedPeakClaim> StreamingFeatureBudgetReservations::ClaimSharedPeak(
+        const StreamingFeatureBudgetContext &context, const StreamingFeatureBudgetReservation &reservation,
+        const StreamingBudgetFeature feature, const SharedAssetKey &key, const StreamingBudgetAmounts &cost) {
+        if (const auto valid = Validate(context); valid.HasError())
+            return Result<StreamingSharedPeakClaim>::Failure(valid.ErrorValue());
+        const auto featureIndex = static_cast<std::size_t>(feature);
+        if (featureIndex >= StreamingBudgetFeatureCount)
+            return Failure<StreamingSharedPeakClaim>(FeatureBudgetUnsupported);
+        if (!key.IsValid() || cost.IsZero())
+            return Failure<StreamingSharedPeakClaim>(FeatureBudgetInvalid);
+        const auto index = Find(reservation, true);
+        if (index.HasError())
+            return Result<StreamingSharedPeakClaim>::Failure(index.ErrorValue());
+        if (claims_.size() == claimLimit_)
+            return Failure<StreamingSharedPeakClaim>(FeatureBudgetCapacityExceeded);
+        const auto existing = shared_.Inspect(key);
+        if (existing.HasError())
+            return Result<StreamingSharedPeakClaim>::Failure(existing.ErrorValue());
+        if (existing.Value() || std::ranges::find(claims_, key, &StreamingSharedPeakClaim::key) != claims_.end())
+            return Failure<StreamingSharedPeakClaim>(SharedAssetConflict);
+        auto &remaining = entries_[index.Value()].remaining[featureIndex];
+        if (const auto valid = ValidateTransfer(true, cost, cost, remaining); valid.HasError())
+            return Result<StreamingSharedPeakClaim>::Failure(valid.ErrorValue());
+        ConsumePeak(remaining, used_[featureIndex], cost, true);
+        claims_.push_back({reservation, feature, key, cost, revision_});
+        Publish();
+        return Result<StreamingSharedPeakClaim>::Success(claims_.back());
+    }
+
+    /** @copydoc StreamingFeatureBudgetReservations::RealizeClaimedPeak */
+    Result<SharedAssetLease> StreamingFeatureBudgetReservations::RealizeClaimedPeak(const StreamingFeatureBudgetContext &context,
+                                                                                    const StreamingSharedPeakClaim &claim) {
+        if (const auto valid = Validate(context); valid.HasError())
+            return Result<SharedAssetLease>::Failure(valid.ErrorValue());
+        const auto pending = std::ranges::find(claims_, claim);
+        if (pending == claims_.end())
+            return Failure<SharedAssetLease>(FeatureBudgetStale);
+        if (const auto index = Find(claim.reservation, true); index.HasError())
+            return Result<SharedAssetLease>::Failure(index.ErrorValue());
+        const auto &fence = claim.reservation.scheduler.operation.fence;
+        const auto lease = shared_.Acquire(claim.key, claim.cost, {fence, std::nullopt}, fence);
+        if (lease.HasError())
+            return lease;
+        chargeSlices_.push_back({lease.Value().charge, claim.feature});
+        claims_.erase(pending);
+        Publish();
+        return lease;
+    }
+
+    /** @copydoc StreamingFeatureBudgetReservations::ReturnSharedPeak */
+    Result<void> StreamingFeatureBudgetReservations::ReturnSharedPeak(const StreamingFeatureBudgetContext &context,
+                                                                     const StreamingSharedPeakClaim &claim) {
+        if (const auto valid = Validate(context); valid.HasError())
+            return valid;
+        const auto pending = std::ranges::find(claims_, claim);
+        if (pending == claims_.end())
+            return Failure<void>(FeatureBudgetStale);
+        const auto index = Find(claim.reservation);
+        if (index.HasError())
+            return Result<void>::Failure(index.ErrorValue());
+        // Claims never leave aggregate usage, so growth cannot consume the held portion or overflow its return.
+        auto &remaining = entries_[index.Value()].remaining[static_cast<std::size_t>(claim.feature)];
+        for (const auto &amount : claim.cost.Entries())
+            remaining[static_cast<std::size_t>(amount.dimension)] += amount.value;
+        claims_.erase(pending);
         Publish();
         return Result<void>::Success();
     }
@@ -223,6 +297,8 @@ namespace Horo::WorldStreaming {
             return Result<SharedAssetLease>::Failure(index.ErrorValue());
         if (consumer.fence != reservation.scheduler.operation.fence)
             return Failure<SharedAssetLease>(FeatureBudgetStale);
+        if (std::ranges::find(claims_, key, &StreamingSharedPeakClaim::key) != claims_.end())
+            return Failure<SharedAssetLease>(SharedAssetConflict);
         const auto existing = shared_.Inspect(key);
         if (existing.HasError())
             return Result<SharedAssetLease>::Failure(existing.ErrorValue());

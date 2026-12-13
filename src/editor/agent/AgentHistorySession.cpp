@@ -1,8 +1,10 @@
 #include "AgentHistorySession.h"
 
+#include "Horo/Foundation/JobAdmission.h"
 #include "Horo/Foundation/JobSystem.h"
 
 #include <limits>
+#include <new>
 
 namespace Horo::Agent {
     namespace {
@@ -14,6 +16,7 @@ namespace Horo::Agent {
         struct Selection final {
             std::optional<AgentHistoryProject> project;
             AgentHistoryProjectRevision revision;
+            std::uint64_t archiveBeforeUnixSeconds{};
         };
 
         struct Display final {
@@ -98,6 +101,15 @@ namespace Horo::Agent {
                 auto opened = AgentConversationStore::Open(files, root, id, filter, limits);
                 if (stop.IsCancellationRequested())
                     return JobCancelled();
+                if (selection.archiveBeforeUnixSeconds != 0) {
+                    try {
+                        static_cast<void>(opened.ArchiveBefore(selection.archiveBeforeUnixSeconds));
+                    } catch (const std::bad_alloc &) {
+                        // Archiving is optional. Keep the last accepted view available.
+                    }
+                    if (stop.IsCancellationRequested())
+                        return JobCancelled();
+                }
                 display = CaptureDisplay(opened);
                 store.emplace(std::move(opened));
                 return Result<void>::Success();
@@ -189,7 +201,7 @@ namespace Horo::Agent {
             if (submitted.HasError()) {
                 retryAt = std::chrono::steady_clock::now() + AdmissionRetry;
                 if (desired->project)
-                    phase = Phase::Settled;
+                    phase = IsJobAdmissionPressure(submitted.ErrorValue()) ? Phase::Opening : Phase::Settled;
                 return;
             }
             if (desired->project)
@@ -276,7 +288,7 @@ namespace Horo::Agent {
     }
 
     /** @copydoc AgentHistorySession::SelectProject */
-    void AgentHistorySession::SelectProject(std::optional<AgentHistoryProject> project) {
+    void AgentHistorySession::SelectProject(std::optional<AgentHistoryProject> project, const AgentHistoryArchivePolicy archive) {
         auto &owner = *state_;
         if (owner.shutdown || (owner.desired ? owner.desired->project == project : !project))
             return;
@@ -284,7 +296,10 @@ namespace Horo::Agent {
             project.reset();
         else
             ++owner.lastRevision;
-        owner.desired = std::make_shared<const Selection>(Selection{std::move(project), {owner.lastRevision}});
+        constexpr auto SecondsPerDay = static_cast<std::uint64_t>(std::chrono::seconds{std::chrono::days{1}}.count());
+        const auto idleSeconds = archive.idleDays * SecondsPerDay;
+        const auto cutoff = idleSeconds != 0 && archive.nowUnixSeconds > idleSeconds ? archive.nowUnixSeconds - idleSeconds : 0;
+        owner.desired = std::make_shared<const Selection>(Selection{std::move(project), {owner.lastRevision}, cutoff});
         owner.phase = owner.desired->project ? Phase::Opening : Phase::NoProject;
         owner.display = {};
         owner.mutation.reset();
@@ -360,9 +375,10 @@ namespace Horo::Agent {
 
     /** @copydoc AgentHistorySession::SetArchived */
     Result<AgentHistoryOperationId> AgentHistorySession::SetArchived(const AgentHistoryProjectRevision project,
-                                                                     const AgentConversationId conversation, const bool archived) {
-        return state_->SubmitConversation(project, [conversation, archived](AgentConversationStore &store) {
-            return MutationOutcome(store.SetArchived(conversation, archived));
+                                                                     const AgentConversationId conversation, const bool archived,
+                                                                     const std::uint64_t nowUnixSeconds) {
+        return state_->SubmitConversation(project, [conversation, archived, nowUnixSeconds](AgentConversationStore &store) {
+            return MutationOutcome(store.SetArchived(conversation, archived, nowUnixSeconds));
         });
     }
 
@@ -401,24 +417,24 @@ namespace Horo::Agent {
         owner.mutation.reset();
         owner.desired.reset();
         owner.settled.reset();
+        bool quiescent = !owner.flight;
         if (owner.flight) {
-            static_cast<void>(owner.flight->job.RequestCancel());
-            static_cast<void>(owner.flight->job.Wait());
+            const auto &job = owner.flight->job;
+            try {
+                static_cast<void>(job.RequestCancel());
+                quiescent = job.Wait().HasValue();
+                if (!quiescent) {
+                    // A cancelled or failed job is terminal too. A failed wait may still leave the job running.
+                    const auto snapshot = job.Snapshot();
+                    quiescent = snapshot && snapshot->terminalResult.has_value();
+                }
+            } catch (...) {
+                // If quiescence cannot be confirmed, the outstanding job retains its worker and store.
+            }
             owner.flight.reset();
         }
-        if (owner.worker->store) {
-            try {
-                auto close = owner.jobs.SubmitResult({.priority = JobPriority::Background, .resource = JobResource::Io},
-                                                     [worker = owner.worker](const CancellationToken &) {
-                    worker->store.reset();
-                    return Result<void>::Success();
-                });
-                if (close.HasValue())
-                    static_cast<void>(close.Value().Wait());
-            } catch (const std::bad_alloc &) {
-                // The quiescent store can release its native lock on this cold boundary if the worker cannot be reached.
-            }
-        }
+        if (quiescent)
+            owner.worker->store.reset();
         owner.worker.reset();
     }
 }  // namespace Horo::Agent

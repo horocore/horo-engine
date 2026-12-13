@@ -1,11 +1,15 @@
 #include "Horo/XR/XRActionBindings.h"
 
+#include "XRBindingValidation.h"
+
 #include <algorithm>
 #include <limits>
 #include <memory>
 
 namespace Horo::XR {
     namespace {
+        using BindingInternal::Controller;
+
         /** @brief Creates a stable XR diagnostic while preserving actionable binding context. */
         Result<void> Invalid(const char *message) {
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid, message));
@@ -14,11 +18,6 @@ namespace Horo::XR {
         /** @brief Rejects semantic conflicts and incompatible persisted overrides. */
         Result<void> Incompatible(const char *message) {
             return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, message));
-        }
-
-        /** @brief Restricts this initial binding contract to explicit controller roles. */
-        bool Controller(const XRTrackedDeviceRole role) noexcept {
-            return role == XRTrackedDeviceRole::LeftController || role == XRTrackedDeviceRole::RightController;
         }
 
         /** @brief Checks the existing canonical Input action value vocabulary. */
@@ -55,8 +54,7 @@ namespace Horo::XR {
 
         /** @brief Checks finite product action contracts and native grouping limits. */
         Result<void> ValidateActions(const XRActionBindingSchema &schema) {
-            std::array<XRActionSetId, XRActionBindingLimits::MaximumSets> sets{};
-            std::size_t setCount = 0;
+            BindingInternal::SetBudget sets;
             for (std::size_t index = 0; index < schema.actions.size(); ++index) {
                 const auto &action = schema.actions[index];
                 if (const auto registered = std::ranges::find(schema.registeredActions, action.action, &Input::ActionDescriptor::id);
@@ -65,27 +63,22 @@ namespace Horo::XR {
                     std::ranges::count(schema.registeredActions, action.action, &Input::ActionDescriptor::id) != 1)
                     return Incompatible(
                         "XR action metadata must match one exact registered Input action; Input remains the semantic authority.");
-                if (!action.action.IsValid() || !action.context.IsValid() || action.set.value == 0 || !Controller(action.role) ||
-                    !ValueType(action.valueType) || action.action.Value().size() > XRActionBindingLimits::MaximumNameBytes ||
-                    action.context.Value().size() > XRActionBindingLimits::MaximumNameBytes)
+                if (!BindingInternal::ValidNames(action.action, action.context) || action.set.value == 0 || !Controller(action.role) ||
+                    !ValueType(action.valueType))
                     return Invalid(
-                        "XR actions require registered bounded action/context identities, controller roles and supported value types.");
+                        "XR actions require bounded UTF-8 action and context IDs, controller roles and supported value types.");
                 if (std::ranges::find(schema.actions.first(index), action.action, &XRActionDeclaration::action) !=
                     schema.actions.first(index).end())
                     return Incompatible("XR semantic action declarations must be unique; declare one explicit controller role per action.");
-                if (std::find(sets.begin(), sets.begin() + setCount, action.set) == sets.begin() + setCount) {
-                    if (setCount == sets.size())
-                        return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded, "XR action-set capacity exceeded."));
-                    sets[setCount++] = action.set;
-                }
+                if (!sets.Admit(action.set))
+                    return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded, "XR action-set capacity exceeded."));
             }
             return Result<void>::Success();
         }
 
         /** @brief Checks exact catalog identities and duplicate profile/role/control facts. */
         Result<void> ValidateCatalog(const std::span<const XRProfileControl> catalog) {
-            std::array<XRInteractionProfileId, XRActionBindingLimits::MaximumProfiles> profiles{};
-            std::size_t profileCount = 0;
+            BindingInternal::ProfileBudget profiles;
             for (std::size_t index = 0; index < catalog.size(); ++index) {
                 const auto &control = catalog[index];
                 if (control.profile.value == 0 || control.control.value == 0 || !Controller(control.role) || !ValueType(control.valueType))
@@ -94,11 +87,8 @@ namespace Horo::XR {
                     return previous.profile == control.profile && previous.control == control.control && previous.role == control.role;
                 }))
                     return Incompatible("XR catalog contains duplicate profile/role/control facts.");
-                if (std::find(profiles.begin(), profiles.begin() + profileCount, control.profile) == profiles.begin() + profileCount) {
-                    if (profileCount == profiles.size())
-                        return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded, "XR interaction-profile capacity exceeded."));
-                    profiles[profileCount++] = control.profile;
-                }
+                if (!profiles.Admit(control.profile))
+                    return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded, "XR interaction-profile capacity exceeded."));
             }
             return Result<void>::Success();
         }
@@ -241,9 +231,7 @@ namespace Horo::XR {
                                                                   "compatible generic fallback or repair bindings."));
                 continue;
             }
-            if (std::ranges::any_of(result.bindings, [&](const XRResolvedActionBinding &previous) {
-                return previous.context == binding->context && previous.role == binding->role && previous.control == binding->control;
-            }))
+            if (BindingInternal::Conflicts(result.bindings, *binding))
                 return Result<XRResolvedActionBindings>::Failure(
                     MakeError(XRErrors::OperationIncompatible, "XR actions in the same Input context conflict on one physical control."));
             result.bindings.push_back(std::move(*binding));
@@ -263,13 +251,22 @@ namespace Horo::XR {
         Shutdown();
     }
 
+    /** @copydoc XRActionBindingCoordinator::IsOwnerThread */
+    bool XRActionBindingCoordinator::IsOwnerThread() const noexcept {
+        return owner_ == std::this_thread::get_id();
+    }
+
     /** @copydoc XRActionBindingCoordinator::Update */
     Result<void> XRActionBindingCoordinator::Update(const XRSessionId &session, const XRActionBindingSchema &schema,
                                                     const std::span<const XRProfileControl> catalog,
                                                     const std::span<const XRActiveInteractionProfile> profiles,
                                                     const std::span<const XRActionBindingOverride> overrides) {
+        if (!IsOwnerThread())
+            return Incompatible("Update XR bindings on the coordinator's creating thread.");
         if (auto valid = ValidateXRSession(session, session_); valid.HasError())
             return valid;
+        if (neutralizing_)
+            return Result<void>::Failure(MakeError(XRErrors::OperationIncompatible, "XR bindings are still being neutralized."));
         try {
             auto candidate = ResolveXRActionBindings(schema, catalog, profiles, overrides);
             if (candidate.HasError()) {
@@ -280,6 +277,8 @@ namespace Horo::XR {
             if (current_ && *current_ == candidate.Value() && profiles_ == canonical)
                 return Result<void>::Success();
             Retire();
+            if (!session_.IsValid())
+                return Result<void>::Failure(MakeError(XRErrors::IdentityStale, "XR binding owner shut down during neutralization."));
             if (revision_ == std::numeric_limits<std::uint64_t>::max())
                 return Result<void>::Failure(MakeError(XRErrors::CapacityExceeded, "XR binding revision exhausted; replace the session."));
             ++revision_;
@@ -294,29 +293,35 @@ namespace Horo::XR {
 
     /** @copydoc XRActionBindingCoordinator::Current */
     const XRResolvedActionBindings *XRActionBindingCoordinator::Current() const noexcept {
-        return current_ ? &*current_ : nullptr;
+        return IsOwnerThread() && current_ ? &*current_ : nullptr;
     }
 
     /** @copydoc XRActionBindingCoordinator::Revision */
     std::uint64_t XRActionBindingCoordinator::Revision() const noexcept {
-        return revision_;
+        return IsOwnerThread() ? revision_ : 0;
     }
 
     /** @copydoc XRActionBindingCoordinator::Session */
     const XRSessionId &XRActionBindingCoordinator::Session() const noexcept {
-        return session_;
+        static constexpr XRSessionId unavailable{};
+        return IsOwnerThread() ? session_ : unavailable;
     }
 
-    /** @brief Commits neutral Input state before dropping the previous publication. */
+    /** @brief Withdraws the old plan before the owner can reenter and retire it again. */
     void XRActionBindingCoordinator::Retire() noexcept {
-        if (current_) {
-            neutralizer_->Neutralize(session_, revision_);
-            current_.reset();
-        }
+        if (!current_)
+            return;
+        const auto retiredSession = session_;
+        current_.reset();
+        neutralizing_ = true;
+        neutralizer_->Neutralize(retiredSession, revision_);
+        neutralizing_ = false;
     }
 
     /** @copydoc XRActionBindingCoordinator::Shutdown */
     void XRActionBindingCoordinator::Shutdown() noexcept {
+        if (!IsOwnerThread())
+            return;
         Retire();
         session_ = {};
     }

@@ -366,7 +366,8 @@ namespace Horo::Physics {
                 return Result<std::unique_ptr<Runtime::SceneActivationCandidate>>::Failure(builtPlan.ErrorValue());
             Detail::PhysicsScenePlan plan = std::move(builtPlan).Value();
             const PhysicsSceneActivationEvidence evidence = authority_->Capture();
-            if ((!plan.bodies.empty() || !plan.characters.empty()) && settings_.simulation.schema &&
+            // Even an initially empty solver installs the project schema for queries and later structural additions.
+            if (runtime_->Mode() == PhysicsRuntimeMode::Canonical && settings_.simulation.schema &&
                 settings_.simulation.generation != evidence.collisionFilterGeneration)
                 return Result<std::unique_ptr<Runtime::SceneActivationCandidate>>::Failure(
                     MakeError(PhysicsErrors::QuerySnapshotStale,

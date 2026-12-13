@@ -47,6 +47,7 @@ namespace Horo::Editor {
         std::shared_ptr<const Prefab::PrefabDocument> draft;
         Prefab::PrefabLimitProfile limits;
         std::shared_ptr<const PrefabExternalComparison> previous;
+        std::uint64_t observation{};
     };
 
     /** @brief Reads and compares a bounded exact disk source on the existing project I/O lane. */
@@ -149,8 +150,8 @@ namespace Horo::Editor {
                                                                   const ProjectMutationCoordinator &mutations, DurableFileSystem &files);
         /** @brief Observes external bytes without changing source/history. @return Capture result. */
         [[nodiscard]] Result<void> InspectExternal();
-        /** @brief Captures read-only observation inputs from the current owner without any filesystem work. */
-        [[nodiscard]] PrefabExternalInspection CaptureExternalInspection() const;
+        /** @brief Supersedes earlier inspections and captures immutable inputs without filesystem work. */
+        [[nodiscard]] PrefabExternalInspection CaptureExternalInspection();
         /** @brief Adopts current external evidence without changing draft, saved state or history. */
         [[nodiscard]] bool ObserveExternal(const PrefabExternalInspection &request,
                                            std::shared_ptr<const PrefabExternalComparison> comparison);
@@ -297,5 +298,6 @@ namespace Horo::Editor {
         bool keepExternalDraft_{};
         bool closed_{};
         bool busy_{};
+        std::uint64_t externalObservation_{};
     };
 }  // namespace Horo::Editor

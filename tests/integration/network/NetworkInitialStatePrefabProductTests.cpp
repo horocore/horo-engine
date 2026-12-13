@@ -110,29 +110,43 @@ namespace Horo::Network {
                                                                           std::uint64_t, const NetworkStateUpdatePolicy &) override {
                 ++captures;
                 REQUIRE(cohort.size() == 3);
+                if (transfer) {
+                    auto successor = cohort.front();
+                    successor.revision = ReplicationRoleRevision::Create(93).Value();
+                    successor.autonomousOwner = NetworkPeerId::Create(9).Value();
+                    NetworkStateUpdateBatch batch{tick};
+                    batch.ownershipChange = NetworkOwnershipChange{NetworkPeerId::Create(recipient).Value(), generation, successor};
+                    return Result<std::optional<NetworkStateUpdateBatch>>::Success(std::move(batch));
+                }
                 const auto &descriptor = world.Descriptor();
-                const auto &mapping = world.Mapping().Entries().front();
-                REQUIRE(cohort.front().object == mapping.object);
                 const auto read =
                     lifecycle.AcquireCaptureRead({descriptor.scene, descriptor.session, Runtime::RuntimePhase::NetworkFlush, tick}).Value();
-                auto source = std::make_shared<CaptureTestSupport::Owner>();
-                source->Commit(tick, translationX);
-                const std::array targets{ReplicationCaptureTarget{mapping, source}};
+                std::vector<ReplicationCaptureTarget> targets;
+                REQUIRE(recordCount <= cohort.size());
+                for (const auto &mapping : world.Mapping().Entries().first(recordCount)) {
+                    auto source = std::make_shared<CaptureTestSupport::Owner>();
+                    source->Commit(tick, translationX);
+                    targets.push_back({mapping, std::move(source)});
+                }
                 ReplicationCaptureLimits limits;
                 limits.publicationMode = ReplicationCapturePublicationMode::ExactCommit;
                 auto capture = ReplicationStateCapture::Prepare(read, registry, targets, limits).Value();
-                REQUIRE(capture->CaptureAtCommit(read, tick).Value().published == 1);
-                auto ownership = cohort.front();
-                if (wrongRevision)
-                    ownership.revision = ReplicationRoleRevision::Create(93).Value();
-                const auto role =
-                    ProjectInitialReplicationRole(ownership, mapping, descriptor.session, NetworkPeerId::Create(recipient).Value());
-                REQUIRE(role.HasValue());
-                auto codec = ReplicationStateCodec::Create(registry, role.Value(), ReplicationRecordKind::Update, generation).Value();
-                auto encoded = codec->Encode(capture->Latest(mapping.object).Value());
-                REQUIRE(encoded.HasValue());
+                REQUIRE(capture->CaptureAtCommit(read, tick).Value().published == targets.size());
                 NetworkStateUpdateBatch batch{tick};
-                batch.records.emplace_back(std::move(encoded).Value());
+                for (const auto &target : targets) {
+                    const auto &mapping = target.object;
+                    auto ownership = cohort[batch.records.size()];
+                    REQUIRE(ownership.object == mapping.object);
+                    if (wrongRevision)
+                        ownership.revision = ReplicationRoleRevision::Create(93).Value();
+                    const auto role =
+                        ProjectInitialReplicationRole(ownership, mapping, descriptor.session, NetworkPeerId::Create(recipient).Value());
+                    REQUIRE(role.HasValue());
+                    auto codec = ReplicationStateCodec::Create(registry, role.Value(), ReplicationRecordKind::Update, generation).Value();
+                    auto encoded = codec->Encode(capture->Latest(mapping.object).Value());
+                    REQUIRE(encoded.HasValue());
+                    batch.records.emplace_back(std::move(encoded).Value());
+                }
                 return Result<std::optional<NetworkStateUpdateBatch>>::Success(std::move(batch));
             }
 
@@ -148,7 +162,9 @@ namespace Horo::Network {
             std::uint64_t generation{1};
             double translationX{18.25};
             std::size_t captures{};
+            std::size_t recordCount{1};
             bool wrongRevision{};
+            bool transfer{};
         };
 
         /** @brief Keeps the cooked template and actual headless replica resources alive through shutdown. */
@@ -278,7 +294,8 @@ namespace Horo::Network {
                 peer = ModeBindingTests::Negotiating(ConnectionHandle::Create(3, 1).Value(), Session(8));
                 const auto &updates = setup.policy.stateUpdates;
                 ModeBindingTests::CompleteAdmission(peer, Session(8), setup.policy.initialState->feature,
-                                                    updates ? updates->feature : ProtocolFeatureId{});
+                                                    updates ? updates->feature : ProtocolFeatureId{},
+                                                    updates ? updates->ownershipFeature : ProtocolFeatureId{});
                 REQUIRE(owner->BindPeer(AdmissionEndpoint::Server, peer, Session(8), AdmissionTick).HasValue());
                 wire_.RegisterClient(peer);
             }
@@ -299,7 +316,7 @@ namespace Horo::Network {
                 REQUIRE(owner->Flush(now).HasValue());
             }
 
-            const ModeBindingTests::RecordingTransport &Transport() const {
+            ModeBindingTests::RecordingTransport &Transport() {
                 return wire_.transport;
             }
 
@@ -372,8 +389,14 @@ namespace Horo::Network {
             std::unique_ptr<NetworkProductHost> host;
             std::shared_ptr<PeerSessionLifecycle> peer{ModeBindingTests::Negotiating(Connection(), Session())};
 
-            explicit NonemptyInitialProduct(const std::shared_ptr<INetworkStateUpdateHost> &authorityUpdates = {})
-                : setup(InitialProductTestSupport::InitialSetup(fields, authorityUpdates)), remote(setup, resources, *definition) {
+            explicit NonemptyInitialProduct(const std::shared_ptr<SnapshotFieldPublisher> &authorityUpdates = {}, bool changes = false)
+                : setup([&] {
+                      auto configured = InitialProductTestSupport::InitialSetup(fields, authorityUpdates, changes);
+                      if (authorityUpdates)
+                          configured.policy.stateUpdates->maximumBytesPerTick *= authorityUpdates->recordCount;
+                      return configured;
+                  }()),
+                  remote(setup, resources, *definition) {
                 owners->worldSetup = setup;
                 owners->worldSetup.initialStateHost = initialSceneState;
                 if (setup.policy.stateUpdates)
@@ -386,7 +409,8 @@ namespace Horo::Network {
                 REQUIRE(host->RunFrame().HasValue());
                 const auto &updates = setup.policy.stateUpdates;
                 ModeBindingTests::CompleteAdmission(peer, Session(), setup.policy.initialState->feature,
-                                                    updates ? updates->feature : ProtocolFeatureId{});
+                                                    updates ? updates->feature : ProtocolFeatureId{},
+                                                    updates ? updates->ownershipFeature : ProtocolFeatureId{});
                 REQUIRE(peer->Authentication());
                 codec->expected = *peer->Authentication();
                 REQUIRE(owners->sessions->OnSessionActivated(AdmissionEndpoint::Client, peer, Session(), AdmissionTick).HasValue());
@@ -571,6 +595,240 @@ namespace Horo::Network {
             product.ConfirmFields();
             product.ReplaceWorld(lastField);
         }
+    }
+
+    TEST_CASE("Ownership control requires a distinct feature selected on the exact connection", "[integration][network][handoff]") {
+        NetworkModePlan plan;
+        plan.mode = NetworkProjectRole::DedicatedServer;
+        plan.hostGeneration = 1;
+        plan.protocolVersion = {1, 0};
+        plan.worlds[0] = {NetworkModeWorldKind::AuthorityServer, ServerScene};
+        plan.worldCount = 1;
+        auto setup = InitialProductTestSupport::InitialSetup(std::make_shared<InitialFieldOwners>(),
+                                                             std::make_shared<SnapshotFieldPublisher>(), true);
+        auto &route = *setup.policy.stateUpdates;
+        SECTION("An existing feature cannot be silently repurposed") {
+            for (const auto feature : {setup.policy.feature, setup.policy.initialState->feature, route.feature}) {
+                route.ownershipFeature = feature;
+                TestSupport::RequireError(NetworkWorldBindingController::Create(plan, setup), NetworkErrors::AdmissionPolicyInvalid);
+            }
+        }
+        SECTION("A legacy peer with full Updates does not admit ownership changes") {
+            const auto generation = Session(8);
+            auto peer = ModeBindingTests::Negotiating(ConnectionHandle::Create(3, 1).Value(), generation);
+            ModeBindingTests::CompleteAdmission(peer, generation, setup.policy.initialState->feature, route.feature);
+            auto owner = NetworkWorldBindingController::Create(plan, setup).Value();
+            TestSupport::RequireError(owner->BindPeer(AdmissionEndpoint::Server, peer, generation, AdmissionTick),
+                                      NetworkErrors::ReplicationDescriptorIncompatible);
+            route.ownershipFeature = {};
+            auto legacy = NetworkWorldBindingController::Create(plan, setup).Value();
+            REQUIRE(legacy->BindPeer(AdmissionEndpoint::Server, peer, generation, AdmissionTick).HasValue());
+        }
+    }
+
+    TEST_CASE("Ownership changes fence full snapshots until the client publishes and acknowledges its new role",
+              "[integration][network][mode][replication][handoff]") {
+        if constexpr (!HORO_TEST_PHYSICS_NATIVE)
+            SKIP("Canonical Physics is required for actual product world activation.");
+        auto updates = std::make_shared<SnapshotFieldPublisher>();
+        NonemptyInitialProduct product{updates, true};
+        product.Receive();
+        product.Receive();
+        REQUIRE(product.host->RunFrame().HasValue());
+        for (int index{}; index < 5; ++index)
+            product.Receive();
+        product.WaitForFields();
+        product.ConfirmFields();
+        const auto mapping = product.ReplicaMapping();
+        const auto object = mapping.Mapping().Entries().front().object;
+        const auto session = mapping.Descriptor().session;
+        auto client = product.ClientController();
+        const auto initial = client->InitialClientOwnership(ReplicaScene, session, object).Value();
+        CHECK(client->CurrentClientOwnership(ReplicaScene, session, object).Value() == initial);
+        const auto &sent = product.remote.Transport();
+        auto &server = product.remote;
+        auto &wire = *product.owners->binding;
+        const auto read = [](const auto &transport) {
+            return std::vector<std::byte>(transport.sent.begin(), transport.sent.begin() + transport.size);
+        };
+        server.FlushAt(AdmissionTick + 1);
+        REQUIRE(sent.lastDelivery == DeliveryPolicy::UnreliableUnordered);
+        const auto oldUpdate = read(sent);
+        const auto channel = sent.lastChannel;
+        const InboundMessageContext fromServer{product.peer->Connection(), Session(), product.peer, AdmissionTick};
+        const InboundMessageContext fromClient{server.peer->Connection(), Session(8), server.peer, AdmissionTick + 4};
+        const auto staged = DecodeMessageEnvelope(oldUpdate, *product.setup.codecs).Value();
+        auto snapshotContext = fromServer;
+        snapshotContext.delivery = DeliveryPolicy::UnreliableUnordered;
+        REQUIRE(client->HandleAdmitted(snapshotContext, staged).HasValue());
+        ++updates->tick;
+        updates->transfer = true;
+        server.FlushAt(AdmissionTick + 2);
+        REQUIRE(server.owner->AdmitWorldDispatch(server.peer->Connection(), Session(8), *server.peer, AdmissionTick + 2).HasError());
+        server.FlushAt(AdmissionTick + 3);
+        REQUIRE(sent.lastDelivery == DeliveryPolicy::ReliableOrdered);
+        const auto barrier = read(sent);
+        const auto decoded = DecodeMessageEnvelope(barrier, *product.setup.codecs).Value();
+        REQUIRE(decoded.payload.size() == 104);
+        // Unknown type, wrong predecessor, recipient, descriptor, occurrence or revision cannot replace a live receiver.
+        for (const auto offset : {0U, 3U, 11U, 19U, 27U, 35U, 51U, 59U, 67U, 71U, 79U, 87U}) {
+            auto invalid = decoded;
+            invalid.payload[offset] ^= std::byte{1};
+            CHECK(client->HandleAdmitted(fromServer, invalid).HasError());
+        }
+        auto oldTick = decoded;
+        oldTick.payload[43] = static_cast<std::byte>(AuthorityTick + 1);
+        CHECK(client->HandleAdmitted(fromServer, oldTick).HasError());
+        CHECK(client->CurrentClientOwnership(ReplicaScene, session, object).Value() == initial);
+        CHECK(client->HandleAdmitted(snapshotContext, decoded).HasError());
+        REQUIRE(RemotePublisher::Poll(wire, product.peer->Connection(), barrier).rejectedPackets == 0);
+        CHECK(client->CurrentClientOwnership(ReplicaScene, session, object).HasError());
+        CHECK(client->HandleAdmitted(fromServer, decoded).HasError());
+        CHECK(server.owner->HandleAdmitted(fromClient, decoded).HasError());
+        const std::array replacement{NetworkModeWorld{NetworkModeWorldKind::AuthorityServer, {61}}};
+        TestSupport::RequireError(server.owner->PrepareTravel(replacement, {}), NetworkErrors::ReplicationInitialStatePending);
+        CHECK_FALSE(server.owner->TravelPending());
+        SECTION("A lost handoff receipt times out without reviving the old sender") {
+            const auto deadline = AdmissionTick + 2 + product.setup.maximumPendingTicks;
+            REQUIRE(server.owner->Reconcile(deadline).HasValue());
+            CHECK(server.owner->AdmitWorldDispatch(server.peer->Connection(), Session(8), *server.peer, deadline).HasError());
+            CHECK(server.peer->State() != PeerSessionState::Active);
+        }
+        SECTION("A failed replica preparation leaves the previous Scene values unchanged") {
+            product.codec->expected.reset();
+            product.clock.Advance(Duration::FromNanoseconds(16'666'667));
+            REQUIRE(product.host->RunFrame().HasValue());
+            CHECK(product.AuthoredX() == 7.5F);
+            CHECK(client->CurrentClientOwnership(ReplicaScene, session, object).HasError());
+            CHECK(product.peer->State() != PeerSessionState::Active);
+        }
+        SECTION("Detaching transport during receipt encoding cannot send a stale frame") {
+            product.clock.Advance(Duration::FromNanoseconds(16'666'667));
+            REQUIRE(product.host->RunFrame().HasValue());
+            wire.transport.observeCapabilities = [&] {
+                client->Detach(wire.transport);
+            };
+            wire.transport.size = 0;
+            REQUIRE(client->Flush(AdmissionTick).HasError());
+            wire.transport.observeCapabilities = {};
+            CHECK(wire.transport.size == 0);
+            CHECK(client->CurrentClientOwnership(ReplicaScene, session, object).HasError());
+        }
+        SECTION("A revoked session cannot send a receipt even when negotiation evidence survives") {
+            product.clock.Advance(Duration::FromNanoseconds(16'666'667));
+            REQUIRE(product.host->RunFrame().HasValue());
+            wire.transport.observeCapabilities = [&] {
+                (void)product.peer->FailTransport(product.peer->Connection(), Session(), NetworkFailureKind::TransportUnavailable,
+                                                  AdmissionTick);
+            };
+            wire.transport.size = 0;
+            REQUIRE(client->Flush(AdmissionTick).HasValue());
+            wire.transport.observeCapabilities = {};
+            REQUIRE(product.peer->State() != PeerSessionState::Active);
+            CHECK(wire.transport.size == 0);
+            CHECK(client->CurrentClientOwnership(ReplicaScene, session, object).HasError());
+        }
+        SECTION("Only an exact receipt reopens the sender") {
+            CHECK(product.codec->preparations == 2);
+            CHECK(product.AuthoredX() == 7.5F);
+            updates->transfer = false;
+            ++updates->tick;
+            server.FlushAt(AdmissionTick + 4);
+            REQUIRE(updates->captures == 2);
+            product.clock.Advance(Duration::FromNanoseconds(16'666'667));
+            REQUIRE(product.host->RunFrame().HasValue());
+            CHECK(product.codec->preparations == 3);
+            CHECK(product.AuthoredX() == 7.5F);
+            CHECK(client->InitialClientOwnership(ReplicaScene, session, object).Value() == initial);
+            REQUIRE(client->Flush(AdmissionTick).HasValue());
+            const auto current = client->CurrentClientOwnership(ReplicaScene, session, object);
+            REQUIRE(current.HasValue());
+            CHECK(current.Value().revision.Value() == 93);
+            CHECK(current.Value().autonomousOwner == NetworkPeerId::Create(9).Value());
+            const auto receipt = DecodeMessageEnvelope(read(wire.transport), *product.setup.codecs).Value();
+            auto mismatch = receipt;
+            mismatch.payload.back() ^= std::byte{1};
+            CHECK(server.owner->HandleAdmitted(fromClient, mismatch).HasError());
+            CHECK(server.owner->AdmitWorldDispatch(server.peer->Connection(), Session(8), *server.peer, AdmissionTick + 4).HasError());
+            REQUIRE(server.AcceptReceipt(read(wire.transport)).rejectedPackets == 0);
+            CHECK(server.owner->HandleAdmitted(fromClient, receipt).HasError());
+            CHECK(client->HandleAdmitted(fromServer, decoded).HasError());
+            REQUIRE(server.owner->AdmitWorldDispatch(server.peer->Connection(), Session(8), *server.peer, AdmissionTick + 4).HasValue());
+            server.FlushAt(AdmissionTick + 5);
+            REQUIRE(sent.lastDelivery == DeliveryPolicy::UnreliableUnordered);
+            const auto delivered = RemotePublisher::Poll(wire, product.peer->Connection(), read(sent), channel, sent.lastDelivery);
+            REQUIRE(delivered.rejectedPackets == 0);
+            product.clock.Advance(Duration::FromNanoseconds(16'666'667));
+            REQUIRE(product.host->RunFrame().HasValue());
+            CHECK(product.AuthoredX() == 18.25F);
+            CHECK(client->HandleAdmitted(snapshotContext, staged).HasError());
+        }
+    }
+
+    TEST_CASE("Session or mapping retirement inside transport callbacks stops further snapshot work",
+              "[integration][network][mode][replication][snapshot-retirement]") {
+        if constexpr (!HORO_TEST_PHYSICS_NATIVE)
+            SKIP("Canonical Physics is required for actual product world activation.");
+        auto updates = std::make_shared<SnapshotFieldPublisher>();
+        updates->recordCount = 2;
+        NonemptyInitialProduct product{updates};
+        product.Receive();
+        product.Receive();
+        REQUIRE(product.host->RunFrame().HasValue());
+        for (int index{}; index < 5; ++index)
+            product.Receive();
+        product.WaitForFields();
+        product.ConfirmFields();
+
+        auto &server = product.remote;
+        auto &transport = server.Transport();
+        const auto retire = [&] {
+            (void)server.peer->FailTransport(server.peer->Connection(), Session(8), NetworkFailureKind::TransportUnavailable,
+                                             AdmissionTick + 1);
+        };
+        std::size_t sends{};
+        transport.observeSend = [&](ConnectionHandle, std::span<const std::byte>) {
+            ++sends;
+        };
+        SECTION("An active session sends both records") {
+            server.FlushAt(AdmissionTick + 1);
+            CHECK(updates->captures == 1);
+            CHECK(sends == 2);
+        }
+        SECTION("Retirement during the capabilities query suppresses capture") {
+            transport.observeCapabilities = retire;
+            server.FlushAt(AdmissionTick + 1);
+            REQUIRE(server.peer->State() != PeerSessionState::Active);
+            CHECK(updates->captures == 0);
+            CHECK(sends == 0);
+        }
+        SECTION("Retirement during the first send suppresses the rest of the batch") {
+            transport.observeSend = [&](ConnectionHandle, std::span<const std::byte>) {
+                if (++sends == 1)
+                    retire();
+            };
+            server.FlushAt(AdmissionTick + 1);
+            REQUIRE(server.peer->State() != PeerSessionState::Active);
+            CHECK(updates->captures == 1);
+            CHECK(sends == 1);
+        }
+        SECTION("Retiring the prefab mapping during the first send suppresses its pending record") {
+            const std::array retired{Runtime::EntityRef{ServerScene, {1, 1}}, Runtime::EntityRef{ServerScene, {3, 1}}};
+            auto removal = server.owner->PrepareAuthorityObjects(ServerScene, {}, retired, {});
+            REQUIRE(removal.HasValue());
+            REQUIRE(removal.Value()->ValidatePublication().HasValue());
+            transport.observeSend = [&](ConnectionHandle, std::span<const std::byte>) {
+                if (++sends == 1)
+                    removal.Value()->Publish();
+            };
+            server.FlushAt(AdmissionTick + 1);
+            REQUIRE(removal.Value()->AfterPublication().HasValue());
+            CHECK(server.peer->State() == PeerSessionState::Active);
+            CHECK(updates->captures == 1);
+            CHECK(sends == 1);
+        }
+        transport.observeCapabilities = {};
+        transport.observeSend = {};
     }
 
     TEST_CASE("Authority sends full snapshots only to the exact acknowledged initial cohort", "[integration][network][mode][replication]") {

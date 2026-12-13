@@ -150,6 +150,7 @@ namespace Horo::Render::Detail {
         RenderGraphResourceId uiPaintNeutral;
         VulkanResourceRuntime *resources{};
         std::thread::id owner;
+        bool shaderFree{false};
         std::vector<VulkanCommandQueue> queues;
         std::vector<VulkanGraphResource> bindings;
         std::vector<VulkanGraphResourceState> states;

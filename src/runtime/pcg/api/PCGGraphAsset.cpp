@@ -8,6 +8,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <new>
 #include <numeric>
 #include <string_view>
 #include <type_traits>
@@ -32,6 +33,12 @@ namespace Horo::PCG {
 
         template <typename Enum> [[nodiscard]] bool IsKnown(const Enum value) noexcept {
             return value < Enum::Count;
+        }
+
+        [[nodiscard]] bool IsCompatibleProfile(const PCGOperationalTier tier, const PCGGenerationMode mode,
+                                               const PCGGraphSourceContext &context) noexcept {
+            return IsKnown(tier) && tier == context.tier && IsKnown(mode) &&
+                   (tier != PCGOperationalTier::Baseline || mode == PCGGenerationMode::Offline);
         }
 
         [[nodiscard]] bool IsValidLimits(const PCGGraphSourceLimits &limits, const PCGTierLimits &tier) noexcept {
@@ -286,6 +293,23 @@ namespace Horo::PCG {
                                                         *inputCount});
         }
 
+        /** @brief Contain host converter failures before handing a bounded candidate to the normal decoder. */
+        [[nodiscard]] Result<std::vector<std::uint8_t>> MigrateSource(const IPCGGraphSourceMigrator &migrator,
+                                                                      const std::span<const std::uint8_t> source,
+                                                                      const PCGGraphSchemaVersion version, const std::size_t maximum) {
+            using Bytes = std::vector<std::uint8_t>;
+            try {
+                auto migrated = migrator.Migrate(source, version, CurrentPCGGraphSchemaVersion, maximum);
+                if (migrated.HasError() || migrated.Value().size() > maximum)
+                    return Failed<Bytes>(PCGErrors::GraphMigrationFailed);
+                return migrated;
+            } catch (const std::bad_alloc &) {
+                return Failed<Bytes>(PCGErrors::GraphSourceCapacityExceeded);
+            } catch (...) {
+                return Failed<Bytes>(PCGErrors::GraphMigrationFailed);
+            }
+        }
+
         [[nodiscard]] Result<PCGGraphAsset> DecodeCurrent(const std::span<const std::uint8_t> source, const PCGGraphSourceContext &context,
                                                           const PCGGraphSourceLimits &limits) {
             ByteReader reader{source};
@@ -293,6 +317,8 @@ namespace Horo::PCG {
             if (header.HasError())
                 return Result<PCGGraphAsset>::Failure(header.ErrorValue());
             const EncodedGraphHeader &decoded = header.Value();
+            if (!IsCompatibleProfile(decoded.tier, decoded.mode, context))
+                return Failed<PCGGraphAsset>(PCGErrors::GraphSourceMalformed);
             if (decoded.nodeCount > limits.maximumNodes || decoded.edgeCount > limits.maximumEdges ||
                 decoded.inputCount > limits.maximumExposedInputs)
                 return Failed<PCGGraphAsset>(PCGErrors::GraphSourceCapacityExceeded);
@@ -351,8 +377,7 @@ namespace Horo::PCG {
             return Failed<PCGGraphAsset>(PCGErrors::GraphSourceCapacityExceeded);
         if (ClassifyPCGGraphSchemaCompatibility(candidate.version) != PCGGraphSchemaCompatibility::Exact)
             return Failed<PCGGraphAsset>(PCGErrors::GraphSourceVersionUnsupported);
-        if (!candidate.generation.IsValid() || !IsKnown(candidate.tier) || candidate.tier != context.tier || !IsKnown(candidate.mode) ||
-            (candidate.tier == PCGOperationalTier::Baseline && candidate.mode != PCGGenerationMode::Offline))
+        if (!candidate.generation.IsValid() || !IsCompatibleProfile(candidate.tier, candidate.mode, context))
             return Failed<PCGGraphAsset>(PCGErrors::GraphSourceMalformed);
 
         auto validation = Detail::ValidateAndCanonicalizeGraph(candidate, context, limits.Value());
@@ -406,9 +431,9 @@ namespace Horo::PCG {
             case MigrationRequired: {
                 if (migrator == nullptr)
                     return Failed<PCGGraphAsset>(PCGErrors::GraphMigrationFailed);
-                auto migrated = migrator->Migrate(source, version.Value(), CurrentPCGGraphSchemaVersion, limits.Value().maximumSourceBytes);
-                if (migrated.HasError() || migrated.Value().size() > limits.Value().maximumSourceBytes)
-                    return Failed<PCGGraphAsset>(PCGErrors::GraphMigrationFailed);
+                auto migrated = MigrateSource(*migrator, source, version.Value(), limits.Value().maximumSourceBytes);
+                if (migrated.HasError())
+                    return Result<PCGGraphAsset>::Failure(std::move(migrated).ErrorValue());
                 if (auto migratedVersion = InspectPCGGraphSchemaVersion(migrated.Value());
                     migratedVersion.HasError() || migratedVersion.Value() != CurrentPCGGraphSchemaVersion)
                     return Failed<PCGGraphAsset>(PCGErrors::GraphMigrationFailed);

@@ -156,7 +156,7 @@ namespace {
         std::shared_ptr<McpLocalTransport> local;
     };
 
-    TEST_CASE("Every numeric inspection query agrees through both authenticated MCP transports", "[unit][editor][mcp][inspection]") {
+    TEST_CASE("Every object inspection query agrees through both authenticated MCP transports", "[unit][editor][mcp][inspection]") {
         const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(FixtureEndpoint());
         const InspectionAdapterPair adapters(endpoint);
         const Json rect{{"minimum", {0, 0}}, {"maximum", {1, 1}}, {"aspect", 1}};
@@ -190,6 +190,217 @@ namespace {
             CHECK(outdated.at("status") == "failed");
             CHECK(outdated["error"]["code"] == "scene_stale");
         }
+    }
+
+    TEST_CASE("Both inspection transports withdraw numeric results when the workspace retires", "[unit][editor][mcp][inspection]") {
+        CancellationSource lifetime;
+        std::shared_ptr<const EditorInspectionCommandEndpoint> endpoint;
+        unsigned reads{};
+        bool detach{};
+        auto fixture = FixtureEndpoint();
+        fixture.lifetime = lifetime.Token();
+        fixture.readGeometry = [&](const ObjectInspectionRequest &request) {
+            ++reads;
+            if (detach)
+                endpoint.reset();
+            else
+                lifetime.RequestCancellation();
+            return ReadFixture<GeometryInspectionPage>(request, InspectedGeometry{.instances = 1, .vertices = 3, .triangles = 1});
+        };
+        endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(std::move(fixture));
+        const InspectionAdapterPair adapters(endpoint);
+        SECTION("the workspace revokes a retained endpoint during the first read") {}
+        SECTION("the workspace releases its last endpoint during the first read") {
+            detach = true;
+        }
+
+        const auto rejected = adapters.Compare("inspect.rendering", {{"objects", {42}}});
+        CHECK(rejected.at("status") == "failed");
+        CHECK(rejected.at("error").at("code") == "mcp.owner_unavailable");
+        CHECK(rejected.at("result").is_null());
+        CHECK(reads == 1);
+    }
+
+    TEST_CASE("Both inspection transports reject results outside the requested object page", "[unit][editor][mcp][inspection]") {
+        ComponentInspectionPage page{.scene = Scene, .records = {{.object = 42}}, .nextOffset = 2};
+        const auto read = [&](const ObjectInspectionRequest &) {
+            return Result<ComponentInspectionPage>::Success(page);
+        };
+        const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{
+            .project = "project-one",
+            .authorizationRevision = 3,
+            .owner = std::this_thread::get_id(),
+            .readComponents = read,
+        });
+        const InspectionAdapterPair adapters(endpoint);
+        const Json query{{"objects", {8, 42, 17}},
+                         {"offset", 1},
+                         {"limit", 1},
+                         {"scene", {{"epoch", Scene.epoch}, {"revision", Scene.revision}}}};
+        const auto valid = adapters.Compare("inspect.components", query);
+        REQUIRE(valid.at("status") == "succeeded");
+        CHECK(valid.at("result").at("nextOffset") == 2);
+
+        SECTION("another scene opening has the same revision") {
+            ++page.scene.epoch;
+        }
+        SECTION("the scene changed during the read") {
+            ++page.scene.revision;
+        }
+        SECTION("a previous page is replayed") {
+            page.records.front().object = 8;
+        }
+        SECTION("a removed object is silently skipped") {
+            page.records.clear();
+        }
+        SECTION("an extra record exceeds the requested limit") {
+            page.records.push_back({.object = 17});
+        }
+        SECTION("the cursor does not advance") {
+            page.nextOffset = 1;
+        }
+        SECTION("the cursor skips an object") {
+            page.nextOffset = 3;
+        }
+        SECTION("the last requested object is silently omitted") {
+            page.nextOffset.reset();
+        }
+
+        const auto rejected = adapters.Compare("inspect.components", query);
+        CHECK(rejected.at("status") == "failed");
+        CHECK(rejected.at("error").at("code") == "mcp.tool_output_invalid");
+        CHECK(rejected.at("result").is_null());
+    }
+
+    TEST_CASE("Viewport inspection requires one complete scoped sample on both transports", "[unit][editor][mcp][inspection]") {
+        const InspectionViewportRect region{{0.25, 0}, {0.75, 1}};
+        VisualInspectionPage page{.scene = Scene,
+                                  .records = {{.object = 42, .regionBounds = region, .largestOverlap = InspectionViewportOverlap{8, 0.5}},
+                                              {.object = 8, .regionBounds = region, .largestOverlap = InspectionViewportOverlap{42, 0.5}}}};
+        const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
+            EditorInspectionCommandEndpoint{.project = "project-one",
+                                            .authorizationRevision = 3,
+                                            .owner = std::this_thread::get_id(),
+                                            .readVisualIssues = [&](const ObjectInspectionRequest &) {
+            return Result<VisualInspectionPage>::Success(page);
+        }});
+        const InspectionAdapterPair adapters(endpoint);
+        const Json query{{"objects", {42, 8}},
+                         {"viewportRegion", {{"minimum", region.minimum}, {"maximum", region.maximum}, {"aspect", 2}}}};
+        REQUIRE(adapters.Compare("inspect.visual_issues", query).at("status") == "succeeded");
+
+        SECTION("a continuation cannot reproduce the original camera") {
+            page.records.pop_back();
+            page.nextOffset = 1;
+        }
+        SECTION("bounds escaped the selected region") {
+            page.records.front().regionBounds->minimum[0] = 0;
+        }
+        SECTION("the overlap belongs to an unrequested object") {
+            page.records.front().largestOverlap->object = 17;
+        }
+        SECTION("an object cannot overlap itself") {
+            page.records.front().largestOverlap->object = 42;
+        }
+        SECTION("an object outside the region cannot report a positive overlap") {
+            page.records.front().regionBounds.reset();
+        }
+        const auto rejected = adapters.Compare("inspect.visual_issues", query);
+        CHECK(rejected.at("status") == "failed");
+        CHECK(rejected.at("error").at("code") == "mcp.tool_output_invalid");
+        CHECK(rejected.at("result").is_null());
+    }
+
+    TEST_CASE("Authored scene snapshot pages agree through both authenticated MCP transports", "[unit][editor][mcp][inspection]") {
+        std::size_t reads{};
+        const auto readScene = [&](const ObjectInspectionRequest &request) {
+            ++reads;
+            CHECK(request.objects.empty());
+            CHECK(request.limit == 1);
+            if (request.offset == 0) {
+                CHECK_FALSE(request.expected);
+                return Result<SceneSnapshotPage>::Success({
+                    .scene = Scene,
+                    .records = {{42, {1, 2, 3}, {0, 0, 1, 0}, {1, 2, 1}}},
+                    .nextOffset = 1,
+                    .dirty = true,
+                });
+            }
+            CHECK(request.offset == 1);
+            REQUIRE(request.expected);
+            if (*request.expected != Scene)
+                return Result<SceneSnapshotPage>::Failure(MakeError(ErrorCodeDescriptor{
+                    .domain = ErrorDomainId{"editor.inspection"},
+                    .code = ErrorCode{"scene_stale"},
+                    .defaultSeverity = ErrorSeverity::Warning,
+                }));
+            return Result<SceneSnapshotPage>::Success({
+                .scene = Scene,
+                .records = {{8, {4, 5, 6}, {0, 0, 0, 1}, {1, 1, 1}}},
+                .dirty = true,
+            });
+        };
+        const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{
+            .project = "project-one",
+            .authorizationRevision = 3,
+            .owner = std::this_thread::get_id(),
+            .readScene = readScene,
+        });
+        const InspectionAdapterPair adapters(endpoint);
+        REQUIRE(adapters.toolCount == 1);
+
+        const auto first = adapters.Compare("scene.snapshot", {{"limit", 1}});
+        REQUIRE(first.at("status") == "succeeded");
+        const auto &page = first.at("result");
+        CHECK(page.at("scene").at("epoch") == Scene.epoch);
+        CHECK(page.at("scene").at("revision") == Scene.revision);
+        CHECK(page.at("dirty") == true);
+        REQUIRE(page.at("records").size() == 1);
+        const auto &record = page.at("records").front();
+        CHECK(record.at("object") == 42);
+        CHECK((record.at("translation") == Json{1, 2, 3}));
+        CHECK((record.at("rotationXYZW") == Json{0, 0, 1, 0}));
+        CHECK((record.at("scale") == Json{1, 2, 1}));
+        CHECK(page.at("nextOffset") == 1);
+
+        Json continuation{{"limit", 1}, {"offset", page.at("nextOffset")}, {"scene", page.at("scene")}};
+        const auto last = adapters.Compare("scene.snapshot", continuation);
+        REQUIRE(last.at("status") == "succeeded");
+        const auto &lastPage = last.at("result");
+        CHECK(lastPage.at("scene") == page.at("scene"));
+        CHECK(lastPage.at("dirty") == true);
+        REQUIRE(lastPage.at("records").size() == 1);
+        CHECK(lastPage.at("records").front().at("object") == 8);
+        CHECK_FALSE(lastPage.contains("nextOffset"));
+
+        continuation["scene"]["revision"] = Scene.revision - 1;
+        const auto stale = adapters.Compare("scene.snapshot", continuation);
+        CHECK(stale.at("status") == "failed");
+        CHECK(stale.at("error").at("code") == "scene_stale");
+        CHECK(stale.at("result").is_null());
+        CHECK(reads == 6);
+    }
+
+    TEST_CASE("Unavailable viewport geometry preserves authored inspection on both MCP transports",
+              "[unit][editor][mcp][inspection]") {
+        auto fixture = FixtureEndpoint();
+        fixture.readGeometry = [](const ObjectInspectionRequest &) {
+            return Result<GeometryInspectionPage>::Failure(MakeError(ErrorCodeDescriptor{
+                .domain = ErrorDomainId{"editor.inspection"}, .code = ErrorCode{"geometry_unavailable"},
+                .defaultSeverity = ErrorSeverity::Warning,
+            }));
+        };
+        const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(std::move(fixture));
+        const InspectionAdapterPair adapters(endpoint);
+        const Json arguments{{"scene", {{"epoch", Scene.epoch}, {"revision", Scene.revision}}}, {"objects", {42}}};
+        const auto unavailable = adapters.Compare("inspect.rendering", arguments);
+        CHECK(unavailable.at("status") == "failed");
+        CHECK(unavailable["error"]["code"] == "geometry_unavailable");
+        CHECK(unavailable.at("result").is_null());
+
+        const auto authored = adapters.Compare("inspect.transforms", arguments);
+        REQUIRE(authored.at("status") == "succeeded");
+        CHECK(authored["result"]["records"][0]["object"] == 42);
     }
 
     TEST_CASE("Scene proposal inspection reports scoped objects without opening a preview", "[mcp][editor][plan]") {

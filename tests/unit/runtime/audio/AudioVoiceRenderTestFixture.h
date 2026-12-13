@@ -101,4 +101,71 @@ namespace Horo::Tests::VoiceRenderFixture {
             REQUIRE(voice->Reconcile().applied);
         }
     };
+
+    /** @brief Host composition uses the production staging, voice executor and mixer in the actual Null callback. */
+    struct NullVoicePort final {
+        AudioVoiceRenderRuntime &voice;
+        MixerGraphRuntime &mixer;
+        AudioCommandStaging &staging;
+        bool rendered{};
+        std::uint64_t callbacks{};
+        std::uint64_t terminals{};
+        std::uint64_t meterWindows{};
+        float firstSample{};
+
+        static Audio::Backend::RenderResult Process(void *context, const Audio::Backend::RenderInvocation &invocation) noexcept {
+            using enum Audio::Backend::RenderDisposition;
+            auto &port = *static_cast<NullVoicePort *>(context);
+            ++port.callbacks;
+            if (invocation.phase != Audio::Backend::RenderPhase::Rendering)
+                return Audio::PlaybackTest::SilentPhase(invocation);
+            AudioCommandRecord record;
+            std::optional<AudioCommandRecord> graph;
+            for (std::uint32_t count = 0; count < 4 && port.staging.TryConsume(record); ++count) {
+                if (std::holds_alternative<AudioSwapGraphCommand>(record.command.payload))
+                    graph = record;
+                else if (port.voice.Apply(record))
+                    return {};
+            }
+            const auto output = port.voice.Render(invocation.output.validFrames);
+            if (output.error) {
+                port.voice.EndBlock();
+                return {};
+            }
+            const std::array inputs{output.input};
+            const auto mixed = port.mixer.Render(Scope, graph ? &*graph : nullptr, inputs, invocation.output);
+            port.voice.EndBlock();  // Acknowledge only after the mixer's final access, not TryConsume.
+            port.terminals += output.terminal;
+            port.meterWindows += mixed.meter.has_value();
+            port.firstSample = invocation.output.planes[0][0];
+            port.rendered = mixed.status == MixerRenderStatus::Rendered && !mixed.commandRejected;
+            return port.rendered ? Audio::Backend::RenderResult{Rendered, AudioCallbackFaultCode::None} : Audio::Backend::RenderResult{};
+        }
+    };
+
+    /** @brief Start a negotiated stereo Null epoch with a single acknowledged silent prime. */
+    inline void StartStereo(Audio::Backend::NullAudioBackend &backend, const AudioDeviceEpoch epoch, NullVoicePort &port) {
+        using namespace Audio;
+        PlaybackTest::Complete(backend, Backend::Enumerate{});
+        PlaybackTest::Complete(backend, Backend::Open{epoch,
+                                                      {epoch.device,
+                                                       {48'000, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo)},
+                                                       {},
+                                                       {16, 16, 16}}});
+        PlaybackTest::Complete(backend, Backend::Start{epoch, {&port, NullVoicePort::Process}});
+        REQUIRE(backend.AdvanceCallback().HasValue());
+        REQUIRE(backend.CommitRendering(epoch).HasValue());
+    }
+
+    /** @brief Confirm a final silent callback and detach the borrowed port before releasing its owners. */
+    inline void StopStereo(Audio::Backend::NullAudioBackend &backend, const AudioDeviceEpoch epoch) {
+        using namespace Audio;
+        const auto quiesce = backend.Begin(Backend::Quiesce{epoch}, {1, 1'000'000'000});
+        REQUIRE(quiesce.HasValue());
+        REQUIRE(backend.AdvanceControl().HasValue());
+        REQUIRE(backend.AdvanceCallback().HasValue());
+        REQUIRE(backend.AcknowledgeCompletion(quiesce.Value()).HasValue());
+        PlaybackTest::Complete(backend, Backend::Stop{epoch});
+        PlaybackTest::Complete(backend, Backend::Close{});
+    }
 }  // namespace Horo::Tests::VoiceRenderFixture

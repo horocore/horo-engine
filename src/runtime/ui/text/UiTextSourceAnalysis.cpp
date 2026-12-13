@@ -1,5 +1,6 @@
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "Horo/Runtime/Ui/UiTextUnicode.h"
+#include "UiTextBreaks.h"
 #include "UiTextShapingInternal.h"
 
 #include <algorithm>
@@ -50,9 +51,7 @@ namespace Horo::Runtime::Ui::TextShapingDetail {
         const auto faces = context.faces;
         for (auto &cluster : clusters) {
             const auto firstScalar = context.scalars[cluster.scalarStart].value;
-            cluster.hardBreak =
-                request.unicode != nullptr && (firstScalar == 0x0A || firstScalar == 0x0D || firstScalar == 0x85 || firstScalar == 0x2028 ||
-                                               firstScalar == 0x2029 || firstScalar == 0x0B || firstScalar == 0x0C);
+            cluster.hardBreak = request.unicode != nullptr && TextDetail::IsMandatoryBreak(static_cast<char32_t>(firstScalar));
             const auto hbScript = DetectClusterScript(unicode, request.script, context.scalars, cluster);
             const auto script = FromHbScript(hbScript);
             if (script.HasError())

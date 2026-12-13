@@ -322,6 +322,50 @@ namespace Horo::UiTemplates {
         CHECK(prepared.Value().Preview().Source().ordinary.Elements().size() == 2);
     }
 
+    TEST_CASE("Template source admission consumes the complete linked document", "[runtime_ui][template][source-boundary]") {
+        const auto catalog = Catalog(Source(1));
+        const std::array leases{UiTemplateCatalogLease{Reference(1), catalog}};
+        const auto encoded = SerializeTemplateDocument(Owner()->Capture());
+        REQUIRE(encoded.HasValue());
+        const auto read = [&](std::string_view input) {
+            return DeserializeTemplateDocument(input, leases, catalog, UiTemplateLimits{});
+        };
+        REQUIRE(read(encoded.Value() + " \n\t").HasValue());
+        auto truncated = encoded.Value();
+        truncated.push_back('\0');
+        CHECK(read(truncated).HasError());
+        truncated += encoded.Value();
+        CHECK(read(truncated).HasError());
+        CHECK(read(encoded.Value()).HasValue());
+    }
+
+    TEST_CASE("Template owner rejects retired schema authority and mismatched catalog leases on reopen",
+              "[runtime_ui][template][catalog-lifetime]") {
+        const auto live = Catalog(Source(1));
+        auto created = UiTemplateCatalog::Create({Source(1)}, live->Schemas(), {});
+        REQUIRE(created.HasValue());
+        auto retiring = std::make_shared<UiTemplateCatalog>(std::move(created).Value());
+        const auto document = Owner()->Capture();
+        const auto saved = SerializeTemplateDocument(document);
+        REQUIRE(saved.HasValue());
+        auto lease = UiTemplateCatalogLease{Reference(1), live};
+        SECTION("retired authoring schemas with a valid linked template") {
+            retiring->Shutdown();
+            const auto closed = DeserializeTemplateDocument(saved.Value(), std::span{&lease, 1}, retiring, UiTemplateLimits{});
+            REQUIRE(closed.HasError());
+            CHECK(closed.ErrorValue().code.Value() == UiErrors::TemplateGraphShutdown.code.Value());
+        }
+        SECTION("host requires a newer interface than the leased catalog provides") {
+            ++lease.reference.minimumInterface.minor;
+            const auto incompatible = DeserializeTemplateDocument(saved.Value(), std::span{&lease, 1}, live, UiTemplateLimits{});
+            REQUIRE(incompatible.HasError());
+            CHECK(incompatible.ErrorValue().code.Value() == UiErrors::TemplateVersionIncompatible.code.Value());
+        }
+        lease.reference = Reference(1);
+        CHECK(DeserializeTemplateDocument(saved.Value(), std::span{&lease, 1}, live, UiTemplateLimits{}).HasValue());
+        CHECK(SerializeTemplateDocument(document).Value() == saved.Value());
+    }
+
     TEST_CASE("Linked source persists canonical authority and reopens exact mixed accepted revisions", "[runtime_ui][template][headless]") {
         auto first = Catalog(Source(1));
         auto second = Catalog(Source(2));
@@ -410,6 +454,25 @@ namespace Horo::UiTemplates {
         UiTemplateSchemaSnapshot schemas{{Kind()}, {{Kind(), Identity<UiStylePropertyId>(1), UiTemplateValueKind::Text, "text", {}}}, {}};
         const auto rejected = UiTemplateCatalog::Create({Source(1)}, std::move(schemas), {}, limits);
         CHECK(rejected.HasError());
+    }
+
+    TEST_CASE("Template update checks reject malformed or incompatible source evidence", "[runtime_ui][template][update-evidence]") {
+        auto owner = Owner();
+        const auto id = Identity<UiTemplateInstanceId>(1);
+        const auto before = owner->Capture();
+        auto proposed = Reference(2);
+        SECTION("missing digest") { proposed.revision = {}; }
+        SECTION("missing interface") { proposed.minimumInterface.major = 0; }
+        SECTION("incompatible new revision") { proposed.minimumInterface.major = 2; }
+        SECTION("incompatible current revision") {
+            proposed = Reference(1);
+            ++proposed.minimumInterface.minor;
+        }
+        CHECK(owner->UpdateAvailable(id, proposed).HasError());
+        CHECK_FALSE(owner->UpdateAvailable(id, Reference(1)).Value());
+        CHECK(owner->UpdateAvailable(id, Reference(2)).Value());
+        CHECK(owner->Capture().Source().ordinary.Revision() == before.Source().ordinary.Revision());
+        CHECK(owner->Capture().Source().instances.front().accepted.revision == Reference(1).revision);
     }
 
     TEST_CASE("Rejected template rebase leaves complete accepted authority and projection unchanged", "[runtime_ui][template][headless]") {

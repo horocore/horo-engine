@@ -110,8 +110,10 @@ namespace Horo::Audio {
                 candidate.push_back(projection);
             }
             const std::size_t bytes = candidate.capacity() * sizeof(MixerDetail::ParameterProjection);
-            if (bytes > state.profile.maximumStorageBytes - StorageBytes())
-                return failure();
+            const auto availableBytes = state.profile.maximumStorageBytes - StorageBytes();
+            if (bytes > availableBytes)
+                return Result<void>::Failure(AudioErrors::BudgetFailure(
+                    AudioErrors::GraphBuildFailed, DiagnosticCode{"audio.budget.automation_bytes"}, bytes, availableBytes));
             // Aligned taps retain prepared capacity: conservatively repeat the complete ordinary block reservation per sample.
             // Additional work covers engine event/sample bounds, constant-time binding reads and DAG/voice dispatch.
             const std::uint64_t perSample = MaximumAudioAutomationRequests * MaximumAudioAutomationRequests +
@@ -119,8 +121,10 @@ namespace Horo::Audio {
                                             state.buses.size() * state.profile.maximumVoices +
                                             (state.buses.size() + state.routes.size()) * 8;
             const std::uint64_t work = (perSample + state.sampleOperations) * state.profile.maximumFrames;
-            if (work > state.profile.maximumSampleOperations || state.sampleOperations > state.profile.maximumSampleOperations - work)
-                return failure();
+            const auto availableWork = state.profile.maximumSampleOperations - state.sampleOperations;
+            if (work > availableWork)
+                return Result<void>::Failure(AudioErrors::BudgetFailure(
+                    AudioErrors::GraphBuildFailed, DiagnosticCode{"audio.budget.automation_operations"}, work, availableWork));
             state.metadataBytes += bytes;
             state.sampleOperations += work;
             state.projections = std::move(candidate);

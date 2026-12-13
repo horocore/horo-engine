@@ -18,6 +18,13 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
 
     using ProjectionLookup = std::span<const ProjectionLookupEntry>;
 
+    /** @brief Tracks cycle detection and the resolved name evidence of each completed node. */
+    struct RelationVisit final {
+        enum class State : std::uint8_t { Unvisited, Visiting, Complete };
+        State state{State::Unvisited};
+        std::uint32_t nameProvider{NoUiAccessibilityIndex};
+    };
+
     [[nodiscard]] std::size_t FindProjectionIndex(ProjectionLookup lookup, UiElementId element) noexcept;
 }  // namespace Horo::Runtime::Ui::AccessibilityInternal
 
@@ -48,7 +55,7 @@ namespace Horo::Runtime::Ui {
         std::vector<std::shared_ptr<UiAccessibilitySnapshot::Storage>> slots;
         std::size_t nextSlot{};
         UiAccessibilitySemanticRevision lastRevision;
-        std::vector<std::uint8_t> cycleScratch;
+        std::vector<AccessibilityInternal::RelationVisit> relationScratch;
         std::vector<AccessibilityInternal::ProjectionLookupEntry> lookupScratch;
         std::vector<UiElementHandle> preorderScratch;
         std::vector<UiAccessibilityNodeInput> readingScratch;
@@ -58,6 +65,9 @@ namespace Horo::Runtime::Ui {
         /** @brief Validates a complete candidate and prepares retained reading/relationship evidence before leasing a slot. */
         [[nodiscard]] Result<void> PrepareReading(const UiElementTree &tree, const UiAccessibilitySnapshotDescriptor &source,
                                                   const UiAccessibilityProjection &projection);
+
+        /** @brief Checks graph participants against the prepared reading index after inherited and modal filtering. */
+        [[nodiscard]] Result<void> ValidateFocusExposure(std::span<const UiFocusTarget> order) const;
 
         explicit Storage(const UiAccessibilityExtractorDescriptor &source);
 

@@ -1,4 +1,5 @@
 #include "AiSceneTestSupport.h"
+#include "Horo/AI/AiReducedPopulation.h"
 
 namespace Horo::AI {
     namespace {
@@ -49,6 +50,45 @@ namespace Horo::AI {
             fixture.resident.runtime.BeginShutdown();
             REQUIRE(staged->ValidatePublication().HasError());
             staged.reset();
+        }
+
+        TEST_CASE("AI despawn stops sampling removed agents when a position callback invalidates the group", "[unit][ai][prefab][group]") {
+            RestoreHarness resident;
+            const auto &agents = resident.fixtures;
+            const std::array identities{agents[0].agent.agent.agent, agents[1].agent.agent.agent};
+            const std::array rows{AiReducedAgent{identities[0], {}}, AiReducedAgent{identities[1], {}}};
+            auto created = AiReducedPopulation::Create({2, 2, 10}, rows);
+            REQUIRE(created.HasValue());
+            auto population = std::make_shared<AiReducedPopulation>(std::move(created).Value());
+            auto promoted = population->PrepareTransition(identities, {});
+            REQUIRE(promoted.HasValue());
+            REQUIRE(promoted.Value().Publish().HasValue());
+
+            bool shutdown{};
+            SECTION("the callback retires the population") {
+                shutdown = true;
+            }
+            SECTION("the callback starts a resident task") {}
+            unsigned samples{};
+            const auto position = [&](const Runtime::RuntimeSceneView &, Runtime::EntityRef) {
+                ++samples;
+                if (shutdown)
+                    resident.runtime.BeginShutdown();
+                else
+                    resident.StartTask();
+                return Result<Math::WorldCoordinate64>::Success(Math::WorldCoordinate64{});
+            };
+            auto participant =
+                resident.runtime.MakeReducedPopulationStructuralParticipant(std::array{agents.front().descriptor}, population, position);
+            REQUIRE(participant.HasValue());
+            const std::array removed{agents[0].owner, agents[1].owner};
+            const auto staged = participant.Value()->Prepare(resident.scene->View(), {}, removed);
+            ExpectError(staged, AIErrors::SceneActivationInvalid);
+            CHECK(samples == 1);
+            std::array<AiReducedAgent, 2> nearby{};
+            CHECK(population->EvaluatePromotions({0, 0, 0}, nearby).Value() == 0);
+            if (!shutdown)
+                CHECK(resident.runtime.Find(resident.handle).Value().hasRunningTask);
         }
 
         TEST_CASE("AI group replacement reuses retired capacity with a fresh generation", "[unit][ai][prefab][group]") {

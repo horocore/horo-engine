@@ -1,24 +1,26 @@
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "EditorPlayState.h"
-#include "Horo/Editor/SceneTransactionContext.h"
-#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 
+#include "EditorPlayState.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Foundation/PathUtils.h"
 #include "Horo/Gameplay/BehaviorDescriptor.h"
-#include "editor/core/document/SceneDocumentValidation.h"
-#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
-#include "editor/core/project_model/SceneObjectPresentation.h"
-#include "contributions/InspectorContributionView.h"
 #include "add_component/AddComponentMenu.h"
 #include "component_fields/InspectorBehaviorCard.h"
 #include "component_fields/InspectorComponentWidgets.h"
+#include "contributions/InspectorContributionView.h"
+#include "editor/core/document/SceneDocumentValidation.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
+#include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanelInternal.h"
 #include "editor/screens/workspace/project_settings/WorkspaceAudioPreviewPresentation.h"
 #include "navigation/NavigationInspectorView.h"
@@ -320,7 +322,7 @@ namespace Horo::Editor {
             m_contributions->Synchronize(viewModel, selectedObjects);
         }
         AdoptEditAction(command, m_editSession.BeginSelection(viewModel.objects, selectedObjects, viewModel.primarySelection,
-                                                              viewModel.documentRevision));
+                                                              viewModel.documentRevision, viewModel.PhysicsContext().session));
         const SceneObject *primaryObject = FindSelectedObject(viewModel);
         if (primaryObject == nullptr)
             return;
@@ -381,11 +383,12 @@ namespace Horo::Editor {
                                            InspectorPanel::kTextScope.Text(context.localization, "inspector.audio_source_invalid"),
                                            context.theme.fonts, 8.0F);
         }
-        if (object.components.characterController) {
-            if (const auto edit = Widgets::DrawCharacter(draft.characterController, draft.characterBindings, context);
+        if (object.components.characterController && draft.characterController) {
+            if (const auto edit =
+                    Widgets::DrawCharacter(draft.characterController, draft.characterBindings, context, viewModel.characterSurfaces.get());
                 !TryAdoptComponentRemoval(edit.removeRequested, object, command, ComponentType::CharacterController))
-                AdoptEditAction(command,
-                                m_editSession.ApplyCharacterEdit(edit, object, command.command == EditorWorkspaceViewCommand::None));
+                AdoptEditAction(command, m_editSession.ApplyCharacterEdit(edit, object, command.command == EditorWorkspaceViewCommand::None,
+                                                                          viewModel.characterSurfaces.get()));
             DrawValidationMessageIfInvalid(m_editSession.IsCharacterValid(),
                                            InspectorPanel::kTextScope.Text(context.localization, "inspector.character.invalid"),
                                            context.theme.fonts, 8.0F);
@@ -502,15 +505,17 @@ namespace Horo::Editor {
             InspectorPanel::kTextScope.Text(context.localization, "value.off").c_str(),
             InspectorPanel::kTextScope.Text(context.localization, "value.on").c_str(),
         };
+        DrawReplicationDiagnostics(viewModel.replicationInspector.get(), context);
         for (const Gameplay::BehaviorComponent &attached : object.components.behaviors) {
             const auto descriptorIt =
                 std::ranges::find(viewModel.availableBehaviors, attached.typeId, &Gameplay::BehaviorDescriptor::typeId);
             const Gameplay::BehaviorDescriptor *descriptor =
                 descriptorIt == viewModel.availableBehaviors.end() ? nullptr : std::to_address(descriptorIt);
             ImGui::PushID(static_cast<int>(attached.instanceId.value));
-            BehaviorCardResult result = DrawBehaviorCard(attached, descriptor, enabledEntries, context,
-                                                         m_contributions ? m_contributions->CoveredFields(attached.instanceId)
-                                                                         : std::span<const std::string>{});
+            BehaviorCardResult result =
+                DrawBehaviorCard(attached, descriptor, enabledEntries, context,
+                                 m_contributions ? m_contributions->CoveredFields(attached.instanceId) : std::span<const std::string>{},
+                                 viewModel.replicationInspector.get());
             using enum EditorWorkspaceViewCommand;
             if (result.removeRequested && command.command == None) {
                 command.command = RemoveBehaviorFromObject;
@@ -523,6 +528,14 @@ namespace Horo::Editor {
                 command.behaviorPayload = std::make_shared<const Gameplay::BehaviorComponent>(std::move(result.edited));
                 command.command = UpdateBehaviorOnObject;
                 command.objectPayload = object.id;
+            }
+            if (result.openScript && command.command == None && !viewModel.projectRoot.empty()) {
+                command.sourceOpenRequest = SourceOpenRequest{
+                    .path = Foundation::Paths::Resolve(WorkspaceNativePath(viewModel.projectRoot), *result.openScript),
+                    .origin = SourceOpenOrigin::Command,
+                    .mode = SourceOpenMode::EmbeddedOnly,
+                };
+                command.command = OpenSourceFile;
             }
             if (m_contributions)
                 m_contributions->Draw(attached.instanceId, command, context);

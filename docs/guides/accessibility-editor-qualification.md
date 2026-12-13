@@ -1,6 +1,6 @@
 # Editor accessibility qualification record
 
-Status on 2026-11-11: **not qualified**. This record belongs to HORO-1812 /
+Status on 2026-12-12: **not qualified**. This record belongs to HORO-1812 /
 [#1856](https://github.com/horocore/horo-engine/issues/1856) [ACC-001.8] under HORO-1769 / #1813. It inventories the complete editor
 target and makes missing evidence explicit; no table entry is a conformance pass.
 The [delivery record](accessibility-delivery-qualification.md) owns implementation,
@@ -42,14 +42,14 @@ absence of a test or a native adapter is never such a rationale.
 
 | Code | Inspected source or recorded result | What it establishes and what remains |
 |---|---|---|
-| C0 | `tests/unit/runtime/ContrastTests.cpp`; `HoroVisualAccessibilityTests` | Numeric unrounded sRGB cases authored; C++ compilation/execution pending. Not a rendered editor assessment. |
-| C1 | `tests/unit/editor/AccessibilityContrastPanelTests.cpp`; `HoroEditorPresentationTests` | Primary text on four opaque built-in token surfaces and native WindowBg pairs authored; excludes muted text, controls, selection, hover/focus and custom themes. Unexecuted. |
-| I0 | `tests/unit/runtime/InputAccessibilityRouterTests.cpp`; `tests/unit/editor/InputMappingAccessibilityTests.cpp` | Router lifetimes and explicit profile drafts covered by new source tests; C++ execution and actual keyboard/assistive input review pending. |
-| S0 | `src/editor/widgets/theme/EditorTheme.cpp`, `SetUiScalePercent` | Current function explicitly leaves coherent font/layout/viewport scaling disabled. A desired scale snapshot is not delivered scaling. |
-| A0 | `tests/unit/runtime/ui/UiAccessibility*Tests.cpp`; `UiNullAccessibilityBridgeTests.cpp` | Semantic and bounded-journal test sources exist. Null reports Unsupported. No native platform/AT interoperability result is available. |
-| V0 | `src/runtime/accessibility/VisualAccessibility.cpp`; `VisualSafetySettings.cpp` | Numeric preferences and derived safety policy exist. Full composed-image rendering and actual Camera/VFX consumers remain missing. |
+| C0 | `tests/unit/runtime/ContrastTests.cpp`; `HoroVisualAccessibilityTests` | Numeric unrounded sRGB cases passed locally. Rendered contrast remains open. |
+| C1 | `tests/unit/editor/AccessibilityContrastViewTests.cpp` in `HoroEditorAccessibilityContrastViewTests` | Four headless `[theme]` cases passed on Linux with GCC 14. They cover built-in primary, muted and dim text on four opaque panel surfaces and the hover surface, primary text on native WindowBg, primary button labels at rest, on hover and when pressed in both standard and high contrast palettes, unknown composition under style alpha, and context retirement. Editor still owns rendered checks for muted text, controls, selection, hover, focus and custom themes. |
+| I0 | `tests/unit/runtime/InputAccessibilityRouterTests.cpp`; `tests/unit/editor/InputMappingAccessibilityTests.cpp` | Router lifetime and profile draft tests passed locally. Physical keyboard and assistive input review remain open. |
+| S0 | `src/editor/widgets/theme/EditorTheme.cpp`, `SetUiScalePercent` | Theme tests exercise font and layout scaling. Verify reflow, clipping, viewport transitions and font quality across real displays and DPI settings. |
+| A0 | `tests/unit/runtime/ui/UiAccessibility*Tests.cpp`; `UiNullAccessibilityBridgeTests.cpp` | Semantic and bounded-journal tests passed locally. Null reports Unsupported. No native platform/AT interoperability result is available. |
+| V0 | `src/runtime/accessibility/VisualAccessibility.cpp`; `VisualSafetySettings.cpp` | Numeric preference and VFX flash suppression tests passed locally. Camera integration and rendered frame sequences still need assessment. |
 | L0 | Paired accessibility-copy and offline SDK Python invocation in the delivery record: 26 passed | Catalog/SDK structure only; does not prove language pronunciation, focus, presentation or native semantics. |
-| M0 | Caption transport/timeline/paint extraction test sources in `HoroRuntimeUiAccessibilityTests` | Independent semantic cues and canonical paint contracts authored. Native playback/presentation and authored media inventory remain unqualified. |
+| M0 | Caption transport/timeline/paint extraction test sources in `HoroRuntimeUiAccessibilityTests` | Semantic cue and paint contract tests passed locally. Native playback/presentation and authored media inventory remain unqualified. |
 
 All evidence above is scoped. Earlier unrelated tests do not qualify modified
 inputs. Full Sonar IDE/secrets/Codacy checks and every affected native composition
@@ -152,19 +152,25 @@ record.
 
 `HoroVisualAccessibilityTests` and the visual/contrast staged consumers are in the
 focused Windows native Debug target registry and carry its `ci-windows` selection.
-Linux/macOS GUI-enabled native Debug includes `HoroEditorPresentationTests`, which
-contains the display-independent primary-text theme-pair cases. The ordinary
+GUI-enabled builds register the display-independent theme-pair cases in
+`HoroEditorAccessibilityContrastViewTests`. The ordinary
 Windows focused preset is headless and cannot configure those GUI-linked cases.
-The CI summary now states these scopes and directs reviewers to actual CTest
-outcomes. This is configuration/source evidence only: no new CI run or native
-pass exists for these edits yet. Manual/full rendered and native-AT assessment
-remains open on every supported platform.
+Local execution does not establish a CI result. Rendered and native assistive
+technology assessment remains open on every supported platform.
 
-Before the first allocated local validation, discover exact case names with
-`ctest --show-only=json-v1`. Catch cases are prefixed `Target::`, rather than
-named only after their executable. The ACC helper now requires every expected
-case family and direct consumer to appear in the discovery manifest before
-execution, and uses `--no-tests=error`. Its former executable-only filter could
-have selected just a direct consumer; no C++ pass was claimed from that filter
-and no native execution occurred. Discovery and the subsequent run must use the
-same frozen HEAD, composition and filter.
+On 2026-12-12, Linux x86-64 at `a44c6b26756745bc1aa468aa6dd4b11a3fb478df`
+(GCC 14.2, Release with `-O0 -DNDEBUG`, editor GUI enabled, OpenXR disabled)
+passed 178 CTest registrations across ten targets. This baseline predates the
+muted and dim token changes in C1. The theme reload executable is registered
+as one test. Each discovered Catch case in the other six suites has a
+`Target::` prefix. Three consumers register directly.
+
+Build the ten targets below in the same configuration. Verify that every
+target appears in the discovery manifest before running the same selection
+on the same revision. A nonempty selection alone can hide a missing suite.
+
+```sh
+filter='^Horo(EditorThemeLiveReloadTests$|(VisualAccessibility|EditorAccessibilityContrastView|InputAccessibility|EditorInputMapping|RuntimeUiAccessibility|VfxRenderExtraction)Tests::|(VisualAccessibilityContract|ContrastContract|RuntimeUiAccessibilityPublicHeader)Consumer$)'
+ctest --test-dir build/check -R "$filter" --show-only=json-v1 > build/check/acc-discovery.json
+ctest --test-dir build/check -R "$filter" --no-tests=error -j4 --output-on-failure --timeout 90
+```

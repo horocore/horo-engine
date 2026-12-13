@@ -1,7 +1,9 @@
 #include "AllocationProbe.h"
 #include "PhysicsSceneStateTestSupport.h"
 
+#include <algorithm>
 #include <thread>
+#include <vector>
 
 namespace Horo::Physics::StateTest {
     TEST_CASE("Actual empty pending Character owner adopts the restored Physics publication and advances N plus one",
@@ -86,6 +88,31 @@ namespace Horo::Physics::StateTest {
         Check(receiver.candidate->ValidatePublication());
         receiver.Publish();
         CHECK(Take(receiver.host.Borrow()).physics.PublishedTick().completedTick == 0);
+    }
+
+    TEST_CASE("Replacing and revoking Physics capture access preserves only the consumer's immutable lease",
+              "[physics][native][state][scene][consumer]") {
+        auto runtime = Take(PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical));
+        Check(runtime->BindStateSnapshotBuild(ActualStaticBinding(), StateRuntimeBudget(16, 1024U * 1024U * 1024U)));
+        SceneOwnerFixture source{*runtime, 97};
+        source.Publish();
+        source.Advance();
+        auto first = source.PrepareCapture();
+        auto retained = Take(first->Capture());
+        const auto identity = retained->Compatibility();
+        const std::vector<std::byte> bytes(retained->Bytes().begin(), retained->Bytes().end());
+        auto replacement = source.PrepareCapture();
+        Test::RequireError(first->Capture(), PhysicsErrors::CapabilityStale);
+        REQUIRE(Take(replacement->Capture())->Compatibility() == identity);
+        source.candidate->Shutdown();
+        Test::RequireError(replacement->Capture(), PhysicsErrors::CapabilityRevoked);
+        Test::RequireError(first->Capture(), PhysicsErrors::CapabilityRevoked);
+        bool unchanged{};
+        std::thread consumer([lease = std::move(retained), &identity, &bytes, &unchanged] {
+            unchanged = lease->Compatibility() == identity && std::ranges::equal(lease->Bytes(), bytes);
+        });
+        consumer.join();
+        CHECK(unchanged);
     }
 
     TEST_CASE("Exact Scene capture readiness waits for a real paired tick and preserves lifetime and lane errors",

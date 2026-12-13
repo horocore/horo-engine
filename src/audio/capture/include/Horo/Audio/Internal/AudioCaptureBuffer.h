@@ -33,6 +33,12 @@ namespace Horo::Audio::Backend {
         std::uint64_t missingSourceFramesBefore{}; /**< Cumulative source gaps after the first observed frame, independent of overflow. */
     };
 
+    /** @brief Nonblocking overflow evidence. The cumulative total includes every frame in the observed block. */
+    struct AudioCaptureOverflow final {
+        std::uint64_t droppedFrames{};
+        std::optional<AudioCapturedBlock> latestDrop; /**< May be absent while the producer is publishing. */
+    };
+
     /** @brief Callback admission outcome; a full ring consumes the source sequence and drops the new block. */
     enum class AudioCaptureWrite : std::uint8_t {
         Accepted,
@@ -95,6 +101,10 @@ namespace Horo::Audio::Backend {
          * @details The metadata remains readable after Cancel while the control owner retains the buffer.
          */
         [[nodiscard]] std::optional<AudioCapturedBlock> LatestDroppedBlock() const noexcept;
+        /** @brief Observe overflow timing and its inclusive frame total without retrying.
+         * @return Timing when available, plus a total that may include newer drops but never excludes the observed block.
+         */
+        [[nodiscard]] AudioCaptureOverflow ObserveOverflow() const noexcept;
         /** @brief Permanently closes reads and writes to this generation. Storage retires after owners detach. */
         void Cancel() noexcept;
 

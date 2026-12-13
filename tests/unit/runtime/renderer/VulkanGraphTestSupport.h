@@ -2,6 +2,7 @@
 #include "../../../support/renderer/RenderGraphSubmissionFixture.h"
 #include "VulkanCommandTestSupport.h"
 #include "VulkanResourceTestSupport.h"
+#include "runtime/renderer/modules/vulkan/VulkanExecutionDispatch.h"
 #include "runtime/renderer/modules/vulkan/VulkanGraphRuntime.h"
 
 #include <vector>
@@ -174,6 +175,19 @@ namespace Horo::Render::VulkanGraphTest {
         return found == entries.end() ? nullptr : found->function;
     }
 
+    /** @brief The fake ICD exposes the promoted commands only as enabled KHR names. */
+    inline VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL KhrOnlyGraphResolver(VkDevice device, const char *name) {
+        std::string_view symbol{name};
+        if (symbol.ends_with("KHR")) {
+            std::string simulatedCore{symbol.substr(0, symbol.size() - 3)};
+            return GraphResolver(device, simulatedCore.c_str());
+        }
+        constexpr std::array<std::string_view, 8> khrOnly{"vkCmdBeginRendering",     "vkCmdEndRendering",      "vkCmdPipelineBarrier2",
+                                                          "vkQueueSubmit2",          "vkCmdWriteTimestamp2",   "vkCmdCopyBuffer2",
+                                                          "vkCmdCopyBufferToImage2", "vkCmdCopyImageToBuffer2"};
+        return std::ranges::find(khrOnly, symbol) == khrOnly.end() ? GraphResolver(device, name) : nullptr;
+    }
+
     /** @brief Real resource and graph owners share native dispatch and survive assertion unwind until terminal release. */
     struct NativeGraphFixture {
         NativeResourceScope resourceState;
@@ -183,7 +197,7 @@ namespace Horo::Render::VulkanGraphTest {
         EncodedGraph encoded;
         Detail::VulkanGraphRuntime graph;
 
-        explicit NativeGraphFixture(const bool vertexLayers = false, const bool timestamp = false) {
+        explicit NativeGraphFixture(const bool vertexLayers = false, const bool timestamp = false, const bool shaderFree = false) {
             encodedGraph = &encoded;
             InitializeNativeResourceRuntime(resources);
             auto queues = commandState.queues;
@@ -191,6 +205,9 @@ namespace Horo::Render::VulkanGraphTest {
                 queues.front().timestampValidBits = 64;
                 queues.front().timestampPeriodNs = 1.0F;
             }
+            const std::function<PFN_vkVoidFunction(VkDevice, const char *)> resolver = shaderFree ? +[](VkDevice device, const char *name) {
+                return Detail::ResolveVulkanExecutionCommand(KhrOnlyGraphResolver, device, VulkanExecutionRoute::ShaderFree12Khr, name);
+            } : GraphResolver;
             REQUIRE(graph
                         .Initialize({.device = NativeHandle<VkDevice>(1),
                                      .queues = queues,
@@ -198,8 +215,9 @@ namespace Horo::Render::VulkanGraphTest {
                                      .timelineDifference = 1024,
                                      .deviceIncarnation = 11,
                                      .resources = resources,
-                                     .resolver = GraphResolver,
-                                     .vertexLayerEnabled = vertexLayers})
+                                     .resolver = resolver,
+                                     .vertexLayerEnabled = vertexLayers,
+                                     .shaderFree = shaderFree})
                         .HasValue());
         }
 

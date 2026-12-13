@@ -1,8 +1,6 @@
 #include "Horo/Audio/ScheduledAudioCommandBatch.h"
 
-#include <algorithm>
-#include <array>
-#include <ranges>
+#include <span>
 
 namespace Horo::Audio {
     namespace {
@@ -38,7 +36,8 @@ namespace Horo::Audio {
             if (std::holds_alternative<AudioScheduledBatchCommand>(input.commands[index].payload)) {
                 return NestedBatch;
             }
-            if (NormalizeAudioCommand(input.commands[index], candidate.commands[index]) != AudioCommandStatus::Ok) {
+            if (IsAudioCommandBarrier(input.commands[index]) ||
+                NormalizeAudioCommand(input.commands[index], candidate.commands[index]) != AudioCommandStatus::Ok) {
                 return InvalidCommand;
             }
             if (index != 0 && candidate.commands[index].scope != candidate.commands[0].scope) {
@@ -61,15 +60,17 @@ namespace Horo::Audio {
         if (!ValidStorage(storage, scope.owner)) {
             return InvalidStorage;
         }
-        const auto children = std::span(normalized.commands).first(normalized.commandCount);
-        const bool containsCritical = std::ranges::any_of(children, [](const AudioCommand &child) {
-            return ClassifyAudioCommand(child) == AudioCommandClass::Critical;
-        });
-        command = {.scope = scope,
-                   .payload = AudioScheduledBatchCommand{.storage = storage,
-                                                         .target = normalized.target,
-                                                         .commandCount = normalized.commandCount,
-                                                         .containsCriticalCommand = containsCritical}};
+        AudioScheduledBatchCommand reference;
+        reference.storage = storage;
+        reference.target = normalized.target;
+        reference.commandCount = normalized.commandCount;
+        for (const auto &child : std::span(normalized.commands).first(normalized.commandCount)) {
+            if (ClassifyAudioCommand(child) == AudioCommandClass::Critical)
+                ++reference.criticalCount_;
+            else
+                ++reference.ordinaryCount_;
+        }
+        command = {.scope = scope, .payload = reference};
         return Ok;
     }
 }  // namespace Horo::Audio

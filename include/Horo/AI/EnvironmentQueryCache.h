@@ -8,6 +8,10 @@
 #include "Horo/Foundation/Sha256.h"
 
 namespace Horo::AI {
+    namespace Detail {
+        struct QueryCacheEntry;
+    }
+
     /** @brief Exact version of one global or spatial dependency in the complete read footprint. */
     struct QueryCacheDependency final {
         QueryProviderId provider;
@@ -35,17 +39,25 @@ namespace Horo::AI {
      */
     class QueryResultCache final {
     public:
+        /** @brief Validates the configured cache ceilings independently of a live Scene.
+         * @param limits The requested entry, byte, and lifetime ceilings.
+         * @return Success when the limits can hold at least one entry's metadata, or a typed limit failure.
+         */
+        [[nodiscard]] static Result<void> ValidateLimits(QueryResultCacheLimits limits);
         /** @brief Creates the empty Scene cache with validated positive limits. @return Cache or typed limit failure. */
         [[nodiscard]] static Result<QueryResultCache> Create(const Runtime::RuntimeSceneView &scene, QueryResultCacheLimits limits);
         QueryResultCache(const QueryResultCache &) = delete;
         QueryResultCache &operator=(const QueryResultCache &) = delete;
         QueryResultCache(QueryResultCache &&other) noexcept;
         QueryResultCache &operator=(QueryResultCache &&) = delete;
+        /** @brief Releases the detached results retained by this Scene cache. */
+        ~QueryResultCache() noexcept;
 
         /** @brief Checks the exact Scene incarnation across structural revisions. */
         [[nodiscard]] bool IsFor(const Runtime::RuntimeSceneView &scene) const noexcept;
 
         /** @brief Copies a complete current result after admission and evicts oldest entries as needed.
+         * @details A delayed publication cannot replace a newer entry with the same cache identity.
          * @param scene Fresh matching Scene view. @param inputs Exact request owner and original execution capture.
          * @param source Live authorization for the captured inputs. @param key Complete host-owned cache identity.
          * @param result Just-published adaptive result from the original capture. @param tick Current simulation tick.
@@ -55,7 +67,7 @@ namespace Horo::AI {
                                          const IQueryExecutionSource &source, const QueryCacheKey &key, const QueryExecutionResult &result,
                                          std::uint64_t tick);
 
-        /** @brief Reads a matching unexpired result after revalidating authorization and entity generations.
+        /** @brief Reads a matching unexpired result after revalidating authorization and entity-bearing Scene revisions.
          * @param scene Fresh matching Scene view. @param inputs Exact current request owner/context.
          * @param source Live authorization for the captured inputs. @param key Complete host-owned cache identity.
          * @param tick Current simulation tick. @return Retained historical result without publication authority, or null on miss.
@@ -64,20 +76,14 @@ namespace Horo::AI {
                                                                          const QueryExecutionInputs &inputs,
                                                                          const IQueryExecutionSource &source, const QueryCacheKey &key,
                                                                          std::uint64_t tick) const;
-        /** @brief Drops cache ownership on Scene retirement or explicit invalidation. */
+        /** @brief Drops retained entries and fences pending native requests on explicit invalidation.
+         * @details Previously admitted queries may still finish for their owners but cannot reuse or repopulate this cache.
+         */
         void Clear() noexcept;
 
     private:
-        struct Entry final {
-            QueryId query;
-            Sha256Digest artifact;
-            AgentHandle privateOwner;
-            std::vector<QueryCapturedContext> contexts;
-            std::vector<std::byte> canonicalInputs;
-            std::vector<QueryCacheDependency> dependencies;
-            std::shared_ptr<const QueryExecutionResult> result;
-            std::size_t charge{};
-        };
+        friend class QueryExecution;
+        using Entry = Detail::QueryCacheEntry;
 
         QueryResultCache(const Runtime::RuntimeSceneView &scene, QueryResultCacheLimits limits);
         [[nodiscard]] bool Expired(const Entry &entry, std::uint64_t tick) const noexcept;
@@ -86,5 +92,6 @@ namespace Horo::AI {
         QueryResultCacheLimits limits_;
         std::vector<Entry> entries_;
         std::size_t bytes_{};
+        std::uint64_t generation_{1}; /**< Cache lifetime captured by native requests before provider work starts. */
     };
 }  // namespace Horo::AI

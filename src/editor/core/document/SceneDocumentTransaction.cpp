@@ -16,6 +16,12 @@ namespace Horo::Editor {
             return MakeError(SceneTransactionError(reason));
         }
 
+        /** @brief Keeps a proposed root readable under the same object ceiling as its opening snapshot. */
+        bool FitsSnapshotLimit(const std::size_t objects, const std::size_t instances, const std::size_t children,
+                               const std::size_t limit) noexcept {
+            return objects <= limit && instances <= limit - objects && children <= limit - objects - instances;
+        }
+
         /** @brief Reports pose changes from the validated object values on both sides of an edit. */
         bool ChangesWorldTransform(const SceneObjectReplacementDelta &edit) noexcept {
             if (!edit.before || !edit.after)
@@ -159,19 +165,18 @@ namespace Horo::Editor {
     Result<SceneTransactionSnapshot> SceneDocumentTransactions::Snapshot(const SceneTransactionLimits limits) const {
         if (auto access = CheckAccess(); access.HasError())
             return Result<SceneTransactionSnapshot>::Failure(access.ErrorValue());
-        std::size_t bytes{};
-        if (!limits.maximumSnapshotObjects || limits.maximumSnapshotObjects > 16'384 ||
-            state_->document->Objects().size() > limits.maximumSnapshotObjects || !limits.maximumPreparedBytes ||
-            limits.maximumPreparedBytes > 64 * 1024 * 1024 ||
-            !ChargeObjects(state_->document->Objects(), limits.maximumPreparedBytes, bytes))
-            return Result<SceneTransactionSnapshot>::Failure(Rejected(SceneTransactionFailure::Capacity));
         const auto prefabCount = state_->document->m_prefabInstances.size();
         const auto childCount = state_->document->m_childScenes.size();
-        const auto available = limits.maximumSnapshotObjects - state_->document->Objects().size();
-        if (prefabCount > available || prefabCount > (limits.maximumPreparedBytes - bytes) / sizeof(ScenePrefabInstance))
+        std::size_t bytes{};
+        if (!limits.maximumSnapshotObjects || limits.maximumSnapshotObjects > 16'384 ||
+            !FitsSnapshotLimit(state_->document->Objects().size(), prefabCount, childCount, limits.maximumSnapshotObjects) ||
+            !limits.maximumPreparedBytes || limits.maximumPreparedBytes > 64 * 1024 * 1024 ||
+            !ChargeObjects(state_->document->Objects(), limits.maximumPreparedBytes, bytes))
+            return Result<SceneTransactionSnapshot>::Failure(Rejected(SceneTransactionFailure::Capacity));
+        if (prefabCount > (limits.maximumPreparedBytes - bytes) / sizeof(ScenePrefabInstance))
             return Result<SceneTransactionSnapshot>::Failure(Rejected(SceneTransactionFailure::Capacity));
         bytes += prefabCount * sizeof(ScenePrefabInstance);
-        if (childCount > available - prefabCount || childCount > (limits.maximumPreparedBytes - bytes) / sizeof(SceneChildReference))
+        if (childCount > (limits.maximumPreparedBytes - bytes) / sizeof(SceneChildReference))
             return Result<SceneTransactionSnapshot>::Failure(Rejected(SceneTransactionFailure::Capacity));
         auto value = state_->document->Snapshot();
         return Result<SceneTransactionSnapshot>::Success({state_->session, value.revision.value, value.state.value,
@@ -188,7 +193,8 @@ namespace Horo::Editor {
             limits.maximumPreparedBytes > 64 * 1024 * 1024)
             return Result<std::size_t>::Failure(Rejected(Capacity));
         std::size_t rootBytes{};
-        if (state_->document->Objects().size() > limits.maximumSnapshotObjects ||
+        if (!FitsSnapshotLimit(state_->document->Objects().size(), state_->document->m_prefabInstances.size(),
+                               state_->document->m_childScenes.size(), limits.maximumSnapshotObjects) ||
             !ChargeObjects(state_->document->Objects(), limits.maximumPreparedBytes / 3, rootBytes) ||
             state_->document->m_prefabInstances.size() > (limits.maximumPreparedBytes / 3 - rootBytes) / sizeof(ScenePrefabInstance))
             return Result<std::size_t>::Failure(Rejected(Capacity));
@@ -218,12 +224,12 @@ namespace Horo::Editor {
                                const std::size_t budget, const bool coordinated) {
             auto candidate = owner->document->m_objects;
             ReplaceObjects(candidate, delta, false);
-            if (candidate.size() > limits.maximumSnapshotObjects ||
-                owner->document->m_prefabInstances.size() > limits.maximumSnapshotObjects - candidate.size())
+            const auto children = owner->document->m_childScenes.size();
+            if (!FitsSnapshotLimit(candidate.size(), owner->document->m_prefabInstances.size(), children, limits.maximumSnapshotObjects))
                 return Result<void>::Failure(Rejected(SceneTransactionFailure::Capacity));
             auto candidateInstances = owner->document->m_prefabInstances;
             MutateReplacementPrefab<false>(candidateInstances, delta);
-            if (candidateInstances.size() > limits.maximumSnapshotObjects - candidate.size())
+            if (!FitsSnapshotLimit(candidate.size(), candidateInstances.size(), children, limits.maximumSnapshotObjects))
                 return Result<void>::Failure(Rejected(SceneTransactionFailure::Capacity));
             SceneDocument validatedRoot;
             if (auto valid = validatedRoot.LoadSaved(candidate, candidateInstances); valid.HasError())
@@ -497,21 +503,25 @@ namespace Horo::Editor {
         if (prepared.HasError())
             return Result<ReplacementPreview>::Failure(prepared.ErrorValue());
         ReplacementPreview preview;
-        if (!prepared.Value()->history) {
-            changes.clear();
-        } else {
+        if (prepared.Value()->history) {
             const auto &edit = prepared.Value()->history->undo.back();
             preview.impact_ = DescribeReplacementImpact(std::get<SceneObjectsReplacedDelta>(edit.delta));
-            std::erase_if(changes, [&edit](const SceneObjectReplacement &change) {
-                return std::ranges::find(edit.affectedObjects, change.object) == edit.affectedObjects.end();
-            });
+            // Moving a vector preserves the caller's mutable references, including nested string buffers.
+            // Copy only effective operations in the order retained by CaptureReplacements.
+            preview.changes_.reserve(edit.affectedObjects.size());
+            for (const auto &change : changes) {
+                const auto next = preview.changes_.size();
+                if (next < edit.affectedObjects.size() && change.object == edit.affectedObjects[next])
+                    preview.changes_.push_back(change);
+            }
+            if (preview.changes_.size() != edit.affectedObjects.size())
+                return Result<ReplacementPreview>::Failure(Rejected(SceneTransactionFailure::Invalid));
         }
         if (auto valid = ValidatePrepared(*prepared.Value()); valid.HasError())
             return Result<ReplacementPreview>::Failure(valid.ErrorValue());
         preview.owner_ = lifetime_;
         preview.context_ = context;
         preview.limits_ = limits;
-        preview.changes_ = std::move(changes);
         return Result<ReplacementPreview>::Success(std::move(preview));
     }
 

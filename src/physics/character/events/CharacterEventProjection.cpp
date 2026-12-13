@@ -1,6 +1,6 @@
+#include "../movement/CharacterSlopeInternal.h"
 #include "CharacterEventProjectionInternal.h"
 
-#include <cmath>
 #include <tuple>
 
 namespace Horo::Character::Detail {
@@ -38,17 +38,36 @@ namespace Horo::Character::Detail {
             return contact;
         }
 
+        /** @brief A support probe can refine the point. Match the retained face and its exact physical and semantic provenance. */
+        auto SupportKey(const CharacterSurfaceContact &contact) noexcept {
+            return std::tie(contact.body, contact.shape, contact.subshape, contact.normal, contact.materialSource, contact.material.asset,
+                            contact.material.assetGeneration, contact.material.slot, contact.surface, contact.surfaceSource);
+        }
+
+        /** @brief Attach measured inbound velocity only when the landing support also blocked a sweep in this result. */
+        std::optional<CharacterSurfaceContact> LandingContact(const CharacterMovementResult &movement) noexcept {
+            auto support = GroundContact(movement);
+            if (!support)
+                return {};
+            for (std::uint32_t index{}; index < movement.contactCount; ++index) {
+                const auto &hit = movement.contacts[index];
+                if (hit.impactVelocityMetersPerSecond && SupportKey(hit) == SupportKey(*support)) {
+                    support->impactVelocityMetersPerSecond = hit.impactVelocityMetersPerSecond;
+                    break;
+                }
+            }
+            return support;
+        }
+
         /** @brief Select from canonical retained blocking contacts without another Physics query. */
         std::optional<CharacterSurfaceContact> BlockingContact(const CharacterMovementResult &movement,
                                                                const CharacterControllerDescriptor &descriptor, bool ceiling) noexcept {
-            const float limit = std::cos(descriptor.maximumSlopeDegrees * Math::Pi / 180.F);
             for (std::uint32_t index = 0; index < movement.contactCount; ++index) {
                 const auto &contact = movement.contacts[index];
-                const float up = Math::Dot(contact.normal, movement.up);
-                const bool isCeiling = up < 0 && -up >= limit - 1.0e-5F;
+                const bool isCeiling = IsWalkableGroundNormal(contact.normal, -movement.up, descriptor.maximumSlopeDegrees);
                 if (ceiling && isCeiling)
                     return contact;
-                if (!ceiling && !isCeiling && up < limit)
+                if (!ceiling && !isCeiling && !IsWalkableGroundNormal(contact.normal, movement.up, descriptor.maximumSlopeDegrees))
                     return contact;
             }
             return {};
@@ -75,7 +94,7 @@ namespace Horo::Character::Detail {
                            const CharacterLocomotionSnapshot &current) noexcept {
             const auto &movement = current.movement;
             if (!previous.grounded && movement.grounded)
-                Append(events, CharacterMovementEventKind::Landed, current, GroundContact(movement));
+                Append(events, CharacterMovementEventKind::Landed, current, LandingContact(movement));
             if (previous.grounded && !movement.grounded)
                 Append(events, CharacterMovementEventKind::LeftGround, current);
             if (SurfaceChanged(previous, movement))

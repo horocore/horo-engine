@@ -1,10 +1,157 @@
 #include "CharacterWorldTestHelpers.h"
+#include "internal/CharacterSceneFixedAccess.h"
 
+#include <algorithm>
+#include <catch2/catch_approx.hpp>
 #include <thread>
 
 namespace Horo::Character {
     namespace {
         using namespace TestDetail;
+
+        struct PeerScene final {
+            std::unique_ptr<CharacterWorld> world;
+            std::vector<Detail::CharacterPeerBinding> peers;
+            OverlapProbe probe;
+
+            explicit PeerScene(std::span<const Math::Vec3> starts, bool reverse = false)
+                : world(PreparedWorld(static_cast<std::uint32_t>(starts.size()))), peers(starts.size()) {
+                auto descriptor = ControllerDescriptor(world->Descriptor());
+                descriptor.gravity = {};
+                for (std::size_t n = 0; n < starts.size(); ++n) {
+                    const auto i = reverse ? starts.size() - n - 1 : n;
+                    descriptor.collisionRootPosition = starts[i];
+                    peers[i] = {i + 1, world->CreateController(descriptor).Value()};
+                }
+                REQUIRE(world->Activate().HasValue());
+                for (const auto &peer : peers) {
+                    probe.calls = 0;
+                    REQUIRE(world->SpawnController(peer.controller, probe.Context(world->Descriptor())).HasValue());
+                }
+            }
+
+            void Move(std::size_t member, float speed, std::uint64_t tick = 1) {
+                auto command = Movement(peers[member].controller, tick, tick);
+                command.desiredVelocityMetersPerSecond = Math::Vec3{speed, 0, 0};
+                REQUIRE(world->QueueMovementCommand(command).HasValue());
+            }
+
+            Result<void> Stage(std::uint64_t attempt, std::uint64_t tick = 1) {
+                return Detail::CharacterSceneFixedAccess::Stage(*world, {tick, attempt},
+                                                                {.delta = Duration::FromNanoseconds(100'000'000),
+                                                                 .query = probe.Context(world->Descriptor(), tick),
+                                                                 .peers = peers});
+            }
+        };
+
+        TEST_CASE("Planar peer casts prevent crossing independent of creation, queue and roster order", "[physics][character][peer]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            const std::array starts{Math::Vec3{-2, 0, 0}, Math::Vec3{2, 0, 0}};
+            for (const bool reverse : {false, true}) {
+                PeerScene scene(starts, reverse);
+                const auto a = scene.peers[0].controller;
+                const auto b = scene.peers[1].controller;
+                scene.Move(reverse ? 1 : 0, reverse ? -100.F : 100.F);
+                scene.Move(reverse ? 0 : 1, reverse ? 100.F : -100.F);
+                if (reverse)
+                    std::ranges::reverse(scene.peers);
+                REQUIRE(scene.Stage(1).HasValue());
+                const auto first = Access::ReadMovement(*scene.world, {1, 1}, a).Value()->finalPosition;
+                Access::Abort(*scene.world, {1, 1});
+                CHECK(scene.world->ControllerTransform(a).Value().position == starts[0]);
+                REQUIRE(scene.Stage(2).HasValue());
+                Access::Commit(*scene.world, {1, 2});
+                const auto left = scene.world->ControllerLocomotionSnapshot(a).Value().movement;
+                const auto right = scene.world->ControllerLocomotionSnapshot(b).Value().movement;
+                CHECK(left.finalPosition == first);
+                CHECK(left.finalPosition.x == Catch::Approx(-0.51F).margin(0.00001F));
+                CHECK(right.finalPosition.x == -left.finalPosition.x);
+                CHECK(left.collisions == CharacterCollisionFlags::Sides);
+                CHECK(right.collisions == CharacterCollisionFlags::Sides);
+                CHECK(left.contactCount == 0);
+                CHECK(left.achievedVelocityMetersPerSecond.x == Catch::Approx(14.9F).margin(0.0001F));
+            }
+        }
+
+        TEST_CASE("Stationary members block without a command and permit separation next tick", "[physics][character][peer]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            const std::array starts{Math::Vec3{-2, 0, 0}, Math::Vec3{}, Math::Vec3{0, 3, 0}};
+            PeerScene scene(starts);
+            scene.Move(0, 50);
+            scene.Move(2, 50);
+            REQUIRE(scene.Stage(1).HasValue());
+            Access::Commit(*scene.world, {1, 1});
+            CHECK(scene.world->ControllerTransform(scene.peers[0].controller).Value().position.x == Catch::Approx(-1.02F));
+            CHECK(scene.world->ControllerTransform(scene.peers[1].controller).Value().position == Math::Vec3{});
+            CHECK(scene.world->ControllerTransform(scene.peers[2].controller).Value().position.x == Catch::Approx(5.0F));
+            scene.Move(0, -10, 2);
+            REQUIRE(scene.Stage(2, 2).HasValue());
+            Access::Commit(*scene.world, {2, 2});
+            CHECK(scene.world->ControllerTransform(scene.peers[0].controller).Value().position.x == Catch::Approx(-2.02F));
+        }
+
+        TEST_CASE("Peer resolution rejects invalid rosters and initial penetration before publication", "[physics][character][peer]") {
+            const std::array starts{Math::Vec3{-2, 0, 0}, Math::Vec3{}};
+            PeerScene scene(starts);
+            scene.Move(0, 50);
+            const auto saved = scene.peers.back();
+            scene.peers.pop_back();
+            RequireError(scene.Stage(1), CharacterErrors::RequestInvalid);
+            scene.peers.push_back(saved);
+            scene.peers.back().stableId = 1;
+            RequireError(scene.Stage(2), CharacterErrors::RequestInvalid);
+            scene.peers.back() = saved;
+            scene.peers.back().controller = scene.peers.front().controller;
+            RequireError(scene.Stage(3), CharacterErrors::RequestInvalid);
+            scene.peers.back() = saved;
+            ++scene.peers.back().controller.slot.generation;
+            RequireError(scene.Stage(4), CharacterErrors::HandleStale);
+            CHECK(scene.world->PublishedTick().completedTick == 0);
+            scene.peers.back() = saved;
+            REQUIRE(scene.Stage(5).HasValue());
+            Detail::CharacterSceneFixedAccess::Abort(*scene.world, {1, 5});
+
+            const std::array overlapping{Math::Vec3{}, Math::Vec3{0.5F, 0, 0}};
+            PeerScene invalid(overlapping);
+            RequireError(invalid.Stage(1), CharacterErrors::PlacementInvalid);
+            CHECK(invalid.world->PublishedTick().completedTick == 0);
+        }
+
+        TEST_CASE("Planar peer validation keeps unsupported movement and excessive intent out of publication",
+                  "[physics][character][peer]") {
+            const std::array starts{Math::Vec3{-2, 0, 0}, Math::Vec3{}};
+            PeerScene scene(starts);
+            auto request = Movement(scene.peers[0].controller, 1, 1);
+            request.desiredVelocityMetersPerSecond = Math::Vec3{0, 1, 0};
+            REQUIRE(scene.world->QueueMovementCommand(request).HasValue());
+            RequireError(scene.Stage(1), CharacterErrors::OperationUnsupported);
+            ++request.sequence;
+            request.desiredVelocityMetersPerSecond = Math::Vec3{2000, 0, 0};
+            REQUIRE(scene.world->QueueMovementCommand(request).HasValue());
+            RequireError(scene.Stage(2), CharacterErrors::PlacementInvalid);
+            ++request.sequence;
+            request.desiredVelocityMetersPerSecond = Math::Vec3{50, 0, 0};
+            REQUIRE(scene.world->QueueMovementCommand(request).HasValue());
+            REQUIRE(scene.Stage(3).HasValue());
+            Detail::CharacterSceneFixedAccess::Commit(*scene.world, {1, 3});
+            const auto state = scene.world->ControllerLocomotionSnapshot(scene.peers[0].controller).Value();
+            CHECK(state.movement.sequence == 3);
+            CHECK(state.transform.position.x == Catch::Approx(-1.02F));
+        }
+
+        TEST_CASE("Peer roster scratch has a finite admission boundary", "[physics][character][peer]") {
+            std::array<Math::Vec3, 65> starts{};
+            for (std::size_t i = 0; i < starts.size(); ++i)
+                starts[i].x = static_cast<float>(i) * 2;
+            PeerScene full(std::span{starts}.first(64));
+            full.Move(0, 60);
+            REQUIRE(full.Stage(1).HasValue());
+            Detail::CharacterSceneFixedAccess::Commit(*full.world, {1, 1});
+            CHECK(full.world->ControllerTransform(full.peers[0].controller).Value().position.x == Catch::Approx(0.98F));
+            PeerScene overflow(starts);
+            RequireError(overflow.Stage(1), CharacterErrors::CapacityExceeded);
+            CHECK(overflow.world->PublishedTick().completedTick == 0);
+        }
 
         TEST_CASE("Character world preparation captures exact ownership and capacity", "[physics][character][world]") {
             const auto settings = Settings(2);

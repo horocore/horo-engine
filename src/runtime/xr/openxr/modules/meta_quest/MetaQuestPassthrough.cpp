@@ -239,6 +239,8 @@ namespace Horo::XR::OpenXRInternal {
             return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
 
         const PassthroughOperation operation{passthroughCall_};
+        // Keep polling the original permission source even if a callback reuses the caller's descriptor.
+        const auto admittedAuthorization = authorization;
         Passthrough candidate{.scope = scope};
         const PassthroughPreparation preparation{preparingPassthrough_, candidate.scope};
         const auto admission = ReadExtensionAdmission(candidate.scope.session, Extension);
@@ -252,7 +254,7 @@ namespace Horo::XR::OpenXRInternal {
         const auto native = Borrow(candidate.scope.session);
         if (native.HasError())
             return Result<void>::Failure(native.ErrorValue());
-        PassthroughStartup startup{*this, candidate, preparation, authorization};
+        PassthroughStartup startup{*this, candidate, preparation, admittedAuthorization};
         const auto prepare = startup.Activate(native.Value());
         if (prepare.HasError() && candidate.feature == XR_NULL_HANDLE)
             return prepare;
@@ -311,7 +313,7 @@ namespace Horo::XR::OpenXRInternal {
             const PassthroughOperation operation{passthroughCall_};
             passthrough_.started = false;
             const auto result = passthrough_.pause(passthrough_.feature);
-            passthrough_.started = XR_FAILED(result);
+            passthrough_.started = result != XR_SUCCESS;
         }
     }
 

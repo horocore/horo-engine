@@ -1,8 +1,10 @@
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "Horo/Assets/AssetRegistry.h"
+#include "UiAssetDependencyInternal.h"
 #include "UiAssetLoadingInternals.h"
 
 #include <algorithm>
+#include <array>
 #include <new>
 #include <thread>
 #include <utility>
@@ -19,9 +21,44 @@ namespace Horo::Runtime::Ui {
         return UiRuntimeInstance::Create(std::move(document), instance, std::move(assets));
     }
 
+    /** @copydoc ResolveUiLocalizedAssets */
+    Result<void> ResolveUiLocalizedAssets(const UiRuntimeInstance &instance, const UiLocaleFallbackChain &chain,
+                                          const std::span<std::optional<Assets::AssetId>> selections) {
+        if (instance.State() != UiRuntimeInstanceState::Prepared && instance.State() != UiRuntimeInstanceState::Active)
+            return Failure<void>(UiErrors::InstanceStateInvalid);
+        if (chain.Locales().empty())
+            return Failure<void>(UiErrors::LocaleFallbackChainInvalid);
+        const auto bindings = instance.LocalizedAssets();
+        if (selections.size() != bindings.size())
+            return Failure<void>(UiErrors::CapacityExceeded);
+
+        // Only stage pointers during this owner-thread call. No lease escapes and no output changes on failure.
+        std::array<const UiRuntimeAsset *, MaximumUiDocumentLocalizedAssets> staged{};
+        for (std::size_t index = 0; index < bindings.size(); ++index) {
+            auto &asset = staged[index];
+            const auto selected = Internal::SelectLocalizedAsset(bindings[index], chain.Locales(), [&](const Assets::AssetId id) {
+                asset = instance.FindAsset(id);
+                return asset != nullptr;
+            });
+            if (selected.HasError())
+                return Result<void>::Failure(selected.ErrorValue());
+        }
+        for (std::size_t index = 0; index < bindings.size(); ++index)
+            selections[index] = staged[index] ? std::optional{staged[index]->dependency.asset} : std::nullopt;
+        return Result<void>::Success();
+    }
+
     /** @copydoc UiRuntimeAssetLoadHandle::State */
     UiRuntimeAssetLoadState UiRuntimeAssetLoadHandle::State() const noexcept {
         return request_ ? request_->state.load() : UiRuntimeAssetLoadState::Failed;
+    }
+
+    /** @copydoc UiRuntimeAssetLoadHandle::HasCurrentPublication */
+    bool UiRuntimeAssetLoadHandle::HasCurrentPublication() const noexcept {
+        if (State() != UiRuntimeAssetLoadState::Succeeded)
+            return false;
+        const auto owner = request_->owner.lock();
+        return owner && owner->accepting && request_->snapshot.SharesPublication(owner->registry.Snapshot());
     }
 
     /** @copydoc UiRuntimeAssetLoadHandle::RequestCancel */
@@ -71,6 +108,7 @@ namespace Horo::Runtime::Ui {
                 std::this_thread::yield();
             }
         }
+        UiAssetLoadingDetail::DrainRequest(request_);
         return Result<void>::Success();
     }
 
@@ -122,6 +160,8 @@ namespace Horo::Runtime::Ui {
             return Result<UiRuntimeAssetLoadHandle>::Failure(valid.ErrorValue());
         if (request.target && !request.target->IsValid())
             return Failure<UiRuntimeAssetLoadHandle>(UiErrors::AssetTargetMismatch);
+        if (!snapshot.SharesPublication(state_->registry.Snapshot()))
+            return Failure<UiRuntimeAssetLoadHandle>(UiErrors::AssetRegistryStale);
         const auto *record = snapshot.Find(request.canvas.asset);
         if (record == nullptr)
             return Failure<UiRuntimeAssetLoadHandle>(UiErrors::AssetMissing);
@@ -133,9 +173,7 @@ namespace Horo::Runtime::Ui {
         std::scoped_lock lock{state_->mutex};
         if (!state_->accepting)
             return Failure<UiRuntimeAssetLoadHandle>(UiErrors::AssetLoadShutdown);
-        std::erase_if(state_->requests, [](const auto &request) {
-            return UiAssetLoadingDetail::IsTerminal(request->state.load());
-        });
+        std::erase_if(state_->requests, UiAssetLoadingDetail::CanRetire);
         if (state_->requests.size() >= state_->limits.maximumOutstanding)
             return Failure<UiRuntimeAssetLoadHandle>(UiErrors::AssetLoadQueueFull);
         auto submitted = state_->loads.LoadAsync(snapshot, request.canvas.asset, parentCancellation);
@@ -178,9 +216,7 @@ namespace Horo::Runtime::Ui {
             UiAssetLoadingDetail::AdvanceRequest(request, *state_);
         {
             std::scoped_lock lock{state_->mutex};
-            std::erase_if(state_->requests, [](const auto &request) {
-                return UiAssetLoadingDetail::IsTerminal(request->state.load());
-            });
+            std::erase_if(state_->requests, UiAssetLoadingDetail::CanRetire);
         }
         return Result<void>::Success();
     }

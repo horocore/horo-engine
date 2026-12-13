@@ -47,7 +47,7 @@ namespace Horo::Agent {
                 return false;
             try {
                 auto result = operation.get_future();
-                std::promise<Reply> completion;
+                std::promise<Completion> completion;
                 auto pending = completion.get_future();
                 worker_ = std::jthread{[operation = std::move(operation), result = std::move(result),
                                         completion = std::move(completion)](const std::stop_token stop) mutable {
@@ -76,13 +76,18 @@ namespace Horo::Agent {
         [[nodiscard]] std::optional<Completion> Poll() {
             if (!Busy() || reply_.wait_for(std::chrono::seconds::zero()) != std::future_status::ready)
                 return std::nullopt;
+            // The promise becomes ready at thread exit. Retire the stop source now so replacing
+            // the jthread or closing the editor cannot cancel an already-drained turn.
+            const bool cancelled = worker_.get_stop_token().stop_requested();
+            worker_.join();
+            worker_ = {};
             auto ready = std::move(reply_);
             if (abandoned_)
                 return Completion{CompletionState::Abandoned, {}};
-            if (worker_.get_stop_token().stop_requested())
+            if (cancelled)
                 return Completion{CompletionState::Cancelled, {}};
             try {
-                return Completion{CompletionState::Ready, ready.get()};
+                return ready.get();
             } catch (...) {
                 return Completion{CompletionState::Failed, {}};
             }
@@ -106,20 +111,21 @@ namespace Horo::Agent {
          * @param completion The editor's separate completion channel.
          * @param stop The worker's cooperative stop token.
          */
-        static void CompleteOnWorker(Operation &operation, std::future<Reply> &result, std::promise<Reply> &completion,
+        static void CompleteOnWorker(Operation &operation, std::future<Reply> &result, std::promise<Completion> &completion,
                                      const std::stop_token stop) {
             try {
                 operation(stop);
                 // The future may retain the packaged callable even after the task handle is released.
                 operation = {};
-                completion.set_value_at_thread_exit(result.get());
+                completion.set_value_at_thread_exit({CompletionState::Ready, result.get()});
             } catch (...) {
-                completion.set_exception_at_thread_exit(std::current_exception());
+                // Provider exceptions can own adapter resources. Retire them here before publishing failure.
+                completion.set_value_at_thread_exit({CompletionState::Failed, {}});
             }
         }
 
         std::jthread worker_;
-        std::future<Reply> reply_;
+        std::future<Completion> reply_;
         bool abandoned_{};
     };
 }  // namespace Horo::Agent

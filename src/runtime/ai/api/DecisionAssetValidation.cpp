@@ -348,8 +348,8 @@ namespace Horo::AI {
             }
 
             bool AdmitRequirementCount(std::size_t count, const SourceLocation &source, const SourceLocation &fallback,
-                                       const std::string &path) {
-                if (count > limits_.maximumRequirementsPerNode) {
+                                       const std::string &path, const std::size_t alreadyAdmitted = 0) {
+                if (count > limits_.maximumRequirementsPerNode - alreadyAdmitted) {
                     Add(AIErrors::DecisionAssetLimitExceeded, {}, source, fallback, path);
                     return false;
                 }
@@ -392,8 +392,8 @@ namespace Horo::AI {
                 const auto descriptorPath = path + ".descriptor";
                 const auto lookup =
                     ValidIntrinsic(node) ? NodeDescriptorLookup{} : ResolveNodeDescriptor(node, asset.source, descriptorPath);
-                if (lookup.descriptor &&
-                    !AdmitRequirementCount(lookup.descriptor->requirements.size(), lookup.descriptor->source, node.source, descriptorPath))
+                if (lookup.descriptor && !AdmitRequirementCount(lookup.descriptor->requirements.size(), lookup.descriptor->source,
+                                                                node.source, descriptorPath, node.requirements.size()))
                     return;
                 std::vector<DecisionPlanBlackboardBinding> bindings;
                 if (!ValidateNodeRequirements(node, lookup, schema, node.source, path, bindings) || !rootAsset)

@@ -1,6 +1,7 @@
 #include "Horo/XR/XRTrackingSnapshot.h"
 
 #include "Horo/XR/XRErrors.h"
+#include "XRHandJointSpaces.h"
 
 #include <algorithm>
 #include <array>
@@ -148,6 +149,25 @@ namespace Horo::XR {
             return Result<void>::Success();
         }
 
+        /** @brief Fence controller and anatomical palm poses to one cutoff and one meaning per space slot. */
+        Result<void> ValidateDevicePose(const XRTrackedPoseRecord &pose, const std::span<const XRTrackedPoseRecord> previous) {
+            using HandTrackingInternal::SpaceConflict;
+            const auto &source = pose.sample.Source();
+            const auto &target = pose.sample.Target();
+            if (SpaceConflict(source, target))
+                return Reject<void>(XRErrors::CoordinateSpaceIncompatible);
+            // Canonical device/kind order bounds this scan to at most two preceding poses.
+            for (auto it = previous.rbegin(); it != previous.rend() && it->device == pose.device; ++it) {
+                const auto &prior = it->sample;
+                if (prior.Time() != pose.sample.Time())
+                    return Reject<void>(XRErrors::TimeDomainIncompatible);
+                if (SpaceConflict(prior.Source(), source) || SpaceConflict(prior.Target(), source) ||
+                    SpaceConflict(prior.Source(), target) || SpaceConflict(prior.Target(), target))
+                    return Reject<void>(XRErrors::CoordinateSpaceIncompatible);
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Validates canonical pose evidence against the referenced device records. */
         [[nodiscard]] Result<void> ValidatePoses(const XRTrackingSnapshotDescriptor &descriptor, const XRSessionId &activeSession,
                                                  const XRWorldOriginRevision activeOriginRevision) {
@@ -161,8 +181,8 @@ namespace Horo::XR {
                     !(std::pair{descriptor.poses[index - 1].device, descriptor.poses[index - 1].kind} < std::pair{pose.device, pose.kind}))
                     return Reject<void>(XRErrors::TrackingSnapshotInvalid);
 
-                if (const auto *device = FindDevice(descriptor.devices, pose.device);
-                    device == nullptr || device->state != XRTrackedDeviceState::Tracked || !RoleSupportsPose(device->role, pose.kind) ||
+                const auto *device = FindDevice(descriptor.devices, pose.device);
+                if (device == nullptr || device->state != XRTrackedDeviceState::Tracked || !RoleSupportsPose(device->role, pose.kind) ||
                     !device->capabilities.Has(RequiredCapability(pose.kind)))
                     return Reject<void>(XRErrors::TrackingSnapshotInvalid);
                 if (pose.sample.Session() != descriptor.session || pose.sample.Purpose() != XRPosePurpose::SimulationInput ||
@@ -177,6 +197,11 @@ namespace Horo::XR {
                                                         activeSession, activeOriginRevision);
                     current.HasError())
                     return Result<void>::Failure(current.ErrorValue());
+                if (pose.kind == XRTrackedPoseKind::Palm || device->role == XRTrackedDeviceRole::LeftController ||
+                    device->role == XRTrackedDeviceRole::RightController) {
+                    if (auto coherent = ValidateDevicePose(pose, descriptor.poses.first(index)); coherent.HasError())
+                        return coherent;
+                }
             }
             return Result<void>::Success();
         }
@@ -212,8 +237,22 @@ namespace Horo::XR {
                     descriptor.state == XRTrackingState::Active);
         }
 
+        /** @brief Fences an ordered hand's joints to one device and simulation cutoff. */
+        Result<void> ValidateNextHandJoint(const XRHandJointRecord &previous, const XRHandJointRecord &joint) {
+            if (!(std::pair{previous.hand, previous.joint} < std::pair{joint.hand, joint.joint}))
+                return Reject<void>(XRErrors::TrackingSnapshotInvalid);
+            if (previous.hand != joint.hand)
+                return Result<void>::Success();
+            if (previous.device != joint.device)
+                return Reject<void>(XRErrors::TrackingSnapshotInvalid);
+            if (previous.sample->Time() != joint.sample->Time())
+                return Reject<void>(XRErrors::TimeDomainIncompatible);
+            return Result<void>::Success();
+        }
+
         Result<void> ValidateHands(const XRTrackingSnapshotDescriptor &descriptor, const XRSessionId &activeSession,
                                    const XRWorldOriginRevision origin) {
+            std::size_t handStart = 0;
             for (std::size_t index = 0; index < descriptor.handJoints.size(); ++index) {
                 const auto &joint = descriptor.handJoints[index];
                 if (auto shape = ValidateXRHandJointRecord(joint, activeSession, descriptor.sampledAt, origin); shape.HasError())
@@ -223,9 +262,20 @@ namespace Horo::XR {
                     !device || device->role != role || device->state != XRTrackedDeviceState::Tracked ||
                     !device->capabilities.Has(XRTrackedDeviceCapability::HandJoints))
                     return Reject<void>(XRErrors::TrackingSnapshotInvalid);
-                if (index > 0 && !(std::pair{descriptor.handJoints[index - 1].hand, descriptor.handJoints[index - 1].joint} <
-                                   std::pair{joint.hand, joint.joint}))
-                    return Reject<void>(XRErrors::TrackingSnapshotInvalid);
+                if (index > 0) {
+                    if (auto next = ValidateNextHandJoint(descriptor.handJoints[index - 1], joint); next.HasError())
+                        return next;
+                }
+                const auto end = index + 1;
+                if (end == descriptor.handJoints.size() || descriptor.handJoints[end].hand != joint.hand) {
+                    const auto *palm = FindPose(descriptor.poses, joint.device, XRTrackedPoseKind::Palm);
+                    if (palm && palm->sample.Time() != joint.sample->Time())
+                        return Reject<void>(XRErrors::TimeDomainIncompatible);
+                    const auto hand = descriptor.handJoints.subspan(handStart, end - handStart);
+                    if (!HandTrackingInternal::ConsistentHandSpaces(hand, palm ? &palm->sample : nullptr))
+                        return Reject<void>(XRErrors::CoordinateSpaceIncompatible);
+                    handStart = end;
+                }
             }
             return Result<void>::Success();
         }

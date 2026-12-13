@@ -40,41 +40,47 @@ namespace Horo::Input::Detail {
 
     /** @copydoc InputAccessibilityRouter::BeginFrame */
     bool InputAccessibilityRouter::BeginFrame(const RawInputSnapshot &raw, const RawInputSnapshot *previous,
-                                              const InputDeviceAssignments &assignments) noexcept {
+                                              const InputDeviceAssignments &assignments,
+                                              const std::optional<PlayerId> keyboardMousePlayer) noexcept {
         EndFrame();
-        const bool reversed = previousTime_ && raw.sampleTime && *raw.sampleTime < *previousTime_;
-        const bool deviceBoundary = previous && (raw.gamepads.size() != previous->gamepads.size() ||
-                                                 std::ranges::any_of(previous->gamepads, [&](const GamepadState &pad) {
-            return !raw.FindGamepad(pad.id);
-        }));
+        clockReversed_ = previousTime_ && raw.sampleTime && *raw.sampleTime < *previousTime_;
         exhausted_ = exhausted_ || serial_ == std::numeric_limits<std::uint64_t>::max();
         serial_ = exhausted_ ? 0 : serial_ + 1;
-        if (reversed || serial_ == 0)
+        if (clockReversed_ || serial_ == 0)
             CancelAll();
-        previousTime_ = raw.sampleTime;
+        // Keep the last known boundary for reversal detection only. Missing time still refuses timed actions.
+        if (raw.sampleTime)
+            previousTime_ = raw.sampleTime;
         for (auto &cell : cells_) {
             const bool missingClock = !raw.sampleTime && (cell.policy.digital.holdMicroseconds != 0 || cell.policy.digital.repeat);
             const bool lostDevice =
                 cell.device && (!raw.FindGamepad(*cell.device) || (cell.player && assignments.PlayerFor(*cell.device) != cell.player));
-            if (missingClock || lostDevice)
+            const bool lostPointer = !raw.HasContinuousPointerDevice() && RequiresPointer(cell.source);
+            if (missingClock || lostDevice || lostPointer)
                 Cancel(cell, missingClock ? ActionReadStatus::ClockUnavailable : ActionReadStatus::Resolved);
             if (cell.retired || !cell.action || cell.context == 0)
                 continue;
             const auto physical = PeekAccessibilityPhysical(cell.source, raw, previous, cell.device);
             const bool chordHeld = std::ranges::all_of(std::span(cell.source.chord).first(cell.source.chordSize), [&](const Key key) {
-                return raw.State(key).down;
+                const auto &state = raw.State(key);
+                return state.down && !state.released;  // Release and repress in one sample still break continuity.
             });
-            const bool modifiersHeld = cell.policy.stickyModifiers || raw.modifiers == cell.source.requiredModifiers;
-            if (!cell.policy.digital.toggle && cell.physicalHeld && (!physical.down || physical.pressed || !chordHeld || !modifiersHeld)) {
-                const auto cancelled = cell.processor->Cancel();
-                cell.pendingRelease = cell.pendingRelease || cancelled.button.released;
+            const auto modifiers = OwnsKeyboardMouse(cell.player, keyboardMousePlayer) ? raw.modifiers : ModifierState{};
+            const bool modifiersHeld = cell.policy.stickyModifiers || modifiers == cell.source.requiredModifiers;
+            if (cell.physicalHeld && (!physical.down || physical.pressed || !chordHeld || !modifiersHeld)) {
                 cell.chordHeld = false;
-                cell.cached = {};
-                cell.serial = 0;
+                if (cell.policy.digital.toggle) {
+                    cell.holdInterrupted = true;
+                } else {
+                    const auto cancelled = cell.processor->Cancel();
+                    cell.pendingRelease = cell.pendingRelease || cancelled.button.released;
+                    cell.cached = {};
+                    cell.serial = 0;
+                }
             }
             cell.physicalHeld = physical.down;
         }
-        return reversed || deviceBoundary || serial_ == 0;
+        return clockReversed_ || serial_ == 0;
     }
 
     /** @copydoc InputAccessibilityRouter::CancelAll */
@@ -84,9 +90,16 @@ namespace Horo::Input::Detail {
     }
 
     /** @copydoc InputAccessibilityRouter::CancelDevices */
-    void InputAccessibilityRouter::CancelDevices() noexcept {
+    void InputAccessibilityRouter::CancelDevices(const GamepadDeviceId changed, const std::optional<GamepadDeviceId> displaced) noexcept {
         for (auto &cell : cells_)
-            if (cell.device)
+            if (cell.device && (cell.device == changed || cell.device == displaced))
+                Cancel(cell);
+    }
+
+    /** @copydoc InputAccessibilityRouter::CancelAssignedKeyboardMouse */
+    void InputAccessibilityRouter::CancelAssignedKeyboardMouse() noexcept {
+        for (auto &cell : cells_)
+            if (cell.player && RequiresKeyboardMouse(cell.source))
                 Cancel(cell);
     }
 
@@ -226,12 +239,16 @@ namespace Horo::Input::Detail {
             const bool admitted = eligible || (policy.stickyModifiers && cell.chordHeld && physical.down && chordEligible);
             if (admitted && physical.pressed && policy.stickyModifiers) {
                 cell.chordHeld = physical.down;
-                consumeSticky_ = true;
+                // An unmodified binding may belong to a player without access to the keyboard latch.
+                consumeSticky_ = consumeSticky_ || source.requiredModifiers != ModifierState{};
             }
             if (!physical.down)
                 cell.chordHeld = false;
             const bool timed = policy.digital.holdMicroseconds != 0 || policy.digital.repeat;
-            result = cell.processor->Update(admitted ? physical : ButtonState{}, timed && time ? time->microseconds : 0);
+            // A neutral sample disarms the interrupted hold without releasing the toggle or resetting repeat timing.
+            const bool continuous = !cell.holdInterrupted || physical.pressed;
+            result = cell.processor->Update(admitted && continuous ? physical : ButtonState{}, timed && time ? time->microseconds : 0);
+            cell.holdInterrupted = false;
         }
         cell.cached = result;
         cell.physicalHeld = physical.down;

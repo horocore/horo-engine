@@ -2,6 +2,7 @@
 #include "SaveSlotLifecycleInternal.h"
 
 #include <algorithm>
+#include <new>
 
 namespace Horo::Runtime::SaveSlotLifecycleDetail {
     namespace {
@@ -17,6 +18,24 @@ namespace Horo::Runtime::SaveSlotLifecycleDetail {
                 return false;
             const auto *owner = std::get_if<UserProfileOwner>(&scope.name.owner);
             return !owner || (owner->user == scope.user && owner->profile == scope.profile);
+        }
+
+        /** @brief Verifies lazy optional payloads outside the host's required-participant semantic contract. */
+        [[nodiscard]] Result<void> VerifyOptionalChunks(const ValidatedSaveArchive &archive) {
+            // Compatibility already admitted the manifest. Check installed and opaque owners alike, one bounded
+            // decode at a time. Repack reads the original stored spans, so no preservation copy is needed here.
+            for (const auto &participant : archive.Manifest().participants) {
+                if (participant.required)
+                    continue;
+                for (const auto &record : participant.chunks) {
+                    auto decoded = archive.SelectChunk(record);
+                    if (decoded.HasError())
+                        return Result<void>::Failure(std::move(decoded).ErrorValue());
+                    if (!decoded.Value())
+                        return Result<void>::Failure(MakeError(SaveErrors::ArchiveDirectoryInvalid));
+                }
+            }
+            return Result<void>::Success();
         }
 
         /** @brief Allows signing to change framing/trailer only, preserving every stored record and identity. */
@@ -71,7 +90,11 @@ namespace Horo::Runtime::SaveSlotLifecycleDetail {
         const auto key = EncodeSaveNamespaceKey(scope.name);
         if (key.HasError())
             return Result<ValidatedSaveArchive>::Failure(key.ErrorValue());
-        auto admitted = AdmitSignedSaveArchive(std::move(bytes), policy.signature, key.Value().Bytes(), host.Verifier(),
+        auto *verifier = [&host] {
+            const Log::ScopedDiagnosticSuppression suppressProviderDiagnostics;
+            return host.Verifier();
+        }();
+        auto admitted = AdmitSignedSaveArchive(std::move(bytes), policy.signature, key.Value().Bytes(), verifier,
                                                SaveArchiveReader{policy.archiveLimits}, policy.archiveLimits.maximumArchiveBytes);
         if (admitted.HasError())
             return admitted;
@@ -82,8 +105,8 @@ namespace Horo::Runtime::SaveSlotLifecycleDetail {
                                                                  archive.Manifest(), policy.compatibility);
             compatibility.disposition != SaveCompatibilityDisposition::DirectRead)
             return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::VersionUnsupportedNewer));
-        if (auto unknown = archive.InspectUnknownData(policy.compatibility, policy.archiveLimits.maximumArchiveBytes); unknown.HasError())
-            return Result<ValidatedSaveArchive>::Failure(unknown.ErrorValue());
+        if (auto optional = VerifyOptionalChunks(archive); optional.HasError())
+            return Result<ValidatedSaveArchive>::Failure(std::move(optional).ErrorValue());
         if (auto semantics = InvokeSaveSlotHost([&host, &archive] {
             return host.ValidateSemantics(archive);
         });
@@ -156,7 +179,14 @@ namespace Horo::Runtime::SaveSlotLifecycleDetail {
         std::vector<std::byte> bytes(written.Value().Bytes().begin(), written.Value().Bytes().end());
         if (policy.signature == SaveSignaturePolicy::Required) {
             auto signedArchive = InvokeSaveSlotHost([&host, &bytes, &policy] {
-                return host.SignDestination(std::move(bytes), policy.destination);
+                try {
+                    return host.SignDestination(std::move(bytes), policy.destination);
+                } catch (const std::bad_alloc &) {
+                    return Result<std::vector<std::byte>>::Failure(MakeError(SaveErrors::StorageAllocationFailed));
+                } catch (...) {
+                    // Host signing failures cannot publish or expose foreign exception text.
+                    return Result<std::vector<std::byte>>::Failure(MakeError(SaveErrors::ProtectionUnavailable));
+                }
             });
             if (signedArchive.HasError())
                 return Result<SaveStorageWrite>::Failure(signedArchive.ErrorValue());

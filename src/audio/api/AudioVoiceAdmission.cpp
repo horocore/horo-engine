@@ -46,26 +46,36 @@ namespace Horo::Audio {
 
         /** @brief Validate request dimensions before reading any borrowed projection. */
         [[nodiscard]] bool ValidDimensions(const AudioVoiceAdmissionRequest &request) noexcept {
-            return request.runtime.IsValid() && request.maximumPhysicalVoices <= MaximumAudioVoiceSlots && ValidMode(request.mode) &&
+            return request.runtime.IsValid() && request.maximumPhysicalVoices <= MaximumAudioVoiceSlots &&
+                   request.maximumVirtualVoices <= MaximumAudioVoiceSlots && ValidMode(request.mode) &&
                    request.time.timelineGeneration != 0 && request.voices.size() <= MaximumAudioVoiceSlots &&
                    request.constraints.size() <= MaximumAudioVoiceAdmissionConstraints;
         }
 
-        /** @brief Validate the complete global projection before any normal admission decision. */
-        [[nodiscard]] Result<std::uint32_t> PhysicalCount(const AudioVoiceAdmissionRequest &request) {
-            if (!ValidDimensions(request))
-                return Result<std::uint32_t>::Failure(MakeError(AudioErrors::ConcurrencyInvalid));
-            AudioVoiceHandle previous;
+        /** @brief Exclusive physical and virtual reservations in a validated projection. */
+        struct VoiceCounts final {
             std::uint32_t physical{};
+            std::uint32_t virtualVoices{};
+        };
+
+        /** @brief Validate the complete global projection before any normal admission decision. */
+        [[nodiscard]] Result<VoiceCounts> CountReservations(const AudioVoiceAdmissionRequest &request) {
+            if (!ValidDimensions(request))
+                return Result<VoiceCounts>::Failure(MakeError(AudioErrors::ConcurrencyInvalid));
+            AudioVoiceHandle previous;
+            VoiceCounts counts;
             for (const auto &candidate : request.voices) {
                 if (!ValidCandidate(candidate, previous))
-                    return Result<std::uint32_t>::Failure(MakeError(AudioErrors::ConcurrencyInvalid));
+                    return Result<VoiceCounts>::Failure(MakeError(AudioErrors::ConcurrencyInvalid));
                 if (candidate.snapshot.voice.owner != request.runtime)
-                    return Result<std::uint32_t>::Failure(MakeError(AudioErrors::HandleOwnerMismatch));
+                    return Result<VoiceCounts>::Failure(MakeError(AudioErrors::HandleOwnerMismatch));
                 previous = candidate.snapshot.voice;
-                physical += candidate.physical ? 1U : 0U;
+                if (candidate.physical)
+                    ++counts.physical;
+                else if (!IsTerminalAudioVoiceState(candidate.snapshot.state))
+                    ++counts.virtualVoices;
             }
-            return Result<std::uint32_t>::Success(physical);
+            return Result<VoiceCounts>::Success(counts);
         }
 
         /** @brief Reject bucket states that no longer match the complete authoritative projection. */
@@ -160,8 +170,9 @@ namespace Horo::Audio {
         /** @brief Apply capacity policy after all input and restriction validation has succeeded. */
         [[nodiscard]] AudioVoiceAdmissionDecision Select(const AudioVoiceAdmissionRequest &request,
                                                          const std::array<bool, MaximumAudioVoiceAdmissionConstraints> &saturated,
-                                                         const bool physicalFull, const bool bucketFull) noexcept {
+                                                         const VoiceCounts counts, const bool bucketFull) noexcept {
             using enum AudioVoiceAdmissionReason;
+            const bool physicalFull = counts.physical >= request.maximumPhysicalVoices;
             if (!physicalFull && !bucketFull)
                 return {Action::AdmitPhysical, CapacityAvailable, {}};
             const Reason capacityReason = bucketFull ? InstanceCapacity : PhysicalCapacity;
@@ -173,6 +184,8 @@ namespace Horo::Audio {
                 case AudioConcurrencyMode::Virtualize:
                     if (bucketFull)
                         return {Action::Reject, capacityReason, {}};
+                    if (counts.virtualVoices >= request.maximumVirtualVoices)
+                        return {Action::Reject, VirtualCapacity, {}};
                     return {Action::AdmitVirtual, Virtualized, {}};
                 default:
                     break;
@@ -215,7 +228,7 @@ namespace Horo::Audio {
 
     /** @copydoc EvaluateAudioVoiceAdmission */
     Result<AudioVoiceAdmissionDecision> EvaluateAudioVoiceAdmission(const AudioVoiceAdmissionRequest &request) {
-        const auto count = PhysicalCount(request);
+        const auto count = CountReservations(request);
         if (count.HasError())
             return Result<AudioVoiceAdmissionDecision>::Failure(count.ErrorValue());
         const auto constraints = SummarizeConstraints(request);
@@ -224,9 +237,10 @@ namespace Horo::Audio {
         const auto &summary = constraints.Value();
         if (summary.cooldown)
             return Result<AudioVoiceAdmissionDecision>::Success({Action::Reject, Reason::RetriggerWindow, {}});
-        if (count.Value() > request.maximumPhysicalVoices || summary.overCapacity)
+        if (count.Value().physical > request.maximumPhysicalVoices || summary.overCapacity)
             return Result<AudioVoiceAdmissionDecision>::Success({Action::Reject, Reason::OverCapacity, {}});
-        return Result<AudioVoiceAdmissionDecision>::Success(
-            Select(request, summary.saturated, count.Value() >= request.maximumPhysicalVoices, summary.bucketFull));
+        if (count.Value().virtualVoices > request.maximumVirtualVoices)
+            return Result<AudioVoiceAdmissionDecision>::Success({Action::Reject, Reason::VirtualCapacity, {}});
+        return Result<AudioVoiceAdmissionDecision>::Success(Select(request, summary.saturated, count.Value(), summary.bucketFull));
     }
 }  // namespace Horo::Audio

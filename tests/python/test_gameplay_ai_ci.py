@@ -35,7 +35,7 @@ def test_gameplay_ai_dependency_policy_matches_only_the_real_downstream_edges() 
     host = policy.split("TARGET HoroGameplayModuleHost", 1)[1].split(")", 1)[0].split()
     assert host == ["DEPENDENCIES", "HoroGameplayArtifactValidationInternal", "HoroGameplayRuntime", "HoroPlatform",
                     "HoroGameplayPhysicsIntegration", "HoroGameplayCharacterIntegration",
-                    "HoroGameplayNavigationIntegration", "HoroGameplayAiIntegration", "HoroRuntimeUi",
+                    "HoroGameplayNavigationIntegration", "HoroGameplayAiIntegration", "HoroRuntimeUiCore",
                     "HoroGameplayAnimationApi"]
 
 
@@ -43,7 +43,7 @@ def test_native_ai_module_links_only_position_independent_static_owners() -> Non
     source = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
     loop = source.split("foreach(target HoroPrefabRuntime", 1)[1].split("endforeach()", 1)[0]
     owners = loop.split("get_target_property", 1)[0].split(")", 1)[0].split()
-    assert {"HoroGameplayAiIntegration", "HoroAISceneIntegration"} <= set(owners)
+    assert {"HoroRuntimeSceneDefinition", "HoroGameplayAiIntegration", "HoroAISceneIntegration"} <= set(owners)
     assert 'if(target_type STREQUAL "STATIC_LIBRARY")' in loop
     assert "set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)" in loop
     fixture = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")

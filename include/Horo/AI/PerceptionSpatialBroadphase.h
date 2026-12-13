@@ -112,6 +112,8 @@ namespace Horo::AI {
         InputView Inputs() const && = delete;
         /** @brief Returns the exact source scene incarnation. @return Non-zero runtime scene ID. */
         [[nodiscard]] Runtime::SceneRuntimeId Scene() const noexcept;
+        /** @brief Checks whether this snapshot was prepared for the supplied current owner-thread Scene view. */
+        [[nodiscard]] bool MatchesScene(const Runtime::RuntimeSceneView &scene) const noexcept;
         /** @brief Returns the owner's non-zero safe-point publication revision. @return Revision value. */
         [[nodiscard]] std::uint64_t Revision() const noexcept;
         /** @brief Returns this publication's revocable read lease for derived blackboard values.
@@ -163,6 +165,7 @@ namespace Horo::AI {
                    PerceptionSpatialResult &result) const;
 
         Runtime::SceneRuntimeId scene_;
+        Runtime::RuntimeSceneView::IncarnationIdentity sceneIdentity_;
         std::uint64_t revision_{};
         PerceptionFilteringPolicy filtering_;
         std::shared_ptr<BlackboardValueAuthorization> authorization_{std::make_shared<BlackboardValueAuthorization>()};

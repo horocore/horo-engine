@@ -21,6 +21,7 @@ namespace Horo::Application {
     struct CloudSaveUploadEvidence final {
         PlatformServices::CloudBlobDigest digest;
         std::uint64_t size{};
+        [[nodiscard]] bool operator==(const CloudSaveUploadEvidence &) const noexcept = default;
     };
 
     /** @brief Durable facts for one exact upload or deletion. No live provider handle is serialized. */
@@ -32,6 +33,7 @@ namespace Horo::Application {
         Runtime::ArchiveContentHash archive;
         std::optional<CloudSaveUploadEvidence> upload; /**< Empty for deletion. */
         std::optional<PlatformServices::ProviderObjectRevision> revision; /**< Empty only for conditional creation. */
+        [[nodiscard]] bool operator==(const CloudSaveMutationIntent &) const noexcept = default;
     };
 
     /** @brief Proof that the journal has persisted and validated this exact mutation intent. */
@@ -44,10 +46,12 @@ namespace Horo::Application {
         friend class CloudSaveMutationJournal;
         friend class CloudSaveTransport;
         CloudSaveDurableMutation(CloudSaveMutationIntent intent, Sha256Digest partition,
-                                 PlatformServices::CloudSaveObjectKey key, std::uint64_t bindingRevision);
+                                 PlatformServices::CloudSaveObjectKey key, std::uint64_t bindingRevision,
+                                 PlatformServices::PlatformSubjectHandle subject);
         CloudSaveMutationIntent intent_;
         Sha256Digest partition_;
         PlatformServices::CloudSaveObjectKey key_;
+        PlatformServices::PlatformSubjectHandle subject_; /**< Never persisted; re-open intent for a new session. */
         std::uint64_t bindingRevision_; /**< In-memory authority only; the persisted mutation remains portable across binds. */
     };
 
@@ -89,6 +93,10 @@ namespace Horo::Application {
             Runtime::SaveCloudMutationId mutation, const CancellationToken &cancellation = {}) const;
 
     private:
+        friend class CloudSaveReplayQueue;
+        /** @brief Records an intent without issuing live provider authority while disconnected. */
+        [[nodiscard]] Result<CloudSaveDurableMutation> Persist(CloudSaveMutationIntent intent,
+                                                               const CancellationToken &cancellation) const;
         CloudSaveMutationJournal(std::shared_ptr<const ImmutableFileStorage> storage, const CloudSaveTransport &transport);
         /** @brief Resolves a mutation's private local entry name inside this journal's exact scope. */
         [[nodiscard]] std::string EntryName(Runtime::SaveCloudMutationId mutation) const;

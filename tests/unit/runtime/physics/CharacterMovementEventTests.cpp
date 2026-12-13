@@ -74,6 +74,21 @@ namespace Horo::Character {
             REQUIRE(result.HasValue());
         }
 
+        /** @brief Early and delayed readers must observe the original support and the same committed identity. */
+        void CheckLanding(const CharacterMovementEvent &landing, const CharacterGroundSurfaceFact &fact,
+                          CharacterSemanticSurfaceSource source, std::uint64_t streamRevision) {
+            CHECK(landing.kind == CharacterMovementEventKind::Landed);
+            CHECK(landing.controller == fact.controller);
+            CHECK(landing.tick == fact.tick);
+            CHECK(landing.sequence == fact.sequence);
+            CHECK(landing.stateRevision == fact.stateRevision);
+            CHECK(landing.publicationRevision == fact.publicationRevision);
+            CHECK(landing.streamPublicationRevision == streamRevision);
+            REQUIRE(landing.contact);
+            CHECK(landing.contact->surface == fact.support.surface);
+            CHECK(landing.contact->surfaceSource == source);
+        }
+
         Frame WallFrame() {
             Frame frame;
             frame.movement.collisions = CharacterCollisionFlags::Sides;
@@ -226,6 +241,60 @@ namespace Horo::Character {
         CHECK(Read(*legacy.world).terminal[0].surfaceAvailability == CharacterSurfaceAvailability::Unavailable);
     }
 
+    TEST_CASE("Independent Character event consumers retain the validated semantic source across cancellation and stale mapping",
+              "[physics][character][movement-events][surface-provenance]") {
+        const auto binding = Surfaces();
+        auto world = CharacterWorld::Prepare(WorldDescriptor(), Settings(1), binding).Value();
+        const auto controller = world->CreateController(ControllerDescriptor(world->Descriptor())).Value();
+        REQUIRE(world->Activate().HasValue());
+        QualificationTest::ClearPlacement placement;
+        REQUIRE(world->SpawnController(controller, placement.Context(world->Descriptor())).HasValue());
+        CancellationSource lifetime;
+        auto first = world->IssueCapability(lifetime.Token()).Value();
+        auto second = world->IssueCapability().Value();
+        Frame frame;
+        auto &support = frame.movement;
+        support.grounded = true;
+        support.collisions = CharacterCollisionFlags::Ground;
+        support.groundShape = {world->Descriptor().physicsWorld, {4, 2}};
+        support.groundMaterial = Material();
+        support.surfaceAvailability = CharacterSurfaceAvailability::Available;
+        support.groundSurface = Physics::MakePhysicsSurfaceEvidence(binding, Surface(1));
+        const auto source = GENERATE(CharacterSemanticSurfaceSource::DescriptorDefault, CharacterSemanticSurfaceSource::Query);
+        support.groundSurfaceSource = source;
+        Advance(*world, controller, 1, frame);
+        const auto snapshot = first.ControllerLocomotionSnapshot(controller).Value();
+        const auto fact = BuildCharacterGroundSurfaceFact(snapshot, first.ControllerDescriptor(controller).Value()).Value();
+        REQUIRE(fact);
+        CHECK(fact->support.surfaceSource == support.groundSurfaceSource);
+        const CharacterEventCaptureRequest request{controller.sceneGeneration, controller.world, 0};
+        EventRead early;
+        early.receipt = first.CaptureEvents(request, early.events, early.terminal).Value();
+        REQUIRE(early.receipt.copiedEvents == 1);
+        lifetime.RequestCancellation();
+
+        support.groundSurface = Physics::MakePhysicsSurfaceEvidence(binding, Surface(2));
+        support.groundSurfaceSource = CharacterSemanticSurfaceSource::Query;
+        Advance(*world, controller, 2, frame);
+        RequireError(first.CaptureEvents(request, early.events, early.terminal), CharacterErrors::CapabilityRevoked);
+        EventRead late;
+        late.receipt = second.CaptureEvents(request, late.events, late.terminal).Value();
+        REQUIRE(late.receipt.copiedEvents == 2);
+        CheckLanding(early.events[0], *fact, source, early.receipt.publicationRevision);
+        CheckLanding(late.events[0], *fact, source, early.receipt.publicationRevision);
+        CHECK(late.events[0].ordinal == early.events[0].ordinal);
+        REQUIRE(late.events[1].kind == CharacterMovementEventKind::SurfaceChanged);
+        REQUIRE(late.events[1].contact);
+        CHECK(late.events[1].contact->surface == support.groundSurface);
+        CHECK(late.events[1].contact->surfaceSource == CharacterSemanticSurfaceSource::Query);
+
+        ++support.groundSurface->mappingGeneration;
+        REQUIRE(world->QueueMovementCommand(Movement(controller, 3, 3)).HasValue());
+        RequireError(world->AdvanceFixedTick(FixedTick(3, {.context = &frame, .movementResult = Frame::Resolve})),
+                     CharacterErrors::QuerySnapshotStale);
+        CHECK(Read(*world, late.receipt.publicationRevision).receipt.status == CharacterEventCaptureStatus::NoNewPublication);
+    }
+
     TEST_CASE("Character event captures respect delegated revocation generation and owner-thread lifetime",
               "[physics][character][movement-events][lifecycle]") {
         auto active = QualificationTest::QualificationSpawnedWorld();
@@ -295,7 +364,7 @@ namespace Horo::Character {
             std::unique_ptr<CharacterWorld> character;
             CharacterControllerHandle controller;
 
-            SemanticNativeWorld() {
+            explicit SemanticNativeWorld(float height = 0.77F) {
                 physics = runtime->PrepareWorld(Physics::Test::SmallWorldSettings(), {.surfaces = binding}).Value();
                 REQUIRE(physics->Activate(runtime->IssueWorldIdentity().Value()).HasValue());
                 character = CharacterWorld::Prepare({61, physics->Identity(), 1, 1}, Settings(1), binding).Value();
@@ -309,7 +378,7 @@ namespace Horo::Character {
                 auto descriptor = ControllerDescriptor(character->Descriptor());
                 descriptor.defaultMaterial = physical;
                 descriptor.capsule = {0.25F, 0.5F};
-                descriptor.collisionRootPosition = {-1.5F, 0.77F, 0};
+                descriptor.collisionRootPosition = {-1.5F, height, 0};
                 descriptor.gravity = {};
                 controller = character->CreateController(descriptor).Value();
                 REQUIRE(character->Activate().HasValue());
@@ -332,9 +401,9 @@ namespace Horo::Character {
                             .HasValue());
             }
 
-            void Move(std::uint64_t tick) {
+            void Move(std::uint64_t tick, Math::Vec3 velocity = {10, 0, 0}) {
                 auto command = Movement(controller, tick, tick);
-                command.desiredVelocityMetersPerSecond = Math::Vec3{10, 0, 0};
+                command.desiredVelocityMetersPerSecond = velocity;
                 REQUIRE(character->QueueMovementCommand(command).HasValue());
                 auto input = FixedTick(tick);
                 input.fixedDelta = Duration::FromNanoseconds(100'000'000);
@@ -348,12 +417,81 @@ namespace Horo::Character {
         };
     }  // namespace
 
+    TEST_CASE("Character landing preserves measured impact across consumer replacement and unobserved surface travel",
+              "[physics][character][movement-events][native][landing]") {
+        SemanticNativeWorld host(1.5F);
+        auto consumer = host.character->IssueCapability().Value();
+        host.Move(1, {0, -10, 0});
+        const auto snapshot = host.character->ControllerLocomotionSnapshot(host.controller).Value();
+        REQUIRE(snapshot.movement.contactCount == 1);
+        const auto inbound = snapshot.movement.contacts[0].impactVelocityMetersPerSecond;
+        REQUIRE(inbound);
+        REQUIRE(inbound->y < 0);
+        EventRead first;
+        CharacterEventCaptureRequest cursor{61, host.character->Descriptor().identity, 0};
+        first.receipt = consumer.CaptureEvents(cursor, first.events, first.terminal).Value();
+        REQUIRE(first.receipt.copiedEvents == 1);
+        const auto &landing = first.events[0];
+        REQUIRE(landing.kind == CharacterMovementEventKind::Landed);
+        REQUIRE(landing.contact);
+        CHECK(landing.impactVelocity == inbound);
+        CHECK(landing.contact->impactVelocityMetersPerSecond == inbound);
+        CHECK(landing.achievedVelocityMetersPerSecond == snapshot.movement.achievedVelocityMetersPerSecond);
+        CHECK(landing.contact->surface == snapshot.movement.groundSurface);
+        cursor.afterPublicationRevision = first.receipt.publicationRevision;
+        consumer.Revoke();
+        host.Move(2);
+        host.Move(3);
+        EventRead resumed;
+        RequireError(consumer.CaptureEvents(cursor, resumed.events, resumed.terminal), CharacterErrors::CapabilityRevoked);
+        auto replacement = host.character->IssueCapability().Value();
+        resumed.receipt = replacement.CaptureEvents(cursor, resumed.events, resumed.terminal).Value();
+        REQUIRE(resumed.receipt.copiedEvents == 1);
+        const auto &change = resumed.events[0];
+        CHECK(change.kind == CharacterMovementEventKind::SurfaceChanged);
+        CHECK(change.tick == 3);
+        CHECK(change.sequence == 3);
+        REQUIRE(change.contact);
+        REQUIRE(change.contact->surface);
+        CHECK(change.contact->surface->surface == Surface(2));
+        CHECK_FALSE(change.impactVelocity);
+        CHECK(landing.impactVelocity == inbound);
+        cursor.afterPublicationRevision = resumed.receipt.publicationRevision;
+        CHECK(replacement.CaptureEvents(cursor, resumed.events, resumed.terminal).Value().status ==
+              CharacterEventCaptureStatus::NoNewPublication);
+    }
+
+    TEST_CASE("Landing never borrows impact from a different material generation or semantic mapping",
+              "[physics][character][movement-events][native][landing]") {
+        SemanticNativeWorld host(1.5F);
+        host.Move(1, {0, -10, 0});
+        auto snapshot = host.character->ControllerLocomotionSnapshot(host.controller).Value();
+        REQUIRE(snapshot.movement.contactCount == 1);
+        auto &hit = snapshot.movement.contacts[0];
+        REQUIRE(hit.impactVelocityMetersPerSecond);
+        REQUIRE(hit.surface);
+        if (GENERATE(false, true))
+            ++hit.material.assetGeneration;
+        else
+            hit.surface->surface = Surface(2);
+        const auto descriptor = host.character->ControllerDescriptor(host.controller).Value();
+        const auto projected = Detail::ProjectCharacterMovementEvents({}, snapshot, descriptor);
+        REQUIRE(projected.count == 1);
+        const auto &event = projected.events[0];
+        REQUIRE(event.kind == CharacterMovementEventKind::Landed);
+        REQUIRE(event.contact);
+        CHECK(event.contact->surface == snapshot.movement.groundSurface);
+        CHECK_FALSE(event.contact->impactVelocityMetersPerSecond);
+        CHECK_FALSE(event.impactVelocity);
+    }
+
     TEST_CASE("Native Character publishes SurfaceChanged from admitted semantics despite identical physical materials",
               "[physics][character][movement-events][native]") {
         SemanticNativeWorld host;
         host.Move(1);
         const auto first = Read(*host.character);
         REQUIRE(Has(first, CharacterMovementEventKind::Landed));
+        CHECK_FALSE(first.events[0].impactVelocity);
         const auto initial = host.character->ControllerLocomotionSnapshot(host.controller).Value();
         REQUIRE(initial.movement.groundSurface);
         CHECK(initial.movement.groundSurface->surface == Surface(1));

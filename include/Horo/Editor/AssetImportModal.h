@@ -322,8 +322,8 @@ namespace Horo::Editor {
         /** @brief Hides a terminal item and moves selection to another visible item. */
         void HideItem(std::size_t index);
 
-        /** @brief Moves the visible operation to failed and releases its active handle. */
-        void FailVisibleOperation(const Error &error, std::string_view phase);
+        /** @brief Projects failure or cancellation to the modal and releases any active operation handle. */
+        void FailVisibleOperation(const Error &error, std::string_view phase, bool cancelled = false);
 
         /** @brief Refreshes the retained import-operation projection from the process store. */
         void RefreshImportHistory();

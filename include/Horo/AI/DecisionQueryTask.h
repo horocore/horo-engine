@@ -34,7 +34,7 @@ namespace Horo::AI {
         std::size_t generated{};
         std::size_t evaluated{};
         std::size_t invalidCoordinates{};
-        std::optional<QueryExecutionWinner> winner;
+        std::optional<QueryExecutionWinner> winner; /**< Omitted for outputs that require revocable read authorization. */
         bool blackboardCommitted{};
         std::optional<QueryFailureDiagnostic> failure; /**< Redacted terminal attribution copied for replay. */
     };
@@ -118,6 +118,14 @@ namespace Horo::AI {
     private:
         friend class AiSceneRuntime;
 
+        /** @brief Tracks the single owner-side delivery attempt and its terminal outcome. */
+        enum class OutputState : std::uint8_t {
+            Idle,
+            Ready,
+            Committed,
+            Stale
+        };
+
         /** @brief Retains only typed admission evidence and the explicit host port. */
         DecisionQueryTask(DecisionQueryTaskDescriptor descriptor, BlackboardSchemaId schema, std::uint32_t schemaVersion,
                           BlackboardValueKind kind, IDecisionQueryTaskHost &host) noexcept;
@@ -131,17 +139,19 @@ namespace Horo::AI {
         /** @brief Defers provider destruction until the current synchronous callback returns. */
         class ProviderCall final {
         public:
-            explicit ProviderCall(DecisionQueryTask &owner) noexcept;
+            explicit ProviderCall(const DecisionQueryTask &owner) noexcept;
             ~ProviderCall();
             ProviderCall(const ProviderCall &) = delete;
             ProviderCall &operator=(const ProviderCall &) = delete;
 
         private:
-            DecisionQueryTask &owner_;
+            const DecisionQueryTask &owner_;
         };
 
         /** @brief Transfers a rejected write into the next decision evaluation without failing BlackboardSync. */
         [[nodiscard]] Result<bool> RejectOutput(Error error);
+        /** @brief Reports stale output and wakes the exact live task so it can observe cancellation. */
+        [[nodiscard]] Result<bool> RejectStaleOutput();
         /** @brief Retries a transition wake while the exact continuation is contended. */
         void FlushWake() noexcept;
         void Discard() noexcept;
@@ -157,10 +167,10 @@ namespace Horo::AI {
         std::optional<Error> outputFailure_;
         std::uint64_t deadline_{};
         std::uint64_t resolvedTick_{};
-        bool ready_{};
-        bool outputCommitted_{};
+        OutputState outputState_{OutputState::Idle};
         bool wakePending_{};
-        bool providerCall_{};
-        bool discardRequested_{};
+        mutable bool providerCall_{};
+        /** @brief Set only by a mutating callback that requests disposal during a provider call. */
+        DecisionQueryTask *pendingDiscard_{};
     };
 }  // namespace Horo::AI

@@ -3,6 +3,7 @@
 #include "Horo/Foundation/JobSystem.h"
 #include "PCGDocumentTestSupport.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -21,13 +22,13 @@ namespace Horo::Editor {
             PCGSpatialSnapshot spatial{Spatial()};
             PCGPreviewSession preview{jobs, Id<PCGWorldId>(90), 4};
 
-            static PCGSpatialSnapshot Spatial(std::uint64_t revision = 1) {
+            static PCGSpatialSnapshot Spatial(std::uint64_t revision = 1, std::uint32_t width = 2) {
                 PCGSpatialSnapshotCandidate value;
                 value.snapshot = Id<SpatialSnapshotId>(revision);
                 value.provenance = {Id<SpatialProviderId>(1), Id<SpatialSourceId>(2), Id<SpatialRevision>(revision)};
                 value.bounds = {{-10, -10, -10}, {10, 10, 10}};
                 value.coverage = PCGSpatialCoverage::Complete;
-                value.grids = {{Id<SpatialElementId>(8), {}, {1, 1, 1}, {2, 2, 2}}};
+                value.grids = {{Id<SpatialElementId>(8), {}, {1, 1, 1}, {width, 2, 2}}};
                 return CapturePCGSpatialSnapshot(std::move(value)).Value();
             }
 
@@ -325,6 +326,192 @@ namespace Horo::Editor {
             CHECK(fixture.preview.Shutdown(Duration{}).HasError());
             REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
             CHECK(fixture.Complete().phase == PCGPreviewPhase::Ready);
+        }
+    }
+
+    TEST_CASE("Preview reuses only compilation and reevaluates fresh provider evidence", "[unit][editor][pcg][preview][cache]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto first = fixture.Complete();
+        REQUIRE(first.overlay);
+        CHECK_FALSE(first.reusedPlan);
+        const auto &cold = first.overlay->candidate;
+        REQUIRE_FALSE(cold.Provenance().empty());
+        auto request = fixture.Request();
+        bool changed = false;
+        SECTION("same inputs") {}
+        SECTION("different provider content") {
+            request.evaluation.providerContent.bytes[0] = 2;
+            changed = true;
+        }
+        SECTION("different provider revision") {
+            fixture.spatial = Fixture::Spatial(2);
+            request.spatial = fixture.spatial;
+            changed = true;
+        }
+        REQUIRE(fixture.preview.Request(std::move(request)).HasValue());
+        const auto next = fixture.Complete();
+        REQUIRE(next.overlay);
+        CHECK(next.reusedPlan);
+        CHECK(next.request != first.request);
+        const auto &warm = next.overlay->candidate;
+        CHECK(warm.Snapshot() == fixture.spatial.Id());
+        CHECK(warm.SourceDigest() == cold.SourceDigest());
+        REQUIRE(warm.Provenance().size() == cold.Provenance().size());
+        CHECK((warm.Provenance()[0].Key() != cold.Provenance()[0].Key()) == changed);
+        REQUIRE(warm.Outputs().size() == 1);
+        CHECK(warm.Outputs()[0].points != cold.Outputs()[0].points);
+        if (!changed)
+            CHECK(std::ranges::equal(warm.Outputs()[0].points->Transforms(), cold.Outputs()[0].points->Transforms()));
+    }
+
+    TEST_CASE("Preview compilation invalidates on source and equal-counter catalog replacement", "[unit][editor][pcg][preview][cache]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto initial = fixture.Complete();
+        REQUIRE(initial.overlay);
+        SECTION("authored seed") {
+            REQUIRE(fixture.document->Execute(Edit(fixture.Snapshot(), 94)).HasValue());
+        }
+        SECTION("same generation from an independent catalog") {
+            Fixture other;
+            REQUIRE(other.catalog.Generation() == fixture.catalog.Generation());
+            CHECK_FALSE(other.catalog.SharesPublication(fixture.catalog));
+            fixture.catalog = other.catalog;
+        }
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto refreshed = fixture.Complete();
+        REQUIRE(refreshed.overlay);
+        CHECK_FALSE(refreshed.reusedPlan);
+        CHECK(refreshed.overlay->candidate.Catalog().SharesPublication(fixture.catalog));
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        CHECK(fixture.Complete().reusedPlan);
+    }
+
+    TEST_CASE("A failed or revoked preview cannot replace the accepted plan", "[unit][editor][pcg][preview][cache]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        REQUIRE(fixture.Complete().overlay);
+        Fixture other;
+        auto replacement = fixture.Request();
+        replacement.catalog = other.catalog;
+        SECTION("budget failure") {
+            replacement.evaluation.maximumCandidateBytes = 1;
+            REQUIRE(fixture.preview.Request(std::move(replacement)).HasValue());
+            const auto failed = fixture.Complete();
+            REQUIRE(failed.phase == PCGPreviewPhase::Failed);
+            CHECK_FALSE(failed.reusedPlan);
+            CHECK_FALSE(failed.overlay);
+        }
+        SECTION("cancel after submission") {
+            Blocker barrier{fixture.jobs};
+            REQUIRE(fixture.preview.Request(std::move(replacement)).HasValue());
+            REQUIRE(fixture.Advance().phase == PCGPreviewPhase::Evaluating);
+            REQUIRE(fixture.preview.Cancel().HasValue());
+            barrier.Release();
+        }
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto retry = fixture.Complete();
+        REQUIRE(retry.overlay);
+        CHECK(retry.reusedPlan);
+        CHECK(retry.overlay->candidate.Catalog().SharesPublication(fixture.catalog));
+    }
+
+    TEST_CASE("PCG preview revokes spatial results when a provider reopens with identical revision counters",
+              "[unit][editor][pcg][preview][cache][spatial]") {
+        Fixture fixture;
+        const auto retained = fixture.spatial;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        const auto ready = fixture.Complete();
+        REQUIRE(ready.overlay);
+        const auto document = fixture.Snapshot();
+        CHECK(fixture.preview.Advance(&document, &retained).Value().overlay == ready.overlay);
+
+        SECTION("published output") {
+            fixture.spatial = Fixture::Spatial(1, 1);
+            const auto view = fixture.Advance();
+            CHECK(view.phase == PCGPreviewPhase::Cancelled);
+            CHECK_FALSE(view.overlay);
+        }
+        SECTION("outstanding evaluation") {
+            Blocker blocker{fixture.jobs};
+            REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+            REQUIRE(fixture.Advance().phase == PCGPreviewPhase::Evaluating);
+            fixture.spatial = Fixture::Spatial(1, 1);
+            const auto view = fixture.Advance();
+            CHECK(view.phase == PCGPreviewPhase::Cancelled);
+            blocker.Release();
+            CHECK_FALSE(fixture.Complete().overlay);
+        }
+        auto replacement = fixture.Request();
+        replacement.evaluation.providerContent.bytes[0] = 2;
+        REQUIRE(fixture.preview.Request(std::move(replacement)).HasValue());
+        const auto retry = fixture.Complete();
+        REQUIRE(retry.overlay);
+        CHECK(retry.overlay != ready.overlay);
+        CHECK(retry.reusedPlan);
+        REQUIRE(retry.overlay->candidate.Outputs().size() == 1);
+        CHECK(retry.overlay->candidate.Outputs().front().points->PointCount() == 4);
+        CHECK(ready.overlay->candidate.Outputs().front().points->PointCount() == 8);
+    }
+
+    TEST_CASE("Spatial publication evidence cannot revive a retired capture", "[unit][editor][pcg][preview][spatial]") {
+        PCGSpatialSnapshot::PublicationWitness witness;
+        {
+            auto original = Fixture::Spatial();
+            witness = original.ObservePublication();
+            const auto current = std::move(original);
+            CHECK_FALSE(original.IsValid());
+            CHECK_FALSE(witness.Matches(original));
+            CHECK(witness.Matches(current));
+            CHECK_FALSE(witness.Matches(Fixture::Spatial()));
+        }
+        CHECK_FALSE(witness.Matches(Fixture::Spatial()));
+    }
+
+    TEST_CASE("An accepted cached preview cannot cross source replacement with equal revision counters",
+              "[unit][editor][pcg][preview][cache]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        REQUIRE(fixture.Complete().overlay);
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        REQUIRE(fixture.Complete().reusedPlan);
+        auto current = fixture.Snapshot();
+        SECTION("source lease lost") { current.source.reset(); }
+        SECTION("different asset") { current.asset = Asset(8); }
+        SECTION("a new immutable source root with identical bytes") {
+            current.source = std::make_shared<const PCGGraphAsset>(*current.source);
+        }
+        const auto observed = fixture.preview.Advance(&current, &fixture.spatial);
+        REQUIRE(observed.HasValue());
+        CHECK(observed.Value().phase == PCGPreviewPhase::Cancelled);
+        CHECK_FALSE(observed.Value().overlay);
+        CHECK_FALSE(observed.Value().reusedPlan);
+    }
+
+    TEST_CASE("A queued cached preview cannot publish through a stale source or shutdown", "[unit][editor][pcg][preview][cache]") {
+        Fixture fixture;
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        REQUIRE(fixture.Complete().overlay);
+        Blocker blocker{fixture.jobs};
+        REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
+        REQUIRE(fixture.Advance().phase == PCGPreviewPhase::Evaluating);
+        SECTION("lost source") {
+            auto current = fixture.Snapshot();
+            current.source.reset();
+            const auto view = fixture.preview.Advance(&current, &fixture.spatial);
+            REQUIRE(view.HasValue());
+            CHECK(view.Value().phase == PCGPreviewPhase::Cancelled);
+            blocker.Release();
+            CHECK_FALSE(fixture.Complete().overlay);
+        }
+        SECTION("shutdown") {
+            blocker.Release();
+            REQUIRE(fixture.preview.Shutdown(Duration::FromMilliseconds(5000)).HasValue());
+            const auto view = fixture.Advance();
+            CHECK(view.phase == PCGPreviewPhase::Closed);
+            CHECK_FALSE(view.overlay);
+            CHECK_FALSE(view.reusedPlan);
         }
     }
 }  // namespace Horo::Editor

@@ -228,6 +228,18 @@ namespace {
         SECTION("zero typed key") {
             local["controllers"][0]["featureKeys"] = Json::array({0});
         }
+        SECTION("one artifact has a fixed input width across controllers") {
+            auto second = local["controllers"].front();
+            second["controller"] = 4;
+            second["featureKeys"] = Json::array({8, 9});
+            local["controllers"].push_back(std::move(second));
+            REQUIRE(resolve().HasValue());
+            auto &binding = local["controllers"].back();
+            binding["featureKeys"].push_back(10);
+            binding["artifact"] = "00000000-0000-0000-0000-000000000043";
+            REQUIRE(resolve().HasValue());
+            binding["artifact"] = local["controllers"].front()["artifact"];
+        }
         SECTION("duplicate controller") {
             auto duplicate = local["controllers"].front();
             local["controllers"].push_back(std::move(duplicate));

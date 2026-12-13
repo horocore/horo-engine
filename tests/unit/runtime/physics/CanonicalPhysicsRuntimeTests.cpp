@@ -8,6 +8,7 @@
 
 // Jolt subsidiary headers require its root definitions first.
 #include "canonical/runtime/CanonicalPhysicsRuntimeInternal.h"
+#include "state/canonical/topology/CanonicalPhysicsStateTopology.h"
 
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/Memory.h>
@@ -19,6 +20,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -278,6 +280,37 @@ namespace Horo::Physics::Detail {
         InvokeCanonicalDiagnosticCallbackForTesting({}, CanonicalDiagnosticKind::Validation, "ignored after retirement");
     }
 
+    TEST_CASE("Canonical callback contention retains severity and drains loss within one generation",
+              "[physics][native][diagnostics][contention]") {
+        DiagnosticInbox inbox;
+        // Hold the text slot to exercise contention deterministically without depending on thread scheduling.
+        REQUIRE_FALSE(inbox.lock.test_and_set());
+        inbox.Submit(CanonicalDiagnosticKind::Validation, "lost validation");
+        inbox.lock.clear();
+        const auto warning = inbox.Drain();
+        REQUIRE(warning.has_value());
+        REQUIRE(warning->code.Value() == PhysicsErrors::SolverValidationMessage.code.Value());
+        REQUIRE(warning->message.find("additional messages dropped") == std::string::npos);
+        REQUIRE_FALSE(inbox.Drain().has_value());
+
+        inbox.Submit(CanonicalDiagnosticKind::Validation, "next generation");
+        const auto next = inbox.Drain();
+        REQUIRE(next.has_value());
+        REQUIRE(next->message == "next generation");
+
+        inbox.Submit(CanonicalDiagnosticKind::Assertion, "retained assertion");
+        REQUIRE_FALSE(inbox.lock.test_and_set());
+        inbox.Submit(static_cast<CanonicalDiagnosticKind>(255), "unknown classification");
+        inbox.Submit(CanonicalDiagnosticKind::Validation, "lower priority");
+        inbox.lock.clear();
+        const auto fatal = inbox.Drain();
+        REQUIRE(fatal.has_value());
+        REQUIRE(fatal->code.Value() == PhysicsErrors::SolverFatalCondition.code.Value());
+        REQUIRE(fatal->message.ends_with("[2 additional messages dropped]"));
+        REQUIRE(fatal->message.size() <= MaximumPhysicsDiagnosticMessageBytes);
+        REQUIRE_FALSE(inbox.Drain().has_value());
+    }
+
     TEST_CASE("Canonical contact callbacks copy stable evidence before native route retirement", "[physics][native][events]") {
         const auto created = CreateCanonicalRuntime();
         REQUIRE(created.HasValue());
@@ -459,6 +492,95 @@ namespace Horo::Physics::Detail {
         REQUIRE(replacement.Value().slot.index > fixture.Value().body.slot.index);
         REQUIRE(ReadCanonicalSceneBodyReconciliation(world.handle, owner, first.Value()).HasError());
         REQUIRE(DestroyCanonicalQueryFixture(world.handle, fixture.Value()).HasValue());
+    }
+
+    TEST_CASE("Canonical joint suppression refreshes cached body pairs after publication", "[physics][native][constraint]") {
+        const RuntimeOwner runtime{CreateCanonicalRuntime().Value()};
+        auto settings = Test::SmallWorldSettings().Values();
+        settings.world.gravity = {};
+        const auto captured = PhysicsWorldSettings::Capture(settings).Value();
+        const WorldOwner world{CreateCanonicalWorld(runtime.handle, captured, CanonicalFailurePoint::None, ContactSimulation()).Value()};
+        const auto owner = PhysicsWorldId::Create(832).Value();
+        PhysicsSceneBodyDescriptor body;
+        body.body.shape = CreateCanonicalSceneShape(world.handle, owner, PhysicsBoxShape{}).Value();
+        body.collision = PhysicsSceneCollisionBinding{ContactFixture({}).profile};
+        const auto first = CreateCanonicalSceneBody(world.handle, owner, body).Value();
+        body.body.motion = PhysicsMotionType::Dynamic;
+        body.body.mass = PhysicsMass{1.0F};
+        body.body.pose.translation = {0.0F, 1.0F, 0.0F};
+        const auto second = CreateCanonicalSceneBody(world.handle, owner, body).Value();
+
+        PhysicsEventProjection projection(8, 8, PhysicsEventOverflowPolicy::DropNewest);
+        const CanonicalContactSink sink{.context = &projection, .append = CaptureProjection};
+        std::uint64_t tick{};
+        const auto step = [&](std::optional<PhysicsEventKind> expected) {
+            ++tick;
+            CAPTURE(tick, first.slot.index, second.slot.index);
+            projection.BeginTick(tick);
+            REQUIRE(StepCanonicalWorld(world.handle, 1.0F / 60.0F, tick, sink).HasValue());
+            REQUIRE(projection.CompleteTick(tick).HasValue());
+            const auto events = projection.PublishedEvents();
+            REQUIRE(events.size() == (expected ? 1 : 0));
+            if (expected)
+                REQUIRE(events.front().kind == *expected);
+        };
+        PhysicsConstraintDescriptor joint;
+        joint.first.body = first;
+        joint.second = PhysicsBodyAnchor{second, {}};
+        joint.parameters = PhysicsDistanceConstraint{0.5F, 1.5F};
+
+        SECTION("Direct edits change only the first and final suppression for a body pair") {
+            step(PhysicsEventKind::ContactBegin);
+            step(PhysicsEventKind::ContactPersist);
+            const auto one = CreateCanonicalSceneConstraint(world.handle, owner, joint).Value();
+            step(PhysicsEventKind::ContactEnd);
+            const auto two = CreateCanonicalSceneConstraint(world.handle, owner, joint).Value();
+            REQUIRE(DestroyCanonicalSceneConstraint(world.handle, one).HasValue());
+            step(std::nullopt);
+            REQUIRE(DestroyCanonicalSceneConstraint(world.handle, two).HasValue());
+            step(PhysicsEventKind::ContactBegin);
+        }
+        SECTION("Removing a joint invalidates cached separation even when neither body moved") {
+            const auto handle = CreateCanonicalSceneConstraint(world.handle, owner, joint).Value();
+            step(std::nullopt);
+            step(std::nullopt);
+            REQUIRE(DestroyCanonicalSceneConstraint(world.handle, handle).HasValue());
+            step(PhysicsEventKind::ContactBegin);
+        }
+        SECTION("Cloned endpoints consult the receiving world's pair table") {
+            const auto handle = CreateCanonicalSceneConstraint(world.handle, owner, joint).Value();
+            const auto cloned = CloneCanonicalPhysicsStateTopology(world.handle, captured);
+            REQUIRE(cloned.HasValue());
+            const WorldOwner clone{cloned.Value()};
+            REQUIRE(DestroyCanonicalSceneConstraint(world.handle, handle).HasValue());
+            const auto &candidate = *static_cast<const CanonicalWorld *>(clone.handle.value);
+            const auto &locks = candidate.native.system->GetBodyLockInterfaceNoLock();
+            const auto *a = locks.TryGetBody(candidate.scene.bodies[0].nativeBody);
+            const auto *b = locks.TryGetBody(candidate.scene.bodies[1].nativeBody);
+            REQUIRE(a != nullptr);
+            REQUIRE(b != nullptr);
+            REQUIRE_FALSE(a->GetCollisionGroup().CanCollide(b->GetCollisionGroup()));
+            REQUIRE(DestroyCanonicalSceneConstraint(clone.handle, handle).HasValue());
+            REQUIRE(a->GetCollisionGroup().CanCollide(b->GetCollisionGroup()));
+        }
+        SECTION("Only committed group edits change collision policy") {
+            step(PhysicsEventKind::ContactBegin);
+            {
+                auto cancelled = PrepareCanonicalSceneBodies(world.handle, owner, {}).Value();
+                REQUIRE(cancelled.PrepareConstraints(std::array{joint}).HasValue());
+            }
+            step(PhysicsEventKind::ContactPersist);
+            auto add = PrepareCanonicalSceneBodies(world.handle, owner, {}).Value();
+            REQUIRE(add.PrepareConstraints(std::array{joint}).HasValue());
+            REQUIRE(add.ValidatePublication().HasValue());
+            REQUIRE(add.Publish());
+            step(PhysicsEventKind::ContactEnd);
+            auto retire = PrepareCanonicalSceneBodies(world.handle, owner, {}).Value();
+            REQUIRE(retire.PrepareRetirement({}, {}, add.Constraints()).HasValue());
+            REQUIRE(retire.ValidatePublication().HasValue());
+            REQUIRE(retire.Publish());
+            step(PhysicsEventKind::ContactBegin);
+        }
     }
 
     TEST_CASE("Canonical joint collision suppression lasts until the final pair joint retires", "[physics][native][constraint]") {

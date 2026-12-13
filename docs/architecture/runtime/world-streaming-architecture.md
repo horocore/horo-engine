@@ -2281,6 +2281,10 @@ The standalone host can instead request one live cell with
 `--world-live-cell <x> <y> <z> <lod> <layer> <occurrence> <definition> <revision>
 <frame-ns> <unit-ns> <maximum-entities>`. Preparation runs on the existing job
 owner and activation and removal use the ordinary Scene structural cutoff.
+When unresolved explicit AI bindings need declarations from this first cell,
+startup verifies and decodes that one pinned CoreEcs payload using the live
+limits. The live worker takes the verified payload and performs the ordinary
+resource preparation. The cold declaration read grants no residency.
 `--world-live-assets <maximum-assets> <maximum-encoded-bytes>` additionally admits
 the cell's named asset closure. The worker checks types against the pinned project
 registry and reads the exact committed World's verified envelopes. Asset leases

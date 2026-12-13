@@ -222,6 +222,13 @@ namespace Horo::Audio::Backend {
         return state_ ? state_->overflow.Observe(state_->descriptor.clockDomain) : std::nullopt;
     }
 
+    /** @copydoc AudioCaptureBuffer::ObserveOverflow */
+    AudioCaptureOverflow AudioCaptureBuffer::ObserveOverflow() const noexcept {
+        // CountDrop advances the total before publishing timing. Read in reverse order to include that entire block.
+        const auto latest = LatestDroppedBlock();
+        return {DroppedFrames(), latest};
+    }
+
     /** @copydoc AudioCaptureBuffer::Cancel */
     void AudioCaptureBuffer::Cancel() noexcept {
         if (state_)

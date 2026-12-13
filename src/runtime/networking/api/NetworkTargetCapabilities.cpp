@@ -1,5 +1,7 @@
 #include "Horo/Network/NetworkTargetCapabilities.h"
 
+#include "NetworkTargetTransport.h"
+
 #include <algorithm>
 #include <optional>
 
@@ -187,15 +189,6 @@ namespace Horo::Network {
             return matrix;
         }
 
-        bool TransportMeetsProject(const TransportCapabilities &capabilities, const NetworkProjectSettings &project) {
-            if (project.Transport().requirement == NetworkProjectTransportRequirement::Optional &&
-                std::ranges::none_of(project.Transport().capabilities.requiredDelivery, [](const bool required) {
-                return required;
-            }))
-                return ValidateTransportCapabilities(capabilities);
-            return !ResolveTransportCapabilities(capabilities, capabilities.revision, project.Transport().capabilities).HasError();
-        }
-
         using Rejection = std::optional<NetworkTargetAssessment>;
 
         Rejection CheckPackageInventory(const NetworkTargetAssessment &assessment, const NetworkProductCapabilityManifest &product,
@@ -303,9 +296,9 @@ namespace Horo::Network {
                 return Reject(assessment, {Provider, HostUnsupported, ChooseSupportedHost, role, selection.provider});
             if (!installed->configured)
                 return Reject(assessment, {Provider, ProjectUnavailable, ConfigureProject, role, selection.provider});
-            if (!TransportMeetsProject(packaged->capabilities, project))
+            if (!Detail::TransportMeetsProject(packaged->capabilities, project))
                 return Reject(assessment, {Provider, Incompatible, RebuildPackage, role, selection.provider});
-            if (!TransportMeetsProject(installed->capabilities, project))
+            if (!Detail::TransportMeetsProject(installed->capabilities, project))
                 return Reject(assessment, {Provider, Incompatible, SelectAvailableCapability, role, selection.provider});
             return std::nullopt;
         }

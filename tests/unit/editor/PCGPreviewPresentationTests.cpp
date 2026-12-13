@@ -8,10 +8,13 @@
 #include "editor/screens/workspace/pcg/preview/PCGPreviewView.h"
 #include "editor_ui/HeadlessImGuiFixture.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <cmath>
 #include <filesystem>
+#include <imgui_internal.h>
 #include <map>
 #include <memory>
 #include <string>
@@ -62,19 +65,33 @@ namespace Horo::Editor {
             mutable std::map<std::string, std::string> labels;
         };
 
+        /** @brief Loads both shipped preview translations for locale transitions. */
+        void LoadPreviewCatalogs(LocalizationService &localization) {
+            const auto translations = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor";
+            for (const auto locale : {"en-US", "tr-TR"})
+                REQUIRE(localization.LoadCatalogFile(translations / (std::string{locale} + ".json")));
+        }
+
+        /** @brief Renders one preview frame and returns the command requested by the user. */
+        PCGPreviewAction DrawFrame(const Tests::HeadlessEditorGuiFixture &gui, const PCGPreviewSnapshot &preview,
+                                   const Math::Aabb &region, const ILocalizationService &localization, float width,
+                                   std::size_t maximumPoints) {
+            gui.BeginFrame();
+            ImGui::SetNextWindowPos({0, 0});
+            ImGui::SetNextWindowSize({width, 450});
+            ImGui::Begin("PCGPreview", nullptr, ImGuiWindowFlags_NoSavedSettings);
+            const auto action = DrawPCGPreview(preview, region, maximumPoints, localization, gui.Fonts());
+            ImGui::End();
+            gui.EndFrame();
+            return action;
+        }
+
         /** @brief Draws through the production preview entry point and borrows geometry until the next frame. */
         const ImDrawData &DrawPreview(const Tests::HeadlessEditorGuiFixture &gui, const PCGPreviewSnapshot &preview,
                                       const Math::Aabb &region, const ILocalizationService &localization, float width,
                                       std::size_t maximumPoints) {
-            for (int frame = 0; frame < 2; ++frame) {
-                gui.BeginFrame();
-                ImGui::SetNextWindowPos({0, 0});
-                ImGui::SetNextWindowSize({width, 450});
-                ImGui::Begin("PCGPreview", nullptr, ImGuiWindowFlags_NoSavedSettings);
-                CHECK(DrawPCGPreview(preview, region, maximumPoints, localization, gui.Fonts()) == PCGPreviewAction::None);
-                ImGui::End();
-                gui.EndFrame();
-            }
+            for (int frame = 0; frame < 2; ++frame)
+                CHECK(DrawFrame(gui, preview, region, localization, width, maximumPoints) == PCGPreviewAction::None);
             const auto *draw = ImGui::GetDrawData();
             REQUIRE(draw);
             return *draw;
@@ -114,9 +131,7 @@ namespace Horo::Editor {
         Tests::HeadlessEditorGuiFixture gui;
         ImGui::GetIO().IniFilename = nullptr;
         LocalizationService localization{LocaleTag{"en-US"}};
-        const auto translations = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor";
-        for (const auto locale : {"en-US", "tr-TR"})
-            REQUIRE(localization.LoadCatalogFile(translations / (std::string{locale} + ".json")));
+        LoadPreviewCatalogs(localization);
 
         const auto previousPreset = Theme::GetThemePreset();
         for (const auto preset : {Theme::Preset::HoroDark, Theme::Preset::Light}) {
@@ -142,6 +157,51 @@ namespace Horo::Editor {
             }
         }
         Theme::SetThemePreset(previousPreset);
+    }
+
+    TEST_CASE("PCG preview keeps keyboard focus across a locale switch", "[unit][editor][pcg][preview][keyboard]") {
+        Tests::HeadlessEditorGuiFixture gui;
+        auto &io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        LocalizationService localization{LocaleTag{"en-US"}};
+        LoadPreviewCatalogs(localization);
+        REQUIRE(localization.Prepare(LocaleTag{"en-US"}));
+        REQUIRE(localization.ActivatePrepared());
+        const PCGPreviewSnapshot preview{.phase = PCGPreviewPhase::Evaluating};
+        const auto draw = [&] { return DrawFrame(gui, preview, {}, localization, 210, 0); };
+        const auto down = [&] {
+            io.AddKeyEvent(ImGuiKey_DownArrow, true);
+            REQUIRE(draw() == PCGPreviewAction::None);
+            io.AddKeyEvent(ImGuiKey_DownArrow, false);
+            REQUIRE(draw() == PCGPreviewAction::None);
+        };
+        draw();
+        draw();
+        const auto *context = ImGui::GetCurrentContext();
+        const auto card = std::ranges::find_if(context->Windows, [](const ImGuiWindow *window) {
+            return window->Active && std::string_view{window->Name}.find("##pcg_preview") != std::string_view::npos;
+        });
+        REQUIRE(card != context->Windows.end());
+        ImGui::FocusWindow(*card);
+        draw();
+        ImGui::SetNavCursorVisible(true);
+        down();
+        const auto expected = GENERATE(PCGPreviewAction::Refresh, PCGPreviewAction::Cancel);
+        CAPTURE(expected);
+        if (expected == PCGPreviewAction::Cancel)
+            down();
+        REQUIRE(context->NavIdIsAlive);
+        const auto focused = context->NavId;
+        REQUIRE(localization.Prepare(LocaleTag{"tr-TR"}));
+        REQUIRE(localization.ActivatePrepared());
+        CHECK(draw() == PCGPreviewAction::None);
+        CHECK(context->NavId == focused);
+        CHECK(context->NavIdIsAlive);
+        io.AddKeyEvent(ImGuiKey_Space, true);
+        CHECK(draw() == expected);
+        io.AddKeyEvent(ImGuiKey_Space, false);
+        CHECK(draw() == PCGPreviewAction::None);
     }
 
     TEST_CASE("PCG preview status preserves phase precedence over a retained overlay", "[unit][editor][pcg][preview]") {

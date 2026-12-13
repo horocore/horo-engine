@@ -83,6 +83,14 @@ namespace Horo {
         return records_.back().sequence;
     }
 
+    /** @copydoc BuildOutputStore::OldestRetainedSequence */
+    std::optional<std::uint64_t> BuildOutputStore::OldestRetainedSequence() const {
+        std::lock_guard lock(mutex_);
+        if (records_.empty())
+            return std::nullopt;
+        return records_.front().sequence;
+    }
+
     /** @copydoc BuildOutputStore::CaptureOperationTail */
     std::optional<BuildOutputOperationTail> BuildOutputStore::CaptureOperationTail(const OperationId operation,
                                                                                    const std::size_t maximumRecords,

@@ -78,7 +78,7 @@ namespace Horo::XR::OpenXRInternal {
     Result<const XrGraphicsBindingVulkanKHR *> OpenXRSelectedVulkanBinding::BorrowBinding(const XRSessionId &candidate) const {
         if (auto current = Validate(candidate); current.HasError())
             return Result<const XrGraphicsBindingVulkanKHR *>::Failure(current.ErrorValue());
-        if (!bound_)
+        if (!boundDevice_)
             return Result<const XrGraphicsBindingVulkanKHR *>::Failure(MakeError(XRErrors::OperationUnavailable));
         return Result<const XrGraphicsBindingVulkanKHR *>::Success(&binding_);
     }
@@ -88,7 +88,7 @@ namespace Horo::XR::OpenXRInternal {
         using Output = Result<const XrGraphicsBindingVulkanKHR *>;
         if (auto current = ValidatePreparation(); current.HasError())
             return Output::Failure(current.ErrorValue());
-        if (!bound_)
+        if (!boundDevice_)
             return Output::Failure(MakeError(XRErrors::OperationUnavailable));
         return Output::Success(&binding_);
     }
@@ -160,11 +160,10 @@ namespace Horo::XR::OpenXRInternal {
             return lane;
         if (!requirements_ || !graphics_ || !graphics_->Port())
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
-        auto current = graphics_->Port()->QueryDevice();
+        const auto current = ObserveCompatibilityDevice();
         if (current.HasError())
             return Result<void>::Failure(current.ErrorValue());
-        if (bound_ && (current.Value().instance != binding_.instance || current.Value().physical != binding_.physicalDevice ||
-                       current.Value().device != binding_.device || current.Value().graphicsFamily != binding_.queueFamilyIndex))
+        if (boundDevice_ && boundDevice_ != current.Value())
             return Result<void>::Failure(MakeError(XRErrors::CapabilityStale));
         return Result<void>::Success();
     }
@@ -182,22 +181,31 @@ namespace Horo::XR::OpenXRInternal {
         using Outcome = Result<const XrBaseInStructure *>;
         if (const auto lane = CheckLane(); lane.HasError())
             return Outcome::Failure(lane.ErrorValue());
-        if (bound_ || instance != instance_ || system != system_ || dispatch.getProc != dispatch_ || !graphics_ || !graphics_->Port())
+        const auto *port = graphics_ ? graphics_->Port() : nullptr;
+        if (boundDevice_ || instance != instance_ || system != system_ || dispatch.getProc != dispatch_ || !port)
             return Outcome::Failure(MakeError(XRErrors::CapabilityStale));
-        auto current = graphics_->Port()->QueryDevice();
+        const auto current = port->QueryGraphicsDevice();
         if (current.HasError())
             return Outcome::Failure(current.ErrorValue());
         const auto &device = current.Value();
-        auto selected = AcceptPhysicalDevice(device.instance, device.physical);
-        if (selected.HasError())
-            return Outcome::Failure(selected.ErrorValue());
-        if (!selected.Value() || !device.device || !device.graphicsQueue || !requirements_->Allows(device.enabled.api) ||
+        if (!device.device || !device.graphicsQueue || device.incarnation == 0 || !requirements_->Allows(device.enabled.api) ||
             !ContainsAll(device.enabled.instanceExtensions, requirements_->Instance()) ||
             !ContainsAll(device.enabled.deviceExtensions, requirements_->Device()))
             return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
+        const auto identity = DeviceIdentity(*port, device);
+        auto selected = AcceptPhysicalDevice(identity.instance, identity.physical);
+        if (selected.HasError())
+            return Outcome::Failure(selected.ErrorValue());
+        if (!selected.Value())
+            return Outcome::Failure(MakeError(XRErrors::OperationIncompatible));
+        const auto confirmed = ObserveCompatibilityDevice();
+        if (confirmed.HasError())
+            return Outcome::Failure(confirmed.ErrorValue());
+        if (confirmed.Value() != identity)
+            return Outcome::Failure(MakeError(XRErrors::CapabilityStale));
         binding_ =
-            {XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR, nullptr, device.instance, device.physical, device.device, device.graphicsFamily, 0};
-        bound_ = true;
+            {XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR, nullptr, identity.instance, identity.physical, identity.device, identity.family, 0};
+        boundDevice_ = identity;
         return Outcome::Success(std::bit_cast<const XrBaseInStructure *>(&binding_));
     }
 
@@ -206,7 +214,7 @@ namespace Horo::XR::OpenXRInternal {
         if (std::this_thread::get_id() != lane_)
             return;
         binding_ = {XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR};
-        bound_ = false;
+        boundDevice_.reset();
     }
 
     /** @copydoc OpenXRSelectedVulkanBinding::CaptureCompatibilityDevice */
@@ -214,13 +222,12 @@ namespace Horo::XR::OpenXRInternal {
         using Outcome = Result<Render::VulkanApiVersion>;
         if (auto lane = CheckLane(); lane.HasError())
             return Outcome::Failure(lane.ErrorValue());
-        if (!bound_)
+        if (!boundDevice_)
             return Outcome::Failure(MakeError(XRErrors::OperationUnavailable));
         const auto device = ObserveCompatibilityDevice();
         if (device.HasError())
             return Outcome::Failure(device.ErrorValue());
-        if (device.Value().instance != binding_.instance || device.Value().physical != binding_.physicalDevice ||
-            device.Value().device != binding_.device || device.Value().family != binding_.queueFamilyIndex)
+        if (device.Value() != *boundDevice_)
             return Outcome::Failure(MakeError(XRErrors::CapabilityStale));
         compatibilityDevice_ = device.Value();
         return Outcome::Success(device.Value().api);
@@ -244,14 +251,27 @@ namespace Horo::XR::OpenXRInternal {
         auto *port = graphics_ ? graphics_->Port() : nullptr;
         if (!port)
             return Outcome::Failure(MakeError(XRErrors::CapabilityStale));
-        const auto queried = port->QueryDevice();
+        const auto queried = port->QueryGraphicsDevice();
         if (queried.HasError())
             return Outcome::Failure(queried.ErrorValue());
         const auto &device = queried.Value();
-        if (graphics_->Port() != port || !device.instance || !device.physical || !device.device || !device.graphicsQueue)
+        if (graphics_->Port() != port || !device.instance || !device.physical || !device.device || !device.graphicsQueue ||
+            device.incarnation == 0)
             return Outcome::Failure(MakeError(XRErrors::CapabilityStale));
-        return Outcome::Success(
-            {port, device.instance, device.physical, device.device, device.graphicsQueue, device.graphicsFamily, device.enabled.api});
+        return Outcome::Success(DeviceIdentity(*port, device));
+    }
+
+    /** @copydoc OpenXRSelectedVulkanBinding::DeviceIdentity */
+    OpenXRSelectedVulkanBinding::CompatibilityDevice OpenXRSelectedVulkanBinding::DeviceIdentity(
+        const Render::Detail::IVulkanEditorGraphicsPort &port, const Render::Detail::VulkanGraphicsDevice &device) noexcept {
+        return {&port,
+                device.instance,
+                device.physical,
+                device.device,
+                device.graphicsQueue,
+                device.graphicsFamily,
+                device.incarnation,
+                device.enabled.api};
     }
 
     /** @copydoc OpenXRSelectedVulkanBinding::AcquireLoader */

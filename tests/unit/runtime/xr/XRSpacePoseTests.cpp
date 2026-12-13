@@ -264,6 +264,59 @@ namespace Horo::XR {
         REQUIRE(composed.Value().Time() == first.Value().Time());
     }
 
+    TEST_CASE("XR coordinate composition derives loss from the remaining pose components", "[unit][xr][space-pose]") {
+        const auto session = Session();
+        const auto origin = MakeGeneration<XRWorldOriginRevision>(9);
+        auto firstDescriptor = Descriptor(session);
+        auto secondDescriptor = Descriptor(session);
+        secondDescriptor.source = firstDescriptor.target;
+        secondDescriptor.target = Space(session, XRSpaceKind::World, 3);
+        bool referenceLostOrientation = false;
+        SECTION("source orientation loss leaves a position in the target space") {}
+        SECTION("reference orientation loss also makes the target position unknown") {
+            referenceLostOrientation = true;
+        }
+        auto &lost = referenceLostOrientation ? secondDescriptor.components : firstDescriptor.components;
+        lost.orientation = {};
+        lost.angularVelocityRadiansPerSecond = {};
+        lost.loss = XRTrackingLossState::OrientationLost;
+        const auto first = XRPoseSample::Create(firstDescriptor, session, origin);
+        const auto second = XRPoseSample::Create(secondDescriptor, session, origin);
+        REQUIRE(first.HasValue());
+        REQUIRE(second.HasValue());
+
+        const std::array chain{first.Value(), second.Value()};
+        const auto composed = ComposeXRSpaceTransforms(chain, session, origin);
+        REQUIRE(composed.HasValue());
+        const auto &components = composed.Value().Components();
+        CHECK(components.loss == (referenceLostOrientation ? XRTrackingLossState::FullyLost : XRTrackingLossState::OrientationLost));
+        CHECK(components.confidence == (referenceLostOrientation ? XRTrackingConfidence::None : lost.confidence));
+        CHECK(components.positionMeters.value.has_value() == !referenceLostOrientation);
+        CHECK_FALSE(components.orientation.value.has_value());
+        CHECK_FALSE(components.angularVelocityRadiansPerSecond.value.has_value());
+        CHECK(composed.Value().Time() == first.Value().Time());
+    }
+
+    TEST_CASE("XR coordinate composition keeps admitted rotations normalized", "[unit][xr][space-pose]") {
+        const auto session = Session();
+        const auto origin = MakeGeneration<XRWorldOriginRevision>(9);
+        auto firstDescriptor = Descriptor(session);
+        firstDescriptor.components.orientation = Tracked(Math::Quaternion{0, 0, 0, 1.00004F});
+        auto secondDescriptor = firstDescriptor;
+        secondDescriptor.source = firstDescriptor.target;
+        secondDescriptor.target = Space(session, XRSpaceKind::World, 3);
+        const auto first = XRPoseSample::Create(firstDescriptor, session, origin);
+        const auto second = XRPoseSample::Create(secondDescriptor, session, origin);
+        REQUIRE(first.HasValue());
+        REQUIRE(second.HasValue());
+        const std::array chain{first.Value(), second.Value()};
+        const auto composed = ComposeXRSpaceTransforms(chain, session, origin);
+        REQUIRE(composed.HasValue());
+        CHECK(composed.Value().Components().orientation.value == Math::Quaternion::Identity());
+        CHECK(composed.Value().Components().orientation.validity == XRPoseComponentValidity::Tracked);
+        CHECK(composed.Value().Time() == first.Value().Time());
+    }
+
     TEST_CASE("XR coordinate chains reject gaps time conflicts and bounded overflow", "[unit][xr][space-pose]") {
         const auto session = Session();
         const auto origin = MakeGeneration<XRWorldOriginRevision>(9);

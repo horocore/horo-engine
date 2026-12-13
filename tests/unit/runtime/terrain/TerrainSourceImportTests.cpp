@@ -84,8 +84,10 @@ namespace Horo::Terrain {
 
         class InvalidProbeDecoder final : public ITerrainRasterDecoder {
         public:
+            explicit InvalidProbeDecoder(TerrainRasterDecodeInfo info) : info_(info) {}
+
             [[nodiscard]] Result<TerrainRasterDecodeInfo> Probe(const TerrainRasterInput &, const CancellationToken &) const override {
-                return Result<TerrainRasterDecodeInfo>::Success({.format = TerrainRasterFormat::RawU16, .decodedBytes = 16});
+                return Result<TerrainRasterDecodeInfo>::Success(info_);
             }
 
             [[nodiscard]] Result<void> DecodeInto(const TerrainRasterInput &, std::span<std::byte>,
@@ -93,6 +95,9 @@ namespace Horo::Terrain {
                 FAIL("Invalid probe output must be rejected before decoder allocation or invocation");
                 return Result<void>::Success();
             }
+
+        private:
+            TerrainRasterDecodeInfo info_;
         };
 
         class ThrowingDecoder final : public ITerrainRasterDecoder {
@@ -181,8 +186,13 @@ namespace Horo::Terrain {
         request.decoder = std::make_shared<ConstantDecoder>();
         request.height.formatId = "test.constant-u16";
         CHECK(NormalizeTerrainSource(request, {}).HasValue());
-        request.decoder = std::make_shared<InvalidProbeDecoder>();
+        const TerrainRasterDecodeInfo wrongSize{.format = TerrainRasterFormat::RawU16, .decodedBytes = 16};
+        request.decoder = std::make_shared<InvalidProbeDecoder>(wrongSize);
         RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::InvalidBytes);
+        const TerrainRasterDecodeInfo wrongOrder{
+            .format = TerrainRasterFormat::RawU16, .decodedBytes = 8, .byteOrder = static_cast<TerrainByteOrder>(255)};
+        request.decoder = std::make_shared<InvalidProbeDecoder>(wrongOrder);
+        RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::UnsupportedFormat);
         request.decoder = std::make_shared<ThrowingDecoder>();
         RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::DecoderFailed);
         request.decoder = std::make_shared<NonStandardThrowingDecoder>();
@@ -253,6 +263,34 @@ namespace Horo::Terrain {
         const auto invalidHoles = Bytes({0, 1, 2, 0});
         request.holes = Raster(invalidHoles, TerrainRasterFormat::RawU8);
         RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::InvalidSample);
+    }
+
+    TEST_CASE("Unknown terrain raster metadata cannot reinterpret samples or replace a valid source", "[terrain][import]") {
+        const auto height = Bytes({1, 0, 2, 0, 3, 0, 4, 0});
+        auto request = Request(height, TerrainRasterFormat::RawU16);
+        SECTION("raw byte order") {
+            request.height.byteOrder = static_cast<TerrainByteOrder>(255);
+            RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::UnsupportedFormat);
+        }
+        SECTION("raw row order") {
+            request.height.rowOrder = static_cast<TerrainRowOrder>(255);
+            RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::UnsupportedFormat);
+        }
+        SECTION("coordinate space") {
+            request.coordinates.space = static_cast<TerrainCoordinateSpace>(255);
+            RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::InvalidCoordinates);
+        }
+        SECTION("detached replacement with corrupt coordinate space") {
+            TerrainSourceDocument document;
+            auto candidate = NormalizeTerrainSource(request, {}).Value();
+            REQUIRE(document.Publish(candidate, std::nullopt).HasValue());
+            candidate.revision = TerrainSourceRevision::Create(2).Value();
+            candidate.coordinates.space = static_cast<TerrainCoordinateSpace>(255);
+            RequireError(document.Publish(std::move(candidate), request.revision), TerrainSourceErrors::InvalidSample);
+            REQUIRE(document.Current());
+            CHECK(document.Current()->revision == request.revision);
+            CHECK(document.Current()->coordinates.space == TerrainCoordinateSpace::LocalMeters);
+        }
     }
 
     TEST_CASE("Cancellation and exact revision fencing preserve the current source through failure and shutdown", "[terrain][import]") {

@@ -12,6 +12,7 @@
 #include <array>
 #include <catch2/generators/catch_generators.hpp>
 #include <cmath>
+#include <functional>
 #include <thread>
 #include <utility>
 
@@ -32,8 +33,11 @@ namespace Horo::Tests::OpenXR {
             XRCoordinateSpace reference;
             OpenXRNativeSession *providerOwner{};
             const NativeReprojectionProvider *revokeDuringBorrow{};
+            std::function<void()> onBorrow;
 
             Result<XrSpace> Borrow(const XRCoordinateSpace &space) const override {
+                if (onBorrow)
+                    onBorrow();
                 if (revokeDuringBorrow)
                     providerOwner->RevokeReprojectionProvider(*revokeDuringBorrow);
                 return stale || space != reference ? Result<XrSpace>::Failure(MakeError(XRErrors::IdentityStale))

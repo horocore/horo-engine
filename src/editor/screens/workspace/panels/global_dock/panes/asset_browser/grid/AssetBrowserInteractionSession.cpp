@@ -1,10 +1,10 @@
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
 
-#include "Horo/AI/DecisionPlanCodec.h"
 #include "AssetBrowserPath.h"
+#include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/AI/UtilityConsideration.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <limits>
@@ -76,6 +76,7 @@ namespace Horo::Editor {
                                                                 std::uint64_t catalogRevision) {
         m_state.createTaskDecision = {.directory = std::string{directory}, .family = family, .catalogRevision = catalogRevision};
         m_state.initialTaskPalette = {};
+        m_state.initialQueryTimeout = "60";
         if (family == AI::DecisionPlanKind::Utility)
             m_state.createTaskDecision.score.emplace();
         m_state.utilityMinimum = 0;
@@ -89,9 +90,11 @@ namespace Horo::Editor {
             !draft.provider.IsValid() || draft.version == 0 || draft.catalogRevision == 0)
             return false;
         if (draft.family == AI::DecisionPlanKind::BehaviorTree)
-            return !draft.score && draft.version <= std::numeric_limits<std::uint16_t>::max();
-        return draft.family == AI::DecisionPlanKind::Utility && draft.score && draft.score->key.IsValid() &&
-               std::isfinite(draft.score->maximum - draft.score->minimum) && draft.score->maximum > draft.score->minimum;
+            return !draft.score && draft.version <= std::numeric_limits<std::uint16_t>::max() &&
+                   (!draft.queryOutput || (draft.queryOutput->query.IsValid() && draft.queryOutput->key.IsValid() &&
+                                           draft.queryOutput->timeoutTicks != 0 && draft.queryOutput->reviewedSources));
+        return draft.family == AI::DecisionPlanKind::Utility && !draft.queryOutput && draft.score && draft.score->key.IsValid() &&
+               AI::IsValidUtilityRange(draft.score->minimum, draft.score->maximum);
     }
 
     /** @copydoc AssetBrowserInteractionSession::ConfirmTaskDecision */

@@ -1,6 +1,7 @@
 #include "EditorControlMetadata.h"
 
 #include "Horo/Editor/GuiLiveReload.h"
+#include "Horo/Foundation/Utf8.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,6 +39,24 @@ namespace Horo::Editor::Detail {
             return std::nullopt;
         }
 
+        /** @brief Excludes spacing, directional controls and presentation selectors from otherwise empty ImGui labels. */
+        bool HasLabelContent(std::string_view label) noexcept {
+            while (!label.empty()) {
+                unsigned int scalar{};
+                const int bytes = ImTextCharFromUtf8(&scalar, label.data(), label.data() + label.size());
+                if (bytes <= 0)
+                    return false;
+                label.remove_prefix(static_cast<std::size_t>(bytes));
+                if (scalar <= 0x20 || (scalar >= 0x7F && scalar <= 0xA0) || scalar == 0xAD || scalar == 0x61C ||
+                    scalar == 0x1680 || (scalar >= 0x2000 && scalar <= 0x200F) || (scalar >= 0x2028 && scalar <= 0x202F) ||
+                    (scalar >= 0x205F && scalar <= 0x206F) || scalar == 0x3000 || (scalar >= 0xFE00 && scalar <= 0xFE0F) ||
+                    scalar == 0xFEFF || (scalar >= 0xE0100 && scalar <= 0xE01EF))
+                    continue;
+                return true;
+            }
+            return false;
+        }
+
         /** @brief Validates real item geometry and the schema's closed role/state/value vocabulary. */
         bool ValidFacts(const ImGuiContext &context, const UiAccessibilityRole role, const UiAccessibilityState extra,
                         const UiAccessibilityValue &value) noexcept {
@@ -50,7 +69,7 @@ namespace Horo::Editor::Detail {
             });
         }
 
-        /** @brief Projects framework-owned focus and disablement without introducing another mutable focus store. */
+        /** @brief Projects per-item focusability and disablement, leaving final focus to the frame boundary. */
         UiAccessibilityState ObservedState(const UiAccessibilityState extra) noexcept {
             const auto ownedFlags =
                 UiAccessibilityStateFlag::Disabled | UiAccessibilityStateFlag::Focusable | UiAccessibilityStateFlag::Focused;
@@ -60,8 +79,6 @@ namespace Horo::Editor::Detail {
                 flags |= static_cast<UiAccessibilityStateMask>(UiAccessibilityStateFlag::Disabled);
             if (!(itemFlags & (ImGuiItemFlags_NoNav | ImGuiItemFlags_Disabled)))
                 flags |= static_cast<UiAccessibilityStateMask>(UiAccessibilityStateFlag::Focusable);
-            if (ImGui::IsItemFocused())
-                flags |= static_cast<UiAccessibilityStateMask>(UiAccessibilityStateFlag::Focused);
             return UiAccessibilityState{flags};
         }
     }  // namespace
@@ -76,7 +93,42 @@ namespace Horo::Editor::Detail {
             std::size_t count{}, bytes{};
             std::uint64_t sequence{};
             std::uint32_t missingNames{};
+            std::size_t focusedIndex{MaximumControls};
+            bool valueChanged{};
             EditorControlMetadataStatus status{EditorControlMetadataStatus::Complete};
+
+            /** @brief Compares only the focused, exposed model values while both complete stores are still owned. */
+            bool ChangedSince(const Buffer &previous) const noexcept {
+                if (previous.status != EditorControlMetadataStatus::Complete || previous.sequence + 1 != sequence ||
+                    previous.focusedIndex >= previous.count || focusedIndex >= count)
+                    return false;
+                const auto &before = previous.controls[previous.focusedIndex];
+                const auto &after = controls[focusedIndex];
+                if (before.window != after.window || before.item != after.item || before.role != after.role || before.clipped ||
+                    after.clipped || before.valueRedacted || after.valueRedacted)
+                    return false;
+                const auto &oldValue = before.value;
+                const auto &newValue = after.value;
+                using enum UiAccessibilityValueKind;
+                if (oldValue.kind == None || newValue.kind == None)
+                    return false;
+                if (oldValue.kind != newValue.kind)
+                    return true;
+                switch (newValue.kind) {
+                    case Boolean:
+                        return oldValue.boolean != newValue.boolean;
+                    case Integer:
+                        return oldValue.integer != newValue.integer;
+                    case Number:
+                        return oldValue.number != newValue.number;
+                    case Text:
+                        return std::string_view{previous.text.data() + oldValue.text.offset, oldValue.text.size} !=
+                               std::string_view{text.data() + newValue.text.offset, newValue.text.size};
+                    case None:
+                        return false;
+                }
+                return false;
+            }
 
             /** @brief Preflights every byte before copying any field. */
             bool HasCapacity(const std::string_view name, const UiAccessibilityValueInput &value) const noexcept {
@@ -121,6 +173,8 @@ namespace Horo::Editor::Detail {
             auto &buffer = buffers[writing];
             buffer.count = buffer.bytes = 0;
             buffer.missingNames = 0;
+            buffer.focusedIndex = MaximumControls;
+            buffer.valueChanged = false;
             buffer.identities.fill(0);
             buffer.status = EditorControlMetadataStatus::Complete;
             if (sequence == std::numeric_limits<std::uint64_t>::max()) {
@@ -135,12 +189,27 @@ namespace Horo::Editor::Detail {
         void Finish() noexcept {
             if (!active)
                 return;
+            const auto *previous = hasCompleted ? &buffers[completed] : nullptr;
             completed = writing;
             writing = 1 - writing;
             hasCompleted = true;
             active = false;
+            auto &buffer = buffers[completed];
             if (context && context->Hooks.Size > MaximumContextHooks)
-                buffers[completed].status = EditorControlMetadataStatus::InvalidInput;
+                buffer.status = EditorControlMetadataStatus::InvalidInput;
+            if (buffer.status != EditorControlMetadataStatus::Complete || !context || !context->NavWindow || !context->NavId)
+                return;
+
+            // Later items can take focus after an earlier one was observed. Only the final window/item pair owns it.
+            for (std::size_t index = 0; index < buffer.count; ++index) {
+                auto &control = buffer.controls[index];
+                if (control.window == context->NavWindow->ID && control.item == context->NavId) {
+                    control.state.flags |= static_cast<UiAccessibilityStateMask>(UiAccessibilityStateFlag::Focused);
+                    buffer.focusedIndex = index;
+                    buffer.valueChanged = previous && buffer.ChangedSince(*previous);
+                    break;
+                }
+            }
         }
 
         /** @brief Validates and copies one real item; no partial inventory escapes a rejected frame. */
@@ -169,15 +238,18 @@ namespace Horo::Editor::Detail {
                                                        ? UiAccessibilityTextRef{0, 0, effective.text.source}
                                                        : UiAccessibilityTextRef{};
         UiAccessibilityValue owned{effective.kind, effective.boolean, effective.integer, effective.number, provisional};
-        if (!ValidFacts(*context, role, extra, owned) || effective.text.source > UiAccessibilityTextSource::UserContent ||
+        if (!ValidFacts(*context, role, extra, owned) || !IsValidUtf8ScalarSequence(*name) ||
+            (effective.kind == UiAccessibilityValueKind::Text && !IsValidUtf8ScalarSequence(effective.text.text)) ||
+            effective.text.source > UiAccessibilityTextSource::UserContent ||
             labelKind > EditorControlLabelKind::ResolvedText || !buffer.AdmitIdentity(window->ID, item.ID)) {
             buffer.status = EditorControlMetadataStatus::InvalidInput;
             return;
         }
         if (effective.kind == UiAccessibilityValueKind::Text)
             owned.text = buffer.Copy(effective.text.text, effective.text.source);
-        const auto copiedName = buffer.Copy(*name, UiAccessibilityTextSource::ResolvedMessage);
-        buffer.missingNames += name->empty();
+        const auto meaningful = HasLabelContent(*name) ? *name : std::string_view{};
+        const auto copiedName = buffer.Copy(meaningful, UiAccessibilityTextSource::ResolvedMessage);
+        buffer.missingNames += meaningful.empty();
         buffer.controls[buffer.count++] = {window->ID,
                                            item.ID,
                                            role,
@@ -203,6 +275,14 @@ namespace Horo::Editor::Detail {
     /** @copydoc EditorControlMetadataCapture::~EditorControlMetadataCapture */
     EditorControlMetadataCapture::~EditorControlMetadataCapture() {
         Unbind();
+    }
+
+    /** @copydoc EditorControlMetadataCapture::CurrentBinding */
+    EditorControlMetadataBinding EditorControlMetadataCapture::CurrentBinding() noexcept {
+        const auto *capture = BoundCapture(ImGui::GetCurrentContext());
+        if (!capture)
+            return {};
+        return {capture->storage_->context, capture->storage_->hooks.front()};
     }
 
     /** @copydoc EditorControlMetadataCapture::Bind */
@@ -250,7 +330,8 @@ namespace Horo::Editor::Detail {
                 .status = buffer.status,
                 .controls = std::span{buffer.controls}.first(complete ? buffer.count : 0),
                 .text = std::span{buffer.text}.first(complete ? buffer.bytes : 0),
-                .missingNames = complete ? buffer.missingNames : 0};
+                .missingNames = complete ? buffer.missingNames : 0,
+                .focusedValueChanged = complete && buffer.valueChanged};
     }
 
     /** @copydoc EditorControlMetadataHook */

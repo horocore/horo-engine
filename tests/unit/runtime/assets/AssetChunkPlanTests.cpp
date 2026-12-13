@@ -1,3 +1,4 @@
+#include "AllocationProbe.h"
 #include "Horo/Assets/AssetChunkPlan.h"
 
 #include <array>
@@ -89,6 +90,25 @@ TEST_CASE("Release chunk plan enforces finite bounds", "[assets][release]") {
     CHECK(AssetChunkPlan::Create(std::array{core}, {.maximumChunks = 1U, .maximumAssets = 1U}).HasValue());
     CHECK(AssetChunkPlan::Create(std::array{core}, {.maximumChunks = 1U, .maximumAssets = 0U}).HasError());
     CHECK(AssetChunkPlan::Create(std::array{core}, {.maximumChunks = 0U, .maximumAssets = 1U}).HasError());
+}
+
+TEST_CASE("Release plan rejects oversized membership before copying nested inputs", "[assets][release][allocation]") {
+    const auto core = Definition("core", "00000000-0000-0000-0000-000000000001");
+    auto extra = Definition("extra", "00000000-0000-0000-0000-000000000002", AssetChunkKind::Optional);
+    constexpr std::size_t count = 4096;
+    SECTION("aggregate assets exceed the budget by one") { extra.assets.resize(count, extra.assets.front()); }
+    SECTION("dependency count exceeds the per-chunk budget") { extra.dependencies.resize(count, core.id); }
+    const std::array input{core, std::move(extra)};
+    Horo::Tests::AllocationProbe::Measurement allocations;
+    const auto rejected = [&] {
+        Horo::Tests::AllocationProbe::ScopedMeasurement probe;
+        auto result = AssetChunkPlan::Create(input, {.maximumAssets = count, .maximumDependenciesPerChunk = count - 1});
+        allocations = probe.Snapshot();
+        return result;
+    }();
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == "asset.chunk.resource_limit");
+    CHECK(allocations.largestRequest < count * sizeof(AssetId));
 }
 
 TEST_CASE("Optional and DLC mounts require exact base and dependency closure", "[assets][release]") {

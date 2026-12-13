@@ -11,18 +11,24 @@
 #include "support/OpenXRPresentationTestSupport.h"
 #include "support/OpenXRSwapchainTestSupport.h"
 
+#include <functional>
+
 namespace Horo::Tests::OpenXRApplication {
     /** @brief Fills the native pair from fixed scripted anatomical joint locations. */
     struct ApplicationHandScript final {
         static inline thread_local ApplicationHandScript *active{};
+        static constexpr auto AllJoints = (std::uint32_t{1} << XR_HAND_JOINT_COUNT_EXT) - 1;
         std::array<bool, 2> live{};
         std::size_t locates{};
         std::size_t locateLookups{};
         bool failLocateLookup{};
         bool failRight{};
+        bool aliasRightTracker{};
         bool malformed{};
         bool leftActive{true};
+        std::uint32_t leftJointMask{AllJoints};
         XrResult rightLocateResult{XR_SUCCESS};
+        std::function<void()> onLocateRight;
 
         static XRAPI_ATTR XrResult XRAPI_CALL Create(XrSession session, const XrHandTrackerCreateInfoEXT *info, XrHandTrackerEXT *tracker) {
             REQUIRE(session != XR_NULL_HANDLE);
@@ -30,6 +36,10 @@ namespace Horo::Tests::OpenXRApplication {
             const std::size_t side = info->hand == XR_HAND_LEFT_EXT ? 0 : 1;
             if (side == 1 && active->failRight)
                 return XR_ERROR_PERMISSION_INSUFFICIENT;
+            if (side == 1 && active->aliasRightTracker) {
+                *tracker = OpenXR::NativeHandle<XrHandTrackerEXT>(1);
+                return XR_SUCCESS;
+            }
             REQUIRE_FALSE(active->live[side]);
             active->live[side] = true;
             *tracker = OpenXR::NativeHandle<XrHandTrackerEXT>(side + 1);
@@ -50,6 +60,8 @@ namespace Horo::Tests::OpenXRApplication {
             REQUIRE(info->time > 0);
             REQUIRE(locations->jointCount == XR_HAND_JOINT_COUNT_EXT);
             const bool left = tracker == OpenXR::NativeHandle<XrHandTrackerEXT>(1);
+            if (!left && active->onLocateRight)
+                active->onLocateRight();
             if (!left && active->rightLocateResult != XR_SUCCESS)
                 return active->rightLocateResult;
             if (!left && active->malformed) {
@@ -59,7 +71,10 @@ namespace Horo::Tests::OpenXRApplication {
             if (!left || !active->leftActive)
                 return XR_SUCCESS;
             locations->isActive = XR_TRUE;
-            for (auto &joint : std::span{locations->jointLocations, locations->jointCount}) {
+            for (std::size_t index = 0; index < locations->jointCount; ++index) {
+                if ((active->leftJointMask & (std::uint32_t{1} << index)) == 0)
+                    continue;
+                auto &joint = locations->jointLocations[index];
                 joint.locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
                                       XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
                 joint.pose.orientation.w = 1.0F;

@@ -209,6 +209,42 @@ namespace Horo::PlatformServices {
                         fixture.mappings.front().source);
     }
 
+    TEST_CASE("Incremental manifest cook rechecks leaderboard source stats against the captured definitions",
+              "[platform-services][manifest-cook]") {
+        Fixture fixture;
+        const auto initial = Unwrap(CookPlatformProviderManifest(fixture.Input()));
+        auto stat = fixture.stats.Definitions().front();
+        const LeaderboardDefinitionRegistryCandidate boards{.stableIdRegistryFingerprint = fixture.ids.Fingerprint(),
+                                                            .definitions = {fixture.leaderboards.Definitions().front()}};
+        const auto replaceStats = [&] {
+            fixture.stats = Unwrap(BuildStatDefinitionRegistry(fixture.ids, {.stableIdRegistryFingerprint = fixture.ids.Fingerprint(),
+                                                                            .definitions = {stat}}));
+        };
+        SECTION("source range no longer covers the leaderboard") {
+            stat.range.maximum = 99;
+        }
+        SECTION("source numeric kind changed") {
+            stat.valueKind = ProgressionValueKind::UnsignedInteger64;
+            stat.range.minimum = 0;
+        }
+        SECTION("presentation-only replacement converges with a clean cook") {
+            stat.localizationKey = "stats.renamed";
+            replaceStats();
+            const auto incremental = Unwrap(CookPlatformProviderManifest(fixture.Input()));
+            fixture.leaderboards = Unwrap(BuildLeaderboardDefinitionRegistry(fixture.ids, fixture.stats, boards));
+            const auto clean = Unwrap(CookPlatformProviderManifest(fixture.Input()));
+            CHECK(clean.generationFingerprint != initial.generationFingerprint);
+            CHECK(Unwrap(EncodePlatformProviderManifestCookGeneration(clean)) ==
+                  Unwrap(EncodePlatformProviderManifestCookGeneration(incremental)));
+            return;
+        }
+        replaceStats();
+        CheckFieldError(BuildLeaderboardDefinitionRegistry(fixture.ids, fixture.stats, boards),
+                        PlatformDefinitionErrors::InvalidCrossReference, "definitions[0].sourceStat");
+        CheckFieldError(CookPlatformProviderManifest(fixture.Input()), PlatformProviderManifestCookErrors::StaleGeneration,
+                        "leaderboards.definitions[0].sourceStat");
+    }
+
     TEST_CASE("Cook output is independent of diagnostic paths across checkout locations", "[platform-services][manifest-cook]") {
         Fixture fixture;
         const auto original = CookPlatformProviderManifest(fixture.Input());

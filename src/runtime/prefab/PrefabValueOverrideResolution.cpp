@@ -175,8 +175,14 @@ namespace Horo::Prefab {
                                                {}};
             const auto &input = current ? *current : empty;
             auto inspected = Resolve(source, input, schemas, limits, cancellation);
-            if (inspected.HasError() || edit.kind == PrefabValueEditKind::Rebase)
+            if (inspected.HasError())
                 return inspected;
+            if (edit.kind == PrefabValueEditKind::Rebase) {
+                // Rebase commits the inspected evidence directly. Other edits may first repair an oversized orphan set.
+                if (auto valid = ValidatePrefabValueOverrideSet(inspected.Value().rebased, limits); valid.HasError())
+                    return Result<PrefabOverrideResolution>::Failure(std::move(valid).ErrorValue());
+                return inspected;
+            }
             if (edit.kind != PrefabValueEditKind::Assign && edit.kind != PrefabValueEditKind::Revert)
                 return Invalid<PrefabOverrideResolution>();
             auto state = std::move(inspected).Value();

@@ -278,6 +278,54 @@ namespace Horo::Runtime::Ui::LayoutInternal {
             return Result<void>::Success();
         }
 
+        /** @brief Recover a clipped target from spare flexible tracks within its own span. */
+        [[nodiscard]] Result<void> RestoreGridTarget(std::array<std::int32_t, MaximumUiGridTracks> &sizes,
+                                                     const std::array<UiGridTrack, MaximumUiGridTracks> &tracks,
+                                                     const std::uint32_t count, const std::uint32_t start, const std::uint32_t span,
+                                                     const std::int32_t gap, const std::int32_t available, const std::int64_t target) {
+            if (span < 2)
+                return Result<void>::Success();
+            auto remaining = std::min(target - GridSpanExtent(sizes, start, span, gap), available - GridSpanExtent(sizes, 0, count, gap));
+            for (auto index = start; index < start + span && remaining > 0; ++index) {
+                if (tracks[index].kind != Auto && tracks[index].kind != Fraction)
+                    continue;
+                const auto maximum = ResolveTrackBound(tracks[index], true, available);
+                if (maximum.HasError())
+                    return Result<void>::Failure(maximum.ErrorValue());
+                const auto growth = std::min<std::int64_t>(remaining, std::max(0, maximum.Value() - sizes[index]));
+                sizes[index] += static_cast<std::int32_t>(growth);
+                remaining -= growth;
+            }
+            return Result<void>::Success();
+        }
+
+        [[nodiscard]] Result<void> RestoreGridTargets(const std::span<const UiLayoutElementDescriptor> descriptors,
+                                                      const std::span<const UiLayoutChildMeasurement> children,
+                                                      const UiLayoutContainerStyle &container, const UiLogicalExtent available,
+                                                      const std::span<const UiLayoutChildPlacement> placements, GridTrackState &state) {
+            for (std::size_t index = 0; index < children.size(); ++index) {
+                const auto &cell = placements[index];
+                if (cell.line == NoPlacementLine || (cell.columnSpan == 1 && cell.rowSpan == 1))
+                    continue;
+                const auto *child = FindDescriptor(descriptors, children[index].element);
+                if (child == nullptr)
+                    return Failure(UiErrors::LayoutSourceStale);
+                const std::int64_t target = child->minimumInteractiveExtent;
+                if (target == 0)
+                    continue;
+                const auto &margin = child->style.margin;
+                auto result = RestoreGridTarget(state.columnSizes, container.columns, state.columnCount, cell.slot, cell.columnSpan,
+                                                container.gap, available.width, target + margin.left + margin.right);
+                if (result.HasError())
+                    return result;
+                result = RestoreGridTarget(state.rowSizes, container.rows, state.rowCount, cell.line, cell.rowSpan, container.gap,
+                                           available.height, target + margin.top + margin.bottom);
+                if (result.HasError())
+                    return result;
+            }
+            return Result<void>::Success();
+        }
+
         template <std::size_t Size>
         [[nodiscard]] Result<void> DistributeGridFractions(std::array<std::int32_t, Size> &sizes,
                                                            const std::array<std::int32_t, Size> &weights, const std::uint16_t count,
@@ -338,6 +386,9 @@ namespace Horo::Runtime::Ui::LayoutInternal {
             clamped = ClampGridTracks(state.rowSizes, container.rows, state.rowCount, parentContent.extent.height);
             if (clamped.HasError())
                 return Result<GridTrackState>::Failure(clamped.ErrorValue());
+            const auto targets = RestoreGridTargets(descriptors, children, container, parentContent.extent, placementScratch, state);
+            if (targets.HasError())
+                return Result<GridTrackState>::Failure(targets.ErrorValue());
             auto distributed = DistributeGridFractions(state.columnSizes, state.columnWeights, state.columnCount,
                                                        parentContent.extent.width, container.gap);
             if (distributed.HasError())

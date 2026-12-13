@@ -2,16 +2,12 @@
 
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/EditorUiModal.h"
+#include "Horo/XR/XRErrors.h"
 #include "Horo/XR/XRFeatureNegotiation.h"
-#include "Horo/XR/XRInteraction.h"
-#include "Horo/XR/XRSessionLifecycle.h"
-#include "Horo/XR/XRTrackingSnapshot.h"
+#include "Horo/XR/XRSessionErrors.h"
 
-#include <algorithm>
 #include <array>
 #include <format>
-#include <iterator>
-#include <utility>
 
 namespace Horo::Editor {
     namespace {
@@ -63,6 +59,49 @@ namespace Horo::Editor {
             return "unavailable";
         }
 
+        /** @brief Preserves actionable admission errors without displaying provider diagnostics. */
+        EditorXrSetupIssue RequestIssue(const Error &error) noexcept {
+            using enum EditorXrSetupIssue;
+            const auto hasError = [&error](const ErrorCodeDescriptor &descriptor) {
+                return ErrorChainContains(error, descriptor.domain, descriptor.code);
+            };
+            if (hasError(XR::XRSessionErrors::SetupCleanupPending))
+                return Cleanup;
+            if (hasError(XR::XRErrors::CapabilityStale) || hasError(XR::XRErrors::IdentityStale) ||
+                hasError(XR::XRErrors::LoaderPreflightStale))
+                return Stale;
+            if (hasError(XR::XRErrors::CapacityExceeded))
+                return Capacity;
+            if (hasError(XR::XRErrors::PermissionDenied))
+                return Permission;
+            if (hasError(XR::XRErrors::OperationIncompatible))
+                return Renderer;
+            if (hasError(XR::XRErrors::OperationUnsupported) || hasError(XR::XRErrors::SystemUnsupported))
+                return Unsupported;
+            if (hasError(XR::XRErrors::OperationInvalid))
+                return Invalid;
+            return Unavailable;
+        }
+
+        /** @brief Keeps preview recovery specific to the current controller, independent of session test guidance. */
+        const char *HapticIssueKey(const EditorXrSetupIssue issue) noexcept {
+            using enum EditorXrSetupIssue;
+            switch (issue) {
+                case Unsupported:
+                    return "haptic_unsupported";
+                case Stale:
+                    return "haptic_stale";
+                case Capacity:
+                    return "haptic_capacity";
+                case Invalid:
+                    return "haptic_invalid";
+                case Unavailable:
+                    return "haptic_unavailable";
+                default:
+                    return "haptic_rejected";
+            }
+        }
+
         /** @brief Displays requested project policy without inferring effective capability admission. */
         const char *ProfileKey(XR::XRFeatureProfile profile) noexcept {
             switch (profile) {
@@ -71,98 +110,13 @@ namespace Horo::Editor {
                     return "profile_projection";
                 case TrackedInteraction1_0:
                     return "profile_tracked";
+                case FoveatedInsetProjection:
+                    return "profile_foveated_inset";
                 case Count:
                     return "profile_unavailable";
             }
             return "profile_unavailable";
         }
-
-        constexpr std::array StatusKeys{"inspect_unavailable", "inspect_idle",    "inspect_waiting", "inspect_unfocused",
-                                        "inspect_events",      "inspect_current", "inspect_stale"};
-        constexpr std::array SessionKeys{"inspect_session_inactive", "inspect_session_ready",    "inspect_session_running",
-                                         "inspect_session_visible",  "inspect_session_focused",  "inspect_session_stopping",
-                                         "inspect_session_lost",     "inspect_session_destroyed"};
-        constexpr std::array TrackingKeys{"inspect_active", "inspect_tracking_lost", "inspect_tracking_permission", "inspect_session_lost"};
-        constexpr std::array CapabilityStateKeys{"inspect_unsupported",         "inspect_not_available", "inspect_available",
-                                                 "inspect_permission_required", "inspect_denied",        "inspect_dependency_missing",
-                                                 "inspect_incompatible",        "inspect_temporary",     "inspect_session_lost",
-                                                 "inspect_policy_disabled"};
-        constexpr std::array DecisionKeys{"inspect_not_requested", "inspect_required", "inspect_optional_enabled",
-                                          "inspect_optional_disabled", "inspect_projection_fallback"};
-        constexpr std::array SpaceKeys{"inspect_view", "inspect_local", "inspect_stage", "inspect_world", "inspect_action_space"};
-        constexpr std::array ActionKeys{"inspect_boolean", "inspect_scalar", "inspect_vector"};
-        constexpr std::array DeviceRoleKeys{"inspect_source_head",    "inspect_source_left_controller", "inspect_source_right_controller",
-                                            "inspect_source_tracker", "inspect_source_left_hand",       "inspect_source_right_hand"};
-        static_assert(DeviceRoleKeys.size() == static_cast<std::size_t>(XR::XRTrackedDeviceRole::Count));
-        constexpr std::array HandKeys{"inspect_left_hand", "inspect_right_hand"};
-        constexpr std::array DeviceKeys{"inspect_tracked", "inspect_tracking_lost", "inspect_disconnected"};
-
-        static_assert(TrackingKeys.size() == static_cast<std::size_t>(XR::XRTrackingState::Count));
-        static_assert(CapabilityStateKeys.size() == static_cast<std::size_t>(XR::XRCapabilityState::Count));
-        static_assert(SpaceKeys.size() == static_cast<std::size_t>(XR::XRSpaceKind::Count));
-        static_assert(DeviceKeys.size() == static_cast<std::size_t>(XR::XRTrackedDeviceState::Count));
-        static_assert(ActionKeys.size() == static_cast<std::size_t>(XR::XRTrackedActionKind::Count));
-
-        /** @brief Maps finite typed observations to keys with an explicit unavailable fallback. */
-        template <typename Value, std::size_t Size>
-        const char *InspectionKey(Value value, const std::array<const char *, Size> &keys) noexcept {
-            const auto index = static_cast<std::size_t>(value);
-            return index < keys.size() ? keys[index] : "inspect_unavailable";
-        }
-
-        /** @brief Names only the capabilities in the inspector's disclosure scope. */
-        const char *CapabilityKey(XR::XRCapability capability) noexcept {
-            using enum XR::XRCapability;
-            switch (capability) {
-                case Projection:
-                    return "inspect_projection";
-                case ViewSpace:
-                    return "inspect_view";
-                case LocalSpace:
-                    return "inspect_local";
-                case StageSpace:
-                    return "inspect_stage";
-                case CanonicalInputProjection:
-                    return "inspect_action_projection";
-                case HandTracking:
-                    return "inspect_hands";
-                case EyeGaze:
-                    return "inspect_eye_gaze";
-                default:
-                    return "inspect_unavailable";
-            }
-        }
-
-        /** @brief Wraps both columns and formats only bounded numbers into stack storage. */
-        class InspectionRows final {
-        public:
-            explicit InspectionRows(const EditorGuiContext &context) : context_(context) {}
-
-            void Begin(std::string_view label) const {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                Cell(label);
-                ImGui::TableSetColumnIndex(1);
-            }
-
-            void Cell(std::string_view value) const {
-                Ui::WrappedText(ImGui::GetContentRegionAvail().x, value, Theme::Text(), context_.theme.fonts);
-            }
-
-            void Text(std::string_view label, std::string_view value) const {
-                Begin(label);
-                Cell(value);
-            }
-
-            template <typename... Values> void Numbers(std::format_string<Values...> format, Values &&...values) const {
-                std::array<char, 96> buffer{};
-                const auto result = std::format_to_n(buffer.data(), buffer.size(), format, std::forward<Values>(values)...);
-                Cell({buffer.data(), static_cast<std::size_t>(result.out - buffer.data())});
-            }
-
-        private:
-            const EditorGuiContext &context_;
-        };
     }  // namespace
 
     /** @copydoc XrSetupModal::XrSetupModal */
@@ -182,9 +136,13 @@ namespace Horo::Editor {
     }
 
     Result<void> XrSetupModal::OnOpen(EditorModalContext &) {
+        previewOwner_ = nullptr;
+        gazeOwner_ = nullptr;
+        previewRequest_ = {};
+        previewRequestIssue_ = EditorXrSetupIssue::None;
         gazeRejected_ = false;
         passthroughRejected_ = false;
-        rejected_ = false;
+        testRequestIssue_ = EditorXrSetupIssue::None;
         if (setup_)
             setup_->RequestSetupRefresh();
         return Result<void>::Success();
@@ -197,101 +155,13 @@ namespace Horo::Editor {
     void XrSetupModal::OnClose(ModalCloseReason) {
         if (setup_) {
             setup_->CancelSetupTest(request_);
-            if (auto *preview = setup_->HapticPreview())
+            if (auto *preview = setup_->HapticPreview(); preview && preview == previewOwner_ && previewRequest_.value)
                 preview->CancelHapticPreview(previewRequest_);
         }
     }
 
     const std::string &XrSetupModal::Text(const char *key) const {
         return LocalizedText(context_.localization, key);
-    }
-
-    /** @copydoc XrSetupModal::DrawInspection */
-    void XrSetupModal::DrawInspection(const EditorXrInspectionSnapshot &report) const {
-        const auto &fonts = context_.theme.fonts;
-        const float width = ImGui::GetContentRegionAvail().x;
-        Ui::WrappedText(width, Text("inspect_title"), Theme::Text(), fonts);
-        Ui::WrappedText(width, Text(InspectionKey(report.status, StatusKeys)), Theme::Muted(), fonts);
-        if (report.privacy == EditorXrInspectionPrivacy::Redacted)
-            Ui::WrappedText(width, Text("inspect_redacted"), Theme::Muted(), fonts);
-        if (!report.session || !ImGui::BeginTable("##XrInspection", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_RowBg))
-            return;
-        const InspectionRows rows{context_};
-        rows.Text(Text("inspect_session"), Text(InspectionKey(*report.session, SessionKeys)));
-        if (report.status != EditorXrInspectionStatus::Stale && report.capabilityRevision != 0) {
-            rows.Begin(Text("inspect_generations"));
-            rows.Numbers("{} / {} / {}", report.runtimeGeneration, report.systemGeneration, report.sessionGeneration);
-            const auto focus = report.status == EditorXrInspectionStatus::EventsPending ? "inspect_not_available"
-                                                                                        : (report.focused ? "inspect_yes" : "inspect_no");
-            rows.Text(Text("inspect_focus"), Text(focus));
-            rows.Begin(Text("inspect_capability_revision"));
-            rows.Numbers("{}", report.capabilityRevision);
-            for (const auto &entry : report.capabilities) {
-                rows.Begin(Text(CapabilityKey(entry.kind)));
-                rows.Cell(Text(InspectionKey(entry.observed, CapabilityStateKeys)));
-                rows.Cell(Text(InspectionKey(entry.decision, DecisionKeys)));
-            }
-        }
-        if (report.tracking) {
-            rows.Text(Text("inspect_tracking"), Text(InspectionKey(*report.tracking, TrackingKeys)));
-            constexpr std::array boundaryKeys{"inspect_stage_inside", "inspect_stage_near", "inspect_stage_outside"};
-            if (report.stageBoundary)
-                rows.Text(Text("inspect_stage_boundary"), Text(InspectionKey(*report.stageBoundary, boundaryKeys)));
-            rows.Begin(Text("inspect_tracking_revisions"));
-            rows.Numbers("{} / {} / {}", report.trackingRevision, report.originRevision, report.bindingRevision);
-            rows.Begin(Text("inspect_capture_ms"));
-            rows.Numbers("{}", report.sampleNanoseconds / 1'000'000);
-            rows.Begin(Text("inspect_devices"));
-            rows.Numbers("{}", report.deviceCount);
-            const auto validity = [&](const EditorXrInspectionValidity &evidence) {
-                rows.Cell(Text("inspect_position_validity"));
-                rows.Numbers("{} / {} / {}", evidence.position[2], evidence.position[1], evidence.position[0]);
-                rows.Cell(Text("inspect_orientation_validity"));
-                rows.Numbers("{} / {} / {}", evidence.orientation[2], evidence.orientation[1], evidence.orientation[0]);
-                rows.Cell(Text("inspect_confidence"));
-                rows.Numbers("{} / {} / {}", evidence.confidence[2], evidence.confidence[1], evidence.confidence[0]);
-            };
-            rows.Begin(Text("inspect_poses"));
-            validity(report.poses);
-            for (std::size_t index = 0; index < report.hands.size(); ++index) {
-                const auto &hand = report.hands[index];
-                rows.Begin(Text(HandKeys[index]));
-                if (!hand.state) {
-                    rows.Cell(Text("inspect_not_available"));
-                    continue;
-                }
-                rows.Cell(Text(InspectionKey(*hand.state, DeviceKeys)));
-                rows.Cell(Text("inspect_hand_generation"));
-                rows.Numbers("{}", hand.generation);
-                validity(hand.validity);
-            }
-            for (std::size_t index = 0; index < report.spaces.size(); ++index) {
-                if (report.spaces[index] == 0)
-                    continue;
-                rows.Begin(Text(SpaceKeys[index]));
-                rows.Cell(Text("inspect_space_references"));
-                rows.Numbers("{}", report.spaces[index]);
-            }
-            rows.Begin(Text("inspect_action_count"));
-            rows.Numbers("{} / {}", report.activeActionCount, report.actionCount);
-            const auto visibleActions =
-                report.omittedActionCount <= report.actionCount
-                    ? std::min(report.actions.size(), static_cast<std::size_t>(report.actionCount - report.omittedActionCount))
-                    : 0U;
-            for (std::size_t index = 0; index < visibleActions; ++index) {
-                const auto &action = report.actions[index];
-                rows.Begin(Text(InspectionKey(action.kind, ActionKeys)));
-                rows.Cell(Text(action.role ? InspectionKey(*action.role, DeviceRoleKeys) : "inspect_not_available"));
-                rows.Cell(Text("inspect_binding_source"));
-                rows.Numbers("{} / {} / {}", action.bindingIndex, action.deviceSlot, action.deviceGeneration);
-                rows.Cell(Text(action.active ? "inspect_active" : "inspect_session_inactive"));
-            }
-            if (report.omittedActionCount) {
-                rows.Begin(Text("inspect_omitted_actions"));
-                rows.Numbers("{}", report.omittedActionCount);
-            }
-        }
-        ImGui::EndTable();
     }
 
     /** @copydoc XrSetupModal::DrawHapticPreview */
@@ -309,13 +179,22 @@ namespace Horo::Editor {
                              .style = {.width = Ui::StyleWidth::FillAvailable}}))
                 continue;
             const auto result = preview.QueueHapticPreview({hand, PreviewAmplitude, PreviewDuration});
-            previewRejected_ = result.HasError();
-            if (result.HasValue())
+            if (result.HasValue()) {
                 previewRequest_ = result.Value();
+                previewRequestIssue_ = EditorXrSetupIssue::None;
+            } else {
+                previewRequestIssue_ = RequestIssue(result.ErrorValue());
+            }
         }
 
+        if (previewRequestIssue_ != EditorXrSetupIssue::None) {
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(HapticIssueKey(previewRequestIssue_)), Theme::Muted(), fonts);
+            return;
+        }
+        if (!previewRequest_.value)
+            return;
         constexpr std::array keys{"", "haptic_queued", "haptic_submitted", "haptic_unsupported", "haptic_rejected", "haptic_cancelled"};
-        const auto state = previewRejected_ ? Rejected : preview.ReadHapticPreview(previewRequest_);
+        const auto state = preview.ReadHapticPreview(previewRequest_);
         const auto index = static_cast<std::size_t>(state);
         if (state != Unknown && index < keys.size())
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(keys[index]), Theme::Muted(), fonts);
@@ -332,8 +211,17 @@ namespace Horo::Editor {
         const auto index = static_cast<std::size_t>(state);
         if (index >= keys.size())
             return;
-        Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(gazeRejected_ ? "gaze_rejected" : keys[index]), Theme::Muted(), fonts);
         const bool canArm = state == Ready;
+        const bool offerRendering = canArm && preview.CanArmEyeGazeRendering();
+        if (!canArm)
+            gazeRejected_ = false;
+        Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(keys[index]), Theme::Muted(), fonts);
+        if (offerRendering)
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text("gaze_render_scope"), Theme::Muted(), fonts);
+        if (!canArm && state != Unavailable)
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text("gaze_revoke_scope"), Theme::Muted(), fonts);
+        if (gazeRejected_)
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text("gaze_rejected"), Theme::Muted(), fonts);
         if (state != Unavailable && Ui::Button({.label = Text(canArm ? "gaze_allow" : "gaze_revoke").c_str(),
                                                 .variant = Ui::ButtonVariant::Secondary,
                                                 .font = fonts.sans,
@@ -345,7 +233,7 @@ namespace Horo::Editor {
                 gazeRejected_ = false;
             }
         }
-        if (canArm && preview.CanArmEyeGazeRendering() &&
+        if (offerRendering &&
             Ui::Button({.label = Text("gaze_render_allow").c_str(),
                         .variant = Ui::ButtonVariant::Secondary,
                         .font = fonts.sans,
@@ -386,13 +274,16 @@ namespace Horo::Editor {
             return;
         const auto &fonts = context_.theme.fonts;
         constexpr std::array keys{"anchor_rejected", "anchor_scope", "anchor_armed", "anchor_locating", "anchor_localized"};
-        const auto key = spatialAnchorRejected_ ? "anchor_rejected" : keys[static_cast<std::size_t>(state)];
+        const auto index = static_cast<std::size_t>(state);
+        const bool invalid = index >= keys.size();
+        const auto key = invalid || spatialAnchorRejected_ ? keys.front() : keys[index];
         Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(key), Theme::Muted(), fonts);
         const bool canArm = state == Ready;
-        if (state == Unavailable || !Ui::Button({.label = Text(canArm ? "anchor_allow" : "anchor_revoke").c_str(),
-                                                 .variant = Ui::ButtonVariant::Secondary,
-                                                 .font = fonts.sans,
-                                                 .style = {.width = Ui::StyleWidth::FillAvailable}}))
+        if (invalid || state == Unavailable ||
+            !Ui::Button({.label = Text(canArm ? "anchor_allow" : "anchor_revoke").c_str(),
+                         .variant = Ui::ButtonVariant::Secondary,
+                         .font = fonts.sans,
+                         .style = {.width = Ui::StyleWidth::FillAvailable}}))
             return;
         if (canArm)
             spatialAnchorRejected_ = preview.ArmSpatialAnchor().HasError();
@@ -409,13 +300,16 @@ namespace Horo::Editor {
             return;
         const auto &fonts = context_.theme.fonts;
         constexpr std::array keys{"anchor_storage_rejected", "anchor_storage_scope", "anchor_storage_armed", "anchor_storage_granted"};
-        const auto key = anchorStorageRejected_ ? keys.front() : keys[static_cast<std::size_t>(state)];
+        const auto index = static_cast<std::size_t>(state);
+        const bool invalid = index >= keys.size();
+        const auto key = invalid || anchorStorageRejected_ ? keys.front() : keys[index];
         Ui::WrappedText(ImGui::GetContentRegionAvail().x, Text(key), Theme::Muted(), fonts);
         const bool canArm = state == Ready;
-        if (state == Unavailable || !Ui::Button({.label = Text(canArm ? "anchor_storage_allow" : "anchor_storage_revoke").c_str(),
-                                                 .variant = Ui::ButtonVariant::Secondary,
-                                                 .font = fonts.sans,
-                                                 .style = {.width = Ui::StyleWidth::FillAvailable}}))
+        if (invalid || state == Unavailable ||
+            !Ui::Button({.label = Text(canArm ? "anchor_storage_allow" : "anchor_storage_revoke").c_str(),
+                         .variant = Ui::ButtonVariant::Secondary,
+                         .font = fonts.sans,
+                         .style = {.width = Ui::StyleWidth::FillAvailable}}))
             return;
         if (canArm)
             anchorStorageRejected_ = consent.ArmAnchorStorage().HasError();
@@ -454,26 +348,6 @@ namespace Horo::Editor {
         }
     }
 
-    /** @copydoc XrSetupModal::DrawDisplayObservation */
-    void XrSetupModal::DrawDisplayObservation(const EditorXrDisplayObservation &display, const float width) const {
-        const auto &fonts = context_.theme.fonts;
-        const auto refreshCount = std::min<std::size_t>(display.refreshRateCount, display.refreshMilliHertz.size());
-        if (refreshCount != 0) {
-            std::string rates = Text("display_refresh_rates");
-            for (const auto rate : std::span{display.refreshMilliHertz}.first(refreshCount))
-                std::format_to(std::back_inserter(rates), " {:.3f}", static_cast<double>(rate) / 1000.0);
-            Ui::WrappedText(width, rates, Theme::Text(), fonts);
-        } else {
-            Ui::WrappedText(width, Text("display_refresh_unavailable"), Theme::Muted(), fonts);
-        }
-
-        std::string views = Text("display_view_extents");
-        const auto viewCount = std::min<std::size_t>(display.viewCount, display.viewExtents.size());
-        for (const auto &extent : std::span{display.viewExtents}.first(viewCount))
-            std::format_to(std::back_inserter(views), " {}×{}", extent.width, extent.height);
-        Ui::WrappedText(width, views, Theme::Text(), fonts);
-    }
-
     ModalFrameResult XrSetupModal::Draw() {
         const auto &fonts = context_.theme.fonts;
         Ui::ScopedModalShell shell({.id = "XrSetup",
@@ -499,19 +373,52 @@ namespace Horo::Editor {
         Ui::WrappedText(width, Text(TestKey(report.test)), Theme::Text(), fonts);
         if (report.display)
             DrawDisplayObservation(*report.display, width);
-        const auto issue = rejected_ && report.issue == EditorXrSetupIssue::None ? EditorXrSetupIssue::Unavailable : report.issue;
-        Ui::WrappedText(width, Text(IssueKey(issue)), Theme::Muted(), fonts);
-        DrawInspection(setup_ ? setup_->ReadInspection() : EditorXrInspectionSnapshot{});
-        if (auto *preview = setup_ ? setup_->HapticPreview() : nullptr)
-            DrawHapticPreview(*preview);
+        using enum EditorXrSetupIssue;
+        if (testRequestIssue_ == None || (report.issue != None && report.issue != testRequestIssue_))
+            Ui::WrappedText(width, Text(IssueKey(report.issue)), Theme::Muted(), fonts);
+        if (testRequestIssue_ != None) {
+            const auto *guidance = testRequestIssue_ == Capacity ? "request_capacity" : IssueKey(testRequestIssue_);
+            Ui::WrappedText(width, Text(guidance), Theme::Muted(), fonts);
+        }
+        if (report.comfort)
+            DrawComfortObservation(*report.comfort);
+        const auto inspection = setup_ ? setup_->ReadInspection() : EditorXrInspectionSnapshot{};
+        DrawInspection(inspection);
+        auto *haptics = setup_ ? setup_->HapticPreview() : nullptr;
+        if (previewOwner_ != haptics) {
+            previewOwner_ = haptics;
+            previewRequest_ = {};
+            previewRequestIssue_ = EditorXrSetupIssue::None;
+        }
+        if (haptics) {
+            // Scope UI activation to the displayed session, independent of advancing sample times.
+            // Only the preview port admits the actual target and owns its receipt.
+            std::array<char, 64> scope{};
+            const auto key = std::format_to_n(scope.data(), scope.size(), "{}/{}/{}/{}", inspection.runtimeGeneration,
+                                              inspection.systemGeneration, inspection.sessionGeneration, inspection.bindingRevision);
+            ImGui::PushID(haptics);
+            ImGui::PushID(scope.data(), key.out);
+            DrawHapticPreview(*haptics);
+            ImGui::PopID();
+            ImGui::PopID();
+        }
         if (auto *preview = setup_ ? setup_->PlaneCapturePreview() : nullptr)
             DrawPlaneCapturePreview(*preview);
         if (auto *preview = setup_ ? setup_->SpatialAnchorPreview() : nullptr)
             DrawSpatialAnchorPreview(*preview);
         if (auto *consent = setup_ ? setup_->AnchorStorageConsent() : nullptr)
             DrawAnchorStorageConsent(*consent);
-        if (auto *preview = setup_ ? setup_->EyeGazePreview() : nullptr)
-            DrawEyeGazePreview(*preview);
+        auto *gaze = setup_ ? setup_->EyeGazePreview() : nullptr;
+        if (gazeOwner_ != gaze) {
+            gazeOwner_ = gaze;
+            gazeRejected_ = false;
+        }
+        if (gaze) {
+            // A queued activation belongs to the preview that displayed the consent control.
+            ImGui::PushID(gaze);
+            DrawEyeGazePreview(*gaze);
+            ImGui::PopID();
+        }
         if (auto *preview = setup_ ? setup_->PassthroughPreview() : nullptr)
             DrawPassthroughPreview(*preview);
         ImGui::EndChild();
@@ -523,9 +430,12 @@ namespace Horo::Editor {
                         .font = fonts.sans,
                         .style = {.width = Ui::StyleWidth::FillAvailable}})) {
             const auto queued = setup_->RequestSetupTest();
-            rejected_ = queued.HasError();
-            if (queued.HasValue())
+            if (queued.HasValue()) {
                 request_ = queued.Value();
+                testRequestIssue_ = EditorXrSetupIssue::None;
+            } else {
+                testRequestIssue_ = RequestIssue(queued.ErrorValue());
+            }
         }
         const bool close = Ui::Button({.label = Text("close").c_str(),
                                        .variant = Ui::ButtonVariant::Secondary,

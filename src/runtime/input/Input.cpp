@@ -49,7 +49,7 @@ namespace Horo::Input {
             if (!std::isfinite(value))
                 return 0.0F;
             value = Detail::NormalizeAxisRange(value, binding.deadzoneKind);
-            const float deadzone = std::clamp(binding.deadzone, 0.0F, 0.99F);
+            const float deadzone = binding.deadzone;  // Binding validation enforces [0, 1).
             if (binding.deadzoneKind == Threshold)
                 return std::abs(value) >= deadzone ? value : 0.0F;
             if (binding.deadzoneKind == Axial || binding.deadzoneKind == Radial || Detail::IsUnipolarAxisPolicy(binding.deadzoneKind)) {
@@ -61,22 +61,22 @@ namespace Horo::Input {
         }
 
         bool IsControlSupported(const InputBinding &binding) noexcept {
+            // Profile storage writes every control field, including the inactive ones after a rebind.
+            if (binding.key >= Key::Count || binding.pointerButton >= PointerButton::Count || binding.gamepadButton >= GamepadButton::Count ||
+                binding.gamepadAxis >= GamepadAxis::Count || binding.rawControl >= 256)
+                return false;
             using enum BindingControlKind;
             switch (binding.kind) {
                 case Key:
-                    return binding.key > Key::Unknown && binding.key < Key::Count;
+                    return binding.key != Key::Unknown;
                 case PointerButton:
-                    return binding.pointerButton < PointerButton::Count;
                 case PointerWheelX:
                 case PointerWheelY:
-                    return true;
                 case GamepadButton:
-                    return binding.gamepadButton < GamepadButton::Count;
                 case GamepadAxis:
-                    return binding.gamepadAxis < GamepadAxis::Count;
                 case RawGamepadButton:
                 case RawGamepadAxis:
-                    return binding.rawControl < 256;
+                    return true;
                 case GyroscopeAxis:
                     return binding.gyroscope.IsValid();
             }
@@ -398,6 +398,94 @@ namespace Horo::Input {
             const InputBinding *binding;
         };
 
+        void ApplyRadialDeadzone(ActionValue &value, const float radialDeadzone) {
+            const float magnitude = std::sqrt(value.x * value.x + value.y * value.y);
+            if (magnitude <= radialDeadzone || magnitude <= std::numeric_limits<float>::epsilon()) {
+                value.y = 0.0F;
+                value.x = 0.0F;
+            } else {
+                const float remapped = std::min(1.0F, (magnitude - radialDeadzone) / (1.0F - radialDeadzone));
+                value.x = value.x / magnitude * remapped;
+                value.y = value.y / magnitude * remapped;
+            }
+        }
+
+        /** @brief Identifies normalized gamepad axes that contribute to the assembled radial vector. */
+        bool IsRadialGamepadAxis(const InputBinding &binding) noexcept {
+            return binding.deadzoneKind == DeadzoneKind::Radial &&
+                   (binding.kind == BindingControlKind::GamepadAxis || binding.kind == BindingControlKind::RawGamepadAxis);
+        }
+
+        /** @brief Bounds a vector whose strictest contributing binding is the candidate.
+         * A radial gamepad axis with matching modifiers and a subset of the candidate's chord always
+         * enables radial filtering, even at zero scale or without an assigned pad. A stricter binding
+         * cannot add deflection without raising the threshold.
+         */
+        bool CanReachRadialThreshold(const InputBinding &candidate, const std::span<const InputBinding> bindings) noexcept {
+            if (!HasValidChordSize(candidate))
+                return false;
+            double maximumX{};
+            double maximumY{};
+            float threshold = candidate.deadzone;
+            bool radialRequired = false;
+            for (const auto &binding : bindings) {
+                if (binding.requiredModifiers != candidate.requiredModifiers)
+                    continue;
+                if (IsRadialGamepadAxis(binding) && HasValidChordSize(binding) && ContainsChord(candidate, binding)) {
+                    radialRequired = true;
+                    threshold = std::max(threshold, binding.deadzone);
+                }
+                if (binding.deadzone > candidate.deadzone)
+                    continue;
+                auto &limit = binding.component == 0 ? maximumX : maximumY;
+                limit = std::min(1.0, limit + std::abs(binding.scale));
+            }
+            if (!radialRequired)
+                return true;
+            ActionValue reach{};
+            reach.x = static_cast<float>(maximumX);
+            reach.y = static_cast<float>(maximumY);
+            ApplyRadialDeadzone(reach, threshold);
+            return reach.x != 0.0F || reach.y != 0.0F;
+        }
+
+        /** @brief Accounts for the wheel's one-impulse ledger and the profile's binding order. */
+        bool HasDigitalActivation(const std::span<const InputBinding> bindings) noexcept {
+            using enum BindingControlKind;
+            for (std::size_t index = 0; index < bindings.size(); ++index) {
+                const auto &binding = bindings[index];
+                if (binding.kind != PointerWheelX && binding.kind != PointerWheelY)
+                    return true;
+                // Every wheel impulse starts a fresh press. A timed hold consumes it but cannot complete.
+                if (binding.accessibility.digital.holdMicroseconds != 0 || !HasValidChordSize(binding))
+                    continue;
+                const bool consumed = std::ranges::any_of(bindings.first(index), [&](const InputBinding &earlier) {
+                    return earlier.kind == binding.kind && earlier.requiredModifiers == binding.requiredModifiers &&
+                           earlier.accessibility.stickyModifiers == binding.accessibility.stickyModifiers &&
+                           HasValidChordSize(earlier) && ContainsChord(binding, earlier);
+                });
+                if (!consumed)
+                    return true;
+            }
+            return false;
+        }
+
+        /** @brief Rejects only proven silent mappings. A diagonal requires simultaneously eligible components. */
+        bool HasEffectiveBinding(const ActionValueType type, const std::span<const InputBinding> bindings) noexcept {
+            if (type == ActionValueType::Digital)
+                return HasDigitalActivation(bindings);
+            for (const auto &binding : bindings) {
+                if (binding.scale == 0.0F)
+                    continue;
+                // Only wheel deltas can exceed one. Gyroscope rates saturate at the calibrated full scale.
+                using enum BindingControlKind;
+                if (type != ActionValueType::Axis2D || binding.kind == PointerWheelX || binding.kind == PointerWheelY ||
+                    CanReachRadialThreshold(binding, bindings))
+                    return true;
+            }
+            return false;
+        }
+
         void AppendEffectiveBindings(BindingValidationReport &report, std::vector<EffectiveBinding> &effective,
                                      const ActionDescriptor &action, const std::vector<InputBinding> &bindings) {
             using enum BindingDiagnosticCode;
@@ -408,10 +496,10 @@ namespace Horo::Input {
                 (bindings.size() > MaximumAccessibilityBindingsPerAction || action.id.Value().size() > MaximumAccessibilityActionIdBytes))
                 report.diagnostics.emplace_back(InvalidAccessibility, action.id,
                                                 "Accessibility mapping exceeds its bounded action identity or binding inventory.");
-            if (action.required && bindings.empty())
+            if (action.required && !HasEffectiveBinding(action.valueType, bindings))
                 report.diagnostics.emplace_back(RequiredActionUnbound, action.id,
-                                                std::format("Required action '{}' has no binding in context '{}'.", action.id.Value(),
-                                                            action.context.Value()));
+                                                std::format("Required action '{}' has no effective binding in context '{}'.",
+                                                            action.id.Value(), action.context.Value()));
             for (const InputBinding &binding : bindings) {
                 if (binding.kind == BindingControlKind::GyroscopeAxis && action.valueType == ActionValueType::Digital)
                     report.diagnostics.emplace_back(UnsupportedControl, action.id, "Gyroscope bindings require an analog rate action.");
@@ -654,6 +742,19 @@ namespace Horo::Input {
                 json["gyroscope"] = Detail::EncodeGyroscopeBinding(binding.gyroscope);
         }
 
+        /** @brief Checks the wire value before rounding can mask an out-of-range binding setting. */
+        float ProfileFloat(const nlohmann::json &json, const char *key, const float fallback, const double minimum, const double maximum) {
+            const auto field = json.find(key);
+            if (field == json.end())
+                return fallback;
+            if (!field->is_number())
+                throw std::invalid_argument("Input binding setting must be numeric.");
+            const double value = field->get<double>();
+            if (!std::isfinite(value) || value < minimum || value > maximum)
+                throw std::invalid_argument("Input binding setting is out of range.");
+            return static_cast<float>(value);
+        }
+
         InputBinding BindingFromJson(const nlohmann::json &json) {
             InputBinding binding;
             binding.kind = static_cast<BindingControlKind>(ProfileInteger(json.at("kind"), Index(BindingControlKind::GyroscopeAxis)));
@@ -662,12 +763,12 @@ namespace Horo::Input {
             binding.gamepadButton = static_cast<GamepadButton>(ProfileInteger(json, "gamepadButton", Index(GamepadButton::Count) - 1));
             binding.gamepadAxis = static_cast<GamepadAxis>(ProfileInteger(json, "gamepadAxis", Index(GamepadAxis::Count) - 1));
             binding.rawControl = static_cast<std::uint16_t>(ProfileInteger(json, "rawControl", 255));
-            binding.scale = json.value("scale", 1.0F);
+            binding.scale = ProfileFloat(json, "scale", 1.0F, std::numeric_limits<float>::lowest(), std::numeric_limits<float>::max());
             binding.component = static_cast<std::uint8_t>(ProfileInteger(json, "component", 1));
             binding.deadzoneKind =
                 static_cast<DeadzoneKind>(ProfileInteger(json, "deadzoneKind", Index(DeadzoneKind::UnipolarFromPositiveOne)));
-            binding.deadzone = json.value("deadzone", 0.0F);
-            binding.digitalThreshold = json.value("digitalThreshold", 0.5F);
+            binding.deadzone = ProfileFloat(json, "deadzone", 0.0F, 0.0, 1.0);
+            binding.digitalThreshold = ProfileFloat(json, "digitalThreshold", 0.5F, 0.0, 1.0);
             if (const auto chord = json.find("chord"); chord != json.end()) {
                 if (!chord->is_array() || chord->size() > binding.chord.size())
                     throw std::invalid_argument("Input binding chord exceeds its supported shape.");
@@ -1070,9 +1171,27 @@ namespace Horo::Input {
     void InputRouter::Impl::CancelIneligibleAccessibility() noexcept {
         for (auto &context : contexts) {
             if (!ContextEligible(context.token, false)) {
+                AdvanceRevision(context.bindingContinuity);
                 accessibility.CancelContext(context.token);
                 context.sticky.Reset();
             }
+        }
+    }
+
+    /** @copydoc InputRouter::Impl::ObserveCaptureContinuity */
+    void InputRouter::Impl::ObserveCaptureContinuity(const bool focusLost, const bool resetModifiers) noexcept {
+        const bool padsChanged = previousSnapshot && !SameGamepadLayout(*snapshot, previousSnapshot->gamepads);
+        const bool hadPointer = previousSnapshot && previousSnapshot->window.pointerDeviceAvailable;
+        const bool pointerLost = snapshot->pointer.deviceLostThisFrame || (hadPointer && !snapshot->window.pointerDeviceAvailable);
+        const bool interrupted = focusLost || padsChanged || pointerLost || snapshot->State(Key::Escape).pressed;
+        const bool clearModifiers = focusLost || padsChanged || resetModifiers;
+        if (!interrupted && !clearModifiers)
+            return;
+        for (auto &context : contexts) {
+            if (interrupted)
+                AdvanceRevision(context.bindingContinuity);
+            if (clearModifiers)
+                context.sticky.Reset();
         }
     }
 
@@ -1112,7 +1231,8 @@ namespace Horo::Input {
                     impl_->previousPlayerDevices[*player] = pad.id;
         impl_->textFocus.served = false;
         impl_->textFocus.blockedFrame = false;
-        if (!snapshot.window.focused) {
+        const bool focusLost = !snapshot.window.focused || snapshot.focusLostThisFrame;
+        if (focusLost) {
             impl_->textFocus.focusToken = 0;
             impl_->textFocus.minimumCompositionRevision = snapshot.compositionRevision + 1;
             impl_->textFocus.blockedFrame = true;
@@ -1126,17 +1246,20 @@ namespace Horo::Input {
         impl_->consumed.wheelX = false;
         impl_->consumed.wheelY = false;
         impl_->assignments.RetainConnected(snapshot.gamepads);
-        const bool resetModifiers = impl_->accessibility.BeginFrame(snapshot, impl_->previousSnapshot, impl_->assignments);
-        if (resetModifiers)
-            for (auto &context : impl_->contexts)
-                context.sticky.Reset();
-        impl_->CancelIneligibleAccessibility();
+        const bool resetModifiers =
+            impl_->accessibility.BeginFrame(snapshot, impl_->previousSnapshot, impl_->assignments, impl_->keyboardMousePlayer);
+        impl_->ObserveCaptureContinuity(focusLost, resetModifiers);
+        // Final context eligibility cannot detect a focus loss followed by recovery in this sample.
+        if (focusLost)
+            impl_->accessibility.CancelAll();
+        else
+            impl_->CancelIneligibleAccessibility();
         for (auto &context : impl_->contexts)
             if (impl_->ContextEligible(context.token, false))
                 context.sticky.Observe(snapshot.modifiers);
-        if (impl_->capture && !snapshot.window.focused)
+        if (impl_->capture && focusLost)
             CancelCapture(CaptureCancellationReason::FocusLost);
-        else if (impl_->capture && !snapshot.window.pointerDeviceAvailable)
+        else if (impl_->capture && !snapshot.HasContinuousPointerDevice())
             CancelCapture(CaptureCancellationReason::DeviceDisconnected);
         else if (impl_->capture && snapshot.State(Key::Escape).pressed)
             CancelCapture(CaptureCancellationReason::Escape);
@@ -1380,8 +1503,6 @@ namespace Horo::Input {
                                                                      const std::optional<PlayerId> player, ImplType &impl,
                                                                      const bool consume = true,
                                                                      const std::optional<GamepadDeviceId> preferred = std::nullopt) {
-            if (binding.kind <= BindingControlKind::PointerWheelY && player && impl.keyboardMousePlayer != player)
-                return {};
             using enum BindingControlKind;
             switch (binding.kind) {
                 case Key:
@@ -1427,18 +1548,6 @@ namespace Horo::Input {
             }
         }
 
-        void ApplyRadialDeadzone(ActionValue &value, const float radialDeadzone) {
-            const float magnitude = std::sqrt(value.x * value.x + value.y * value.y);
-            if (magnitude <= radialDeadzone || magnitude <= std::numeric_limits<float>::epsilon()) {
-                value.y = 0.0F;
-                value.x = 0.0F;
-            } else {
-                const float remapped = std::min(1.0F, (magnitude - radialDeadzone) / (1.0F - radialDeadzone));
-                value.x = value.x / magnitude * remapped;
-                value.y = value.y / magnitude * remapped;
-            }
-        }
-
         [[nodiscard]] bool IsBindingChordActive(const InputBinding &binding, const RawInputSnapshot &snapshot) {
             for (std::size_t index = 0; index < binding.chordSize; ++index)
                 if (!snapshot.State(binding.chord[index]).down)
@@ -1451,6 +1560,7 @@ namespace Horo::Input {
             bool &radial2D;
             float &radialDeadzone;
             ActionEvidence &evidence;
+            ActionValue pointerEdges{};
             // Keep finite float contributions wide until every source has joined, then saturate once.
             double x{};
             double y{};
@@ -1488,15 +1598,16 @@ namespace Horo::Input {
                                const ModifierState sticky, Detail::InputAccessibilityRouter::Transaction *transaction) {
             const bool accessible = binding.accessibility.IsEnabled();
             const bool chordEligible = IsBindingChordActive(binding, snapshot);
-            const bool ownsKeyboard = !player || impl.keyboardMousePlayer == player;
+            const bool ownsKeyboard = Detail::OwnsKeyboardMouse(player, impl.keyboardMousePlayer);
             const ModifierState modifiers =
                 ownsKeyboard ? (binding.accessibility.stickyModifiers ? sticky : snapshot.modifiers) : ModifierState{};
             const bool eligible = chordEligible && ModifiersMatch(modifiers, binding.requiredModifiers);
             if (!accessible && !eligible)
                 return;
-            if (!ownsKeyboard && (binding.chordSize != 0 || binding.requiredModifiers != ModifierState{}))
+            if (!ownsKeyboard && Detail::RequiresKeyboardMouse(binding))
                 return;
 
+            auto &edges = Detail::RequiresPointer(binding) ? target.pointerEdges : target.value;
             const Detail::AccessibilityMappingKey mappingKey{context, impl.accessibilityActions[actionIndex], bindingIndex, player};
             std::optional<GamepadDeviceId> preferred;
             if (accessible && transaction)
@@ -1513,7 +1624,7 @@ namespace Horo::Input {
                 const auto interpreted = transaction->Process(mappingKey, binding, sample);
                 evaluated.state = interpreted.button;
                 evaluated.axis = interpreted.button.down ? 1.0F : 0.0F;
-                target.value.repeated = target.value.repeated || interpreted.repeated;
+                edges.repeated = edges.repeated || interpreted.repeated;
             }
             const auto state = evaluated.state;
             const float resolvedAxis =
@@ -1531,7 +1642,7 @@ namespace Horo::Input {
             } else
                 target.x += axis;
             target.value.down = target.value.down || state.down;
-            target.value.pressed = target.value.pressed || state.pressed;
+            edges.pressed = edges.pressed || state.pressed;
             target.value.released = target.value.released || state.released;
         }
     }  // namespace
@@ -1544,6 +1655,14 @@ namespace Horo::Input {
     /** @copydoc InputRouter::ReadActionEvidence */
     ActionEvidence InputRouter::ReadActionEvidence(const InputContextToken &context, const ActionId &actionId,
                                                    const std::optional<PlayerId> player) {
+        return ResolveAction(context, actionId, player, nullptr);
+    }
+
+    /** @copydoc InputRouter::ResolveAction */
+    ActionEvidence InputRouter::ResolveAction(const InputContextToken &context, const ActionId &actionId,
+                                              const std::optional<PlayerId> player, ActivationEdges *edges) {
+        if (edges)
+            *edges = {};
         ActionEvidence evidence;
         impl_->lastActionStatus = ActionReadStatus::Unavailable;
         ActionValue &value = evidence.value;
@@ -1581,7 +1700,7 @@ namespace Horo::Input {
         if (impl_->accessibilityActions[actionIndex])
             transaction.emplace(impl_->accessibility);
         const auto contextEntry = std::ranges::find(impl_->contexts, context.token_, &Impl::Context::token);
-        const auto sticky = contextEntry->sticky.Effective();
+        const auto sticky = (player ? contextEntry->sticky.assigned : contextEntry->sticky.aggregate).Effective();
         const auto keysBefore = impl_->consumed.keys;
         const auto pointerBefore = impl_->consumed.pointerButtons;
         const auto gyroBefore = impl_->consumed.gyroTransitions;
@@ -1595,8 +1714,7 @@ namespace Horo::Input {
         const bool routePointer = impl_->MayRoutePointer(context.token_);
         for (std::size_t index = 0; index < bindings->size(); ++index) {
             const auto &binding = (*bindings)[index];
-            if (!routePointer && (binding.kind == BindingControlKind::PointerButton || binding.kind == BindingControlKind::PointerWheelX ||
-                                  binding.kind == BindingControlKind::PointerWheelY))
+            if (!routePointer && Detail::RequiresPointer(binding))
                 continue;
             AccumulateBinding(binding, *descriptor, snapshot, player, *impl_, target, context.token_, actionIndex, index, sticky,
                               transaction ? &*transaction : nullptr);
@@ -1618,7 +1736,15 @@ namespace Horo::Input {
             if (transaction->ConsumesSticky())
                 contextEntry->sticky.Consume();
         }
-        impl_->collection->Accumulate(context.token_, actionIndex, player, value);
+        if (edges) {
+            edges->pressed = value.pressed;
+            edges->repeated = value.repeated;
+            edges->pointerPressed = target.pointerEdges.pressed;
+            edges->pointerRepeated = target.pointerEdges.repeated;
+        }
+        impl_->collection->Accumulate(context.token_, actionIndex, player, value, edges);
+        value.pressed = value.pressed || target.pointerEdges.pressed;
+        value.repeated = value.repeated || target.pointerEdges.repeated;
         FinalizeAction(target);
         impl_->lastActionStatus = evidence.status;
         return evidence;
@@ -1683,22 +1809,40 @@ namespace Horo::Input {
         return true;
     }
 
+    /** @copydoc InputRouter::Impl::RecordAssignmentChange */
+    void InputRouter::Impl::RecordAssignmentChange(const std::optional<PlayerId> previous, const std::optional<PlayerId> next) noexcept {
+        AdvanceRevision(assignmentRevision);
+        if (previous)
+            playerAssignmentRevisions[*previous] = assignmentRevision;
+        if (next)
+            playerAssignmentRevisions[*next] = assignmentRevision;
+    }
+
     bool InputRouter::AssignGamepad(const PlayerId player, const GamepadDeviceId gamepad) {
-        if (Snapshot().FindGamepad(gamepad) == nullptr || !impl_->assignments.Assign(player, gamepad))
+        if (Snapshot().FindGamepad(gamepad) == nullptr)
             return false;
-        AdvanceRevision(impl_->assignmentRevision);
-        impl_->accessibility.CancelDevices();
+        const auto displaced = impl_->assignments.GamepadFor(player);
+        if (displaced == gamepad)
+            return true;
+        const auto previous = impl_->assignments.PlayerFor(gamepad);
+        if (!impl_->assignments.Assign(player, gamepad))
+            return false;
+        impl_->RecordAssignmentChange(previous, player);
+        impl_->accessibility.CancelDevices(gamepad, displaced);
         for (auto &context : impl_->contexts)
             context.sticky.Reset();
         return true;
     }
 
     void InputRouter::UnassignGamepad(const GamepadDeviceId gamepad) noexcept {
+        const auto previous = impl_->assignments.PlayerFor(gamepad);
+        if (!previous)
+            return;
         impl_->assignments.Unassign(gamepad);
-        impl_->accessibility.CancelDevices();
+        impl_->accessibility.CancelDevices(gamepad);
         for (auto &context : impl_->contexts)
             context.sticky.Reset();
-        AdvanceRevision(impl_->assignmentRevision);
+        impl_->RecordAssignmentChange(previous, std::nullopt);
     }
 
     std::optional<PlayerId> InputRouter::PlayerForGamepad(const GamepadDeviceId gamepad) const noexcept {
@@ -1708,8 +1852,11 @@ namespace Horo::Input {
     /** @copydoc InputRouter::AssignKeyboardMouse */
     void InputRouter::AssignKeyboardMouse(const std::optional<PlayerId> player) noexcept {
         if (impl_->keyboardMousePlayer != player) {
+            impl_->RecordAssignmentChange(impl_->keyboardMousePlayer, player);
             impl_->keyboardMousePlayer = player;
-            AdvanceRevision(impl_->assignmentRevision);
+            impl_->accessibility.CancelAssignedKeyboardMouse();
+            for (auto &context : impl_->contexts)
+                context.sticky.assigned.Reset();
         }
     }
 
@@ -1838,16 +1985,21 @@ namespace Horo::Input {
             return;
         capturedFrame_ = snapshot.frame;
         hasCapturedFrame_ = true;
-        if (!snapshot.window.focused || !router.IsContextActive(context)) {
+        if (!snapshot.window.focused || snapshot.focusLostThisFrame || !router.IsContextActive(context)) {
             ClearCapturedInput();
             lastCaptureStatus_ = ActionReadStatus::Unavailable;
             return;
         }
         RefreshSourceOwnership(router, context, player);
-        const ActionEvidence move = router.ReadActionEvidence(context, move_, player);
+        InputRouter::ActivationEdges movement, jumping, interaction;
+        const ActionEvidence move = router.ResolveAction(context, move_, player, &movement);
         const ActionEvidence look = router.ReadActionEvidence(context, look_, player);
-        const ActionEvidence jump = router.ReadActionEvidence(context, jump_, player);
-        const ActionEvidence interact = router.ReadActionEvidence(context, interact_, player);
+        const ActionEvidence jump = router.ResolveAction(context, jump_, player, &jumping);
+        const ActionEvidence interact = router.ResolveAction(context, interact_, player, &interaction);
+        const bool continuous = snapshot.HasContinuousPointerDevice();
+        pendingMove_.Include(movement, continuous, false);
+        pendingJump_.Include(jumping, continuous, true);
+        pendingInteract_.Include(interaction, continuous, true);
         LatchActions(move, look, jump, interact);
     }
 
@@ -1858,16 +2010,32 @@ namespace Horo::Input {
                                        .configuration = router.impl_->configurationRevision,
                                        .player = player,
                                        .gamepad = player.has_value() ? router.impl_->assignments.GamepadFor(*player) : std::nullopt,
-                                       .ownsKeyboardMouse = !player.has_value() || router.PlayerForKeyboardMouse() == player};
+                                       .playerAssignment = player ? router.impl_->playerAssignmentRevisions[*player] : 0};
         const auto sources = router.impl_->collection->CommittedGenerations(context.token_, player);
         if (const auto retained = std::ranges::equal(capturedSources_, sources,
                                                      [](const auto previous, const auto current) {
             return previous == 0 || previous == current;
         });
-            capturedRouting_ != routing || !retained)
+            capturedRouting_ != routing || !retained || (player && router.impl_->assignmentRevision == 0) ||
+            router.impl_->accessibility.ClockReversed())
             ClearCapturedInput();
         capturedRouting_ = routing;
         capturedSources_ = sources;
+    }
+
+    /** @copydoc GameplayInputFrameBuilder::PendingActivation::Include */
+    void GameplayInputFrameBuilder::PendingActivation::Include(const InputRouter::ActivationEdges &edges,
+                                                               const bool pointerContinuous, const bool allowRepeat) noexcept {
+        physical = physical || edges.pressed || (allowRepeat && edges.repeated);
+        pointer = (pointerContinuous && pointer) || edges.pointerPressed || (allowRepeat && edges.pointerRepeated);
+        collected = (collected & edges.present) | edges.activated;
+    }
+
+    /** @copydoc GameplayInputFrameBuilder::PendingActivation::Consume */
+    bool GameplayInputFrameBuilder::PendingActivation::Consume() noexcept {
+        const bool activated = physical || pointer || collected.any();
+        *this = {};
+        return activated;
     }
 
     /** @copydoc GameplayInputFrameBuilder::LatchActions */
@@ -1885,10 +2053,7 @@ namespace Horo::Input {
         moveY_ = move.value.y;
         lookX_ = look.value.x;
         lookY_ = look.value.y;
-        pendingJump_ = pendingJump_ || jump.value.pressed || jump.value.repeated;
-        pendingInteract_ = pendingInteract_ || interact.value.pressed || interact.value.repeated;
         moveDown_ = move.value.down;
-        pendingMovePressed_ = pendingMovePressed_ || move.value.pressed;
         pendingMoveReleased_ = pendingMoveReleased_ || move.value.released;
     }
 
@@ -1899,16 +2064,8 @@ namespace Horo::Input {
 
     /** @copydoc GameplayInputFrameBuilder::Consume */
     GameplayInputFrame GameplayInputFrameBuilder::Consume(const SimulationTick tick) noexcept {
-        return GameplayInputFrame{tick,
-                                  moveX_,
-                                  moveY_,
-                                  lookX_,
-                                  lookY_,
-                                  std::exchange(pendingJump_, false),
-                                  std::exchange(pendingInteract_, false),
-                                  moveDown_,
-                                  std::exchange(pendingMovePressed_, false),
-                                  std::exchange(pendingMoveReleased_, false)};
+        return GameplayInputFrame{tick, moveX_, moveY_, lookX_, lookY_, pendingJump_.Consume(), pendingInteract_.Consume(),
+                                  moveDown_, pendingMove_.Consume(), std::exchange(pendingMoveReleased_, false)};
     }
 
     /** @copydoc GameplayInputFrameBuilder::Reset */
@@ -1926,10 +2083,10 @@ namespace Horo::Input {
         moveY_ = 0.0F;
         lookX_ = 0.0F;
         lookY_ = 0.0F;
-        pendingJump_ = false;
-        pendingInteract_ = false;
+        pendingJump_ = {};
+        pendingInteract_ = {};
+        pendingMove_ = {};
         moveDown_ = false;
-        pendingMovePressed_ = false;
         pendingMoveReleased_ = false;
     }
 

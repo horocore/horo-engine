@@ -99,6 +99,16 @@ namespace Horo::WorldStreaming {
         [[nodiscard]] constexpr auto operator<=>(const StreamingFeatureBudgetReservation &) const noexcept = default;
     };
 
+    /** @brief Exclusive portion of an admitted operation peak held for one unpublished cache allocation. */
+    struct StreamingSharedPeakClaim final {
+        StreamingFeatureBudgetReservation reservation;
+        StreamingBudgetFeature feature;
+        SharedAssetKey key;
+        StreamingBudgetAmounts cost;
+        StreamingFeatureBudgetRevision incarnation; /**< Distinguishes retries of the same request within one authority lifetime. */
+        [[nodiscard]] constexpr auto operator<=>(const StreamingSharedPeakClaim &) const noexcept = default;
+    };
+
     /** @brief Exact cache handoff; resident cost and resolved peak are separate accounting projections. */
     struct StreamingSharedAssetRealization final {
         StreamingBudgetFeature feature;      /**< Feature owning the resolved operation peak. */
@@ -162,6 +172,23 @@ namespace Horo::WorldStreaming {
          * @param context Current fence. @param reservation Exact operation. @return Success or typed failure; cache charges remain. */
         [[nodiscard]] Result<void> Release(const StreamingFeatureBudgetContext &context,
                                            const StreamingFeatureBudgetReservation &reservation);
+        /** @brief Earmarks an exact part of the operation peak before dispatch. Bounded by config.sharedEntries.
+         * @param context Current authority fence. @param reservation Exact active operation.
+         * @param feature Owning feature slice. @param key New allocation identity. @param cost Complete nonzero allocation cost.
+         * @return Exclusive claim or typed error. Claims block operation release and cannot be spent by ordinary cache realization. */
+        [[nodiscard]] Result<StreamingSharedPeakClaim> ClaimSharedPeak(const StreamingFeatureBudgetContext &context,
+                                                                      const StreamingFeatureBudgetReservation &reservation,
+                                                                      StreamingBudgetFeature feature, const SharedAssetKey &key,
+                                                                      const StreamingBudgetAmounts &cost);
+        /** @brief Converts an exact held peak into one resident charge and cell lease.
+         * @param context Current authority fence. @param claim Unspent claim for an active operation.
+         * @return Exact lease or typed error retaining the claim. @pre Cache owns the complete validated allocation. */
+        [[nodiscard]] Result<SharedAssetLease> RealizeClaimedPeak(const StreamingFeatureBudgetContext &context,
+                                                                 const StreamingSharedPeakClaim &claim);
+        /** @brief Restores a discarded candidate's portion to the operation, including during cancellation and shutdown.
+         * @param context Current authority fence. @param claim Exact outstanding claim.
+         * @return Success or typed stale/invalid result. @pre Workers have retired and candidate storage has been destroyed. */
+        [[nodiscard]] Result<void> ReturnSharedPeak(const StreamingFeatureBudgetContext &context, const StreamingSharedPeakClaim &claim);
         /** @brief Atomically realizes a reserved peak or reuses an already charged cache allocation.
          * @param context Current fence. @param reservation Exact active load/activation operation.
          * @param realization Exact cache/consumer facts and reserved portion resolved by this handoff.
@@ -233,5 +260,7 @@ namespace Horo::WorldStreaming {
         Matrix used_{};
         std::vector<Entry> entries_;
         std::vector<ChargeSlice> chargeSlices_;
+        std::vector<StreamingSharedPeakClaim> claims_;
+        std::uint32_t claimLimit_{};
     };
 }  // namespace Horo::WorldStreaming

@@ -113,7 +113,11 @@ namespace Horo::Editor {
 
     /** @brief Observes only accepted completion and publishes the detached image without waiting. */
     void EditorGraphViewportImageCapture::Poll(Readback readback) {
-        const auto read = readback.poll(readback.owner, nativeStaging_, signal_, pixels_->rgba);
+        // A synchronous owner transition can withdraw this capture while the backend still borrows its pixel span.
+        const auto destination = pixels_;
+        const auto read = readback.poll(readback.owner, nativeStaging_, signal_, destination->rgba);
+        if (phase_ != EditorViewportImagePhase::Pending || destination != pixels_)
+            return;
         if (read.HasError())
             Fail();
         else if (read.Value())

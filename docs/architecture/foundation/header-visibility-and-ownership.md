@@ -1600,6 +1600,109 @@ terminal records are released. The generated standalone PCG public-header
 consumer covers the new header through
 its sole owning target.
 
+## NET-006.2 Relevance provider boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/ReplicationInterest.h`.
+Existing consumers require no changes. The authority scheduler borrows fixed-tick
+projections and supplies per-connection visit and candidate limits. Consumers
+must use only the completed span, then apply permission and budget policy before
+routing. The mode header consumer and runtime tests cover this opt-in contract.
+
+## NET-005.6 Remote presentation boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/RemotePresentationBuffer.h`.
+Hosts can opt in with committed replica poses and alignment snapshots. Recreate
+the buffer on scope or epoch replacement. No caller migration or writes to Scene
+or simulation are required. The mode header consumer and runtime tests cover
+this presentation-only API.
+
+## NET-005.3 Input history boundary
+
+`HoroEngine::NetworkInputHistory` owns `Horo/Network/NetworkInputHistory.h`
+and depends on NetworkApi and Input. Hosts opt in explicitly to exchange
+canonical gameplay input frames. Existing NetworkRuntime callers acquire no
+new Input dependency. The input history tests and standalone header consumer
+verify this boundary.
+
+## NET-005.4 Canonical world checkpoint boundary
+
+The optional native target `HoroEngine::NetworkPhysicsPrediction` owns
+`Horo/Network/NetworkPhysicsPrediction.h`. It depends on NetworkInputHistory
+and Physics. NetworkRuntime, NetworkApi and existing hosts keep their dependency
+sets. The standalone public header consumer and real-world prediction tests
+cover this [opt-in adapter](../runtime/network-input-history.md#canonical-prediction-checkpoints).
+
+## NET-006.3 Spatial interest boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/SpatialInterest.h`.
+Hosts supply immutable global coordinates at a committed cut. The opt-in provider
+has no renderer dependencies. The mode header consumer and runtime tests cover it.
+
+## NET-005.8 Prediction diagnostics boundary
+
+`HoroEngine::NetworkInputHistory` owns `Horo/Network/NetworkPredictionDiagnostics.h`.
+Input-aware producers opt in to submit bounded diagnostic evidence. The neutral
+debugger retains no Input dependency. Existing hosts can omit prediction capture.
+The debugger tests and standalone consumers verify both sides.
+
+`HoroEngine::NetworkApi` owns `Horo/Network/NetworkInputLimits.h` so diagnostic
+observers can validate receipt spans without linking the input ledger.
+`NetworkInputHistory.h` still includes these declarations. Existing callers
+keep the same names, bounds and layouts. Consumers of the limits alone can
+include the new header directly.
+
+## NET-006.5 World work reservation
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/ReplicationWorldBudget.h`.
+The scheduler forward declares the share. Hosts using the world allocation
+include the new header and call `ScheduleReserved`. The mode header consumer
+and runtime tests verify the boundary. Rebuild consumers of the scheduler
+and decision value types after changing their layouts.
+
+## NET-006.5 Scheduler boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/ReplicationScheduler.h`.
+Hosts opt in per connection after validating the project profile and reserving
+work. No existing transport budget changes. The mode header consumer and
+runtime tests cover scheduling and malformed inputs.
+
+## NET-006.4 Visibility policy boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/InterestPolicy.h`.
+A successful candidate set now identifies its source cut. Consumers opt in to
+filtering with matching immutable role and group evidence. The mode header
+consumer and runtime tests cover this additive API.
+
+## NET-006.6 Dormancy boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/ReplicationDormancy.h`.
+Hosts opt in for each exact recipient and object occurrence. Only a successful
+queue handoff retires pending work. The mode header consumer and runtime tests
+cover the added surface.
+
+## NET-005.7 Local correction presentation
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/LocalCorrectionPresentation.h`.
+Hosts opt in after publishing a complete autonomous correction. Only extraction
+receives the returned pose. Recreate on role, Scene or admission change. The
+mode header consumer and runtime tests cover this additive presentation API.
+
+## NET-006.8 Optional streaming interest boundary
+
+`HoroEngine::NetworkStreamingInterest` owns `Horo/Network/StreamingInterest.h`.
+Hosts with streamed regions link this adapter for visibility and mapping retirement.
+NetworkRuntime and WorldStreaming retain their independent dependency boundaries.
+Existing non-streaming hosts require no changes. The generated consumer and
+streaming interest tests exercise the opt-in adapter.
+
+## NET-008.9 Replication inspection boundary
+
+`HoroEngine::NetworkRuntime` owns `Horo/Network/ReplicationInspection.h`.
+Hosts opt in by projecting a page of recipient-authorized objects from the current
+read lease at publication. The Net pane sees only fixed-size identity metadata.
+Existing replication callers need no changes. Rebuild consumers of the debugger
+snapshot and application controls. The mode consumer covers the runtime include.
+
 ## NET-005.2 Fixed-Tick Alignment Boundary
 
 `HoroEngine::NetworkRuntime` solely owns the additive public
@@ -1754,6 +1857,23 @@ hosts opt into complete capability preflight and revision/generation revalidatio
 as described in Networking Architecture. The generated staged header consumer and
 `HoroPlayTopologyPublicHeaderConsumer` verify this additive target boundary.
 
+## NET-008.4 Multiplayer preview process ownership
+
+`HoroEngine::PlayTopologyApplication` owns `Horo/Application/PlayPreviewSession.h`.
+The process runner is forward declared. Only host composition selects the
+runner, compatible targets and an independent admission channel. Existing
+profile users require no new execution capability. The generated consumer
+and `HoroPlayTopologyPublicHeaderConsumer` cover the new contract.
+
+## NET-008.5 Preview workspace ownership
+
+`HoroEngine::PlayTopologyApplication` owns `Horo/Application/PlayPreviewWorkspace.h`.
+The native publication implementation stays private to this target. Existing
+topology callers need no source changes. Hosts opt in by supplying a private
+machine-wide scratch root, a current plan and a fresh run identity. Release
+requires terminal evidence for every child. Retained diagnostics identify
+abandoned runs. `HoroPlayTopologyPublicHeaderConsumer` covers the new header.
+
 ## PKG-001.9 Package Activation Composition
 
 `HoroPackageLifecycle` alone owns `Horo/Packages/PackageLifecycle.h` and
@@ -1770,3 +1890,35 @@ The additive `ExtensionManager::FailedActivationRetirements()` contract remains
 owned by `HoroExtensions`. Composition callers migrate their resource cleanup
 checks to include rejected activation owners as well as successful load owners;
 `HoroExtensionsPublicHeaderConsumer` verifies the existing owning boundary.
+
+## NET-009.5 Network wire compatibility
+
+`HoroEngine::NetworkApi` owns the additive `Horo/Network/NetworkSchemaManifest.h`.
+The immutable descriptor pins and typed target policy are existing API contracts.
+Canonical JSON, serializer validation and transport matching remain private.
+`HoroNetworkApiPublicHeaderConsumer` checks the staged header inventory.
+Only the fingerprint helper has an explicit forwarding header for focused tests.
+
+`HoroEngine::NetworkSchemaRelease` owns the opt-in application adapter
+`Horo/Application/NetworkSchemaRelease.h` and the dedicated package assembler
+`Horo/Application/NetworkServerRelease.h`. It links NetworkApi and
+ReleaseVerification. Neither dependency imports the other. The staged
+`HoroNetworkSchemaReleasePublicHeaderConsumer` covers the new contract.
+
+## NET-006.5 Full update scheduling
+
+NetworkRuntime retains ownership of `NetworkInitialStateStream.h`,
+`ReplicationScheduler.h` and `ReplicationStateCodec.h`. The binding supplies a
+borrowed request with a connection-local window. The additive virtual callback
+defaults to the original capture method. Native hosts must recompile against
+the changed interface. The generated NetworkRuntime header consumer and
+headless product integration tests cover these contracts.
+
+## NET-009.7 Transport adapter packages
+
+`HoroEngine::NetworkTransportPackage` owns the host-only application header
+`Horo/Application/NetworkTransportPackage.h` and explicitly links PackageLifecycle
+and NetworkTransportPolicy. NetworkApi, gameplay and packet interfaces acquire
+no package dependency. The staged NetworkTransportPackage and NetworkTransportPolicy
+consumers cover the public boundaries. Recompile composition owners for the
+private activation guard in `TransportBackendComposition`.

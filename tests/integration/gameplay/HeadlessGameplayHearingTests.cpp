@@ -1,4 +1,5 @@
 #include "AiSceneTestSupport.h"
+#include "HeadlessAiTestSupport.h"
 #include "HeadlessNetworkServices.h"
 #include "Horo/AI/AIScenePerceptionSource.h"
 #include "Horo/AI/PerceptionSenseProvider.h"
@@ -8,7 +9,6 @@
 #include <array>
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
-#include <chrono>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -162,7 +162,25 @@ namespace Horo::Application {
             return std::make_unique<NetworkModeComposition>(std::move(created).Value());
         }
 
-        /** @brief Confirms the sound is absent before commitment and observable only on the following fixed tick. */
+        /** @brief Checks coalescing for the permitted recipient and disclosure denial for the other agent. */
+        AI::PerceivedStimulus RequireHeadlessHearingOutcome(const Network::INetworkModeService &worldScene) {
+            const auto scene = Internal::InspectHeadlessScene(worldScene);
+            REQUIRE(scene);
+            const auto allowed = scene->Find({1});
+            const auto denied = scene->Find({2});
+            REQUIRE(allowed);
+            REQUIRE(denied);
+            const auto accepted = Internal::InspectHeadlessPerceptionMemory(worldScene, *allowed);
+            REQUIRE(accepted.HasValue());
+            REQUIRE(accepted.Value().count == 1);
+            CHECK(accepted.Value().entries.front().lastKnownPosition == HeadlessHearingProducer::FinalSound);
+            const auto withheld = Internal::InspectHeadlessPerceptionMemory(worldScene, *denied);
+            REQUIRE(withheld.HasValue());
+            CHECK(withheld.Value().count == 0);
+            return accepted.Value().entries.front();
+        }
+
+        /** @brief Confirms a committed sound is delivered once and then ages on a silent fixed tick. */
         void AdvanceHearingProbe(Runtime::RuntimeLifecycle &lifecycle, std::unique_ptr<HeadlessHearingProducer> producer,
                                  Network::NetworkModeComposition &host, Network::INetworkModeService &worldScene) {
             DeterministicClock clock;
@@ -185,24 +203,17 @@ namespace Horo::Application {
             REQUIRE(Internal::InspectHeadlessPerceptionMemory(worldScene, *allowed).Value().count == 0);
             clock.Advance(quantum);
             REQUIRE(scheduler.Value()->RunFrame(lifecycle, cancel, false).HasValue());
-            lifecycle.Shutdown();
-        }
+            const auto heard = RequireHeadlessHearingOutcome(worldScene);
+            CHECK(heard.isCurrentlySensed);
+            CHECK(heard.lastSensedTick == 2);
 
-        /** @brief Checks coalescing for the permitted recipient and disclosure denial for the other agent. */
-        void RequireHeadlessHearingOutcome(const Network::INetworkModeService &worldScene) {
-            const auto scene = Internal::InspectHeadlessScene(worldScene);
-            REQUIRE(scene);
-            const auto allowed = scene->Find({1});
-            const auto denied = scene->Find({2});
-            REQUIRE(allowed);
-            REQUIRE(denied);
-            const auto accepted = Internal::InspectHeadlessPerceptionMemory(worldScene, *allowed);
-            REQUIRE(accepted.HasValue());
-            REQUIRE(accepted.Value().count == 1);
-            CHECK(accepted.Value().entries.front().lastKnownPosition == HeadlessHearingProducer::FinalSound);
-            const auto withheld = Internal::InspectHeadlessPerceptionMemory(worldScene, *denied);
-            REQUIRE(withheld.HasValue());
-            CHECK(withheld.Value().count == 0);
+            clock.Advance(quantum);
+            REQUIRE(scheduler.Value()->RunFrame(lifecycle, cancel, false).HasValue());
+            const auto remembered = RequireHeadlessHearingOutcome(worldScene);
+            CHECK_FALSE(remembered.isCurrentlySensed);
+            CHECK(remembered.lastSensedTick == heard.lastSensedTick);
+            CHECK(remembered.confidence < heard.confidence);
+            lifecycle.Shutdown();
         }
 
         TEST_CASE("Headless fixed sensing hears committed Gameplay sound without an Audio service",
@@ -228,7 +239,7 @@ namespace Horo::Application {
             Assets::MemoryAssetProvider bytes;
             Assets::AssetLoadService loader{jobs, bytes};
             Assets::AssetRegistry registry;
-            const Internal::HeadlessSceneLoadBoundary load{{}, std::chrono::steady_clock::now() + std::chrono::seconds{3}};
+            const auto load = AiTestSupport::SceneLoad();
             const std::array catalog{controller.descriptor};
             auto generation = AI::PerceptionSenseGeneration::Capture({}, std::make_shared<const std::atomic_bool>(true));
             REQUIRE(generation.HasValue());
@@ -250,10 +261,12 @@ namespace Horo::Application {
 
             INetworkModeService *worldScene{};
             auto host = CreateSilentHearingHost(std::move(composed).Value().factories, worldScene);
-            REQUIRE(host->Start().HasValue());
+            const auto started = host->Start();
+            if (started.HasError())
+                UNSCOPED_INFO(started.ErrorValue().code.Value() << ": " << started.ErrorValue().message);
+            REQUIRE(started.HasValue());
             REQUIRE(worldScene);
             AdvanceHearingProbe(lifecycle, std::move(producer), *host, *worldScene);
-            RequireHeadlessHearingOutcome(*worldScene);
         }
     }  // namespace
 #endif

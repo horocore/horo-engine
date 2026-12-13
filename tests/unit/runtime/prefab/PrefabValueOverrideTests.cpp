@@ -7,6 +7,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
+#include <optional>
 
 namespace Horo::Prefab {
     namespace {
@@ -49,7 +50,7 @@ namespace Horo::Prefab {
                                                    Limits());
             REQUIRE(document.HasValue());
             auto revision = original.sourceRevision;
-            revision.contentDigest.bytes.front() = 1;
+            revision.contentDigest.bytes.front() = variant ? 1 : 2;
             auto sources =
                 BuildPrefabSourceResolverSnapshot(registry.Snapshot(), {{original}, {std::move(document).Value(), revision}}, Limits());
             REQUIRE(sources.HasValue());
@@ -95,6 +96,45 @@ namespace Horo::Prefab {
             const auto alternateSchema = PrefabValueSchemaSnapshot::Create({}, Limits()).Value();
             CHECK_FALSE(
                 baseline.Value().snapshot->IsCurrent(CapturePrefabValueSnapshotRevision(source, {}, &alternateSchema, Limits()).Value()));
+        }
+
+        TEST_CASE("Prefab preview revision rejects applied candidates and deltas from a replaced source", "[prefab][value-snapshot]") {
+            const auto source = Source();
+            const auto schemas = Schemas();
+            const auto edited = PreparePrefabValueEdit(source, {}, {PrefabValueEditKind::Assign, Property(), 7.0}, &schemas, Limits());
+            REQUIRE(edited.HasValue());
+            REQUIRE(edited.Value().effective);
+            const auto &delta = edited.Value().rebased;
+            const auto snapshot = PrefabValueSnapshot::Prepare(source, delta, &schemas, Limits());
+            REQUIRE(snapshot.HasValue());
+            REQUIRE(snapshot.Value().snapshot);
+
+            SECTION("An effective result cannot masquerade as an unmodified source") {
+                const auto &applied = *edited.Value().effective;
+                REQUIRE(applied.Revision() == source.Revision());
+                const auto proof = CapturePrefabValueSnapshotRevision(applied, delta, &schemas, Limits());
+                REQUIRE(proof.HasError());
+                CHECK(proof.ErrorValue().code.Value() == PrefabErrors::OverrideSourceStale.code.Value());
+            }
+            SECTION("Replacing the asset with its variant cannot transfer the old asset's delta") {
+                const auto variant = ComposedSource(true);
+                REQUIRE(variant.RootAsset() != source.RootAsset());
+                const auto proof = CapturePrefabValueSnapshotRevision(variant, delta, &schemas, Limits());
+                REQUIRE(proof.HasError());
+                CHECK(proof.ErrorValue().code.Value() == PrefabErrors::OverrideSourceStale.code.Value());
+            }
+            SECTION("A new revision of the same asset retains conflict inspection and invalidates the old preview") {
+                const auto changed = Source("{\"speed\":4.0}", 2);
+                const auto proof = CapturePrefabValueSnapshotRevision(changed, delta, &schemas, Limits());
+                REQUIRE(proof.HasValue());
+                CHECK_FALSE(snapshot.Value().snapshot->IsCurrent(proof.Value()));
+                const auto inspected = PrefabValueSnapshot::Prepare(changed, delta, &schemas, Limits());
+                REQUIRE(inspected.HasValue());
+                REQUIRE(inspected.Value().snapshot);
+                CHECK(inspected.Value().snapshot->IsCurrent(proof.Value()));
+                REQUIRE(inspected.Value().snapshot->Conflicts().size() == 1);
+                CHECK(inspected.Value().snapshot->Conflicts().front().original == delta.records.front());
+            }
         }
 
         TEST_CASE("Prefab value snapshots expose canonical variant nested and scene-instance origin chains", "[prefab][value-snapshot]") {
@@ -294,6 +334,44 @@ namespace Horo::Prefab {
             CHECK(redundant.Value().rebased.records.empty());
         }
 
+        TEST_CASE("Instance rebase validates replacement evidence before returning a history candidate",
+                  "[unit][prefab][override][lifecycle][boundary]") {
+            const auto schemas = Schemas();
+            const auto source = ComposedSource(false);
+            const auto replacement = ComposedSource(true);
+            REQUIRE(source.RootAsset() == replacement.RootAsset());
+            const auto target = [](const unsigned slot) {
+                return PrefabObjectAddress::Create(std::array{LocalObjectId{slot}}, {0}).Value();
+            };
+            std::optional<PrefabValueOverrideSet> original;
+            for (const auto slot : {3U, 4U}) {
+                const PrefabValueEdit move{PrefabValueEditKind::Assign, target(slot), Math::Transform{.translation = {3, 0, 0}}};
+                original = PreparePrefabValueEdit(source, original, move, &schemas, Limits()).Value().rebased;
+            }
+            const auto before = SerializePrefabValueOverrides(*original, Limits()).Value();
+            const PrefabValueEdit rebase{PrefabValueEditKind::Rebase, Object(), false};
+            const auto tight = PrefabLimitProfile::Create({.maximumConflictAndOrphanRecords = 1}).Value();
+            REQUIRE(ValidatePrefabValueOverrideSet(*original, tight).HasValue());
+            const auto rejected = PreparePrefabValueEdit(replacement, original, rebase, &schemas, tight);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::WorkBudgetExceeded.code.Value());
+            CHECK(SerializePrefabValueOverrides(*original, tight).Value() == before);
+
+            const PrefabValueEdit revert{PrefabValueEditKind::Revert, target(3), false};
+            const auto repaired = PreparePrefabValueEdit(replacement, original, revert, &schemas, tight);
+            REQUIRE(repaired.HasValue());
+            REQUIRE(repaired.Value().rebased.orphans.size() == 1);
+            CHECK(repaired.Value().rebased.orphans.front().original.target == PrefabValueOverrideTarget{target(4)});
+
+            const auto exact = PrefabLimitProfile::Create({.maximumConflictAndOrphanRecords = 2}).Value();
+            const auto retry = PreparePrefabValueEdit(replacement, original, rebase, &schemas, exact);
+            REQUIRE(retry.HasValue());
+            CHECK_FALSE(retry.Value().effective);
+            REQUIRE(retry.Value().rebased.orphans.size() == 2);
+            const auto evidence = SerializePrefabValueOverrides(retry.Value().rebased, exact).Value();
+            CHECK(ParsePrefabValueOverrides(evidence, exact).Value() == retry.Value().rebased);
+        }
+
         TEST_CASE("Prefab override validation rejects malformed values duplicates budgets and cancellation atomically",
                   "[unit][prefab][override][boundary]") {
             const auto source = Source();
@@ -352,6 +430,60 @@ namespace Horo::Prefab {
             REQUIRE(parsed.Value().records.size() == expected.size());
             for (std::size_t i = 0; i < expected.size(); ++i)
                 CHECK(parsed.Value().records[i].target == expected[i]);
+        }
+
+        TEST_CASE("Serialized prefab intent survives conflict, rename and recovery without retargeting a peer edit",
+                  "[unit][prefab][override][reload]") {
+            const auto schemas = Schemas();
+            const auto source = Source();
+            const auto limits = Limits();
+            const auto property = PreparePrefabValueEdit(source, std::nullopt, {PrefabValueEditKind::Assign, Property(), 5.0},
+                                                         &schemas, limits);
+            REQUIRE(property.HasValue());
+            const Math::Transform moved{.translation = {3, 0, 0}};
+            const auto both = PreparePrefabValueEdit(source, property.Value().rebased,
+                                                     {PrefabValueEditKind::Assign, Object(), moved}, &schemas, limits);
+            REQUIRE(both.HasValue());
+            const auto original = SerializePrefabValueOverrides(both.Value().rebased, limits).Value();
+            auto reordered = both.Value().rebased;
+            std::ranges::reverse(reordered.records);
+            const auto initial = SerializePrefabValueOverrides(reordered, limits).Value();
+            REQUIRE(initial == original);
+
+            const auto reload = [&](const EffectivePrefabCandidate &candidate, const std::string &bytes) {
+                const auto parsed = ParsePrefabValueOverrides(bytes, limits);
+                REQUIRE(parsed.HasValue());
+                auto result = PreparePrefabValueEdit(candidate, parsed.Value(), {PrefabValueEditKind::Rebase, Object(), false},
+                                                     &schemas, limits);
+                REQUIRE(result.HasValue());
+                return std::move(result).Value();
+            };
+            const auto changed = Source(R"({"speed":3.0})", 2);
+            const auto conflict = reload(changed, initial);
+            REQUIRE_FALSE(conflict.effective);
+            REQUIRE(conflict.rebased.conflicts.size() == 1);
+            const auto &evidence = conflict.rebased.conflicts.front();
+            CHECK(evidence.original == property.Value().rebased.records.front());
+            CHECK(evidence.authoredAgainst == source.Revision().rootSource);
+            CHECK(evidence.observedSource == changed.Revision().rootSource);
+            const auto conflicted = SerializePrefabValueOverrides(conflict.rebased, limits).Value();
+            CHECK(SerializePrefabValueOverrides(reload(changed, conflicted).rebased, limits).Value() == conflicted);
+
+            const auto renamed = Source(R"({"velocity":2.0})", 3);
+            const auto missing = reload(renamed, conflicted);
+            REQUIRE_FALSE(missing.effective);
+            REQUIRE(missing.rebased.orphans.size() == 1);
+            CHECK(missing.rebased.orphans.front().reason == PrefabValueOverrideIssue::TargetRemoved);
+            CHECK(missing.rebased.orphans.front().original == evidence.original);
+            CHECK(missing.rebased.orphans.front().authoredAgainst == evidence.authoredAgainst);
+            const auto orphaned = SerializePrefabValueOverrides(missing.rebased, limits).Value();
+            CHECK(SerializePrefabValueOverrides(reload(renamed, orphaned).rebased, limits).Value() == orphaned);
+
+            const auto recovered = reload(source, orphaned);
+            REQUIRE(recovered.effective);
+            CHECK(recovered.effective->Objects().front().effectiveLocalTransform == moved);
+            CHECK(SerializePrefabValueOverrides(recovered.rebased, limits).Value() == original);
+            CHECK(SerializePrefabValueOverrides(both.Value().rebased, limits).Value() == original);
         }
 
         TEST_CASE("Prefab transforms preserve absent properties without applying future registry defaults", "[unit][prefab][override]") {

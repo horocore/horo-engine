@@ -52,8 +52,10 @@ namespace Horo::Network::Detail {
         [[nodiscard]] const NetworkWorldBindingRecord *PreparedServerBinding() const noexcept;
         /** @brief Cancel one pending aggregate, preserving all published worlds. */
         void CancelTravel(const ErrorCodeDescriptor *reason = nullptr) noexcept;
-        /** @brief Retain the first canonical reason a pending candidate retired. */
-        [[nodiscard]] Result<void> TravelStatus() const;
+        /** @brief Revalidate the client lifetime and frame before publication.
+         * @param cancellation Current host frame cancellation.
+         * @return Pending status or the first canonical reason for candidate retirement. */
+        [[nodiscard]] Result<void> ReconcileTravel(const CancellationToken &cancellation);
         /** @brief Retain the actual outbound canonical lifecycle; no world is granted here. */
         [[nodiscard]] Result<void> BindClient(std::shared_ptr<PeerSessionLifecycle> peer, ConnectionHandle connection,
                                               NetworkOperationGeneration generation, std::uint64_t nowTick);
@@ -102,6 +104,8 @@ namespace Horo::Network::Detail {
         /** @brief Installs the validated owner facts after the same initial field transaction succeeds. */
         [[nodiscard]] bool PublishInitialOwnership(NetworkSessionGeneration session, std::vector<ReplicationInitialOwnership> ownership,
                                                    NetworkInitialStateTarget updates = {}) noexcept;
+        /** @brief Retires the prior Update decoder and its pending state before installing a validated replacement. */
+        [[nodiscard]] bool ReplaceUpdates(NetworkSessionGeneration session, NetworkInitialStateTarget &updates) noexcept;
         /** @brief Borrows the incremental receiver only in the exact published client world. */
         [[nodiscard]] const NetworkInitialStateTarget *ClientStateUpdates(NetworkSessionGeneration session) const noexcept;
         /** @brief Looks up a published initial grant only while its exact Scene, session and object remain live. */
@@ -169,7 +173,7 @@ namespace Horo::Network::Detail {
                                                   const CancellationToken &cancellation);
         /** @brief Commits a complete eligible candidate without publishing its role. */
         [[nodiscard]] Result<void> CommitCandidate(std::size_t index, Runtime::RuntimePhase phase);
-        /** @brief Releases an incomplete initial authored acquisition when its control scope retires. */
+        /** @brief Releases an unpublished initial authored acquisition when its control scope retires. */
         void DiscardExpiredAuthored(std::uint64_t nowTick) noexcept;
         [[nodiscard]] Result<std::unique_ptr<World>> Stage(Runtime::SceneRuntimeId scene, ReplicationExecutionRole role,
                                                            const NetworkWorldBindingRecord &record,

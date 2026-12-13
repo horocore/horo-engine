@@ -11,6 +11,7 @@
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "ProjectReplicationTestSupport.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
+#include "editor/gameplay/ReplicationInspectorProjection.h"
 
 #include <algorithm>
 #include <array>
@@ -489,9 +490,69 @@ TEST_CASE("actual native and Lua discovery publishes deep inert replication meta
     CHECK_FALSE(registry->ReplicationInspection()->Admitted());
     CHECK(registry->ReplicationInspection()->Diagnostics().empty());
     CHECK(metadata->Assess(Network::ReplicationDeclarationUse::Cook).Value().Admitted());
+    const auto projection = registry->ReplicationProjection();
+    REQUIRE(projection);
+    CHECK_FALSE(projection->failed);
+    CHECK_FALSE(projection->stale);
+    CHECK_FALSE(projection->overflow);
+    CHECK(projection->diagnostics.empty());
     registry.reset();
+    REQUIRE(projection->schemas.size() == 2);
+    for (const auto &row : projection->schemas) {
+        const auto schema = metadata->Registered()->Find(row.id);
+        REQUIRE(schema.HasValue());
+        CHECK(row.version == schema.Value()->version);
+        CHECK(row.compatibility == schema.Value()->compatibility);
+        CHECK(row.module == schema.Value()->owner.value);
+        if (row.id.Value() == 1001) {
+            CHECK_FALSE(row.scripted);
+            CHECK_FALSE(row.scriptSource);
+            CHECK(row.kind == Editor::ReplicationInspectorOwner::Component);
+            CHECK(row.typeId == "game.tests.movement_settings");
+        } else {
+            CHECK(row.id.Value() == 42);
+            CHECK(row.scripted);
+            REQUIRE(row.scriptSource);
+            CHECK(row.scriptSource->String() == "assets/scripts/Replicated.horo_script");
+            CHECK(row.kind == Editor::ReplicationInspectorOwner::Behavior);
+            CHECK(row.typeId == "game.script.replicated");
+        }
+        REQUIRE(row.fields.size() == 1);
+        const auto &field = row.fields.front();
+        const auto &source = schema.Value()->fields.front();
+        CHECK(field.id == source.id);
+        CHECK(field.valueType == source.valueType);
+        CHECK(field.codec == source.codec);
+        CHECK(field.introducedVersion == source.introducedVersion);
+        CHECK(field.condition == source.condition);
+        CHECK(field.requirement == source.requirement);
+        CHECK(field.writePolicy == source.writePolicy);
+        CHECK(field.limits == source.limits);
+        CHECK(field.customCondition == source.customCondition);
+    }
     CHECK(metadata->Registered()->Schemas().size() == 2);
     CHECK(metadata->Inventory()->declarations.front().schema == ScriptSchema());
+}
+
+TEST_CASE("A restored Lua generation cannot redirect the inspector outside its project", "[editor][replication]") {
+    TemporaryProject project;
+    const auto source = WriteReplicatedScript(project);
+    auto registry = Editor::ProjectGameplayRegistry::Discover(project.root);
+    RequireValidRegistry(*registry);
+    auto generation = registry->CaptureLuaGeneration();
+    REQUIRE(generation.HasValue());
+    auto snapshot = std::move(generation).Value();
+    REQUIRE(snapshot.programs.size() == 1);
+    for (const auto &candidate :
+         {source.filename(), project.root.parent_path() / source.filename(), source.parent_path() / "other" / ".." / source.filename()}) {
+        snapshot.programs.front().source = candidate;
+        auto restored = Editor::ProjectGameplayRegistry::DiscoverNativeGeneration(project.root, snapshot);
+        const auto projection = restored->ReplicationProjection();
+        REQUIRE(projection);
+        REQUIRE(projection->schemas.size() == 1);
+        CHECK(projection->schemas.front().scripted);
+        CHECK_FALSE(projection->schemas.front().scriptSource);
+    }
 }
 
 TEST_CASE("editor inspection retains opaque missing code without inventing loaded module identities", "[editor][replication]") {
@@ -504,11 +565,24 @@ TEST_CASE("editor inspection retains opaque missing code without inventing loade
     REQUIRE(required->ReplicationInspection()->OpaqueDeclarations().size() == 1);
     CHECK(required->ReplicationMetadata()->Modules().empty());
     CHECK(required->ReplicationInspection()->Diagnostics().front().problem == Network::ReplicationDeclarationProblem::MissingModule);
+    const auto missing = required->ReplicationProjection();
+    REQUIRE(missing);
+    CHECK(missing->failed);
+    CHECK_FALSE(missing->stale);
+    CHECK(missing->schemas.empty());
+    REQUIRE(missing->diagnostics.size() == 1);
+    CHECK(missing->diagnostics.front().problem == Network::ReplicationDeclarationProblem::MissingModule);
+    CHECK(missing->diagnostics.front().blocking);
     inventory.declarations.front().requirement = Network::ReplicationDeclarationRequirement::Optional;
     Tests::WriteReplicationProject(project.root, inventory);
     auto optional = Editor::ProjectGameplayRegistry::Discover(project.root);
     REQUIRE_FALSE(optional->HasBlockingDiagnostics());
     CHECK_FALSE(optional->ReplicationInspection()->Admitted());
+    const auto omitted = optional->ReplicationProjection();
+    REQUIRE(omitted);
+    REQUIRE(omitted->diagnostics.size() == 1);
+    CHECK_FALSE(omitted->diagnostics.front().blocking);
+    CHECK_FALSE(omitted->failed);
     CHECK(optional->ReplicationMetadata()->Assess(Network::ReplicationDeclarationUse::Cook).Value().Admitted());
 }
 
@@ -519,9 +593,18 @@ TEST_CASE("editor source watch retains last good replication metadata on invalid
     RequireValidRegistry(*registry);
     const auto previous = registry->ReplicationMetadata();
     REQUIRE(previous);
+    const auto live = registry->ReplicationProjection();
+    REQUIRE(live);
+    REQUIRE(live->schemas.size() == 1);
     Write(project.root / ".horo/project.json", "{invalid}");
     REQUIRE_FALSE(registry->ReloadChangedLuaSources().empty());
     REQUIRE(registry->ReplicationMetadataError());
+    const auto stale = registry->ReplicationProjection();
+    REQUIRE(stale);
+    REQUIRE(stale->stale);
+    CHECK(stale->failed);
+    CHECK(stale->schemas.empty());
+    CHECK_FALSE(live->stale);
     CHECK(registry->HasBlockingDiagnostics());
     CHECK(registry->ReplicationMetadata() == previous);
     REQUIRE(registry->ReplicationInspection());
@@ -530,10 +613,16 @@ TEST_CASE("editor source watch retains last good replication metadata on invalid
     REQUIRE(registry->ReloadChangedLuaSources().empty());
     CHECK_FALSE(registry->HasBlockingDiagnostics());
     CHECK_FALSE(registry->ReplicationMetadataError());
+    const auto recoveredProjection = registry->ReplicationProjection();
+    REQUIRE(recoveredProjection);
+    CHECK_FALSE(recoveredProjection->stale);
+    CHECK_FALSE(recoveredProjection->failed);
+    REQUIRE(recoveredProjection->schemas.size() == 1);
     const auto recovered = registry->ReplicationMetadata();
     CHECK(recovered->Fingerprint() != previous->Fingerprint());
     REQUIRE(registry->ReloadChangedLuaSources().empty());
     CHECK(registry->ReplicationMetadata() == recovered);
+    CHECK(registry->ReplicationProjection() == recoveredProjection);
 }
 
 TEST_CASE("actual duplicate native Lua schema generation is rejected without partial metadata", "[editor][replication]") {
@@ -545,6 +634,11 @@ TEST_CASE("actual duplicate native Lua schema generation is rejected without par
     auto rejected = Editor::ProjectGameplayRegistry::Discover(project.root);
     REQUIRE(rejected->HasBlockingDiagnostics());
     CHECK_FALSE(rejected->ReplicationMetadata());
+    const auto projection = rejected->ReplicationProjection();
+    REQUIRE(projection);
+    CHECK(projection->failed);
+    CHECK(projection->duplicate);
+    CHECK(projection->schemas.empty());
     REQUIRE(rejected->ReplicationMetadataError());
     CHECK(rejected->ReplicationMetadataError()->code.Value() == Network::NetworkErrors::ReplicationDescriptorConflict.code.Value());
 }
@@ -565,10 +659,49 @@ TEST_CASE("Lua replication replacement validates authored inventory before repla
     Write(source, changed);
     REQUIRE_FALSE(registry->ReloadChangedLuaSources().empty());
     CHECK(registry->ReplicationMetadata() == previous);
+    const auto conflict = registry->ReplicationProjection();
+    REQUIRE(conflict);
+    CHECK(conflict->failed);
+    CHECK(conflict->stale);
+    CHECK(conflict->schemas.empty());
+    REQUIRE_FALSE(conflict->diagnostics.empty());
+    CHECK(conflict->diagnostics.front().problem == Network::ReplicationDeclarationProblem::FieldIncompatible);
     CHECK(registry->Registry().Find(Gameplay::BehaviorTypeId::Parse("game.script.replicated").Value()) != nullptr);
     Write(source, original + " ");
     REQUIRE(registry->ReloadChangedLuaSources().empty());
     CHECK(registry->ReplicationMetadata()->Fingerprint() == previous->Fingerprint());
+    const auto recovered = registry->ReplicationProjection();
+    REQUIRE(recovered);
+    CHECK_FALSE(recovered->stale);
+    REQUIRE(recovered->schemas.size() == 1);
+    CHECK(conflict->stale);
+}
+
+TEST_CASE("A broken watched script cannot relabel a last-good schema as current", "[editor][replication]") {
+    TemporaryProject project;
+    const auto source = WriteReplicatedScript(project);
+    auto registry = Editor::ProjectGameplayRegistry::Discover(project.root);
+    RequireValidRegistry(*registry);
+    const auto previous = registry->ReplicationMetadata();
+    Write(source, "return {{");
+    REQUIRE_FALSE(registry->ReloadChangedLuaSources().empty());
+    const auto broken = registry->ReplicationProjection();
+    REQUIRE(broken);
+    CHECK(broken->stale);
+    CHECK(broken->schemas.empty());
+    Tests::WriteReplicationProject(project.root,
+                                   Network::NetworkReplicationInventory{Network::NetworkReplicationInventoryCompleteness::Complete,
+                                                                        {{ScriptSchema()}}});
+    REQUIRE(registry->ReloadChangedLuaSources().empty());
+    REQUIRE(registry->ReplicationProjection());
+    CHECK(registry->ReplicationProjection()->stale);
+    CHECK(registry->ReplicationProjection()->schemas.empty());
+    WriteReplicatedScript(project);
+    REQUIRE(registry->ReloadChangedLuaSources().empty());
+    REQUIRE(registry->ReplicationProjection());
+    CHECK_FALSE(registry->ReplicationProjection()->stale);
+    REQUIRE(registry->ReplicationProjection()->schemas.size() == 1);
+    CHECK(registry->ReplicationMetadata()->Registered()->Fingerprint() == previous->Registered()->Fingerprint());
 }
 
 TEST_CASE("actual Lua declaration rejects a foreign module namespace with the original typed failure", "[editor][replication]") {
@@ -586,6 +719,11 @@ TEST_CASE("actual Lua declaration rejects a foreign module namespace with the or
     REQUIRE_FALSE(registry->Diagnostics().empty());
     CHECK(registry->Diagnostics().front().error.domain.Value() == loaded.ErrorValue().domain.Value());
     CHECK(registry->Diagnostics().front().error.code.Value() == loaded.ErrorValue().code.Value());
+    const auto projection = registry->ReplicationProjection();
+    REQUIRE(projection);
+    CHECK(projection->failed);
+    CHECK_FALSE(projection->stale);
+    CHECK(projection->schemas.empty());
 }
 
 TEST_CASE("editor replication capture preserves missing canonical project source failure", "[editor][replication]") {

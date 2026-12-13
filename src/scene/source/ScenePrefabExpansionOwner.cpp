@@ -154,7 +154,8 @@ namespace Horo::SceneSource {
 
         /** @brief Checks complete ordered authored input without rebuilding a JSON tree under completion allocation pressure. */
         bool SameAuthoredDocument(const SceneSourceDocument &left, const SceneSourceDocument &right) noexcept {
-            return std::ranges::equal(left.objects, right.objects, SameAuthoredObject) && left.prefabInstances == right.prefabInstances;
+            return left.childScenes == right.childScenes && left.prefabInstances == right.prefabInstances &&
+                   std::ranges::equal(left.objects, right.objects, SameAuthoredObject);
         }
 
         /** @brief Recognizes terminal scheduler state; its snapshot lock synchronizes the completed owned envelope. */

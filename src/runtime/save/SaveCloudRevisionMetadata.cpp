@@ -4,6 +4,7 @@
 #include "SaveCloudRevisionMetadataInternal.h"
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <new>
 #include <utility>
@@ -23,7 +24,9 @@ namespace Horo::Runtime {
             if (!ValidCloudPublication(local) || !ValidCloudPublication(remote) || local.slot != remote.slot)
                 return IntegrityMismatch;
             if (local.generation == remote.generation)
-                return local.archive == remote.archive && local.state == remote.state ? SamePublication : IntegrityMismatch;
+                return local.archive == remote.archive && local.state == remote.state && local.parent == remote.parent
+                           ? SamePublication
+                           : IntegrityMismatch;
             if (local.archive == remote.archive)
                 return IntegrityMismatch;
             const bool localAhead = local.parent == remote.generation;
@@ -51,6 +54,43 @@ namespace Horo::Runtime {
                 return IntegrityMismatch;
             return live.parent == deleted.removed ? DeleteEdit : Unproven;
         }
+
+        /** @brief Bounded chain of verified edges, including the last named parent even when its archive is unavailable. */
+        struct CloudLineage final {
+            std::array<SlotGenerationId, MaximumCloudAncestorArchives + 2> generations{};
+            std::size_t count{};
+
+            /** @brief Searches only the initialized prefix. */
+            bool Contains(const SlotGenerationId generation) const noexcept {
+                const auto known = std::span{generations}.first(count);
+                return std::ranges::find(known, generation) != known.end();
+            }
+
+            /** @brief Follows exact generation links. An absent edge ends the proof and repeated generations invalidate it. */
+            bool Trace(const SaveCloudHead &head, const std::span<const SaveCloudPublicationHead> ancestors) noexcept {
+                const auto *live = std::get_if<SaveCloudPublicationHead>(&head);
+                const auto deleted = std::get_if<SaveCloudDeletionHead>(&head);
+                if (!live && !deleted)
+                    return false;
+                auto generation = live ? live->generation : deleted->removed;
+                for (;;) {
+                    if (count == generations.size() || Contains(generation))
+                        return false;
+                    generations[count++] = generation;
+                    if (!live) {
+                        const auto found = std::ranges::find(ancestors, generation, &SaveCloudPublicationHead::generation);
+                        if (found == ancestors.end())
+                            return true;
+                        live = &*found;
+                    }
+                    if (!live->parent)
+                        return true;
+                    generation = *live->parent;
+                    live = nullptr;
+                }
+            }
+        };
+
         [[nodiscard]] bool ValidLimits(const SaveCloudRevisionMetadataLimits &limits) noexcept {
             return limits.maximumRecords != 0 && limits.maximumRecords <= 4'096 && limits.maximumObjectKeyBytes != 0 &&
                    limits.maximumObjectKeyBytes <= 512 && limits.maximumRevisionBytes != 0 && limits.maximumRevisionBytes <= 512;
@@ -164,6 +204,56 @@ namespace Horo::Runtime {
         if (localDeleted->removed != remoteDeleted->removed)
             return localDeleted->archive == remoteDeleted->archive ? IntegrityMismatch : Unproven;
         return localDeleted->archive == remoteDeleted->archive ? BothDeleted : IntegrityMismatch;
+    }
+
+    /** @copydoc CompareSaveCloudHeads */
+    SaveCloudHeadRelation CompareSaveCloudHeads(const SaveCloudHead &local, const SaveCloudHead &remote,
+                                               const std::span<const SaveCloudPublicationHead> ancestors) noexcept {
+        using enum SaveCloudHeadRelation;
+        const auto direct = CompareSaveCloudHeads(local, remote);
+        if (ancestors.empty() || direct == IntegrityMismatch)
+            return direct;
+        if (ancestors.size() > MaximumCloudAncestorArchives || std::holds_alternative<std::monostate>(local) ||
+            std::holds_alternative<std::monostate>(remote))
+            return Unproven;
+        CloudLineage left;
+        CloudLineage right;
+        if (!left.Trace(local, ancestors) || !right.Trace(remote, ancestors))
+            return IntegrityMismatch;
+        for (std::size_t i = 0; i < ancestors.size(); ++i) {
+            const auto &ancestor = ancestors[i];
+            if (CompareSaveCloudHeads(local, ancestor) == IntegrityMismatch || CompareSaveCloudHeads(remote, ancestor) == IntegrityMismatch)
+                return IntegrityMismatch;
+            if (!left.Contains(ancestor.generation) && !right.Contains(ancestor.generation))
+                return Unproven;
+            for (const auto &prior : ancestors.first(i))
+                if (prior.generation == ancestor.generation || prior.archive == ancestor.archive)
+                    return IntegrityMismatch;
+        }
+        const bool sameGeneration = left.generations.front() == right.generations.front();
+        if (sameGeneration)
+            return direct;
+        const bool localAhead = left.Contains(right.generations.front());
+        const bool remoteAhead = right.Contains(left.generations.front());
+        if (localAhead && remoteAhead)
+            return IntegrityMismatch;
+        const bool localDeleted = std::holds_alternative<SaveCloudDeletionHead>(local);
+        const bool remoteDeleted = std::holds_alternative<SaveCloudDeletionHead>(remote);
+        if (localDeleted && remoteDeleted)
+            return direct;
+        // A tombstone for a different descendant does not prove that the older replica should be removed.
+        if ((localAhead && localDeleted) || (remoteAhead && remoteDeleted))
+            return Unproven;
+        if (localAhead)
+            return remoteDeleted ? DeleteEdit : LocalAhead;
+        if (remoteAhead)
+            return localDeleted ? DeleteEdit : RemoteAhead;
+        if (direct == EquivalentState)
+            return direct;
+        for (const auto generation : std::span{left.generations}.first(left.count))
+            if (right.Contains(generation))
+                return localDeleted || remoteDeleted ? DeleteEdit : Diverged;
+        return Unproven;
     }
 
     /** @copydoc SaveCloudRevisionMetadataDetail::RebindIndex */

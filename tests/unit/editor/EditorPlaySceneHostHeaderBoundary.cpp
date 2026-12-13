@@ -23,6 +23,8 @@ namespace {
     concept CompleteType = requires { sizeof(T); };
 
     static_assert(std::has_virtual_destructor_v<Horo::Editor::EditorPlaySceneHost>);
+    static_assert(CompleteType<Horo::Editor::EditorPlayDecisionReloadRequest>);
+    static_assert(CompleteType<Horo::Editor::EditorPlayDecisionReloadOutcome>);
     static_assert(CompleteType<Horo::AI::AiTaskSchedulerSettings>);
     static_assert(CompleteType<Horo::AI::QueryResultCacheLimits>);
     static_assert(!CompleteType<Horo::AI::AiTaskScheduler>);

@@ -48,6 +48,31 @@ namespace Horo::Physics {
             REQUIRE(std::get<PhysicsDensity>(descriptor.mass).kilogramsPerCubicMeter == 1'200);
         }
 
+        TEST_CASE("Moving body descriptors require at least one free axis before and after shape binding", "[physics][body]") {
+            auto authored = MakeAuthoredBody();
+            auto body = MakeBody();
+            authored.motionSafety.lockedAxes = PhysicsAxisLock::All;
+            body.motionSafety = authored.motionSafety;
+            REQUIRE(ValidatePhysicsAuthoredBodyDescriptor(authored).HasValue());
+            REQUIRE(ValidatePhysicsBodyDescriptor(body, body.shape.world).HasValue());
+            for (const auto motion : {PhysicsMotionType::Kinematic, PhysicsMotionType::Dynamic}) {
+                CAPTURE(motion);
+                authored.motion = motion;
+                if (motion == PhysicsMotionType::Dynamic)
+                    authored.mass = PhysicsMass{1.0F};
+                body.motion = motion;
+                body.mass = authored.mass;
+                const auto invalid = ValidatePhysicsAuthoredBodyDescriptor(authored);
+                REQUIRE(invalid.HasError());
+                CHECK(invalid.ErrorValue().code.Value() == PhysicsErrors::DescriptorInvalid.code.Value());
+                RequireBodyError(body, PhysicsErrors::DescriptorInvalid);
+                auto oneFree = authored;
+                oneFree.motionSafety.lockedAxes = PhysicsAxisLock::TranslationX | PhysicsAxisLock::TranslationZ |
+                                                  PhysicsAxisLock::RotationX | PhysicsAxisLock::RotationY | PhysicsAxisLock::RotationZ;
+                REQUIRE(ResolvePhysicsBodyDescriptor(oneFree, body.shape, {}, body.shape.world).HasValue());
+            }
+        }
+
         TEST_CASE("Physics body validation rejects unbound foreign and malformed shape references", "[physics][body]") {
             auto descriptor = MakeBody();
             const auto world = descriptor.shape.world;

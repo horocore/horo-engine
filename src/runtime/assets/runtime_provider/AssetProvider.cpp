@@ -9,7 +9,7 @@
 #include <fstream>
 #include <mutex>
 #include <optional>
-#include <stdexcept>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 
@@ -170,17 +170,33 @@ namespace Horo::Assets {
         std::optional<AssetRecord> record;
         std::shared_ptr<AssetLoadControl> control;
         std::shared_ptr<JobHandle> job;
+        CancellationToken parentCancellation;
         std::atomic<AssetLoadState> state{AssetLoadState::Queued};
         std::mutex resultMutex;
         std::optional<Result<AssetLoadResult>> result;
         bool consumed{};
 
+        /** @brief The job scheduler may skip a cancelled callback entirely. Race only its queued-to-running transition. */
+        [[nodiscard]] AssetLoadState Observe() noexcept {
+            using enum AssetLoadState;
+            auto current = state.load();
+            if (current == Queued && parentCancellation.IsCancellationRequested() &&
+                state.compare_exchange_strong(current, Cancelled))
+                return Cancelled;
+            return current;
+        }
+
         void Complete(Result<std::vector<std::uint8_t>> &loaded, const CancellationToken &cancel) {
             using enum AssetLoadState;
             std::scoped_lock lock{resultMutex};
-            if (loaded.HasError()) {
-                const bool wasCancelled = cancel.IsCancellationRequested() || loaded.ErrorValue().code.Value() == "asset.load.cancelled";
-                result = Result<AssetLoadResult>::Failure(loaded.ErrorValue());
+            if (cancel.IsCancellationRequested()) {
+                result = Result<AssetLoadResult>::Failure(MakeError(AssetErrors::LoadCancelled));
+                state.store(Cancelled);
+            } else if (loaded.HasError()) {
+                const auto &error = loaded.ErrorValue();
+                const bool wasCancelled = error.domain.Value() == AssetErrors::LoadCancelled.domain.Value() &&
+                                          error.code.Value() == AssetErrors::LoadCancelled.code.Value();
+                result = Result<AssetLoadResult>::Failure(error);
                 state.store(wasCancelled ? Cancelled : Failed);
             } else {
                 result = Result<AssetLoadResult>::Success(AssetLoadResult{id, revision, std::move(loaded).Value()});
@@ -198,7 +214,7 @@ namespace Horo::Assets {
 
     /** @copydoc AssetLoadHandle::State */
     AssetLoadState AssetLoadHandle::State() const noexcept {
-        return request_ ? request_->state.load() : AssetLoadState::Failed;
+        return request_ ? request_->Observe() : AssetLoadState::Failed;
     }
 
     /** @copydoc AssetLoadHandle::RequestCancel */
@@ -225,16 +241,21 @@ namespace Horo::Assets {
         if (!request_ || !request_->job)
             return Result<void>::Failure(MakeError(AssetErrors::LoadShutdown));
         const Result<void> waited = request_->job->Wait();
-        if (waited.HasError() && request_->state.load() == Queued)
-            request_->state.store(Cancelled);
-        return waited.HasError() && request_->state.load() != Cancelled ? waited : Result<void>::Success();
+        // A rejected join says nothing about the load. Only scheduler cancellation can skip its callback.
+        if (waited.HasError() && IsJobCancelled(waited.ErrorValue())) {
+            auto expected = Queued;
+            request_->state.compare_exchange_strong(expected, Cancelled);
+            if (request_->state.load() == Cancelled)
+                return Result<void>::Success();
+        }
+        return waited;
     }
 
     /** @copydoc AssetLoadHandle::TakeResult */
     Result<AssetLoadResult> AssetLoadHandle::TakeResult() {  // NOSONAR(cpp:S5817)
         if (!request_)
             return Failure<AssetLoadResult>(AssetErrors::LoadShutdown);
-        if (!IsTerminal(request_->state.load()))
+        if (!IsTerminal(request_->Observe()))
             return Failure<AssetLoadResult>(AssetErrors::LoadNotReady);
         std::scoped_lock lock{request_->resultMutex};
         if (request_->consumed)
@@ -286,7 +307,7 @@ namespace Horo::Assets {
         if (!state_->accepting)
             return Failure<AssetLoadHandle>(AssetErrors::LoadShutdown);
         std::erase_if(state_->requests, [](const auto &request) {
-            return IsTerminal(request->state.load());
+            return IsTerminal(request->Observe());
         });
         if (state_->requests.size() >= state_->maximumOutstanding)
             return Failure<AssetLoadHandle>(AssetErrors::LoadQueueFull);
@@ -296,6 +317,7 @@ namespace Horo::Assets {
         request->revision = snapshot.Revision();
         request->record = *record;
         request->control = state_->control;
+        request->parentCancellation = parentCancellation;
         Result<JobHandle> submitted = state_->jobs.Submit(JobDescriptor{.parentCancellation = parentCancellation},
                                                           [request, provider = &state_->provider](const CancellationToken &cancellation) {
             using enum AssetLoadState;
@@ -304,7 +326,7 @@ namespace Horo::Assets {
             try {
                 Result<std::vector<std::uint8_t>> loaded = provider->Load(request->id, cancellation);
                 request->Complete(loaded, cancellation);
-            } catch (const std::exception &) {  // NOSONAR(cpp:S1181)
+            } catch (...) {  // NOSONAR(cpp:S1181) Provider exceptions must leave the accepted request terminal.
                 request->Fail(AssetErrors::ProviderReadFailed);
             }
         });

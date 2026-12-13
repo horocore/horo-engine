@@ -12,11 +12,12 @@ foreach(dependency IN ITEMS HoroGui HoroEditorServices HoroRuntime HoroRenderOpe
 endforeach()
 
 if(TARGET HoroGui)
-    add_executable(HoroEditorImmersiveWorkspaceSceneReviewTests unit/editor/ImmersiveWorkspaceSceneReviewTests.cpp)
+    add_executable(HoroEditorImmersiveWorkspaceSceneReviewTests unit/editor/ImmersiveWorkspaceSceneReviewTests.cpp
+        support/AllocationProbe.cpp)
     target_include_directories(HoroEditorImmersiveWorkspaceSceneReviewTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit/mcp")
     target_link_libraries(HoroEditorImmersiveWorkspaceSceneReviewTests PRIVATE
         HoroEngine::Gui HoroEditorTestInternals HoroEditorWorkspaceTestContracts HoroEngine::RuntimeScene
         HoroEngine::EditorRenderExtraction HoroEngine::Security HoroMcpEditorAgentToolsInternal
-        HoroMcpEditorImmersiveInternal HoroMcpEditorCommandsInternal)
+        HoroMcpEditorImmersiveInternal HoroMcpEditorCommandsInternal HoroXRSimulatorPlayHost HoroEditorPlaySceneHostInternal)
     horo_register_catch_test(HoroEditorImmersiveWorkspaceSceneReviewTests LABELS "unit;agent;headless;ci-windows")
 endif()

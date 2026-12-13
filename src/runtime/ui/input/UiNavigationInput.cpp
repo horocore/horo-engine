@@ -395,13 +395,15 @@ namespace Horo::Runtime::Ui {
         if (admitted.HasError())
             return Result<UiNavigationInputFrame>::Failure(admitted.ErrorValue());
         output.status = admitted.Value();
-        if (output.status != UiNavigationInputStatus::Active)
+        if (output.status == UiNavigationInputStatus::DuplicateFrame)
             return Result<UiNavigationInputFrame>::Success(output);
         ReconcileLifecycle(router, routing, focus.Snapshot().Value());
-        if (!router.IsContextActive(context)) {
+        output.presentation = presentation_;
+        if (output.status != UiNavigationInputStatus::Active)
+            return Result<UiNavigationInputFrame>::Success(output);
+        if (router.Snapshot().focusLostThisFrame || !router.IsContextActive(context)) {
             Suspend();
             output.status = UiNavigationInputStatus::Blocked;
-            output.presentation = presentation_;
             return Result<UiNavigationInputFrame>::Success(output);
         }
         const auto samples = ReadSamples(router, context);
@@ -435,6 +437,7 @@ namespace Horo::Runtime::Ui {
         candidate.frame_ = frame_;
         candidate.time_ = time_;
         candidate.hasFrame_ = hasFrame_;
+        ReconcileLifecycle(router, router.RoutingState(context), focus.Snapshot().Value());
         const auto modality = presentation_.modality;
         const auto device = presentation_.device;
         candidate.presentation_.revision = presentation_.revision;

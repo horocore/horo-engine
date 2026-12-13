@@ -4,6 +4,7 @@
 
 #include "Horo/AI/AIIdentity.h"
 
+#include <cmath>
 #include <cstdint>
 
 namespace Horo::AI {
@@ -15,6 +16,11 @@ namespace Horo::AI {
         Step,
         Count,
     };
+
+    /** @brief Accepts ordered finite endpoints even when their difference exceeds double precision's range. */
+    [[nodiscard]] inline bool IsValidUtilityRange(const double minimum, const double maximum) noexcept {
+        return std::isfinite(minimum) && std::isfinite(maximum) && minimum < maximum;
+    }
 
     /** @brief One typed scalar key and its fixed-range utility policy. */
     struct UtilityConsideration final {

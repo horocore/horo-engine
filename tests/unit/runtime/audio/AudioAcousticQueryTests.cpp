@@ -1,5 +1,8 @@
+#include "AllocationProbe.h"
 #include "Horo/Audio/AudioAcousticQuery.h"
 
+#include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <utility>
@@ -243,6 +246,260 @@ namespace Horo::Audio {
             const auto result = provider(prepared.query);  // Host-side stand-in for a non-RT provider dispatch.
             REQUIRE(providerCalls == 1);
             REQUIRE(ledger.AcceptResult(result).status == AudioAcousticStatus::Ok);
+        }
+
+        struct BudgetFixture final {
+            AudioRuntimeId owner{StableId<AudioRuntimeId>(16)};
+            AudioAcousticQueryLedger ledger{owner};
+            std::array<AudioAcousticCandidate, 3> candidates{{{Input(owner, 1)}, {Input(owner, 2)}, {Input(owner, 3)}}};
+            AudioAcousticReport report;
+            AudioAcousticUpdate update{.controlUpdate = 1, .elapsedMilliseconds = 10, .listener = candidates[0].input.listener,
+                                       .budget = {.maximumQueriesPerUpdate = 1, .maximumValueAgeUpdates = 4,
+                                                  .fallbackSmoothingUpdates = 3},
+                                       .results = {}, .candidates = candidates};
+
+            BudgetFixture() {
+                auto provider = Capabilities();
+                provider.minimumUpdateInterval = 1;
+                provider.features.fill(true);
+                REQUIRE(ledger.ConfigureProvider(provider) == AudioAcousticStatus::Ok);
+                for (const auto &candidate : candidates)
+                    REQUIRE(ledger.BindSource(candidate.input.source) == AudioAcousticStatus::Ok);
+            }
+
+            void Tick(const std::span<const AudioAcousticResult> results = {}) {
+                update.results = results;
+                for (auto &candidate : candidates)
+                    candidate.input.controlUpdate = update.controlUpdate;
+                const auto before = Tests::AllocationProbe::Count();
+                const auto status = ledger.Advance(update, report);
+                const auto after = Tests::AllocationProbe::Count();
+                REQUIRE(status == AudioAcousticStatus::Ok);
+                REQUIRE(after == before);
+                ++update.controlUpdate;
+                update.elapsedMilliseconds += 10;
+            }
+        };
+
+        TEST_CASE("Acoustic overload follows priority, oldest issuance and stable slot order", "[audio][acoustic][budget]") {
+            using enum AudioAcousticStatus;
+            BudgetFixture f;
+            f.candidates[2].priority = 200;
+            f.Tick();
+            REQUIRE(f.report.queries[2].status == Ok);
+            REQUIRE(f.report.queries[2].query.id.sequence == 1);
+            REQUIRE(f.report.queries[0].status == BudgetExceeded);
+            REQUIRE(f.report.queries[1].status == BudgetExceeded);
+            REQUIRE(f.report.activeQueries == 1);
+            REQUIRE(f.report.budgetDrops == 2);
+            const auto response = ValueResult(f.report.queries[2].query);
+            f.candidates[2].priority = 128;
+            std::ranges::reverse(f.candidates);
+            f.Tick({&response, 1});
+            REQUIRE(f.report.queries[2].query.input.source.slot == 1);
+            REQUIRE(f.report.queries[2].query.id.sequence == 2);
+            REQUIRE(f.report.oldestValueAgeMilliseconds == 10);
+            f.Tick();
+            REQUIRE(f.report.queries[1].query.input.source.slot == 2);
+            REQUIRE(f.report.timedOutCount == 1);
+            REQUIRE(f.report.timedOut[0].sequence == 2);
+            REQUIRE(f.report.deadlineAgeMilliseconds == 10);
+            REQUIRE(f.report.deadlineMisses == 1);
+            REQUIRE(f.report.fallbackCount == 0);
+            f.update.budget.maximumQueriesPerUpdate = 3;
+            f.update.budget.minimumUpdateInterval = 2;
+            f.Tick();
+            REQUIRE(f.report.queries[1].status == TooFrequent);
+            REQUIRE(f.report.activeQueries == 2);
+            f.update.budget.minimumUpdateInterval = 1;
+            f.Tick();
+            REQUIRE(f.report.queries[0].status == CapacityExceeded);
+            REQUIRE(f.report.activeQueries == 2);
+            REQUIRE(f.report.budgetDrops == 1);
+        }
+
+        TEST_CASE("A missed acoustic deadline retires the query and ramps only its feature to neutral", "[audio][acoustic][budget]") {
+            using enum AudioAcousticStatus;
+            BudgetFixture f;
+            f.update.candidates = std::span(f.candidates).first(1);
+            f.Tick();
+            auto result = ValueResult(f.report.queries[0].query, 0.8F);
+            f.Tick({&result, 1});
+            REQUIRE(f.report.results[0].status == Ok);
+            REQUIRE(f.report.results[0].applied.value == 0.8F);
+            result = ValueResult(f.report.queries[0].query);
+            f.update.budget.maximumQueriesPerUpdate = 0;
+            SECTION("All responses missing") {
+                f.Tick();
+            }
+            SECTION("Provider explicitly timed out") {
+                result.state = AudioAcousticResultState::TimedOut;
+                result.value = 0;
+                f.Tick({&result, 1});
+                REQUIRE(f.report.results[0].status == TimedOut);
+            }
+            SECTION("Control skipped a frame") {
+                ++f.update.controlUpdate;
+                f.Tick({&result, 1});
+                REQUIRE(f.report.results[0].status == QueryStale);
+            }
+            REQUIRE(f.report.activeQueries == 0);
+            REQUIRE(f.report.deadlineMisses == 1);
+            REQUIRE(f.report.timedOutCount == 1);
+            REQUIRE(f.report.timedOut[0] == result.query);
+            REQUIRE(f.report.fallbackCount == 1);
+            const auto &ramp = f.report.fallbacks[0];
+            REQUIRE(ramp.reason == TimedOut);
+            REQUIRE(ramp.target.source == result.source);
+            REQUIRE(ramp.target.listener == result.listener);
+            REQUIRE(ramp.target.feature == result.feature);
+            REQUIRE(ramp.target.smoothingUpdates == 3);
+            REQUIRE(ramp.target.value == 0.0F);
+            REQUIRE(ramp.ageMilliseconds == 20);
+            f.Tick({&result, 1});
+            REQUIRE(f.report.results[0].status == QueryStale);
+            REQUIRE(f.report.fallbackCount == 0);
+            REQUIRE(f.report.deadlineMisses == 1);
+        }
+
+        TEST_CASE("Age-driven acoustic fallback survives budget starvation without cross-feature contamination",
+                  "[audio][acoustic][budget]") {
+            using enum AudioAcousticStatus;
+            BudgetFixture f;
+            f.update.candidates = std::span(f.candidates).first(1);
+            f.update.budget.maximumValueAgeUpdates = 2;
+            f.Tick();
+            auto result = ValueResult(f.report.queries[0].query);
+            f.candidates[0].input.feature = AudioAcousticFeature::EnvironmentSend;
+            f.Tick({&result, 1});
+            result = ValueResult(f.report.queries[0].query);
+            f.update.budget.maximumQueriesPerUpdate = 0;
+            f.Tick({&result, 1});
+            REQUIRE(f.report.fallbackCount == 0);
+            REQUIRE(f.report.oldestValueAgeMilliseconds == 20);
+            f.update.elapsedMilliseconds = 65;
+            f.Tick();
+            REQUIRE(f.report.fallbackCount == 1);
+            REQUIRE(f.report.fallbacks[0].target.feature == AudioAcousticFeature::Occlusion);
+            REQUIRE(f.report.fallbacks[0].reason == ValueExpired);
+            REQUIRE(f.report.fallbacks[0].ageMilliseconds == 55);
+            f.Tick();
+            REQUIRE(f.report.fallbackCount == 1);
+            REQUIRE(f.report.fallbacks[0].target.feature == AudioAcousticFeature::EnvironmentSend);
+            REQUIRE(f.report.fallbacks[0].ageMilliseconds == 55);
+            REQUIRE(f.report.deadlineMisses == 0);
+        }
+
+        TEST_CASE("Acoustic budget invalidations isolate stale listeners, sources, cancellations and providers",
+                  "[audio][acoustic][budget]") {
+            using enum AudioAcousticStatus;
+            BudgetFixture f;
+            f.update.candidates = std::span(f.candidates).first(1);
+            f.Tick();
+            auto result = ValueResult(f.report.queries[0].query);
+            f.Tick({&result, 1});
+            result = ValueResult(f.report.queries[0].query);
+            SECTION("Replacement provider") {
+                REQUIRE(f.ledger.ConfigureProvider(Capabilities(1, 2)) == Ok);
+                f.Tick({&result, 1});
+                REQUIRE(f.report.results[0].status == ProviderStale);
+                REQUIRE(f.report.fallbackCount == 1);
+                REQUIRE(f.report.fallbacks[0].reason == ProviderStale);
+            }
+            SECTION("Replacement listener") {
+                ++f.update.listener.generation;
+                f.candidates[0].input.listener = f.update.listener;
+                f.Tick({&result, 1});
+                REQUIRE(f.report.results[0].status == QueryStale);
+                REQUIRE(f.report.fallbackCount == 0);
+            }
+            SECTION("Source slot reuse") {
+                REQUIRE(f.ledger.RetireSource(result.source) == Ok);
+                ++f.candidates[0].input.source.generation;
+                REQUIRE(f.ledger.BindSource(f.candidates[0].input.source) == Ok);
+                f.Tick({&result, 1});
+                REQUIRE(f.report.results[0].status == SourceStale);
+                REQUIRE(f.report.fallbackCount == 0);
+            }
+            SECTION("Cancellation") {
+                result.state = AudioAcousticResultState::Cancelled;
+                result.value = 0;
+                f.Tick({&result, 1});
+                REQUIRE(f.report.results[0].status == Cancelled);
+                REQUIRE(f.report.activeQueries == 1);
+            }
+            REQUIRE(f.report.deadlineMisses == 0);
+        }
+
+        TEST_CASE("Invalid acoustic batches preserve prior work and scalar calls cannot evade budget limits",
+                  "[audio][acoustic][budget]") {
+            using enum AudioAcousticStatus;
+            BudgetFixture f;
+            f.Tick();
+            const auto response = ValueResult(f.report.queries[0].query);
+            REQUIRE(f.ledger.BeginQuery(f.candidates[1].input).status == ModeMismatch);
+            REQUIRE(f.ledger.AcceptResult(response).status == ModeMismatch);
+            for (auto &candidate : f.candidates)
+                candidate.input.controlUpdate = f.update.controlUpdate;
+            auto duplicate = f.candidates;
+            duplicate[1] = duplicate[0];
+            f.update.candidates = duplicate;
+            REQUIRE(f.ledger.Advance(f.update, f.report) == InvalidQuery);
+            f.update.candidates = f.candidates;
+            f.update.elapsedMilliseconds = 9;
+            REQUIRE(f.ledger.Advance(f.update, f.report) == InvalidQuery);
+            f.update.elapsedMilliseconds = 20;
+            f.update.budget.minimumUpdateInterval = 0;
+            REQUIRE(f.ledger.Advance(f.update, f.report) == InvalidCapabilities);
+            REQUIRE(f.report.queries[0].query.id == response.query);
+            f.update.budget.minimumUpdateInterval = 1;
+            f.Tick({&response, 1});
+            REQUIRE(f.report.results[0].status == Ok);
+            REQUIRE(f.report.deadlineMisses == 0);
+        }
+
+        TEST_CASE("An entire acoustic profile expires every feature safely at the control clock boundary", "[audio][acoustic][budget]") {
+            using enum AudioAcousticStatus;
+            const auto owner = StableId<AudioRuntimeId>(18);
+            AudioAcousticQueryLedger ledger(owner);
+            auto provider = Capabilities();
+            provider.minimumUpdateInterval = 1;
+            provider.maximumOutstandingQueries = MaximumAudioAcousticSources;
+            provider.features.fill(true);
+            REQUIRE(ledger.ConfigureProvider(provider) == Ok);
+            std::array<AudioAcousticCandidate, MaximumAudioAcousticSources> candidates{};
+            std::array<AudioAcousticResult, MaximumAudioAcousticSources> results{};
+            for (std::uint32_t i = 0; i < candidates.size(); ++i) {
+                candidates[i].input = Input(owner, i + 1);
+                REQUIRE(ledger.BindSource(candidates[i].input.source) == Ok);
+            }
+            AudioAcousticReport report;
+            AudioAcousticUpdate update{.controlUpdate = 1, .elapsedMilliseconds = 1, .listener = candidates[0].input.listener,
+                                       .budget = {.maximumValueAgeUpdates = 8}, .results = {}, .candidates = candidates};
+            for (const auto feature : {AudioAcousticFeature::Occlusion, AudioAcousticFeature::Obstruction,
+                                       AudioAcousticFeature::EnvironmentSend}) {
+                for (auto &candidate : candidates) {
+                    candidate.input.controlUpdate = update.controlUpdate;
+                    candidate.input.feature = feature;
+                }
+                REQUIRE(ledger.Advance(update, report) == Ok);
+                REQUIRE(report.activeQueries == candidates.size());
+                for (std::size_t i = 0; i < results.size(); ++i)
+                    results[i] = ValueResult(report.queries[i].query);
+                update.results = results;
+                ++update.controlUpdate;
+                ++update.elapsedMilliseconds;
+            }
+            update.candidates = {};
+            REQUIRE(ledger.Advance(update, report) == Ok);
+            REQUIRE(report.fallbackCount == 0);
+            update.results = {};
+            update.controlUpdate = update.elapsedMilliseconds = std::numeric_limits<std::uint64_t>::max();
+            REQUIRE(ledger.Advance(update, report) == Ok);
+            REQUIRE(report.fallbackCount == report.fallbacks.size());
+            REQUIRE(report.oldestValueAgeMilliseconds == update.elapsedMilliseconds - 1);
+            REQUIRE(report.deadlineMisses == 0);
+            REQUIRE(ledger.Advance(update, report) == InvalidQuery);
         }
     }  // namespace
 }  // namespace Horo::Audio

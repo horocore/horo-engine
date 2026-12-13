@@ -1,14 +1,20 @@
 #include "GameAgentInspection.h"
 
+#include "EditorUiLabelWrap.h"
 #include "Horo/AI/AiAgentInspection.h"
 #include "Horo/AI/DecisionStepTrace.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
 
 #include <algorithm>
 #include <array>
 #include <format>
+#include <imgui_internal.h>
+#include <limits>
+#include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -22,6 +28,28 @@ namespace Horo::Editor {
         struct DecisionDebugRequest final {
             bool canRequestAction{};
             std::optional<EditorPlayDecisionDebugCommand> action;
+        };
+
+        /** @brief Keeps interactive controls scoped to one exact runtime agent generation. */
+        class ScopedAgentIdentity final {
+        public:
+            explicit ScopedAgentIdentity(AI::AgentHandle agent) {
+                const auto incarnation = agent.incarnation.Value();
+                ImGui::PushID(static_cast<int>(incarnation >> 32U));
+                ImGui::PushID(static_cast<int>(incarnation & 0xffffffffU));
+                ImGui::PushID(static_cast<int>(agent.slot.index));
+                ImGui::PushID(static_cast<int>(agent.slot.generation));
+            }
+
+            ~ScopedAgentIdentity() {
+                ImGui::PopID();
+                ImGui::PopID();
+                ImGui::PopID();
+                ImGui::PopID();
+            }
+
+            ScopedAgentIdentity(const ScopedAgentIdentity &) = delete;
+            ScopedAgentIdentity &operator=(const ScopedAgentIdentity &) = delete;
         };
 
         /** @brief Selects a localized label for the typed runtime phase. */
@@ -103,9 +131,10 @@ namespace Horo::Editor {
             return text("ai_inspection_redacted");
         }
 
-        /** @brief Keeps UI filtering and comparison confined to detached rows from the same publication. */
+        /** @brief Compares detached values only while the current row still allows reads. */
         void DrawBlackboard(const AI::AiAgentInspectionSnapshot &current, const AI::AiAgentInspectionSnapshot *baseline,
                             std::string_view filter, const GameInspectionDrawContext &context) {
+            using enum AI::AiInspectionValueStatus;
             const auto &localization = context.localization;
             for (const auto &row : current.keys) {
                 const auto key = std::to_string(row.key.Value());
@@ -113,7 +142,7 @@ namespace Horo::Editor {
                 if (!filter.empty() && key.find(filter) == std::string::npos && type.find(filter) == std::string::npos)
                     continue;
                 auto value = RowText(row, localization);
-                if (baseline) {
+                if (baseline && (row.status == Present || row.status == Unset)) {
                     const auto previous = std::ranges::find(baseline->keys, row.key, &AI::AiInspectionBlackboardRow::key);
                     if (previous != baseline->keys.end() && (previous->status != row.status || previous->value != row.value))
                         value = std::format("{} → {}", RowText(*previous, localization), value);
@@ -149,11 +178,14 @@ namespace Horo::Editor {
                          DecisionDebugRequest &command, const GameInspectionDrawContext &context,
                          const std::optional<EditorPlayDecisionBreakpoint> breakpoint = std::nullopt) {
             const auto &label = kGameTextScope.Text(context.localization, key);
-            if (Ui::Button({.label = label.c_str(),
-                            .variant = Ui::ButtonVariant::Secondary,
-                            .font = context.fonts.sans,
-                            .componentSize = Ui::ComponentSize::Small}) &&
-                command.canRequestAction && !command.action)
+            const ScopedAgentIdentity identity{state.agent};
+            const bool enabled = action != EditorPlayDecisionDebugAction::Step || !state.stepPending;
+            const bool activated = Ui::Button({.label = label.c_str(),
+                                               .variant = Ui::ButtonVariant::Secondary,
+                                               .enabled = enabled,
+                                               .font = context.fonts.sans,
+                                               .componentSize = Ui::ComponentSize::Small});
+            if (activated && command.canRequestAction && !command.action)
                 command.action = EditorPlayDecisionDebugCommand{state.agent, action, breakpoint};
         }
 
@@ -163,12 +195,106 @@ namespace Horo::Editor {
             using enum EditorPlayDecisionDebugAction;
             if (state.paused) {
                 DebugButton("ai_debug_resume", state, Resume, command, context);
-                if (!state.stepPending)
-                    DebugButton("ai_debug_step", state, Step, command, context);
+                DebugButton("ai_debug_step", state, Step, command, context);
+                if (state.stepPending)
+                    Ui::WrappedText(ImGui::GetContentRegionAvail().x, kGameTextScope.Text(context.localization, "ai_debug_step_pending"),
+                                    Theme::Muted(), context.fonts);
             } else
                 DebugButton("ai_debug_pause", state, Pause, command, context);
             if (state.breakpoint)
                 DebugButton("ai_debug_clear_breakpoint", state, ClearBreakpoint, command, context);
+        }
+
+        /** @brief Draws an explicit cook reload for the exact displayed Plan and shows only related outcomes. */
+        bool DrawDecisionReload(const EditorPlayDecisionReloadRequest &request, const EditorPlayDecisionReloadOutcome *outcome,
+                                const bool canRequestAction, const GameInspectionDrawContext &context) {
+            using enum EditorPlayDecisionReloadState;
+            if (outcome && !outcome->request.SameTarget(request))
+                outcome = nullptr;
+            const auto text = [&](const char *key) -> const std::string & {
+                return kGameTextScope.Text(context.localization, key);
+            };
+            const ScopedAgentIdentity identity{request.agent};
+            const auto controller = request.controller.Value();
+            const auto &artifact = request.artifact.Bytes();
+            auto actionId = ImHashData(&controller, sizeof(controller), ImGui::GetID("##CookedDecisionReload"));
+            actionId = ImHashData(artifact.data(), artifact.size(), actionId);
+            const auto &tokens = Theme::GetActiveTokens();
+            const auto &metrics = DesignSystem::MetricsFor(tokens, Ui::ComponentSize::Small);
+            const float available = std::max(1.0F, ImGui::GetContentRegionAvail().x);
+            const auto layout = [&] {
+                const Theme::ScopedTextStyle textStyle{context.fonts.sans, metrics.fontSize, Theme::FontPx::Sans};
+                return Ui::MeasureWrappedButtonLabel(text("ai_reload_plan"), "ai_reload_plan", available, metrics);
+            }();
+            ImGui::PushOverrideID(ImHashData(request.currentPlan.bytes.data(), request.currentPlan.bytes.size(), actionId));
+            const bool activated = Ui::Button({.label = layout.label.c_str(),
+                                               .size = {layout.width / tokens.sizes.uiScale, layout.height / tokens.sizes.uiScale},
+                                               .variant = Ui::ButtonVariant::Secondary,
+                                               .enabled = canRequestAction && (!outcome || outcome->state != Queued),
+                                               .font = context.fonts.sans,
+                                               .componentSize = Ui::ComponentSize::Small});
+            ImGui::PopID();
+            if (outcome) {
+                constexpr std::array keys{"ai_reload_queued", "ai_reload_applied", "ai_reload_current", "ai_reload_rejected"};
+                const auto &status = text(keys[static_cast<std::size_t>(outcome->state)]);
+                const auto color = outcome->state == Rejected ? Theme::Warn() : Theme::Muted();
+                const auto width = ImGui::GetContentRegionAvail().x;
+                if (outcome->error)
+                    Ui::WrappedText(width, std::format("{} ({})", status, outcome->error->Value()), color, context.fonts);
+                else
+                    Ui::WrappedText(width, status, color, context.fonts);
+            }
+            return activated;
+        }
+
+        /** @brief Whether this observation contributes a displayed node, state or committed transition. */
+        bool IsTraceNodeRow(const AI::DecisionStepRecord &record, bool debugging) {
+            using enum AI::DecisionStepRecordKind;
+            return record.kind == StateMachineStep || record.kind == StateMachineTransition ||
+                   (record.kind == BehaviorNode && (debugging || record.state == AI::AiTaskState::Running));
+        }
+
+        struct TraceRow final {
+            bool showOccurrence{};
+            bool repeatedVisit{};
+        };
+
+        /** @brief Distinguishes nested calls while keeping one breakpoint control per address across repeated visits. */
+        auto TraceRows(std::span<const AI::DecisionStepRecord> records, bool debugging) {
+            constexpr auto Maximum = AI::DecisionStepTrace::MaximumRecords;
+            std::array<std::size_t, Maximum> indices;
+            std::array<TraceRow, Maximum> rows{};
+            std::size_t count{};
+            for (std::size_t index = 0; index < records.size(); ++index) {
+                if (IsTraceNodeRow(records[index], debugging))
+                    indices[count++] = index;
+            }
+            if (count < 2)
+                return rows;
+            const auto address = [records](std::size_t index) {
+                const auto &record = records[index];
+                return std::tuple{record.occurrence.graph, record.node, record.kind};
+            };
+            const auto occurrence = [records](std::size_t index) {
+                return records[index].occurrence.occurrence;
+            };
+            auto visible = std::span{indices}.first(count);
+            std::ranges::sort(visible, {}, [&](std::size_t index) {
+                return std::tuple{address(index), occurrence(index), index};
+            });
+            for (auto group = visible.begin(); group != visible.end();) {
+                const auto key = address(*group);
+                const auto end = std::find_if(group + 1, visible.end(), [&](std::size_t index) {
+                    return address(index) != key;
+                });
+                const bool distinct = occurrence(*group) != occurrence(*(end - 1));
+                for (auto entry = group; entry != end; ++entry) {
+                    const bool visited = entry != group && occurrence(*(entry - 1)) == occurrence(*entry);
+                    rows[*entry] = {distinct, visited};
+                }
+                group = end;
+            }
+            return rows;
         }
 
         /** @brief Formats a normalized consideration or option total from the published trace. */
@@ -193,25 +319,31 @@ namespace Horo::Editor {
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, value, color, context.fonts);
             };
             line(std::format("{} · {} {}", text("ai_inspection_trace"), text("ai_problem_tick"), trace.Header().tick), Theme::Muted());
+            const auto &plan = trace.Header().planDigest;
+            const auto planId = ImHashData(plan.bytes.data(), plan.bytes.size(), ImGui::GetID("##DecisionBreakpoint"));
             const auto records = trace.Records();
+            const auto rows = TraceRows(records, debug != nullptr);
             for (std::size_t index = 0; index < records.size(); ++index) {
                 const auto &record = records[index];
                 using enum AI::DecisionStepRecordKind;
                 if (record.kind == UtilityScore) {
                     line(UtilityScoreText(record, context.localization), Theme::Muted());
-                } else if (record.kind == StateMachineTransition) {
-                    line(std::format("{} {} · {} {} · {}", text("ai_problem_graph"), record.occurrence.graph.Value(),
-                                     text("ai_inspection_transition"), record.node.Value(), record.transitionCount),
-                         Theme::Muted());
-                } else if (record.kind == StateMachineStep ||
-                           (record.kind == BehaviorNode && (debug || record.state == AI::AiTaskState::Running))) {
-                    const EditorPlayDecisionBreakpoint target{record.occurrence.graph, record.node, record.occurrence.occurrence};
+                } else if (IsTraceNodeRow(record, debug != nullptr)) {
+                    const EditorPlayDecisionBreakpoint target{record.occurrence.graph, record.node, record.occurrence.occurrence, plan};
                     const bool armed = debug && debug->breakpoint == target;
-                    line(std::format("{} {} · {} {} · {}", text("ai_problem_graph"), record.occurrence.graph.Value(),
-                                     text("ai_problem_node"), record.node.Value(), text(TaskState(record.state))),
-                         armed ? Theme::Warn() : Theme::Muted());
-                    if (debug && command && !armed && target.node.IsValid()) {
-                        ImGui::PushID(static_cast<int>(index));
+                    const auto &graph = text("ai_problem_graph");
+                    const bool transition = record.kind == StateMachineTransition;
+                    const auto &node = text(transition ? "ai_inspection_transition" : "ai_problem_node");
+                    const auto state = transition ? std::to_string(record.transitionCount) : text(TaskState(record.state));
+                    const auto rowLabel =
+                        rows[index].showOccurrence
+                            ? std::format("{} {} · {} {} · {} {} · {}", graph, target.graph.Value(), node, target.node.Value(),
+                                          text("ai_inspection_occurrence"), target.occurrence, state)
+                            : std::format("{} {} · {} {} · {}", graph, target.graph.Value(), node, target.node.Value(), state);
+                    line(rowLabel, armed ? Theme::Warn() : Theme::Muted());
+                    if (debug && command && !armed && !rows[index].repeatedVisit && target.node.IsValid()) {
+                        const std::array<std::uint64_t, 3> address{target.graph.Value(), target.node.Value(), target.occurrence};
+                        ImGui::PushOverrideID(ImHashData(address.data(), sizeof(address), planId));
                         DebugButton("ai_debug_set_breakpoint", *debug, EditorPlayDecisionDebugAction::SetBreakpoint, *command, context,
                                     target);
                         ImGui::PopID();
@@ -222,21 +354,65 @@ namespace Horo::Editor {
                 line(std::format("{} {}", text("ai_inspection_trace_overflow"), trace.DroppedRecords()), Theme::Warn());
         }
 
-        /** @brief Shows the active Scene budgets without writing project or user settings. */
-        void DrawAiPolicy(const EditorPlayAiPolicy &policy, const GameInspectionDrawContext &context) {
+        /** @brief Names the admitted best-effort timing contracts that need a distinction beyond scheduler mode. */
+        const char *PlayTimingLabel(EditorPlayDecisionTiming timing) noexcept {
+            using enum EditorPlayDecisionTiming;
+            switch (timing) {
+                case ExternalFeedback:
+                    return "ai_policy_timing_feedback";
+                case ReactivePerception:
+                    return "ai_policy_timing_reactive";
+                case AdaptiveQueries:
+                    return "ai_policy_timing_queries";
+                case SimulationRelevance:
+                    return "ai_policy_timing_relevance";
+                case Deterministic:
+                    return nullptr;
+            }
+            return nullptr;
+        }
+
+        /** @brief Shows the active Scene budgets and development permissions. */
+        void DrawAiPolicyRows(const EditorPlayAiPolicy &policy, const GameInspectionDrawContext &context) {
             const auto text = [&](const std::string_view key) -> const std::string & {
                 return kGameTextScope.Text(context.localization, key);
             };
-            const auto title = std::format("{}###PlayAiPolicy", text("ai_policy_title"));
-            if (!ImGui::CollapsingHeader(title.c_str()))
-                return;
             const auto line = [&](const std::string &value) {
                 Ui::WrappedText(ImGui::GetContentRegionAvail().x, value, Theme::Muted(), context.fonts);
             };
+            switch (policy.debugAccess) {
+                case EditorPlayDecisionDebugAccess::ReadOnly:
+                    line(text("ai_policy_debug_read_only"));
+                    break;
+                case EditorPlayDecisionDebugAccess::DeniedByProject:
+                    line(text("ai_policy_debug_denied"));
+                    break;
+                case EditorPlayDecisionDebugAccess::ControlsGranted:
+                    line(text("ai_policy_debug_granted"));
+                    break;
+            }
+            switch (policy.queryInspectionAccess) {
+                case EditorPlayQueryInspectionAccess::NoLiveSource:
+                    line(text("ai_policy_eqs_unavailable"));
+                    break;
+                case EditorPlayQueryInspectionAccess::DeniedByProject:
+                    line(text("ai_policy_eqs_denied"));
+                    break;
+                case EditorPlayQueryInspectionAccess::AllowedByProject:
+                    line(text("ai_policy_eqs_allowed"));
+                    break;
+            }
             const auto &scheduler = policy.scheduler;
             const auto mode = scheduler.mode == AI::AiSchedulingMode::BestEffort ? "ai_policy_best_effort" : "ai_policy_deterministic";
             line(std::format("{} · {} {} · {} {}", text(mode), text("ai_policy_evaluations"), scheduler.evaluationsPerTick,
                              text("ai_policy_decision_work"), scheduler.workUnitsPerTick));
+            if (const auto *timing = policy.decisionTiming ? PlayTimingLabel(*policy.decisionTiming) : nullptr)
+                line(std::format("{} · {}", text("ai_policy_decision_timing"), text(timing)));
+            line(std::format("{} {}", text("ai_policy_agent_capacity"), scheduler.maximumAgents));
+            line(std::format("{} {}", text("ai_policy_commands"), scheduler.commandsPerTick));
+            line(std::format("{} {}", text("ai_policy_worker_submissions"), scheduler.workerSubmissionsPerTick));
+            line(std::format("{} {}", text("ai_policy_pending_workers"), scheduler.pendingWorkers));
+            line(std::format("{} {}", text("ai_policy_starvation_ticks"), scheduler.starvationTicks));
             if (const auto &profile = scheduler.simulationProfile)
                 line(std::format("{} {}/{}/{} · {} {}/{}", text("ai_policy_distance_bands"), profile->fullDistanceMillimeters,
                                  profile->reducedDistanceMillimeters, profile->suspensionDistanceMillimeters, text("ai_policy_cadence"),
@@ -302,6 +478,8 @@ namespace Horo::Editor {
                 line(std::format("{} · {}", text("ai_inspection_perception"), snapshot.perceptionFailure->code.Value()), Theme::Warn());
             if (snapshot.perceptionProjectionDrops != 0)
                 line(std::format("{} {}", text("ai_inspection_perception_drops"), snapshot.perceptionProjectionDrops), Theme::Warn());
+            if (snapshot.perceptionEventDrops != 0)
+                line(std::format("{} {}", text("ai_inspection_perception_event_drops"), snapshot.perceptionEventDrops), Theme::Warn());
             for (const auto &provider : snapshot.senseProviders)
                 DrawSenseProvider(provider, context);
             if (const auto &navigation = entry.navigation)
@@ -310,14 +488,17 @@ namespace Horo::Editor {
                                  text(navigation->enabled ? "ai_inspection_navigation_enabled" : "ai_inspection_navigation_disabled")),
                      Theme::Muted());
             for (const auto &memory : snapshot.stimuli)
-                line(std::format("{} {} · {} {} · {} {:.2f}", text("ai_inspection_perception"), memory.key.sense.Value(),
-                                 text("ai_inspection_stimulus"), memory.key.stimulus.Value(), text("ai_inspection_age"), memory.ageSeconds),
+                line(std::format("{} {} · {} {} · {} · {} {:.2f}", text("ai_inspection_perception"), memory.key.sense.Value(),
+                                 text("ai_inspection_stimulus"), memory.key.stimulus.Value(),
+                                 text(memory.sensed ? "ai_inspection_currently_sensed" : "ai_inspection_remembered"),
+                                 text("ai_inspection_age"), memory.ageSeconds),
                      Theme::Muted());
         }
 
         /** @brief Chooses an earlier retained snapshot and updates the comparison tick. */
         const EditorPlayAgentInspection *ChooseComparison(const std::span<const EditorPlayAgentInspection> candidates,
-                                                          std::uint64_t &comparisonTick, const GameInspectionDrawContext &context) {
+                                                          AI::AgentHandle agent, std::uint64_t &comparisonTick,
+                                                          const GameInspectionDrawContext &context) {
             if (candidates.empty()) {
                 comparisonTick = 0;
                 return nullptr;
@@ -329,14 +510,19 @@ namespace Horo::Editor {
             int selected = baseline == candidates.end() ? 0 : static_cast<int>(baseline - candidates.begin()) + 1;
             std::vector<std::string> labels;
             labels.reserve(candidates.size() + 1);
-            labels.push_back(text("ai_inspection_compare"));
+            labels.push_back(text("ai_inspection_no_comparison"));
             for (const auto &entry : candidates)
                 labels.push_back(std::format("{} {}", text("ai_problem_tick"), entry.tick));
             const auto revisionLabel = [&](const int index) {
                 return labels[static_cast<std::size_t>(index)].c_str();
             };
-            static_cast<void>(Ui::ComboControl("##AgentBaseline", &selected, static_cast<int>(labels.size()),
-                                               Ui::ComboItemSource{.label = revisionLabel}, context.fonts));
+            const auto revisionIdentity = [&](int index) {
+                return index == 0 ? std::string{"none"} : std::to_string(candidates[static_cast<std::size_t>(index - 1)].tick);
+            };
+            const ScopedAgentIdentity identity{agent};
+            static_cast<void>(Ui::DrawComboPropRow(text("ai_inspection_compare").c_str(), "##AgentBaseline", selected,
+                                                   static_cast<int>(labels.size()), Ui::ComboItemSource{.label = revisionLabel},
+                                                   context.fonts, revisionIdentity));
             const auto *entry = selected != 0 ? &candidates[static_cast<std::size_t>(selected - 1)] : nullptr;
             comparisonTick = entry ? entry->tick : 0;
             return entry;
@@ -385,10 +571,23 @@ namespace Horo::Editor {
         return action;
     }
 
+    /** @copydoc DrawGameAiPolicy */
+    void DrawGameAiPolicy(const EditorPlayAiPolicy &policy, const GameInspectionDrawContext &context) {
+        const auto title = std::format("{}###PlayAiPolicy", kGameTextScope.Text(context.localization, "ai_policy_title"));
+        if (!ImGui::CollapsingHeader(title.c_str()))
+            return;
+        constexpr float maximumHeightFraction = 0.4F;
+        const auto maximumHeight = std::max(1.0F, ImGui::GetContentRegionAvail().y * maximumHeightFraction);
+        ImGui::SetNextWindowSizeConstraints({0.0F, 0.0F}, {std::numeric_limits<float>::max(), maximumHeight});
+        const Ui::ScopedContentRegion values({.id = "##PlayAiPolicyValues", .autoHeight = true});
+        if (values.IsVisible())
+            DrawAiPolicyRows(policy, context);
+    }
+
     /** @copydoc GameAgentInspection::Draw */
     GameAgentInspectionResult GameAgentInspection::Draw(const std::span<const EditorPlayAgentInspection> history,
                                                         const EditorPlayDecisionDebugState *debug, const bool canRequestAction,
-                                                        const GameInspectionDrawContext &context) {
+                                                        const GameInspectionDrawContext &context, const GameDecisionReloadView reload) {
         if (history.empty() || !history.back().snapshot) {
             inspectedAgent_ = {};
             comparisonTick_ = 0;
@@ -425,9 +624,12 @@ namespace Horo::Editor {
             DecisionDebugRequest command{.canRequestAction = canRequestAction};
             if (debug)
                 DrawDecisionDebug(*debug, command, context);
-            if (const auto &policy = history.back().policy)
-                DrawAiPolicy(*policy, context);
-            const auto *comparison = ChooseComparison(history.first(history.size() - 1), comparisonTick_, context);
+            if (reload.request && reload.request->owner == history.back().owner && reload.request->agent == *result.visibleAgent &&
+                DrawDecisionReload(*reload.request, reload.outcome, canRequestAction && !command.action, context)) {
+                result.reload = *reload.request;
+                command.canRequestAction = false;
+            }
+            const auto *comparison = ChooseComparison(history.first(history.size() - 1), history.back().agent, comparisonTick_, context);
             static_cast<void>(
                 Ui::InputTextControl("##AgentKeyFilter", inspectionFilter_, 65, fonts, {.hint = text("ai_inspection_filter").c_str()}));
             Ui::WrappedText(ImGui::GetContentRegionAvail().x,

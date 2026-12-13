@@ -10,6 +10,19 @@ namespace Horo::AI {
     namespace {
         constexpr PerceptionCapabilitySet AllCapabilities{(1U << static_cast<unsigned>(PerceptionCapability::Count)) - 1U};
 
+        /** @brief Holds the generation family's factory admission across creation and failed-instance cleanup. */
+        struct FactoryScope final {
+            explicit FactoryScope(bool &creating) noexcept : creating_(creating) {
+                creating_ = true;
+            }
+
+            ~FactoryScope() {
+                creating_ = false;
+            }
+
+            bool &creating_;
+        };
+
         /** @brief Omits diagnostic text; owned error identities can still require fallible storage. */
         Error StorageFailure() noexcept {
             const auto &descriptor = AIErrors::PerceptionRegistryStorageUnavailable;
@@ -143,7 +156,7 @@ namespace Horo::AI {
     Result<std::shared_ptr<const PerceptionSenseGeneration>> PerceptionSenseGeneration::CaptureVm(
         const std::span<const PerceptionSenseRegistration> registrations, std::shared_ptr<const std::atomic_bool> admission,
         std::shared_ptr<const PerceptionSenseGeneration> parent) {
-        if (!parent || parent->parent_ || !parent->CanAdmit())
+        if (!parent || !parent->OwnsGeneration(parent) || parent->parent_ || !parent->CanAdmit())
             return Result<std::shared_ptr<const PerceptionSenseGeneration>>::Failure(MakeError(AIErrors::RuntimeUnavailable));
         return CaptureAdmitted(registrations, std::move(admission), std::move(parent));
     }
@@ -153,12 +166,13 @@ namespace Horo::AI {
         const std::span<const PerceptionSenseRegistration> registrations, std::shared_ptr<const std::atomic_bool> admission,
         std::shared_ptr<const PerceptionSenseGeneration> parent) {
         using Output = Result<std::shared_ptr<const PerceptionSenseGeneration>>;
-        if (!admission || !admission->load(std::memory_order_acquire))
+        if (!admission || admission.use_count() == 0 || !admission->load(std::memory_order_acquire))
             return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
         if (registrations.size() > MaximumSenses)
             return Output::Failure(MakeError(AIErrors::PerceptionDescriptorLimitExceeded));
         try {
             auto generation = std::shared_ptr<PerceptionSenseGeneration>{new PerceptionSenseGeneration};
+            generation->self_ = generation;
             generation->owner_ = std::this_thread::get_id();
             generation->admission_ = std::move(admission);
             generation->parent_ = std::move(parent);
@@ -193,6 +207,11 @@ namespace Horo::AI {
         return contracts_;
     }
 
+    /** @copydoc PerceptionSenseGeneration::OwnsGeneration */
+    bool PerceptionSenseGeneration::OwnsGeneration(const std::shared_ptr<const PerceptionSenseGeneration> &lease) const noexcept {
+        return lease.get() == this && self_.lock().get() == this && !self_.owner_before(lease) && !lease.owner_before(self_);
+    }
+
     /** @copydoc PerceptionSenseGeneration::CanAdmit */
     bool PerceptionSenseGeneration::CanAdmit() const noexcept {
         return std::this_thread::get_id() == owner_ && admission_ && admission_->load(std::memory_order_acquire) &&
@@ -204,7 +223,10 @@ namespace Horo::AI {
         std::shared_ptr<const PerceptionSenseGeneration> self, const SenseTypeId sense, const PerceptionDescriptorRegistry &registry,
         const PerceptionCapabilitySet capabilities, PerceptionSenseBinding binding) const {
         using Output = Result<std::unique_ptr<PerceptionSenseInstance>>;
-        if (self.get() != this || !CanAdmit() || binding.cancellation.IsCancellationRequested())
+        if (!OwnsGeneration(self) || !CanAdmit() || binding.cancellation.IsCancellationRequested())
+            return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
+        const auto &root = parent_ ? *parent_ : *this;
+        if (root.creating_)
             return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
         const auto found = std::ranges::find(contracts_, sense, [](const auto &contract) {
             return contract.sense.identity;
@@ -215,8 +237,8 @@ namespace Horo::AI {
             if (auto admitted = AdmitListener(*found, registry, capabilities, binding); admitted.HasError())
                 return Output::Failure(admitted.ErrorValue());
             const auto index = static_cast<std::size_t>(found - contracts_.begin());
-            auto instance =
-                std::unique_ptr<PerceptionSenseInstance>{new PerceptionSenseInstance{std::move(self), index, std::move(binding)}};
+            const FactoryScope factory{root.creating_};
+            auto instance = std::unique_ptr<PerceptionSenseInstance>{new PerceptionSenseInstance{self, index, std::move(binding)}};
             if (auto initialized = instance->Initialize(); initialized.HasError())
                 return Output::Failure(initialized.ErrorValue());
             return Output::Success(std::move(instance));

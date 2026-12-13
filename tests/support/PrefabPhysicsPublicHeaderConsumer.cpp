@@ -10,6 +10,9 @@ using Horo::Physics::PhysicsSceneBodyDescriptor;
 using Horo::Physics::PhysicsSceneBodyPreparation;
 using Horo::Physics::PhysicsWorld;
 
+static_assert(std::is_same_v<decltype(std::declval<const Horo::Physics::PhysicsSceneActivationCandidate &>().CaptureCharacterInspection(
+                                 std::declval<Horo::Physics::PhysicsSceneCharacterBinding>(), 0)),
+                             Horo::Result<Horo::Character::CharacterDebugCapture>>);
 static_assert(!std::is_default_constructible_v<PhysicsSceneBodyPreparation>);
 static_assert(!std::is_copy_constructible_v<PhysicsSceneBodyPreparation>);
 static_assert(std::is_same_v<decltype(std::declval<const Horo::Physics::PhysicsSceneActivationCandidate &>().FindRuntimeBody(

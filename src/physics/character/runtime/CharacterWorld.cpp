@@ -45,6 +45,81 @@ namespace Horo::Character {
         return Result<void>::Success();
     }
 
+    namespace {
+        /** @brief Only absolute positions move. The sampled body frame must still reconstruct the local contact and root. */
+        void TranslatePublication(Detail::CharacterControllerRecord &record, Math::Vec3 delta) noexcept {
+            record.publication.position = record.publication.position - delta;
+            if (!record.locomotion)
+                return;
+            auto &snapshot = *record.locomotion;
+            auto &movement = snapshot.movement;
+            snapshot.transform.position = record.publication.position;
+            movement.finalPosition = record.publication.position;
+            if (movement.grounded)
+                movement.groundPoint = movement.groundPoint - delta;
+            for (auto &contact : std::span{movement.contacts}.first(movement.contactCount))
+                contact.point = contact.point - delta;
+            if (movement.platformAttachment) {
+                auto &pose = movement.platformAttachment->sampledBodyPose;
+                pose.translation = pose.translation - delta;
+            }
+        }
+
+        /** @brief Validate one bounded copy so a late invalid root cannot partially shift earlier slots. */
+        Result<void> CheckTranslatedPublication(Detail::CharacterControllerRecord candidate, Math::Vec3 delta) {
+            if (!candidate.spawned || candidate.reservedTeleportTick)
+                return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
+            TranslatePublication(candidate, delta);
+            if (auto valid = Detail::ValidatePlacementPosition(candidate.publication.position); valid.HasError())
+                return valid;
+            if (candidate.locomotion)
+                return ValidateCharacterLocomotionSnapshot(*candidate.locomotion, candidate.descriptor);
+            return Result<void>::Success();
+        }
+    }  // namespace
+
+    /** @copydoc Detail::CharacterSceneFixedAccess::Rebase */
+    Result<void> Detail::CharacterSceneFixedAccess::Rebase(CharacterWorld &world, CharacterWorldDescriptor expected,
+                                                           CharacterPublishedTick publication, Math::Vec3 delta, std::uint64_t origin,
+                                                           std::uint64_t revision) {
+        auto &impl = *world.impl_;
+        if (auto ready = RequirePlacementMutation(impl); ready.HasError())
+            return ready;
+        if (impl.state.load() != CharacterWorldState::Active)
+            return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
+        if (!Math::IsFinite(delta))
+            return Result<void>::Failure(MakeError(CharacterErrors::PlacementInvalid));
+        const auto queueLock = impl.synchronization.LockCommands();
+        const auto registryLock = impl.synchronization.LockRegistry();
+        const auto publicationLock = impl.synchronization.LockPublication();
+        if (expected != impl.descriptor || publication != impl.published || origin <= expected.originGeneration ||
+            revision <= expected.physicsSnapshotRevision)
+            return Result<void>::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
+        if (impl.pendingCommands.load() != 0)
+            return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
+        const auto handle = [&](std::uint32_t slot) {
+            return CharacterControllerHandle{expected.sceneGeneration, expected.identity, {slot, impl.controllerGenerations[slot]}};
+        };
+        for (std::uint32_t slot = 0; slot < impl.controllerGenerations.size(); ++slot) {
+            if (const auto *record = impl.controllers.TryResolve(handle(slot))) {
+                if (auto valid = CheckTranslatedPublication(*record, delta); valid.HasError())
+                    return valid;
+            }
+        }
+
+        // All records are pinned under the same registry lock through this infallible pass.
+        for (std::uint32_t slot = 0; slot < impl.controllerGenerations.size(); ++slot) {
+            const auto controller = handle(slot);
+            if (impl.controllers.TryResolve(controller))
+                TranslatePublication(*impl.controllers.ResolveMutable(controller).Value(), delta);
+        }
+        impl.debug.RebaseCommitted(delta);
+        impl.fastPath.RebasePublishedContacts(delta);
+        impl.descriptor.originGeneration = origin;
+        impl.descriptor.physicsSnapshotRevision = revision;
+        return Result<void>::Success();
+    }
+
     /** @copydoc CharacterWorld::RefreshPhysicsSnapshot */
     Result<void> CharacterWorld::RefreshPhysicsSnapshot(const Physics::PhysicsWorldId world, const std::uint64_t revision) {
         if (const auto ready = Detail::RequirePlacementMutation(*impl_); ready.HasError())

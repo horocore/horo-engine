@@ -174,6 +174,61 @@ TEST_CASE("Save operation arbiter reports active conflicts while coalescing the 
     CHECK(rejected.ErrorValue().message.find("46") != std::string::npos);
 }
 
+TEST_CASE("Autosave trigger storms never replace selected work before its first phase", "[unit][runtime][save][arbiter]") {
+    using enum SaveArbiterConflictPolicy;
+    const auto request = [](const OperationId id, const SaveArbiterConflictPolicy conflict) {
+        return Request(id, SaveOperationKind::Save, 1, SaveArbiterPriority::Background, conflict, SavePolicyMode::Auto);
+    };
+    std::size_t completions{};
+    const auto completed = [&completions](const SaveOperationSnapshot &) {
+        ++completions;
+    };
+    auto arbiter = Arbiter(3);
+    const auto active = Admit(arbiter, request(1, Queue));
+    REQUIRE(active.handle.OnCompletion(completed).HasValue());
+    REQUIRE(arbiter.StartNext());
+    CHECK(arbiter.QueuedCount() == 0);
+
+    auto pending = Admit(arbiter, request(2, CoalesceEquivalent));
+    REQUIRE(pending.disposition == SaveArbiterAdmissionDisposition::Accepted);
+    REQUIRE(pending.handle.OnCompletion(completed).HasValue());
+    constexpr OperationId replacements = 1'024;
+    for (OperationId id = 3; id <= replacements + 2; ++id) {
+        const auto previous = pending.handle.Id();
+        pending = Admit(arbiter, request(id, ReplaceQueuedEquivalent));
+        REQUIRE(pending.replacedOperation == previous);
+        REQUIRE(pending.handle.OnCompletion(completed).HasValue());
+        REQUIRE(arbiter.Acknowledge(previous));
+        REQUIRE(arbiter.ActiveOperation() == 1);
+        REQUIRE(arbiter.QueuedCount() == 1);
+        REQUIRE(completions == id - 2);
+    }
+
+    REQUIRE(arbiter.BeginShutdown().HasValue());
+    REQUIRE(arbiter.BeginShutdown().HasValue());
+    CHECK(completions == replacements + 1);
+    CHECK(arbiter.QueuedCount() == 0);
+    CHECK(pending.handle.Snapshot()->state == SaveOperationState::Cancelled);
+    CHECK_FALSE(active.handle.Snapshot()->IsTerminal());
+    REQUIRE(arbiter.ObserveCancellation(1).HasValue());
+    CHECK(active.handle.Snapshot()->state == SaveOperationState::Cancelled);
+    CHECK(completions == replacements + 2);
+    CHECK_FALSE(arbiter.ActiveOperation());
+}
+
+TEST_CASE("A rejected replacement leaves the bounded save queue intact", "[unit][runtime][save][arbiter]") {
+    auto arbiter = Arbiter(1);
+    const auto original = Admit(arbiter, Request(1));
+    const auto replacement = arbiter.Admit(Request(2, SaveOperationKind::Save, 1, SaveArbiterPriority::Normal,
+                                                   SaveArbiterConflictPolicy::ReplaceQueuedEquivalent));
+    REQUIRE(replacement.HasError());
+    RequireError(replacement.ErrorValue(), SaveErrors::ArbiterCapacityExceeded);
+    CHECK_FALSE(original.handle.Snapshot()->cancellationRequested);
+    CHECK(arbiter.QueuedCount() == 1);
+    REQUIRE(arbiter.StartNext());
+    CHECK(arbiter.ActiveOperation() == 1);
+}
+
 TEST_CASE("Save arbiter polls precommit cancellation without changing postcommit ownership", "[unit][runtime][save][arbiter]") {
     auto arbiter = Arbiter();
     CHECK(arbiter.PollCancellation(101).HasError());

@@ -30,10 +30,41 @@ text and focus evidence through graph reload/shutdown. Extraction without a grap
 remains available for noninteractive semantic consumers; it has no focus-order or
 audience evidence. Mixing it with graph publication cancels prior scoped speech.
 
+`UiAccessibilityActionRequest` ends with optional `audience` and `activeModal` fields.
+Rebuild clients and adapters. When forming a request, copy the presented
+snapshot's `FocusOwner()->scope` if it has a focus owner. Leave the field empty
+only for snapshots without a focus graph. A shared focus layer still has a
+scope even when it has no individual player. The UI owner rejects mismatched
+or missing scope as stale, including when both audiences share every node ID
+and revision. Copy `FocusState()->activeModal` from the presented snapshot when a focus
+graph exists. Leave it empty outside a modal. Reopening the same dialog creates
+a new activation even if an extractor replacement reuses the element and
+semantic revisions. Never fill either field from the destination at dequeue time.
+
 `UiFocusSnapshot` now includes `modalRoot`. Code manually constructing an active
 modal snapshot must supply the matching root target; obtain snapshots from the
 graph to preserve its invariants. `UiFocusGraph::Order` preflights output capacity
 and leaves the destination unchanged on failure.
+
+On a change of document, tree, audience or modal activation the publisher
+reports the new owner's current focus before announcement previews. A
+`Focus` record with equal previous and current node IDs delivers focus to
+the new owner. Consumers should preserve this record when processing deltas.
+
+## Matching a presentation
+
+Apply the original presentation receipt to the host's view tracker before
+submitting semantics. Use `publisher.MatchesPresentation(snapshot, receipt, presented)`
+with that tracker and the same unmodified receipt. The check requires the
+exact adopted snapshot lease and the current successful receipt for the
+same view, canvas, render revision and interaction. A later failed or skipped
+frame invalidates the previous receipt even if the interaction did not change.
+The host owns view selection, delivery generation and callback retirement.
+Checking a receipt neither advances the view nor acknowledges speech.
+
+The test-only recording bridge copies a bounded prefix into owned storage
+and exposes completions only after an explicit dispatch step. Its unavailable
+capability keeps these tests separate from native assistive technology results.
 
 ## Delivery migration
 

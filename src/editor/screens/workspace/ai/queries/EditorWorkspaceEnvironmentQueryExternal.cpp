@@ -1,16 +1,16 @@
+#include "EnvironmentQueryWorkspaceIntents.h"
 #include "EnvironmentQueryWorkspaceSource.h"
 #include "EnvironmentQueryWorkspaceState.h"
-#include "Horo/Assets/AssetCookInputSnapshot.h"
-#include "Horo/Assets/AssetRegistry.h"
-
-#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
-#include "EnvironmentQueryWorkspaceIntents.h"
-#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
+#include "Horo/Assets/AssetCookInputSnapshot.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "editor/document/AuthoringSourceMerge.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 
+#include <algorithm>
 #include <limits>
 #include <tuple>
 
@@ -38,6 +38,7 @@ namespace Horo::Editor {
             merged.stages.reserve(stages->size());
             for (const auto &entry : *stages)
                 merged.stages.push_back(*entry.second);
+            std::ranges::sort(merged.stages, {}, &AI::QueryAssetStage::executionOrder);
             return AI::EnvironmentQueryAsset::Capture(merged);
         }
     }  // namespace

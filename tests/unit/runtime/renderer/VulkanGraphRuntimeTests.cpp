@@ -25,7 +25,15 @@ namespace {
         const auto scenario =
             GENERATE(Crop::Valid, Crop::Outside, Crop::Oversized, Crop::WrongStaging, Crop::LoadWithoutClear, Crop::AliasedStaging);
         CAPTURE(static_cast<int>(scenario));
-        NativeGraphFixture fixture;
+        const auto shaderFree = GENERATE(false, true);
+        CAPTURE(shaderFree);
+        NativeGraphFixture fixture{false, false, shaderFree};
+        if (shaderFree) {
+            CHECK_FALSE(fixture.graph.SupportsGraphMaterialRaster());
+            CHECK_FALSE(fixture.graph.SupportsNativeReconstruction());
+            CHECK_FALSE(fixture.graph.SupportsVfxGpu());
+            CHECK_FALSE(fixture.graph.MultiviewSupport().indexedShaders);
+        }
         const RenderTextureDescriptor colorDescriptor{.extent = {8, 6},
                                                       .usage = RenderTextureUsage::RenderAttachment | RenderTextureUsage::CopySource};
         const auto colorCost = Take(fixture.resources.QueryTextureMemoryCost(colorDescriptor));

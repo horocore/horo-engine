@@ -184,6 +184,25 @@ namespace Horo::Prefab::MetricTest {
         }
     }  // namespace
 
+    TEST_CASE("Prefab cook metrics distinguish dependency closure overflow from failure", "[prefab][prefab-metrics]") {
+        Recorder recorder;
+        Sources sources{recorder.handles};
+        const auto resolver = sources.Resolver(recorder.handles);
+        const auto registry = sources.registry.Snapshot();
+        const auto target = AssetCookTargetId::Parse("linux-x64").Value();
+        PrefabTemplateCookOptions options{};
+        options.resourceLimits.maximumAssets = 0;
+        const auto rejected = CookPrefabTemplate(resolver, registry, Test::Asset(2), {}, target, Limits(), options);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::DependencyClosureCapacityExceeded.code.Value());
+        options.resourceLimits.maximumAssets = 1;
+        REQUIRE(CookPrefabTemplate(resolver, registry, Test::Asset(2), {}, target, Limits(), options).HasValue());
+        recorder.Flush();
+        CHECK(recorder.sink->Attempts(PrefabMetricPhase::Cook, PrefabMetricOutcome::Overflow) == 1);
+        CHECK(recorder.sink->Attempts(PrefabMetricPhase::Cook, PrefabMetricOutcome::Failed) == 0);
+        CHECK(recorder.sink->Attempts(PrefabMetricPhase::Cook, PrefabMetricOutcome::Success) == 1);
+    }
+
     TEST_CASE("Prefab metrics measure real canonical stages and external cache outcomes", "[prefab][prefab-metrics]") {
         Recorder recorder;
         Sources sources{recorder.handles};
@@ -268,6 +287,93 @@ namespace Horo::Prefab::MetricTest {
             }
         }
         CHECK(series.size() <= 54);
+    }
+
+    TEST_CASE("Oversized prefab graph inventories fail before allocating source ordering storage",
+              "[prefab][prefab-metrics][qualification][dependency]") {
+        Sources sources{PrefabMetricHandles{}};
+        const auto limits = PrefabLimitProfile::Create({.maximumObjectCount = 2,
+                                                        .maximumOverrideRecords = 1,
+                                                        .maximumConflictAndOrphanRecords = 1})
+                                .Value();
+        const auto registry = sources.registry.Snapshot();
+        const auto retained = BuildPrefabDependencyGraph(registry, sources.documents, limits);
+        REQUIRE(retained.HasValue());
+        const std::vector oversized(4096, sources.documents.front());
+        REQUIRE(oversized.size() > limits.MaximumExpansionWorkItems());
+
+        Tests::AllocationProbe::LiveMeasurement measured;
+        std::array<Tests::AllocationProbe::LiveAllocation, 64> storage{};
+        const auto rejected = [&] {
+            Tests::AllocationProbe::ScopedLiveMeasurement measurement{storage};
+            auto result = BuildPrefabDependencyGraph(registry, oversized, limits);
+            measured = measurement.Snapshot();
+            return result;
+        }();
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::WorkBudgetExceeded.code.Value());
+        REQUIRE_FALSE(measured.incomplete);
+        CHECK(measured.peakBytes < oversized.size() * sizeof(const PrefabDependencySource *));
+        CHECK(retained.Value().Nodes().size() == sources.documents.size());
+        std::cout << "prefab-graph-admission build=" << HORO_PREFAB_QUALIFICATION_BUILD_TYPE
+                  << " platform=" << HORO_PREFAB_QUALIFICATION_PLATFORM << " cache=cold sources=" << oversized.size()
+                  << " work_limit=" << limits.MaximumExpansionWorkItems() << " peak_cpp_bytes=" << measured.peakBytes << '\n';
+    }
+
+    TEST_CASE("Prefab template cook observes cancellation during resolution and final encoding",
+              "[prefab][prefab-metrics][template-cook][cancellation]") {
+        Recorder recorder{Telemetry::MetricCollectionLevel::Core};
+        Sources sources{recorder.handles};
+        const auto resolver = sources.Resolver(recorder.handles);
+        const auto registry = sources.registry.Snapshot();
+        const auto target = AssetCookTargetId::Parse("linux-x64").Value();
+        const auto limits = Limits();
+        const auto cook = [&](const CancellationToken &token) {
+            return CookPrefabTemplate(resolver, registry, Test::Asset(2), {}, target, limits, {token});
+        };
+
+        const auto interrupt = [&](const std::size_t request) {
+            CancellationSource cancellation;
+            CancelAtAllocation state{&cancellation, request};
+            const auto rejected = [&] {
+                Tests::AllocationProbe::ScopedObserver observer{CancelAtAllocation::Observe, &state};
+                return cook(cancellation.Token());
+            }();
+            REQUIRE(state.fired);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::Cancelled.code.Value());
+        };
+        SECTION("Source resolution receives the host token") {
+            interrupt(1);
+            recorder.Flush();
+            CHECK(recorder.sink->Attempts(PrefabMetricPhase::Resolve, PrefabMetricOutcome::Cancelled) == 1);
+            CHECK(recorder.sink->Attempts(PrefabMetricPhase::Cook, PrefabMetricOutcome::Cancelled) == 1);
+        }
+        SECTION("An interrupted encoder cannot return a successful template") {
+            Tests::AllocationProbe::Measurement baseline;
+            const auto accepted = [&] {
+                Tests::AllocationProbe::ScopedMeasurement measurement;
+                auto result = cook({});
+                baseline = measurement.Snapshot();
+                return result;
+            }();
+            REQUIRE(accepted.HasValue());
+            auto data = accepted.Value().Data();
+            Tests::AllocationProbe::Measurement encoding;
+            {
+                Tests::AllocationProbe::ScopedMeasurement measurement;
+                const auto encoded = CookedPrefab::Create(std::move(data), limits);
+                encoding = measurement.Snapshot();
+                REQUIRE(encoded.HasValue());
+            }
+            REQUIRE(encoding.requests > 1);
+            REQUIRE(baseline.requests > encoding.requests);
+            // Locate the middle of the final encoder pass without fixed allocation counts or timing races.
+            interrupt(baseline.requests - encoding.requests / 2);
+            const auto retry = cook({});
+            REQUIRE(retry.HasValue());
+            CHECK(std::ranges::equal(retry.Value().Bytes(), accepted.Value().Bytes()));
+        }
     }
 
     TEST_CASE("Prefab in-flight cancellation bounds cold maximum-object resolution work",

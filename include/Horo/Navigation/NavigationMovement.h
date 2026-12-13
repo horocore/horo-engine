@@ -181,7 +181,8 @@ namespace Horo::Navigation {
                                                                  const NavigationMovementObservation &current);
         /** @brief Consume published results, revalidate authority/path, repath and produce bounded movement intent.
          * @param current Fresh observation at a strictly advancing owner tick (first update may equal acceptance tick).
-         * @return Intent or descriptor error; on error the host must submit zero desired motion.
+         * @return Intent or typed error. On error the host must submit zero desired motion.
+         * @details If the operation can continue, a stale topology observation leaves the tick available for a current one.
          */
         [[nodiscard]] Result<NavigationMovementIntent> Update(const NavigationMovementObservation &current);
         /** @brief Invalidate motion/corridor history after teleport or Character incarnation replacement.
@@ -268,8 +269,11 @@ namespace Horo::Navigation {
         /** @brief Validate agent, Scene/world and target identities without replacing the current operation. */
         [[nodiscard]] Result<void> ValidateStartIdentity(const NavigationMovementRequest &request,
                                                          const NavigationMovementObservation &current) const;
-        /** @brief Check live registry and Scene/world authority, terminating revoked operations. */
-        [[nodiscard]] bool CheckAuthority(const NavigationMovementObservation &current);
+        /** @brief Check the live registry and world topology.
+         * @return Whether movement remains authorized. Revoked operations terminate. Stale topology observations return
+         * a typed error without changing the operation.
+         */
+        [[nodiscard]] Result<bool> CheckAuthority(const NavigationMovementObservation &current);
         /** @brief Observe the exact live target incarnation and advance its movement revision. */
         [[nodiscard]] bool ObserveTarget(const NavigationMovementObservation &current);
         /** @brief Retain cancellation until the coordinator transfers its terminal record. */

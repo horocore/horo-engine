@@ -37,6 +37,7 @@ set(HORO_FOUNDATION_HOST_SOURCES
     foundation/diagnostics/DiagnosticBundle.cpp
     foundation/diagnostics/DiagnosticBundleErrors.cpp
     foundation/text/String.cpp
+    foundation/time/SteadyClock.cpp
     foundation/diagnostics/BuildOutputStore.cpp
     foundation/jobs/JobSystem.cpp
     foundation/jobs/JobAdmission.cpp

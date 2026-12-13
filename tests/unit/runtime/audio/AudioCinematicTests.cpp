@@ -1,0 +1,211 @@
+#include "AudioFrontendTestFixture.h"
+
+#include <catch2/catch_approx.hpp>
+
+namespace Horo::Tests::VoiceRenderFixture {
+    namespace {
+        using Intent = AudioCinematicIntent;
+        using Disposition = AudioFrontendOperationDisposition;
+        constexpr AudioCinematicLane dialogue{1, 2, 3, 4, 5, AudioCinematicKind::Dialogue};
+
+        AudioClockExpectation Expected(const std::uint64_t generation = 1) {
+            return {Owner, Scope.epoch, 1, 1, 7, generation};
+        }
+
+        AudioClockCorrelationSnapshot Clock(const std::uint64_t generation, const std::uint64_t frame) {
+            return {{Owner, Scope.epoch, 1, 1, frame, 48000, {1, 1000}}, 7, generation, 0, 0, 100'000'000};
+        }
+
+        struct Cinema {
+            PreviewRig rig;
+
+            Cinema() {
+                REQUIRE(rig.frontend->BindCinematic(dialogue, Expected()).HasValue());
+                rig.Activate();
+            }
+
+            auto Submit(const AudioCinematicRequest &request) {
+                return rig.frontend->ScheduleCinematic(request, Clock(request.generation, rig.output->null->SampleFrame()));
+            }
+
+            std::uint64_t Stage(const AudioCinematicRequest &request) {
+                const auto admitted = Submit(request);
+                REQUIRE(admitted.HasValue());
+                REQUIRE(admitted.Value().status == AudioCommandStagingStatus::Ok);
+                REQUIRE(rig.frontend->Pump({1, 1'000'000'000}).HasValue());
+                return admitted.Value().sequence;
+            }
+
+            void Render() {
+                REQUIRE(rig.frontend->Pump({1, 1'000'000'000}).HasValue());
+                const auto before = AllocationProbe::Count();
+                const auto frees = AllocationProbe::FreeCount();
+                const auto result = rig.output->null->AdvanceCallback();
+                const auto after = AllocationProbe::Count();
+                const auto freed = AllocationProbe::FreeCount();
+                REQUIRE(result.HasValue());
+                REQUIRE(after == before);
+                REQUIRE(freed == frees);
+            }
+
+            void Expect(const std::uint64_t sequence, const Disposition disposition = Disposition::Applied) {
+                std::array<AudioFrontendOperationResult, 1> result;
+                REQUIRE(rig.frontend->DrainTransportResults(result) == 1);
+                CHECK(result.front().acceptedSequence == sequence);
+                CHECK(result.front().disposition == disposition);
+            }
+
+            void Run(const AudioCinematicRequest &request) {
+                const auto id = Stage(request);
+                Render();
+                Expect(id);
+            }
+        };
+
+        TEST_CASE("Cinematic scrub cancels a callback-retained start and gates dialogue until acknowledged preroll",
+                  "[audio][frontend][cinematic]") {
+            Cinema c;
+            std::fill_n(c.rig.samples.pcm.begin(), 48, 0.125F);
+            REQUIRE(c.rig.frontend->Transport({c.rig.frontend->Snapshot().voice, AudioVoiceControl::Start}).HasError());
+            const auto future = c.Stage({dialogue, 1, 1, 1, Intent::Play, 1'000'000});
+            c.Render();
+            CHECK(c.rig.output->left[8] == 0);
+            REQUIRE(c.rig.frontend->Snapshot().pendingOperations == 1);
+            const auto hold = c.Stage({dialogue, 2, 2, 1, Intent::Scrub});
+            CHECK(c.Submit({dialogue, 2, 2, 2, Intent::Preroll}).HasError());
+            c.Render();
+            c.Expect(future, Disposition::Cancelled);
+            c.Expect(hold);
+            CHECK(c.Submit({dialogue, 2, 2, 2, Intent::Play}).HasError());
+            const auto position = c.Stage({dialogue, 2, 2, 2, Intent::Preroll, 0, 1'000'000});
+            c.Render();
+            CHECK(c.rig.output->left[8] == 0);
+            CHECK(c.Submit({dialogue, 2, 2, 3, Intent::Play}).HasError());
+            c.Expect(position);
+            c.Run({dialogue, 2, 2, 3, Intent::Play});
+            CHECK(c.rig.output->left[8] == Catch::Approx(std::sqrt(0.5F)));
+            CHECK(c.Submit({dialogue, 2, 1, 4, Intent::Play}).HasError());
+            CHECK(c.Submit({dialogue, 2, 2, 3, Intent::Play}).HasError());
+        }
+
+        TEST_CASE("Cinematic seek discards an already published pause and fails closed on unsupported media positions",
+                  "[audio][frontend][cinematic]") {
+            Cinema c;
+            c.Run({dialogue, 1, 1, 1, Intent::Play});
+            const auto pause = c.Stage({dialogue, 2, 1, 2, Intent::Pause, 1'000'000});
+            const auto seek = c.Stage({dialogue, 3, 2, 1, Intent::Seek});
+            c.Render();
+            c.Expect(pause, Disposition::Cancelled);
+            c.Expect(seek);
+            CHECK(c.rig.output->left[8] == 0);
+            const auto bad = c.Stage({dialogue, 3, 2, 2, Intent::Preroll, 0, 100'000'000});
+            c.Render();
+            c.Expect(bad, Disposition::Rejected);
+            CHECK(c.Submit({dialogue, 4, 2, 3, Intent::Play}).HasError());
+            c.Run({dialogue, 3, 2, 3, Intent::Preroll, 0, 2'000'000});
+            c.Run({dialogue, 3, 2, 4, Intent::Loop, 0, 1'000'000, 3'000'000});
+            c.Run({dialogue, 3, 2, 5, Intent::Play});
+            CHECK(c.rig.output->left[8] > 0);
+            c.Run({dialogue, 3, 2, 6, Intent::Pause});
+            CHECK(c.rig.output->left[8] == 0);
+            c.Run({dialogue, 3, 2, 7, Intent::Play});
+            CHECK(c.rig.output->left[8] > 0);
+            c.Run({dialogue, 3, 2, 8, Intent::Cut});
+            CHECK(c.rig.output->left[8] == 0);
+        }
+
+        TEST_CASE("Cinematic frontend preserves equal-frame order and rejects stale or non-boundary keys",
+                  "[audio][frontend][cinematic]") {
+            Cinema c;
+            auto replaced = dialogue;
+            ++replaced.revision;
+            CHECK(c.Submit({replaced, 3, 1, 1, Intent::Play}).HasError());
+            CHECK(c.Submit({dialogue, 3, 1, 1, Intent::Play, 101'000'000}).HasError());
+            CHECK(c.Submit({dialogue, 3, 1, 1, Intent::Play, 100'000}).HasError());
+            const auto position = c.Stage({dialogue, 3, 1, 1, Intent::Loop, 1'000'000, 0, 1'000'000});
+            const auto play = c.Stage({dialogue, 4, 1, 2, Intent::Play, 1'000'000});
+            CHECK(c.Submit({dialogue, 5, 1, 3, Intent::Pause}).HasError());
+            for (int i = 0; i < 3; ++i) {
+                c.Render();
+                CHECK(c.rig.output->left[8] == 0);
+            }
+            c.Render();
+            c.Expect(position);
+            c.Expect(play);
+            CHECK(c.rig.output->left[8] > 0);
+        }
+
+        TEST_CASE("Cinematic scrub fences obsolete work even when ingress is full and requires hold retry",
+                  "[audio][frontend][cinematic]") {
+            Cinema c;
+            c.Render();
+            std::array<std::uint64_t, 3> accepted{};
+            for (std::size_t index = 0; index < accepted.size(); ++index) {
+                const auto admitted = c.Submit({dialogue, 1, 1, index + 1, Intent::Play});
+                REQUIRE(admitted.HasValue());
+                REQUIRE(admitted.Value().status == AudioCommandStagingStatus::Ok);
+                accepted[index] = admitted.Value().sequence;
+            }
+            const auto retry = c.Submit({dialogue, 2, 2, 1, Intent::Scrub});
+            REQUIRE(retry.HasValue());
+            CHECK(retry.Value().status == AudioCommandStagingStatus::OrdinaryFull);
+            CHECK(c.Submit({dialogue, 1, 1, 4, Intent::Play}).HasError());
+            CHECK(c.Submit({dialogue, 2, 2, 2, Intent::Preroll}).HasError());
+            c.Render();
+            CHECK(c.rig.output->left[8] == 0);
+            for (const auto id : accepted)
+                c.Expect(id, Disposition::Cancelled);
+            c.Run({dialogue, 2, 2, 1, Intent::Scrub});
+            c.Run({dialogue, 2, 2, 2, Intent::Preroll});
+            c.Run({dialogue, 2, 2, 3, Intent::Play});
+            CHECK(c.rig.output->left[8] > 0);
+        }
+
+        TEST_CASE("Cinematic late playback rejects missed callback and seek replaces a pending future cut",
+                  "[audio][frontend][cinematic]") {
+            Cinema c;
+            const auto late = c.Submit({dialogue, 2, 1, 1, Intent::Play});
+            REQUIRE(late.HasValue());
+            REQUIRE(c.rig.output->null->AdvanceCallback().HasValue());
+            c.Render();
+            c.Expect(late.Value().sequence, Disposition::Rejected);
+            CHECK(c.rig.output->left[8] == 0);
+            const auto cut = c.Stage({dialogue, 2, 1, 2, Intent::Cut, 1'000'000});
+            const auto seek = c.Stage({dialogue, 3, 2, 1, Intent::Seek});
+            c.Render();
+            c.Expect(cut, Disposition::Cancelled);
+            c.Expect(seek);
+        }
+
+        TEST_CASE("Closing a cinematic frontend retires deferred work without another rendering callback",
+                  "[audio][frontend][cinematic]") {
+            Cinema c;
+            const auto future = c.Stage({dialogue, 1, 1, 1, Intent::Play, 1'000'000});
+            c.Render();
+            c.rig.Retire();
+            CHECK(c.rig.frontend->Snapshot().phase == AudioFrontendPhase::Closed);
+            c.Expect(future, Disposition::Cancelled);
+            CHECK(c.rig.frontend->Snapshot().pendingOperations == 0);
+        }
+
+        TEST_CASE("Cinematic offline handoff retains source-time loop boundaries independently of export rate",
+                  "[audio][frontend][cinematic]") {
+            for (const auto kind : {AudioCinematicKind::Stem, AudioCinematicKind::Cue, AudioCinematicKind::Dialogue}) {
+                auto lane = dialogue;
+                lane.kind = kind;
+                AudioCinematicRequest key{lane, 9, 1, 1, Intent::Loop, 30'000'000, 10'000'000, 20'000'000};
+                const auto event = AudioFrontend::PrepareCinematicEvent(key, Clock(1, 0), Expected(), 44'100);
+                REQUIRE(event.HasValue());
+                CHECK(event.Value().sampleFrame == 1440);
+                CHECK(event.Value().request.lane == lane);
+                CHECK(event.Value().loop.begin == 441);
+                CHECK(event.Value().loop.end == 882);
+                CHECK(AudioFrontend::PrepareCinematicEvent(key, Clock(2, 0), Expected(), 44'100).HasError());
+                key.loopEndNanoseconds = key.positionNanoseconds + 1;
+                CHECK(AudioFrontend::PrepareCinematicEvent(key, Clock(1, 0), Expected(), 44'100).HasError());
+                key.loopEndNanoseconds = std::numeric_limits<std::uint64_t>::max();
+                CHECK(AudioFrontend::PrepareCinematicEvent(key, Clock(1, 0), Expected(), 44'100).HasError());
+            }
+        }
+    }  // namespace
+}  // namespace Horo::Tests::VoiceRenderFixture

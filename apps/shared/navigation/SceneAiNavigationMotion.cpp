@@ -10,6 +10,25 @@
 namespace Horo::Application::Internal {
     namespace Nav = Navigation;
 
+    namespace {
+        /** @brief Contains a host-selected Crowd solver fault within its prepared actor operation. */
+        Result<Nav::NavigationAvoidanceOutcome> SolveAvoidance(Nav::INavigationCrowdBackend &solver,
+                                                               const Nav::NavigationCrowdSnapshot &capture,
+                                                               const Nav::NavigationAvoidanceRequest &request) {
+            using Outcome = Result<Nav::NavigationAvoidanceOutcome>;
+            const auto failure = [](const ErrorCodeDescriptor &error) {
+                return Outcome::Failure({.code = error.code, .domain = error.domain, .severity = error.defaultSeverity});
+            };
+            try {
+                return solver.Solve(capture, request);
+            } catch (const std::bad_alloc &) {
+                return failure(Nav::NavigationErrors::CapacityExceeded);
+            } catch (...) {
+                return failure(Nav::NavigationErrors::ProviderFailed);
+            }
+        }
+    }  // namespace
+
     /** @copydoc SceneAiNavigationMotion::SceneAiNavigationMotion */
     SceneAiNavigationMotion::SceneAiNavigationMotion(AI::AiNavigationMovementTask task, Nav::NavigationVelocityPipeline &velocity,
                                                      Nav::NavigationCharacterAdapter &character) noexcept
@@ -33,7 +52,7 @@ namespace Horo::Application::Internal {
         const auto &prepared = *work.Value();
         using Clock = std::chrono::steady_clock;
         const auto start = longestSolveNanoseconds ? Clock::now() : Clock::time_point{};
-        auto outcome = solver.Solve(capture, prepared.request);
+        auto outcome = SolveAvoidance(solver, capture, prepared.request);
         if (longestSolveNanoseconds) {
             const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
             if (elapsed > 0)

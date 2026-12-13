@@ -1,34 +1,52 @@
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatch.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "../../../apps/HoroEditor/app/EditorLocalAgentPatchCheckpoint.h"
+#include "../../support/GatedFailedReviewBuild.h"
+#include "../../support/NativePublicationFiles.h"
 #include "../../support/SourceReviewTestWorkspace.h"
 #include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Application/GameplayTestService.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 #include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Platform.h"
-#include "Horo/Platform/ExternalProcess.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/source/EditorSourceReviewCommands.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
-#include <condition_variable>
 #include <fstream>
 #include <iterator>
-#include <mutex>
 #include <thread>
 
 namespace {
     using namespace Horo;
     using namespace Horo::Editor;
     using namespace Horo::Editor::Proposals;
+    using Horo::TestSupport::GatedFailedReviewBuild;
     using Horo::TestSupport::SourceReviewTestWorkspace;
+
+    /** @brief Cancels the replacement after durable staging, before publication of the new decisions. */
+    struct CancelStagedCheckpoint final : TestSupport::NativePublicationFiles {
+        CancellationSource stop;
+        std::filesystem::path staged;
+
+        Result<void> WritePrivateDurable(const std::filesystem::path &path, std::span<const std::byte> bytes, bool &created,
+                                         std::filesystem::perms permissions) override {
+            auto result = native.WritePrivateDurable(path, bytes, created, permissions);
+            if (result.HasValue()) {
+                staged = path;
+                stop.RequestCancellation();
+            }
+            return result;
+        }
+    };
 
     TEST_CASE("Recovered multi-file reviews apply only the approved text", "[editor][source][review][history]") {
         SourceReviewTestWorkspace workspace;
@@ -48,12 +66,31 @@ namespace {
         REQUIRE(SaveEditorPatchCheckpoint(workspace.files, root, {review.proposal, review.decisions, review.offeredPaths}, lifetime)
                     .HasValue());
 
+        const bool cancelReplacement = GENERATE(false, true);
+        CAPTURE(cancelReplacement);
+        if (cancelReplacement) {
+            CancelStagedCheckpoint interrupted;
+            ReviewDecisions replacement{review.proposal};
+            REQUIRE(replacement.Decide(*review.plan, {}, ReviewChoice::Accept).HasValue());
+            const auto saved =
+                SaveEditorPatchCheckpoint(interrupted, root, {review.proposal, replacement, review.offeredPaths}, interrupted.stop.Token());
+            REQUIRE(saved.HasError());
+            CHECK(saved.ErrorValue().code.Value() == Assets::AssetSourceErrors::Cancelled.code.Value());
+            REQUIRE_FALSE(interrupted.staged.empty());
+            CHECK_FALSE(std::filesystem::exists(interrupted.staged));
+            const auto current = workspace.Snapshots();
+            CHECK(current[0].SharesStateWith(original[0]));
+            CHECK(current[1].SharesStateWith(original[1]));
+        }
+
         const auto edited = workspace.documents.Edit(workspace.b.instance, {original[1].Revision(), 0, 4, "user"});
         REQUIRE(edited.HasValue());
-        auto recovered = LoadEditorPatchCheckpoint(root, workspace.policy.Project(), workspace.Snapshots(), lifetime);
+        auto recovered = LoadEditorPatchCheckpoint(root, workspace.policy.Project(), workspace.Snapshots(), lifetime, &workspace.files);
         REQUIRE(recovered.HasValue());
         REQUIRE(recovered.Value());
         const auto &restored = *recovered.Value();
+        REQUIRE(ValidateRestoredEditorPatchCheckpoint(restored).HasValue());
+        CHECK(restored.decisions.Encode() == review.decisions.Encode());
         SourceReviewCommand apply;
         REQUIRE(QueueSourceReview(workspace.policy.Project(), restored.decisions, workspace.policy, restored.plan, lifetime, apply));
         REQUIRE(workspace.Process(apply));
@@ -89,54 +126,91 @@ namespace {
         CHECK(readDisk("b.cpp") == "base");
     }
 
-    /** @brief Holds one approved native invocation until the test owner stages its source edit. */
-    class GatedFailedReviewBuild final : public IExternalProcessRunner {
-    public:
-        Result<ExternalProcessResult> Run(const ExternalProcessRequest &, const CancellationToken &cancellation) override {
-            std::unique_lock lock{mutex_};
-            cancellation_ = cancellation;
-            ++calls_;
-            changed_.notify_all();
-            changed_.wait(lock, [this] {
-                return released_;
-            });
-            if (cancellation.IsCancellationRequested())
-                return Result<ExternalProcessResult>::Success({ProcessTerminationReason::Cancelled, 1, ProcessStopCause::Cancellation});
-            return Result<ExternalProcessResult>::Success({ProcessTerminationReason::Exited, 1});
-        }
+    TEST_CASE("An occupied rename destination during checkpoint recovery invalidates the accepted move",
+              "[editor][source][review][history]") {
+        struct Files final : TestSupport::NativePublicationFiles {
+            std::filesystem::path occupant;
+            mutable bool written{};
 
-        [[nodiscard]] bool WaitForInvocation() {
-            std::unique_lock lock{mutex_};
-            return changed_.wait_for(lock, std::chrono::seconds{10}, [this] {
-                return calls_ != 0;
-            });
-        }
-
-        void Release() {
-            {
-                std::scoped_lock lock{mutex_};
-                released_ = true;
+            Result<std::optional<FileEntryInfo>> InspectEntry(const std::filesystem::path &path) const override {
+                if (!written && path.filename() == "a.cpp") {
+                    std::ofstream output{occupant, std::ios::binary};
+                    output << "external";
+                    written = static_cast<bool>(output);
+                }
+                return native.InspectEntry(path);
             }
-            changed_.notify_all();
-        }
+        };
 
-        [[nodiscard]] unsigned Calls() const {
-            std::scoped_lock lock{mutex_};
-            return calls_;
-        }
+        SourceReviewTestWorkspace workspace;
+        const auto &root = workspace.project.directory;
+        const auto lifetime = workspace.lifetime.Token();
+        const auto sources = workspace.Snapshots();
+        const std::array paths{SourceDocumentId::Parse("new.cpp").Value()};
+        const EditorPatchReviewFiles destination{paths, root, workspace.files, lifetime};
+        constexpr auto patch = R"({"version":1,"files":[{"kind":"rename","path":"a.cpp","destination":"new.cpp","hunks":[]}]})";
+        auto prepared = PrepareEditorLocalPatchReview(patch, {{sources[0]}, "test", 1}, workspace.policy.Project(), 1, &destination);
+        REQUIRE(prepared.HasValue());
+        auto review = std::move(prepared).Value();
+        REQUIRE(review.decisions.Decide(*review.plan, {}, ReviewChoice::Accept).HasValue());
+        REQUIRE(SaveEditorPatchCheckpoint(workspace.files, root, {review.proposal, review.decisions, review.offeredPaths}, lifetime)
+                    .HasValue());
 
-        [[nodiscard]] bool CancellationRequested() const {
-            std::scoped_lock lock{mutex_};
-            return cancellation_.IsCancellationRequested();
-        }
+        Files files;
+        files.occupant = root / GENERATE("new.cpp", "New.cpp");
+        const auto blocked = LoadEditorPatchCheckpoint(root, workspace.policy.Project(), sources, lifetime, &files);
+        REQUIRE(files.written);
+        REQUIRE(blocked.HasError());
+        CHECK(blocked.ErrorValue().code.Value() == Errors::StaleBase.code.Value());
+        CHECK(sources[0].IsCurrent());
+        CHECK(std::filesystem::file_size(files.occupant) == 8);
+        REQUIRE(std::filesystem::remove(files.occupant));
+        const auto retry = LoadEditorPatchCheckpoint(root, workspace.policy.Project(), sources, lifetime, &workspace.files);
+        REQUIRE(retry.HasValue());
+        REQUIRE(retry.Value());
+        CHECK(retry.Value()->decisions.Encode() == review.decisions.Encode());
+    }
 
-    private:
-        mutable std::mutex mutex_;
-        std::condition_variable changed_;
-        CancellationToken cancellation_;
-        unsigned calls_{};
-        bool released_{};
-    };
+    TEST_CASE("Restoring a structural review respects drafts opened after the checkpoint", "[editor][source][review][history]") {
+        SourceReviewTestWorkspace workspace;
+        const auto original = workspace.Snapshots();
+        const auto &root = workspace.project.directory;
+        const auto lifetime = workspace.lifetime.Token();
+        const std::array paths{SourceDocumentId::Parse("new.cpp").Value()};
+        const EditorPatchReviewFiles destination{paths, root, workspace.files, lifetime};
+        const auto patch = GENERATE(R"({"version":1,"files":[{"kind":"create","path":"new.cpp","text":"generated"}]})",
+                                    R"({"version":1,"files":[{"kind":"rename","path":"a.cpp","destination":"new.cpp","hunks":[]}]})");
+        auto offered = PrepareEditorLocalPatchReview(patch, {{original[0]}, "test", 1}, workspace.policy.Project(), 1, &destination);
+        REQUIRE(offered.HasValue());
+        auto review = std::move(offered).Value();
+        REQUIRE(review.decisions.Decide(*review.plan, {}, ReviewChoice::Accept).HasValue());
+        REQUIRE(SaveEditorPatchCheckpoint(workspace.files, root, {review.proposal, review.decisions, review.offeredPaths}, lifetime)
+                    .HasValue());
+
+        const auto directory = root / "new.cpp";
+        REQUIRE(std::filesystem::create_directory(directory));
+        const auto identity = workspace.project.Identity("new.cpp/user.cpp", 3);
+        const auto draft = workspace.documents.StageNew(identity, directory / "user.cpp", "private draft");
+        REQUIRE(draft.HasValue());
+        REQUIRE(std::filesystem::remove(directory));
+        const std::array sources{original[0], original[1], draft.Value()};
+        const auto blocked = LoadEditorPatchCheckpoint(root, workspace.policy.Project(), sources, lifetime, &workspace.files);
+        REQUIRE(blocked.HasError());
+        CHECK(blocked.ErrorValue().code.Value() == Errors::StaleBase.code.Value());
+        CHECK(draft.Value().IsCurrent());
+        CHECK(draft.Value().Text() == "private draft");
+        CHECK_FALSE(std::filesystem::exists(directory));
+
+        REQUIRE(workspace.documents.Close(identity.instance).HasValue());
+        const auto retry = LoadEditorPatchCheckpoint(root, workspace.policy.Project(), workspace.Snapshots(), lifetime, &workspace.files);
+        REQUIRE(retry.HasValue());
+        REQUIRE(retry.Value());
+        CHECK(retry.Value()->decisions.Encode() == review.decisions.Encode());
+        CHECK(retry.Value()->offeredPaths == review.offeredPaths);
+        CHECK(original[0].IsCurrent());
+        CHECK(original[1].IsCurrent());
+        CHECK_FALSE(std::filesystem::exists(directory));
+    }
 
     /** @brief Drives the production workspace commands with isolated application service owners. */
     struct ReviewBuildWorkspace final {
@@ -166,7 +240,7 @@ namespace {
         EditorWorkspaceViewCommandData ApplyReview(
             const std::string_view patch =
                 R"({"version":1,"files":[{"kind":"edit","path":"source.cpp","hunks":[{"offset":12,"before":"1","after":"2"}]}]})",
-            const EditorPatchDestination *destination = nullptr, const Validation expected = Validation::SaveRequired) {
+            const EditorPatchReviewFiles *destination = nullptr, const Validation expected = Validation::SaveRequired) {
             workspace->ProcessCommand(
                 {.command = Command::OpenSourceFile,
                  .sourceOpenRequest = SourceOpenRequest{.path = project.directory / "source.cpp", .mode = SourceOpenMode::EmbeddedOnly}});
@@ -321,17 +395,16 @@ namespace {
         const auto original = fixture.project.directory / "source.cpp";
         REQUIRE(std::filesystem::create_directory(fixture.project.directory / "nested"));
         const auto renamed = fixture.project.directory / "nested/renamed.cpp";
-        const EditorPatchDestination destination{SourceDocumentId::Parse("nested/renamed.cpp").Value(), fixture.project.directory,
-                                                 fixture.files, fixture.lifetime.Token()};
-        REQUIRE(ObserveSourceDestination(destination.path, destination.root, destination.files, destination.stop) ==
-                SourcePathState::Absent);
+        const std::array paths{SourceDocumentId::Parse("nested/renamed.cpp").Value()};
+        const EditorPatchReviewFiles destination{paths, fixture.project.directory, fixture.files, fixture.lifetime.Token()};
+        REQUIRE(ObserveSourceDestination(paths.front(), destination.root, destination.files, destination.stop) == SourcePathState::Absent);
         constexpr auto patch =
             R"({"version":1,"files":[{"kind":"rename","path":"source.cpp","destination":"nested/renamed.cpp","hunks":[]}]})";
         auto approved = fixture.ApplyReview(patch, &destination, Validation::Ready);
         REQUIRE(workspace.ReadSourceReviewStatus().disposition == SourceReviewDisposition::Saved);
         REQUIRE_FALSE(std::filesystem::exists(original));
         const auto renamedSource = workspace.ViewModel().Source().documents.front();
-        REQUIRE(renamedSource.Identity().key.source == destination.path);
+        REQUIRE(renamedSource.Identity().key.source == paths.front());
         REQUIRE_FALSE(renamedSource.Dirty());
         {
             std::ifstream disk(renamed, std::ios::binary);

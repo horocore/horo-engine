@@ -260,6 +260,7 @@ namespace Horo::AI {
         DecisionNodeId activeState;
         DecisionNodeId lastTransition;
         std::size_t transitions{};
+        DecisionNodeId terminalState{}; /**< Authored terminal leaf reached this step, invalid on cancellation or while running. */
     };
 
     /**
@@ -314,7 +315,12 @@ namespace Horo::AI {
                                                           const BlackboardSnapshot &blackboard,
                                                           std::span<const StateMachineEventId> events = {},
                                                           StateMachineActions *actions = nullptr);
-        /** @brief Cancels without invoking further actions. @param reason Shared cancellation cause. @return Shared disposition. */
+        /**
+         * @brief Cancels the active path without running authored actions.
+         * @param reason Shared cancellation cause.
+         * @param actions Call-scoped adapter required when the active path owns a subplan.
+         * @return Shared disposition, or a typed failure if the subplan cannot be cancelled.
+         */
         [[nodiscard]] Result<AiTaskTransitionDisposition> Cancel(AiTaskCancellationReason reason, StateMachineActions *actions = nullptr);
         /** @brief Reuses bounded storage after cancellation, with an owner-issued fresh task handle. */
         [[nodiscard]] Result<void> Restart(AiTaskOperationContext operation);
@@ -356,14 +362,16 @@ namespace Horo::AI {
                        AiTaskCancellationReason reason) noexcept;
         [[nodiscard]] Result<void> InvokePhase(const StateMachineState &state, StateMachineActionPhase phase,
                                                const BlackboardSnapshot &blackboard, std::uint64_t tick, StateMachineActions *actions);
-        [[nodiscard]] Result<bool> PreparePath(const BlackboardSnapshot &blackboard, std::uint64_t tick, StateMachineActions *actions);
-        [[nodiscard]] Result<bool> CommitTransition(const StateMachineTransition &transition, const BlackboardSnapshot &blackboard,
-                                                    std::uint64_t tick, StateMachineActions *actions);
+        [[nodiscard]] Result<DecisionNodeId> PreparePath(const BlackboardSnapshot &blackboard, std::uint64_t tick,
+                                                         StateMachineActions *actions);
+        [[nodiscard]] Result<DecisionNodeId> CommitTransition(const StateMachineTransition &transition,
+                                                              const BlackboardSnapshot &blackboard, std::uint64_t tick,
+                                                              StateMachineActions *actions);
         [[nodiscard]] Result<void> RunState(const StateMachineState &state, std::size_t index, StateMachineActionPhase phase,
                                             const BlackboardSnapshot &blackboard, std::uint64_t tick, StateMachineActions *actions);
         [[nodiscard]] Result<void> RunCall(const StateMachineState &state, std::size_t index, StateMachineActionPhase phase,
                                            const BlackboardSnapshot &blackboard, std::uint64_t tick, StateMachineActions *actions);
-        [[nodiscard]] Result<bool> FinishTerminal(StateMachineActions *actions);
+        [[nodiscard]] Result<DecisionNodeId> FinishTerminal(StateMachineActions *actions);
         [[nodiscard]] Result<bool> GuardsHold(const StateMachineTransition &transition, const BlackboardSnapshot &blackboard) const;
         [[nodiscard]] Result<const StateMachineTransition *> Select(const BlackboardSnapshot &blackboard,
                                                                     std::span<const StateMachineEventId> events) const;

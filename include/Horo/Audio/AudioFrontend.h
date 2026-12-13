@@ -4,6 +4,7 @@
  * @brief Audio-owned bounded playback and output lifecycle shared by runtime and editor preview.
  */
 
+#include "Horo/Audio/AudioCinematic.h"
 #include "Horo/Audio/AudioCommandStaging.h"
 #include "Horo/Audio/AudioDeviceNegotiation.h"
 #include "Horo/Audio/AudioDeviceTiming.h"
@@ -14,6 +15,10 @@
 #include <optional>
 
 namespace Horo::Audio {
+    class CompiledSoundGenerator;
+    class MixerRenderPlan;
+    struct MixerPlanIdentity;
+    struct MixerMeterReading;
     namespace Internal {
         struct AudioFrontendComposition;
     }
@@ -78,6 +83,7 @@ namespace Horo::Audio {
         std::optional<AudioVoiceSnapshot>
             terminalVoice{}; /**< Stable voice outcome after detached retirement; independent of transport results. */
         AudioFrontendOutputTiming outputTiming;
+        std::uint64_t mixerGeneration{}; /**< Last reconciled graph while active, zero before the first rendered block. */
     };
 
     /**
@@ -102,6 +108,16 @@ namespace Horo::Audio {
         AudioFrontend(AudioFrontend &&) = delete;
         AudioFrontend &operator=(AudioFrontend &&) = delete;
 
+        /** @brief Resolve one atomic producer request against a pinned program on control.
+         * @param plan Compiled program. @param scope Exact voice owner and scene. @param request Stable request identity.
+         * @param values Parameter and gate targets. @param target Exact clock boundary.
+         * @param batch Retain through dispatch and acknowledgement using MakeScheduledAudioBatchCommand.
+         * @return True only after validating every value and assigning the complete batch.
+         */
+        [[nodiscard]] static bool PrepareGeneratorBatch(const CompiledSoundGenerator &plan, const AudioCommandScope &scope,
+                                                         const AudioGeneratorRequest &request, std::span<const AudioGeneratorValue> values,
+                                                         AudioCommandTarget target, ScheduledAudioCommandBatch &batch) noexcept;
+
         /** @brief Starts explicit selected-output acquisition.
          * @param deadline Host monotonic deadline, in the composition's clock domain.
          * @return Success or preserved startup failure; no implicit fallback.
@@ -112,11 +128,53 @@ namespace Horo::Audio {
          * @return Success or original output/stream error; cleanup remains queryable and retryable.
          */
         [[nodiscard]] Result<void> Pump(AudioMonotonicTimestamp deadline);
+        /** @brief Reserve this prepared resident lane for cinematic commands before Start.
+         * @param lane Host-verified media and sequence identity of the prepared voice.
+         * @param clock Initial expected device clock and producer generation.
+         * @return Success, stale identity or unsupported source. Raw Transport is then disabled for this lane.
+         */
+        [[nodiscard]] Result<void> BindCinematic(const AudioCinematicLane &lane, const AudioClockExpectation &clock);
+        /** @brief Map one resolved key for an Audio-owned offline plan without changing live playback.
+         * @param request Authored sequence time and media offsets.
+         * @param correlation Bounded sequence-to-output mapping owned by the Audio adapter.
+         * @param expected Exact admitted clock identities.
+         * @param sourceRate Prepared resident media sample rate, independent of the output rate.
+         * @return Owned event or a typed rejection. The offline owner retains media and validates the export generation.
+         */
+        [[nodiscard]] static Result<AudioCinematicEvent> PrepareCinematicEvent(const AudioCinematicRequest &request,
+                                                                              const AudioClockCorrelationSnapshot &correlation,
+                                                                              const AudioClockExpectation &expected,
+                                                                              std::uint32_t sourceRate);
+        /** @brief Schedule one stable-ordered key through ordinary frontend staging and receipts.
+         * @param request Resolved lane intent. A Seek or Scrub advances the producer generation and holds at the next boundary.
+         * @param correlation Exact current epoch. Regular events require a callback boundary within this horizon.
+         * @return Admission only. A validated hold invalidates the old generation even on saturation. Retry it before
+         * continuing. Drain an applied hold, then an applied preroll, before Play. Late regular commands never run.
+         */
+        [[nodiscard]] Result<AudioCommandAdmission> ScheduleCinematic(const AudioCinematicRequest &request,
+                                                                      const AudioClockCorrelationSnapshot &correlation);
         /** @brief Admits one typed control for this lane's exact voice.
          * @param control Typed operation copied at admission; foreign voices and inactive output fail.
          * @return Exact admission or explicit retry/rejection. Application occurs on the callback.
          */
         [[nodiscard]] Result<AudioCommandAdmission> Transport(const AudioVoiceControlRequest &control);
+
+        /** @brief Stage a compatible gain/mute revision on the active output without restarting playback.
+         * @param plan Compiled candidate. Ownership transfers only on successful admission.
+         * @param current Independently pinned document and runtime identity for the candidate.
+         * @param sourceGeneration Reconciled graph against which the edit was authored.
+         * @param fadeFrames Transition length in output frames.
+         * @return Staging disposition. Pump and inspect Snapshot().mixerGeneration for completed adoption.
+         */
+        [[nodiscard]] AudioCommandAdmission PublishMixerReload(std::unique_ptr<MixerRenderPlan> &plan, const MixerPlanIdentity &current,
+                                                               std::uint64_t sourceGeneration, std::uint32_t fadeFrames) noexcept;
+
+        /** @brief Copy the latest complete 100 ms window for a reconciled mixer generation on the control thread.
+         * @param identity Pinned graph, including runtime, epoch and document revision. Retired graphs are rejected.
+         * @param output Unchanged on failure. Slow readers skip intermediate windows without blocking the callback.
+         * @return True when a matching measurement exists. A reload starts with an empty measurement history.
+         */
+        [[nodiscard]] bool ReadMixerMeter(const MixerPlanIdentity &identity, MixerMeterReading &output) const noexcept;
         /** @brief Copies and acknowledges completed operations on control, without allocation.
          * @param output Caller storage; at most 64 results are copied per call.
          * @return Number of results copied. Results remain retained on saturation; native resources

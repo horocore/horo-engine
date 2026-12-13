@@ -1,10 +1,28 @@
 #pragma once
 
 #include "Horo/Editor/ProposedChangeSet.h"
+#include "Horo/Foundation/Utf8.h"
 
 #include <algorithm>
 
 namespace Horo::Editor::Proposals::PatchDetail {
+    /** @brief Counts output bytes for disjoint original-coordinate hunks. An empty selection applies the full file. */
+    inline std::size_t SelectedSize(std::size_t bytes, std::span<const TextHunk> hunks,
+                                    std::span<const ReviewState> selection = {}) noexcept {
+        for (std::size_t index = 0; index < hunks.size(); ++index) {
+            if (selection.empty() || selection[index] == ReviewState::Accepted)
+                bytes = bytes - hunks[index].before.size() + hunks[index].after.size();
+        }
+        return bytes;
+    }
+
+    /** @brief Admits UTF-8 source text without binary control bytes. */
+    inline bool IsProposalText(const std::string_view text) noexcept {
+        return IsValidUtf8ScalarSequence(text) && std::ranges::none_of(text, [](const unsigned char byte) {
+            return byte == 127 || (byte < 32 && byte != '\t' && byte != '\r' && byte != '\n' && byte != '\f');
+        });
+    }
+
     /** @brief Folds ASCII for portable alias detection without altering canonical spellings. */
     inline char Lower(const char character) noexcept {
         return character >= 'A' && character <= 'Z' ? static_cast<char>(character + ('a' - 'A')) : character;

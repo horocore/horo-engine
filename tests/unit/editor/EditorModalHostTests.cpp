@@ -242,6 +242,59 @@ namespace {
         REQUIRE((host.InteractionScope().kind == EditorInteractionScopeKind::Workspace));
     }
 
+    TEST_CASE("A repeated child close cannot release its parent's workspace input gate", "[unit][editor][input]") {
+        Input::InputService input;
+        input.BeginFrame(1);
+        static_cast<void>(input.CommitFrame());
+        auto workspace = input.Router().PushContext(Input::InputContextId{"workspace"}, Input::InputContextKind::EditorWorkspace);
+        EditorDataBus events;
+        ModalStats parent, child;
+        EditorModalHost host(events, input.Router());
+        REQUIRE(host.OpenRoot(std::make_unique<RecordingModal>(1, parent)).HasValue());
+        host.OnUpdate(0.0F);
+        REQUIRE(host.PushChild(ModalId{1}, std::make_unique<RecordingModal>(2, child)).HasValue());
+        host.OnUpdate(0.0F);
+        child.requestCloseOnDraw = true;
+        REQUIRE(host.RequestClose(ModalId{2}, ModalCloseReason::Completed).HasValue());
+        host.Draw();
+        CHECK(child.closeCalls == 1);
+        CHECK(child.closeReason == ModalCloseReason::Completed);
+        CHECK(parent.closeCalls == 0);
+        CHECK(host.InteractionScope().modalId == ModalId{1});
+        input.BeginFrame(2);
+        static_cast<void>(input.CommitFrame());
+        CHECK_FALSE(input.Router().IsContextActive(workspace));
+    }
+
+    TEST_CASE("A pending child and parent close cannot claim the same input boundary", "[unit][editor][input]") {
+        EditorDataBus events;
+        Input::InputRouter input;
+        ModalStats parent, child;
+        EditorModalHost host(events, input);
+        REQUIRE(host.OpenRoot(std::make_unique<RecordingModal>(1, parent)).HasValue());
+        host.OnUpdate(0.0F);
+        const auto openChild = [&] { return host.PushChild(ModalId{1}, std::make_unique<RecordingModal>(2, child)); };
+        const auto closeParent = [&] { return host.RequestClose(ModalId{1}, ModalCloseReason::Cancelled); };
+        SECTION("a queued child cannot inherit a close for its parent") {
+            REQUIRE(openChild().HasValue());
+            const auto close = closeParent();
+            REQUIRE(close.HasError());
+            CHECK(close.ErrorValue().code.Value() == "editor.modal_host.busy");
+            host.Draw();
+            CHECK(host.TopModalId() == ModalId{2});
+            CHECK(child.closeCalls == 0);
+        }
+        SECTION("a closing parent cannot adopt a new child") {
+            REQUIRE(closeParent().HasValue());
+            const auto open = openChild();
+            REQUIRE(open.HasError());
+            CHECK(open.ErrorValue().code.Value() == "editor.modal_host.busy");
+            host.Draw();
+            CHECK_FALSE(host.HasOpenModal());
+            CHECK(child.openCalls == 0);
+        }
+    }
+
     TEST_CASE("Only Current Top Modal May Push A Child", "[unit][editor]") {
         EditorDataBus events;
         Input::InputRouter input;

@@ -135,7 +135,7 @@ namespace Horo::Prefab {
                 return Result<CookedPrefab>::Failure(MakeError(PrefabErrors::ResolutionStale));
             if (resources.size() > limits.Policy().maximumReferencedAssets || resources.size() > options.resourceLimits.maximumAssets)
                 return Result<CookedPrefab>::Failure(MakeError(PrefabErrors::ReferenceCountExceeded));
-            auto candidate = sources.Resolve(root, PrefabInstanceId::Create(1).Value(), limits);
+            auto candidate = sources.Resolve(root, PrefabInstanceId::Create(1).Value(), limits, options.cancellation);
             if (candidate.HasError())
                 return Result<CookedPrefab>::Failure(candidate.ErrorValue());
             auto dependencies = Dependencies(sources, registry, root, resources, target, limits, options);
@@ -145,7 +145,10 @@ namespace Horo::Prefab {
             data.rootSourceRevision = candidate.Value().Revision().rootSource;
             if (auto populated = PopulateEntities(data, candidate.Value(), sources, limits, options.cancellation); populated.HasError())
                 return Result<CookedPrefab>::Failure(populated.ErrorValue());
-            return CookedPrefab::Create(std::move(data), limits);
+            auto encoded = CookedPrefab::Create(std::move(data), limits);
+            if (encoded.HasValue() && options.cancellation.IsCancellationRequested())
+                return Result<CookedPrefab>::Failure(MakeError(PrefabErrors::Cancelled));
+            return encoded;
         }();
         if (result.HasError())
             observation.Fail(result.ErrorValue());

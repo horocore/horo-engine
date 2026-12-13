@@ -6,6 +6,7 @@
 #include "Horo/Physics/PhysicsTriangleMeshCook.h"
 
 #include <cassert>
+#include <functional>
 #include <limits>
 #include <list>
 #include <mutex>
@@ -27,7 +28,10 @@ namespace Horo::Physics {
     }  // namespace Detail
 
     namespace {
+        /** @brief Include the requested owner so a resident hit enforces the same identity as the artifact loader. */
         struct CacheKey final {
+            Assets::AssetId asset;
+            PhysicsShapeSubresourceId subresource;
             Sha256Digest cacheKey;
             Sha256Digest payload;
             PhysicsShapeCookTargetDigest target;
@@ -43,6 +47,8 @@ namespace Horo::Physics {
         struct CacheKeyHash final {
             [[nodiscard]] std::size_t operator()(const CacheKey &key) const noexcept {
                 auto hash = static_cast<std::size_t>(key.kind);
+                HashCombine(hash, Assets::AssetIdHash{}(key.asset));
+                HashCombine(hash, std::hash<std::uint64_t>{}(key.subresource.Value()));
                 for (const std::uint8_t byte : key.cacheKey.bytes)
                     HashCombine(hash, byte);
                 for (const std::uint8_t byte : key.payload.bytes)
@@ -57,7 +63,8 @@ namespace Horo::Physics {
             assert(descriptor.cacheKeyDigest.has_value());
             assert(descriptor.payloadDigest.has_value());
             assert(descriptor.target.has_value());
-            return {*descriptor.cacheKeyDigest, *descriptor.payloadDigest, *descriptor.target, descriptor.kind};
+            return {descriptor.asset,          descriptor.subresource, *descriptor.cacheKeyDigest,
+                    *descriptor.payloadDigest, *descriptor.target,     descriptor.kind};
         }
 
         [[nodiscard]] Error CacheError(const ErrorCodeDescriptor &descriptor, std::string message) {

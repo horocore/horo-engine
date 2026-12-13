@@ -262,30 +262,45 @@ namespace Horo::Application::Internal {
         auto lease = control.AcquirePause(Runtime::RuntimeSimulationPauseReason::Debugger, policy.Value());
         if (lease.HasError())
             return Result<void>::Failure(lease.ErrorValue());
+        if (const auto paused = impl_->simulator->SetPlayState(Editor::EditorPlayState::Paused); paused.HasError())
+            return paused;
         impl_->pause.emplace(std::move(lease).Value());
-        return impl_->simulator->SetPlayState(Editor::EditorPlayState::Paused);
+        return Result<void>::Success();
     }
 
     /** @copydoc SimulatorProjectWorkflow::Resume */
     Result<void> SimulatorProjectWorkflow::Resume() {
+        if (const auto resumed = impl_->simulator->SetPlayState(Editor::EditorPlayState::Playing); resumed.HasError())
+            return resumed;
         impl_->pause.reset();
         impl_->step.reset();
-        return impl_->simulator->SetPlayState(Editor::EditorPlayState::Playing);
+        return Result<void>::Success();
     }
 
     /** @copydoc SimulatorProjectWorkflow::Step */
     Result<void> SimulatorProjectWorkflow::Step() {
         if (!impl_->pause)
             return Result<void>::Failure(MakeError(XR::XRErrors::OperationIncompatible));
+        if (impl_->step) {
+            const auto previous = impl_->step->ResultValue();
+            if (previous.HasError())
+                return Result<void>::Failure(previous.ErrorValue());
+            if (previous.Value().state == Runtime::RuntimeSingleStepState::Pending)
+                return Result<void>::Failure(MakeError(XR::XRErrors::OperationIncompatible));
+        }
         auto &control = impl_->host->SimulationControl();
         const auto policy = control.ReadPolicy();
         if (policy.HasError())
             return Result<void>::Failure(policy.ErrorValue());
+        // The scheduler receipt observes committed work; releasing it cannot undo a queued step.
+        const auto view = impl_->model->Snapshot();
+        using enum XR::XRSimulatorPlayback;
+        if (!view.available || view.state.playback == Failed || view.state.playback == Stopped)
+            return Result<void>::Failure(MakeError(XR::XRErrors::OperationUnavailable));
         auto requested = control.RequestStep(policy.Value());
         if (requested.HasError())
             return Result<void>::Failure(requested.ErrorValue());
         impl_->step.emplace(std::move(requested).Value());
-        const auto view = impl_->model->Snapshot();
         return impl_->model->Apply({view.state.session.session, Editor::XRSimulatorCommandKind::Step, {}});
     }
 

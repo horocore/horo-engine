@@ -587,6 +587,16 @@ cleanup and shutdown can observe only immutable payload segments and stable capt
 provenance. No borrowed span, mutable runtime pointer or module-owned container
 allocator crosses the safe-point boundary.
 
+Large canonical record owners can migrate from eager copies to `SaveWorldSnapshot`
+without changing the archive or sink contract. Prepare the complete ordered page
+table once, then publish sorted replacements after mutation jobs join for each
+tick. Empty replacements evict pages. Recreate the owner on scene replacement.
+At the barrier, pass `Pin(context.provenance)` to `WriteImmutable` only on success.
+An unavailable generation or full pin ledger defers capture or fails it explicitly.
+The owner budgets payload bytes for all worker generations plus live and staged
+roots, with metadata independently bounded by page count and generation count.
+Workers can outlive owner shutdown and release pins by dropping detached snapshots.
+
 ### Save-safe quiescence authority
 
 `SaveCaptureBarrier` supplies the bounded SAV-005.3 owner-thread authority before
@@ -1207,6 +1217,16 @@ codecs, resolve assets, establish causality or participate in logical-state iden
 The header also records the producing `ProductSaveCompatibilityVersion` as policy
 provenance, never as a participant codec selector.
 
+### Detached delta reconstruction
+
+`SaveDeltaSnapshot` is an opt-in background model for schema 2. A caller pins
+committed catalog publications and reader-validated archives, then builds direct
+parent edges. A newly admitted full baseline is required after migration or a
+change in participant composition. Materialization checks the exact requested
+head and canonical digest. A consolidation request signals the host to obtain
+a verified full snapshot, never to persist partial replay. The model introduces
+no new disk representation or change to recovery of existing full saves.
+
 ### Content-aware semantic schema 2
 
 The content reconciliation writer emits semantic `SaveSchemaVersion` 2 while
@@ -1373,6 +1393,17 @@ overwritten by stale consent. Migration failure/cancellation only retires its st
 Unique sibling migration temporaries are not save slots and follow the same
 lease-aware cleanup/crash reconciliation.
 
+For explicit copy upgrades, the Save application adapter uses `PreviewSaveUpgrade`
+and `CommitSaveUpgrade`. The current lifecycle must already authorize reading the
+original and importing the target. An immutable preview carries only versioned route
+evidence, source identity, recovery slot, destination and work estimates. The host
+supplies a refreshed registry and the product's trusted writer at confirmation.
+The adapter re-plans before invoking transforms and checks the written record
+inventory and preserved frames. Import then verifies the archive under the product
+signature policy, rechecks catalog revision and assigns a new generation in a
+different, absent slot. The original slot remains available on every failure.
+An uncertain publication still requires reconciliation before retry.
+
 Before product 1.0, each shipped preview declares exact supported ranges and retains
 fixtures for every claimed version; compatibility is not inferred across previews.
 From product 1.0, every stable release migrates saves from at least the previous two
@@ -1425,6 +1456,16 @@ access-policy revision. Account switch/sign-out invalidates old admission before
 teardown; stale callbacks and journal work cannot publish/replay into the next user.
 Raw provider identity and personal presentation never enter save catalogs, archives,
 paths or broad diagnostics.
+
+The host calls `CloudSaveTransport::CloseSession` on its serialized owner lane
+before replacing the active binding. Supply the outgoing paired catalog for a
+conflict count. If the evidence is unavailable or foreign, retain a review
+requirement. Closing the transport leaves local slots and pending durable
+receipts intact. Hold the completion subscription until the original owner has
+settled its work. The detached callback receives the original operation ID
+without an account payload. Reconcile uncertain commits under the original
+authority. Use `ValidateLocalContinuation` only with a fresh, explicitly
+approved installation-local binding.
 
 When multi-device/cloud persistence is advertised, the backend must provide a stable
 opaque authenticated-user scope so the same platform account maps consistently on
@@ -1492,10 +1533,33 @@ only typed namespace IDs and availability. A host increments the publication rev
 for any changed row, assessment, operation or diagnostic, even when the catalog itself
 does not change.
 
+Operation rows include the producer revision and, when supplied by the host, elapsed
+monotonic milliseconds. A surface captures a `CancelIntent` only while cancellation
+is available. The host checks `ValidateCancelIntent` against its latest projection
+before asking the original operation handle to cancel. A commit can still win that
+race. Closing the view releases only its snapshot.
+
+Keep one `SaveManagerCompletionObserver` per tracked operation in the host across
+panel detach and reopen. Share its first terminal notice with the intended surface.
+Use the typed message to select localized text and the surface hint to distinguish
+a notification from an actionable modal. Recreating the observer on each redraw
+loses its delivery history.
+
 Runtime owns the command error descriptors shared by diagnostics and gameplay
 checkpoints. The catalog owns validation errors for its detached values.
 
-Queries use stable slot-identity order, bounded exact-byte filters and pages. A
+Games can open a `SaveGameBrowser` from the current projection and command host
+revision. Map directional controls to `Move` and draw each `Item` with its list
+role, focus state and localized status. Treat display names as user content.
+Pass a conflicted selection to the host for review. The browser never chooses a
+winner. Capture an intent on an explicit action and submit it through the host's
+`SaveCommands` authority. Confirm only the prompt currently on screen. Reject
+stale prompts and refresh the projection before trying again.
+
+Queries default to stable slot-identity order with bounded exact-byte filters and
+pages. Optional name, save-time and play-duration sorts use slot identity to
+break ties. On refresh use `RefreshSelection` to rediscover a slot. If its
+generation changed, present the new details before accepting a new action. A
 continuation cursor binds the exact namespace/binding/catalog/publication revisions
 and filter; a changed publication requires a fresh query. Load/delete intents carry
 those same revisions plus the selected slot's exact generation. The latest view
@@ -1504,6 +1568,22 @@ its mutation lease; a view check alone is never commit authority. The public hea
 is owned by `HoroRuntime` in the header-ownership registry. Existing catalog/storage
 callers need no migration; presentation adapters should replace retained catalog or
 storage objects with this immutable view and command preconditions.
+
+### Load presentation ownership
+
+The session binds a `SaveLoadPresentationPolicy` at load admission. Existing callers
+retain a headless surface and conservative failure policy. An interactive host can
+select an overlay or loading screen and request gameplay audio ducking or pause.
+Only select `PreserveActiveRuntime` when the old world remains safe to resume.
+Poll `LoadPresentation` using the original request and current runtime generation.
+The returned values carry no producer, storage, completion or cancellation authority.
+Closing or recreating a view leaves the request with its session.
+
+Apply the load-owned pause and input suppression while `HoldsGameplay()` is true.
+Drive presentation with unscaled time through activation and resource settlement.
+On the release edge, reset the simulation baseline once and remove only load-owned
+restrictions. Preserve other pauses. A failed launch with no active world or a
+required recovery flow keeps gameplay held until the host supplies a safe world.
 
 ### Manual, quick-save and load command admission
 
@@ -1516,6 +1596,13 @@ all requests carry namespace/binding, catalog and runtime revisions. Rejected ad
 leaves the arbiter unchanged. Loading requires a Direct or MigrationAvailable assessment
 and Verified or VerificationRequired integrity; archive verification and migration are
 still mandatory in the existing load pipeline.
+
+Synchronous terminal observers may inspect snapshots and use consumer handles.
+They must defer owner mutations, including acknowledgment, transfer and destruction
+of the arbiter, until the active transition returns. Reentrant mutations are rejected
+while the producer still owns a record. Retiring a session detaches its records
+before abandonment callbacks run, so a reused operation ID cannot address the
+replacement session.
 
 Cooked Quick policy already requires ReplaceSingle with one retained logical slot.
 Both quick commands resolve the host's reserved `quickSlot`, independent of timestamps,
@@ -1659,6 +1746,61 @@ a fresh transaction, not a half-old/half-new binding.
 
 ## Host Environments, Account State And Cloud
 
+[ADR-183](../../adr/183-persistent-world-scope-and-consistency.md) proposes the
+consistency and recovery contract for optional persistent server worlds. Ordinary
+local profiles and checkpoint captures remain independent of repository services.
+
+The optional `HoroEngine::SaveRepository` target links only `HoroEngine::SaveApi`.
+Its null composition rejects admission. Its deterministic memory adapter owns
+one server partition and provides volatile receipts. The host resolves account
+and character permissions before calling this trusted boundary. Never route a
+client request directly to it. Run the memory adapter on an owner lane outside
+frame-sensitive work. A production adapter must schedule storage work separately.
+
+Submit records in strict key order, with the current writer epoch, expected head
+and a stable mutation ID. Keep the ticket with the issuing instance. Pump
+`AdvanceOne` and consume each result once via `Take`. On uncertain delivery,
+submit the original mutation ID to query the receipt. An unknown ID leaves the
+outcome uncertain. An exact retry returns the prior committed revision. A
+different request with the same ID fails. Checkpoints are create-only markers
+for independently retained evidence. Their presence alone does not certify a
+backup. Pages require their original revision. Restart the scan after a change.
+
+Fence the observed head before transferring writer ownership. Close stops
+admission and the host drains all remaining results. The reference adapter
+retains receipts for its entire lifetime and rejects further writes at capacity.
+It cannot recover receipts after process loss. Durable providers require
+separate recovery, retention and failover qualification under ADR-183.
+
+Streaming owns cell membership, activation and dirtiness. The Save adapter
+submits only changed cells at one repository head. A cell record binds the
+dataset, complete cell address, cooked revision and schema to its canonical
+delta. Keep the captured changes until the matching commit receipt arrives.
+Later changes remain dirty. A stale page or incompatible baseline requires
+a new read or a product migration before the data can be applied.
+
+Resolve references against the current entity incarnation. A known owner
+whose cell is unloaded leaves a deferred reference. Recheck the head and
+activation after streaming completes. A deleted or replaced incarnation
+cannot satisfy an outstanding reference. The reference repository stages
+only changed nodes and reserves the receipt before publishing the batch.
+Unchanged records retain their original payload storage.
+
+The host owns one `CloudSaveConflictPresenter` per review surface. Publish a new
+status whenever a binding, policy, provider observation or catalog changes. Only
+the immutable `CloudSavePanelView` goes to the panel. Local and remote generation,
+save time and play duration are display facts. Clock skew cannot select a winner.
+The host enables choices only after checking product permissions, provider
+capabilities and recovery storage.
+
+Focus starts on defer. Retry requests a new observation, with no inherited
+confirmation. The owner submits the exact displayed publication and an explicit
+action once. An accepted manual confirmation still goes through
+`CloudSaveTransport::BeginResolution` and `ResolveConflict` to recheck the remote
+revision, payload and local generation. On stale evidence refresh both summaries
+and ask for a new decision. Distinct but logically equal generations can remain
+unsynchronized without prompting for an automatic replacement.
+
 | Host | Required behavior |
 |---|---|
 | PIE | Unique `EnvironmentStorageId` sandbox or bounded virtual store; never writes production slots, account profile or canonical .horo documents |
@@ -1678,6 +1820,21 @@ or account-wide stats. Account changes triggered by gameplay are independent typ
 profile operations. A successful save/load is not a transaction over external platform
 achievement/cloud-account APIs. Account policy may merge monotonic progression, but
 that is never an automatic rewind from slot_player_state.bin.
+
+The application profile owner can use `HoroSaveProfileProgression` for
+a bounded document of settings references, unlocks, personal bests and
+display-only platform mirrors. Supply strictly ordered unique game keys
+and at most 4,096 facts. Local play advances unlocks and personal bests.
+Only a live platform refresh may replace mirror values. A key cannot
+switch authority. Neither source can submit an archive as a profile update.
+
+Choose independent profile publication or joint publication with an exact
+hidden save generation. Joint publication requires a product store with one
+atomic visibility gate for both documents. Standard slot-only storage must
+decline it. Under that gate recheck the active namespace and binding revision,
+prior profile revision and staged save ownership. After uncertain publication
+read the committed state before retrying. Never update a profile from a
+load, even when the slot belongs to the same user.
 
 Catalog UI consumes immutable records keyed by `SaveAddress`; no filesystem path or
 raw platform handle crosses the surface. The save/cloud coordinator derives a bounded
@@ -1813,6 +1970,19 @@ user. Required-signature policy also applies to downloads and migration; cloud
 availability cannot authorize unsigned downgrade. Remote absence is not automatic
 delete authority until a synchronized tombstone contract exists.
 
+## Suspend, background and quit requests
+
+For a final save, the host freezes competing admission, drains any prior operation
+and validates the suspend target before calling `SaveShutdown::Begin` on the owner
+thread. Adopt this coordinator in place of assuming that exit implies a durable save.
+The host polls with a monotonic clock and exact operation-scoped counts of workers,
+temporary generations and retained bytes. Capture must fit the remaining budget.
+A deadline requests cancellation only before the commit gate. Pending cleanup
+remains visible as `ShutdownIncomplete`, and an uncertain publication requires
+reconciliation. Only a committed save or a settled best-effort miss allows quit
+to close the arbiter. A required failure keeps the host responsible for recovery.
+Forced termination carries no callback or durability guarantee.
+
 ## Failure, Cancellation And Shutdown Summary
 
 Slot lifecycle qualification observers (`ISaveSlotLifecycleIoObserver::Before`)
@@ -1937,8 +2107,10 @@ can copy private text or fields. An object or array that directly mixes text,
 numbers, or booleans with a private descendant is withheld even without a
 diagnostic label.
 Log admission and bundle export also redact named Save payload, display text,
-and identifier fields in forwarded records from other subsystems. Independent
-numeric counters such as `save.slot_count` remain available.
+and identifier fields in forwarded records from other subsystems. Bundle export
+also recognizes those fields inside a nested Save object, including under a
+causal record. Independent numeric counters such as `save.slot_count` remain
+available.
 Independent structured sibling records remain available.
 Withheld records are removed with their enclosing map keys, including wrappers
 that contain no independent evidence after redaction. This keeps slot names
@@ -2106,3 +2278,126 @@ operation evidence before any staging callback. Existing call expressions remain
 valid; callers retaining function/member pointers must update these parameter
 types and rebuild. Runtime checkpoint regressions and the staged public-header
 consumer qualify these signatures. Archive formats and metadata are unchanged.
+
+### Frame budget qualification
+
+Build `HoroSaveFrameBudgetBenchmark` with tests enabled. Run the executable on the target
+machine with `--max-capture-ns=N` and `--max-activation-ns=N` using the product's
+nanosecond limits. Omitted time limits record observations only. CTest also checks that
+each zero limit independently rejects the workload. Exit code 1 indicates a budget
+violation and 2 indicates invalid arguments or a broken fixture.
+
+Each run reports the platform, configuration and peak over nine iterations for a
+4 KiB, 1 MiB and 16 MiB canonical record. The comparison copies all bytes into a fresh
+vector. The capture measurement pins an already published immutable generation. It
+excludes constructing the page table and publishing world changes. Detached restore
+preparation copies the segments into a candidate. Activation measures the transaction
+including its final generation check and swap. Every activated image must match the
+reference copy. The thread-local C++ allocation probe allows one allocation per pin
+and zero during activation, with the reference copy as a positive control.
+
+Retain the raw output with the build revision and hardware description. Use the same
+hardware and configuration for comparisons. These measurements cover the owner
+boundary for one participant. File, compression, migration, cloud and whole-frame
+latencies require separate measurements.
+
+### Repository qualification
+
+Run `HoroSaveRepositoryQualification` on a storage worker to exercise the
+volatile reference repository with 16,384 world records. Each of 64 waves
+submits an atomic 256-record transaction, its exact retry, a competing
+writer and a cancelled request. An additional request must hit the queue
+limit. Every eighth wave discards an acknowledgement, fences the writer and
+queries the receipt before comparing the paged state with the expected cut.
+A fresh repository must report unknown for the old mutation.
+
+Retain the complete output with the source revision. It reports build and
+platform, queue high water, bytes of record descriptors and payload, timing
+and recovery observations. Descriptor size excludes allocator overhead.
+Timing depends on machine load. The gate checks outcomes, accounting and
+state equality. Its recovery measurements describe lost responses in one
+instance. Physical storage and failover need their own outage and recovery
+tests.
+
+### Local reference storage
+
+Enable `HORO_BUILD_SAVE_REPOSITORY_STORAGE` and link
+`HoroEngine::SaveRepositoryStorage` on a dedicated host worker. The test
+configuration also exposes the target. Core save targets have no SQLite
+dependency. The host supplies an absolute path on a private local volume
+and the exact server scope. Use a separate database per scope and layout.
+The public API accepts no credentials, provider handles or connection
+strings. The path stays out of stored records and returned errors.
+
+One worker owns one exclusive SQLite connection until adapter destruction.
+There is no pool. Open, advance, fence and destroy on that worker. The host
+must drain accepted tickets, reconcile uncertain receipts and fence a
+successor before accepting its work. A commit error reports an unknown
+outcome and stops admission. Reopen and query the original mutation ID.
+The reference guarantee covers a local process restart on a volume that
+honors SQLite locking and full synchronization.
+
+Version zero initializes only an empty database. Schema one indexes
+receipts by prior revision and unique mutation ID and rows by revision,
+kind and canonical identity. Transactional records store bytes inline.
+Immutable storage inserts content once under its SHA-256 digest and
+publishes an indexed manifest in the same transaction. Both layouts
+advance the fenced head and receipt atomically. Reopen checks the head,
+ordered history and all referenced content before exposing any records.
+Checksums detect corruption and convey no authority.
+
+History is append-only. Logical payload bytes count on every mutation,
+even when two records reference one object. Keep limits compatible with
+all retained batches. Exhaustion refuses further writes. Unknown versions
+and mismatched layouts fail closed. For future migrations, create and
+verify a separate copy with a version-specific reader, rebuild indexes
+and retain the old store through cutover. No automatic compaction,
+distributed failover or in-place schema upgrade is provided.
+
+### Repository backup and recovery drill
+
+Drain accepted work and release the local repository connection before
+calling `BackupSaveRepository`. Pass the last observed head, a byte budget
+and a fresh directory name under a host-owned private root. The worker
+opens an existing database under an exclusive lease, verifies its history
+and copies pages in bounded steps. It then independently reopens the copy,
+replays every committed batch and checks the exact head and ordered receipt
+digests. A missing source is never initialized. The copy operation refuses
+an existing target directory.
+
+Store the returned receipt in the host backup catalog only after the
+deployment has synchronized the containing directory. Failed or cancelled
+jobs may leave an unregistered scratch directory. The host owns cleanup
+and must never select a directory by discovery alone. The receipt digest
+covers the logical history, including writer epochs and mutation identity.
+Use `RestoreSaveRepositoryBackup` with that retained receipt and another
+fresh directory for a drill. The replica preserves the original scope,
+including the timeline. Keep it isolated from active commands. The product
+must independently validate gameplay, rebind any timeline-specific data
+and authorize a fresh timeline before routing live operations. The drill
+neither rewinds the active writer nor discards newer mutations.
+
+### Headless update and rollback evidence
+
+Run the retained baseline and candidate Save CLIs on each target system.
+Supply absolute paths to two trusted, distinct built executables. Verify
+package provenance separately before running them.
+
+```sh
+python3 scripts/qualify_save_update.py --baseline /opt/previous/horo-engine \
+    --candidate /opt/candidate/horo-engine
+```
+
+The runner takes no profile or archive path. It decodes the digest-pinned
+v1 and v2 synthetic corpus into separate temporary Unicode user directories
+and runs list, paginated inspect, validate and diagnostics against the same
+exports before upgrade, after upgrade and after rollback. Both exports have
+the same slot and generation. A continuation must still identify the original
+bytes across versions and must fail against the other export. Every command
+must leave the export untouched. Retain the successful JSON report with
+the release evidence for that system. A nonzero exit provides no passing
+evidence. Both executables must support the version 1 Save CLI contract.
+
+This covers the exported archive reader only. Installed-game profile
+discovery, OS access rights, signed package verification, live migration,
+suspend and platform-service behavior need separate host qualification.

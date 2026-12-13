@@ -72,6 +72,54 @@ namespace Horo::Editor {
             REQUIRE(controls.MonitorStatus() == status);
         }
 
+        TEST_CASE("Settings stop and denial retire pending listening before a fresh selection", "[audio][editor][monitor][cancel]") {
+            using enum EditorMicrophoneMonitorStatus;
+            EditorMicrophoneMonitorControls controls{[] { return true; }};
+            controls.Scan();
+            controls.Advance(true, true);
+            REQUIRE(controls.MonitorStatus() == Ready);
+            controls.StartListening(0, 0, true);
+            REQUIRE(controls.MonitorStatus() == Starting);
+            auto terminal = Idle;
+            SECTION("cancel before native startup") {
+                controls.StopListening();
+            }
+            SECTION("cancel while the device is opening") {
+                controls.Advance(true, true);
+                REQUIRE(controls.MonitorStatus() == Starting);
+                controls.StopListening();
+            }
+            SECTION("cancel active listening") {
+                AdvanceControlsUntil(controls, Listening, true);
+                controls.StopListening();
+            }
+            SECTION("authorization ends during listening") {
+                AdvanceControlsUntil(controls, Listening, true);
+                controls.Advance(true, false);
+                terminal = PermissionDenied;
+            }
+            REQUIRE(controls.MonitorStatus() == Stopping);
+            CHECK(controls.OccupiesInput());
+            controls.StopListening();
+            controls.Scan();
+            controls.StartListening(0, 0, true);
+            CHECK(controls.MonitorStatus() == Stopping);
+            AdvanceControlsUntil(controls, terminal, true);
+            CHECK_FALSE(controls.OccupiesInput());
+            CHECK(controls.InputOptions().empty());
+            CHECK(controls.OutputOptions().empty());
+            controls.StartListening(0, 0, true);
+            CHECK(controls.MonitorStatus() == terminal);
+
+            controls.Scan();
+            controls.Advance(true, true);
+            REQUIRE(controls.MonitorStatus() == Ready);
+            controls.StartListening(0, 0, true);
+            AdvanceControlsUntil(controls, Listening, true);
+            controls.StopListening();
+            AdvanceControlsUntil(controls, Idle, true);
+        }
+
         TEST_CASE("Settings reserves local listening only for a confirmed device pair", "[audio][editor][monitor][settings]") {
             using enum EditorMicrophoneMonitorStatus;
             bool available = false;

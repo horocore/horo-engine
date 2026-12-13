@@ -628,6 +628,10 @@ The release Package stage uses `PreparePrefabReleaseContent` with the exact Cook
 receipt and the frozen chunk plan. It verifies the expanded Scene and runtime
 template envelopes against that generation, then writes their digests into the
 bounded `horo.prefab.content` manifest extension alongside the archive digest.
+Required resources must be available from the consuming chunk, the unique base
+chunk or their transitive chunk dependencies. An unrelated optional chunk can
+be unmounted independently, so its presence in the archive cannot satisfy a
+required reference. Each dependency must mount no later than its consumer.
 The release publisher verifies and promotes the staged bytes using the final
 manifest.
 

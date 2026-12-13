@@ -1,6 +1,7 @@
-#include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.h"
 #include "Horo/Editor/PhysicsInspectorTypes.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/core/workspace/PhysicsInspectorRequest.h"
+#include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
@@ -119,12 +120,12 @@ TEST_CASE("Physics Inspector preserves complete existing bindings and both const
     REQUIRE(session.Begin(object, Context(), 1));
     const auto request = session.Request();
     REQUIRE(request.HasValue());
-    const auto *values = request.Value().Values();
-    REQUIRE(values);
-    CHECK(values->body == object.components.rigidBody);
-    CHECK(values->colliders == object.components.colliders);
-    CHECK(values->constraints == object.components.physicsConstraints);
-    CHECK(request.Value().selectionRevision == 1);
+    const auto *payload = request.Value().Request();
+    REQUIRE(payload);
+    CHECK(payload->values.body == object.components.rigidBody);
+    CHECK(payload->values.colliders == object.components.colliders);
+    CHECK(payload->values.constraints == object.components.physicsConstraints);
+    CHECK(payload->selectionRevision == 1);
     const auto &captured = static_cast<const PhysicsInspectorSession &>(session).Draft();
     CHECK_FALSE(captured.dirty);
 }
@@ -150,11 +151,49 @@ TEST_CASE("Physics Inspector refuses invalid material and endpoint text without 
     session.Cancel();
     const auto restored = session.Request();
     REQUIRE(restored.HasValue());
-    const auto *values = restored.Value().Values();
-    REQUIRE(values);
-    CHECK(values->constraints == object.components.physicsConstraints);
-    CHECK(values->colliders == object.components.colliders);
+    const auto *payload = restored.Value().Request();
+    REQUIRE(payload);
+    CHECK(payload->values.constraints == object.components.physicsConstraints);
+    CHECK(payload->values.colliders == object.components.colliders);
     CHECK_FALSE(session.Draft().dirty);
+}
+
+TEST_CASE("Physics Inspector replacement constraints reserve both removed baseline identities", "[unit][editor][physics][inspector]") {
+    PhysicsInspectorSession session;
+    auto object = BoundObject();
+    auto &original = object.components.physicsConstraints.front();
+    original.generation = 7;
+    bool exhausted = false;
+    SECTION("A new constraint takes a fresh pair") {
+        original.constraint.value = 30;
+    }
+    SECTION("A removed maximum component ID cannot wrap") {
+        original.id.value = std::numeric_limits<std::uint64_t>::max();
+        exhausted = true;
+    }
+    SECTION("A removed maximum slot cannot wrap") {
+        original.constraint.value = std::numeric_limits<std::uint64_t>::max();
+        exhausted = true;
+    }
+    REQUIRE(session.Begin(object, Context(), 1));
+    session.Draft().constraints.clear();
+    session.AddConstraint();
+    if (exhausted) {
+        CHECK(session.Draft().constraints.empty());
+    } else {
+        const auto command = session.Request();
+        REQUIRE(command.HasValue());
+        const auto *request = command.Value().Request();
+        REQUIRE(request);
+        REQUIRE(request->values.constraints.size() == 1);
+        const auto &replacement = request->values.constraints.front();
+        CHECK(replacement.id.value == 4);
+        CHECK(replacement.constraint.value == 31);
+        CHECK(replacement.generation == 1);
+    }
+    session.Cancel();
+    REQUIRE(session.Draft().constraints.size() == 1);
+    CHECK(session.Draft().constraints.front().value == original);
 }
 
 TEST_CASE("Physics Inspector slot exhaustion preserves every captured contributor", "[unit][editor][physics][inspector]") {

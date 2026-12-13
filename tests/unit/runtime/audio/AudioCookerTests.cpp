@@ -1,8 +1,10 @@
+#include "AudioFrontendTestFixture.h"
 #include "Horo/Assets/AssetArchive.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetCookService.h"
 #include "Horo/Audio/AudioCooker.h"
 #include "Horo/Audio/AudioErrors.h"
+#include "Horo/Audio/AudioMetrics.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "NativeCacheFiles.h"
 #include "assets/AssetCookPublicationFixture.h"
@@ -264,6 +266,83 @@ namespace Horo::Audio {
             }
         };
     }  // namespace
+
+    TEST_CASE("An archived stereo WAV reaches Null through the production frontend and reports decoded fill",
+              "[integration][audio][cook][frontend][headless]") {
+        namespace Voice = Tests::VoiceRenderFixture;
+        CookedStreamFixture fixture;
+        auto archive = fixture.Archive();
+        const std::weak_ptr<const Assets::IAssetProvider> provider = archive;
+        auto source = MakeCookedAudioStreamSource(std::move(archive), fixture.target, fixture.type, fixture.artifactLimit);
+        REQUIRE(source.HasValue());
+        auto jobs = std::make_shared<JobSystem>(JobSystemConfig{.workerCount = 1});
+        auto created = AudioStreamingService::Create(*jobs, std::move(source).Value());
+        REQUIRE(created.HasValue());
+        std::shared_ptr<AudioStreamingService> service = std::move(created).Value();
+        const auto request = fixture.Request();
+        const auto admitted = service->Admit(request);
+        REQUIRE(admitted.HasValue());
+        const auto stream = admitted.Value();
+        auto conversion = Voice::Playback().plan.Descriptor();
+        conversion.channels = 2;
+        auto voice = AudioVoiceRenderRuntime::CreateStream(Voice::Registry(), service, stream, conversion,
+                                                          Voice::CoefficientBytes, Voice::Descriptor());
+        REQUIRE(voice.HasValue());
+        auto backend = std::make_unique<Voice::CapturingOutput>();
+        auto *output = backend.get();
+        auto candidate = Voice::Output(std::move(backend));
+        Internal::AudioFrontendResources resources{Voice::Scope, Voice::Staging(), std::move(voice).Value(),
+                                                   Voice::Runtime(), Voice::Plan(Voice::Asset()), Voice::Request(), service, stream, jobs};
+        auto frontend = Internal::AudioFrontendComposition::Create(resources, candidate);
+        REQUIRE(frontend.HasValue());
+        auto &owner = *frontend.Value();
+        {
+            Voice::RetireOnExit retirement{owner, *output, AudioFrontendPhase::Closed};
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while (!service->Snapshot(stream).Value().sourceEnded && std::chrono::steady_clock::now() < deadline) {
+                service->Pump();
+                std::this_thread::yield();
+            }
+            REQUIRE(service->Snapshot(stream).Value().sourceEnded);
+            REQUIRE(owner.Start({1, 1'000'000'000}).HasValue());
+            Voice::CompleteOutputStart(owner, *output);
+            CHECK(output->primingSilent);
+            REQUIRE_FALSE(provider.expired());
+            const auto snapshot = owner.Snapshot();
+            const auto depth = snapshot.outputTiming.decodedQueueDepth;
+            REQUIRE(depth);
+            CHECK(depth->sampleRate == 48'000);
+            AudioMetrics metrics{1, true};
+            REQUIRE(metrics.ObserveGauge(AudioMetricGauge::StreamFillRatio, static_cast<double>(depth->frames) / request.ringFrames));
+            REQUIRE(metrics.Publish());
+            AudioProfilerFrame frame;
+            REQUIRE(metrics.TryRefresh(frame));
+            const auto fill = frame.gauges[static_cast<std::size_t>(AudioMetricGauge::StreamFillRatio)];
+            CHECK(fill.state == AudioProfilerSampleState::Current);
+            CHECK(fill.value == 1.0);
+
+            REQUIRE(owner.Transport({snapshot.voice, AudioVoiceControl::Start}).Value().status == AudioCommandStagingStatus::Ok);
+            REQUIRE(owner.Pump({1, 1'000'000'000}).HasValue());
+            REQUIRE(output->null->AdvanceCallback().HasValue());
+            // Four stereo source frames span two cooked chunks. The remaining callback frames must be silent.
+            const std::array<AudioSample, 16> expectedLeft{0.0F, 32'767.0F / 32'768.0F, -0.5F, 0.0F};
+            const std::array<AudioSample, 16> expectedRight{0.5F, -1.0F, 0.25F, -0.25F};
+            CHECK(output->left == expectedLeft);
+            CHECK(output->right == expectedRight);
+            CHECK(service->Snapshot(stream).Value().bufferedFrames == 0);
+            REQUIRE(output->null->AdvanceCallback().HasValue());
+            const std::array<AudioSample, 16> silence{};
+            CHECK(output->left == silence);
+            CHECK(output->right == silence);
+            CHECK(service->Snapshot(stream).Value().underrunFrames == 0);
+        }
+        REQUIRE(owner.Snapshot().phase == AudioFrontendPhase::Closed);
+        CHECK(service->Snapshot().activeStreams == 0);
+        CHECK(service->Snapshot().reservedBytes == 0);
+        REQUIRE(service->Shutdown().HasValue());
+        jobs->Shutdown(ShutdownPolicy::Drain);
+        CHECK(provider.expired());
+    }
 
     TEST_CASE("Cooked streaming feeds identical PCM from bounded filesystem and release-package providers",
               "[unit][audio][streaming][cook]") {

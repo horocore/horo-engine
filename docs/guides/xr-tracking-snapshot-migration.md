@@ -59,9 +59,10 @@ Input itself.
 An inactive pose action does not prove physical disconnection. No source is created
 from an interaction-profile name, a prepared binding, or an invalid head pose. Known
 sources become `TrackingLost`, retaining independently invalid components and their
-known capabilities. Resumed tracking alone preserves device generation. Actual
-session/binding replacement and explicit disconnection evidence retain the existing
-generation rules. Failure revokes the candidate snapshot, allowing the host's one
+known capabilities. Resumed tracking alone preserves device generation. After an
+explicit disconnect, inactive packets leave the retired record untouched. The
+first active packet advances the generation and supplies the new capabilities.
+A grip-only replacement does not inherit Aim from the prior controller. Failure revokes the candidate snapshot, allowing the host's one
 Input cutoff to neutralize XR without erasing keyboard/gamepad contributions.
 
 All packets and source-update scratch are fixed arrays; no allocation, native

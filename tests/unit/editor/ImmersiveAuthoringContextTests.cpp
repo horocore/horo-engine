@@ -3,8 +3,10 @@
 #include "EditorCommandMcpSession.h"
 #include "EditorInspectionMcpTools.h"
 #include "Horo/Mcp/McpErrors.h"
+#include "ImmersiveSpeechTestSupport.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <condition_variable>
 #include <future>
 #include <mutex>
@@ -65,6 +67,47 @@ namespace Horo::Editor {
                     0,
                     true,
                     true};
+        }
+
+        TEST_CASE("Immersive input cannot combine a retired controller with its replacement", "[agent][immersive][input]") {
+            using namespace Tests::ImmersiveSpeech;
+            SpeechFixture fixture;
+            const auto speech = FinalEvidence(fixture);
+            const auto context = fixture.Context();
+            const auto first = SpatialObservation(context, 1, 1'001'000, 1'002'000);
+            auto next = SpatialObservation(context, 2, 1'005'000, 1'006'000);
+            ++next.candidate.device.slot.generation;
+            const ImmersiveControllerPress outside{Transcript().end, Transcript().end};
+            ImmersiveSpatialCapture capture;
+            capture.Begin(context);
+            using Record = ImmersiveSpatialCaptureStatus;
+            SECTION("one tracking publication cannot assign a slot twice") {
+                auto other = first;
+                other.candidate.device = next.candidate.device;
+                REQUIRE(capture.Record(context, std::array{first, other}) == Record::Recorded);
+            }
+            SECTION("a timing-only replacement outside the phrase retires the recorded pose") {
+                REQUIRE(capture.Record(context, std::span{&first, 1}) == Record::Recorded);
+                REQUIRE(capture.RecordUnlocatedPress(next.cutoff, next.candidate.device, outside) == Record::Recorded);
+            }
+            SECTION("timing-only records also identify retired controllers") {
+                REQUIRE(capture.RecordUnlocatedPress(first.cutoff, first.candidate.device, outside) == Record::Recorded);
+                REQUIRE(capture.RecordUnlocatedPress(next.cutoff, next.candidate.device, outside) == Record::Recorded);
+            }
+            SECTION("different controller slots have independent generations") {
+                ++next.candidate.device.slot.index;
+                REQUIRE(capture.Record(context, std::array{first, next}) == Record::Recorded);
+                capture.Seal();
+                const auto aligned = capture.Assemble(speech, next.cutoff);
+                REQUIRE(aligned.status == ImmersiveCommandStatus::Aligned);
+                REQUIRE(aligned.envelope);
+                CHECK(aligned.envelope->Spatial().size() == 2);
+                return;
+            }
+            capture.Seal();
+            const auto rejected = capture.Assemble(speech, next.cutoff);
+            CHECK(rejected.status == ImmersiveCommandStatus::StaleEvidence);
+            CHECK_FALSE(rejected.envelope);
         }
 
         TEST_CASE("Immersive planning captures a bounded owned selection", "[agent][immersive]") {
@@ -132,6 +175,31 @@ namespace Horo::Editor {
             REQUIRE(owner.Publish(identity, {}));
             CHECK_FALSE(first->IsCurrent());
             CHECK(owner.Admit(*first, ImmersiveRequestKind::Plan) == ImmersiveAdmission::StaleContext);
+        }
+
+        TEST_CASE("Immersive planning bounds the project identity before capturing a worker request", "[agent][immersive][turn]") {
+            ImmersiveAuthoringContext owner;
+            const auto context = owner.Publish(Opening(), {});
+            REQUIRE(context);
+            auto request = Prompt();
+            const auto invalid =
+                GENERATE(std::string(257, 'p'), std::string{"project\nother"}, std::string{"invalid\xff"}, std::string(1, '\0'));
+            CHECK_FALSE(owner.CapturePlan(*context, std::move(request), invalid));
+            CHECK(owner.CapturePlan(*context, std::move(request), std::string(256, 'p')));
+        }
+
+        TEST_CASE("Immersive planning admits a newly opened saved Scene at revision zero", "[agent][immersive]") {
+            ImmersiveAuthoringContext owner;
+            auto identity = Opening();
+            identity.documentRevision = 0;
+            const auto saved = owner.Publish(identity, {});
+            REQUIRE(saved);
+            CHECK(owner.Admit(*saved, ImmersiveRequestKind::Plan) == ImmersiveAdmission::Admitted);
+            ++identity.documentRevision;
+            const auto edited = owner.Publish(identity, {});
+            REQUIRE(edited);
+            CHECK_FALSE(saved->IsCurrent());
+            CHECK(edited->Generation() != saved->Generation());
         }
 
         TEST_CASE("Immersive context rejects bad observations and fences Play planning", "[agent][immersive]") {
@@ -358,6 +426,14 @@ namespace Horo::Editor {
                 model.retryAfter.reset();
                 expectedRetry.reset();
             }
+            SECTION("a nonpositive retry hint does not create a deadline") {
+                model.retryAfter = GENERATE(std::chrono::seconds::zero(), -std::chrono::seconds{1});
+                expectedRetry.reset();
+            }
+            SECTION("an excessive retry hint cannot suspend the route indefinitely") {
+                model.retryAfter = std::chrono::seconds::max();
+                expectedRetry = std::chrono::minutes{5};
+            }
             SECTION("a non-throttling error has no retry hint") {
                 model.failure = Agent::ModelErrorCode::Unavailable;
                 expectedRetry.reset();
@@ -373,6 +449,9 @@ namespace Horo::Editor {
             CHECK(failure->code == *model.failure);
             CHECK(failure->retryAfter == expectedRetry);
             CHECK_FALSE(review.Read(*context));
+            const auto timing = review.ReadTiming(*context);
+            REQUIRE(timing);
+            CHECK_FALSE(timing->toolInspection);
             CHECK(model.calls == 1);
 
             SECTION("another owner cannot read the reason") {
@@ -380,17 +459,53 @@ namespace Horo::Editor {
                 const auto foreign = other.Publish(Opening(), {});
                 REQUIRE(foreign);
                 CHECK_FALSE(review.ProviderFailure(*foreign));
+                CHECK_FALSE(review.ReadTiming(*foreign));
             }
             SECTION("the original scope is revoked") {
                 owner.Revoke();
                 CHECK(review.Status() == Agent::AgentTurnStatus::ContextDenied);
                 CHECK_FALSE(review.ProviderFailure(*context));
+                CHECK_FALSE(review.ReadTiming(*context));
             }
             SECTION("the worker is cancelled before presentation") {
                 stop.request_stop();
                 CHECK(review.Status() == Agent::AgentTurnStatus::Cancelled);
                 CHECK_FALSE(review.ProviderFailure(*context));
+                CHECK_FALSE(review.ReadTiming(*context));
             }
+        }
+
+        TEST_CASE("Immersive review preserves measured inspection timing without a failed draft", "[agent][immersive][turn][plan]") {
+            using enum Agent::AgentTurnStatus;
+            using enum ImmersivePlanProgress::Phase;
+            ImmersivePlanProgress progress;
+            ImmersiveAuthoringContext owner;
+            const auto context = owner.Publish(Opening(), {});
+            REQUIRE(context);
+            auto prompt = Prompt();
+            prompt.tools.emplace_back("scene.change", "Propose a scene change", R"({"type":"object"})");
+            prompt.requiredFeatures.bits |= static_cast<std::uint32_t>(Agent::ModelFeature::Tools);
+            auto request = owner.CapturePlan(*context, std::move(prompt));
+            REQUIRE(request);
+            PlanningModel model;
+            model.tools = {{"change", "scene.change", "{}"}};
+            model.duringInference = [&] {
+                CHECK(progress.CurrentPhase() == Planning);
+            };
+
+            CHECK(progress.CurrentPhase() == Planning);
+            const auto review = request->Plan(model, 1, {}, [&](const Agent::ModelToolIntent &) {
+                CHECK(progress.CurrentPhase() == InspectingProposal);
+                return Agent::AgentPlanToolInspection{ToolDenied};
+            }, {}, nullptr, &progress);
+            REQUIRE(review.Status() == ToolDenied);
+            CHECK_FALSE(review.Read(*context));
+            CHECK_FALSE(review.ReadSceneProposal(*context));
+            const auto timing = review.ReadTiming(*context);
+            REQUIRE(timing);
+            CHECK(timing->toolInspection.has_value());
+            owner.Revoke();
+            CHECK_FALSE(review.ReadTiming(*context));
         }
 
         TEST_CASE("Immersive planning requires the exact scene scope for proposed writes", "[agent][immersive][turn][plan]") {
@@ -473,12 +588,37 @@ namespace Horo::Editor {
             enum class Transfer {
                 None,
                 Explicit,
+                RepublishedEdit,
+                RepublishedDuringInspection,
+                RepublishedDuringStaging,
+                DetachedDuringStaging,
                 Revoked,
                 Implicit
             };
             auto transfer = Transfer::None;
+            bool retireSceneOwner{};
+            bool retainEndpoint{};
+            SECTION("retiring the workspace scene endpoint withdraws plans before the session closes") {
+                retireSceneOwner = true;
+            }
+            SECTION("revoking the workspace scene binding withdraws plans while an endpoint borrow survives") {
+                retireSceneOwner = true;
+                retainEndpoint = true;
+            }
             SECTION("a retained Simulate proposal needs a new Edit admission") {
                 transfer = Transfer::Explicit;
+            }
+            SECTION("an ordinary Edit publication retires the transfer even when the Edit observation is unchanged") {
+                transfer = Transfer::RepublishedEdit;
+            }
+            SECTION("target inspection can retire the transfer before staging") {
+                transfer = Transfer::RepublishedDuringInspection;
+            }
+            SECTION("viewport staging can retire the transfer without changing the Edit generation") {
+                transfer = Transfer::RepublishedDuringStaging;
+            }
+            SECTION("dropping the last workspace owner during Simulate handoff withholds the preview ID") {
+                transfer = Transfer::DetachedDuringStaging;
             }
             SECTION("revocation cannot be followed by a Simulate handoff") {
                 transfer = Transfer::Revoked;
@@ -494,8 +634,16 @@ namespace Horo::Editor {
 
             std::size_t staged{};
             std::function<bool()> viewportAuthority;
+            std::function<void()> beforeStaging;
+            std::function<void()> afterStaging;
+            std::function<void()> duringInspection;
+            std::function<void()> duringPendingRead;
+            std::size_t pendingReads{};
+            bool rejectStaging{};
             bool targetsAvailable = true;
-            const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
+            std::optional<ImmersiveContextIdentity> publishDuringInspection;
+            CancellationSource bindingLifetime;
+            auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
                 EditorInspectionCommandEndpoint{.project = std::string{projectIdentity},
                                                 .authorizationRevision = 3,
                                                 .owner = std::this_thread::get_id(),
@@ -504,8 +652,8 @@ namespace Horo::Editor {
                 return Result<TransformInspectionPage>::Success({});
             },
                                                 .proposeEdits =
-                                                    [&](const InspectionSceneRevision revision, auto transforms, auto renames, auto lights, auto removals, auto creations,
-                                                        std::function<bool()> authorized) {
+                                                    [&](const InspectionSceneRevision revision, auto transforms, auto renames, auto lights,
+                                                        auto removals, auto creations, std::function<bool()> authorized) {
                 CHECK((revision == InspectionSceneRevision{identity.documentOpening, identity.documentRevision}));
                 CHECK(transforms.empty());
                 CHECK(lights.empty());
@@ -514,17 +662,41 @@ namespace Horo::Editor {
                 REQUIRE(renames.size() == 1);
                 CHECK(renames.front().object == 42);
                 CHECK(renames.front().name == "Reviewed");
+                if (rejectStaging)
+                    return Result<std::uint64_t>::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
+                if (auto callback = std::exchange(beforeStaging, {}))
+                    callback();
+                if (!authorized())
+                    return Result<std::uint64_t>::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
                 viewportAuthority = std::move(authorized);
                 ++staged;
+                if (auto callback = std::exchange(afterStaging, {}))
+                    callback();
                 return Result<std::uint64_t>::Success(1);
             },
-                                                .inspectEditTargets = [&](InspectionSceneRevision revision,
-                                                                          std::span<const std::uint64_t> objects) {
+                                                .inspectEditTargets =
+                                                    [&](InspectionSceneRevision revision, std::span<const std::uint64_t> objects) {
                 CHECK((revision == InspectionSceneRevision{identity.documentOpening, identity.documentRevision}));
                 REQUIRE(objects.size() == 1);
                 CHECK(objects.front() == 42);
+                if (auto callback = std::exchange(duringInspection, {}))
+                    callback();
+                if (publishDuringInspection)
+                    CHECK(owner.Publish(*publishDuringInspection, {}));
                 return targetsAvailable ? Result<void>::Success() : Result<void>::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
-            }});
+            },
+                                                .isSceneReviewPending =
+                                                    [&](std::uint64_t id) {
+                ++pendingReads;
+                if (auto callback = std::exchange(duringPendingRead, {}))
+                    callback();
+                return Result<bool>::Success(id == 1 && staged == 1);
+            },
+                                                .retire =
+                                                    [&] {
+                bindingLifetime.RequestCancellation();
+            },
+                                                .lifetime = bindingLifetime.Token()});
             auto opened = EditorCommandMcpSession::Create({.inspection = endpoint},
                                                           {"immersive-fixture",
                                                            std::string{projectIdentity},
@@ -540,9 +712,12 @@ namespace Horo::Editor {
             REQUIRE(unbound);
             CHECK_FALSE(owner.CaptureMcpCatalog(*unbound, session, projectIdentity, tools, toolApproval.Token()));
             identity.commandSession = session.SessionKey();
-            const auto context = owner.Publish(identity, {});
+            CancellationSource sourceLifetime;
+            const auto context = owner.Publish(identity, {}, sourceLifetime.Token());
             REQUIRE(context);
             CHECK_FALSE(unbound->IsCurrent());
+            CHECK_FALSE(owner.CaptureRequest(*context, ImmersiveRequestKind::Plan, Prompt()));
+            CHECK_FALSE(owner.CaptureRequest(*context, ImmersiveRequestKind::Diagnostics, Prompt()));
             auto other = EditorCommandMcpSession::Create({.inspection = endpoint},
                                                          {"other-immersive-fixture",
                                                           std::string{projectIdentity},
@@ -596,6 +771,7 @@ namespace Horo::Editor {
                 project.deadline = std::chrono::steady_clock::now();
                 const auto expired = pending->Plan(model, 1, {}, {}, {}, &approved);
                 CHECK(expired.Status() == TimedOut);
+                CHECK_FALSE(expired.ReadTiming(*context));
                 CHECK(model.calls == 0);
                 CHECK(expired.StageScenePreview(*context).HasError());
                 CHECK(staged == 0);
@@ -616,6 +792,7 @@ namespace Horo::Editor {
                 const auto expired = pending->Plan(model, 1, {.timeout = std::chrono::milliseconds{50}}, {}, {}, &slow);
                 CHECK(untilDelay == 0);
                 CHECK(expired.Status() == TimedOut);
+                CHECK_FALSE(expired.ReadTiming(*context));
                 CHECK(model.calls == 0);
                 CHECK(expired.StageScenePreview(*context).HasError());
                 CHECK(staged == 0);
@@ -645,7 +822,8 @@ namespace Horo::Editor {
                     owner.Revoke();
                     CHECK_FALSE(owner.TransitionToEdit(*context, edit, {}));
                 }
-                const auto current = transfer == Transfer::Explicit ? owner.TransitionToEdit(*context, edit, {}) : owner.Publish(edit, {});
+                const bool explicitTransition = transfer != Transfer::Revoked && transfer != Transfer::Implicit;
+                const auto current = explicitTransition ? owner.TransitionToEdit(*context, edit, {}) : owner.Publish(edit, {});
                 REQUIRE(current);
                 CHECK(review.Status() == ContextDenied);
                 CHECK_FALSE(review.RetainSceneCandidate(*context));
@@ -653,6 +831,47 @@ namespace Horo::Editor {
                 CancellationSource editApproval;
                 const auto editCatalog = owner.CaptureMcpCatalog(*current, session, projectIdentity, tools, editApproval.Token());
                 REQUIRE(editCatalog);
+                if (transfer == Transfer::RepublishedEdit) {
+                    const auto observed = owner.Publish(edit, {});
+                    REQUIRE(observed);
+                    CHECK(observed->SharesGeneration(*current));
+                    CHECK(current->IsCurrent());
+                    CHECK(owner.StageSceneCandidate(*observed, *editCatalog, *candidate).HasError());
+                    CHECK(staged == 0);
+                    return;
+                }
+                if (transfer == Transfer::RepublishedDuringInspection) {
+                    publishDuringInspection = edit;
+                    CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
+                    CHECK(current->IsCurrent());
+                    CHECK(staged == 0);
+                    return;
+                }
+                if (transfer == Transfer::DetachedDuringStaging) {
+                    afterStaging = [&] {
+                        endpoint.reset();
+                    };
+                    const auto rejected = owner.StageSceneCandidate(*current, *editCatalog, *candidate);
+                    REQUIRE(rejected.HasError());
+                    CHECK(rejected.ErrorValue().code.Value() == Mcp::McpErrors::OwnerUnavailable.code.Value());
+                    CHECK(staged == 1);
+                    REQUIRE(viewportAuthority);
+                    CHECK_FALSE(viewportAuthority());
+                    return;
+                }
+                if (transfer == Transfer::RepublishedDuringStaging) {
+                    beforeStaging = [&] {
+                        const auto observed = owner.Publish(edit, {});
+                        REQUIRE(observed);
+                        CHECK(observed->SharesGeneration(*current));
+                    };
+                    CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
+                    CHECK(current->IsCurrent());
+                    CHECK(staged == 0);
+                    CHECK_FALSE(viewportAuthority);
+                    CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
+                    return;
+                }
                 if (transfer != Transfer::Explicit) {
                     CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
                     CHECK(staged == 0);
@@ -662,6 +881,13 @@ namespace Horo::Editor {
                 CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
                 CHECK(staged == 0);
                 targetsAvailable = true;
+                rejectStaging = true;
+                CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
+                CHECK(staged == 0);
+                rejectStaging = false;
+                beforeStaging = [&] {
+                    CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
+                };
                 const auto stagedReview = owner.StageSceneCandidate(*current, *editCatalog, *candidate);
                 REQUIRE(stagedReview.HasValue());
                 CHECK(stagedReview.Value() == 1);
@@ -669,9 +895,19 @@ namespace Horo::Editor {
                 CHECK(model.calls == 1);
                 REQUIRE(viewportAuthority);
                 CHECK(viewportAuthority());
-                toolApproval.RequestCancellation();
+                CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
+                CHECK(staged == 1);
+                const auto observed = owner.Publish(edit, {});
+                REQUIRE(observed);
+                CHECK(observed->SharesGeneration(*current));
+                CHECK(viewportAuthority());
+                CHECK(owner.StageSceneCandidate(*observed, *editCatalog, *candidate).HasError());
+                sourceLifetime.RequestCancellation();
+                CHECK(current->IsCurrent());
+                CHECK_FALSE(toolApproval.Token().IsCancellationRequested());
                 CHECK_FALSE(viewportAuthority());
                 CHECK(owner.StageSceneCandidate(*current, *editCatalog, *candidate).HasError());
+                CHECK(staged == 1);
                 return;
             }
             CHECK_FALSE(review.RetainSceneCandidate(*context));
@@ -686,6 +922,90 @@ namespace Horo::Editor {
             CHECK(review.StageScenePreview(*context).HasError());
             CHECK(staged == 0);
             targetsAvailable = true;
+            SECTION("retiring a still-owned endpoint during target inspection blocks viewport publication") {
+                duringInspection = [&] {
+                    endpoint->retire();
+                };
+                CHECK(review.StageScenePreview(*context).HasError());
+                CHECK(bindingLifetime.Token().IsCancellationRequested());
+                CHECK(staged == 0);
+                CHECK_FALSE(viewportAuthority);
+                return;
+            }
+            SECTION("detaching the workspace during target inspection withdraws the review before publication") {
+                REQUIRE(review.ReadSceneProposal(*context));
+                duringInspection = [&] {
+                    endpoint.reset();
+                };
+                SECTION("proposal") {
+                    CHECK_FALSE(review.ReadSceneProposal(*context));
+                }
+                SECTION("impact") {
+                    EditorScenePlanImpact impact;
+                    CHECK_FALSE(review.ReadSceneImpact(*context, impact));
+                    CHECK(impact.entries.empty());
+                }
+                SECTION("viewport preview") {
+                    CHECK(review.StageScenePreview(*context).HasError());
+                }
+                CHECK_FALSE(endpoint);
+                CHECK(staged == 0);
+                CHECK_FALSE(viewportAuthority);
+                return;
+            }
+            SECTION("a session that closes during viewport publication cannot return a review ID") {
+                afterStaging = [&] {
+                    CHECK(session.Close().HasValue());
+                };
+                const auto rejected = review.StageScenePreview(*context);
+                REQUIRE(rejected.HasError());
+                CHECK(rejected.ErrorValue().code.Value() == Mcp::McpErrors::AuthorizationDenied.code.Value());
+                CHECK(staged == 1);
+                REQUIRE(viewportAuthority);
+                CHECK_FALSE(viewportAuthority());
+                CHECK(review.Status() == ContextDenied);
+                return;
+            }
+            SECTION("dropping the last workspace owner during publication withholds the preview ID") {
+                afterStaging = [&] {
+                    endpoint.reset();
+                };
+                const auto rejected = review.StageScenePreview(*context);
+                REQUIRE(rejected.HasError());
+                CHECK(rejected.ErrorValue().code.Value() == Mcp::McpErrors::OwnerUnavailable.code.Value());
+                CHECK(staged == 1);
+                REQUIRE(viewportAuthority);
+                CHECK_FALSE(viewportAuthority());
+                CHECK_FALSE(review.IsScenePreviewPending());
+                CHECK(pendingReads == 0);
+                return;
+            }
+            SECTION("a retired workspace endpoint cannot return a pending review ID") {
+                afterStaging = [&] {
+                    endpoint->retire();
+                };
+                const auto rejected = review.StageScenePreview(*context);
+                REQUIRE(rejected.HasError());
+                CHECK(rejected.ErrorValue().code.Value() == Mcp::McpErrors::AuthorizationDenied.code.Value());
+                CHECK(staged == 1);
+                REQUIRE(viewportAuthority);
+                CHECK_FALSE(viewportAuthority());
+                CHECK(session.SessionKey() == identity.commandSession);
+                return;
+            }
+            SECTION("the same reviewed plan cannot stage reentrantly or create another approval") {
+                afterStaging = [&] {
+                    CHECK(review.StageScenePreview(*context).HasError());
+                };
+                const auto preview = review.StageScenePreview(*context);
+                REQUIRE(preview.HasValue());
+                CHECK(staged == 1);
+                REQUIRE(viewportAuthority);
+                CHECK(viewportAuthority());
+                CHECK(review.StageScenePreview(*context).HasError());
+                CHECK(staged == 1);
+                return;
+            }
             const auto stagedReview = review.StageScenePreview(*context);
             REQUIRE(stagedReview.HasValue());
             CHECK(stagedReview.Value() == 1);
@@ -693,13 +1013,54 @@ namespace Horo::Editor {
             REQUIRE(viewportAuthority);
             CHECK(viewportAuthority());
 
+            REQUIRE(review.IsScenePreviewPending());
+            CHECK(pendingReads == 1);
+            SECTION("a pending read cannot keep a detached workspace alive") {
+                duringPendingRead = [&] {
+                    endpoint.reset();
+                };
+                CHECK_FALSE(review.IsScenePreviewPending());
+                CHECK_FALSE(viewportAuthority());
+                CHECK_FALSE(review.IsScenePreviewPending());
+                CHECK(pendingReads == 2);
+                return;
+            }
+            SECTION("disconnect while the workspace confirms a pending ID withdraws the review") {
+                duringPendingRead = [&] {
+                    CHECK(session.Close().HasValue());
+                };
+                CHECK_FALSE(review.IsScenePreviewPending());
+                CHECK(pendingReads == 2);
+                CHECK_FALSE(viewportAuthority());
+                CHECK_FALSE(review.IsScenePreviewPending());
+                CHECK(pendingReads == 2);
+                return;
+            }
             SECTION("closing the command session withdraws the retained plan") {
                 REQUIRE(session.Close().HasValue());
                 CHECK_FALSE(owner.CaptureMcpCatalog(*context, session, projectIdentity, tools, toolApproval.Token()));
+                CHECK(context->IsCurrent());
+                CHECK_FALSE(owner.CaptureRequest(*context, ImmersiveRequestKind::Plan, Prompt()));
+                CHECK_FALSE(owner.CaptureRequest(*context, ImmersiveRequestKind::Diagnostics, Prompt()));
             }
             SECTION("withdrawing plan consent retires the draft while the command session stays live") {
                 toolApproval.RequestCancellation();
                 CHECK(session.SessionKey().principal != 0);
+            }
+            if (retireSceneOwner) {
+                auto queued = owner.CaptureMcpPlan(*context, Prompt(), *catalog);
+                REQUIRE(queued);
+                if (retainEndpoint)
+                    endpoint->retire();
+                else
+                    endpoint.reset();
+                CHECK(context->IsCurrent());
+                CHECK(session.SessionKey() == identity.commandSession);
+                CHECK_FALSE(queued->IsCurrent());
+                CHECK_FALSE(owner.CaptureMcpCatalog(*context, session, projectIdentity, tools, toolApproval.Token()));
+                const auto callsBefore = model.calls;
+                CHECK(queued->Plan(model, 2, {}, {}, {}, &approved).Status() == ContextDenied);
+                CHECK(model.calls == callsBefore);
             }
             SECTION("switching to Simulate withdraws the viewport review") {
                 auto simulate = identity;
@@ -710,6 +1071,8 @@ namespace Horo::Editor {
                 CHECK(review.StageScenePreview(*switched).HasError());
             }
             CHECK(review.Status() == ContextDenied);
+            CHECK_FALSE(review.IsScenePreviewPending());
+            CHECK(pendingReads == 1);
             CHECK_FALSE(review.Read(*context, inspect));
             CHECK_FALSE(viewportAuthority());
             CHECK(review.StageScenePreview(*context).HasError());
@@ -736,6 +1099,7 @@ namespace Horo::Editor {
             const auto foreign = anotherOwner.Publish(Opening(), {});
             REQUIRE(foreign);
             CHECK_FALSE(anotherOwner.CaptureMcpPlan(*foreign, Prompt(), *catalog));
+            CHECK_FALSE(owner.CaptureMcpPlan(*context, Prompt(), *catalog, std::string(257, 'p')));
             CHECK_FALSE(owner.CaptureMcpCatalog(*foreign, tools.registry, capabilities, approved, approval.Token()));
             auto request = owner.CaptureMcpPlan(*context, Prompt(), *catalog);
             auto pending = owner.CaptureMcpPlan(*context, Prompt(), *catalog);

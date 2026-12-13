@@ -1,3 +1,4 @@
+#include "Horo/XR/XRSessionErrors.h"
 #include "OpenXRSessionEvents.h"
 #include "support/OpenXREventScriptTestSupport.h"
 #include "support/OpenXRNativeTestSupport.h"
@@ -5,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <span>
+#include <string>
 #include <type_traits>
 
 namespace Horo::Tests::OpenXR {
@@ -95,6 +97,9 @@ namespace Horo::Tests::OpenXR {
             bool observed = true;
             bool malformed = false;
             SECTION("known relative pose") {}
+            SECTION("a measured rotation within the calibration tolerance") {
+                expected.poseInPreviousSpace.orientation.w = 1.00001F;
+            }
             SECTION("undefined relative pose is ignored") {
                 expected.poseValid = XR_FALSE;
                 expected.poseInPreviousSpace.orientation = {};
@@ -115,6 +120,10 @@ namespace Horo::Tests::OpenXR {
                 expected.poseInPreviousSpace.orientation = {};
                 malformed = true;
             }
+            SECTION("a scaled quaternion cannot establish a known recenter pose") {
+                expected.poseInPreviousSpace.orientation.w = 2.0F;
+                malformed = true;
+            }
             fixture.script.referenceChange = expected;
             const auto outcome = fixture.events.Poll(false);
             if (malformed) {
@@ -133,6 +142,37 @@ namespace Horo::Tests::OpenXR {
                 CHECK(fixture.script.polls == 1);
                 CHECK_FALSE(fixture.events.Poll(false).Value().referenceChange.has_value());
             }
+        }
+
+        TEST_CASE("OpenXR cannot resume the previous origin after consuming a malformed recenter notice", "[xr][native][events][spaces]") {
+            EventFixture f;
+            f.script.Push(XR_SESSION_STATE_READY);
+            f.script.Push(XR_SESSION_STATE_VISIBLE);
+            f.script.Push(XR_SESSION_STATE_FOCUSED);
+            REQUIRE(f.events.Poll(true).HasValue());
+            REQUIRE(f.sessions.Snapshot().admitsActions);
+            REQUIRE(f.frames.ReserveWait(f.session).status == XRFrameStatus::Ok);
+
+            XrEventDataReferenceSpaceChangePending change{XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING};
+            change.session = f.script.session;
+            change.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+            change.changeTime = 0;
+            f.script.referenceChange = change;
+            RequireFailureIdentity(f.events.Poll(true), XRErrors::OperationInvalid);
+            CHECK(f.sessions.Snapshot().state == XRSessionState::Lost);
+            CHECK_FALSE(f.sessions.Snapshot().admitsActions);
+            CHECK_FALSE(f.sessions.Snapshot().admitsFrames);
+            CHECK(f.frames.Snapshot().phase == XRFramePhase::WaitReserved);
+
+            const auto polls = f.script.polls;
+            const auto retry = f.events.Poll(true);
+            REQUIRE(retry.HasValue());
+            CHECK(retry.Value().loss == NativeSessionEventLoss::EventHistory);
+            CHECK(f.script.polls == polls);
+            CHECK(f.events.Running());
+            CHECK(f.script.ends == 0);
+            REQUIRE(f.frames.CancelWait() == XRFrameStatus::Ok);
+            CHECK(f.frames.ReserveWait(f.session).status == XRFrameStatus::StaleSession);
         }
 
         TEST_CASE("OpenXR native event pump begins and ends two epochs on the same session", "[xr][native][events]") {
@@ -161,6 +201,79 @@ namespace Horo::Tests::OpenXR {
             }
             REQUIRE(f.native.script.liveSessions == 1);
             REQUIRE(std::ranges::count(f.native.script.calls, "session") == 1);
+        }
+
+        TEST_CASE("OpenXR recovers after an unsuccessful native End without retrying it", "[xr][native][events][end-recovery]") {
+            EventFixture f;
+            f.script.Push(XR_SESSION_STATE_READY);
+            f.script.Push(XR_SESSION_STATE_VISIBLE);
+            f.script.Push(XR_SESSION_STATE_FOCUSED);
+            REQUIRE(f.events.Poll(true).HasValue());
+            REQUIRE(f.events.Running());
+            REQUIRE(f.sessions.Snapshot().admitsActions);
+
+            f.script.Push(XR_SESSION_STATE_STOPPING);
+            f.script.endResult = XR_ERROR_RUNTIME_FAILURE;
+            const auto failed = f.events.Poll(false);
+            REQUIRE(failed.HasError());
+            CHECK(failed.ErrorValue().code.Value() == XRErrors::OperationUnavailable.code.Value());
+            CHECK(failed.ErrorValue().message ==
+                  "xrEndSession failed (XrResult " + std::to_string(static_cast<std::int32_t>(XR_ERROR_RUNTIME_FAILURE)) + ")");
+            CHECK(f.script.ends == 1);
+            CHECK_FALSE(f.script.running);
+            REQUIRE_FALSE(f.events.Running());
+            CHECK(f.sessions.Snapshot().state == XRSessionState::Stopping);
+            CHECK_FALSE(f.sessions.Snapshot().admitsFrames);
+            CHECK_FALSE(f.sessions.Snapshot().admitsActions);
+            REQUIRE(f.events.Poll(false).HasValue());
+            CHECK(f.script.ends == 1);
+            CHECK(f.script.exits == 0);
+
+            f.script.Push(XR_SESSION_STATE_IDLE);
+            REQUIRE(f.events.Poll(false).HasValue());
+            CHECK(f.sessions.Snapshot().state == XRSessionState::Inactive);
+            CHECK_FALSE(f.sessions.Snapshot().admitsFrames);
+            CHECK_FALSE(f.sessions.Snapshot().admitsActions);
+            f.script.Push(XR_SESSION_STATE_READY);
+            REQUIRE(f.events.Poll(true).HasValue());
+            CHECK(f.events.Running());
+            CHECK(f.script.begins == 2);
+            CHECK(f.script.ends == 1);
+            CHECK(f.script.exits == 0);
+            CHECK(f.sessions.Snapshot().session == f.session);
+            CHECK_FALSE(f.sessions.Snapshot().admitsActions);
+        }
+
+        TEST_CASE("OpenXR retired event bindings cannot report a terminal result for a recycled session handle",
+                  "[xr][native][events][replacement]") {
+            EventFixture f;
+            SECTION("cached session loss") {
+                f.script.Push(XR_SESSION_STATE_LOSS_PENDING);
+                const auto lost = f.events.Poll(true);
+                REQUIRE(lost.HasValue());
+                REQUIRE(lost.Value().loss == NativeSessionEventLoss::Session);
+            }
+            SECTION("cached exit") {
+                f.script.Push(XR_SESSION_STATE_EXITING);
+                const auto exited = f.events.Poll(false);
+                REQUIRE(exited.HasValue());
+                REQUIRE(exited.Value().exitRequested);
+            }
+            const auto polls = f.script.polls;
+            auto &owner = f.native.owner;
+            REQUIRE(owner.RetireSession().HasValue());
+            REQUIRE(owner.PrepareSession({f.native.preflight, f.native.preflight.Attempt()}).HasValue());
+            const auto replacement = f.native.Request(f.session.slot.generation + 1);
+            REQUIRE(owner.Activate(replacement).HasValue());
+            const auto current = owner.Borrow(replacement.candidate);
+            REQUIRE(current.HasValue());
+            REQUIRE(current.Value().session == f.script.session);
+
+            const auto stale = f.events.Poll(false);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == XRErrors::IdentityStale.code.Value());
+            CHECK(f.script.polls == polls);
+            CHECK(owner.Session() == replacement.candidate);
         }
 
         TEST_CASE("OpenXR terminal exit ignores queued readiness for the same session", "[xr][native][events][terminal-exit]") {
@@ -211,6 +324,91 @@ namespace Horo::Tests::OpenXR {
             CHECK_FALSE(quiet.Value().actionsInterrupted);
         }
 
+        TEST_CASE("OpenXR terminal event loss interrupts focused input exactly once", "[xr][native][events]") {
+            EventFixture f;
+            f.script.Push(XR_SESSION_STATE_READY);
+            f.script.Push(XR_SESSION_STATE_VISIBLE);
+            f.script.Push(XR_SESSION_STATE_FOCUSED);
+            REQUIRE(f.events.Poll(true).HasValue());
+            REQUIRE(f.sessions.Snapshot().admitsActions);
+            REQUIRE(f.frames.ReserveWait(f.session).status == XRFrameStatus::Ok);
+
+            auto reason = NativeSessionEventLoss::EventHistory;
+            bool wantsPlay = true;
+            SECTION("a successful poll leaves the event buffer untouched") {
+                f.script.emptySuccess = true;
+            }
+            SECTION("the runtime loses event history") {
+                f.script.loseEvents = true;
+            }
+            SECTION("the instance is lost") {
+                f.script.loseInstance = true;
+                reason = NativeSessionEventLoss::Instance;
+            }
+            SECTION("the native exit request reports pending session loss") {
+                f.script.exitResult = XR_SESSION_LOSS_PENDING;
+                reason = NativeSessionEventLoss::Session;
+                wantsPlay = false;
+            }
+            f.script.Push(XR_SESSION_STATE_FOCUSED);
+            const auto lost = f.events.Poll(wantsPlay);
+            REQUIRE(lost.HasValue());
+            CHECK(lost.Value().loss == reason);
+            CHECK(lost.Value().actionsInterrupted);
+            CHECK_FALSE(f.sessions.Snapshot().admitsFrames);
+            CHECK_FALSE(f.sessions.Snapshot().admitsActions);
+            CHECK(f.events.Running());
+            CHECK(f.script.ends == 0);
+            const auto polls = f.script.polls;
+            const auto retained = f.events.Poll(true);
+            REQUIRE(retained.HasValue());
+            CHECK(retained.Value().loss == reason);
+            CHECK_FALSE(retained.Value().actionsInterrupted);
+            CHECK(f.script.polls == polls);
+            REQUIRE(f.frames.CancelWait() == XRFrameStatus::Ok);
+        }
+
+        TEST_CASE("OpenXR synchronization cannot replace an unconsumed Ready or an outstanding Stop", "[xr][native][events][recovery]") {
+            EventFixture f;
+            f.script.Push(XR_SESSION_STATE_READY);
+            REQUIRE(f.events.Poll(false).HasValue());
+            CHECK_FALSE(f.events.Running());
+            SECTION("An early synchronized event preserves readiness for a deferred begin") {
+                f.script.Push(XR_SESSION_STATE_SYNCHRONIZED);
+                RequireFailureIdentity(f.events.Poll(false), XRSessionErrors::TransitionInvalid);
+                CHECK(f.sessions.Snapshot().state == XRSessionState::Ready);
+                CHECK(f.script.begins == 0);
+                REQUIRE(f.events.Poll(true).HasValue());
+            }
+            SECTION("A late synchronized event cannot strand a stop while frame retirement is pending") {
+                REQUIRE(f.events.Poll(true).HasValue());
+                REQUIRE(f.frames.ReserveWait(f.session).status == XRFrameStatus::Ok);
+                f.script.Push(XR_SESSION_STATE_STOPPING);
+                f.script.Push(XR_SESSION_STATE_SYNCHRONIZED);
+                RequireFailureIdentity(f.events.Poll(false), XRSessionErrors::TransitionInvalid);
+                CHECK(f.sessions.Snapshot().state == XRSessionState::Stopping);
+                CHECK_FALSE(f.sessions.Snapshot().admitsFrames);
+                CHECK(f.script.ends == 0);
+                CHECK(f.script.exits == 0);
+                REQUIRE(f.frames.CancelWait() == XRFrameStatus::Ok);
+                REQUIRE(f.events.Poll(false).HasValue());
+                CHECK(f.script.ends == 1);
+                CHECK_FALSE(f.events.Running());
+                f.script.Push(XR_SESSION_STATE_IDLE);
+                f.script.Push(XR_SESSION_STATE_READY);
+                REQUIRE(f.events.Poll(true).HasValue());
+            }
+            REQUIRE(f.events.Running());
+            const auto begins = f.script.begins;
+            f.script.Push(XR_SESSION_STATE_SYNCHRONIZED);
+            REQUIRE(f.events.Poll(true).HasValue());
+            CHECK(f.sessions.Snapshot().admitsFrames);
+            CHECK(f.script.begins == begins);
+            f.script.Push(XR_SESSION_STATE_STOPPING);
+            REQUIRE(f.events.Poll(false).HasValue());
+            CHECK(f.script.ends == begins);
+        }
+
         TEST_CASE("OpenXR native end waits for the canonical frame obligation and rejects reentry", "[xr][native][events]") {
             EventFixture f;
             f.script.Push(XR_SESSION_STATE_READY);
@@ -223,6 +421,14 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(f.script.ends == 0);
             REQUIRE(f.events.Running());
             REQUIRE_FALSE(f.sessions.Snapshot().admitsFrames);
+            SECTION("the runtime sends no additional event") {}
+            SECTION("an out-of-order Ready cannot overwrite pending retirement") {
+                f.script.Push(XR_SESSION_STATE_READY);
+                const auto rejected = f.events.Poll(false);
+                REQUIRE(rejected.HasError());
+                CHECK(f.sessions.Snapshot().state == XRSessionState::Stopping);
+                CHECK(f.script.ends == 0);
+            }
             // This fixture's wait never entered native dispatch: cancellation retires that exact reservation.
             REQUIRE(f.frames.CancelWait() == XRFrameStatus::Ok);
             REQUIRE(f.events.Poll(false).HasValue());
@@ -230,12 +436,35 @@ namespace Horo::Tests::OpenXR {
             REQUIRE_FALSE(f.events.Running());
         }
 
-        TEST_CASE("OpenXR lost events revoke admission without retiring native frame debt", "[xr][native][events]") {
+        TEST_CASE("OpenXR unusable event history revokes admission without retiring native frame debt", "[xr][native][events]") {
             EventFixture f;
             f.script.Push(XR_SESSION_STATE_READY);
             REQUIRE(f.events.Poll(true).HasValue());
             REQUIRE(f.frames.ReserveWait(f.session).status == XRFrameStatus::Ok);
-            f.script.loseEvents = true;
+            SECTION("the runtime reports lost events") {
+                f.script.loseEvents = true;
+            }
+            SECTION("a session state change is missing its owner") {
+                f.script.session = XR_NULL_HANDLE;
+                f.script.Push(XR_SESSION_STATE_STOPPING);
+            }
+            SECTION("an interaction profile change is missing its owner") {
+                f.script.session = XR_NULL_HANDLE;
+                f.script.interactionProfileChanged = true;
+            }
+            SECTION("a reference space change is missing its owner") {
+                XrEventDataReferenceSpaceChangePending change{XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING};
+                change.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
+                change.changeTime = 350;
+                f.script.referenceChange = change;
+            }
+            SECTION("the runtime reports an unknown state for the current session") {
+                f.script.Push(XR_SESSION_STATE_UNKNOWN);
+            }
+            SECTION("the runtime reports an unrecognized state for the current session") {
+                f.script.Push(XR_SESSION_STATE_MAX_ENUM);
+            }
+            f.script.Push(XR_SESSION_STATE_READY);
             const auto observed = f.events.Poll(true);
             REQUIRE(observed.HasValue());
             CHECK(observed.Value().loss == NativeSessionEventLoss::EventHistory);
@@ -244,10 +473,44 @@ namespace Horo::Tests::OpenXR {
             REQUIRE_FALSE(f.sessions.Snapshot().admitsActions);
             REQUIRE_FALSE(f.sessions.AcceptedPlan());
             REQUIRE(f.sessions.ApplyEvent(f.session, XRSessionEvent::Ready).HasError());
+            CHECK(f.script.cursor < f.script.count);
+            const auto polls = f.script.polls;
+            const auto retained = f.events.Poll(true);
+            REQUIRE(retained.HasValue());
+            CHECK(retained.Value().loss == NativeSessionEventLoss::EventHistory);
+            CHECK(f.script.polls == polls);
             REQUIRE(f.events.Running());
             REQUIRE(f.script.ends == 0);
             REQUIRE(f.native.script.liveSessions == 1);
             REQUIRE(f.frames.Snapshot().phase != XRFramePhase::Idle);
+            REQUIRE(f.frames.CancelWait() == XRFrameStatus::Ok);
+        }
+
+        TEST_CASE("OpenXR unexpected IDLE revokes admission while preserving a running epoch's debt", "[xr][native][events]") {
+            EventFixture f;
+            f.script.Push(XR_SESSION_STATE_READY);
+            f.script.Push(XR_SESSION_STATE_VISIBLE);
+            f.script.Push(XR_SESSION_STATE_FOCUSED);
+            REQUIRE(f.events.Poll(true).HasValue());
+            REQUIRE(f.sessions.Snapshot().admitsActions);
+            REQUIRE(f.frames.ReserveWait(f.session).status == XRFrameStatus::Ok);
+
+            SECTION("the runtime skips STOPPING") {}
+            SECTION("the runtime leaves STOPPING before the host can end") {
+                f.script.Push(XR_SESSION_STATE_STOPPING);
+                REQUIRE(f.events.Poll(true).HasValue());
+                REQUIRE(f.sessions.Snapshot().state == XRSessionState::Stopping);
+            }
+            f.script.Push(XR_SESSION_STATE_IDLE);
+            const auto observed = f.events.Poll(true);
+            REQUIRE(observed.HasValue());
+            CHECK(observed.Value().loss == NativeSessionEventLoss::EventHistory);
+            CHECK(f.sessions.Snapshot().state == XRSessionState::Lost);
+            CHECK_FALSE(f.sessions.Snapshot().admitsFrames);
+            CHECK_FALSE(f.sessions.Snapshot().admitsActions);
+            CHECK(f.events.Running());
+            CHECK(f.script.ends == 0);
+            CHECK(f.frames.Snapshot().phase != XRFramePhase::Idle);
             REQUIRE(f.frames.CancelWait() == XRFrameStatus::Ok);
         }
 

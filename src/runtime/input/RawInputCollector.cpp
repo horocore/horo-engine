@@ -104,6 +104,8 @@ namespace Horo::Input {
     struct RawInputCollector::Impl {
         std::array<RawInputSnapshot, 2> snapshots;
         std::size_t write{0};
+        bool collecting{};
+        bool cancelCompositionOnBegin{};
     };
 
     RawInputCollector::RawInputCollector() : impl_(std::make_unique<Impl>()) {
@@ -123,6 +125,11 @@ namespace Horo::Input {
         next.frame = frame;
         next.sampleTime = sampleTime;
         next.text.clear();
+        impl_->collecting = true;
+        if (std::exchange(impl_->cancelCompositionOnBegin, false))
+            CancelTextComposition();
+        next.focusLostThisFrame = false;
+        next.pointer.deviceLostThisFrame = false;
         next.pointer.deltaX = 0.0F;
         next.pointer.deltaY = 0.0F;
         next.pointer.wheelX = 0.0F;
@@ -258,7 +265,18 @@ namespace Horo::Input {
             utf8.size() > maximumTextBytes - snapshot.text.size() || !IsValidUtf8ScalarSequence(utf8))
             return;
         snapshot.text.append(utf8);
-        if (!utf8.empty() && snapshot.composition.active) {
+        if (!utf8.empty())
+            CancelTextComposition();
+    }
+
+    /** @copydoc RawInputCollector::CancelTextComposition */
+    void RawInputCollector::CancelTextComposition() noexcept {
+        if (!impl_->collecting) {
+            impl_->cancelCompositionOnBegin = true;
+            return;
+        }
+        auto &snapshot = impl_->snapshots[impl_->write];
+        if (snapshot.composition.active) {
             snapshot.composition = {};
             ++snapshot.compositionRevision;
         }
@@ -307,6 +325,8 @@ namespace Horo::Input {
 
     void RawInputCollector::SetWindowState(const WindowInputState state) noexcept {
         auto &snapshot = impl_->snapshots[impl_->write];
+        snapshot.focusLostThisFrame |= !state.focused;
+        snapshot.pointer.deviceLostThisFrame |= snapshot.window.pointerDeviceAvailable && !state.pointerDeviceAvailable;
         snapshot.window = state;
         if (!state.focused)
             Neutralize();
@@ -335,10 +355,7 @@ namespace Horo::Input {
             std::ranges::fill(gamepad.rawAxes, 0.0F);
         }
         snapshot.text.clear();
-        if (snapshot.composition.active) {
-            snapshot.composition = {};
-            ++snapshot.compositionRevision;
-        }
+        CancelTextComposition();
     }
 
     GamepadDeviceId RawInputCollector::ConnectGamepad(std::string name, const bool canonicalMapping, const std::size_t rawButtonCount,
@@ -415,6 +432,7 @@ namespace Horo::Input {
     }
 
     const RawInputSnapshot &RawInputCollector::Commit() {
+        impl_->collecting = false;
         const std::size_t committed = impl_->write;
         impl_->write = 1 - impl_->write;
         return impl_->snapshots[committed];

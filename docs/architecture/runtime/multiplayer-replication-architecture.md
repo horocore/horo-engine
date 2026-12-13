@@ -321,6 +321,30 @@ most one complete role/ownership replacement and publishes it only at the matchi
 owner-thread safe point. Stale, cross-session, cross-object, cross-schema, concurrent
 or post-shutdown changes fail without altering the published binding.
 
+The authority host can call `RpcGameplayDispatch::TransferOwnershipAtSafePoint`
+at FixedUpdate, outside a receipt or Gameplay callback. The host supplies the
+complete expected server binding, the exact peer admissions and the current
+admission clock separately from the simulation tick. The route checks both
+client sessions against its live registry and validates the mapped object in
+the active authority world. Omit the previous peer only to grant an
+unowned object. Omit the successor to revoke a grant. Same-owner and exhausted
+revision requests fail without publication.
+
+This is a synchronous owner-thread operation. It checks cancellation before
+staging, then stages and commits the next revision without callbacks. The
+return value is the one terminal result. Revocation or shutdown before this
+point rejects the transfer. Later revocation cannot undo a committed result.
+A duplicate request retains the old expected binding and fails as stale.
+Call `ProjectRecipient` on the committed server binding for each recipient.
+Initial replication and live handoff use the same role projection. The host
+must retire old prediction history and baselines before publishing updates.
+Enable the [reliable ownership route](networking-architecture.md#reliable-ownership-changes-on-the-full-update-route)
+to refresh a confirmed public transform cohort. The host still supplies the
+committed grants and retires any unbound prediction history. Rebuild
+consumers of the additive Runtime API and follow the
+[RPC wire migration](networking-architecture.md#delivery-semantics-and-backpressure)
+before enabling live transfers.
+
 Field routing evaluates the descriptor's closed `ReplicationCondition` against one
 validated pinned recipient value in constant work. `InitialOnly` depends on the typed
 spawn/update record kind; owner-only, skip-owner and simulated-only decisions use the
@@ -920,6 +944,44 @@ Interest is a read-only routing input. It cannot grant authority, mutate Scene,
 mark values dirty or change schema compatibility. Despawn and permission revocation
 use the reserved lifecycle class rather than ordinary relevance deferral.
 
+### World reservations
+
+For a multi-peer authority, activate one `ReplicationWorldBudget` alongside
+the recipient ledgers. Preallocate at most the configured connection ceiling.
+Before each committed tick, call `Reserve` once with all admitted recipients'
+upper bounds and minimum useful chunks for interest, capture, scheduling and
+captured objects. Each lane redistributes unused demand by equal share, rotates
+remaining integer units through active identities, and carries unpaid credit
+up to the smaller of current demand and one world cap. Credit permits a large
+chunk to compete on a later tick. It never increases the current tick's limit.
+A minimum greater than the world cap is unserviceable and rejects the cut.
+Removing a recipient erases its credit. Recreate the world ledger with an
+advanced generation at a tick boundary for travel, session replacement,
+identity reuse or profile change.
+
+Consume the returned prefix in recipient ID order. A grant is a ceiling.
+The host checks both capture limits and enforces the interest limit at the
+provider boundary. Pass the same tick's share to `ScheduleReserved` for the
+corresponding peer. This also enforces that peer's negotiated limits, token
+bucket and class balance. A transient lack of world work defers a record
+that otherwise fits. Each work value is the caller's conservative charge
+in microseconds. The ledger does not measure elapsed time. The existing
+`Schedule` entry point remains available to hosts that have already
+partitioned their global work budgets.
+
+### Optional class weights
+
+Pass two positive `ReplicationClassWeights` values at recipient activation
+to share replaceable state and cosmetic traffic by selected bytes. Control
+and spawn retain their priority. The ledger merges the two ranked queues
+using a signed balance of state bytes times cosmetic weight minus cosmetic
+bytes times state weight. A positive balance favors cosmetic work. Each side
+is capped at one byte allowance times the opposite weight. Absence of either
+class resets the balance. An older overdue record takes precedence and a
+token-starved deadline record reserves the refill. A weight is a relative
+share under contention. Infeasible requests retain their explicit recovery
+outcomes. Omitting weights preserves the original strict class ordering.
+
 ## Runtime Mode Projection
 
 [ADR-102](../../adr/102-runtime-network-modes-and-authority-exposure.md) maps host
@@ -1005,6 +1067,23 @@ reject reliable queue overflow, then degrade optional frequency/classes and clos
 connection that cannot make required progress after its grace window. A slow peer
 cannot spend another connection's ledger. Limits never expand and scheduling never
 mutates authoritative state.
+
+On the headless full-state route, `ReplicationUpdateWindow::LastReport` holds
+one accepted cut per recipient. Counts describe reservations, deferrals and
+missed deadlines. Only transport acceptance resets delivery age. At most one
+oldest deferred occurrence per cut enters the debugger's 32-entry schedule
+history, even when no object fits the current token balance. An obsolete
+debugger source cannot redirect observations to a replacement session.
+
+For replaceable full updates, the current authority may return one
+`ReplicationUpdateActivity` per object on each resolution. Each row pins
+the current role, exact committed tick and a positive semantic revision.
+An unchanged object can skip scheduling only after successful handoff. A
+changed revision wakes it immediately. With no acknowledgement of delivery,
+a full refresh becomes eligible again at the supplied interval, bounded by
+the profile starvation limit. Deferred objects keep their age and still
+compete under the same budgets. An empty watch set keeps the original
+per-tick route. This cadence never suppresses lifecycle or control traffic.
 
 ## Testing and Qualification
 
@@ -1113,3 +1192,14 @@ existing declaration-assessment contract. The canonical descriptor builder remai
 nonempty-only. Capture fingerprints include an explicit schema-presence marker;
 no synthetic empty registry or authored completeness is introduced to represent
 missing code or an actual successfully frozen empty gameplay generation.
+
+### Editor registration inspection (NET-008.2)
+
+The project gameplay registry copies field policy, version, limits and exact owner
+identity into an immutable editor projection during metadata capture. The behavior
+card matches the behavior namespace and stable type ID. Component counts alone
+do not establish a component type. Project diagnostics remain separate from
+owner-specific fields. The projection holds no leases, defaults, adapters or
+live values and exposes no runtime mutation command. A failed source refresh
+invalidates visible evidence independently of the last successful cook capture.
+Workspace retirement clears the projection.

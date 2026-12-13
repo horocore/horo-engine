@@ -176,13 +176,23 @@ namespace Horo::Prefab {
             return Result<PrefabTemplateLease>::Failure(MakeError(PrefabErrors::AdmissionRejected));
         if (request->error)
             return Result<PrefabTemplateLease>::Failure(*request->error);
+        // Shutdown is noexcept and defers construction of the cancellation diagnostic until observation.
+        if (request->status == PrefabTemplateLoadState::Cancelled)
+            return Result<PrefabTemplateLease>::Failure(MakeError(PrefabErrors::Cancelled));
         if (request->status != PrefabTemplateLoadState::Succeeded)
             return Result<PrefabTemplateLease>::Failure(MakeError(PrefabErrors::AssetNotLoaded));
+        // A terminal rejection leaves the handle observable without pinning a generation it can never deliver.
+        const auto reject = [&request](PrefabTemplateLoadState status, Error error) {
+            request->error = std::move(error);
+            request->status = status;
+            request->result.reset();
+            return Result<PrefabTemplateLease>::Failure(*request->error);
+        };
         if (request->cancellation.Token().IsCancellationRequested())
-            return Result<PrefabTemplateLease>::Failure(MakeError(PrefabErrors::Cancelled));
+            return reject(PrefabTemplateLoadState::Cancelled, MakeError(PrefabErrors::Cancelled));
         PrefabTemplateLease lease(request->result, request->scene);
         if (auto admission = ValidateAdmission(lease); admission.HasError())
-            return Result<PrefabTemplateLease>::Failure(admission.ErrorValue());
+            return reject(PrefabTemplateLoadState::Failed, std::move(admission).ErrorValue());
         request->consumed = true;
         request->result.reset();
         return Result<PrefabTemplateLease>::Success(std::move(lease));
@@ -319,6 +329,7 @@ namespace Horo::Prefab {
         for (const auto &request : state_->requests) {
             request->cancellation.RequestCancellation();
             request->status = PrefabTemplateLoadState::Cancelled;
+            request->pending.reset();
             state_->ReleasePins(*request);
         }
         state_->requests.clear();

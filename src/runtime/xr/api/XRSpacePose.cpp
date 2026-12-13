@@ -119,16 +119,12 @@ namespace Horo::XR {
             return first == Low || second == Low ? Low : High;
         }
 
-        /** @brief Combines tracking-loss categories without restoring missing evidence. */
-        [[nodiscard]] XRTrackingLossState CombinedLoss(const XRTrackingLossState first, const XRTrackingLossState second) noexcept {
+        /** @brief Derives tracking loss after transformation, which may require additional component evidence. */
+        [[nodiscard]] XRTrackingLossState ComposedLoss(const XRPoseComponents &components) noexcept {
             using enum XRTrackingLossState;
-            if (first == FullyLost || second == FullyLost)
-                return FullyLost;
-            if (first == None)
-                return second;
-            if (second == None || first == second)
-                return first;
-            return FullyLost;
+            if (components.positionMeters.value)
+                return components.orientation.value ? None : OrientationLost;
+            return components.orientation.value ? PositionLost : FullyLost;
         }
 
         /** @brief Rotates and adds two vector components while retaining weakest validity. */
@@ -163,13 +159,15 @@ namespace Horo::XR {
             composed.positionMeters = ComposeVector(first.positionMeters, second.positionMeters, second.orientation);
             if (const auto orientationValidity = CombinedValidity(first.orientation.validity, second.orientation.validity);
                 orientationValidity != XRPoseComponentValidity::Invalid) {
-                composed.orientation = {.value = *second.orientation.value * *first.orientation.value, .validity = orientationValidity};
+                const auto rotation = (*second.orientation.value * *first.orientation.value).Normalized();
+                composed.orientation = {.value = rotation, .validity = orientationValidity};
             }
             composed.linearVelocityMetersPerSecond = ComposeLinearVelocity(first, second);
             composed.angularVelocityRadiansPerSecond =
                 ComposeVector(first.angularVelocityRadiansPerSecond, second.angularVelocityRadiansPerSecond, second.orientation);
-            composed.confidence = CombinedConfidence(first.confidence, second.confidence);
-            composed.loss = CombinedLoss(first.loss, second.loss);
+            composed.loss = ComposedLoss(composed);
+            composed.confidence = composed.loss == XRTrackingLossState::FullyLost ? XRTrackingConfidence::None
+                                                                                  : CombinedConfidence(first.confidence, second.confidence);
             return composed;
         }
 

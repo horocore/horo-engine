@@ -3,6 +3,8 @@
 /** @file HeadlessInitialStateAuthority.h @brief Private configured authority capture for secure network launch. */
 
 #include "Horo/Network/NetworkInitialStateStream.h"
+#include "Horo/Network/NetworkProjectSettings.h"
+#include "Horo/Network/ReplicationScheduler.h"
 
 #include <memory>
 #include <vector>
@@ -17,6 +19,9 @@ namespace Horo::Application::Internal {
         Network::NetworkPeerId peer;
         std::uint64_t descriptorGeneration{};
         std::vector<Network::ReplicationInitialOwnership> ownership; /**< Complete canonical object order. */
+        /** Optional authority-side refresh hints for replaceable full updates. Return current committed evidence on
+         * every Resolve in ownership order. An empty set keeps ordinary per-tick scheduling. Never cached at join. */
+        std::vector<Network::ReplicationUpdateActivity> activity{};
     };
 
     /** @brief Explicit project host authority for the gameplay identity behind an authenticated channel. */
@@ -45,6 +50,8 @@ namespace Horo::Application::Internal {
         std::size_t capturedObjects{};
         std::size_t recipientCandidates{};
         std::size_t serializedFields{};
+        std::shared_ptr<const Network::NetworkProjectSettings> scheduling; /**< Enables per-connection admission before encoding. */
+        Network::ReplicationUpdateProbe probe{};                           /**< Pins the host's scheduling diagnostics through capture. */
     };
 
     /** @brief Adds canonical capture and optional replica Scene application while retaining existing client recipient admission. */
@@ -79,12 +86,20 @@ namespace Horo::Application::Internal {
             const Network::ReplicationWorldReadLease &world, const Network::ReplicationWorldLifecycle &lifecycle,
             const Network::PeerSessionLifecycle &peer, std::span<const Network::ReplicationInitialOwnership> ownership, std::uint64_t now,
             const Network::NetworkStateUpdatePolicy &policy) override;
+        /** @copydoc Network::INetworkStateUpdateHost::CaptureBoundUpdates */
+        [[nodiscard]] Result<std::optional<Network::NetworkStateUpdateBatch>> CaptureBoundUpdates(
+            const Network::NetworkStateUpdateRequest &request) override;
         /** @copydoc Network::INetworkStateUpdateHost::PrepareUpdates */
         [[nodiscard]] Result<Network::NetworkInitialStateTarget> PrepareUpdates(
             const Network::ReplicationInboundAuthority &authority, Network::ReplicationWorldLifecycle &world,
             std::span<const Network::ReplicationInitialOwnership> ownership, std::uint64_t now) override;
 
     private:
+        /** @brief Capture only after checking the exact authority grant, cohort and committed tick. */
+        [[nodiscard]] Result<std::optional<Network::NetworkStateUpdateBatch>> CaptureAuthorityUpdates(
+            const Network::ReplicationWorldReadLease &world, const Network::ReplicationWorldLifecycle &lifecycle,
+            const Network::PeerSessionLifecycle &peer, std::span<const Network::ReplicationInitialOwnership> ownership,
+            const Network::NetworkStateUpdatePolicy &policy, const Network::NetworkStateUpdateRequest *request);
         /** @brief Prepare the requested codec and owner against the exact admitted replica world. */
         [[nodiscard]] Result<Network::NetworkInitialStateTarget> PrepareSceneReceiver(
             const Network::ReplicationInboundAuthority &authority, Network::ReplicationWorldLifecycle &world,

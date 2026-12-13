@@ -376,3 +376,24 @@ the same Scene v3 claim for initial activation, replacement and normal unload.
 `PrepareRetirement` is fallible before that claim; forced `Shutdown` does not call
 it. Its exact-generation revocation must not revoke the newly published Scene's
 UI sources when the old candidate is shut down after a logical replacement.
+
+## Setup and restart qualification
+
+Run `HoroCharacterSetupJourneyTests` in a headless build to exercise typed
+creation, editing, undo, invalid binding rejection with redo preserved, a real
+project file save and reload, a malformed file and cooked Scene activation.
+Canonical Physics prepares and retires two consecutive candidates. Each must
+contain a single binding with a fresh runtime identity and unchanged authored
+IDs. The Null build checks explicit capability refusal for enabled content.
+
+The following checks require interactive editor validation. Record the platform,
+scale factor, input method and observed result on each run.
+
+| Manual case | Action | Expected result |
+| --- | --- | --- |
+| Focus and hover | Tab through capsule, step height and slope controls, then hover another field | Keyboard focus stays visible and hover leaves the draft unchanged |
+| Cancellation | Edit a value, press Escape, then undo the previous committed change | Escape drops only the draft and Undo reaches the previous edit |
+| Disabled setup | Remove a required binding and inspect the activation action | The missing binding is identified and an invalid enabled controller cannot be committed |
+| Narrow panel | Reduce the inspector to its minimum supported width with long localized labels in English and Turkish | Labels, units and errors remain readable without obscuring input or focus |
+| Display scale | Repeat keyboard editing and error recovery at each supported DPI scale | Focus rings, controls and hit targets remain aligned |
+| Stop and restart | Enter Play, move the controller, stop, then start again | Scene defaults survive and the new session cannot address the previous controller |

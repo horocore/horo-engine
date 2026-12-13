@@ -203,7 +203,8 @@ namespace Horo::AI {
         [[nodiscard]] std::span<const BlackboardKeyDescriptor> Keys() const noexcept;
 
         BlackboardSchema(const BlackboardSchema &) = delete;
-        BlackboardSchema(BlackboardSchema &&) noexcept = default;
+        /** @brief Transfers the schema layout and clears the moved-from identity and version. */
+        BlackboardSchema(BlackboardSchema &&other) noexcept;
         BlackboardSchema &operator=(const BlackboardSchema &) = delete;
         BlackboardSchema &operator=(BlackboardSchema &&) = delete;
 

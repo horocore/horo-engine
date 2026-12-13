@@ -25,4 +25,15 @@ namespace Horo::Application::Internal {
      */
     [[nodiscard]] Result<std::vector<Debug::CommandBinding>> BindNetworkConsoleInspection(
         std::shared_ptr<const Debug::CommandRegistry> registry, std::shared_ptr<const INetworkDebuggerQuery> query);
+
+    /** @brief Stable optional local-only simulation preset command. */
+    inline constexpr Debug::DebugCommandId NetworkConsolePreviewId = 0xDB600101;
+    /** @brief Owner-thread audited command restricted to explicit Editor and Development composition.
+     * @return Inert descriptor. The caller must pass the process, session, scene, generation and revision observed in net.debug_status. */
+    [[nodiscard]] Debug::DebugCommandDescriptor NetworkConsolePreviewDescriptor() noexcept;
+    /** @brief Bind an explicit preview authority separately from read-only inspection.
+     * @param registry Immutable command authority. @param control Retained local preview owner.
+     * @return Empty if excluded, typed error for a mismatched descriptor or missing capability, otherwise one audited binding. */
+    [[nodiscard]] Result<std::vector<Debug::CommandBinding>> BindNetworkConsolePreview(
+        std::shared_ptr<const Debug::CommandRegistry> registry, std::shared_ptr<INetworkPreviewControl> control);
 }  // namespace Horo::Application::Internal

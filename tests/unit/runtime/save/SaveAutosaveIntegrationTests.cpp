@@ -263,8 +263,14 @@ namespace Horo::Runtime {
                 const auto mutation = fixture.barrier->BeginMutation(0).Value();
                 REQUIRE(fixture.Poll().HasValue());
                 fixture.clock.throws = true;
-                CHECK(fixture.Poll().HasError());
+                const auto failedPoll = fixture.Poll();
+                REQUIRE(failedPoll.HasError());
+                CHECK(failedPoll.ErrorValue().code.Value() == SaveErrors::LifecycleCallbackFailed.code.Value());
                 CHECK(fixture.Snapshot().blocked);
+                CHECK(fixture.Snapshot().pending);
+                CHECK(fixture.barrier->Snapshot().Value().state == SaveBarrierState::Pending);
+                CHECK(fixture.barrier->Snapshot().Value().operation == 91);
+                CHECK(fixture.arbiter.ActiveOperation() == 91);
                 const auto cancelled = fixture.scheduler->Cancel();
                 REQUIRE(cancelled.HasError());
                 CHECK(cancelled.ErrorValue().code.Value() == SaveErrors::LifecycleCallbackFailed.code.Value());

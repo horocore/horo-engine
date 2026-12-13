@@ -266,6 +266,21 @@ namespace Horo::Editor {
             });
         }
 
+        /** @brief Detects a competing file or portable alias before discarding a draft, even before the next watcher update. */
+        Feedback CheckDraftDestinations(const std::span<const SourceDocumentSnapshot> drafts, const SourceFileOpenService &open,
+                                        const DurableFileSystem *files, const CancellationToken &lifetime) {
+            for (const auto &draft : drafts) {
+                if (!files)
+                    return Feedback::UndoFailed;
+                const auto state = Proposals::ObserveSourceDestination(draft.Identity().key.source, open.ProjectRoot(), *files, lifetime);
+                if (lifetime.IsCancellationRequested())
+                    return Feedback::Cancelled;
+                if (state != Proposals::SourcePathState::Absent)
+                    return Feedback::Conflict;
+            }
+            return Feedback::None;
+        }
+
         /** @brief Checks that every effective edit and opened draft still belongs to the latest group. */
         bool CanUndoFileGroup(const SourceFileReviewBatch &receipt) noexcept {
             const auto edits = receipt.edits.Items();
@@ -305,8 +320,10 @@ namespace Horo::Editor {
             if (current.HasError() || current.Value().Dirty() || current.Value().ExternalState() != SourceExternalState::InSync)
                 return false;
             const auto &source = current.Value();
+            // An in-place save retains the reviewed text object. Document and revision numbers can repeat across workspaces.
             if (!source.SharesStateWith(applied) &&
-                (!applied.WasSavedInPlace() || source.Revision() - 1 != applied.Revision() || source.BaseRevision() != source.Revision()))
+                (!applied.IsCurrentInPlaceSave() || source.Revision() - 1 != applied.Revision() ||
+                 source.BaseRevision() != source.Revision() || source.TextLease() != applied.TextLease()))
                 return false;
             sources.push_back(std::move(current).Value());
             return true;
@@ -340,6 +357,8 @@ namespace Horo::Editor {
             return cancelled();
         if (!audit || (sources.empty() && removed.empty()))
             return Result<void>::Failure(MakeError(Proposals::Errors::Invalid));
+        if (lifetime.expired())
+            return Result<void>::Failure(MakeError(Proposals::Errors::StaleBase));
         if (!sources.empty()) {
             const auto observed = SourceBatchDiskEvidence::Capture(root, sources, files, cancellation);
             if (observed.HasError())
@@ -354,7 +373,7 @@ namespace Horo::Editor {
         }
         if (cancellation.IsCancellationRequested())
             return cancelled();
-        if (!std::ranges::all_of(sources, &SourceDocumentSnapshot::IsCurrent))
+        if (lifetime.expired() || !std::ranges::all_of(sources, &SourceDocumentSnapshot::IsCurrent))
             return Result<void>::Failure(MakeError(Proposals::Errors::StaleBase));
         return Result<void>::Success();
     }
@@ -373,7 +392,7 @@ namespace Horo::Editor {
     /** @copydoc SourceReviewTransactions::Status */
     Proposals::SourceTransactionStatus SourceReviewTransactions::Status() const noexcept {
         const bool groupUndo = batch_.CanUndo() && std::ranges::all_of(batch_.Items(), [](const auto &item) {
-            return !item.changed || item.snapshot.IsCurrent();
+            return !item.changed || item.snapshot.IsCurrent() || item.snapshot.IsCurrentInPlaceSave();
         });
         const bool renameUndo = renamed_.IsCurrent() && feedback_ != Feedback::RenameRecovery;
         const bool fileGroupUndo = fileGroup_ && CanUndoFileGroup(*fileGroup_) && TrashReceiptsCurrent(*fileGroup_, fileGroupTrash_);
@@ -433,7 +452,31 @@ namespace Horo::Editor {
             removed(deleted_->source);
         if (receipt.sources.empty() && receipt.removed.empty())
             return stale();
+        if (!validationLifetime_) {
+            try {
+                validationLifetime_ = std::make_shared<const SourceReviewValidationLifetime>();
+            } catch (const std::bad_alloc &) {
+                return Output::Failure(MakeError(Proposals::Errors::Bounds));
+            }
+        }
+        receipt.lifetime = validationLifetime_;
         return Output::Success(std::move(receipt));
+    }
+
+    /** @copydoc SourceReviewTransactions::PublishAudit */
+    void SourceReviewTransactions::PublishAudit(std::shared_ptr<const Proposals::SourceReviewAudit> audit) noexcept {
+        validationLifetime_.reset();
+        audit_ = std::move(audit);
+        reverted_ = false;
+        auditSequence_ = 0;
+        auditWriteRequested_ = false;
+    }
+
+    /** @copydoc SourceReviewTransactions::MarkUndone */
+    void SourceReviewTransactions::MarkUndone() noexcept {
+        validationLifetime_.reset();
+        reverted_ = true;
+        feedback_ = Feedback::Undone;
     }
 
     /** @copydoc SourceReviewTransactions::Disposition */
@@ -505,11 +548,11 @@ namespace Horo::Editor {
         const auto &undo = **request;
         if (const auto &group = undo.fileGroup) {
             if (group->renames.empty() && !group->deletions)
-                UndoDraftGroup(group, open, command.lifetime);
+                UndoDraftGroup(group, open, files, command.lifetime);
             else
                 StartGroupRestore(group, jobs, root, files, command.lifetime);
         } else if (undo.draft.Revision())
-            UndoDraft(undo.draft, open, command.lifetime);
+            UndoDraft(undo.draft, open, files, command.lifetime);
         else if (undo.rename.Revision())
             StartRenameRestore(undo.rename, jobs, root, files, command.lifetime);
         else if (undo.deletion.Revision())
@@ -627,7 +670,8 @@ namespace Horo::Editor {
     /** @copydoc SourceReviewTransactions::Poll */
     bool SourceReviewTransactions::Poll(SourceDocumentService &documents, DurableFileSystem *files, SourceFileOpenService *open,
                                         WorkspacePanelHost *host, const ProjectMutationCoordinator *mutations) {
-        if (!preparing_)
+        // The outstanding writer owns the current audit sequence until its result is consumed.
+        if (!preparing_ || auditWrite_)
             return false;
         const auto job = preparing_->job.Snapshot();
         if (!job || !job->terminalResult)
@@ -649,7 +693,7 @@ namespace Horo::Editor {
         auto &review = std::get<Proposals::PreparedSourceReview>(**preparation.output);
         if (auto operation = std::move(review).TakeSingleFileOperation()) {
             if (auto *creation = std::get_if<Proposals::PreparedSourceCreate>(&*operation))
-                return CommitDraft(*creation, open, host, preparation.lifetime);
+                return CommitDraft(*creation, open, host, *files, preparation.lifetime);
             if (auto *rename = std::get_if<Proposals::PreparedSourceRename>(&*operation))
                 return CommitRename(*rename, open, *files, mutations, preparation.lifetime);
             return CommitDelete(std::get<Proposals::PreparedSourceDelete>(*operation), open, *files, mutations, preparation.lifetime);
@@ -687,9 +731,7 @@ namespace Horo::Editor {
         beforeRename_ = {};
         deleted_.reset();
         committedFileOutcome_.reset();
-        audit_ = std::move(outcome.audit);
-        reverted_ = false;
-        auditSequence_ = 0;
+        PublishAudit(std::move(outcome.audit));
         feedback_ = Feedback::Applied;
         if (host && fileGroup_) {
             for (const auto &draft : fileGroup_->drafts)
@@ -700,10 +742,17 @@ namespace Horo::Editor {
 
     /** @copydoc SourceReviewTransactions::CommitDraft */
     bool SourceReviewTransactions::CommitDraft(Proposals::PreparedSourceCreate &creation, SourceFileOpenService *open,
-                                               WorkspacePanelHost *host, const CancellationToken &lifetime) {
+                                               WorkspacePanelHost *host, const DurableFileSystem &files,
+                                               const CancellationToken &lifetime) {
         feedback_ = Feedback::ApplyFailed;
         if (!open)
             return false;
+        // A portable alias or redirected parent can appear after the worker observed a vacant path.
+        if (Proposals::ObserveSourceDestination(creation.file.path, open->ProjectRoot(), files, lifetime) !=
+            Proposals::SourcePathState::Absent) {
+            feedback_ = lifetime.IsCancellationRequested() ? Feedback::Cancelled : Feedback::Conflict;
+            return false;
+        }
         const DocumentOpenKey key{DocumentKind::Source, creation.file.path};
         auto staged = open->StageNew(creation.file.path, std::move(creation.file.text), lifetime);
         if (staged.HasError()) {
@@ -732,9 +781,7 @@ namespace Horo::Editor {
         deleted_.reset();
         batch_ = {};
         committedFileOutcome_.reset();
-        audit_ = std::move(creation.audit);
-        reverted_ = false;
-        auditSequence_ = 0;
+        PublishAudit(std::move(creation.audit));
         feedback_ = Feedback::Applied;
         return true;
     }
@@ -797,7 +844,10 @@ namespace Horo::Editor {
         bool closed{};
         if (moved.durable)
             receipt.payloadIdentity = TrashFileIdentity(files, saved);
-        if (receipt.payloadIdentity && deletion.source.IsCurrent()) {
+        // As in grouped moves, cancellation still rolls the path back until document publication begins.
+        if (lifetime.IsCancellationRequested()) {
+            feedback_ = Feedback::Cancelled;
+        } else if (receipt.payloadIdentity && deletion.source.IsCurrent()) {
             try {
                 closed = open->CloseDocument(identity.instance).HasValue();
             } catch (const std::bad_alloc &) {
@@ -824,9 +874,7 @@ namespace Horo::Editor {
         if (closed)
             deleted_.emplace(std::move(receipt));
         committedFileOutcome_ = closed ? Proposals::SourceReviewDisposition::Saved : Proposals::SourceReviewDisposition::Stale;
-        audit_ = std::move(deletion.audit);
-        reverted_ = false;
-        auditSequence_ = 0;
+        PublishAudit(std::move(deletion.audit));
         feedback_ = closed ? Feedback::Deleted : Feedback::DeleteRecovery;
         return true;
     }
@@ -854,9 +902,7 @@ namespace Horo::Editor {
         committedFileOutcome_.reset();
         if (!renamed_.Dirty())
             committedFileOutcome_ = Proposals::SourceReviewDisposition::Saved;
-        audit_ = std::move(rename.audit);
-        reverted_ = false;
-        auditSequence_ = 0;
+        PublishAudit(std::move(rename.audit));
         feedback_ = Feedback::Renamed;
         return true;
     }
@@ -873,6 +919,7 @@ namespace Horo::Editor {
             if (restored.HasError()) {
                 feedback_ = RenameFailure(restored.ErrorValue(), Feedback::UndoFailed);
                 if (feedback_ == Feedback::RenameRecovery) {
+                    validationLifetime_.reset();
                     committedFileOutcome_ = Proposals::SourceReviewDisposition::Stale;
                     renamed_ = {};
                     beforeRename_ = {};
@@ -881,8 +928,7 @@ namespace Horo::Editor {
             }
             renamed_ = {};
             beforeRename_ = {};
-            reverted_ = true;
-            feedback_ = Feedback::Undone;
+            MarkUndone();
             return true;
         } catch (const std::bad_alloc &) {
             return false;
@@ -910,12 +956,17 @@ namespace Horo::Editor {
         } catch (const std::bad_alloc &) {
             return false;
         }
+        if (const auto refusal = CheckDraftDestinations(restore.receipt->drafts, *open, &files, lifetime); refusal != Feedback::None) {
+            feedback_ = refusal;
+            return false;
+        }
         const auto undone = open->UndoReviewedFiles(*restore.receipt, lifetime, restore.disk, &files, trash);
         if (undone.HasError()) {
             const auto &error = undone.ErrorValue();
             feedback_ = FailureFeedback(error, Feedback::UndoFailed);
             if (error.code.Value() == SourceDocumentErrors::SaveOutcomeUnknown.code.Value()) {
                 feedback_ = Feedback::FileGroupRecovery;
+                validationLifetime_.reset();
                 committedFileOutcome_ = Proposals::SourceReviewDisposition::Stale;
                 fileGroup_.reset();
                 fileGroupTrash_.clear();
@@ -932,8 +983,7 @@ namespace Horo::Editor {
         }
         fileGroup_.reset();
         fileGroupTrash_.clear();
-        reverted_ = true;
-        feedback_ = Feedback::Undone;
+        MarkUndone();
         return true;
     }
 
@@ -950,7 +1000,7 @@ namespace Horo::Editor {
             }
         }
         PollHistoryWrite();
-        if (auditSequence_ && !auditWrite_ && Disposition() != scheduledDisposition_)
+        if (auditWriteRequested_ && !auditWrite_ && Disposition() != scheduledDisposition_)
             RecordAppliedAudit(jobs, root, mutations, files);
         BeginHistoryRead(jobs, root);
     }
@@ -963,8 +1013,7 @@ namespace Horo::Editor {
         if (!snapshot || !snapshot->terminalResult)
             return;
         auditHistoryError_ = snapshot->state != JobState::Succeeded;
-        if (!auditHistoryError_)
-            auditSequence_ = *auditWrite_->sequence;
+        auditSequence_ = *auditWrite_->sequence;
         auditWrite_.reset();
     }
 
@@ -1003,7 +1052,8 @@ namespace Horo::Editor {
         }
         if (auditWrite_)
             return false;
-        if (auditSequence_ && Disposition() != scheduledDisposition_)
+        // The visible sequence is retained even if directory durability was not confirmed.
+        if (auditWriteRequested_ && (auditHistoryError_ || Disposition() != scheduledDisposition_))
             RecordAppliedAudit(jobs, root, mutations, files);
         if (auditWrite_) {
             static_cast<void>(auditWrite_->job.Wait(join));
@@ -1017,16 +1067,19 @@ namespace Horo::Editor {
                                                       const ProjectMutationCoordinator *mutations, DurableFileSystem *files) {
         if (!audit_ || auditWrite_ || !jobs || !mutations || !files)
             return;
+        auditWriteRequested_ = true;
         scheduledDisposition_ = Disposition();
         try {
             auto sequence = std::make_shared<std::uint64_t>(auditSequence_);
             auto job = jobs->SubmitResult({.priority = JobPriority::Interactive, .resource = JobResource::Io},
                                           [root, record = audit_, mutations, files, sequence,
                                            disposition = scheduledDisposition_](const CancellationToken &stop) {
-                const auto stored = WriteSourceReviewHistory(root, *record, *sequence, disposition, *mutations, *files, stop);
+                auto stored = WriteSourceReviewHistory(root, *record, *sequence, disposition, *mutations, *files, stop);
                 if (stored.HasError())
-                    return Result<void>::Failure(stored.ErrorValue());
-                *sequence = stored.Value();
+                    return Result<void>::Failure(std::move(stored).ErrorValue());
+                *sequence = stored.Value().sequence;
+                if (auto &error = stored.Value().durabilityError)
+                    return Result<void>::Failure(std::move(*error));
                 return Result<void>::Success();
             });
             if (job.HasValue()) {
@@ -1055,13 +1108,12 @@ namespace Horo::Editor {
             return;
         }
         batch_ = {};
-        reverted_ = true;
-        feedback_ = Feedback::Undone;
+        MarkUndone();
     }
 
     /** @copydoc SourceReviewTransactions::UndoDraft */
     void SourceReviewTransactions::UndoDraft(const SourceDocumentSnapshot &receipt, SourceFileOpenService *open,
-                                             const CancellationToken &lifetime) {
+                                             const DurableFileSystem *files, const CancellationToken &lifetime) {
         if (lifetime.IsCancellationRequested()) {
             feedback_ = Feedback::Cancelled;
             return;
@@ -1069,19 +1121,27 @@ namespace Horo::Editor {
         feedback_ = Feedback::Conflict;
         if (!open || !draft_.SharesStateWith(receipt) || !draft_.IsCurrent())
             return;
-        const auto undone = open->CloseDocument(receipt.Identity().instance, true);
+        // Instance numbers can repeat in another workspace. Verify the draft owned by the service that will discard it.
+        const auto instance = receipt.Identity().instance;
+        if (const auto refusal = CheckDraftDestinations(std::span{&receipt, 1}, *open, files, lifetime); refusal != Feedback::None) {
+            feedback_ = refusal;
+            return;
+        }
+        const auto current = open->Documents().Snapshot(instance);
+        if (current.HasError() || !current.Value().SharesStateWith(receipt))
+            return;
+        const auto undone = open->CloseDocument(instance, true);
         if (undone.HasError()) {
             feedback_ = FailureFeedback(undone.ErrorValue(), Feedback::UndoFailed);
             return;
         }
         draft_ = {};
-        reverted_ = true;
-        feedback_ = Feedback::Undone;
+        MarkUndone();
     }
 
     /** @copydoc SourceReviewTransactions::UndoDraftGroup */
     void SourceReviewTransactions::UndoDraftGroup(const std::shared_ptr<const SourceFileReviewBatch> &receipt, SourceFileOpenService *open,
-                                                  const CancellationToken &lifetime) {
+                                                  const DurableFileSystem *files, const CancellationToken &lifetime) {
         if (lifetime.IsCancellationRequested()) {
             feedback_ = Feedback::Cancelled;
             return;
@@ -1089,6 +1149,10 @@ namespace Horo::Editor {
         feedback_ = Feedback::Conflict;
         if (!open || !receipt || fileGroup_ != receipt)
             return;
+        if (const auto refusal = CheckDraftDestinations(receipt->drafts, *open, files, lifetime); refusal != Feedback::None) {
+            feedback_ = refusal;
+            return;
+        }
         const auto undone = open->UndoReviewedFiles(*receipt, lifetime);
         if (undone.HasError()) {
             feedback_ = FailureFeedback(undone.ErrorValue(), Feedback::UndoFailed);
@@ -1096,8 +1160,7 @@ namespace Horo::Editor {
         }
         fileGroup_.reset();
         fileGroupTrash_.clear();
-        reverted_ = true;
-        feedback_ = Feedback::Undone;
+        MarkUndone();
     }
 
     /** @copydoc SourceReviewTransactions::RestoreDeletedFile */
@@ -1122,7 +1185,8 @@ namespace Horo::Editor {
         if (lease.HasError())
             return Feedback::UndoFailed;
         const auto trash = deleted.payload.parent_path();
-        if (!available() || TrashFileIdentity(files, deleted.payload) != deleted.payloadIdentity)
+        // Filesystem callbacks can stage an unsaved draft while the original disk path is still vacant.
+        if (!available() || TrashFileIdentity(files, deleted.payload) != deleted.payloadIdentity || open.DocumentRegistry().Find(key))
             return lifetime.IsCancellationRequested() ? Feedback::Cancelled : Feedback::Conflict;
         if (lifetime.IsCancellationRequested())
             return Feedback::Cancelled;
@@ -1161,8 +1225,9 @@ namespace Horo::Editor {
             feedback_ = RestoreDeletedFile(*deleted_, *open, *files, *mutations, lifetime);
             if (feedback_ == Feedback::Undone) {
                 deleted_.reset();
-                reverted_ = true;
+                MarkUndone();
             } else if (feedback_ == Feedback::DeleteRecovery) {
+                validationLifetime_.reset();
                 deleted_.reset();
                 committedFileOutcome_ = Proposals::SourceReviewDisposition::Stale;
             }

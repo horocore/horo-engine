@@ -3,8 +3,41 @@
 #include "VulkanRenderBackendErrors.h"
 
 #include <exception>
+#include <format>
 
 namespace Horo::Render {
+    namespace {
+        /** @brief Converts direct Vulkan creation into the same owned-handle-or-error contract as runtime-mediated creation. */
+        template <typename Handle> Result<Handle> NativeCreation(const char *operation, VkResult status, Handle handle) {
+            using Outcome = Result<Handle>;
+            if (status != VK_SUCCESS)
+                return Outcome::Failure(MakeError(VulkanBackendErrors::NativeCallFailed,
+                                                  std::format("{} failed with VkResult {}.", operation, static_cast<int>(status))));
+            if (!handle)
+                return Outcome::Failure(MakeError(VulkanBackendErrors::NativeCallFailed, "Vulkan creation returned an empty handle."));
+            return Outcome::Success(handle);
+        }
+    }  // namespace
+
+    /** @copydoc IVulkanLoaderPort::CreateGraphicsInstance */
+    Result<VkInstance> IVulkanLoaderPort::CreateGraphicsInstance(PFN_vkCreateInstance direct, const VkInstanceCreateInfo &info) {
+        if (!direct)
+            return Result<VkInstance>::Failure(MakeError(VulkanBackendErrors::EntryPointMissing, "vkCreateInstance"));
+        VkInstance instance{};
+        const auto created = direct(&info, nullptr, &instance);
+        return NativeCreation("vkCreateInstance", created, instance);
+    }
+
+    /** @copydoc IVulkanLoaderPort::CreateGraphicsDevice */
+    Result<VkDevice> IVulkanLoaderPort::CreateGraphicsDevice(PFN_vkCreateDevice direct, VkPhysicalDevice physical,
+                                                             const VkDeviceCreateInfo &info) {
+        if (!direct)
+            return Result<VkDevice>::Failure(MakeError(VulkanBackendErrors::EntryPointMissing, "vkCreateDevice"));
+        VkDevice device{};
+        const auto created = direct(physical, &info, nullptr, &device);
+        return NativeCreation("vkCreateDevice", created, device);
+    }
+
     /** @copydoc IVulkanCommandPort::PollPresentationAvailability */
     Result<bool> IVulkanCommandPort::PollPresentationAvailability(FramebufferExtent) {
         return Result<bool>::Failure(MakeError(VulkanBackendErrors::PresentationUnsupported));

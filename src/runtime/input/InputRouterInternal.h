@@ -37,14 +37,54 @@ namespace Horo::Input {
         }
     };
 
+    /** @brief Checks generation and raw control shape independently of ordering and input values. */
+    [[nodiscard]] inline bool SameGamepadLayout(const RawInputSnapshot &snapshot, std::span<const GamepadState> baselines) noexcept {
+        return snapshot.gamepads.size() == baselines.size() && std::ranges::all_of(snapshot.gamepads, [&](const GamepadState &pad) {
+            const auto baseline = std::ranges::find(baselines, pad.id, &GamepadState::id);
+            return baseline != baselines.end() && baseline->rawAxes.size() == pad.rawAxes.size() &&
+                   baseline->rawButtons.size() == pad.rawButtons.size();
+        });
+    }
+
     struct InputRouter::Impl {
+        /** @brief Shares physical edges and consumption while fencing player latches across keyboard transfers. */
+        struct ContextModifiers {
+            StickyModifierLatch aggregate;
+            StickyModifierLatch assigned;
+
+            /** @brief Feeds the same snapshot to both readers. @param physical Current physical modifiers. */
+            void Observe(const ModifierState physical) noexcept {
+                aggregate.Observe(physical);
+                assigned.Observe(physical);
+            }
+
+            /** @brief Consumes each sequential chord once across both read paths. */
+            void Consume() noexcept {
+                aggregate.Consume();
+                assigned.Consume();
+            }
+
+            /** @brief Clears both latches on a shared context or device boundary. */
+            void Reset() noexcept {
+                aggregate.Reset();
+                assigned.Reset();
+            }
+        };
+
         struct Context {
             std::uint64_t token;
             InputContextId id;
             InputContextKind kind;
             InputContextPropagation propagation{InputContextPropagation::Exclusive};
-            StickyModifierLatch sticky;
+            ContextModifiers sticky;
+            std::uint64_t bindingContinuity{1}; /**< Non-reusable generation of uninterrupted rebinding eligibility. */
         };
+
+        /** @brief Returns zero when the captured context is missing or its continuity counter was exhausted. */
+        [[nodiscard]] std::uint64_t BindingContinuity(const std::uint64_t token) const noexcept {
+            const auto found = std::ranges::find(contexts, token, &Context::token);
+            return found == contexts.end() ? 0 : found->bindingContinuity;
+        }
 
         struct Capture {
             std::uint64_t token;
@@ -81,6 +121,8 @@ namespace Horo::Input {
         [[nodiscard]] bool ContextEligible(std::uint64_t token, bool requireRouting = true) const noexcept;
         /** @brief Cancels preempted/focus-lost contexts before any replacement action can be read. */
         void CancelIneligibleAccessibility() noexcept;
+        /** @brief Latches interruptions even when the owner polls only a later, fully recovered frame. */
+        void ObserveCaptureContinuity(bool focusLost, bool resetModifiers) noexcept;
 
         /** @brief Frame-local admission ledger shared by direct reads and action evaluation/rollback. */
         struct ConsumptionState final {
@@ -107,6 +149,10 @@ namespace Horo::Input {
         bool blockNextFrame{false};
         bool bindingCaptureTerminal{false};
         TextFocusState textFocus;
+        // Last explicit ownership change per player. Unrelated transfers do not invalidate pending commands.
+        std::array<std::uint64_t, 256> playerAssignmentRevisions{};
+        /** @brief Advances the shared routing revision and records both ends of a device transfer. */
+        void RecordAssignmentChange(std::optional<PlayerId> previous, std::optional<PlayerId> next) noexcept;
     };
 
 }  // namespace Horo::Input

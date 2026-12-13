@@ -18,13 +18,24 @@ namespace Horo::Audio {
 
         using Storage = std::unique_ptr<std::byte, StorageDelete>;
 
+        /** @brief One precharged planar delay. Reset invalidates history without clearing the ring. */
+        struct Delay final {
+            std::size_t offset{};
+            std::uint32_t frames{};
+            std::uint32_t cursor{};
+            std::uint32_t primed{};
+        };
+
         /** @brief Fixed storage and immutable descriptor for one prepared insert. */
         struct Insert final {
             MixerEffectDescriptor effect; /**< Retained stable identity and authored parameters, independent of asset lifetime. */
             std::unique_ptr<IAudioDSPNode> node;
             AudioDSPNodeDescriptor descriptor;
             std::vector<AudioDSPParameterValue> parameters;
+            std::optional<std::size_t> detectorBus; /**< Earlier bus in the same execution order. */
             std::size_t stateOffset{};
+            std::uint64_t migrationKey{};
+            Delay alignMain, alignDetector, bypass;
         };
 
         /** @brief Callback-exclusive prepared bus bindings; pointer arrays never resize after compilation. */
@@ -36,12 +47,33 @@ namespace Horo::Audio {
             std::vector<Insert> inserts;
             float gain{1.0F}; /**< Callback value, separate from the immutable compiled fader descriptor. */
             bool muted{};
+            Delay direct;
+            float fadeGain{};
+            std::uint32_t fadeRemaining{};
         };
+
+        /** @brief Fixed 48 kHz analysis state owned by one prepared graph generation. */
+        struct BusMeter final {
+            struct Channel final {
+                std::array<double, 2> shelf{}, highPass{};
+                std::array<double, 12> history{};
+            };
+            std::array<Channel, 2> channels{};
+            std::array<double, 30> energies{};
+            std::uint64_t frames{};
+            std::uint64_t lastSignalWindow{}; /**< One-based index of the last window with a nonzero tap sample. */
+            double sumSquares{}, weighted{}, peak{}, truePeak{};
+            std::optional<MixerMeterReading> completed;
+        };
+
+        /** @brief Process only validated canonical bus samples on the callback. */
+        void MeasureBus(MixerRenderPlan::State &state, std::uint32_t frames) noexcept;
 
         /** @brief Mutable route value and immutable authored route role retained by the prepared plan. */
         struct RouteState final {
             float gain{1.0F};
             MixerRouteKind kind{MixerRouteKind::Primary};
+            Delay compensation;
         };
 
         /** @brief Control-resolved physical cells; every pointer belongs to this retained plan generation. */
@@ -87,11 +119,16 @@ namespace Horo::Audio {
         std::size_t scratchBytes{};
         MixerDetail::Storage storage;
         std::vector<MixerDetail::BusState> processing;
+        std::unique_ptr<MixerDetail::BusMeter> meter;
+        std::size_t meteredBus{};
         std::vector<MixerDetail::RouteState> routeState;
         std::vector<MixerDetail::ParameterProjection> projections;
         std::size_t metadataBytes{};
         std::uint64_t sampleOperations{};
         bool automationBound{};
+        std::uint64_t drainFrames{};
+        bool preserveHistory{};
+        std::uint32_t fadeFrames{};
 
         AudioMemoryHandle handle; /**< Assigned once before release-publication, never changed while visible. */
         std::uint64_t sequence{};

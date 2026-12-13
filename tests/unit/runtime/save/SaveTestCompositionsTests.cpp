@@ -209,3 +209,35 @@ TEST_CASE("Object and operation capacity failures are explicit and replacements 
     REQUIRE(excessOperation.HasError());
     CHECK(excessOperation.ErrorValue().code.Value() == SaveErrors::CompositionCapacityExceeded.code.Value());
 }
+
+TEST_CASE("A server outage or retirement cannot replace the same slot in a local profile", "[unit][runtime][save][authority]") {
+    using enum SaveCompositionOperationKind;
+    auto composition = Composition();
+    const auto player = Address(5);
+    const auto world = [](const std::uint8_t owner) {
+        const SaveNamespaceId scope{.product = Test::Id<ProductStorageId>(1),
+                                    .environment = Test::Id<EnvironmentStorageId>(2),
+                                    .owner = ServerWorldOwner{Test::Id<ServerStorageOwnerId>(owner)}};
+        return SaveCompositionAddress{.nameSpace = EncodeSaveNamespaceKey(scope).Value(), .slot = Test::Id<SaveGameSlotId>(5)};
+    };
+    const auto first = world(3);
+    const auto other = world(4);
+    const auto run = [&](SaveCompositionRequest request) {
+        const auto id = composition->Submit(request);
+        REQUIRE(id.HasValue());
+        REQUIRE(composition->AdvanceOne());
+        return Snapshot(*composition, id.Value());
+    };
+    constexpr auto committed = SaveCompositionCommitOutcome::Committed;
+    CHECK(run({.kind = Store, .address = player, .bytes = Bytes({1})}).commit == committed);
+    CHECK(run({.kind = Store, .address = first, .bytes = Bytes({2})}).commit == committed);
+    CHECK(run({.kind = Store, .address = other, .bytes = Bytes({3})}).commit == committed);
+    REQUIRE(composition->StoredObjectCount() == 3);
+    RequireError(run({.kind = Store, .address = first, .bytes = Bytes({4}), .fault = SaveCompositionFault::InjectedFailure}),
+                 SaveErrors::CompositionInjectedFailure);
+    CHECK(run({.kind = Load, .address = first}).bytes == Bytes({2}));
+    CHECK(run({.kind = Remove, .address = first}).commit == committed);
+    RequireError(run({.kind = Load, .address = first}), SaveErrors::CompositionObjectMissing);
+    CHECK(run({.kind = Load, .address = player}).bytes == Bytes({1}));
+    CHECK(run({.kind = Load, .address = other}).bytes == Bytes({3}));
+}

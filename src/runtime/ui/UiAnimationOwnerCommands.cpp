@@ -49,10 +49,22 @@ namespace Horo::Runtime::Ui {
                 Overlaps(*definition, storage_->definition.animations[timeline.definition]))
                 return Result<UiAnimationTimelineId>::Failure(MakeError(UiErrors::AnimationConflict));
         }
-        const auto free = std::ranges::find_if(storage_->timelines, [](const auto &timeline) {
-            return (!timeline.occupied || timeline.terminalIssued || timeline.cursor.sample.outcome != UiAnimationOutcome::None) &&
-                   timeline.generation != std::numeric_limits<std::uint32_t>::max();
-        });
+        // A disjoint paint-only timeline must not evict a retained layout endpoint while spare slots exist.
+        // Keep the first recyclable terminal as a fallback when all slots still contribute values.
+        auto free = storage_->timelines.end();
+        for (auto slot = storage_->timelines.begin(); slot != storage_->timelines.end(); ++slot) {
+            if (slot->generation == std::numeric_limits<std::uint32_t>::max())
+                continue;
+            if (slot->occupied && !slot->terminalIssued && slot->cursor.sample.outcome == UiAnimationOutcome::None)
+                continue;
+            if (!slot->occupied || !slot->cursor.sample.contributesValue ||
+                Overlaps(*definition, storage_->definition.animations[slot->definition])) {
+                free = slot;
+                break;
+            }
+            if (free == storage_->timelines.end())
+                free = slot;
+        }
         if (free == storage_->timelines.end())
             return Result<UiAnimationTimelineId>::Failure(MakeError(UiErrors::AnimationStorageExhausted));
         // A new admitted definition explicitly replaces conflicting retained terminal fill; two sampled values must never
@@ -85,7 +97,8 @@ namespace Horo::Runtime::Ui {
     /** @copydoc UiAnimationOwner::SetVisualAccessibility */
     Result<void> UiAnimationOwner::SetVisualAccessibility(const UiVisualPresentationPolicy &policy) {
         if (!storage_ || storage_->ownerThread != std::this_thread::get_id() || storage_->lifecycle.stopped ||
-            storage_->lifecycle.draining || storage_->lifecycle.pointerDispatching || storage_->candidate.admitted)
+            storage_->lifecycle.draining || storage_->lifecycle.pointerDispatching || storage_->candidate.admitted ||
+            !storage_->publisher.IsAvailable())
             return Result<void>::Failure(MakeError(UiErrors::AnimationLifecycleUnavailable));
         if (auto valid = policy.ValidateReplacement(storage_->accessibility); valid.HasError())
             return valid;

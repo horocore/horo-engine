@@ -1,5 +1,6 @@
 #include "../movement/CharacterWorldPlacementInternal.h"
 #include "CharacterWorldCommandInternal.h"
+#include "CharacterWorldPeersInternal.h"
 
 #include <chrono>
 #include <exception>
@@ -142,6 +143,43 @@ namespace Horo::Character {
             Clock::time_point phaseStart_{};
             bool committed_{};
         };
+
+        /** @brief Runs the admitted frame with either disabled instrumentation or a private attempt capture. */
+        [[nodiscard]] Result<void> RunAdmittedTick(auto &impl, const CharacterFixedTickInput &input) {
+            Detail::TickGuard ticking{impl};
+            MetricAttempt metrics{impl, input.metrics, input.tick};
+            impl.fastPath.ResetTransient();
+            impl.tickQueries = 0;
+            if (const auto frozen = Detail::FreezeCommandFrame(impl, input); frozen.HasError())
+                return frozen;
+
+            Detail::ObservePhase(input, CharacterTickPhase::FreezeCommands);
+            metrics.FinishPhase(CharacterMetricPhase::FreezeCommands);
+            const auto applied = Detail::PrepareCommandFrame(impl, input);
+            if (applied.HasError())
+                return Result<void>::Failure(applied.ErrorValue());
+            if (impl.state.load() != CharacterWorldState::Active)
+                return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
+            Detail::ObservePhase(input, CharacterTickPhase::ResolveMovement);
+            metrics.FinishPhase(CharacterMetricPhase::ResolveMovement);
+            if (impl.state.load() != CharacterWorldState::Active)
+                return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
+
+            {
+                // Commit records, terminal event evidence and the tick marker under the same reader fence.
+                const auto registryLock = impl.synchronization.LockRegistry();
+                const auto publicationLock = impl.synchronization.LockPublication();
+                if (auto committed = Detail::CommitPreflightedFrame(impl, input.tick); committed.HasError())
+                    return committed;
+                impl.fastPath.Canonicalize();
+                Detail::PublishTick(impl, input.tick, applied.Value());
+            }
+            impl.completedTicks.fetch_add(1);
+            Detail::ObservePhase(input, CharacterTickPhase::PublishCompletedTick);
+            metrics.FinishPhase(CharacterMetricPhase::PublishCompletedTick);
+            metrics.Commit(impl.published.publicationRevision);
+            return Result<void>::Success();
+        }
     }  // namespace
 
     /** @copydoc CharacterWorld::QueueMovementCommand */
@@ -169,7 +207,16 @@ namespace Horo::Character {
                     impl_->rejectedCommands.fetch_add(1);
                     return Result<CharacterCommandAdmission>::Failure(valid.ErrorValue());
                 }
-                if (impl_->fastPath.Commands().size() >= impl_->settings.Values().capacities.maximumQueuedCommands) {
+                const auto capacity = impl_->settings.Values().capacities.maximumQueuedCommands;
+                const auto perTick = impl_->settings.Values().work.maximumCommandsPerTick;
+                const auto &commands = impl_->fastPath.Commands();
+                if (commands.size() >= capacity)
+                    Detail::DiscardRevokedCommands(*impl_);
+                // Each replacement consumes one frozen slot. An overbooked tick cannot drain by retrying it.
+                const bool tickFull = commands.size() >= perTick && std::ranges::count_if(commands, [&](const auto &queued) {
+                    return queued.request.tick == request.tick && !queued.revocation.IsCancellationRequested();
+                }) >= perTick;
+                if (commands.size() >= capacity || tickFull) {
                     impl_->commandOverflowCount.fetch_add(1);
                     return rejected(CharacterCommandAdmissionStatus::RejectedFull);
                 }
@@ -190,34 +237,74 @@ namespace Horo::Character {
         if (const auto admission = ValidateTickAdmission(*impl_, input); admission.HasError())
             return admission;
 
-        Detail::TickGuard ticking{*impl_};
-        MetricAttempt metrics{*impl_, input.metrics, input.tick};
-        impl_->fastPath.ResetTransient();
-        impl_->tickQueries = 0;
-        if (const auto frozen = Detail::FreezeCommandFrame(*impl_, input); frozen.HasError())
-            return frozen;
+        if (input.metrics == nullptr)
+            return RunAdmittedTick(*impl_, input);
 
-        Detail::ObservePhase(input, CharacterTickPhase::FreezeCommands);
-        metrics.FinishPhase(CharacterMetricPhase::FreezeCommands);
-        const auto applied = Detail::ApplyCommandFrame(*impl_, input);
-        if (applied.HasError())
-            return Result<void>::Failure(applied.ErrorValue());
-        if (impl_->state.load() != CharacterWorldState::Active)
-            return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
-        Detail::ObservePhase(input, CharacterTickPhase::ResolveMovement);
-        metrics.FinishPhase(CharacterMetricPhase::ResolveMovement);
-        if (impl_->state.load() != CharacterWorldState::Active)
-            return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
+        // A rejected nested attempt can clear the same caller-owned output during any observer callback.
+        auto &output = *input.metrics;
+        CharacterMetricCapture attempt;
+        auto measured = input;
+        measured.metrics = &attempt;
+        auto result = RunAdmittedTick(*impl_, measured);
+        output = attempt;
+        return result;
+    }
 
-        impl_->fastPath.Canonicalize();
-        {
-            const auto publicationLock = impl_->synchronization.LockPublication();
-            Detail::PublishTick(*impl_, input.tick, applied.Value());
+    /** @copydoc Detail::CharacterSceneFixedAccess::PrepareJournal */
+    Result<std::unique_ptr<Detail::CharacterMovementJournal>> Detail::CharacterSceneFixedAccess::PrepareJournal(const CharacterWorld &world,
+                                                                                                                std::uint32_t frames,
+                                                                                                                std::uint32_t commands) {
+        using Output = Result<std::unique_ptr<CharacterMovementJournal>>;
+        const auto &impl = *world.impl_;
+        if (const auto owner = RequireOwnerThread(impl.ownerThread); owner.HasError())
+            return Output::Failure(owner.ErrorValue());
+        if (impl.state.load() != CharacterWorldState::Active || impl.ticking.load())
+            return Output::Failure(MakeError(CharacterErrors::InvalidState));
+        const auto limit = impl.settings.Values().capacities.maximumQueuedCommands;
+        if (frames == 0 || frames > limit || commands > limit)
+            return Output::Failure(MakeError(CharacterErrors::CapacityExceeded));
+        try {
+            return Output::Success(std::unique_ptr<CharacterMovementJournal>(new CharacterMovementJournal(frames, commands)));
+        } catch (const std::bad_alloc &) {
+            return Output::Failure(MakeError(CharacterErrors::CapacityExceeded));
         }
-        impl_->completedTicks.fetch_add(1);
-        Detail::ObservePhase(input, CharacterTickPhase::PublishCompletedTick);
-        metrics.FinishPhase(CharacterMetricPhase::PublishCompletedTick);
-        metrics.Commit(impl_->published.publicationRevision);
+    }
+
+    /** @copydoc Detail::CharacterSceneFixedAccess::Record */
+    Result<void> Detail::CharacterSceneFixedAccess::Record(const CharacterWorld &world, CharacterMovementJournal &history,
+                                                           std::uint64_t tick, Duration delta,
+                                                           std::span<const CharacterMovementRequest> commands) {
+        auto &impl = *world.impl_;
+        if (auto owner = RequireOwnerThread(impl.ownerThread); owner.HasError())
+            return owner;
+        const CharacterFixedTickInput input{.tick = tick, .sceneGeneration = impl.descriptor.sceneGeneration, .fixedDelta = delta};
+        if (auto valid = ValidateTickAdmission(impl, input); valid.HasError())
+            return valid;
+        if (!history.roster_.empty()) {
+            if (history.initial_ != impl.descriptor)
+                return Result<void>::Failure(MakeError(CharacterErrors::CapabilityStale));
+            if (history.frames_.empty() && tick != 1)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid));
+        }
+        if (!history.frames_.empty()) {
+            const auto &last = history.frames_.back();
+            if (last.owner.identity != impl.descriptor.identity)
+                return Result<void>::Failure(MakeError(CharacterErrors::HandleWorldMismatch));
+            if (last.tick != tick - 1 || last.delta != delta)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid));
+        }
+        const auto offset = history.frames_.empty() ? 0U : history.frames_.back().offset + history.frames_.back().count;
+        if (history.frames_.size() == history.frameLimit_ || commands.size() > history.commandLimit_ - offset ||
+            commands.size() > impl.settings.Values().work.maximumCommandsPerTick)
+            return Result<void>::Failure(MakeError(CharacterErrors::CapacityExceeded));
+        auto copied = std::span{history.commands_}.subspan(offset, commands.size());
+        std::ranges::copy(commands, copied.begin());
+        std::ranges::sort(copied, CommandLess);
+        const auto queueLock = impl.synchronization.LockCommands();
+        const auto registryLock = impl.synchronization.LockRegistry();
+        if (auto valid = ValidateRecordedCommands(impl, tick, copied); valid.HasError())
+            return valid;
+        history.frames_.push_back({impl.descriptor, tick, delta, offset, copied.size()});
         return Result<void>::Success();
     }
 
@@ -247,13 +334,26 @@ namespace Horo::Character {
         if (prepared.HasError())
             return Result<void>::Failure(prepared.ErrorValue());
         const auto &teleport = prepared.Value();
-        if (const auto frozen = FreezeCommandFrame(impl, input, true); frozen.HasError())
+        if (const auto *history = source.history) {
+            const auto &frames = history->frames_;
+            if (frames.empty() || attempt.tick < frames.front().tick || attempt.tick > frames.back().tick)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid, "Movement frame is missing."));
+            const auto &frame = frames[static_cast<std::size_t>(attempt.tick - frames.front().tick)];
+            if (frame.owner != impl.descriptor)
+                return Result<void>::Failure(MakeError(CharacterErrors::CapabilityStale));
+            if (frame.delta != input.fixedDelta)
+                return Result<void>::Failure(MakeError(CharacterErrors::CommandOrderInvalid));
+            const auto commands = std::span{history->commands_}.subspan(frame.offset, frame.count);
+            if (auto frozen = FreezeRecordedFrame(impl, input, commands); frozen.HasError())
+                return frozen;
+        } else if (auto frozen = FreezeCommandFrame(impl, input, true); frozen.HasError())
             return frozen;
         if (const auto merged = ApplySceneRootMotion(impl, attempt, source.rootMotion); merged.HasError())
             return merged;
         if (teleport && impl.fastPath.CommandScratch().size() >= impl.settings.Values().work.maximumCommandsPerTick)
             return Result<void>::Failure(MakeError(CharacterErrors::CapacityExceeded));
-        const auto resolved = ResolveCommandFrame(impl, input, attempt.attempt);
+        const auto resolved =
+            source.peers.empty() ? ResolveCommandFrame(impl, input, attempt.attempt) : ResolvePeerFrame(impl, input, attempt, source);
         if (resolved.HasError())
             return Result<void>::Failure(resolved.ErrorValue());
 
@@ -261,7 +361,9 @@ namespace Horo::Character {
         const auto publicationLock = impl.synchronization.LockPublication();
         if (const auto valid = PreflightCommandFrame(impl, attempt.tick); valid.HasError())
             return valid;
-        impl.stagedSceneTick = StagedCharacterSceneTick{attempt, resolved.Value(), teleport, source.teleportLifetime};
+        impl.stagedSceneTick = StagedCharacterSceneTick{attempt,      resolved.Value(),
+                                                        teleport,     source.teleportLifetime,
+                                                        source.delta, !source.platformTargets.empty()};
         static_cast<void>(reservation.release());
         ticking.RetainForScene();
         return Result<void>::Success();

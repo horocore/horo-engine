@@ -67,7 +67,7 @@ until a qualified profile names them; native defaults never silently widen this 
 The snapshot also owns gravity, all world/resource limits, the `8192 m` local hard
 half-extent, the `4096 m` dynamic-contact radius, and the selected non-finite policy.
 
-Settings identity is SHA-256 over schema 2's fixed ordered field words encoded as
+Settings identity is SHA-256 over schema 3's fixed ordered field words encoded as
 little-endian 64-bit values; float bit patterns are widened and signed zero is
 canonicalized. It never hashes structure padding or native state. Diagnostics and
 reference fixtures retain this identity, but checkpoint compatibility additionally
@@ -253,7 +253,12 @@ in dependency order. `Activate` binds a valid host-issued world generation witho
 native startup or successful-path allocation, rejects duplicate active identities,
 and transitions a prepared world exactly once. The host remains responsible for
 never reusing historical world generations and for publishing the complete scene
-bundle atomically; preparing a candidate does not publish identity or events.
+bundle atomically. Preparing a candidate publishes no identity or events.
+Within one runtime, `IssueWorldIdentity` advances beyond every successful
+explicit activation as well as previously issued identities. Lower reserved
+IDs may activate later without rewinding the issuer. Binding the maximum
+generation exhausts automatic issuance for the remaining runtime lifetime.
+Reset and unload never reopen an issued range.
 
 Runtime creation, preparation, activation and teardown are serialized on the Physics
 owner thread. Shutdown closes new admission immediately. Internal world leases keep
@@ -261,6 +266,11 @@ the process-owned Jolt registration alive until all world resources have retired
 even if a host releases its runtime wrapper too early. Normal composition still
 destroys scene worlds before the process runtime. Repeated world/runtime shutdown
 is idempotent, and no process-global static initializer starts the native lifecycle.
+Foreign-thread shutdown calls have no effect. During a synchronous tick observer,
+world unload returns `InvalidState` and world shutdown leaves the in-flight owner
+intact. Hosts perform teardown on the owner thread after the tick returns. Reset
+revokes snapshot access before releasing the solver and recreates it with the
+original collision schema, generation and surface binding.
 
 World reset is an owner-thread transaction that closes admission, retires the native
 world, invalidates its published identity, clears queued commands and every publication
@@ -273,7 +283,11 @@ typed error and prior coherent publication until reset, scene unload or shutdown
 
 Expected stage failures return `physics.initialization.failed` after reverse-order
 rollback. Horo ownership-allocation failure is contained before returning a typed
-capacity error. Native Jolt allocation cannot unwind through its no-exception frames:
+capacity error. The private Horo world preparation unit keeps C++ unwinding enabled
+so a failed table reservation releases the partially constructed owner and its
+earlier allocations. It translates allocation failures to `CapacityExceeded` before
+returning to the caller, including native clone and restart paths. RTTI stays
+disabled. Native Jolt allocation cannot unwind through its no-exception frames:
 the explicitly installed allocation hooks terminate on heap exhaustion rather than
 returning a null pointer into native code. This is not a recoverable world-creation
 OOM guarantee or a replacement for process-wide memory admission. Body quarantine
@@ -321,12 +335,93 @@ or reject queued intent rather than treating numeric coordinates as durable iden
 around each anchor frame's local `+Y`, with local `+X` defining the zero-angle
 reference. A slider translates along each frame's local `+X`, with local `+Y`
 fixing orientation. Hinge limits are finite within `[-pi, 0]` and `[0, pi]`;
-slider limits are finite and bracket zero. The limits are hard; motors, springs,
-friction and break behavior are not exposed. `ReadSceneJointState` returns a
+slider limits are finite and bracket zero. These limits remain hard during
+velocity control. `ReadSceneJointState` returns a
 non-owning owner-thread copy of the current signed angle in radians or displacement
 in meters. Fixed and distance joints return `OperationUnsupported` for that query.
 The serializable Scene producer still supports fixed and distance only; hinge and
 slider are runtime-only until a separate authored schema and migration are defined.
+
+### Runtime hinge and slider velocity drives
+
+Call `PhysicsWorld::ConfigureJointVelocityDrive` on the owner thread between
+joined steps, with no pending scene group. A drive persists on that exact
+joint until replaced, disabled or retired. Existing joints start undriven.
+The target is the signed rate of the coordinate from `ReadSceneJointState`.
+A positive target moves the second frame relative to the first. With a world
+anchor, the dynamic first body therefore moves in the opposite direction.
+
+| Drive | Target range | Symmetric motor effort cap |
+| --- | --- | --- |
+| `PhysicsHingeVelocityDrive` | −100 to 100 rad/s | Positive, at most 10⁹ N·m |
+| `PhysicsSliderVelocityDrive` | −500 to 500 m/s | Positive, at most 10⁹ N |
+
+A zero target brakes within the cap. Passing `std::nullopt` disables the
+motor and allows coasting. Changing the drive clears that joint's cached
+impulses and wakes dynamic endpoints. Repeating the same settings preserves
+the cache. The cap bounds motor impulse per step to effort times fixed delta.
+Hard limit reactions, collisions and other forces can change the total.
+The target is subject to body safety settings and solver constraints.
+
+At least one endpoint must be dynamic to enable a drive. Wrong units,
+out-of-range values and stale identities leave the prior drive unchanged.
+Runtime snapshot profiles reject these changes with `ProfileUnsupported`
+because the existing state format cannot reconstruct effort caps.
+Position targets, springs, friction and break policies on these axes remain
+unsupported. Rebuild consumers of `PhysicsWorld.h`. Existing descriptors,
+scene data and snapshot wire versions require no migration. Headless checks
+use `[velocity-drive]` in `HoroPhysicsTests` and `HoroPhysicsStateWorldTests`.
+
+### Runtime fixed-joint break monitoring
+
+The owner can call `ConfigureJointBreak` between joined ticks to arm or
+replace thresholds on a live fixed joint. Supply an empty optional to disarm.
+Each supplied channel requires a finite positive threshold. Worlds with a
+bound snapshot build reject this policy because the current state format
+cannot resume it. Existing joints start unarmed. No scene-authoring format
+changes are required. Rebuild consumers of the Physics headers.
+
+With one solver substep, divide the magnitudes of the accumulated translation
+and rotation impulses by the fixed quantum to obtain average force in newtons
+and torque in newton metres. Sample active joints after the native update and
+non-finite containment. A dormant solver cache contributes no measurement.
+Strictly exceeding either threshold records a single event containing both
+measurements and channel flags. This policy measures step averages and makes
+no claim about instantaneous force peaks.
+
+Arming reserves the full 256-event bound before the first monitored step.
+A world accepts at most 256 armed joints. The owner orders crossed joints by
+generation-qualified handle, retires them through the ordinary pair-filter
+cleanup path and removes their Scene bindings before completed publication.
+`ReadJointBreakEvents` copies the current batch without draining it. Consumers
+use the exact world, scene, tick and retired constraint identity for correlation.
+A newer publication invalidates access to the old batch. A previously copied
+event remains an owned value. A short destination receives no partial data.
+
+### Runtime multi-axis joints
+
+`PhysicsConeTwistConstraint` pins the anchor origins, twists around local X
+and bounds swing around local Y and Z with an elliptical cone. Each half angle
+ranges from zero (locked) to pi (free). Twist bounds contain zero and lie in
+[-pi, pi]. `PhysicsSixDofConstraint` uses independent XYZ translation and
+rotation policies in the first anchor frame. Its swing limits form a pyramid,
+so Y and Z can have asymmetric ranges. Translation uses meters and rotation
+uses radians. Locked and free axes carry zero bounds. Limited axes require
+a finite interval of positive width containing zero. Use Free for the entire
+angular range or the entire representable translation range.
+
+The pinned solver treats angular intervals strictly inside ±0.5 degrees as
+locked and intervals extending past both ±179.5 degrees as free. A partial
+limit in either tolerance band returns `OperationUnsupported`. Single-coordinate
+readback is unavailable for both multi-axis kinds.
+
+These runtime alternatives extend the descriptor because the old single-axis
+parameters cannot express independent mobility. Rebuild consumers of the
+descriptor and handle both alternatives in exhaustive visitors. Existing
+construction and continuation formats retain their four joint kinds. Required
+construction tracking rejects multi-axis creation before publication. In other
+worlds a snapshot cannot bind a resident multi-axis joint. Serialized Scene
+authoring remains unchanged.
 
 Validation proves representation and owner consistency only;
 admission separately requires exact-revision `PhysicsCapability::Constraints`
@@ -359,6 +454,54 @@ deterministic fingerprints and cross-backend behavior explicit. A future per-bod
 or per-constraint override requires a new typed capability/profile and qualification
 matrix; passing native iteration fields through the descriptor is unsupported.
 
+### Articulated body groups and pose handoff
+
+For ragdolls and other articulated consumers, use one detached
+`PrepareSceneGroup` transaction for topology and one `ReadDynamicBodyStates`
+call for the complete set of dynamic poses. The integration owner keeps the ordered
+mapping from its stable joint keys to generation-qualified body and constraint
+handles. Physics owns simulation, constraint lifetime and copied body state.
+Animation owns skeleton compatibility, authority mode, blending and recovery
+under [ADR-061](../../adr/061-animation-ownership-update-order-and-clock.md).
+Scene coordinates publication under
+[ADR-087](../../adr/087-scene-to-physics-ownership-and-conversion.md).
+
+1. Between joined ticks on the Physics owner thread, initialize each new body
+   from the same committed pose, with explicit velocities and body-local anchors.
+   Stage any retirement before `PrepareConstraints`. Bind endpoints using exact
+   resident handles or handles reserved by this group. Keep the candidate mapping
+   private through `ValidatePublication`. Publish it with the group at the host
+   barrier. Destroying an unpublished preparation cancels it. Copy handles before
+   releasing the preparation because its spans expire with it.
+2. After a successful joined tick and before another preparation, pass that
+   world's `PublishedTick()`, distinct dynamic handles in consumer order and
+   caller-owned output to `ReadDynamicBodyStates` on the owner thread. A failed
+   read leaves the output untouched. Discard the failed sample even if the buffer
+   still holds a previous pose. Keep each required set within
+   `PhysicsWorld::MaximumDynamicBodyReadback` (128). Separate reads have no
+   shared commit guarantee. Static and kinematic transforms remain host inputs.
+3. Before forwarding owned copies to workers, the integration owner validates
+   scene, instance, skeleton, mapping generation, origin and tick. A body batch
+   supplies the dynamic input to a pose override. It grants no write authority
+   over Animation storage. On link replacement, discard all incident joint
+   bindings and refresh the body mapping. Read again only after a new joined
+   tick. Rebind the complete set on world replacement.
+
+Individual body calls cost less staging space but can expose a partial chain.
+A dedicated skeleton-aware Physics object would duplicate mapping lifetimes and
+couple solver code to animation policy. The chosen seam costs bounded copy
+storage and requires spare body and shape capacity while staging replacements.
+Retiring joints release their constraint slots at publication.
+
+This uses existing C++ contracts across headless and interactive hosts. Null
+worlds cannot provide dynamic poses. Canonical runtime-only joint kinds retain
+the authoring and snapshot restrictions above. This decision adds no serialized
+format, motor policy or automatic transfer of solver caches. The
+[chain handoff regression](../../../tests/unit/runtime/physics/PrefabPhysicsGroupTests.cpp)
+runs in `HoroPrefabPhysicsGroupTests` with `[physics][native][prefab][handoff]`.
+
+### Portable body intent and mass properties
+
 Portable rigid-body intent stores motion, mass policy and initial velocities but no
 runtime handle, world pose or native state. Scene conversion combines validated
 intent with an admitted shape and world-frame pose into a runtime creation
@@ -380,6 +523,36 @@ validated as finite positive mass and symmetric positive-definite inertia withou
 accepting native solver state. Empty, non-volumetric, overflowing, non-finite, or
 invalid-inertia input fails before body publication; no value is clamped or silently
 replaced.
+
+## Trusted package and module contributions
+
+The [package host](../extensions/plugin-system.md) resolves local trust,
+dependencies, enabled contributions and target compatibility before activation.
+A package manifest grants no Physics authority. Canonical Physics accepts data
+and host-issued clients through the existing boundaries.
+
+| Contribution | Owner and admission | Retirement |
+|---|---|---|
+| Collision geometry | Assets resolves the exact asset, subresource, content revision and target. Physics verifies the cooked artifact and owns its immutable shape lease. | A replacement is a new candidate. Existing worlds retain their leases until retirement. |
+| Materials and surfaces | The host resolves stable slots, revisions and catalog mappings before world activation. Physics validates the mapping and retains its fingerprint. | A failed replacement leaves the prior mapping intact. A new generation must rebind the mapping. |
+| Gameplay adapters | The host checks the module principal, permission and Scene activation before issuing the [gameplay context](../extensions/gameplay-runtime-integration.md#physics-execution-context-phy-0065). | Close the module cancellation fence before callbacks or code retirement. A replacement receives fresh grants. |
+
+Only the joined world owner binds or revokes clients and publishes prepared
+resources. Workers can prepare immutable data and retain completed result
+values. They cannot register solver callbacks, native shapes, allocators or
+contact listeners. The owner detaches cancelled admissions before reusing
+registry capacity. Cancellation denies access even before the next owner
+sweep. A retained client cannot acquire authority over its replacement.
+
+Embedding native factories would make contact order, allocation ownership and
+checkpoint compatibility depend on package code lifetime. Copying an entire
+world per package would split collision authority. The shared solver instead
+retains verified inputs and bounded, revocable client access. Unknown formats
+or unsupported target profiles fail admission on desktop, headless and packaged
+hosts. Null Physics exposes no solver client. Native code updates follow the
+package host's restart policy unless a specific API proves safe unload.
+Revocation alone does not authorize unloading a Physics binary. Canonical state
+build binding currently requires process-static code lifetime.
 
 ## Shape Authoring, Cook And Runtime Boundary
 
@@ -506,6 +679,46 @@ Producer close requires prior acknowledged retirement of active tiles and invali
 remaining unactivated requests. A recycled producer slot has a new generation. This
 producer contract complements the aggregate cell receipt. Native resource reclamation and
 safe-point scheduling remain with the Physics execution owner.
+
+### Streamed collision publication
+
+The private `PhysicsStaticTileExecution` consumes an accepted receipt whose
+producer authority matches the active Physics world. The owner resolves the
+exact cache lease and supplies a rigid pose and an ordered Scene collision
+binding. Static meshes admit up to 256 triangles and 768 vertices. Each
+triangle has one authored subshape and one matching material slot.
+
+HeightField V1 admits at most 128 cells including holes. The owner expands
+the verified row-major samples with the cook's spacing, origin and vertical
+scale before applying the rigid pose. Each solid cell splits along the
+diagonal from minimum X and Z to maximum X and Z. Both upward-facing
+triangles share one binding. The Scene supplies a distinct nonzero collider
+slot for each solid cell in row-major order, with the tile subresource and
+that cell's cooked material slot. Holes consume no binding and create no
+triangles. Over-budget grids fail before scanning their tables.
+
+Native triangle order is private. Queries and contacts recover the authored
+evidence from each triangle's retained binding ordinal. The original lease
+survives cache eviction. Restart construction profiles remain unsupported.
+Run `HoroPhysicsTests '[heightfield-tile]'` with native Physics enabled to
+check the diagonal, holes, material mapping, capacity, cancellation,
+replacement, retirement and copied contact lifetime.
+
+`Stage` constructs a detached group between joined steps. One world can have
+one pending group. The old version remains queryable while replacement is
+pending. Capacity must cover both the resident group and private candidate.
+The Physics owner rechecks the exact receipt, world publication and cancellation
+at `Publish`. It swaps the group through the existing broadphase barrier,
+invalidates old query and event reads, then acknowledges the operation.
+Only this path may retire the streamed shape. An old copied hit remains
+an owned value with a stale body identity.
+
+An admission failure or an abandoned preparation leaves the accepted request
+available for retry or explicit cancellation. A revoked producer cannot
+commit. World teardown aborts pending storage and releases native shapes
+and their cache pins. A retained command can report its failed publication
+to the original registry. The host retires the registry with its world
+generation and never transfers its producer tokens to another world.
 
 [ADR-144](../../adr/144-destruction-ownership-authority-state-and-runtime-geometry-boundary.md)
 keeps fracture semantics outside Physics. Contacts are bounded tick/generation evidence;
@@ -871,6 +1084,18 @@ storage. A descriptor names one exact `PhysicsWorldId` and non-zero scene
 generation. Resident shape/body selectors remain non-owning generation-checked
 handles and are revalidated by the receiving world.
 
+Rays, resident sweeps and inline capsule sweeps require a unit direction and
+positive finite `maximumDistanceMeters` at most the diagonal of the hard
+ADR-084 local cube. This inclusive limit is
+`2.0F * MaximumPhysicsLocalHalfExtentMeters * std::numbers::sqrt3_v<float>`
+(about 28,377.92 m). It covers every segment between two local points.
+It limits travel alone, independent of narrower body admission settings.
+Very long finite casts can overflow single-precision intersection products
+and report a false miss. Immediate and batch validation return
+`DescriptorInvalid` for excessive travel before execution or reservation.
+Callers using a large finite sentinel for an unbounded cast must supply a
+local segment length when upgrading. No persisted data or ABI changes.
+
 `Closest` and `Any` admit exactly one result; `Any` uses the same deterministic
 closest-first winner as `Closest` while expressing that only one admissible hit is
 needed. `All` admits at most the descriptor's bounded maximum.
@@ -1215,17 +1440,45 @@ The workspace publishes those choices and owns validation and commit.
 
 ## Floating Origin Rebasing
 
-The active `PhysicsWorld` executes in local rebased cluster coordinates relative to the dynamic floating origin:
+CanonicalV1 uses local single-precision meters on every supported platform.
+World Streaming owns the integer global frame, shift authorization and exact
+successor generation. The host converts positions relative to the active frame.
+Physics checks the body origin on each axis against the inclusive captured
+`localHalfExtentMeters` (at most 8192 m) for resident bodies, detached batches,
+scene groups, query fixtures and snapshot restore. Restore reconstructs that
+origin from the center of mass and shape offset. Neither the contact-quality
+radius nor the streaming trigger changes this bound. A body mutation has no
+pose field and retains the live solver origin. This admission check alone does
+not confine later motion or test every point of the shape.
 
-- **Local Half-Extent**: Simulation is bounded by $[-R_{\text{physics}}, +R_{\text{physics}}]$ (default $8192\,\text{m}$). This is independent of the rebase trigger $R_{\text{threshold}}$ (default $1000\,\text{m}$). See [Coordinate Precision And Origin Rebasing](./coordinate-precision-and-origin-rebasing.md).
-- **Two-Phase Protocol**: As a registered `IOriginRebaseParticipant`, the physics adapter validates solver lock state during `PrepareRebase` and shifts spatial data during `CommitRebase`.
-- **Position Updates**: Bodies, colliders, broadphase bounding volumes, and raycast caches have $\Delta_{\text{origin}}$ subtracted:
-  $$\vec{x}_{\text{new}} = \vec{x}_{\text{old}} - \Delta_{\text{origin}}$$
-- **Velocity Invariance**: Because origin shifting is an instantaneous coordinate re-indexing, linear velocity $\vec{v}$, angular velocity $\vec{\omega}$, and applied forces $\vec{F}$ remain strictly unchanged ($\Delta \vec{v} = 0, \Delta \vec{\omega} = 0$).
-- **Solver State Continuity**: Contact manifolds retain relative contact points and penetration normals. Sleeping rigid bodies and deactivated islands remain asleep without triggering wake-up spikes or momentum shocks.
-- **Timing Safe Point**: Origin shifts are forbidden while `PhysicsWorld::Step` is executing. Shifts execute only at the declared pre-render frame synchronization safe point.
+**Current support.** `PhysicsCapability::OriginRebasing` is unsupported. Hosts
+requiring a live Physics participant must reject the transaction before frame
+publication. A detached `RebaseInterpolationHistory` operation translates the
+live runtime pose, published dynamic pose and committed endpoints together.
+Old copies retain their generation. This operation cannot authorize a solver
+shift. Recreating bodies would lose contact history and risk waking islands.
+A double-precision solver would require a separately qualified ABI and profile.
 
-See [Coordinate Precision And Origin Rebasing](./coordinate-precision-and-origin-rebasing.md) and [ADR-026](../../adr/026-large-world-precision-and-floating-origin-strategy.md).
+**Required protocol for a future adapter.** Use the existing World Streaming
+`OriginRebaseTransaction` on the owner lane at
+`OriginRebaseCommitPoint::PostSimulation`, after joined Physics work and before
+extraction. For deterministic runs record the authorized tick, exact shift and
+frame generations. During `IOriginRebaseParticipant::Prepare`, validate old and
+new frames, fence pending commands, queries and topology edits, and stage all
+changes in a receipt bound to this transaction and participant revision.
+Failure, cancellation or shutdown before publication must leave the previous
+frame and Physics state intact. The host keeps readers fenced through the
+receipt's no-fail `ApplyPrepared`.
+
+Subtract the same admitted delta from body origins, broadphase proxies, world
+anchors, query positions and both interpolation endpoints. Preserve body-local
+anchors, velocities, forces, impulses, mass, inertia, contact manifolds and
+sleep state. Reject preparation if any invariant or bound cannot be preserved.
+
+See [Coordinate Precision And Origin Rebasing](./coordinate-precision-and-origin-rebasing.md),
+[ADR-026](../../adr/026-large-world-precision-and-floating-origin-strategy.md),
+[ADR-084](../../adr/084-canonical-physics-solver-units-and-tolerances.md)
+and [ADR-088](../../adr/088-physics-determinism-capability-and-support-tiers.md).
 
 ## Debugging And Metrics
 
@@ -1540,7 +1793,24 @@ Ordinary live restore remains exact retained-topology restore under one PhysicsW
 identity. Preparation constructs only an unpublished native candidate under that same
 owner. Complete validation/recapture and joined-owner fences precede no-fail publication,
 so the result is either a complete restored tick or the previous World. This does not add
-structural-history rollback (PHY-007.4). A cold receiving Scene may explicitly reconstruct
+structural-history rollback (PHY-007.4).
+
+`PhysicsWorld::PrepareStateResimulation` borrows the unpublished solver from that
+same restore transaction. The caller retains one checkpoint and explicit ordered
+frames, including empty ticks. The owner accepts at most 256 ticks per request and
+enforces the caller's smaller tick budget and the world's command limits. A
+private command queue and event projection run the ordinary fixed-step pipeline.
+Only body velocity and wake commands are supported. Topology changes, other
+producers and external callbacks require separate coordinated history.
+
+The final tick, solver and event state publish once under the usual restore fence.
+Cancellation or a bad frame releases the attempt without exposing intermediate
+ticks. Diagnostic counters count one live publication. The command history is
+borrowed for preparation and never transferred to the solver or checkpoint.
+The caller owns scene-generation evidence and must pair it with the original
+history. The snapshot format and network transport remain unchanged.
+
+A cold receiving Scene may explicitly reconstruct
 its private owner from the same typed manifest and authenticated content. Scene ownership
 uses the full persistent UUID/generation/role/slot bijection, including compound body
 roots; transient World/body/collider handles and process epochs are rebound locally.

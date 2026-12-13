@@ -280,6 +280,19 @@ namespace Horo::Extensions::Tests {
         CHECK(ResolveEditorThemeInteractionRole(EditorThemeInteractionRole::Selected, frame) == EditorThemeInteractionRole::None);
     }
 
+    TEST_CASE("Reduced motion overrides a nonzero instant token without rewriting the theme", "[Extensions][EditorThemeTokens]") {
+        EditorThemeFrame frame;
+        frame.motion.instantSeconds = 0.05F;
+        frame.accessibility.reduceMotion = true;
+        REQUIRE(ValidateEditorThemeFrame(frame).HasValue());
+        CHECK(MotionFor(frame, EditorThemeMotionRole::Instant) == 0.0F);
+        CHECK(MotionFor(frame, EditorThemeMotionRole::Modal) == 0.0F);
+
+        frame.accessibility.reduceMotion = false;
+        CHECK(MotionFor(frame, EditorThemeMotionRole::Instant) == frame.motion.instantSeconds);
+        CHECK(MotionFor(frame, EditorThemeMotionRole::Modal) == frame.motion.modalSeconds);
+    }
+
     TEST_CASE("Theme token motion resolver honors reduced motion and fallbacks", "[Extensions][EditorThemeTokens]") {
         EditorThemeFrame frame;
         frame.supportedMotionMask = EditorThemeMotionRoleBit(EditorThemeMotionRole::Instant);

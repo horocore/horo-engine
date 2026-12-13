@@ -3,6 +3,7 @@
 #include "Horo/Audio/AudioErrors.h"
 
 #include <new>
+#include <utility>
 
 namespace Horo::Audio::Backend {
     namespace {
@@ -36,8 +37,12 @@ namespace Horo::Audio::Backend {
     }  // namespace
 
     OfflineMixerSession::OfflineMixerSession(const OfflineAudioRenderRequest &request, const OfflineMixerSource &source)
-        : source_(source), inputs_(source.voices.size()), epoch_(request.epoch), contentFrames_(request.contentFrames),
-          pendingGraph_(&source.initialGraph) {}
+        : source_(source), inputs_(source.voices.size()), request_(request), pendingGraph_(&source.initialGraph) {}
+
+    /** @copydoc OfflineMixerSession::OfflineMixerSession */
+    OfflineMixerSession::OfflineMixerSession(OfflineMixerSession &&other) noexcept
+        : source_(other.source_), inputs_(std::move(other.inputs_)), request_(std::move(other.request_)), nextFrame_(other.nextFrame_),
+          pendingGraph_(other.pendingGraph_), state_(std::exchange(other.state_, State::Retired)) {}
 
     /** @copydoc OfflineMixerSession::Prepare */
     Result<OfflineMixerSession> OfflineMixerSession::Prepare(const OfflineAudioRenderRequest &request, const OfflineMixerSource &source) {
@@ -45,6 +50,8 @@ namespace Horo::Audio::Backend {
             return Result<OfflineMixerSession>::Failure(MakeError(AudioErrors::OperationCancelled));
         if (const auto *error = ValidateSource(request, source))
             return Result<OfflineMixerSession>::Failure(MakeError(*error));
+        if (!request.IsValid())
+            return Result<OfflineMixerSession>::Failure(MakeError(AudioErrors::DeviceFormatUnsupported));
         try {
             return Result<OfflineMixerSession>::Success(OfflineMixerSession{request, source});
         } catch (const std::bad_alloc &) {
@@ -59,21 +66,41 @@ namespace Horo::Audio::Backend {
 
     RenderResult OfflineMixerSession::Process(void *context, const RenderInvocation &invocation) noexcept {
         auto &session = *static_cast<OfflineMixerSession *>(context);
-        if (invocation.epoch != session.epoch_)
-            return {RenderDisposition::Fault, AudioCallbackFaultCode::InvalidEpoch};
+        const auto &request = session.request_;
+        constexpr RenderResult invalid{RenderDisposition::Fault, AudioCallbackFaultCode::InvalidEpoch};
+        if (session.state_ == State::Retired || invocation.epoch != request.epoch || invocation.sampleFrame != session.nextFrame_ ||
+            invocation.startedAt.clockDomain != request.clockDomain ||
+            invocation.startedAt.nanoseconds != request.Timestamp(session.nextFrame_).nanoseconds ||
+            invocation.output.capacityFrames != request.blockFrames || !ValidateAudioPlanarBlock(invocation.output, request.format))
+            return invalid;
         switch (invocation.phase) {
             case RenderPhase::Priming:
+                if (session.state_ != State::Prepared)
+                    return invalid;
+                session.state_ = State::Rendering;
                 return {RenderDisposition::Ready, AudioCallbackFaultCode::None};
-            case RenderPhase::Rendering:
-                return session.RenderBlock(invocation);
+            case RenderPhase::Rendering: {
+                const auto frames = request.FramesAt(session.nextFrame_);
+                if (session.state_ != State::Rendering || !frames || invocation.output.validFrames != frames)
+                    return invalid;
+                const auto result = session.RenderBlock(invocation);
+                if (result.disposition == RenderDisposition::Rendered)
+                    session.nextFrame_ += frames;
+                else
+                    session.state_ = State::Retired;
+                return result;
+            }
             case RenderPhase::Quiescing:
+                session.state_ = State::Retired;
+                if (request.FramesAt(session.nextFrame_) != 0 && !request.cancellation.stop_requested())
+                    return invalid;
                 return {RenderDisposition::Quiesced, AudioCallbackFaultCode::None};
         }
         return {RenderDisposition::Fault, AudioCallbackFaultCode::BackendFailure};
     }
 
     RenderResult OfflineMixerSession::RenderBlock(const RenderInvocation &invocation) noexcept {
-        const auto voiced = invocation.sampleFrame < contentFrames_ ? source_.voices : source_.voices.first(0);
+        const auto voiced = invocation.sampleFrame < request_.contentFrames ? source_.voices : source_.voices.first(0);
         std::size_t attempted{};
         std::size_t inputCount{};
         bool voiceFailed{};

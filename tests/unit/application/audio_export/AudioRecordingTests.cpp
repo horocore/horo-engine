@@ -11,7 +11,9 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
+#include <limits>
 #include <thread>
 
 namespace Horo::Application::Internal {
@@ -166,12 +168,14 @@ namespace Horo::Application::Internal {
             RecordingFixture fixture;
             auto buffer = fixture.Buffer();
             auto recording = fixture.Recording();
-            REQUIRE(buffer.TryWrite({7, 100}, 0, 1, StereoFrame) == AudioCaptureWrite::Accepted);
+            const auto origin = GENERATE(std::uint64_t{}, std::numeric_limits<std::uint64_t>::max() - 2);
+            CAPTURE(origin);
+            REQUIRE(buffer.TryWrite({7, 100}, origin, 1, StereoFrame) == AudioCaptureWrite::Accepted);
             AudioCapturedBlock prefix;
             std::array<AudioSample, 2> scratch{};
             REQUIRE(buffer.TryRead(prefix, scratch) == AudioCaptureRead::Copied);
             REQUIRE(recording.Append(fixture.source, prefix, scratch).HasValue());
-            REQUIRE(buffer.TryWrite({7, 21'000}, 1, 1, StereoFrame) == AudioCaptureWrite::Accepted);
+            REQUIRE(buffer.TryWrite({7, 21'000}, origin + 1, 1, StereoFrame) == AudioCaptureWrite::Accepted);
 
             const auto published = recording.Publish(std::move(buffer), fixture.destination, fixture.publisher, fixture.files, {});
             INFO((published.HasError() ? published.ErrorValue().message : ""));
@@ -281,6 +285,16 @@ namespace Horo::Application::Internal {
             auto recording = fixture.Recording();
             auto source = fixture.source;
             AudioCapturedBlock block{.start = {7, 0}, .sequence = 1, .frames = 1};
+            SECTION("source frame range overflows") {
+                block.firstFrame = std::numeric_limits<std::uint64_t>::max();
+            }
+            SECTION("source discontinuity without a reported gap") {
+                block.firstFrame = 400;
+                REQUIRE(recording.Append(source, block, StereoFrame).HasValue());
+                ++block.sequence;
+                block.firstFrame = GENERATE(400U, 402U);
+                CAPTURE(block.firstFrame);
+            }
             SECTION("stale device generation") {
                 ++source.generation;
             }

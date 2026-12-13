@@ -21,6 +21,11 @@ namespace Horo::Runtime::Ui {
             return {sign * (2 * primary + primarySize), 2 * cross + crossSize, cross, cross + crossSize};
         }
 
+        /** @brief Only positive-area hit-test rectangles participate in spatial navigation. */
+        bool HasArea(const std::optional<UiLogicalRect> &bounds) noexcept {
+            return bounds && bounds->extent.width > 0 && bounds->extent.height > 0;
+        }
+
         /** @brief Enables wrap only for the explicitly selected cardinal axis. */
         bool CanWrap(const UiFocusWrapPolicy policy, const bool horizontal) noexcept {
             using enum UiFocusWrapPolicy;
@@ -52,6 +57,32 @@ namespace Horo::Runtime::Ui {
         return Result<void>::Success();
     }
 
+    /** @copydoc UiFocusGraph::PreviewSpatialNeighbors */
+    Result<UiFocusNeighborLinks> UiFocusGraph::PreviewSpatialNeighbors(const UiLayoutSnapshot &layout, const UiElementHandle source) const {
+        using Preview = Result<UiFocusNeighborLinks>;
+        using FocusGraphDetail::Failure;
+        if (const auto prepared = PrepareLayout(layout); prepared.HasError())
+            return Preview::Failure(prepared.ErrorValue());
+        if (!source.IsValid() || source.ownership != Owner().instance.ownership)
+            return Failure<UiFocusNeighborLinks>(UiErrors::FocusSourceStale);
+        const auto index = storage_->FindNode(source);
+        if (index == Storage::InvalidIndex)
+            return Failure<UiFocusNeighborLinks>(UiErrors::FocusTargetUnavailable);
+        if (!storage_->IsWithinModal(index))
+            return Failure<UiFocusNeighborLinks>(UiErrors::FocusModalBoundaryViolation);
+        const auto preview = std::span<const Storage::LayoutNodeEvidence>{storage_->layoutScratch};
+        if (!storage_->IsAllowed(index, preview) || !HasArea(preview[index].bounds))
+            return Failure<UiFocusNeighborLinks>(UiErrors::FocusTargetUnavailable);
+
+        UiFocusNeighborLinks links;
+        using enum UiNavigationDirection;
+        for (const auto direction : {Up, Down, Left, Right}) {
+            if (const auto target = storage_->SpatialTarget(index, direction, preview))
+                links.targets[*FocusGraphDetail::DirectionIndex(direction)] = storage_->nodes[*target].descriptor.id;
+        }
+        return Preview::Success(links);
+    }
+
     /** @copydoc UiFocusGraph::RevealInLayout */
     Result<std::optional<UiFocusBringIntoViewRequest>> UiFocusGraph::RevealInLayout(const UiLayoutSnapshot &layout) const {
         using Reveal = Result<std::optional<UiFocusBringIntoViewRequest>>;
@@ -76,7 +107,7 @@ namespace Horo::Runtime::Ui {
 
     /** @copydoc UiFocusGraph::PrepareLayout */
     Result<void> UiFocusGraph::PrepareLayout(const UiLayoutSnapshot &layout, const std::span<const UiLogicalRect> projected,
-                                             const std::span<const std::uint8_t> eligibility) {
+                                             const std::span<const std::uint8_t> eligibility) const {
         using FocusGraphDetail::Failure;
         if (!storage_ || storage_->lifecycle != UiFocusGraphState::Active)
             return Failure(UiErrors::FocusLifecycleUnavailable);
@@ -131,13 +162,16 @@ namespace Horo::Runtime::Ui {
     }
 
     /** @copydoc UiFocusGraph::Storage::SpatialTarget */
-    std::optional<std::size_t> UiFocusGraph::Storage::SpatialTarget(const std::size_t source,
-                                                                    const UiNavigationDirection direction) const noexcept {
+    std::optional<std::size_t> UiFocusGraph::Storage::SpatialTarget(const std::size_t source, const UiNavigationDirection direction,
+                                                                    const std::span<const LayoutNodeEvidence> preview) const noexcept {
         using enum UiNavigationDirection;
         if (direction != Left && direction != Right && direction != Up && direction != Down)
             return std::nullopt;
-        const auto &sourceBounds = nodes[source].bounds;
-        if (!sourceBounds.has_value() || sourceBounds->extent.width == 0 || sourceBounds->extent.height == 0)
+        const auto bounds = [&](const std::size_t index) -> const std::optional<UiLogicalRect> & {
+            return preview.empty() ? nodes[index].bounds : preview[index].bounds;
+        };
+        const auto &sourceBounds = bounds(source);
+        if (!HasArea(sourceBounds))
             return std::nullopt;
         const bool horizontal = direction == Left || direction == Right;
         const std::int64_t sign = direction == Left || direction == Up ? -1 : 1;
@@ -146,10 +180,9 @@ namespace Horo::Runtime::Ui {
         RankedTarget wrapped;
         for (std::size_t index = 0; index < nodes.size(); ++index) {
             const Node &node = nodes[index];
-            if (index == source || !node.bounds.has_value() || node.bounds->extent.width == 0 || node.bounds->extent.height == 0 ||
-                !IsAllowed(index))
+            if (index == source || !HasArea(bounds(index)) || !IsAllowed(index, preview))
                 continue;
-            const AxisBox candidate = Project(*node.bounds, horizontal, sign);
+            const AxisBox candidate = Project(*bounds(index), horizontal, sign);
             const auto gap = std::max<std::int64_t>(0, std::max(origin.low, candidate.low) - std::min(origin.high, candidate.high));
             const bool outsideBeam = std::min(origin.high, candidate.high) <= std::max(origin.low, candidate.low);
             const auto crossDistance = candidate.perpendicularCenter >= origin.perpendicularCenter

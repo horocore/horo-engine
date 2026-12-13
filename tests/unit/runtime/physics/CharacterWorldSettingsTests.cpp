@@ -1,8 +1,12 @@
+#include "CharacterWorldTestHelpers.h"
 #include "Horo/Physics/CharacterErrors.h"
 #include "Horo/Physics/CharacterWorldSettings.h"
+#include "internal/CharacterSceneFixedAccess.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <type_traits>
@@ -123,6 +127,82 @@ namespace Horo::Character {
             descriptor = {};
             descriptor.work.maximumDisplacementMetersPerTick = CharacterWorldSettingLimits::MaximumDisplacementMetersPerTick + 1.0F;
             ExpectError(CharacterWorldSettings::Capture(descriptor), CharacterErrors::CapacityExceeded);
+        }
+
+        TEST_CASE("Captured Character displacement limits include the boundary and reject the next float",
+                  "[physics][character][settings][displacement-budget]") {
+            using namespace TestDetail;
+            const auto limit = GENERATE(0.1F, 1.0e-25F);
+            const bool over = GENERATE(false, true);
+            CAPTURE(limit, over);
+            auto source = Settings(1).Values();
+            source.work.maximumDisplacementMetersPerTick = limit;
+            const auto captured = CharacterWorldSettings::Capture(source).Value();
+            source.work.maximumDisplacementMetersPerTick = 128.F;
+            auto world = CharacterWorld::Prepare(WorldDescriptor(), captured).Value();
+            const auto controller = world->CreateController(ControllerDescriptor(world->Descriptor())).Value();
+            REQUIRE(world->Activate().HasValue());
+            OverlapProbe probe;
+            REQUIRE(world->SpawnController(controller, probe.Context(world->Descriptor())).HasValue());
+            CHECK(world->Settings().Values().work.maximumDisplacementMetersPerTick == limit);
+            const auto before = world->ControllerTransform(controller).Value();
+            const Math::Vec3 displacement{over ? std::nextafter(limit, 1.F) : limit, 0, 0};
+            SECTION("Placement") {
+                const auto result = world->TeleportController({controller, 1, displacement}, probe.Context(world->Descriptor(), 1));
+                if (over)
+                    RequireError(result, CharacterErrors::PlacementInvalid);
+                else
+                    REQUIRE(result.HasValue());
+            }
+            SECTION("Fixed movement") {
+                auto command = Movement(controller, 1, 1);
+                command.desiredVelocityMetersPerSecond = displacement;
+                REQUIRE(world->QueueMovementCommand(command).HasValue());
+                auto input = FixedTick(1);
+                input.fixedDelta = Duration::FromNanoseconds(1'000'000'000);
+                const auto result = world->AdvanceFixedTick(input);
+                if (over)
+                    RequireError(result, CharacterErrors::PlacementInvalid);
+                else
+                    REQUIRE(result.HasValue());
+            }
+            const auto after = world->ControllerTransform(controller).Value();
+            CHECK(after.position == (over ? before.position : displacement));
+            CHECK(after.publicationRevision == before.publicationRevision + (over ? 0 : 1));
+        }
+
+        TEST_CASE("Character peer clipping cannot hide movement above the captured displacement limit",
+                  "[physics][character][settings][peer][displacement-budget]") {
+            using namespace TestDetail;
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto source = Settings(2).Values();
+            source.work.maximumDisplacementMetersPerTick = 1.F;
+            auto world = CharacterWorld::Prepare(WorldDescriptor(), CharacterWorldSettings::Capture(source).Value()).Value();
+            auto descriptor = ControllerDescriptor(world->Descriptor());
+            descriptor.gravity = {};
+            const auto moving = world->CreateController(descriptor).Value();
+            descriptor.collisionRootPosition.x = 1.5F;
+            const auto obstacle = world->CreateController(descriptor).Value();
+            REQUIRE(world->Activate().HasValue());
+            OverlapProbe probe;
+            REQUIRE(world->SpawnController(moving, probe.Context(world->Descriptor())).HasValue());
+            REQUIRE(world->SpawnController(obstacle, probe.Context(world->Descriptor())).HasValue());
+            const std::array peers{Detail::CharacterPeerBinding{1, moving}, Detail::CharacterPeerBinding{2, obstacle}};
+            const Detail::CharacterSceneFixedInput input{.delta = Duration::FromNanoseconds(1'000'000'000), .peers = peers};
+            auto command = Movement(moving, 1, 1);
+            // The orthogonal term disappears when the squared magnitude is rounded before comparison.
+            command.desiredVelocityMetersPerSecond = Math::Vec3{1, 0, 1.0e-9F};
+            REQUIRE(world->QueueMovementCommand(command).HasValue());
+            RequireError(Access::Stage(*world, {1, 1}, input), CharacterErrors::PlacementInvalid);
+            CHECK(world->PublishedTick().completedTick == 0);
+            ++command.sequence;
+            command.desiredVelocityMetersPerSecond = Math::Vec3{1, 0, 0};
+            REQUIRE(world->QueueMovementCommand(command).HasValue());
+            REQUIRE(Access::Stage(*world, {1, 2}, input).HasValue());
+            Access::Commit(*world, {1, 2});
+            const auto position = world->ControllerTransform(moving).Value().position;
+            CHECK(position.x > 0.F);
+            CHECK(position.x < 0.5F);
         }
 
         TEST_CASE("Retained contacts cover the checked aggregate controller result bound", "[character][settings]") {

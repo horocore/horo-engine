@@ -1,11 +1,12 @@
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 
-#include <BuiltinQuerySourceProperties.h>
 #include "BuiltinQueryDescriptorIds.h"
+#include "EnvironmentQueryPointBounds.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGameplay.h"
 
+#include <BuiltinQuerySourceProperties.h>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -131,6 +132,19 @@ namespace Horo::AI {
             if (delta < 0 && base < std::numeric_limits<std::int64_t>::min() - delta)
                 return std::nullopt;
             return base + delta;
+        }
+
+        /** @brief Counts the square slots enclosing the validated lattice, before ring and range exclusions. */
+        [[nodiscard]] std::size_t LatticeSlotCount(const QueryPointLattice &lattice) noexcept {
+            const std::size_t width = 2U * lattice.outerSteps + 1U;
+            return width * width;
+        }
+
+        /** @brief Bounds detached candidate storage and ranking from the already captured generator. */
+        [[nodiscard]] std::size_t DetachedCandidateLimit(const BuiltinDetachedPointCandidates &generator) noexcept {
+            if (const auto *points = std::get_if<AuthoredPoints>(&generator.source))
+                return points->count;
+            return LatticeSlotCount(std::get<BuiltinDetachedPointCandidates::Lattice>(generator.source).policy);
         }
 
         /** @brief Evaluates a bounded square/annulus in canonical lattice order, with an optional publication destination. */
@@ -271,15 +285,30 @@ namespace Horo::AI {
             QueryGeneratorProvenance provenance;
         };
 
-        Result<PointOwnerCandidates> CapturePointCandidates(const QueryPlanStage &stage, const QueryItemTypeId itemType,
-                                                            const QueryContextSnapshot &contexts, const QuerySchemaRegistry &registry,
+        /** @brief A retained surface lease must still fit the authored candidate limit after a plan edit. */
+        Result<void> ValidateSurfaceCapacity(const EnvironmentQueryPlan &plan, const QuerySchemaRegistry &registry,
+                                             const LivePointQueryGenerator &live) {
+            const auto policy = ReadBuiltinNavigationSurface(plan, registry);
+            if (policy.HasError())
+                return Result<void>::Failure(policy.ErrorValue());
+            if (live.maximumCandidates == 0 || live.maximumCandidates > policy.Value().maximumCandidates)
+                return Result<void>::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
+            return Result<void>::Success();
+        }
+
+        Result<PointOwnerCandidates> CapturePointCandidates(const EnvironmentQueryPlan &plan, const QueryContextSnapshot &contexts,
+                                                            const QuerySchemaRegistry &registry,
                                                             const LivePointQueryGenerator *live = nullptr) {
             using Capture = Result<PointOwnerCandidates>;
+            const auto &stage = plan.Stages().front();
+            const auto itemType = plan.ResultSchema().itemType;
             if (live) {
                 const auto &provenance = live->provenance;
                 if (stage.generator.Value() != NavigationSurfaceGenerator || !live->source || provenance.stage != stage.id ||
                     provenance.generator != stage.generator || provenance.provider != BuiltinOrigin().provider)
                     return Capture::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
+                if (auto valid = ValidateSurfaceCapacity(plan, registry, *live); valid.HasError())
+                    return Capture::Failure(valid.ErrorValue());
                 return Capture::Success({{*live}, provenance});
             }
             if (stage.generator.Value() != AuthoredPointGenerator) {
@@ -508,8 +537,7 @@ namespace Horo::AI {
         if (const auto *lattice = std::get_if<Lattice>(&source)) {
             if (!ValidLattice(lattice->policy))
                 return 0;
-            const std::size_t width = 2U * lattice->policy.outerSteps + 1U;
-            return 2 * width * width;
+            return 2 * LatticeSlotCount(lattice->policy);
         }
         const auto &points = std::get<Authored>(source);
         return points.count <= points.values.size() ? points.count : 0;
@@ -534,6 +562,13 @@ namespace Horo::AI {
         return std::get<BuiltinDetachedPointCandidates>(source).WorkUnits();
     }
 
+    /** @copydoc Detail::PointQuery::CandidateLimit */
+    std::size_t Detail::PointQuery::CandidateLimit(const BuiltinPointQueryCandidates &candidates) noexcept {
+        if (const auto *live = std::get_if<LivePointQueryGenerator>(&candidates.source))
+            return live->maximumCandidates;
+        return DetachedCandidateLimit(std::get<BuiltinDetachedPointCandidates>(candidates.source));
+    }
+
     Result<QueryGenerationResult> BuiltinPointQueryCandidates::Generate(const Runtime::RuntimeSceneView &scene,
                                                                         const QueryExecutionInputs &inputs,
                                                                         const QueryGeneratorOutput &output) const {
@@ -550,7 +585,6 @@ namespace Horo::AI {
                                                                      const QueryContextSnapshot &contexts,
                                                                      const LivePointQueryGenerator *live) {
         using Captured = Result<BuiltinPointVisibilityPlan>;
-        const auto stages = plan.Stages();
         const auto *visibility = FindPointProviderTest(plan, PointVisibilityTest);
         if (!visibility || contexts.Query() != plan.Id())
             return Captured::Failure(MakeError(AIErrors::EnvironmentQueryStageUnsupported));
@@ -558,7 +592,7 @@ namespace Horo::AI {
         const auto *test = registry.Find(visibility->test);
         if (!test || test->origin != BuiltinOrigin())
             return Captured::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
-        auto generator = CapturePointCandidates(stages.front(), plan.ResultSchema().itemType, contexts, registry, live);
+        auto generator = CapturePointCandidates(plan, contexts, registry, live);
         if (generator.HasError())
             return Captured::Failure(generator.ErrorValue());
         const auto channel = ReadVisibilityChannel(*visibility);
@@ -605,7 +639,6 @@ namespace Horo::AI {
                                                                      const QueryContextSnapshot &contexts,
                                                                      const LivePointQueryGenerator *live) {
         using Captured = Result<BuiltinPointNavigationPlan>;
-        const auto stages = plan.Stages();
         const auto *navigation = FindPointProviderTest(plan, PointNavigationTest);
         if (!navigation || contexts.Query() != plan.Id())
             return Captured::Failure(MakeError(AIErrors::EnvironmentQueryStageUnsupported));
@@ -613,7 +646,7 @@ namespace Horo::AI {
         const auto *descriptor = registry.Find(path.test);
         if (!descriptor || descriptor->origin != BuiltinOrigin())
             return Captured::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
-        auto generator = CapturePointCandidates(stages.front(), plan.ResultSchema().itemType, contexts, registry, live);
+        auto generator = CapturePointCandidates(plan, contexts, registry, live);
         if (generator.HasError())
             return Captured::Failure(generator.ErrorValue());
         const auto settings = ReadNavigationSettings(path);
@@ -840,15 +873,15 @@ namespace Horo::AI {
         const auto *descriptor = schema.Find(stage->test);
         if (!binding || !descriptor || descriptor->origin != binding->origin)
             return Prepared::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
-        auto candidates = CapturePointCandidates(plan.Stages().front(), plan.ResultSchema().itemType, *inputs.contexts, schema, live);
+        auto candidates = CapturePointCandidates(plan, *inputs.contexts, schema, live);
         if (candidates.HasError())
             return Prepared::Failure(candidates.ErrorValue());
         auto captured = std::move(candidates).Value();
         const QueryOwnerWorkLimits limits{captured.values.WorkUnits(), binding->workUnits};
+        const auto capacity = std::min(settings.maximumCandidates, Detail::PointQuery::CandidateLimit(captured.values));
         const QueryScoreRule rule{stageId, binding->requiredFilter, binding->score};
         auto source = std::make_unique<GameplayPointTestSource>(scene, std::move(captured.values), gameplay, *binding, *stage, limits);
-        return Prepared::Success({captured.provenance, rule, limits.generationUnits,
-                                  live ? live->maximumCandidates : settings.maximumCandidates, limits.testUnits, std::move(source)});
+        return Prepared::Success({captured.provenance, rule, limits.generationUnits, capacity, limits.testUnits, std::move(source)});
     }
 
     /** @copydoc AdmitBuiltinPointProviderQuery */
@@ -869,7 +902,7 @@ namespace Horo::AI {
             return AdmitPreparedPointQuery(plan, registry, std::move(inputs), settings, providers, mode);
         if (providers.empty() || providers.size() + std::ranges::count_if(stages, distance) >= EnvironmentQuerySchemaLimits::Stages)
             return Admission::Failure(MakeError(AIErrors::EnvironmentQueryStageUnsupported));
-        const auto generator = CapturePointCandidates(stages.front(), plan.ResultSchema().itemType, *inputs.contexts, registry, live);
+        const auto generator = CapturePointCandidates(plan, *inputs.contexts, registry, live);
         if (generator.HasError())
             return Admission::Failure(generator.ErrorValue());
         std::vector<PreparedPointQueryTest> tests;
@@ -878,14 +911,15 @@ namespace Horo::AI {
             tests.push_back(std::move(provider));
         const auto &captured = generator.Value();
         const QueryOwnerWorkLimits limits{captured.values.WorkUnits(), 2};
+        const auto capacity = std::min(settings.maximumCandidates, Detail::PointQuery::CandidateLimit(captured.values));
         for (const auto &stage : stages | std::views::filter(distance)) {
             auto local = CapturePointOwnerTests(std::span{&stage, 1}, *inputs.contexts, registry);
             if (local.HasError())
                 return Admission::Failure(local.ErrorValue());
             auto prepared = std::move(local).Value();
             auto source = std::make_unique<PointOwnerSource>(scene, captured.values, std::move(prepared.kernels), limits);
-            tests.push_back({captured.provenance, prepared.rules.front(), limits.generationUnits, settings.maximumCandidates,
-                             limits.testUnits, std::move(source)});
+            tests.push_back(
+                {captured.provenance, prepared.rules.front(), limits.generationUnits, capacity, limits.testUnits, std::move(source)});
         }
         return AdmitPreparedPointQuery(plan, registry, std::move(inputs), settings, tests, mode);
     }
@@ -907,6 +941,10 @@ namespace Horo::AI {
             return Admission::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
         if (generator.maximumCandidates > settings.maximumCandidates)
             return Admission::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
+        if (UsesBuiltinNavigationSurface(plan)) {
+            if (auto valid = ValidateSurfaceCapacity(plan, registry, generator); valid.HasError())
+                return Admission::Failure(valid.ErrorValue());
+        }
         auto tests = CapturePointOwnerTests(stages.subspan(1), *inputs.contexts, registry);
         if (tests.HasError())
             return Admission::Failure(tests.ErrorValue());
@@ -934,7 +972,7 @@ namespace Horo::AI {
         const auto stages = plan.Stages();
         if (stages.empty())
             return Admission::Failure(MakeError(AIErrors::EnvironmentQuerySchemaInvalid));
-        auto generator = CapturePointCandidates(stages.front(), plan.ResultSchema().itemType, *inputs.contexts, registry);
+        auto generator = CapturePointCandidates(plan, *inputs.contexts, registry);
         if (generator.HasError())
             return Admission::Failure(generator.ErrorValue());
         auto tests = CapturePointOwnerTests(stages.subspan(1), *inputs.contexts, registry);
@@ -948,12 +986,16 @@ namespace Horo::AI {
         // Reserve the complete generation pass and one stage lookup plus distance evaluation.
         const QueryOwnerWorkLimits limits{captured.values.WorkUnits(), 1U + std::bit_width(tests.Value().kernels.size())};
         settings.generatorWorkUnits = limits.generationUnits;
+        const auto requestedCandidates = settings.maximumCandidates;
+        if (requestedCandidates > EnvironmentQuerySchemaLimits::MaximumResults)
+            return Admission::Failure(MakeError(AIErrors::EnvironmentQueryLimitExceeded));
+        settings.maximumCandidates = std::min(requestedCandidates, Detail::PointQuery::CandidateLimit(captured.values));
         auto source = std::make_unique<PointOwnerSource>(scene, std::move(captured.values), std::move(tests).Value().kernels, limits);
         const auto mode = reuse.cache ? QueryExecutionMode::AdaptiveRealtime : QueryExecutionMode::DeterministicWorkUnits;
         auto admitted = QueryExecution::AdmitOwner(std::move(inputs), captured.provenance, std::move(scoring).Value(), settings,
                                                    std::move(source), mode);
         if (reuse.cache && admitted.HasValue() && HasOnlyBuiltinPointContexts(plan))
-            admitted.Value()->BindPointCache(scene, reuse);
+            admitted.Value()->BindPointCache(scene, reuse, requestedCandidates);
         return admitted;
     }
 

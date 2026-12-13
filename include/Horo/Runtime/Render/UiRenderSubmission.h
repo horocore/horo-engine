@@ -6,6 +6,7 @@
 
 #include "Horo/Runtime/Render/RenderGraph.h"
 #include "Horo/Runtime/Render/RenderGraphTransientResources.h"
+#include "Horo/Runtime/Render/RenderGraphWorkload.h"
 #include "Horo/Runtime/Ui/UiFontFace.h"
 #include "Horo/Runtime/Ui/UiGlyphAtlas.h"
 #include "Horo/Runtime/Ui/UiImageResource.h"
@@ -17,7 +18,6 @@
 namespace Horo::Render {
     class RenderFrontend;
     class CompiledRenderGraphExecution;
-    struct RenderGraphPassWorkload;
     inline constexpr std::size_t MaximumUiSubmissionImages = 64;
     /** @brief Maximum face/page bindings, not distinct faces; one face may span several atlas pages. */
     inline constexpr std::size_t MaximumUiSubmissionFonts = 32;

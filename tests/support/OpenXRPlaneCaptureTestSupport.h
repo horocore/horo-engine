@@ -13,6 +13,7 @@ namespace Horo::Tests::OpenXR {
         bool malformed{};
         bool countMismatch{};
         bool noTracking{};
+        bool pauseFirstPlane{};
         std::uint32_t calls{};
         std::uint32_t labelCalls{};
         std::function<void()> onQuery;
@@ -58,6 +59,8 @@ namespace Horo::Tests::OpenXR {
                 current->noTracking ? XR_SPATIAL_ENTITY_TRACKING_STATE_PAUSED_EXT : XR_SPATIAL_ENTITY_TRACKING_STATE_TRACKING_EXT;
             output->entityStates[1] = XR_SPATIAL_ENTITY_TRACKING_STATE_STOPPED_EXT;
             output->entityStates[2] = output->entityStates[0];
+            if (current->pauseFirstPlane)
+                output->entityStates[0] = XR_SPATIAL_ENTITY_TRACKING_STATE_PAUSED_EXT;
             rectangles.bounds[0] = {{.orientation = {0, 0, 0, 1}, .position = {1, 2, 3}}, {4, 5}};
             rectangles.bounds[2] = {{.orientation = {0, 0, 0, 1}, .position = {7, 8, 9}}, {current->malformed ? 0.0F : 4.0F, 5}};
             return XR_SUCCESS;
@@ -71,6 +74,11 @@ namespace Horo::Tests::OpenXR {
         bool ready{};
         bool failDestroy{};
         bool failSnapshotDestroy{};
+        bool malformedPoll{};
+        bool malformedContext{};
+        bool malformedSnapshot{};
+        XrResult startContextResult{XR_SUCCESS};
+        XrResult contextResult{XR_SUCCESS};
         XrResult completeResult{XR_SUCCESS};
         std::uint32_t contextStarts{};
         std::uint32_t scans{};
@@ -83,6 +91,7 @@ namespace Horo::Tests::OpenXR {
         std::function<void()> onStartScan;
         std::function<void()> onCompleteScan;
         XrResult startScanResult{XR_SUCCESS};
+        XrFutureEXT scanFuture{ScanFuture};
         XrResult snapshotDestroyResult{XR_SUCCESS};
 
         SpatialCaptureScript() {
@@ -99,16 +108,19 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(info->capabilityConfigs[0]->capability == XR_SPATIAL_CAPABILITY_PLANE_TRACKING_EXT);
             REQUIRE(info->capabilityConfigs[0]->enabledComponents[0] == XR_SPATIAL_COMPONENT_TYPE_BOUNDED_2D_EXT);
             ++current->contextStarts;
-            *future = ContextFuture;
-            return XR_SUCCESS;
+            // Failed native operations can leave unspecified non-null outputs.
+            *future = current->startContextResult == XR_SUCCESS ? ContextFuture : NativeHandle<XrFutureEXT>(99);
+            return current->startContextResult;
         }
 
         static XRAPI_ATTR XrResult XRAPI_CALL Complete(XrSession, XrFutureEXT future, XrCreateSpatialContextCompletionEXT *value) {
             CHECK(future == ContextFuture);
             CHECK_FALSE(current->hasContext);
-            current->hasContext = true;
-            value->futureResult = XR_SUCCESS;
-            value->spatialContext = NativeHandle<XrSpatialContextEXT>(33);
+            value->futureResult = current->contextResult;
+            current->hasContext = XR_SUCCEEDED(value->futureResult);
+            value->spatialContext = NativeHandle<XrSpatialContextEXT>(current->hasContext ? 33 : 99);
+            if (current->malformedContext)
+                value->type = XR_TYPE_UNKNOWN;
             if (current->onCompleteContext)
                 current->onCompleteContext();
             return XR_SUCCESS;
@@ -127,6 +139,8 @@ namespace Horo::Tests::OpenXR {
             CHECK(info->future == (current->hasContext ? ScanFuture : ContextFuture));
             ++current->polls;
             value->state = current->ready ? XR_FUTURE_STATE_READY_EXT : XR_FUTURE_STATE_PENDING_EXT;
+            if (current->malformedPoll)
+                value->type = XR_TYPE_UNKNOWN;
             if (current->onPoll)
                 current->onPoll();
             return XR_SUCCESS;
@@ -145,8 +159,7 @@ namespace Horo::Tests::OpenXR {
             ++current->scans;
             if (current->onStartScan)
                 current->onStartScan();
-            if (current->startScanResult == XR_SUCCESS)
-                *future = ScanFuture;
+            *future = current->startScanResult == XR_SUCCESS ? current->scanFuture : NativeHandle<XrFutureEXT>(99);
             return current->startScanResult;
         }
 
@@ -157,10 +170,10 @@ namespace Horo::Tests::OpenXR {
             CHECK(info->baseSpace != XR_NULL_HANDLE);
             CHECK(info->time > 0);
             value->futureResult = current->completeResult;
-            if (value->futureResult == XR_SUCCESS) {
-                current->hasSnapshot = true;
-                value->snapshot = NativeHandle<XrSpatialSnapshotEXT>(44);
-            }
+            current->hasSnapshot = XR_SUCCEEDED(value->futureResult);
+            value->snapshot = NativeHandle<XrSpatialSnapshotEXT>(current->hasSnapshot ? 44 : 99);
+            if (current->malformedSnapshot)
+                value->type = XR_TYPE_UNKNOWN;
             if (current->onCompleteScan)
                 current->onCompleteScan();
             return XR_SUCCESS;

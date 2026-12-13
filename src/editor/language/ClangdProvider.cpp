@@ -81,6 +81,8 @@ namespace Horo::Editor::Language {
                     auto *diagnostics = std::get_if<LanguageDiagnostics>(&result.payload);
                     if (!diagnostics || !result.context.source.SharesStateWith(detached))
                         continue;
+                    if (stop.stop_requested())
+                        return Output::Failure(MakeError(SourceDocumentErrors::Cancelled));
                     if (HasStalePreviewBase(base))
                         return Output::Failure(MakeError(SourceDocumentErrors::Stale));
                     return Output::Success(std::move(*diagnostics));

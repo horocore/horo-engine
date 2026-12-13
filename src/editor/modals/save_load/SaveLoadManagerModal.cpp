@@ -8,6 +8,7 @@
 #include "Horo/Runtime/Save/SaveErrors.h"
 #include "SaveLoadManagerModalFactory.h"
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -43,7 +44,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorModal::OnOpen */
-    Result<void> SaveLoadManagerModal::OnOpen(EditorModalContext &) {
+    Result<void> SaveLoadManagerModal::OnOpen(EditorModalContext &context) {
+        modals_ = &context.modals;
         OnUpdate(0);
         return Result<void>::Success();
     }
@@ -57,23 +59,122 @@ namespace Horo::Editor {
     void SaveLoadManagerModal::OnUpdate(float) {
         const auto binding = binding_.lock();
         available_ = binding && !binding->revoked && binding->save;
-        if (!available_)
+        auto current = available_ ? binding->save->Snapshot() : nullptr;
+        if (current == snapshot_)
             return;
-        auto current = binding->save->Snapshot();
-        if (!current || current == snapshot_)
-            return;
+        // A new publication must never silently select a replacement carrying the same slot ID.
+        if (!current || !current->manager || !snapshot_ || !snapshot_->manager || current->manager->Id() != snapshot_->manager->Id())
+            selected_.reset();
         snapshot_ = std::move(current);
-        if (!snapshot_->manager)
+        page_ = {};
+        if (!snapshot_ || !snapshot_->manager)
             return;
-        const auto page = snapshot_->manager->Page({.maximumRows = 16});
+        auto page = snapshot_->manager->Page({.maximumRows = 16});
         if (page.HasError()) {
             error_ = page.ErrorValue();
             return;
         }
-        page_ = page.Value();
+        page_ = std::move(page).Value();
     }
 
     namespace {
+        /** @brief Keeps exact, revocable consent in the editor's exclusive modal stack. No runtime work is owned here. */
+        class DeletePlaySnapshot final : public EditorModal {
+        public:
+            /** @brief Capture the exact slot and displayed name without borrowing the parent or its page. */
+            DeletePlaySnapshot(const EditorGuiContext &context, std::weak_ptr<EditorPlayRuntimeBinding> binding,
+                               Runtime::SaveManagerCommand selection, std::string name)
+                : EditorModal(SaveLoadManagerModal::kTextScope), context_(context), binding_(std::move(binding)),
+                  selection_(std::move(selection)), name_(std::move(name)) {}
+
+            /** @copydoc EditorModal::Id */
+            ModalId Id() const override {
+                return ModalId{0x504c415944454c45ULL};
+            }
+
+            /** @copydoc EditorModal::Presentation */
+            ModalPresentation Presentation() const override {
+                return {.size = ModalSizePolicy::Compact};
+            }
+
+            /** @copydoc EditorModal::ClosePolicy */
+            ModalClosePolicy ClosePolicy() const override {
+                return {};
+            }
+
+            /** @copydoc EditorModal::CanClose */
+            CloseDecision CanClose(ModalCloseReason) override {
+                return CloseDecision::Allow;
+            }
+
+            /** @copydoc EditorModal::OnOpen */
+            Result<void> OnOpen(EditorModalContext &) override {
+                return Result<void>::Success();
+            }
+
+            /** @copydoc EditorModal::Draw */
+            ModalFrameResult Draw() override {
+                Ui::ScopedModalShell shell({.id = "PlayDeleteConfirmation",
+                                            .title = Text("delete_title"),
+                                            .requestedSize = {440, 310},
+                                            .minimumWidth = 240,
+                                            .minimumHeight = 220,
+                                            .headerHeight = 38,
+                                            .footerHeight = 56,
+                                            .titleFontSize = Theme::TextPx::Label()},
+                                           context_.theme.fonts);
+                const auto binding = binding_.lock();
+                const bool valid = binding && CanDelete(*binding);
+                ImGui::BeginChild("##DeleteBody", {0, shell.BodyHeight()});
+                Ui::Hint(Text("delete_warning"), context_.theme.fonts);
+                Ui::Hint(name_.empty() ? Text("unnamed") : name_.c_str(), context_.theme.fonts);
+                if (!valid)
+                    Ui::ErrorText(Text("delete_stale"), context_.theme.fonts);
+                const bool confirm = Ui::Button({.label = Text("confirm_delete"),
+                                                 .variant = Ui::ButtonVariant::Secondary,
+                                                 .enabled = valid,
+                                                 .font = context_.theme.fonts.sans,
+                                                 .style = {.width = Ui::StyleWidth::FillAvailable}});
+                ImGui::EndChild();
+                shell.BeginFooter({16, 12});
+                if (std::exchange(focusKeep_, false)) {
+                    ImGui::SetWindowFocus();
+                    ImGui::SetKeyboardFocusHere();
+                    ImGui::SetNavCursorVisible(true);
+                }
+                const bool keep = Ui::Button(
+                    {.label = Text("keep"), .font = context_.theme.fonts.sans, .style = {.width = Ui::StyleWidth::FillAvailable}});
+                shell.EndFooter();
+                if (keep || shell.CloseRequested() || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+                    return ModalFrameResult::RequestClose(ModalCloseReason::Cancelled);
+                if (!confirm || !valid)
+                    return ModalFrameResult::None();
+                binding->saveCommand.emplace(PlaySaveCommand{.kind = PlaySaveCommandKind::Delete, .selection = selection_});
+                return ModalFrameResult::RequestClose(ModalCloseReason::Completed);
+            }
+
+        private:
+            /** @brief Revalidate the originally displayed target on every frame, including activation. */
+            bool CanDelete(const EditorPlayRuntimeBinding &binding) const {
+                if (binding.revoked || !binding.save || binding.saveCommand)
+                    return false;
+                const auto latest = binding.save->Snapshot();
+                return latest && latest->availability == PlaySaveAvailability::Ready && !latest->operationPending && latest->manager &&
+                       latest->manager->ValidateCommand(selection_).HasValue();
+            }
+
+            /** @brief Borrow the selected language only for this draw call. */
+            const char *Text(const char *key) const {
+                return LocalizedText(context_.localization, key).c_str();
+            }
+
+            const EditorGuiContext &context_;
+            std::weak_ptr<EditorPlayRuntimeBinding> binding_;
+            Runtime::SaveManagerCommand selection_;
+            std::string name_;
+            bool focusKeep_{true};
+        };
+
         /** @brief Withdraws an unadmitted UI intent; an already queued cancellation remains idempotently queued. */
         bool WithdrawQueuedIntent(EditorPlayRuntimeBinding &binding, PlaySaveCommandKind kind) {
             if (kind != PlaySaveCommandKind::Cancel || !binding.saveCommand)
@@ -99,6 +200,16 @@ namespace Horo::Editor {
         }
         command.selection = consent.Value();
         error_.reset();
+        if (kind == PlaySaveCommandKind::Delete) {
+            const auto row = std::ranges::find(page_.rows, command.selection->slot, &Runtime::SaveManagerSlotRow::slot);
+            if (!modals_ || row == page_.rows.end())
+                return;
+            const auto opened =
+                modals_->PushChild(Id(), std::make_unique<DeletePlaySnapshot>(context_, binding_, *command.selection, row->displayName));
+            if (opened.HasError())
+                error_ = opened.ErrorValue();
+            return;
+        }
         binding->saveCommand.emplace(std::move(command));
     }
 
@@ -117,8 +228,13 @@ namespace Horo::Editor {
 
     /** @copydoc SaveLoadManagerModal::Action */
     void SaveLoadManagerModal::Action(const char *key, PlaySaveCommandKind kind, bool enabled) {
-        if (Ui::Button({.label = Text(key).c_str(), .enabled = enabled, .font = context_.theme.fonts.sans}))
+        if (Ui::Button({.label = Text(key).c_str(),
+                        .enabled = enabled,
+                        .font = context_.theme.fonts.sans,
+                        .style = {.width = Ui::StyleWidth::FillAvailable}}))
             Send(kind);
+        if (kind == PlaySaveCommandKind::Delete && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+            Ui::ShowTooltip(Text("delete_warning").c_str(), &context_.theme.fonts);
     }
 
     /** @copydoc SaveLoadManagerModal::DrawSlots */

@@ -135,6 +135,44 @@ TEST_CASE("Selected release archive exposes only admitted chunk assets", "[asset
     CHECK(AssetArchiveProvider::OpenSelected(encoded.Value(), target, plan, std::array{Chunk("core"), Chunk("core")}, base).HasError());
 }
 
+TEST_CASE("Mounted chunk evidence preserves dependency order across optional removal and remount", "[assets][release][archive]") {
+    const auto target = Target("headless-null");
+    const auto core = Id("00000000-0000-0000-0000-000000000003");
+    const auto shared = Id("00000000-0000-0000-0000-000000000002");
+    const auto extra = Id("00000000-0000-0000-0000-000000000001");
+    Sha256Digest base{};
+    base.bytes.front() = 1;
+    const auto root = Chunk("root");
+    const auto common = Chunk("common");
+    const auto addon = Chunk("addon");
+    const std::array definitions{AssetChunkDefinition{.id = addon, .kind = AssetChunkKind::Dlc, .assets = {extra},
+                                                       .dependencies = {common}, .mountPriority = 1, .requiredBaseManifest = base},
+                                 AssetChunkDefinition{.id = common, .kind = AssetChunkKind::Optional, .assets = {shared},
+                                                       .dependencies = {root}},
+                                 AssetChunkDefinition{.id = root, .assets = {core}}};
+    const auto plan = AssetChunkPlan::Create(definitions).Value();
+    const std::array inputs{Cooked(core, target, {1}), Cooked(shared, target, {2}), Cooked(extra, target, {3})};
+    const auto encoded = BuildAssetArchive(plan, target, inputs).Value();
+    const std::array selection{common, addon, root};
+    const auto installed = AssetArchiveProvider::OpenSelected(encoded, target, plan, selection, base);
+    REQUIRE(installed.HasValue());
+    const auto mounted = installed.Value().MountedChunks();
+    REQUIRE(mounted.size() == 3);
+    CHECK(mounted[0].id == root);
+    CHECK(mounted[1].id == common);
+    CHECK(mounted[2].id == addon);
+    CHECK(installed.Value().Members().front().id == extra);
+    CHECK(PlanAssetChunkRemoval(plan, selection, common, base).HasError());
+    const auto remaining = PlanAssetChunkRemoval(plan, selection, addon, base).Value();
+    const auto reduced = AssetArchiveProvider::OpenSelected(encoded, target, plan, remaining, base);
+    REQUIRE(reduced.HasValue());
+    REQUIRE(reduced.Value().MountedChunks().size() == 2);
+    CHECK(reduced.Value().MountedChunks()[0].id == root);
+    CHECK(reduced.Value().MountedChunks()[1].id == common);
+    CHECK_FALSE(reduced.Value().Exists(extra, {}).Value());
+    CHECK(installed.Value().Load(extra, {}).Value() == inputs.back().bytes);
+}
+
 TEST_CASE("Selected release archive rejects drift and incompatible DLC", "[assets][release][archive]") {
     const auto first = Id("00000000-0000-0000-0000-000000000001");
     const auto second = Id("00000000-0000-0000-0000-000000000002");

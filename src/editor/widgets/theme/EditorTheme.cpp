@@ -26,62 +26,57 @@ namespace Horo::Editor::Theme {
         void ApplyMidnight(ImGuiStyle &style);  // forward — defined below
         void ApplyLight(ImGuiStyle &style);     // forward — defined below
 
-        // ── Active design tokens (runtime-switchable) ──────────────────
-        DesignTokens &ActiveTokens() {
-            static DesignTokens tokens = DefaultDesignTokens();
-            return tokens;
-        }
-
-        DesignTokens &UnscaledTokens() {
-            static DesignTokens tokens = DefaultDesignTokens();
-            return tokens;
-        }
-
+        /** @brief Authored and projected theme layers owned by a single GUI context. */
         struct VisualThemeState final {
-            VisualPreferences preferences;
             ImGuiContext *context{};
+            VisualPreferences preferences;
             std::optional<std::array<ImVec4, ImGuiCol_COUNT>> nativeBase;
             std::optional<ImGuiStyle> layoutBase;
             float layoutScale{1.0F};
+            DesignTokens unscaled{DefaultDesignTokens()};
+            DesignTokens tokens{DefaultDesignTokens()};
+            std::vector<ThemeEntry> themes;
+            int activeTheme{};
+            Preset preset{Preset::HoroDark};
         };
 
-        /** @brief Returns persistent editor state that the ImGui shutdown hook can clear without rebinding. */
-        VisualThemeState &StoredVisualState() noexcept {
-            static VisualThemeState state;
-            return state;
+        /** @brief Caches only the current borrow to keep token reads off the hook scan path. */
+        VisualThemeState *&ActiveVisualContext() noexcept {
+            static VisualThemeState *active{};
+            return active;
         }
 
-        /** @brief Drops all context-bound preferences before the toolkit can reuse the context's address. */
-        void ReleaseVisualContext(ImGuiContext *context, ImGuiContextHook *) {
-            auto &state = StoredVisualState();
-            if (state.context == context) {
-                state = {};
-                ActiveTokens() = UnscaledTokens();
+        /** @brief Releases the exact hook's state before its context address can be reused. */
+        void ReleaseVisualContext(ImGuiContext *, ImGuiContextHook *hook) {
+            auto *state = static_cast<VisualThemeState *>(std::exchange(hook->UserData, nullptr));
+            if (ActiveVisualContext() == state)
+                ActiveVisualContext() = nullptr;
+            IM_DELETE(state);
+        }
+
+        /** @brief Resolves the active context's shutdown-owned state without touching a suspended context's style. */
+        VisualThemeState &VisualState() noexcept {
+            static VisualThemeState fallback;
+            auto *const context = ImGui::GetCurrentContext();
+            if (!context)
+                return fallback;
+            auto *&active = ActiveVisualContext();
+            if (active && active->context == context)
+                return *active;
+            for (const auto &hook : context->Hooks) {
+                if (hook.Callback == ReleaseVisualContext) {
+                    active = static_cast<VisualThemeState *>(hook.UserData);
+                    return active ? *active : fallback;
+                }
             }
-        }
-
-        /** @brief Installs one lifetime hook per GUI context. */
-        void ObserveVisualContext(ImGuiContext &context) {
-            if (const auto attached = [](const ImGuiContextHook &hook) {
-                return hook.Callback == ReleaseVisualContext;
-            }; std::ranges::any_of(context.Hooks, attached))
-                return;
             ImGuiContextHook hook{};
             hook.Type = ImGuiContextHookType_Shutdown;
             hook.Callback = ReleaseVisualContext;
-            ImGui::AddContextHook(&context, &hook);
-        }
-
-        /** @brief Keeps the active context's native base palette apart from the derived preference colours. */
-        VisualThemeState &VisualState() noexcept {
-            auto &state = StoredVisualState();
-            if (const auto context = ImGui::GetCurrentContext(); state.context != context) {
-                state = {.context = context};
-                ActiveTokens() = UnscaledTokens();
-                if (context)
-                    ObserveVisualContext(*context);
-            }
-            return state;
+            active = IM_NEW(VisualThemeState)();
+            active->context = context;
+            hook.UserData = active;
+            ImGui::AddContextHook(context, &hook);
+            return *active;
         }
 
         /** @brief Supplies the shared opaque palette for readable text, controls, and focus across both theme layers. */
@@ -109,15 +104,14 @@ namespace Horo::Editor::Theme {
         }
 
         void ResolveActiveTokens() {
-            ActiveTokens() = UnscaledTokens();
-            const auto &state = VisualState();
-            ApplyGlobalUiScale(ActiveTokens(), state.layoutScale);
-            const auto preferences = state.preferences;
-            if (preferences.highContrast) {
-                ActiveTokens().colors = HighContrastColors();
-                ActiveTokens().sourceSyntax = {};
+            auto &state = VisualState();
+            state.tokens = state.unscaled;
+            ApplyGlobalUiScale(state.tokens, state.layoutScale);
+            if (state.preferences.highContrast) {
+                state.tokens.colors = HighContrastColors();
+                state.tokens.sourceSyntax = {};
             }
-            ActiveTokens().motion.reduceMotion |= preferences.reduceMotion;
+            state.tokens.motion.reduceMotion |= state.preferences.reduceMotion;
         }
 
         /** @brief Restores exactly the metric members scaled by the pinned ImGui style API and editor border policy. */
@@ -153,6 +147,25 @@ namespace Horo::Editor::Theme {
                 to.*field = from.*field;
         }
 
+        /** @brief Rechecks the current atlas even when the requested geometry scale is unchanged. */
+        void ApplyNativeFontScale(const float scale) noexcept {
+            auto &io = ImGui::GetIO();
+            float fontPixels = FontPx::Sans;
+            // ImGui uses the first atlas face when there is no explicit default. Startup may still have an empty atlas.
+            const auto *font = io.FontDefault;
+            if (!font && io.Fonts && !io.Fonts->Fonts.empty())
+                font = io.Fonts->Fonts.front();
+            if (font) {
+                if (font->FontSize > 0.0F)
+                    fontPixels = font->FontSize;
+                // Startup applies the theme before the renderer builds the atlas.
+                else if (font->ConfigData && font->ConfigData->SizePixels > 0.0F)
+                    fontPixels = font->ConfigData->SizePixels;
+                fontPixels *= font->Scale;
+            }
+            io.FontGlobalScale = std::max(scale, 16.0F / std::max(1.0F, fontPixels));
+        }
+
         /** @brief Keeps native control geometry and font scale in the same logical units as the current tokens. */
         void ApplyNativeLayout(ImGuiStyle &style) noexcept {
             auto &state = VisualState();
@@ -174,16 +187,7 @@ namespace Horo::Editor::Theme {
             style.GrabRounding = tokens.radii.control;
             style.ChildRounding = tokens.radii.card;
             style.PopupRounding = tokens.radii.modal;
-            auto &io = ImGui::GetIO();
-            float fontPixels = FontPx::Sans;
-            if (const auto *font = io.FontDefault) {
-                if (font->FontSize > 0.0F)
-                    fontPixels = font->FontSize;
-                // Startup applies the theme before the renderer builds the atlas.
-                else if (font->ConfigData && font->ConfigData->SizePixels > 0.0F)
-                    fontPixels = font->ConfigData->SizePixels;
-            }
-            io.FontGlobalScale = std::max(scale, 16.0F / std::max(1.0F, fontPixels));
+            ApplyNativeFontScale(scale);
         }
 
         /** @brief Restores the exact authored native colours before another theme or preference is selected. */
@@ -223,7 +227,7 @@ namespace Horo::Editor::Theme {
         }
 
         void InstallUnscaledTokens(DesignTokens tokens) {
-            UnscaledTokens() = std::move(tokens);
+            VisualState().unscaled = std::move(tokens);
             ResolveActiveTokens();
         }
 
@@ -239,11 +243,11 @@ namespace Horo::Editor::Theme {
                 ImVec4{0.784F, 0.780F, 0.773F, 1.0F},   // border
                 ImVec4{0.659F, 0.655F, 0.647F, 1.0F},   // borderStrong
                 ImVec4{0.125F, 0.129F, 0.137F, 1.0F},   // textPrimary
-                ImVec4{0.400F, 0.396F, 0.388F, 1.0F},   // textMuted
-                ImVec4{0.529F, 0.525F, 0.518F, 1.0F},   // textDim
+                ImVec4{0.333F, 0.329F, 0.322F, 1.0F},   // textMuted
+                ImVec4{0.376F, 0.373F, 0.365F, 1.0F},   // textDim
                 ImVec4{0.016F, 0.647F, 0.988F, 1.0F},   // actionPrimary
                 ImVec4{0.180F, 0.706F, 0.992F, 1.0F},   // actionPrimaryHover
-                ImVec4{0.000F, 0.500F, 0.820F, 1.0F},   // actionPrimaryActive
+                tokens.colors.actionPrimaryActive,        // Same pressed blue as Horo Dark.
                 ImVec4{0.016F, 0.647F, 0.988F, 0.15F},  // actionPrimarySoft
                 ImVec4{0.373F, 0.722F, 0.541F, 1.0F},   // statusOk
                 ImVec4{0.910F, 0.639F, 0.239F, 1.0F},   // statusWarn
@@ -266,15 +270,15 @@ namespace Horo::Editor::Theme {
                 ImVec4{0.212F, 0.231F, 0.278F, 1.0F},   // borderStrong
                 ImVec4{0.867F, 0.855F, 0.898F, 1.0F},   // textPrimary
                 ImVec4{0.600F, 0.580F, 0.640F, 1.0F},   // textMuted
-                ImVec4{0.361F, 0.349F, 0.400F, 1.0F},   // textDim
+                ImVec4{0.565F, 0.545F, 0.604F, 1.0F},   // textDim
                 ImVec4{0.447F, 0.282F, 0.847F, 1.0F},   // actionPrimary
-                ImVec4{0.545F, 0.400F, 0.902F, 1.0F},   // actionPrimaryHover
+                ImVec4{0.510F, 0.360F, 0.880F, 1.0F},   // actionPrimaryHover
                 ImVec4{0.369F, 0.220F, 0.749F, 1.0F},   // actionPrimaryActive
                 ImVec4{0.447F, 0.282F, 0.847F, 0.15F},  // actionPrimarySoft
                 ImVec4{0.373F, 0.722F, 0.541F, 1.0F},   // statusOk
                 ImVec4{0.910F, 0.639F, 0.239F, 1.0F},   // statusWarn
                 ImVec4{0.831F, 0.322F, 0.290F, 1.0F},   // statusError
-                ImVec4{0.020F, 0.075F, 0.110F, 1.0F},   // textOnActionPrimary
+                ImVec4{1.000F, 1.000F, 1.000F, 1.0F},   // textOnActionPrimary
             };
             InstallUnscaledTokens(std::move(tokens));
         }
@@ -321,13 +325,11 @@ namespace Horo::Editor::Theme {
         }
 
         std::vector<ThemeEntry> &ThemeList() {
-            static std::vector<ThemeEntry> themes;
-            return themes;
+            return VisualState().themes;
         }
 
         int &ActiveThemeIndex() {
-            static int index = 0;
-            return index;
+            return VisualState().activeTheme;
         }
 
         [[nodiscard]] bool ParseHexColor(const std::string &hex, ImVec4 &color) {
@@ -577,7 +579,7 @@ namespace Horo::Editor::Theme {
     }
 
     const DesignTokens &GetActiveTokens() {
-        return ActiveTokens();
+        return VisualState().tokens;
     }
 
     namespace {
@@ -753,8 +755,10 @@ namespace Horo::Editor::Theme {
         const float userScale = static_cast<float>(std::clamp(percent, 75, 200)) / 100.0F;
         auto &state = VisualState();
         const float scale = std::clamp(userScale * displayToWindowScale * accessibilityScale, 0.5F, 3.0F);
-        if (state.layoutScale == scale && state.layoutBase)
+        if (state.layoutScale == scale && state.layoutBase) {
+            ApplyNativeFontScale(state.tokens.sizes.uiScale);
             return;
+        }
         state.layoutScale = scale;
         ResolveActiveTokens();
         if (state.context)
@@ -820,10 +824,15 @@ namespace Horo::Editor::Theme {
         const auto &entry = ThemeList()[index];
         if (!entry.colors.empty())
             ApplyColorsToStyle(entry.colors, style);
-        if (entry.isBuiltIn)
+        if (entry.isBuiltIn) {
             InstallBuiltInTheme(index, entry.colors.empty(), style);
-        else
+        } else if (entry.colors.empty()) {
+            // Token-only presets inherit the packaged palette, independent of the last preview or reload.
+            ApplyHoroDark(style);
+            InstallUnscaledTokens(entry.designTokens);
+        } else {
             InstallUnscaledTokens(CustomThemeTokens(entry, style));
+        }
 
         ApplyNativeLayout(style);
         ApplyNativeContrast(style);
@@ -970,8 +979,7 @@ namespace Horo::Editor::Theme {
         }
 
         Preset &CurrentPreset() {
-            static Preset preset = Preset::HoroDark;
-            return preset;
+            return VisualState().preset;
         }
     }  // namespace
 
@@ -979,7 +987,11 @@ namespace Horo::Editor::Theme {
     void Apply(ImGuiStyle &style, const char *overridePath, const char *userThemesPath) {
         if (const auto &layout = VisualState().layoutBase)
             CopyNativeMetrics(style, *layout);
-        VisualState() = {.context = ImGui::GetCurrentContext()};
+        auto &state = VisualState();
+        state.preferences = {};
+        state.nativeBase.reset();
+        state.layoutBase.reset();
+        state.layoutScale = 1.0F;
         ImGui::StyleColorsDark();
         style.WindowRounding = 0;
         style.FrameRounding = Layout::Radius;

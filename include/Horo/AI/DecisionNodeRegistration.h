@@ -87,7 +87,7 @@ namespace Horo::AI {
     public:
         static constexpr std::size_t MaximumNodes = 128;
         /** @brief Capture generated contributions in canonical type order with exact executable ownership.
-         * An optional actual leaf provider extends lifetime/revocation for its declared script contributions.
+         * An optional leaf provider captured on this thread extends lifetime and revocation for its declared script contributions.
          */
         [[nodiscard]] static Result<std::shared_ptr<const DecisionNodeGeneration>> Capture(
             std::span<const DecisionNodeRegistration> registrations, std::shared_ptr<const std::atomic_bool> admission,

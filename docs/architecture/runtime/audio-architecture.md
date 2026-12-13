@@ -289,6 +289,14 @@ a bounded admitted resampler plan.
 
 ### Resampler admission and implementation boundary
 
+Hosts may explicitly prepare `SpeakerLayoutConverter` for same-rate mono,
+stereo, 5.1 and 7.1 speaker blocks. Matrix version 1 follows speaker roles
+across channel permutations. A stereo fold weights center and same-side
+surrounds by 1/√2. Mono averages that fold. A 7.1 to 5.1 fold sends each back
+channel to its corresponding side with weight 1/√2. Each row whose absolute
+weights sum above unity is normalized. LFE maps only to LFE. Unmatched
+upmix outputs stay silent. Device negotiation remains explicit.
+
 `HoroAudioApi` owns `AudioResamplerPlan`: immutable control-thread metadata, not a
 device, callback, state allocator or working audio renderer. `Prepare` owns a copy
 of the request and reserves per-instance sample-product, history-byte and
@@ -353,6 +361,13 @@ sufficient storage and nonoverlapping output/input and output/output regions.
 Malformed calls return fixed-size status without consuming input, writing output,
 or changing phase. General error formatting belongs outside the callback.
 
+For a neutral pitch, the converter retains an integer remainder modulo the
+output rate. Exact input and output clock boundaries coincide even after many
+blocks. An actual pitch change continues from the same fractional position in
+floating point until reset. With neutral pitch and nonempty input, the number
+of output frames including the tail is
+`ceil((inputFrames + taps/2 - 1) * outputRate / inputRate)`.
+
 Input is consumed only to satisfy the next output's look-ahead. The caller retains
 and re-submits unconsumed frames. A zero-capacity output call is a no-op and does
 not adopt an end marker. Fractional input position is shared by all channels and
@@ -389,7 +404,15 @@ NEON where enabled and SSE2 on supported x86 builds; no callback CPU probing or
 dispatch mutation occurs. Native types/intrinsics stay private to AudioDsp. The
 implementations follow the [Arm intrinsic reference](https://arm-software.github.io/acle/neon_intrinsics/)
 and [MSVC x64 ISA baseline](https://learn.microsoft.com/en-us/cpp/build/reference/arch-x64).
-Each ring half is processed with bounded two-lane loads and a scalar odd tail,
+At an exact table phase, both modes read only the matching row. Scalar processing
+uses four independent double sums indexed by logical tap modulo four, preserving
+rotation invariance. Between phases, scalar conversion interpolates each
+coefficient in double precision. For four or more channels and sinc rows of
+up to 128 taps, a fixed 128-double scratch row shares that interpolation
+across the channels of one output frame. Wider filters use the same formula
+per channel. A fixed array holds at most 64 double results before the output
+sanitization step. Both buffers are local to the render call.
+SIMD processes each ring half with bounded two-lane loads and a scalar odd tail,
 never by loading across its end. Scalar/SIMD summation order differs; qualification
 allows 2e-12 absolute error for normalized kernel fixtures and 3e-6 absolute error
 for normalized streaming fixtures, while each mode is independently bitwise
@@ -400,7 +423,9 @@ partition-invariant. Scalar and SIMD are not promised bit-identical across CPUs.
 `HoroAudioResamplerBenchmark` is an explicit `EXCLUDE_FROM_ALL` target, not a noisy
 default CI timing test. Run it in a headless Release build without coverage or
 sanitizers. It preallocates and warms the state for 100 calls, then measures 1,000
-complete Process calls per mode/quality/profile with a steady clock. Input is
+complete Process calls per mode/quality/profile with a steady clock. The
+eight-channel 88.2 kHz case exercises fractional interpolation alongside
+the exact 96 kHz case and the 44.1 kHz stereo reference. Input is
 synthetic repeated finite blocks; preparation and reporting are outside timing.
 Each call produces 256 frames at 48 kHz (5,333.33 microseconds). The harness rejects
 a fixture whose measured P99 exceeds 10% of that period per instance. This envelope
@@ -411,7 +436,7 @@ require separate qualification and appropriately bounded plan reservations.
 
 Recorded on 2026-09-04: Apple M3, macOS 15.5, AppleClang 17.0.0, CMake Release
 (`-O3 -DNDEBUG`), headless, no coverage/sanitizers, scalar versus ARM64 NEON.
-All Linear/Sinc32/Sinc64 fixtures passed the 10% P99 envelope. Sinc64 results:
+The two profiles below passed the 10% P99 envelope at every quality level. Their Sinc64 results follow.
 
 | Profile | Scalar mean / P99 (µs) | SIMD mean / P99 (µs) | SIMD P99 / callback |
 |---|---:|---:|---:|
@@ -574,6 +599,10 @@ stream. Only the same asset and processing format are compatible; duration and
 codec may change after ordinary validation. Candidate ports remain unavailable
 until `CommitReplacement` observes valid prefetched media. Failed/cancelled or
 abandoned candidates retire independently and preserve the last good stream.
+Stopping or retiring a predecessor cancels pending replacements for that exact
+generation. A committed successor remains independent. Stop and shutdown
+prevent new port attachments. The host still releases existing retirement
+pins and retires each cancelled candidate after callback detachment.
 The selected baseline policy retains existing voices on their old ports and
 starts new replacement ports at frame zero. Commit never retargets an existing
 voice, fades samples, or releases the predecessor. Voice control owns any explicit
@@ -834,16 +863,50 @@ state is per insert; scratch is reused only across sequential inserts. Profile
 limits bound schema sizes, frames, voice count, fan-in/out, aligned backing storage,
 scratch and declared callback work before preparation succeeds.
 
-The initial capability admits matching semantic layouts, one main input/output
-per insert, and zero declared latency. Conversion, sidechain/auxiliary/control
-dependencies and latency compensation fail explicitly until their owning contracts
-exist. An explicit control-only factory translates persisted effects into owned
+Inserts admit matching semantic layouts, one main input/output, an optional
+second port for a required sidechain signal and zero declared latency by
+default. Set `maximumLatencyFrames` to admit bounded cumulative latency.
+Compilation aligns parallel routes, direct input and detector signals at each
+join and charges delay lines to storage and work budgets. A bypassed insert
+copies the main input and the host preserves its declared delay. Active nodes
+own their declared delay. `DspLatencyFrames()` reports the master delay.
+Conversion, auxiliary ports and other control dependencies fail explicitly.
+An explicit control-only factory translates persisted effects into owned
 prepared `IAudioDSPNode` strategies and declares bounded operations per frame;
 returned nodes retain their provider/code leases. A missing factory never silently
 skips an authored effect. Bounded insert history survives ordinary blocks; graph
 replacement and shutdown explicitly cancel that generation's tails, with no
-implicit overlap, migration or compensation. Pause suppresses direct voice input
+implicit overlap or migration. For natural completion, render with no voices
+until `drainFrames` reaches zero. This conservative bound includes serial
+tails and the longest aligned path. Active sidechain inserts also account for
+the detector tail before adding their own response. DSP faults invalidate all delay history.
+Pause suppresses direct voice input
 but preserves routing; the voice owner remains responsible for paused clocks.
+
+`PublishReload` explicitly requests history preservation for authored bus
+gain or mute changes. It requires an acknowledged source generation, a newer
+asset revision, unchanged catalog, profile, routes and effects, and a nonzero
+matching provider migration key on each insert. Providers must change that
+key whenever prepared code or state ceases to be interchangeable. Automation
+bindings require ordinary replacement. Incompatible, stale or over-budget
+requests leave the active graph untouched. At the accepted boundary the
+complete DSP owners and backing storage move together, including delay history
+and pending tails. The new meter begins a fresh generation. The fader reaches
+the new target on the last requested frame, up to one maximum callback size.
+A second reload ramps from the current amplitude. Displaced owners retire on
+control after acknowledgement.
+
+`AudioFrontend::PublishMixerReload` submits compatible fader edits through
+the same control staging queue as the initial graph. Only the original voice
+binding follows these swaps, because the compatibility check preserves bus
+identity and ordering. The owner observes the adopted generation after
+`Pump` reconciles the completed block.
+
+`AudioFrontend::ReadMixerMeter` reads the most recent complete window for the
+exact plan identity. The callback and the single control reader exchange three
+fixed pages. A slow reader can miss intermediate windows. A graph change or
+render fault clears the previous reading, and a failed read leaves the caller's
+destination unchanged.
 
 `MixerGraphRuntime` retains at most one active and one pending plan, with a combined
 backing-byte budget. The control owner submits the existing `AudioSwapGraphCommand`
@@ -1019,6 +1082,14 @@ that do not match the real-time-safe contract. Static verification is preferred
 where possible, but the minimum requirement is explicit declaration and
 runtime rejection before the node reaches the audio callback.
 
+For AUD-004.14, `ConvolutionReverbNode` copies a same-rate mono impulse of 1–256 finite taps on
+control. Direct FIR processing preserves each admitted channel independently and adds zero algorithmic
+latency. Leading silence belongs to the response. The final normal nonzero tap index T bounds the tail.
+The host supplies T binary32 history samples per channel and one shared scratch window of T plus the
+maximum block frames. Preparation rejects insufficient scalar work or storage. Parameter 1 ramps the
+wet fraction from 0 to 1. Bypass freezes history. Numeric faults silence the requested block and clear
+the tail. This prepared insert performs no asset I/O or sample-rate conversion.
+
 Advanced effects such as convolution reverb, granular synthesis, procedural
 node audio, platform-specific spatial audio, and middleware DSP are package or
 extension features. The real-time callback may execute prevalidated DSP state,
@@ -1040,6 +1111,28 @@ semantics; AudioCook validates an immutable source snapshot and emits a versione
 `CompiledSoundGenerator`. Editor node position, selection, undo state, preview
 history and widget IDs are excluded from runtime semantics and cook identity.
 
+`GeneratorKernels.h` provides independent, one-sample voice-local state.
+Analytic sine, triangle, saw and square read normalized phase before advancing
+by up to half a cycle per frame. Shapes are unfiltered. PCG RXS-M-XS 64/64
+takes an explicit seed and stream ID and maps the upper 24 bits to [-1,1).
+ADSR advances before emission, skips zero-duration stages and retriggers from
+the current level. The sampler consumes one frame from a leased same-rate plane
+per call with optional full loop. Plans may share a mono cell across outputs
+or instantiate independent nodes. Each kernel declares state, scratch and
+per-sample work. No callback view is retained.
+
+`CompiledSoundGenerator::Compile` accepts a schema 1 audio-domain snapshot
+and returns a detached plan with canonical little-endian HSNG bytes for
+host fingerprinting. An input pin is a stable node ID and ordinal. A node
+has one output. Tone consumes a frequency scalar at pin zero. Scale consumes
+an audio signal then a scalar. Sum and product require two audio signals.
+Control values are finite and frequency intervals stay within Nyquist.
+All terminals must reach the ordered mono or stereo outputs. A shared
+output cell explicitly duplicates one signal. The lowest ready node ID
+wins ties. Each sample dependency pins a clip, digest and same-rate length.
+The host supplies resolved resources and owns publication. Unknown revisions
+fail admission until explicitly migrated. No earlier authored schema exists.
+
 The baseline graph is an acyclic typed signal/control plan. Its compiler uses
 canonical node and link IDs for order, resolves dependencies, constants, layout/
 rate adapters and fixed instance/scratch storage, and rejects hidden/unbounded
@@ -1047,6 +1140,65 @@ work. Random/noise nodes consume an explicit instance seed and stable stream ID;
 ambient entropy, wall time, thread ID and global random state are forbidden. The
 same artifact, format/block schedule, parameters/triggers, seed and resources must
 produce the profile's declared deterministic numerical result.
+
+`GeneratorVoicePool` reserves a contiguous window of host voice slots for a
+single compiled program. Preparation checks combined work, slot storage,
+sample cells and pinned same-rate resource costs before copying PCM and
+allocating all instance state. The host resolves current mixer generation
+and route and supplies a borrowed `MixerVoiceInput` in the admitted layout.
+Start requires a free slot and strictly newer voice generation. Virtual
+blocks advance kernel state and emit silence. Restart reuses the initial
+seed. Numeric overflow silences the entire block and retires only that
+voice. Only rendered blocks enter the mixer. The host detaches callbacks
+before destroying the pool on control.
+
+`RenderScheduled` accepts a bounded, pre-resolved span for one voice
+generation and one half-open block of local frames. Start and Restart reset
+this local frame count. Operations have strictly increasing (frame, compiled
+instruction index) keys. The full span must pass identity, range, ordering,
+capacity and type checks before any state advances. Binary gates take effect
+before the addressed sample. Parameter ramps begin there, reach the target
+on the final ramp sample and continue across silent virtual blocks. A later
+target starts at the last emitted value. Each frame advances each node once
+and each event is consumed once. Compiler revision 2 charges gate state and
+event validation. Recompile revision 1 plans for scheduled rendering.
+
+`AudioFrontend::PrepareGeneratorBatch` resolves typed parameter and event
+addresses on control against one exact asset revision. It sorts by instruction
+index and rejects duplicate or unknown targets before publishing any value.
+The host retains the complete batch and stages a reference through the
+ordinary scheduled queue. At the matching sample boundary dispatch it to
+`GeneratorVoicePool::ApplyBatch` before rendering the next slice. The returned
+completion identifies the request, frame and disposition. Return it through
+the host's control queue. Request IDs strictly increase for a voice generation,
+including across restarts. A stale voice, clock, scope, revision or repeated
+request cannot change parameters. Contributions use the same numeric schema.
+Rebuild native consumers of the expanded command variant.
+
+AUD-013.9 headless qualification exercises all nine built-in payload types in a stereo plan at 48 kHz.
+The generator tests compare canonical bytes across all 63 cyclic node/link ordering pairs and pin the
+dyadic signal and signed Q23 noise samples for a 16-frame schedule. Every virtual prefix from zero to
+15 frames preserves the audible suffix. Tests cover a replacement prepared while the previous pool
+retains a pending ramp, revision and generation fences, replay after restart, and explicit seed changes.
+The two-slot workload runs at the admitted operation and memory ceilings. Allocation and free counters
+and the participating callback allocation and lock hooks stay clear across measured render operations.
+These checks qualify the scalar runtime and detached pool handoff. They do not measure hardware CPU
+time or exercise editor publication.
+
+For AUD-013.8 the control owner detaches playback before calling
+`GeneratorVoicePool::ProfileOffline`. One reset scratch voice replays a bounded
+block at unity gain without events. Wall time determines whether this block ran
+longer than its sample duration. Process CPU seconds can include other threads,
+can round to zero and are absent if the clock fails or wraps. A second replay
+stores each node's signal in topological order to measure that node including
+input gathers. These measurements do not sum to the render time. Temporary
+history holds at most 256 × 16,384 floats on control. Neither pass advances live
+voices. The report includes active and prepared slot counts and per-voice
+charges. Admission still uses deterministic work and memory limits. Optional
+failure details identify the asset and revision, the limiting dimension, the
+charge and the ceiling. Node-level failures also identify the first instruction
+to exceed that ceiling. Event reserves and aggregate pool limits apply to the
+whole graph.
 
 Audio control prepares each generator instance outside the callback, pins its
 asset/provider generation, admits declared state/scratch/work/latency/tail/event
@@ -1074,33 +1226,48 @@ compilation, runtime admission and faults. Preview compiles a revision-pinned
 candidate and instantiates it through the same AudioFrontend/voice/mixer path used
 by packaged games; stale results are discarded when the document revision changes.
 
+AUD-013.7 provides `SoundGeneratorDocument` in the full headless
+`HoroEngine::EditorAudioAuthoring` target. The owner copies an admitted source,
+orders node and link records by stable ID and preserves speaker order. A
+transaction may insert, replace or remove nodes and links and reassign existing
+output channels. The 64-command bound applies before candidate construction.
+Every edit, undo and redo must compile as a complete candidate under the
+original profile before a new revision becomes visible. History retains up to
+64 semantic transactions within 1 MiB. A preview captures an immutable compiled
+program for the exact document instance and revision. Existing voices keep their
+program while the host prepares a replacement through the normal voice path.
+The document never calls the callback or stores a device handle.
+
+### Accessibility mix and cue timing
+
+`PrepareAccessibilityMix` builds an optional post-master mono matrix and one
+snapshot for the host's music, effects and dialogue faders. The host resolves
+the complete snapshot with `PrepareMixerSnapshot` before it publishes either
+change. Dialogue clarity attenuates competing buses without raising dialogue
+gain. Reduced and night range require a dedicated master compressor with
+the core threshold and ratio parameters. A full-range request restores unity
+ratio on that insert. Existing hosts retain their output path by default.
+
+`ObserveAudioCueStart` retains the semantic producer's session-qualified
+`CaptionCueId` and the observed sample clock. The host correlates that clock
+to simulation ticks. Caption eligibility, settings and presentation stay with
+their respective semantic and accessibility owners, including during mute,
+missing device or failed playback.
+
 ### Bus Sidechain And Auto-Ducking
 
-Bus-to-bus automatic ducking (for example, dialogue ducking music when a voice
-line starts) is not part of the core mixer. The snapshot system supports
-manually triggered ducking through gameplay code. Automatic sidechain ducking
-is provided as a package/extension DSP node:
+A host opts into automatic ducking by returning a `SidechainDuckNode` and
+`MixerDSPStrategy::sidechainSource` from its insert factory. The source bus
+must have the same layout as the target. Its post-fader tap feeds a required
+second input on the insert. This dependency counts toward fan limits and
+participates in cycle detection and execution order without adding a mix send.
 
-```cpp
-struct AudioSidechainDescriptor {
-    AudioBusId sourceBus;     // bus whose level is measured
-    AudioBusId targetBus;     // bus whose gain is modulated
-    float thresholdDb;
-    float attackMs;
-    float releaseMs;
-    float duckAmountDb;
-};
-
-class IAudioSidechainDuckNode : public IAudioDSPNode {
-public:
-    virtual void Configure(const AudioSidechainDescriptor& desc) = 0;
-};
-```
-
-The node reads a buffered RMS/peak measurement from the source bus, computes a
-control signal off-thread, and applies gain reduction to the target bus on the
-real-time path. Core ships no built-in sidechain; packages provide the node when
-a project needs broadcast-style auto-ducking.
+For each frame the node compares the largest absolute detector sample across
+channels with its threshold. Attack and release smooth one linked linear gain
+on the target. Both detection and gain run in the callback on the current
+block, including when automation renders one frame at a time. Bypass freezes
+the envelope and reset restores unity. Manual mix changes remain available
+through snapshots.
 
 ## Voice Model
 
@@ -1112,6 +1279,31 @@ retirement cancels the retained playback and pending starts. No callback resourc
 is transferred during unload. Missing host opt-in rejects the request. See the
 [voice qualification and migration ledger](audio-voice-qualification.md) for the
 additive configuration contract and validation status.
+
+### Dialogue playback and interruption
+
+`AudioDialogueLane` in HoroAudioVoiceRender uses one active line and one
+explicitly queued successor. The host resolves the clip, locale and catalog
+revisions, prepares its Ready voice and retains ownership through retirement.
+Start decisions provide the route for normal voice publication and a start
+command. The configured Voice bus can drive the existing post-fader ducking
+sidechain. An interrupt requires strictly higher priority and an interruptible,
+stealable active voice. A stop never transfers its reservation. Promotion
+requires terminal evidence and a fresh successful physical admission. The host
+retries returned commands on queue pressure and cancels abandoned work.
+Actual starts, ordered phonemes and terminal observations carry the producer's
+cue ID and sample clock. Semantic caption delivery stays independent. No
+serialized format or existing command layout changes.
+
+`AudioLocalizedVoiceTiming` in HoroAudioVoiceRender binds the resolved asset
+and locale/content revisions to one prepared dialogue line. The host supplies
+up to 32 ordered markers with existing semantic cue IDs and projects each
+confirmed start or phoneme observation onto its simulation tick. The handoff
+returns bounded `CaptionTimingObservation` values and optional numeric visual
+cue hooks. It reports skipped markers and discards stale or duplicate evidence.
+Terminal reconciliation closes the track even before playback starts. Caption
+delivery remains independent of playback, mute and the existing dialogue
+clarity controls. No command, asset or caption transport layout changes.
 
 ### AUD-003.8 immutable callback voice state
 
@@ -1170,7 +1362,7 @@ PCM and controls through the production SPSC buffer.
 | Seek | Ready, Playing or Paused; source integer frame in `[0, sourceFrames]`, or strictly below enabled loop end. After fade-out, commits the target and resets history, look-ahead, end marker and fractional phase. |
 | SetLoop | Same states; disabled intervals have zero endpoints, enabled intervals satisfy `begin < end <= sourceFrames`. After fade-out, resets DSP; a cursor at/after the new end moves to begin. |
 | Pitch | A fresh ClipToMix resampler is prepared off-callback with the same input/output rates, channels, quality and block bound. At the boundary SwapPitch exchanges retained banks without freeing, then performs the seek-style reset at the integer cursor. Control retires the old bank after acknowledgement/detachment. |
-| Playback speed | Unity is a no-op in a controllable state. Every other value, including non-finite/negative/zero, returns `audio.operation.unsupported`: no time-stretch provider is implemented or implicitly substituted. |
+| Playback speed | Unity is a no-op in a controllable state. Every other value, including non-finite/negative/zero, returns `audio.operation.unsupported`: no live time-stretch provider is enabled. The [offline stretch provider](../../guides/audio-offline-time-stretch.md) operates only on complete clips. |
 | Cancel | Any nonterminal voice; publishes Cancelled immediately, suppresses queued ramps and retains memory until detached control reclamation. |
 
 Every ramp has an explicit positive output-frame length of at most 16,384 frames.
@@ -1183,6 +1375,12 @@ Other controls during a pending fade fail transactionally except Stop/Cancel.
 Zero-length render calls advance neither ramps nor PCM. Malformed buffers leave
 output and state untouched; inactive/paused/terminal output is positive-zero
 silence. Rejected handles and controls allocate nothing and change no state.
+
+At neutral pitch, resident playback, streamed voices and conversion use separate instances of
+the same build-only rate clock. A virtual voice retains its logical remainder
+across realization. A discontinuous seek resets it alongside the converter.
+During a stream pitch ramp the cursor follows the actual displacement reported
+by the converter. A return to neutral pitch preserves that fractional position.
 
 The audible cursor separates a bounded integer source frame and `[0,1)` fraction
 from decoder/resampler look-ahead consumption. Each emitted PCM frame advances by
@@ -1417,6 +1615,50 @@ Reference scenes verify attenuation, listener rotation, cone transitions, render
 spread/width, actual Doppler PCM, teleport limits, block partition invariance,
 malformed-input rejection, bounded EOF and callback allocation/free counts.
 
+### Binaural voice filtering
+
+`HrtfBank` copies a supplied, revisioned grid of causal ear responses on
+control. Measurements include arrival delays. Profile selection, personalization
+and conversion to the mix rate precede preparation. No catalog is bundled.
+`HrtfVoice` renders mono to stereo at this rate and uses bilinear angular
+interpolation with a periodic azimuth seam. Each movement ramps from the
+current filter over the admitted frame count, including mid-ramp changes.
+Compact and full tiers accept up to 32 and 128 taps respectively. Neither tier
+truncates filters. Coefficients, per-voice bytes and filter products have
+separate budgets. Drain with one fewer silent frame than the grid tap count.
+An unavailable optional provider can use the existing core stereo fallback
+only if stereo panning satisfies the requested capability. A hard binaural
+requirement fails admission in that case.
+
+`SpatialObjectPlan::Preflight` binds up to 128 mono voices to a verified
+provider, device epoch and capability revision. Mandatory objects rank first,
+then higher priority and lower stable voice slot. Insufficient mandatory capacity
+rejects the generation. Only explicitly optional stereo-panning voices can fall
+back through the ordinary static bed. Projection validates the speaker bed and
+moving signals each block, returning borrowed Horo PCM, listener-relative metres
+and logical slot order. Device or capability changes invalidate the packet and
+require a fresh preflight. The private test endpoint simulates this contract.
+Platform object support remains subject to native provider qualification.
+
+`AudioSpatialProviderRegistry` binds a trusted output epoch and prepares
+first-party HRTF or explicitly compatible core stereo plus required acoustic
+capabilities before publication. Generation, epoch or requirement failures
+preserve the previous binding. Control issues voice and job pins, closes
+admission with `Remove`, detaches voices and joins jobs before retrying
+`Pending`. Revocation rejects new blocks without touching output. The host
+silences rejected output. External module loading and service queries remain
+outside the callback.
+
+### First-order Ambisonic decoding
+
+`HoroAudioDsp` accepts explicit ACN/SN3D W,Y,Z,X fields through
+`AmbisonicDecoder.h`. Front, left and up map to scene −Z, −X and +Y.
+Update orientation on the quiescent owner. Mono carries W. Stereo, 5.1 and
+7.1 use horizontal cardioids by speaker role and silent LFE. Binaural output
+requires copied ear coefficients at the processing rate, with 1–128 causal
+taps per channel and ear. Drain with one fewer silent frame than the tap
+count. Other orders, FuMa and N3D require explicit upstream conversion.
+
 ### Spatial scene extraction and listener policy
 
 `HoroAudioSceneModel` owns `AudioSpatialModel.h`, sound references and their
@@ -1473,6 +1715,25 @@ public repository-wide include path is introduced.
 
 ### Occlusion Provider Interface
 
+`AudioAcousticMaterialTable` binds optional Audio contributions to the world
+material UUID and host-resolved generation. The 44-byte ACM record contains the
+three signature bytes, version byte 1, the 16-byte UUID and six little-endian
+uint16 absorption/transmission pairs at 125, 250, 500, 1000, 2000 and 4000 Hz.
+Each pair totals at most 10,000 basis points of incident energy. The remainder
+is reflected. An omitted contribution defaults to full transmission and zero
+absorption. Preparation validates the entry budget, payloads and unique UUIDs
+on control. The host resolves the material type and pins the table during
+queries. Providers copy bands off callback without allocation and discard
+invalid or stale generations. The record excludes Physics state and generations.
+
+`AudioRaycastOcclusion` provides the single-segment baseline on a non-rendering
+control owner. The acoustic ledger selects candidates by priority and budget.
+The host invokes `QueryPhysics` once during its approved query phase. Coincident
+endpoints are clear. On the next control update, missing or mismatched responses
+expire and follow the configured hold and neutral fallback. The adapter exposes
+a smoothed linear gain and the last accepted material reference for control
+extraction. A new source or listener generation cannot inherit the prior hit.
+
 Occlusion, obstruction, and diffraction are not computed by the audio runtime.
 Packages may provide an occlusion service that runs during scene extraction or a
 non-real-time audio update phase:
@@ -1509,10 +1770,103 @@ not from untrusted provider output. The ledger is single-control-owner state and
 has no provider function pointer, callback access, Physics dependency, or native
 API types.
 
-This is an additive Audio API contract with no existing caller migration. Actual
-physics-backed raycasts, zone extraction, deadline/fallback policy, provider
-selection, and host-to-runtime command composition remain later AUD-006 work;
-admitting a provider or query here does not claim those capabilities are active.
+For environmental diagnostics, `Current` copies the accepted ray, hit and age
+in control updates. Neutral recovery clears the segment and reports the cause.
+Expired targets cannot deepen an obstruction during skipped ticks. Recovery can
+shorten an existing clear ramp. The optional `AudioZoneReport` publishes layer
+order, ancestor-limited coverage and resolved send and filter targets only on
+successful preparation. Compare targets with the corresponding live automation
+values to inspect smoothing. Keep observations scoped to their scene and graph.
+
+The headless qualification scene uses 25% energy transmission in every band to
+select 0.5 blocked amplitude gain. It exercises missing and late queries, three
+synchronized lanes, stereo continuity before the first delayed reflection,
+callback allocation counters, scene unload and generation reuse.
+
+`PrepareAudioZoneTransition` in HoroAudioCommands consumes up to 64 exact shape
+and subject observations sampled together this update or the previous one.
+Exterior coverage falls linearly and is capped by all ancestors. Layers blend
+by increasing priority and depth, then decreasing stable ID. A single exact-frame
+batch carries up to 16 dedicated send or filter ramps and restores binding
+initial values on exit. The host retains the batch for atomic
+`AudioParameterAutomation::ApplyBatch` dispatch. Geometry queries and scene
+component authoring remain external.
+
+`CompileEnvironmentReverb` admits a post-fader send from a dedicated source mix
+ending in a unity-Q low pass to a wet-only `AlgorithmicReverbNode` return.
+Bind both controls to the plan and automation engine before publication.
+`EnvironmentReverb::Prepare` maps outdoor, indoor and underwater regions to
+0, 0.35 and 0.65 linear sends. Listener regions additionally restore the
+authored cutoff or cap it at 900 Hz underwater. A ledger-approved
+`EnvironmentSend` for the same source and listener slots and generations
+fills remaining send headroom. The host checks live identities, selects the
+sample duration and dispatches `ApplyBatch` at the exact boundary.
+`RenderAutomated` applies both lanes in the existing mixer and preserves the
+delayed tail on exit.
+
+The AUD-014.7 headless qualification scene combines a cooked one-room probe,
+a two-room portal and a synthetic single-edge diffraction response. It checks
+in-flight room edits, a dynamic blocker, insufficient delay budgets and missed
+or late results. At 48 kHz, the 1 ms arrival fits 4096 renderer bytes, 160/192
+scalar work units per frame and 49/540 tail frames for Broadband/ThreeBand.
+Stereo decode and automated direct and wet buses bound adjacent sample changes
+to 1/128 for a constant 1/8 source, including provider loss. The checks cover
+Audio payloads and the reference scene. Platform package loading, physical
+diffraction accuracy, CPU timing on target devices and listening remain external.
+
+`AcousticReflectionRenderer` copies the validated AUD-014.3 path prefix on
+control for one source and listener epoch. Mono wet-only input produces a
+listener-local first-order ACN/SN3D field (W, Y, Z, X) for an identity-orientation
+decoder or matching provider. Mix the direct voice separately. Fractional taps
+interpolate linearly. Early and late gains are independent. Late directionality
+ranges from W only to full projection. Broadband uses middle-band amplitude.
+ThreeBand splits complementary pressure at 250 Hz and the lower of 4 kHz or
+0.45 times the sample rate. Admission checks frames, storage, work and tail
+without dropping paths. The renderer needs no caller scratch and adds no
+algorithmic latency. Drain with silence for at most the longest delay rounded
+up to a frame plus sixteen low crossover time constants for shaped spectra.
+Reset invalidates history in constant time. The host owns epoch publication and
+decoder admission.
+
+`AudioRoomTopology` owns one scene slot on control. A strictly newer full
+revision validates up to 32 rooms and 128 bidirectional portals before replacing
+the current model. Openness times transmission, both in basis points, gives
+direct energy. A bounded max-product pass in stable room order selects the
+strongest path without summing reflections. Source and listener membership
+resolve by highest priority then lowest room ID. Outside is distinct from a
+disconnected pair. Resolve on control and send only copied facts to providers.
+Recheck `IsCurrent` on return and retire the scene on unload.
+
+`BakeAudioAcoustics` emits a versioned little-endian HACB artifact for up to
+256 axis-aligned regions. Each region references one room and six optional
+surface materials. The center probe stores integer microsecond first-reflection
+delays and six bands of reflected energy per face. Control validates live
+material generations and hashes persistent IDs, millimetre bounds, resolved
+coefficients, solver settings and provider and platform versions. Canonical
+ordering and per-region SHA-256 keys support byte-identical incremental builds
+independent of input order and runtime generations. Validation and probe reads
+require a trusted digest and matching provider, version and platform. The host
+owns geometry extraction and cache persistence.
+
+`AudioAcousticGeometry` reconciles a complete set of host-resolved dependencies
+against a room revision and provider generation. Increment the geometry revision
+even across unload. Include affected neighbours in changed bake identities.
+Unchanged regions retain their leases and pending tickets. Invalid edits close
+admission and removal releases resources. Each installation checks the exact
+artifact and region. The host pairs the prepared resource with its verified
+bytes. Dynamic blockers and pending bakes allow only fresh direct occlusion.
+Project each joined response before `AdvanceAudioAcousticPaths` to cancel stale
+values and arrivals. Recheck `IsCurrent` before staging, discard prior paths on
+invalidation, retire on unload and retain dispatch pins until work has joined.
+
+`AudioAcousticQueryLedger::Advance` adds an opt-in batch policy. Choose the
+scalar contract or batch updates for a ledger's lifetime. Each control update
+settles results from the preceding update and releases expired requests before
+dispatch. Candidates compete by priority, oldest issue time and source slot.
+The stricter provider or profile cadence applies. The control report identifies
+budget drops, missed deadlines, value ages and one-shot neutral ramps. The host
+owns provider selection, physics-backed queries and staging of ramps through
+ordinary audio commands.
 
 The 1.0 baseline ships a null/reference provider plus a qualified basic physics-
 backed raycast provider. It may raycast outside the real-time callback, then feed
@@ -1683,6 +2037,122 @@ real-time path.
 
 ## Music Transport And Cross-System Ownership
 
+`MapAudioMusicBoundaries` in HoroAudioCommands converts a sorted score window for
+the transition scheduler. Bars, beats and ticks are zero-based. The score starts at
+a fixed sample anchor with 960 ticks per quarter note. Each tempo point gives
+positive 24-bit microseconds per quarter and a meter with 1–255 beats and a
+power-of-two denominator through 128. Tempo steps start on a beat and meter changes
+start on a bar. A marker may occupy any tick inside its beat. Conversion carries
+fractional samples across steps and rounds each absolute boundary down once.
+The current render frame does not move the anchor. Pause rejects scheduling and a
+discontinuity requires a new timeline and anchor. The mapper admits up to 256
+tempo points and 1024 requested boundaries without changing existing command or
+serialized formats.
+
+`AdaptiveMusicDefinition` is owned orchestration data with a stable asset
+identity and revision, entry state, up to 64 states and 64 segments, 16 aligned
+clip stems per segment, 32 parameters and 256 rules. `SelectAdaptiveMusicRule`
+is a pure control-side lookup for a supplied source and destination. Missing
+values use defaults. All inclusive bands must match. Highest priority wins,
+then lowest stable rule ID. Selection returns a detached musical target,
+destination segment, fallback, lead and rule ID. Gameplay or the package
+retains state, values and submission. Audio owns media admission and sample
+scheduling.
+
+For AUD-015.7, the full headless editor build exposes
+`HoroEngine::EditorAudioAuthoring`. Its `AdaptiveMusicDocument` replaces
+existing states, segments with synchronized stems, parameters and transition
+rules by stable ID. A candidate must validate as a complete definition before
+publication. The editor retains up to 64 semantic changes within a 1 MiB
+history budget. Undo and redo issue new revisions, so a previous preview cannot
+be mistaken for current evidence. Simulation runs `SelectAdaptiveMusicRule`
+and a disposable `AudioMusicTransitionScheduler` against the supplied clock
+and authored boundary window. It reports the active rule and frame without
+submitting transport commands or mutating the score. The host owns persistence,
+visualization and actual playback.
+
+`BuildAdaptiveMusicRemix` prepares one complete control-side gain snapshot.
+Each stem requires a separate voice or bus gain before summation. A summed
+`AudioMusicStemGroup` cannot expose individual gains. The host retains all
+physical lanes through mute and release. Defaults and inclusive condition
+bands gate authored gains, optionally scaled by a normalized intensity axis.
+The positive target budget rejects the complete snapshot on overflow. A
+matching timeline and state window must contain all ramps through their
+endpoints. Reconcile retained batches on transition cancellation or replacement.
+Stable stem order assigns contiguous IDs to every linear or smoothstep ramp,
+including mutes. Dispatch via normal retained scheduled commands and
+`AudioParameterAutomation::ApplyBatch` at the exact sample.
+
+For AUD-015.5, a game or package orchestrator can use `AdaptiveMusicSequence` over an immutable
+definition revision. A single outgoing edge advances a playlist, branches choose among compatible
+destinations, and a state without outgoing rules is terminal. Every authored state must be reachable
+from entry. Each state pair first resolves its matching priority rule. The host supplies compatible
+targets and a monotonic tick for per-rule cooldowns. Blocked requests leave the cursor unchanged.
+Branches use positive integer weights in stable rule ID order and bounded rejection sampling over
+seeded MT19937 words. Forced steps consume no random draw. Advance a copy and keep it only upon
+transport admission. Gameplay owns that choice and Audio retains clock, media and scheduling authority.
+
+`CaptureAdaptiveMusic` snapshots committed musical state at a safe point.
+Only stable definition and content revisions, state, segment, relative decoded
+frame, loop ordinal, optional marker, explicit policy and sorted effective
+parameter values persist. `RestoreAdaptiveMusic` prepares a position for a
+fresh timeline. Revision changes require an exact source and destination
+mapping. Changed content must resolve the same stable marker or allow an
+explicit segment restart. Unknown, duplicate and out-of-range values fail.
+The host resolves current media, applies ordinary stem Seek when required,
+waits for worker readiness, then applies Start. Live handles, queued requests,
+random generator state and rule cooldowns stay outside this checkpoint.
+
+AUD-008.9 defines `AudioSaveState` version 1 as the semantic payload of an optional save participant.
+At the save barrier, validate the named fields and archive only counted entries. Up to 32 persistent
+emitter/sound pairs restart their authored loops. Up to 16 active presets retain stable mixer and
+preset identities, revisions, application order and priority. Optional dialogue identifies a cue for
+narrative reevaluation in the current locale. Absent cues and transient playback are skipped. Current
+user volume, accessibility, locale and device settings remain external. No live handles or callback
+state enter the payload.
+
+`AudioRestoreSession` rejects unsupported versions and delegates music migration and position fallback
+to `RestoreAdaptiveMusic`. The host pins newly resolved assets, applies presets through the ordinary
+mixer path, positions the new music generation and supplies exact acknowledgements for the current
+output. `SubmitAmbience` checks the ready voice and active device, then issues one ordinary
+`AudioFrontend::Transport` start per emitter. The host drains its normal receipts and reconciles failures.
+A new load uses a fresh session. The participant defines no archive byte layout or save-service registration.
+
+`AudioMusicStemGroup` uses one timeline and up to 16 distinct seekable stereo
+streams at its sample rate. Equal-length half-open loop regions may start at
+different trim offsets. All physical stems consume the common readable prefix
+with zero frames of relative drift. Starvation holds the shared cursor and
+silences the suffix. Muted stems still advance. Virtual stems suspend future
+fills and realize at the current loop phase. Missing stems reject preparation.
+A stopped stem cancels the group. The host splits blocks at control boundaries,
+pumps workers and retires streams after detached destruction.
+
+`AudioMusicPlaylist` in HoroAudioPlayback renders an ordered list of up to 64
+prepared stereo package streams at the timeline rate. The host resolves encoder
+delay, padding and authored trims to half-open decoded frame intervals and admits
+a distinct seekable stream for each section. Loop passes are runtime policy.
+They use worker-side loop positioning without modifying cooked loop metadata.
+The default joins sections exactly. An explicit outgoing overlap consumes the
+incoming prefix once, with linear gain advancing from 1/N to 1 across N frames.
+Three-way overlaps are rejected. The cursor counts frames across passes within
+one section. Seek repositions both sides of an overlap and preserves pause.
+Insufficient prefetch leaves the unread suffix silent and holds both cursors.
+The host pumps workers, stops failed streams, detaches playback before releasing
+the playlist, then retires the streams. Timeline validation is shared with the
+music clock. Existing command, timeline and serialized layouts are unchanged.
+
+`AudioMusicTransitionScheduler` in HoroAudioCommands adds one control-owned pending
+transition per transport timeline. Existing command and persisted formats are unchanged.
+The Audio owner supplies a nondecreasing window of at most 1024 mapped sample points
+for the exact definition, output epoch and clock revision. Beat, bar and marker points
+may coincide. The first matching segment at or after the requested frame must allow
+the requested prefetch lead from the current sample. Only explicit next-boundary
+fallback may skip a late or underprepared point. The result distinguishes each miss.
+Cancel or hand off the pending batch before admitting another sequence. Handoff
+rechecks the clock and transfers ordinary scheduled-batch storage, publication retry
+and acknowledgement to the host. A discontinuity requires a new lane. Transport
+mapping, media preparation and gameplay decisions remain with their existing owners.
+
 [ADR-068](../../adr/068-music-transport-and-cross-system-ownership.md) is the
 single normative owner of the sample-clock music transport and its Gameplay,
 Cinematic, Animation, Localization, Accessibility, and Save boundaries. Audio
@@ -1757,6 +2227,37 @@ audio-zones package/feature is enabled. It must not be shown as an available
 create action before the feature can create valid runtime data.
 
 ## Real-Time Command Queue
+
+AUD-008.8 headless checks tagged `[transport-integration]` compare independent music and animation
+targets in the same FIFO. At 48 kHz, five producer observations from 0 to 249 ms place both events
+on sample 108000 with zero sample drift and stable publication order before unload. A simulated device
+reset rejects pending work from the previous clock generation before a replacement scene accepts new
+intent. A paused loop seek locates the first outro PCM sample at the mapped marker inside a render block.
+Priority interruption retires the outgoing localized markers at the next 16-frame block boundary and
+leaves the incoming track untouched. The checks cover queue targets, rendered blocks and control
+observations. They do not measure device latency or exercise a cinematic host.
+
+Before Start, `BindCinematic` pins one resolved resident cue, dialogue or stem
+and its expected device and producer clocks. `ScheduleCinematic` accepts
+increasing occurrence IDs within the supplied correlation horizon and orders
+equal block-boundary targets through existing staging. Seek and Scrub advance
+the producer generation and cancel obsolete queued or deferred records even
+under admission pressure. Retry an unadmitted hold, then drain its applied
+receipt and an applied Preroll before Play. Position and loop offsets use
+source time. The bound lane rejects raw Transport, streaming and live
+intra-block targets. `PrepareCinematicEvent` returns a value-owned offline
+handoff with separate output and media frame rates. Offline rendering, media
+resolution and host orchestration remain with their current owners.
+
+For AUD-008.7, the host drains committed, eligible animation or gameplay occurrences after evaluation.
+`AudioPlaybackEventBridge` binds one original player or gameplay producer incarnation to one scene,
+mapping revision and clock expectation. It maps producer timestamps to sample frames and stages owned
+start/stop batches on the control side. No evaluator or callback dispatches playback. Serial gaps create
+no extra events. An identical replay of the last accepted serial is a duplicate, a changed replay conflicts,
+and older serials are stale. Up to 16 concurrent duration windows pair transition ends with the original
+begin serial, clip generation and exact voice. Late events require explicit next-buffer fallback or fail.
+The host retries rejected submissions before advancing, retains admitted storage until acknowledgement,
+and reconciles scheduled work at scene unload. A full critical queue closes admission while unload retries.
 
 [ADR-120](../../adr/120-cinematic-event-dispatch-and-audio-coupling-boundary.md)
 specializes the cinematic producer seam without changing Audio ownership. EventTrack
@@ -1834,7 +2335,12 @@ generations. Control retains the complete fixed batch in admitted CommandStorage
 and publishes one `AudioScheduledBatchCommand` reference through the existing
 FIFO. The callback therefore observes the batch as one indivisible record and
 applies its children in declared array order at the named boundary. Nested batches,
-mixed scopes, ambiguous targets and incomplete storage fail before publication.
+scene unload, runtime reset, mixed scopes, ambiguous targets and incomplete
+storage fail before publication. Build references with
+`MakeScheduledAudioBatchCommand`. A mixed batch reserves critical capacity but
+requires open admission for ordinary children. On unload or reset retry every
+child must be critical. Use `ContainsCriticalCommand()` for classification.
+Retain the original children unchanged through acknowledgement.
 These contracts do not execute voices or commit lifecycle state. Implementations
 must consume them rather than inventing string opcodes or callback-side asset/ECS
 lookups.
@@ -2166,6 +2672,15 @@ creates no device/backend and retains no preview, scene or callback state. See
 [Mixer document commands](../../guides/mixer-document-commands.md) for the additive
 consumer contract, lifecycle and migration path.
 
+For AUD-009.6, `SpatialEnvironmentDebug` copies up to four selected source and listener
+pairs into a control-thread snapshot. The host supplies successful spatial extractions
+from one frame and optionally a settled scene-local raycast owner and resolved zone
+reports for both subjects. The capture checks the graph, scene, slot, generation,
+control tick and spatial sequence. Mismatches retain the last publication. Empty pages
+clear the view. A positive control-tick interval bounds inspection attempts, including
+rejected pairs. Recreate the capture on scene or mixer replacement. The host owns the
+handoff and scene-local raycast mapping. Refresh performs no DSP reads or world queries.
+
 [AUD-009](https://github.com/HoroCore/horo-engine/issues/615) delivers these
 workflows for M5 — 1.0. Middleware/procedural/capture-specific authoring surfaces
 follow their Post-1.0 capability boundaries and are not implied by the core tools.
@@ -2182,6 +2697,18 @@ HoroEditor provides audio authoring tools:
 - scene validation for missing listeners, missing clips, invalid buses, and
   unsupported spatial settings
 - Project Settings > Audio > Focus Behavior and per-platform profile UI
+
+For AUD-009.2 the full headless `HoroEngine::EditorAudioAuthoring` target
+provides `AudioClipDocument` for resident clip annotations. An edit describes
+one ordered marker or loop row before and after the change. The document
+validates each candidate against the runtime asset schema and retains up to
+64 changes within a 1 MiB semantic history budget. It keeps analysis and media
+facts unchanged. A marker seek or half-open loop becomes a normal voice control
+request for the captured revision. The host submits it through the preview
+transport, which owns live voice and phase validation. Frame positions outside
+the 32-bit control range remain inspectable but cannot be submitted.
+`ClipWaveform` borrows the finest imported envelope covering the visible range
+within the supplied point budget, without decoding the source again.
 
 Editor preview uses the same audio frontend contracts as runtime playback. It
 does not bypass real-time thread rules.
@@ -2219,6 +2746,15 @@ backends. SDL3Audio is an explicit portability/reference peer and NullAudio is t
 headless/test peer. SDL3Audio is not the base or silent fallback for a native
 backend merely because the host also uses SDL3 for windowing.
 
+`PlanAudioOutputs` checks negotiated endpoints, individual epochs, independent
+runtime and host endpoint IDs, explicit pair support, total float-block bytes
+and signal throughput. Only an explicit fallback request can disable preview
+when a pair is unsupported. Native aggregate requires a confirmed single
+aggregate and backend evidence. Software mirroring is unsupported.
+`EstimateAudioOutputDriftPpm` compares rate-normalized cursor deltas over
+matched producer anchors. Stale, paused and unrelated windows yield no
+estimate. This control policy opens no device and performs no clock correction.
+
 The implemented SDL3 reference adapter is a separate optional `HoroAudioSdl3`
 target. SDL headers and linkage remain private. Construction is inert; explicit
 control operations initialize/probe SDL, publish an owned catalog with a stable
@@ -2239,11 +2775,35 @@ epoch. Missing endpoint class or hardware period stays unknown. The private
 PipeWire loop publishes loss and completes detachment through a retained
 retirement worker before a replacement can open.
 
+A native period may consume only a prefix of the prepared planar block.
+A frame or channel-span mismatch silences the bounded destination and
+invalidates the unconsumed suffix. Later periods observe the
+latched fault before interleaving samples again. Control can still obtain
+the final quiescence acknowledgement and retire the epoch.
+
+Detached PipeWire capture discovery refreshes the metadata subscription on
+control. A removed default publisher withdraws both role bindings while live
+device identities remain valid. A replacement publisher must supply its own
+defaults. The private daemon test restarts only the session manager before
+testing server loss, and checks that default changes do not fabricate device
+removal or alias an explicit recording selection.
+
 `HORO_ENABLE_PIPEWIRE_DAEMON_TESTS` runs the native lifecycle against a
 private PipeWire daemon, WirePlumber and a virtual sink. The test retires and
 restarts the daemon, checks old callback detachment and verifies a new
 negotiated format. Physical endpoint, latency and operating-system real-time
 scheduling qualification remain separate.
+
+`AudioProjectSettings` stores requested backend, default role, native rate,
+exclusive mode, mixer asset, focus and mono-to-stereo provider requirements.
+`ResolveAudioProjectQuality` applies a selected quality profile before probing.
+The profile refines rate, callback range, latency preference and mixer and
+spatial budgets. The optional explicit device handle is session-only.
+`PreflightAudioProject` checks immutable probe and discovery facts, negotiated
+format, endpoint evidence and callback epoch on control. It validates focus,
+tries detached spatial registration and compiles the identified mixer. Only
+success returns an unpublished graph. Host responsibilities include persistence,
+profile selection, freshness checks, registry activation and callback readiness.
 
 The application composition root links and registers only admitted backend
 targets, then resolves one stable backend ID before device construction. Backend
@@ -2324,6 +2884,10 @@ estimate after the exact output epoch begins rendering. Its timing API accounts 
 stream-queued frames, converter buffering and graph delay in their respective domains.
 The snapshot preserves Estimated and BackendApi provenance. This excludes earlier
 engine processing and decoder buffering and carries no physical measurement claim.
+Each control pump may refresh the estimate using newer backend evidence from
+the same committed epoch and clock. Missing or stale readings preserve the last
+valid timestamp. Temporarily unavailable timing can recover. Reported, measured
+and hardware facts stay independent.
 Closing the output withdraws the observation. Audio frontend snapshot consumers
 rebuild for the appended fields. No persisted format or backend ownership changes.
 
@@ -2387,7 +2951,9 @@ Console, so it does not supply evidence for the other Windows roles.
 A role resolves to an enumerated input only when
 the complete native name and supported preferred PCM uniquely match. If that
 evidence is missing, ambiguous or changes during discovery, the role stays
-unresolved and callers can still choose an explicit input. A resolved name
+unresolved and callers can still choose an explicit input. An endpoint with
+the same native name and no format prevents a default binding because it
+cannot be ruled out. A resolved name
 can be used to present a device, while capture opens the pinned physical ID.
 
 Capture producers write into preallocated or policy-bounded buffers and never
@@ -2403,6 +2969,11 @@ and records cumulative dropped frames. Accepted blocks and the last discarded
 block also carry cumulative frames missing from the producer's timeline after
 its first observation. Consumers can distinguish a source discontinuity from
 queue backpressure, including when a gap precedes the last discarded block.
+`ObserveOverflow` reads the last discarded block before sampling the cumulative
+drop count. The consumer sees a total that includes the reported block and
+may include newer losses. Timing can be unavailable during publication. Neither
+participant waits or retries.
+
 A short destination leaves the block queued. Cancellation closes admission
 while the host retains storage until both participants detach. The reader
 scrubs consumed samples before releasing their slot. If it observes cancellation
@@ -2426,10 +2997,16 @@ The recording postmix callback copies the selected mono or stereo float PCM
 without a bound SDL stream queue. SDL supplies no hardware timestamp here.
 The callback estimates the start on the SDL monotonic clock from the first
 buffer arrival, then timestamps later blocks by source sample position.
+Speech capture requires an initial buffer that fits on the host clock and
+checks each later block's projected end against its callback
+arrival on that clock. A difference above 250 ms faults the capture generation
+before the block is queued. This bounds the host-clock uncertainty when SDL
+resumes after a stall or supplies samples faster than the projected timeline.
 Audio control checks permission and endpoint health before delivering blocks
-and requires a current purpose-scoped host grant on each read. It checks native
-permission again before returning PCM or read status and overflow metadata.
-Withdrawal scrubs any samples copied by that read and retires the generation.
+and requires a current purpose-scoped host grant on each read. It rechecks
+native permission and callback health before returning PCM or overflow metadata.
+Withdrawal or a callback fault scrubs samples copied by that read and retires
+the generation.
 Audio control detaches the callback on cancellation. A virtual system default is
 available for discovery but capture requires an explicit endpoint to prevent
 silent hardware changes.
@@ -2453,6 +3030,11 @@ The macOS Audio Settings page also offers local monitoring through the optional
 discovery and capture. A user selects both endpoints and confirms headphone use
 before starting. Leaving the page or losing foreground focus or permission
 withdraws capture, and output retirement continues on the control lane.
+A monitor read in a foreign clock domain leaves the queued samples available
+to the admitted consumer. Incomplete device generations, format revisions or
+callback epochs also leave queued PCM untouched. The host checks live endpoint
+identity. Echo references require finite samples throughout the declared block
+and preserve finite program headroom.
 The Editor host and headless SDL3 tests share
 `HoroEditorMicrophoneMonitorInternal` from `apps/HoroEditor/composition/audio_preview/`.
 A live source revocation stops the ring reader and discards PCM already staged in
@@ -2714,6 +3296,79 @@ third-party C++ ABI. Packaged middleware negotiates ADR-069/ADR-072 versioned C
 tables and is wrapped by a private Horo adapter target. STL, exceptions, vendor SDK
 types and allocator ownership do not cross that binary seam.
 
+AUD-016.6 binds `AudioMiddlewareVoiceBudget` to an immutable runtime, model and capacity snapshot.
+The exclusive control owner evaluates native requests through the same budget and reserves each event
+before posting. Its canonical registry projection includes one priority-matched proxy per reservation.
+The budget charges only the remaining worst-case physical and virtual tokens on top of that projection.
+Physical posts reserve both declared maxima. A virtual start requires explicit adapter capability and
+reserves only its declared virtual maximum. Realization beyond that reservation requires retirement
+and a fresh admission. A nominated victim must retire before reevaluation.
+
+Reports carry an exact event generation and increasing sequence. Lower usage, stealing and tails retain
+reservations. A zero-count rejection before acceptance or final retirement releases them. Excess counts
+block new admissions until retirement. Backend replacement alone may originate adapter admissions
+without proxies and must account for aggregate usage against the same immutable limits. The adapter
+owns enforcement before spawning work. No vendor object or private playing ID crosses the contract.
+
+For AUD-016.2 `PrepareAudioFrontendFrame` copies exact source and listener poses
+from a selected spatial frame. The host supplies the output epoch, absolute
+sample time, content generation, bus and proxy. The private control bridge
+validates numeric bindings and acknowledged output before activation, reserves
+the declared voice cost before adapter submission and returns typed outcomes
+with request IDs. Sequence one records adapter admission. Later observations
+release the reservation only on retirement, including fades and cancellation.
+Same-content output changes require unchanged registries and renewed readiness.
+Horo retains final output. The host must connect the bridge to frontend work
+and supply a compatible adapter and stem renderer.
+
+For AUD-016.3 the internal `AudioMiddlewareOutput` session requires an exclusive
+grant from the host, a matching adapter generation, a validated replacement
+voice budget and explicit capabilities. The host resolves native submix needs
+before admission. The adapter receives normalized operations and a bounded
+diagnostic channel. The control owner rejects stale requests and blocks
+reentrant access. Interruption end releases the external barrier. Only an
+explicit host resume regains focus. Loss or adapter failure requires a host
+decision. No native driver is opened as a fallback. The host must keep the
+session and adapter pinned until `Close` confirms detachment, even after
+partial initialization. A replacement needs a fresh grant and session.
+
+AUD-016.4 uses the private `AudioMiddlewareBanks` owner for EventBridge package activation.
+The package host supplies verified identities, license approval and strong leases for a complete
+generation of up to 32 assets. A neutral initialization bank roots the dependency graph. Localized
+event banks and streamed media match the selected language or use neutral content. Every registered
+event has one owning event bank. Activation checks target, version, revision, digest and peak resident
+cost including reload overlap before publishing the registry. Failed loads preserve the previous leases.
+An idle device rebind keeps the exact mapping and content generation.
+
+Unload closes ordinary submissions and allows stops, cancellations and retirement observations.
+The owner keeps all pins until proxy voices, tails and external readers have drained. A busy owner
+must be retained. Release runs in reverse dependency order. The package host and trusted adapter
+remain responsible for file verification, bank parsing, stream preparation and quiescence evidence.
+
+AUD-016.5 compiles host-supplied middleware cook provenance and target artifacts into an internal
+`AMWC` version-one contribution. The package record locks the model, package, adapter, ABI, SDK,
+runtime, schema and bank format versions, platform, architecture, tool identity, recipe, project inputs,
+native library inventory, bank content and event bindings. The encoder sorts identities and dependency
+edges, writes little-endian fields and canonicalizes signed zero before computing the SHA-256 cache key.
+Device, scene, content generation and live lease values never affect that key.
+
+`CheckMiddlewareContribution` rebuilds the discovered inventory and compares both canonical bytes
+and fingerprint with the trusted package record. `LoadMiddlewareContribution` gates ordinary EventBridge
+bank activation on that comparison. Cook and activation share the same catalog and binding validators.
+The package host supplies verified artifacts, tool execution evidence and release approvals. Audio
+does not scan paths, execute tools or load native binaries.
+
+For AUD-016.7 an adapter publishes one normalized `AudioMiddlewareStatsSnapshot`
+through `AudioMiddlewareStatsBridge`. A single producer writes a fixed-size
+numeric observation. When the slot is occupied the newer observation is
+dropped and the transport counter increases. The adapter's own drop total
+remains separate. Missing and unsupported counters are distinct from a measured
+zero. Control consumes each revision once and maps the optional producer time
+with the ordinary sample-clock correlation. A stale mapping cannot replace the
+measured cursor. Only telemetry uses this path. Fault recovery and lifecycle
+acknowledgements retain their normal delivery guarantees. Quiesce the bridge
+on any scope change. Vendor queries and private labels stay outside the bridge.
+
 Backend replacement may bypass Horo's native `MixerGraph` and `VoiceRegistry`,
 but it must still consume normalized frontend frames, apply the effective Horo
 budget/profile and publish bounded observations/stats. Native Horo source/bus/DSP/
@@ -2911,6 +3566,16 @@ source replay and same-source counter rollback, and bounds simultaneously live
 memory sources to sixteen. Source generations are internal comparison facts,
 never metric labels.
 
+For AUD-009.7, `AudioMetrics::TryRefresh` reads the latest control projection into
+a frame owned by the consumer. Publication, retirement and owner-side `Snapshot`
+never take the reader mutex. External readers serialize only the bounded copy.
+Contention leaves the requesting frame untouched. A measurement is unavailable
+until observed, current only on a fresh live revision that sampled it, and stale
+on repeat, missed observation or closure. Retired profiler values retain the last
+measurement while OBS resets gauges to zero. First attachment reports lifetime
+loss totals. Subsequent reads distinguish event and extraction loss deltas from
+skipped control publications.
+
 ### AUD-010.2 callback extraction
 
 `Horo/Audio/AudioMetricExtraction.h` is the narrow additive callback-to-control
@@ -2926,13 +3591,13 @@ interval are set before callback activation; the ring cannot grow. Full-ring
 source observations increment a cumulative dropped counter; diagnostic records
 filtered by the rate policy increment a separate rate-limited counter. Neither
 is silently interpreted as a zero measurement. There is no dynamic metric label.
-The producer keeps per-observation counters thread-local, publishing cumulative
-atomic snapshots only at `Flush`. Shared ring cursors and snapshots use
-sequentially consistent atomics: a consumer that sees an advanced write cursor
-also sees the completed fixed record, and a producer that sees an advanced read
-cursor may reuse that slot. This stronger order costs shared atomic operations
-per published record and per callback boundary, not per source observation;
-no throughput or deadline improvement is claimed without measurement.
+The producer keeps per-observation counters local. At each `Flush` it publishes
+the write cursor and cumulative counters together in one of three fixed pages.
+Control owns the page it reads. An atomic exchange returns a released or skipped
+page to the callback, so neither side waits for the other. The consumer sees
+completed records and their corresponding totals from the same boundary. It
+advances the shared read cursor after copying each record, allowing the producer
+to reuse that slot. Both handoffs use sequentially consistent atomics.
 
 The creating control thread alone drains fixed records and samples queue stats
 at a safe point. `AudioMetrics` projects records and cumulative pressure into
@@ -2956,6 +3621,14 @@ without a measured source observation is unavailable, not a fabricated zero.
 Callback underruns count consumed facts; separately measured telemetry drops
 explain records lost under event-queue pressure. Critical retries are not called
 drops, because the caller retains the work.
+
+For AUD-010.3, `AudioCallbackViolation::DeadlineObservation` projects a drained
+deadline miss into a timestamped profiler observation. Pass it to
+`CaptureAudioProfilerPoint` with the original device and sample-clock correlation.
+The event time marks entry to the measured block. Its measured duration and
+budget remain on the drained record. Hook attempts and untimestamped observations
+cannot supply a deadline point. The projection is for diagnostics only. Never
+submit it to the lifecycle queue or replace its timestamp with drain time.
 
 ### Development callback safety watchdog
 
@@ -3069,6 +3742,35 @@ Required applicable tests cover:
 - allocation/lock checks on the capture callback path
 - speech consumers cannot obtain native device handles or convert transcripts
   into implicit editor approval
+
+### Capture and recording qualification
+
+`HoroAudioSdl3Tests` exercises SDL's dummy recording callback through bounded PCM
+overflow and capture restart. It checks that withdrawing monitor consent silences
+the private source while output callbacks keep running. The speech capture test
+switches from the system output to a pinned output, then drains past the old
+queue capacity to verify that newly captured PCM preserves its generation,
+sequence, and clock domain. Withdrawing speech consent then retires capture
+while the replacement output continues rendering. `HoroAudioOfflineTests`
+covers background WAV publication, cancellation, and a retry after running out
+of staging space. `HoroAudioApiTests` verifies that a revoked live PCM stream
+reports zero playable frames while keeping its reservation until retirement.
+Stop and revocation also prevent a delayed first attachment from creating
+a new render port or retirement pin. Existing ports still require detachment.
+
+Core Audio discovery and permission observation can run without opening a
+microphone. The supported-platform matrix also requires physical-device evidence
+for sustained recording, input disconnect and replacement, permission changes,
+and a monitored output route switch while playback is active.
+
+Record the host, backend, tested revision, and result for each physical route.
+For sustained recording, include the elapsed capture duration, overflow count,
+and whether the WAV imported through the normal project asset pipeline. For
+input replacement and consent withdrawal, record the observed terminal state
+and verify that the outgoing stream cannot publish a recording or a speech
+command. For an output route switch, verify that the private monitor retires
+with the old output and that playback resumes on the replacement. Record only
+aggregate outcomes and retain no microphone PCM or transcript in the evidence.
 
 ## Editor UI Wireframes
 
@@ -3221,6 +3923,25 @@ restriction. It never evades a counted-instance limit or cooldown. AUD-003.6 own
 virtual cursor advancement and realization; AUD-016.6 owns middleware state and
 full-replacement exceptions. Neither provider may silently exceed this shared
 budget. No middleware exception is implicit in the evaluator.
+
+The control profile can lower `AudioVoiceAdmissionRequest::maximumVirtualVoices`
+independently of the physical limit. Each nonterminal voice with no physical
+reservation consumes one virtual slot, including pending starts and paused
+virtual voices. A full virtual pool rejects a fallback with `VirtualCapacity`.
+Physical admission still works at exact virtual capacity. Lowering the limit
+below current usage rejects further admissions until reconciliation. The field
+defaults to `MaximumAudioVoiceSlots` and the reason appends to the enum. Rebuild
+native consumers for the request layout change.
+
+Control-side resource rejections retain their existing error identities.
+The diagnostic code under `audio.budget.*` names the first exhausted dimension,
+and its message reports the requested charge and remaining capacity. Stream
+admission checks combined ring, decode, worker and package bytes before slots.
+Resampler plans check sample products, history bytes and look-ahead frames in
+that order. Mixer compilation retains profile and asset context on the outer
+error and attaches the budget diagnostic to the underlying cause. These work
+bounds are admission estimates. Measured callback deadlines remain the
+watchdog's responsibility.
 
 Migration: concurrency enum values 0 through 4 retain their meanings. The old
 `StealLowestPriority` alias incorrectly serialized as quietest; existing persisted

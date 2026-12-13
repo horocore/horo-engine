@@ -61,8 +61,15 @@ namespace Horo::Runtime {
             return PreparationFailure(*work, MakeError(SaveErrors::GenerationStale));
         if (work->handle.Snapshot()->IsTerminal())
             return Result<bool>::Success(false);
-        if (!observed.ready)
+        if (!observed.ready) {
+            // A changed provenance may require fresh owner evidence after quiescence already started.
+            capturePreparedFor_.reset();
+            if (barrierPending_) {
+                if (auto deadline = barrier_.CheckQuiescenceDeadline(work->handle.Id()); deadline.HasError())
+                    return PreparationFailure(*work, std::move(deadline).ErrorValue());
+            }
             return Result<bool>::Success(false);
+        }
         capturePreparedFor_ = provenance;
         return Result<bool>::Success(true);
     }

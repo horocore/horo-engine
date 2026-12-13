@@ -22,6 +22,16 @@ namespace Horo::Editor {
             return UiCanvasInspectorPanel::kTextScope.Text(context.localization, key).c_str();
         }
 
+        /** @brief Read the selected theme projection without retaining a registry or converting to display space. */
+        void DrawPreviewSurface(const EditorGuiContext &context, const UiCanvasPreviewSurface &surface) {
+            std::array<char, 64> text{};
+            const auto &fill = surface.fill;
+            std::snprintf(text.data(), text.size(), "%.3f  %.3f  %.3f  %.3f  /  %.3f", fill.red, fill.green, fill.blue, fill.alpha,
+                          surface.opacity);
+            Ui::FieldLabel(Label(context, "preview_surface"), context.theme.fonts);
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, text.data(), Theme::Muted(), context.theme.fonts);
+        }
+
         /** @brief Show a logical extent from the last accepted layout evaluation. */
         void DrawEvaluatedExtent(const EditorGuiContext &context, const char *key, const UiLogicalExtent extent) {
             std::array<char, 64> text{};
@@ -29,6 +39,88 @@ namespace Horo::Editor {
             std::snprintf(text.data(), text.size(), "%.2f × %.2f", extent.width / units, extent.height / units);
             Ui::FieldLabel(Label(context, key), context.theme.fonts);
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, text.data(), Theme::Muted(), context.theme.fonts);
+        }
+
+        /** @brief Shared localized action without positional offsets or native-widget substitutions. */
+        bool Action(const EditorGuiContext &context, const char *key, const bool enabled = true) {
+            return Ui::Button({.label = Label(context, key),
+                               .enabled = enabled,
+                               .font = context.theme.fonts.sans,
+                               .style = {.width = Ui::StyleWidth::FillAvailable}});
+        }
+
+        /** @brief Present only automatic directions supplied by the accepted preview for this selection. */
+        UiElementId DrawSpatialNeighbors(const EditorGuiContext &context, const UiCanvasWorkspaceDocument &source, const bool enabled) {
+            Ui::FieldLabel(Label(context, "focus_neighbors"), context.theme.fonts);
+            if (!ImGui::BeginTable("focus_neighbors", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoSavedSettings))
+                return {};
+            UiElementId selected;
+            const auto direction = [&](const UiNavigationDirection edge, const char *key) {
+                ImGui::TableNextColumn();
+                const auto target = source.preview.selectedSpatialNeighbors.Target(edge);
+                if (Action(context, key, enabled && target.IsValid() && target != source.selection))
+                    selected = target;
+            };
+            using enum UiNavigationDirection;
+            direction(Up, "focus_up");
+            direction(Down, "focus_down");
+            direction(Left, "focus_left");
+            direction(Right, "focus_right");
+            ImGui::EndTable();
+            return selected;
+        }
+
+        /** @brief Navigate cached layout advisories without authoring geometry or moving the running game's focus. */
+        UiElementId DrawSmallTargets(const EditorGuiContext &context, const UiCanvasPreview &layout, const std::size_t position,
+                                     const bool enabled) {
+            const auto &issues = layout.smallTargets;
+            if (issues.empty())
+                return {};
+            auto next = std::ranges::lower_bound(issues, position, {}, &UiCanvasSmallTarget::position);
+            if (next != issues.end() && next->position == position) {
+                if (!position || next->element != layout.focusOrder[position - 1])
+                    return {};
+                DrawEvaluatedExtent(context, "focus_hit_extent", next->extent);
+                constexpr auto minimum = UiCanvasSmallTarget::Minimum;
+                DrawEvaluatedExtent(context, "focus_minimum", {minimum, minimum});
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, Label(context, "focus_target_hint"), Theme::Text(), context.theme.fonts);
+                ++next;
+            }
+            if (next == issues.end())
+                next = issues.begin();
+            if (next->position == position || !next->position || next->position > layout.focusOrder.size() ||
+                next->element != layout.focusOrder[next->position - 1] || !next->element.IsValid())
+                return {};
+            return Action(context, "focus_small_next", enabled) ? next->element : UiElementId{};
+        }
+
+        /** @brief Inspect adjacent participants in the cached runtime order without moving live focus or editing source. */
+        UiElementId DrawFocusOrder(const EditorGuiContext &context, const UiCanvasWorkspaceDocument &source, const bool enabled) {
+            const auto &preview = source.preview;
+            if (!preview.layout || preview.diagnostic)
+                return {};
+            const auto &order = preview.layout->focusOrder;
+            const auto position = preview.selectedFocusPosition;
+            if (position > order.size() || (position && order[position - 1] != source.selection))
+                return {};
+            if (const auto small = DrawSmallTargets(context, *preview.layout, position, enabled); small.IsValid())
+                return small;
+            Ui::FieldLabel(Label(context, "focus_order"), context.theme.fonts);
+            if (!position) {
+                Ui::WrappedText(ImGui::GetContentRegionAvail().x, Label(context, "focus_excluded"), Theme::Muted(), context.theme.fonts);
+                return {};
+            }
+            std::array<char, 32> text{};
+            std::snprintf(text.data(), text.size(), "%zu / %zu", position, order.size());
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, text.data(), Theme::Muted(), context.theme.fonts);
+            const auto previous = position > 1 ? order[position - 2] : UiElementId{};
+            const auto next = position < order.size() ? order[position] : UiElementId{};
+            const bool back = Action(context, "focus_previous", enabled && previous.IsValid());
+            const bool forward = Action(context, "focus_next", enabled && next.IsValid());
+            const auto spatial = DrawSpatialNeighbors(context, source, enabled && !back && !forward);
+            if (back)
+                return previous;
+            return forward ? next : spatial;
         }
 
         /** @brief Capture canonical UUID presentation only on source/input changes. */
@@ -74,14 +166,6 @@ namespace Horo::Editor {
                                     context.theme.fonts);
         }
 
-        /** @brief Shared localized action without positional offsets or native-widget substitutions. */
-        bool Action(const EditorGuiContext &context, const char *key, const bool enabled = true) {
-            return Ui::Button({.label = Label(context, key),
-                               .enabled = enabled,
-                               .font = context.theme.fonts.sans,
-                               .style = {.width = Ui::StyleWidth::FillAvailable}});
-        }
-
         /** @brief User-selected canonical literal categories use their actual Runtime UI value types. */
         UiStyleValue Literal(const int category) {
             switch (category) {
@@ -107,7 +191,7 @@ namespace Horo::Editor {
 
     /** @copydoc UiCanvasInspectorPanel::Clear */
     void UiCanvasInspectorPanel::Clear() noexcept {
-        styleProblemFocus_.reset();
+        problemFocus_.reset();
         if (!context_)
             return;
         sourceElement_ = {};
@@ -361,7 +445,7 @@ namespace Horo::Editor {
     }
 
     /** @copydoc UiCanvasInspectorPanel::DrawFields */
-    bool UiCanvasInspectorPanel::DrawFields(const EditorGuiContext &context, const bool stylesAvailable) {
+    bool UiCanvasInspectorPanel::DrawFields(const EditorGuiContext &context, const bool stylesAvailable, const bool focusAccessibility) {
         Ui::FieldLabel(Label(context, "title"), context.theme.fonts);
         bool changed = UiInspectorWidgets::Layout(context, draft_.Values().layout, layoutText_);
         changed = DrawIntrinsic(context) || changed;
@@ -372,7 +456,7 @@ namespace Horo::Editor {
         changed = DrawStyle(context) || changed;
         ImGui::EndDisabled();
         if (const auto *type = Runtime::Ui::UiElementCatalog::Find(sourceElement_.type.Value()))
-            changed = authoring_.Draw(context, type->kind, presentation_) || changed;
+            changed = authoring_.Draw(context, type->kind, presentation_, focusAccessibility) || changed;
         return changed;
     }
 
@@ -411,17 +495,19 @@ namespace Horo::Editor {
         return true;
     }
 
-    /** @copydoc UiCanvasInspectorPanel::QueueStyleProblemFocus */
-    void UiCanvasInspectorPanel::QueueStyleProblemFocus(const UiCanvasWorkspaceDocument &source, const Runtime::Ui::UiElementId element,
-                                                        const Runtime::Ui::UiStylePropertyId property) noexcept {
-        styleProblemFocus_ =
-            StyleProblemFocus{source.identity.instance, source.state, element, property, source.inspectorResourcePublication};
+    /** @copydoc UiCanvasInspectorPanel::QueueProblemFocus */
+    void UiCanvasInspectorPanel::QueueProblemFocus(const UiCanvasWorkspaceDocument &source, const Runtime::Ui::UiElementId element) noexcept {
+        const auto &preview = source.preview;
+        problemFocus_.reset();
+        if (preview.problemStyleProperty.IsValid() || (preview.problem && preview.problem->category == UiDiagnosticCategory::Accessibility))
+            problemFocus_ = ProblemFocus{source.identity.instance, source.state, element, preview.problemStyleProperty,
+                                         source.inspectorResourcePublication};
     }
 
     /** @copydoc UiCanvasInspectorPanel::Draw */
     void UiCanvasInspectorPanel::Draw(const UiCanvasWorkspaceDocument &source, const EditorGuiContext &context,
                                       UiCanvasWorkspaceAction &output) {
-        const auto focus = std::exchange(styleProblemFocus_, std::nullopt);
+        const auto focus = std::exchange(problemFocus_, std::nullopt);
         if (DrawTheme(source, context, output))
             return;
         if (!source.selectedElement || source.selectionRevision == std::numeric_limits<std::uint64_t>::max()) {
@@ -444,19 +530,32 @@ namespace Horo::Editor {
         }
         if (!context_ || *context_ != current)
             Capture(source, current);
+        bool focusAccessibility = false;
         if (focus && !dirty_ && focus->document == current.document && focus->state == current.state && focus->element == current.element &&
             focus->resourcePublication == current.resourcePublication && source.preview.problemStyleProperty == focus->property) {
-            const auto found = std::ranges::find(presentation_.inlineStyle, focus->property, &UiStyleAssignment::property);
-            if (found != presentation_.inlineStyle.end())
-                SelectProperty(static_cast<int>(found - presentation_.inlineStyle.begin()));
+            if (focus->property.IsValid()) {
+                const auto found = std::ranges::find(presentation_.inlineStyle, focus->property, &UiStyleAssignment::property);
+                if (found != presentation_.inlineStyle.end())
+                    SelectProperty(static_cast<int>(found - presentation_.inlineStyle.begin()));
+            } else {
+                focusAccessibility = source.preview.problem && source.preview.problem->category == UiDiagnosticCategory::Accessibility &&
+                                     source.preview.ProblemElement() == current.element;
+            }
         }
         const auto &id = current.element.Bytes();
         ImGui::PushID(reinterpret_cast<const char *>(id.data()), reinterpret_cast<const char *>(id.data() + id.size()));
         if (const auto &layout = source.preview.selectedLayout; layout && layout->element == current.element) {
             DrawEvaluatedExtent(context, "layout_measured_dip", layout->measurement.desired);
             DrawEvaluatedExtent(context, "layout_content_dip", layout->bounds.extent);
+            if (layout->surface)
+                DrawPreviewSurface(context, *layout->surface);
+            const auto neighbor = DrawFocusOrder(context, source, !dirty_ && output.kind == UiCanvasActionKind::None);
+            if (neighbor.IsValid()) {
+                output.kind = UiCanvasActionKind::Select;
+                output.element = neighbor;
+            }
         }
-        const bool changed = DrawFields(context, source.inspectorStyles.IsValid());
+        const bool changed = DrawFields(context, source.inspectorStyles.IsValid(), focusAccessibility);
         if (changed) {
             dirty_ = true;
             Validate();

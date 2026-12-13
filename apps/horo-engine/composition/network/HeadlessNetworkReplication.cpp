@@ -4,6 +4,7 @@
 #include "HeadlessReplicaAnimationInputs.h"
 #include "Horo/Network/NetworkErrors.h"
 #include "Horo/Network/NetworkWorldBinding.h"
+#include "Horo/Network/ReplicationScheduler.h"
 #include "Horo/Network/SceneReplicationApplyOwner.h"
 #include "Horo/Prefab/PreparedPrefabSpawn.h"
 
@@ -250,6 +251,36 @@ namespace Horo::Application::Internal {
                                       : InitialCapture::Success(std::move(encoded).Value());
         }
 
+        /** @brief Offers one committed role change in exact roster order before resuming the full public Update stream. */
+        UpdateCapture CaptureOwnershipChange(WorldRecord &record, const Net::ReplicationWorldReadLease &world,
+                                             const Net::ReplicationWorldLifecycle &lifecycle, const HeadlessInitialRecipient &grant,
+                                             std::span<const Net::ReplicationInitialOwnership> confirmed) {
+            const auto entries = world.Mapping().Entries();
+            if (entries.size() != confirmed.size())
+                return UpdateCapture::Success(std::nullopt);
+            const Net::ReplicationInitialOwnership *change{};
+            for (std::size_t i{}; i < entries.size(); ++i) {
+                const auto &live = grant.ownership[i];
+                if (entries[i].object != confirmed[i].object)
+                    return UpdateCapture::Success(std::nullopt);
+                if (live == confirmed[i])
+                    continue;
+                if (live.object != confirmed[i].object || live.revision <= confirmed[i].revision ||
+                    (live.autonomousOwner && !live.autonomousOwner->IsValid()))
+                    return UpdateCapture::Failure(MakeError(Net::NetworkErrors::ReplicationRoleTransitionStale));
+                if (!change)
+                    change = &live;
+            }
+            if (!change)
+                return UpdateCapture::Success(std::nullopt);
+            const auto read = OpenCommittedTransformRead(record, world, lifecycle);
+            if (read.HasError())
+                return TransformCaptureFailure<UpdateCapture>(read.ErrorValue());
+            Net::NetworkStateUpdateBatch batch{read.Value().SimulationTick()};
+            batch.ownershipChange = Net::NetworkOwnershipChange{grant.peer, grant.descriptorGeneration, *change};
+            return UpdateCapture::Success(std::move(batch));
+        }
+
         /** @brief Selects current occurrences whose exact role remains covered by the confirmed initial receipt. */
         Result<std::vector<std::size_t>> SelectTransformUpdates(std::span<const Net::NetworkObjectMappingEntry> entries,
                                                                 std::span<const Net::ReplicationInitialOwnership> ownership,
@@ -312,19 +343,90 @@ namespace Horo::Application::Internal {
             return UpdateCapture::Success(std::move(batch));
         }
 
+        /** @brief Schedule before serializing. All public transform projections use the same admitted schema.
+         * Charge its complete declared width even when role filtering later omits a field.
+         */
+        Result<std::vector<std::size_t>> ScheduleTransforms(const Net::NetworkStateUpdateRequest &request,
+                                                            const HeadlessAuthorityUpdateLimits &limits,
+                                                            const HeadlessInitialRecipient &grant,
+                                                            const HeadlessNetworkDetail::InitialTransformCapture &inventory,
+                                                            std::span<const std::size_t> eligible, std::uint64_t tick) {
+            using Selection = Result<std::vector<std::size_t>>;
+            const auto &profile = limits.scheduling->Profile();
+            const auto &activation = inventory.activation;
+            const Net::InterestQuery cut{activation.session, activation.authority, grant.peer, grant.descriptorGeneration, tick};
+            const auto &policy = request.policy;
+            // Each active connection reserves at most an equal share of the project's scheduling work.
+            const Net::ReplicationAllowance allowance{policy.maximumMessagesPerTick, policy.maximumBytesPerTick,
+                                                      static_cast<std::uint32_t>(
+                                                          std::min<std::size_t>(limits.serializedFields,
+                                                                                profile.maxSerializedFieldsPerConnectionPerTick.value)),
+                                                      profile.maxGlobalSchedulingWorkPerTick.value /
+                                                          std::max(profile.maxActiveConnections.value, request.maximumPeers)};
+            const auto entries = request.world.Mapping().Entries();
+            std::vector<Net::ReplicationUpdateActivity> activity;
+            if (!grant.activity.empty()) {
+                if (grant.activity.size() != entries.size())
+                    return Selection::Failure(MakeError(Net::NetworkErrors::ReplicationDescriptorIncompatible));
+                activity.reserve(eligible.size());
+            }
+            std::vector<Net::ReplicationCandidate> rows;
+            rows.reserve(eligible.size());
+            for (auto index : eligible) {
+                const auto &entry = entries[index];
+                if (!grant.activity.empty()) {
+                    const auto &watch = grant.activity[index];
+                    if (watch.role != grant.ownership[index].revision)
+                        return Selection::Failure(MakeError(Net::NetworkErrors::ReplicationWorldStale));
+                    activity.push_back(watch);
+                }
+                const auto schema = inventory.serializers->Schemas()->Find(entry.provenance.schema);
+                if (schema.HasError())
+                    return Selection::Failure(schema.ErrorValue());
+                const auto bytes =
+                    Net::ReplicationStateCodec::MaximumFullRecordBytes(*schema.Value()) + Net::MessageEnvelopeFixedHeaderBytes;
+                if (bytes > request.maximumFrameBytes)
+                    return Selection::Failure(MakeError(Net::NetworkErrors::TransportBudgetCapacityExceeded));
+                const auto fields = static_cast<std::uint32_t>(schema.Value()->fields.size());
+                // This uniform public transform route estimates one microsecond per declared scalar.
+                constexpr std::uint64_t workMicrosPerField = 1;
+                rows.push_back({entry.object, Net::ReplicationTraffic::State, tick, 0, 0, bytes, fields, fields * workMicrosPerField});
+            }
+            auto chosen = request.window.Select(*limits.scheduling, cut, allowance, rows, limits.probe, activity);
+            if (chosen.HasError())
+                return chosen;
+            auto indices = std::move(chosen).Value();
+            for (auto &index : indices)
+                index = eligible[index];
+            return Selection::Success(std::move(indices));
+        }
+
         /** @brief Shares one Scene sample per world commit before encoding an exact recipient projection. */
         UpdateCapture CaptureTransformUpdates(WorldRecord &record, const Net::ReplicationWorldReadLease &world,
                                               const Net::ReplicationWorldLifecycle &lifecycle, const HeadlessInitialRecipient &grant,
-                                              std::span<const std::size_t> selected, std::size_t wireBudget) {
+                                              std::span<const std::size_t> selected, std::size_t wireBudget,
+                                              const Net::NetworkStateUpdateRequest *request, const HeadlessAuthorityUpdateLimits &limits) {
             const auto opened = OpenCommittedTransformRead(record, world, lifecycle);
             if (opened.HasError())
                 return TransformCaptureFailure<UpdateCapture>(opened.ErrorValue());
             const auto &read = opened.Value();
+            if (request && read.SimulationTick() <= request->afterTick)
+                return UpdateCapture::Success(std::nullopt);
             const auto entries = world.Mapping().Entries();
             const auto prepared = PrepareInitialInventory(record, read, entries);
             if (prepared.HasError())
                 return UpdateCapture::Failure(prepared.ErrorValue());
             auto &inventory = *prepared.Value();
+            std::vector<std::size_t> admitted;
+            if (request) {
+                auto scheduled = ScheduleTransforms(*request, limits, grant, inventory, selected, read.SimulationTick());
+                if (scheduled.HasError())
+                    return UpdateCapture::Failure(scheduled.ErrorValue());
+                if (scheduled.Value().empty())
+                    return UpdateCapture::Success(std::nullopt);
+                admitted = std::move(scheduled).Value();
+                selected = admitted;
+            }
             const auto sampled = SampleInitialInventory(inventory, read, entries.size(), world.Cancellation());
             if (sampled.HasError())
                 return TransformCaptureFailure<UpdateCapture>(sampled.ErrorValue());
@@ -843,6 +945,27 @@ namespace Horo::Application::Internal {
         if (!updateLimits_)
             return updates_ ? updates_->CaptureUpdates(world, lifecycle, peer, ownership, now, policy)
                             : UpdateCapture::Failure(MakeError(Net::NetworkErrors::ReplicationWorldUnavailable));
+        if (updateLimits_->scheduling)
+            return UpdateCapture::Failure(MakeError(Net::NetworkErrors::TransportBudgetInvalid));
+        return CaptureAuthorityUpdates(world, lifecycle, peer, ownership, policy, nullptr);
+    }
+
+    /** @copydoc HeadlessInitialStateHost::CaptureBoundUpdates */
+    UpdateCapture HeadlessInitialStateHost::CaptureBoundUpdates(const Net::NetworkStateUpdateRequest &request) {
+        if (!updateLimits_ && updates_)
+            return updates_->CaptureBoundUpdates(request);
+        if (!updateLimits_ || !updateLimits_->scheduling)
+            return INetworkStateUpdateHost::CaptureBoundUpdates(request);
+        return CaptureAuthorityUpdates(request.world, request.lifecycle, request.peer, request.ownership, request.policy, &request);
+    }
+
+    /** @copydoc HeadlessInitialStateHost::CaptureAuthorityUpdates */
+    UpdateCapture HeadlessInitialStateHost::CaptureAuthorityUpdates(const Net::ReplicationWorldReadLease &world,
+                                                                    const Net::ReplicationWorldLifecycle &lifecycle,
+                                                                    const Net::PeerSessionLifecycle &peer,
+                                                                    std::span<const Net::ReplicationInitialOwnership> ownership,
+                                                                    const Net::NetworkStateUpdatePolicy &policy,
+                                                                    const Net::NetworkStateUpdateRequest *request) {
         const auto owners = worlds_.lock();
         if (!owners || !world.HasCurrentMapping() || !world.Capabilities().publishAuthority)
             return UpdateCapture::Failure(MakeError(Net::NetworkErrors::ReplicationWorldStale));
@@ -860,14 +983,21 @@ namespace Horo::Application::Internal {
             auto grant = ResolveAuthorityGrant(*authority_, *record, world, peer);
             if (grant.HasError())
                 return UpdateCapture::Failure(grant.ErrorValue());
+            if (policy.ownershipFeature.IsValid()) {
+                auto change = CaptureOwnershipChange(*record, world, lifecycle, grant.Value(), ownership);
+                if (change.HasError() || change.Value())
+                    return change;
+            }
             const auto maximumRecords =
                 std::min(static_cast<std::size_t>(policy.maximumMessagesPerTick), limits.serializedFields / fieldCount);
-            auto selected = SelectTransformUpdates(entries, grant.Value().ownership, ownership, maximumRecords);
+            auto selected =
+                SelectTransformUpdates(entries, grant.Value().ownership, ownership, request ? limits.recipientCandidates : maximumRecords);
             if (selected.HasError())
                 return UpdateCapture::Failure(selected.ErrorValue());
-            if (selected.Value().empty())
+            if (selected.Value().empty() && (!request || entries.empty()))
                 return UpdateCapture::Success(std::nullopt);
-            return CaptureTransformUpdates(*record, world, lifecycle, grant.Value(), selected.Value(), policy.maximumBytesPerTick);
+            return CaptureTransformUpdates(*record, world, lifecycle, grant.Value(), selected.Value(), policy.maximumBytesPerTick, request,
+                                           limits);
         } catch (const std::bad_alloc &) {
             return UpdateCapture::Failure(MakeError(Net::ReplicationCaptureErrors::Capacity));
         }

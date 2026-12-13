@@ -6,6 +6,7 @@
  */
 
 #include "Horo/Audio/AudioIdentity.h"
+#include "Horo/Audio/AudioVoiceTerminalReason.h"
 #include "Horo/Foundation/Result.h"
 
 #include <compare>
@@ -29,14 +30,6 @@ namespace Horo::Audio {
         Stopping,
         Stopped,
         Finished,
-        Cancelled,
-        Failed,
-    };
-
-    /** @brief Exact terminal disposition represented by a terminal voice state. */
-    enum class AudioVoiceTerminalReason : std::uint8_t {
-        Finished,
-        Stopped,
         Cancelled,
         Failed,
     };

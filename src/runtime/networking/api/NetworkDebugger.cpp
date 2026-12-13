@@ -1,5 +1,7 @@
 #include "Horo/Network/NetworkDebugger.h"
 
+#include "Horo/Network/NetworkInputLimits.h"
+
 #include <algorithm>
 #include <limits>
 #include <tuple>
@@ -10,6 +12,33 @@ namespace Horo::Network {
         void Increment(std::uint64_t &count) noexcept {
             if (count != std::numeric_limits<std::uint64_t>::max())
                 ++count;
+        }
+
+        /** @brief Sequence one names the first granted tick. A reported gap must belong to this stream. */
+        bool ValidInterval(const NetworkPredictionDivergence &record) noexcept {
+            const auto tick = record.comparison.tick;
+            if (!record.firstSequence || record.firstSequence > record.lastSequence || record.lastSequence > tick)
+                return false;
+            // The interval is inclusive. Subtract ordered endpoints so a terminal sequence cannot wrap.
+            if (record.lastSequence - record.firstSequence >= MaximumNetworkInputWindow)
+                return false;
+            return !record.latestMissingTick || (record.latestMissingTick > tick - record.lastSequence && record.latestMissingTick <= tick);
+        }
+
+        /** @brief All fields at one confirmed tick share the exact client stream and role publication. */
+        auto ReceiptOccurrence(const NetworkPredictionDivergence &record) noexcept {
+            return std::tie(record.session, record.object, record.ownership, record.schema, record.schemaVersion, record.inputStream,
+                            record.comparison.tick);
+        }
+
+        /** @brief A sibling field may add a comparison, never a conflicting account of the accepted input prefix. */
+        bool CompatibleObservation(const NetworkPredictionDivergence &retained, const NetworkPredictionDivergence &candidate) noexcept {
+            if (ReceiptOccurrence(retained) != ReceiptOccurrence(candidate))
+                return true;
+            const bool distinct =
+                retained.comparison.field != candidate.comparison.field || retained.comparison.category != candidate.comparison.category;
+            return distinct && retained.firstSequence == candidate.firstSequence && retained.lastSequence == candidate.lastSequence &&
+                   retained.latestMissingTick == candidate.latestMissingTick;
         }
 
         /** @brief Retains a finite prefix; excess incoming records never grow storage. */
@@ -28,6 +57,22 @@ namespace Horo::Network {
                 Increment(history.dropped);
             } else
                 Retain(history, record);
+        }
+
+        /** @brief Derive a window only when both endpoint snapshots are strictly ordered and unsaturated. */
+        NetworkTrafficWindow Traffic(const NetworkDebuggerSnapshot &previous, const NetworkMetricSnapshot &next,
+                                     std::uint64_t now) noexcept {
+            const auto &prior = previous.metrics;
+            if (!previous.metricNanoseconds || now <= previous.metricNanoseconds || !prior.enabled || !next.enabled || prior.saturated ||
+                next.saturated || next.closed)
+                return {};
+            constexpr auto sent = static_cast<std::size_t>(NetworkMetricDirection::Sent);
+            constexpr auto received = static_cast<std::size_t>(NetworkMetricDirection::Received);
+            constexpr auto wire = static_cast<std::size_t>(NetworkMetricCategory::Transport);
+            if (next.bytes[sent][wire] < prior.bytes[sent][wire] || next.bytes[received][wire] < prior.bytes[received][wire])
+                return {};
+            return {now - previous.metricNanoseconds, next.bytes[sent][wire] - prior.bytes[sent][wire],
+                    next.bytes[received][wire] - prior.bytes[received][wire]};
         }
     }  // namespace
 
@@ -55,6 +100,7 @@ namespace Horo::Network {
         sequence_ = 0;
         std::scoped_lock lock{mutex_};
         commandCount_ = 0;
+        objectOffset_ = 0;
         published_ = current_;
         return true;
     }
@@ -79,7 +125,8 @@ namespace Horo::Network {
 
     /** @copydoc NetworkDebugger::Observe */
     bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkConnectionRecord &record) noexcept {
-        if (!Admits(source) || !record.connection.IsValid() || record.event > NetworkTransportEventKind::Failed)
+        if (!Admits(source) || !record.connection.IsValid() || record.event > NetworkTransportEventKind::Failed ||
+            record.protocol.IsValid() != record.version.IsValid() || (record.protocol.IsValid() && !record.peerSessionGeneration))
             return false;
         Recent(current_.connections, record);
         Capture(NetworkCaptureKind::Connection, record.connection, record.bytes);
@@ -105,6 +152,19 @@ namespace Horo::Network {
     }
 
     /** @copydoc NetworkDebugger::Observe */
+    bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkRpcEvent &event) noexcept {
+        if (!Admits(source) || !event.connection.IsValid() || !event.peerSessionGeneration || !event.tick || !event.sender.IsValid() ||
+            event.direction >= RpcDirection::Count || event.delivery >= DeliveryPolicy::Count || event.phase >= NetworkRpcPhase::Count ||
+            event.outcome >= NetworkRpcOutcome::Count)
+            return false;
+        if (event.id.IsValid() != event.object.IsValid() || event.id.IsValid() != (event.invocation != 0) ||
+            (!event.id.IsValid() && (event.phase != NetworkRpcPhase::Receive || event.outcome == NetworkRpcOutcome::Queued)))
+            return false;
+        Recent(current_.rpcEvents, event);
+        return true;
+    }
+
+    /** @copydoc NetworkDebugger::Observe */
     bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkPredictionRecord &record) noexcept {
         if (!Admits(source))
             return false;
@@ -114,12 +174,86 @@ namespace Horo::Network {
     }
 
     /** @copydoc NetworkDebugger::Observe */
+    bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkPredictionDivergence &record) noexcept {
+        if (!Admits(source) || !record.session.IsValid() || !record.object.IsValid() || !record.ownership.IsValid() ||
+            !record.schema.IsValid() || !record.schemaVersion.IsValid() || !record.inputStream)
+            return false;
+        const auto &state = record.comparison;
+        if (!state.field.IsValid() || state.category == NetworkPredictionCategory::Unavailable ||
+            state.category >= NetworkPredictionCategory::Count || state.predicted == Sha256Digest{} ||
+            state.authoritative == Sha256Digest{} || state.predicted == state.authoritative)
+            return false;
+        if (!ValidInterval(record))
+            return false;
+        auto &history = current_.divergence;
+        for (std::size_t i = 0; i < history.size; ++i)
+            if (!CompatibleObservation(history.records[i], record))
+                return false;
+        if (!current_.firstDivergence)
+            current_.firstDivergence = record;
+        Recent(history, record);
+        Capture(NetworkCaptureKind::Prediction, {}, state.tick);
+        return true;
+    }
+
+    /** @copydoc NetworkDebugger::Observe */
     bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkInterestRecord &record) noexcept {
-        if (!Admits(source))
+        if (!Admits(source) || record.outcome >= NetworkInterestOutcome::Count)
+            return false;
+        if (record.outcome != NetworkInterestOutcome::Aggregate &&
+            (!record.session.IsValid() || !record.recipient.IsValid() || !record.object.IsValid()))
             return false;
         Recent(current_.interest, record);
         Capture(NetworkCaptureKind::Interest, {}, record.relevant);
         return true;
+    }
+
+    /** @copydoc NetworkDebugger::Observe */
+    bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkScheduleRecord &record) noexcept {
+        if (!Admits(source) || !record.session.IsValid() || !record.recipient.IsValid() || !record.object.IsValid() || !record.bytes ||
+            record.reason == NetworkBudgetOutcome::Unavailable || record.reason >= NetworkBudgetOutcome::Count)
+            return false;
+        Recent(current_.scheduling, record);
+        return true;
+    }
+
+    /** @copydoc NetworkDebugger::Observe */
+    bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkObjectPage &page) noexcept {
+        if (!Admits(source) || !page.session.IsValid() || !page.recipient.IsValid() || !page.mappingRevision || page.first > page.total ||
+            page.first % page.records.size() != 0 || page.size != std::min(page.records.size(), page.total - page.first))
+            return false;
+        for (std::size_t i = 0; i < page.size; ++i) {
+            const auto &r = page.records[i];
+            if (!r.object.IsValid() || !r.schema.IsValid() || !r.version.IsValid() || !r.entityGeneration ||
+                r.cadence >= NetworkObjectCadence::Count || r.role > ReplicationExecutionRole::Count ||
+                (!r.descriptorKnown && r.fieldCount) ||
+                (i && (r.object.Epoch() != page.records[0].object.Epoch() || r.object.Slot() <= page.records[i - 1].object.Slot())))
+                return false;
+            for (std::size_t j = 0; j < std::min(r.fieldCount, r.fields.size()); ++j)
+                if (!r.fields[j].IsValid() || (j && r.fields[j] <= r.fields[j - 1]))
+                    return false;
+        }
+        current_.objects = page;
+        return true;
+    }
+
+    /** @copydoc NetworkDebugger::RequestObjects */
+    bool NetworkDebugger::RequestObjects(const NetworkDiagnosticSource &source, std::uint64_t revision, bool next) {
+        std::scoped_lock lock{mutex_};
+        const auto &page = published_.objects;
+        if (!published_.attached || !published_.enabled || published_.source != source || published_.revision != revision || !page.size)
+            return false;
+        if (next ? page.size >= page.total - page.first : page.first == 0)
+            return false;
+        objectOffset_ = next ? page.first + page.size : page.first - page.records.size();
+        return true;
+    }
+
+    /** @copydoc NetworkDebugger::ObjectOffset */
+    std::size_t NetworkDebugger::ObjectOffset(NetworkSessionGeneration session, NetworkPeerId recipient) const {
+        std::scoped_lock lock{mutex_};
+        const auto &page = published_.objects;
+        return page.session == session && page.recipient == recipient ? objectOffset_ : 0;
     }
 
     /** @copydoc NetworkDebugger::Publish */
@@ -127,7 +261,9 @@ namespace Horo::Network {
                                   const NetworkMetricSnapshot *metrics) noexcept {
         if (std::this_thread::get_id() != owner_ || !current_.attached || source != current_.source || now == 0 ||
             now < current_.publishedNanoseconds || current_.revision == std::numeric_limits<std::uint64_t>::max() ||
-            (metrics && metrics->ownerGeneration != source.session))
+            (metrics &&
+             (metrics->ownerGeneration != source.session || metrics->schemaVersion != current_.metrics.schemaVersion ||
+              !metrics->revision || metrics->revision < current_.metrics.revision || (current_.metrics.closed && !metrics->closed))))
             return false;
         std::scoped_lock lock{mutex_};
         using enum NetworkCaptureAction;
@@ -142,21 +278,34 @@ namespace Horo::Network {
                     current_.capturePaused = false;
                     break;
                 case Clear:
+                    current_.lastClearRevision = current_.revision + 1;
                     current_.connections = {};
                     current_.replication = {};
                     current_.rpc = {};
+                    current_.rpcEvents = {};
+                    current_.objects = {};
                     current_.prediction = {};
+                    current_.divergence = {};
+                    current_.firstDivergence.reset();
+                    current_.scheduling = {};
                     current_.interest = {};
                     current_.capture = {};
                     break;
             }
         }
         commandCount_ = 0;
-        if (metrics)
+        if (metrics && current_.enabled && metrics->revision > current_.metrics.revision) {
+            current_.traffic = Traffic(current_, *metrics, now);
             current_.metrics = *metrics;
+            current_.metricNanoseconds = now;
+        }
         current_.publishedNanoseconds = now;
         ++current_.revision;
+        if (current_.objects.session != published_.objects.session || current_.objects.recipient != published_.objects.recipient ||
+            objectOffset_ >= current_.objects.total)
+            objectOffset_ = current_.objects.first;
         published_ = current_;
+        current_.objects = {};
         return true;
     }
 
@@ -185,6 +334,7 @@ namespace Horo::Network {
             ++current_.revision;
         std::scoped_lock lock{mutex_};
         commandCount_ = 0;
+        objectOffset_ = 0;
         published_ = current_;
     }
 }  // namespace Horo::Network

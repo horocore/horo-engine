@@ -3,6 +3,7 @@
 #include "Horo/Navigation/NavigationErrors.h"
 
 #include <new>
+#include <utility>
 
 namespace Horo::AI {
     AiNavigationIntentDispatch::AiNavigationIntentDispatch(const std::size_t agents, Admit admit)
@@ -44,21 +45,42 @@ namespace Horo::AI {
             entry = {};
             return Result<bool>::Success(true);
         }
-        if (entry.tick != context.tick)
+        if (entry.admitting)
+            return Result<bool>::Success(false);
+        if (entry.tick != context.tick || context.dispatchTick < entry.tick)
             return Result<bool>::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));
         if (!budget.Consume())
             return Result<bool>::Success(false);
         try {
-            return Publish(entry);
+            return Publish(entry, context.dispatchTick);
         } catch (const std::bad_alloc &) {
             return Result<bool>::Failure(MakeError(AIErrors::TaskCapacityExceeded));
         }
     }
 
+    /** @copydoc AiNavigationIntentDispatch::InvokeAdmission */
+    Result<void> AiNavigationIntentDispatch::InvokeAdmission(Entry &entry, const std::uint64_t dispatchTick) {
+        try {
+            const auto task = entry.task;
+            return admit_(task, std::move(entry.request), dispatchTick);
+        } catch (const std::bad_alloc &) {
+            if (entry.admitting)
+                entry = {};
+            throw;
+        } catch (...) {
+            const auto &failure = Navigation::NavigationErrors::ProviderFailed;
+            return Result<void>::Failure({.code = failure.code, .domain = failure.domain, .severity = failure.defaultSeverity});
+        }
+    }
+
     /** @copydoc AiNavigationIntentDispatch::Publish */
-    Result<bool> AiNavigationIntentDispatch::Publish(Entry &entry) {
+    Result<bool> AiNavigationIntentDispatch::Publish(Entry &entry, const std::uint64_t dispatchTick) {
         if (!entry.rejected) {
-            auto admitted = admit_(entry.task, std::move(entry.request), entry.tick);
+            entry.admitting = true;
+            auto admitted = InvokeAdmission(entry, dispatchTick);
+            // Discard and Stage may replace this slot while the original request is with the host.
+            if (!std::exchange(entry.admitting, false))
+                return Result<bool>::Success(true);
             if (admitted.HasValue()) {
                 entry = {};
                 return Result<bool>::Success(true);

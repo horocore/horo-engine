@@ -174,7 +174,8 @@ namespace Horo::XR {
 
         /** @brief Submits the policy frame and returns a scoped hint only when its nonzero movement was queued.
          * @details The hint exposes its opacity only after live presentation and fixed-commit validation.
-         * Frames with no intent and zero opacity are valid neutral results. */
+         * Frames with no intent and zero opacity update the tracking cutoff on the current dispatch without
+         * queuing movement. This retires earlier input even when focus or tracking is lost. */
         [[nodiscard]] Result<XRLocomotionFrameAdmission> SubmitFrame(const XRLocomotionFrame &frame, const XRTrackingSnapshot &tracking,
                                                                      std::uint64_t assignmentRevision,
                                                                      const Runtime::FixedStepContext &step,

@@ -1,5 +1,6 @@
 #include "EditorInspectionMcpTools.h"
 
+#include "EditorReviewStaging.h"
 #include "Horo/Foundation/Utf8.h"
 #include "Horo/Mcp/McpAuthorization.h"
 #include "Horo/Mcp/McpErrors.h"
@@ -14,7 +15,6 @@ namespace Horo::Editor {
         using JsonResult = Result<Json>;
         constexpr auto MaximumObjects = ObjectInspectionRequest::MaximumObjects;
         constexpr auto SmallestPositiveNumber = std::numeric_limits<double>::denorm_min();
-        constexpr std::string_view SceneEditsTool = "scene.propose_edits";
         constexpr std::string_view SceneTransformsTool = "scene.propose_transforms";
         enum class SceneProposalKind {
             Transforms,
@@ -578,6 +578,66 @@ namespace Horo::Editor {
             return result;
         }
 
+        /** @brief Keeps projected bounds and overlap identities inside the requested viewport sample. */
+        bool MatchesViewportSample(const ObjectInspectionRequest &request, const InspectedVisualIssues &row) {
+            if (!row.regionBounds)
+                return !row.largestOverlap;
+            const auto &region = request.viewportRegion->rect;
+            const auto &bounds = *row.regionBounds;
+            for (std::size_t axis = 0; axis < bounds.minimum.size(); ++axis) {
+                if (!(region.minimum[axis] <= bounds.minimum[axis] && bounds.minimum[axis] < bounds.maximum[axis] &&
+                      bounds.maximum[axis] <= region.maximum[axis]))
+                    return false;
+            }
+            if (!row.largestOverlap)
+                return true;
+            const auto peer = row.largestOverlap->object;
+            return peer != row.object && std::ranges::find(request.objects, peer) != request.objects.end();
+        }
+
+        /** @brief Checks request-specific constraints that a static output schema cannot express. */
+        template <typename Page> bool MatchesInspectionPage(const ObjectInspectionRequest &request, const Page &page) {
+            const auto count = page.records.size();
+            if ((request.expected && *request.expected != page.scene) || count > request.limit)
+                return false;
+            if (page.nextOffset && (*page.nextOffset <= request.offset || *page.nextOffset - request.offset > request.limit))
+                return false;
+            if constexpr (std::is_same_v<Page, SceneSnapshotPage>) {
+                // Snapshot offsets include hidden objects, so a valid window can have no visible records.
+                return !page.nextOffset || count <= *page.nextOffset - request.offset;
+            } else if constexpr (std::is_same_v<Page, CollisionInspectionPage>) {
+                return request.objects.size() == 1 && (!page.nextOffset || *page.nextOffset - request.offset == count) &&
+                       std::ranges::all_of(page.records, [&](const auto &row) {
+                    return row.object == request.objects.front();
+                });
+            } else if constexpr (std::is_same_v<Page, PenetrationInspectionPage>) {
+                return request.objects.size() == 2 && count == 1 && !page.nextOffset && page.records.front().object == request.objects[0] &&
+                       page.records.front().referenceObject == request.objects[1];
+            } else if constexpr (std::is_same_v<Page, VisualInspectionPage>) {
+                // There is no continuation request for a single camera observation.
+                return request.viewportRegion && !page.nextOffset &&
+                       std::ranges::equal(page.records, request.objects, [&](const auto &row, const std::uint64_t object) {
+                    return row.object == object && MatchesViewportSample(request, row);
+                });
+            } else {
+                if (!count || request.offset >= request.objects.size() || count > request.objects.size() - request.offset)
+                    return false;
+                const auto end = request.offset + count;
+                const auto next = end < request.objects.size() ? std::optional{end} : std::nullopt;
+                if (page.nextOffset != next)
+                    return false;
+                const auto targets = std::span{request.objects}.subspan(request.offset, count);
+                return std::ranges::equal(page.records, targets, [&](const auto &row, const std::uint64_t object) {
+                    if constexpr (std::is_same_v<Page, TransformInspectionPage>)
+                        return row.local.object == object;
+                    else if constexpr (std::is_same_v<Page, DistanceInspectionPage>)
+                        return row.object == object && row.referenceObject == request.referenceObject;
+                    else
+                        return row.object == object;
+                });
+            }
+        }
+
         /** @brief Exports an owner-produced page with an optional continuation offset. */
         template <typename Page> Json WritePage(const Page &page) {
             Json rows = Json::array();
@@ -597,8 +657,8 @@ namespace Horo::Editor {
             explicit InspectionTool(std::weak_ptr<const EditorInspectionCommandEndpoint> endpoint) : endpoint_(std::move(endpoint)) {}
 
             JsonResult Invoke(const Json &arguments, const Mcp::McpRequestContext &context) override {
-                const auto endpoint = endpoint_.lock();
-                if (!endpoint || endpoint->owner != std::this_thread::get_id())
+                auto endpoint = endpoint_.lock();
+                if (!endpoint || endpoint->owner != std::this_thread::get_id() || endpoint->lifetime.IsCancellationRequested())
                     return JsonResult::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
                 if (context.projectIdentity != endpoint->project || context.authorizationRevision != endpoint->authorizationRevision)
                     return JsonResult::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
@@ -607,9 +667,16 @@ namespace Horo::Editor {
                 const auto request = ReadRequest(arguments);
                 if (request.offset && !request.expected)
                     return JsonResult::Failure(MakeError(Mcp::McpErrors::ToolInputInvalid));
+                const auto lifetime = endpoint->lifetime;
                 const auto page = (endpoint.get()->*Read)(request);
+                // The read can retire the workspace. Release our borrow before checking whether an owner remains.
+                endpoint.reset();
+                if (lifetime.IsCancellationRequested() || endpoint_.expired())
+                    return JsonResult::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
                 if (page.HasError())
                     return JsonResult::Failure(page.ErrorValue());
+                if (!MatchesInspectionPage(request, page.Value()))
+                    return JsonResult::Failure(MakeError(Mcp::McpErrors::ToolOutputInvalid));
                 return JsonResult::Success(WritePage(page.Value()));
             }
 
@@ -720,15 +787,59 @@ namespace Horo::Editor {
             return Result<Mcp::McpToolDraftScope>::Success(std::move(scope));
         }
 
+        /** @brief Reads camera impact without exposing hierarchy or component values to the proposal. */
+        bool ChangesAuthoredCamera(const EditorInspectionCommandEndpoint &endpoint, const DecodedSceneProposal &edits) {
+            if (!endpoint.inspectCameraImpact || (edits.transforms.empty() && edits.removals.empty()))
+                return false;
+            const auto response = endpoint.inspectCameraImpact(edits.revision, edits.transforms, edits.removals);
+            return response.HasValue() && response.Value();
+        }
+
+        /** @brief Copies the proposed values from the shared typed staging payload. */
+        EditorScenePlanImpact ProjectSceneImpact(const DecodedSceneProposal &edits) {
+            using enum EditorScenePlanImpact::Kind;
+            EditorScenePlanImpact impact;
+            impact.entries.reserve(edits.transforms.size() + edits.renames.size() + edits.lights.size() + edits.removals.size() +
+                                   edits.creations.size());
+            impact.changesPlacementOrRemovesObjects = !edits.transforms.empty() || !edits.removals.empty() || !edits.creations.empty();
+            for (const auto &row : edits.transforms) {
+                const auto &[x, y, z] = row.translation;
+                const auto &[qx, qy, qz, qw] = row.rotation;
+                const auto &[sx, sy, sz] = row.scale;
+                impact.entries.push_back({.kind = Transform,
+                                          .object = row.object,
+                                          .proposedLocalPose = Math::Transform{{x, y, z}, {qx, qy, qz, qw}, {sx, sy, sz}}});
+            }
+            for (const auto &row : edits.renames)
+                impact.entries.push_back({Rename, row.object, row.name});
+            for (const auto &row : edits.lights)
+                impact.entries.push_back({row.enabled ? EnableLight : DisableLight, row.object});
+            for (const auto &row : edits.removals)
+                impact.entries.push_back({Remove, row.object});
+            for (const auto &row : edits.creations)
+                impact.entries.push_back(
+                    {.kind = Create, .name = row.name, .proposedLocalPose = row.transform, .primitive = row.primitive});
+            return impact;
+        }
+
         /** @brief Sends the shared validated Scene payload to the existing preview owner. */
         Result<std::uint64_t> StageSceneProposal(const EditorInspectionCommandEndpoint &endpoint, const Json &arguments,
                                                  std::function<bool()> authorized) {
+            using Output = Result<std::uint64_t>;
+            const auto admitted = [lifetime = endpoint.lifetime, authorized = std::move(authorized)] {
+                return !lifetime.IsCancellationRequested() && authorized && authorized() && !lifetime.IsCancellationRequested();
+            };
+            if (!admitted())
+                return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
             const auto proposal = ReadSceneProposal(arguments);
             if (proposal.HasError())
-                return Result<std::uint64_t>::Failure(proposal.ErrorValue());
+                return Output::Failure(proposal.ErrorValue());
             const auto &edits = proposal.Value();
-            return endpoint.proposeEdits(edits.revision, edits.transforms, edits.renames, edits.lights, edits.removals, edits.creations,
-                                         std::move(authorized));
+            auto staged = endpoint.proposeEdits(edits.revision, edits.transforms, edits.renames, edits.lights, edits.removals,
+                                                edits.creations, admitted);
+            if (staged.HasValue() && !admitted())
+                return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
+            return staged;
         }
 
         /** @brief Stages the exact proposal on the editor lane and retains a revocable, weak principal lease. */
@@ -745,14 +856,8 @@ namespace Horo::Editor {
                     return JsonResult::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
                 if (context.IsStopRequested())
                     return JsonResult::Failure(MakeError(Mcp::McpErrors::RequestCancelled));
-                auto authorized = [principal = std::weak_ptr<const Mcp::McpAuthority>{context.authority}] {
-                    const auto active = principal.lock();
-                    return active && !active->IsStopRequested();
-                };
-                const auto result = StageSceneProposal(*endpoint, arguments, std::move(authorized));
-                if (result.HasError())
-                    return JsonResult::Failure(result.ErrorValue());
-                return JsonResult::Success({{"reviewId", std::to_string(result.Value())}});
+                EditorReviewStaging staging{context};
+                return staging.Publish(*endpoint, StageSceneProposal(*endpoint, arguments, staging.Approval(endpoint_)));
             }
 
         private:
@@ -764,7 +869,7 @@ namespace Horo::Editor {
                                                       const SceneProposalKind kind) {
             const bool broader = kind == SceneProposalKind::Edits;
             return {.descriptor =
-                        {.id = {std::string{broader ? SceneEditsTool : SceneTransformsTool}},
+                        {.id = {std::string{broader ? EditorSceneEditsTool : SceneTransformsTool}},
                          .description = broader
                                             ? "Preview authored object creation, removal, names, local transforms, and light enablement for local review."
                                             : "Preview authored local transforms in the viewport for local operator review.",
@@ -811,13 +916,31 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc InspectEditorScenePlanImpact */
+    Result<EditorScenePlanImpact> InspectEditorScenePlanImpact(const EditorInspectionCommandEndpoint &endpoint, const std::string_view tool,
+                                                               const nlohmann::json &arguments) {
+        using Output = Result<EditorScenePlanImpact>;
+        if (endpoint.owner != std::this_thread::get_id() || endpoint.lifetime.IsCancellationRequested())
+            return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
+        if (tool != EditorSceneEditsTool && tool != SceneTransformsTool)
+            return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
+        const auto edits = ReadSceneProposal(arguments);
+        if (edits.HasError())
+            return Output::Failure(edits.ErrorValue());
+        auto impact = ProjectSceneImpact(edits.Value());
+        impact.changesCamera = ChangesAuthoredCamera(endpoint, edits.Value());
+        if (endpoint.lifetime.IsCancellationRequested())
+            return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
+        return Output::Success(std::move(impact));
+    }
+
     /** @copydoc StageEditorScenePlan */
     Result<std::uint64_t> StageEditorScenePlan(const EditorInspectionCommandEndpoint &endpoint, const std::string_view tool,
                                                const nlohmann::json &arguments, std::function<bool()> authorized) {
         using Output = Result<std::uint64_t>;
         if (endpoint.owner != std::this_thread::get_id() || !endpoint.proposeEdits)
             return Output::Failure(MakeError(Mcp::McpErrors::OwnerUnavailable));
-        if ((tool != SceneEditsTool && tool != SceneTransformsTool) || !authorized || !authorized())
+        if (tool != EditorSceneEditsTool && tool != SceneTransformsTool)
             return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
         return StageSceneProposal(endpoint, arguments, std::move(authorized));
     }

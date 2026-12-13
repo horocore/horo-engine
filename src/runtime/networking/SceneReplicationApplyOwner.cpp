@@ -3,6 +3,7 @@
 #include "SceneReplicationTransformFields.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <new>
@@ -12,9 +13,10 @@ namespace Horo::Network {
         /** @brief Detached complete replacements and cancellation evidence owned by one Scene transaction. */
         struct TransformReplacement final {
             Runtime::EntityRef entity;
-            Math::Transform transform;
+            std::optional<Math::Transform> transform;
             CancellationToken receipt;
             CancellationToken world;
+            std::shared_ptr<const std::atomic_bool> codecAdmission;
         };
 
         /** @brief Owns a detached transform batch; RuntimeScene publishes only after complete command validation. */
@@ -36,18 +38,25 @@ namespace Horo::Network {
                 Runtime::SceneCommandBuffer commands;
                 for (const auto &replacement : replacements_) {
                     if (cancellation.IsCancellationRequested() || replacement.receipt.IsCancellationRequested() ||
-                        replacement.world.IsCancellationRequested())
+                        replacement.world.IsCancellationRequested() || !replacement.codecAdmission->load())
                         return Result<void>::Failure(MakeError(ReplicationStateErrors::Stale));
-                    commands.SetLocalTransform(replacement.entity, replacement.transform,
-                                               {view_.RuntimeId(), {}, cancellation, replacement.receipt, replacement.world});
+                    if (replacement.transform)
+                        commands.SetLocalTransform(replacement.entity, *replacement.transform,
+                                                   {view_.RuntimeId(), {}, cancellation, replacement.receipt, replacement.world});
                 }
-                auto committed = service ? service->CommitReplicaTransformBatch(view_, commands, evidence_) : CommitDirect(commands);
+                auto committed = Publish(service, commands);
                 committed_ = committed.HasValue();
                 return committed;
             }
 
         private:
-            Result<void> CommitDirect(const Runtime::SceneCommandBuffer &commands) const {
+            /** @brief Presentation-only updates still require the bound safe point but never create a Scene pose. */
+            Result<void> Publish(const std::shared_ptr<Runtime::RuntimeSceneService> &service,
+                                 const Runtime::SceneCommandBuffer &commands) const {
+                if (commands.Empty())
+                    return service ? service->ValidateReplicaPresentation(view_, evidence_) : Result<void>::Success();
+                if (service)
+                    return service->CommitReplicaTransformBatch(view_, commands, evidence_);
                 const auto result = scene_->Commit(commands);
                 return result.HasValue() ? Result<void>::Success() : Result<void>::Failure(result.ErrorValue());
             }
@@ -82,7 +91,8 @@ namespace Horo::Network {
                                                       const ReplicationSchemaId schema, const ReplicationSchemaVersion version) {
             if (!update.state.IsCurrent() || update.mapping.provenance.schema != schema ||
                 update.mapping.provenance.schemaVersion != version || update.mapping.entity.runtime != view.RuntimeId() ||
-                update.role.object != update.mapping.object || update.state.Object() != update.mapping.object ||
+                !update.role.IsValid() || update.role.object != update.mapping.object || update.role.schema != schema ||
+                update.role.schemaVersion != version ||
                 (update.role.role != ReplicationExecutionRole::SimulatedClient &&
                  update.role.role != ReplicationExecutionRole::AutonomousClient))
                 return Result<Math::Transform>::Failure(MakeError(ReplicationStateErrors::Stale));
@@ -121,28 +131,30 @@ namespace Horo::Network {
             return Bindings::Success(std::move(bindings));
         }
 
-        /** @brief Applies projected fields and validates any complete rotation before staging a Scene command. */
-        Result<void> ProjectFields(Math::Transform &transform, const ReplicationDecodedState &state,
+        /** @brief Reports whether the decoded update contains a pose after validating every scalar. */
+        Result<bool> ProjectFields(Math::Transform &transform, const ReplicationDecodedState &state,
                                    std::span<const SceneReplicationFieldBinding> bindings) {
             Detail::SceneTransformProperties properties;
+            bool writesPose{};
             for (const auto &field : state.Fields()) {
                 const auto binding = std::ranges::find(bindings, field.field, &SceneReplicationFieldBinding::field);
                 if (binding == bindings.end())
-                    return Result<void>::Failure(MakeError(ReplicationStateErrors::Invalid));
+                    return Result<bool>::Failure(MakeError(ReplicationStateErrors::Invalid));
                 if (const auto set = SetField(transform, binding->property, field.value); set.HasError())
-                    return set;
+                    return Result<bool>::Failure(set.ErrorValue());
+                writesPose = writesPose || binding->property <= SceneReplicationProperty::RotationW;
                 properties.set(Detail::TransformPropertyIndex(binding->property));
             }
             const auto rotationCount = Detail::RotationPropertyCount(properties);
             if (!Detail::HasCompleteRotation(rotationCount))
-                return Result<void>::Failure(MakeError(ReplicationStateErrors::Invalid));
+                return Result<bool>::Failure(MakeError(ReplicationStateErrors::Invalid));
             if (rotationCount != 0) {
                 const auto rotation = transform.rotation.TryNormalized();
                 if (rotation.HasError())
-                    return Result<void>::Failure(MakeError(ReplicationStateErrors::Invalid));
+                    return Result<bool>::Failure(MakeError(ReplicationStateErrors::Invalid));
                 transform.rotation = rotation.Value();
             }
-            return Result<void>::Success();
+            return Result<bool>::Success(writesPose);
         }
     }  // namespace
 
@@ -215,13 +227,17 @@ namespace Horo::Network {
         for (const auto &update : updates) {
             if (std::ranges::find(replacements, update.mapping.entity, &TransformReplacement::entity) != replacements.end())
                 return Result<std::unique_ptr<IReplicationApplyCandidate>>::Failure(MakeError(ReplicationStateErrors::Invalid));
+            if (update.state.mapping_ != update.mapping)
+                return Result<std::unique_ptr<IReplicationApplyCandidate>>::Failure(MakeError(ReplicationStateErrors::Stale));
             auto current = ResolveLocalTransform(view, update, schema_, version_);
             if (current.HasError())
                 return Result<std::unique_ptr<IReplicationApplyCandidate>>::Failure(current.ErrorValue());
             auto transform = std::move(current).Value();
-            if (const auto projected = ProjectFields(transform, update.state, fields_); projected.HasError())
+            const auto projected = ProjectFields(transform, update.state, fields_);
+            if (projected.HasError())
                 return Result<std::unique_ptr<IReplicationApplyCandidate>>::Failure(projected.ErrorValue());
-            replacements.emplace_back(update.mapping.entity, transform, update.cancellation, update.worldCancellation);
+            replacements.emplace_back(update.mapping.entity, projected.Value() ? std::optional{transform} : std::nullopt,
+                                      update.cancellation, update.worldCancellation, update.state.admission_);
         }
         return Result<std::unique_ptr<IReplicationApplyCandidate>>::Success(
             std::make_unique<SceneCandidate>(scene_, service_, evidence_, view, std::move(replacements)));

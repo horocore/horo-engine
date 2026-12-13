@@ -43,6 +43,9 @@ namespace Horo::Prefab {
                                                                            const std::optional<PrefabValueOverrideSet> &authored,
                                                                            const PrefabValueSchemaSnapshot *schemas,
                                                                            const PrefabLimitProfile &limits) {
+        // Applied candidates retain the original graph revision. Only a clean source can prove a preview's baseline.
+        if (source.ValueOverridesDigest() != Sha256Digest{} || (authored && authored->sourcePrefab != source.RootAsset()))
+            return Result<PrefabValueSnapshotRevision>::Failure(MakeError(PrefabErrors::OverrideSourceStale));
         try {
             PrefabValueSnapshotRevision revision{source.Revision(), schemas ? schemas->Revision() : Sha256Digest{}, {}};
             if (authored) {

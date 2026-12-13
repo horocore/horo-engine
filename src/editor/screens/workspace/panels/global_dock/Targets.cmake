@@ -59,6 +59,7 @@ endforeach()
 add_library(HoroEditorGlobalDockAudioPaneInternal STATIC ${_horo_global_dock_path}/panes/audio/GlobalDockAudioPane.cpp)
 add_library(HoroEditorGlobalDockPerformancePaneInternal STATIC ${_horo_global_dock_path}/panes/performance/GlobalDockPerformancePane.cpp)
 add_library(HoroEditorGlobalDockPhysicsPaneInternal STATIC ${_horo_global_dock_path}/panes/physics/GlobalDockPhysicsPane.cpp)
+target_link_libraries(HoroEditorGlobalDockPhysicsPaneInternal PUBLIC HoroEngine::EditorUiTable)
 foreach(pane_target HoroEditorGlobalDockAudioPaneInternal HoroEditorGlobalDockPerformancePaneInternal HoroEditorGlobalDockPhysicsPaneInternal)
     target_compile_features(${pane_target} PUBLIC cxx_std_20)
     target_link_libraries(${pane_target}
@@ -80,7 +81,9 @@ set(_horo_dock_ConsolePane_headers ${_horo_global_dock_path}/panes/console/Globa
 set(_horo_dock_OperationsPane_headers ${_horo_global_dock_path}/panes/operations/GlobalDockOperationsPane.h)
 set(_horo_dock_AudioPane_headers ${_horo_global_dock_path}/panes/audio/GlobalDockAudioPane.h)
 set(_horo_dock_PerformancePane_headers ${_horo_global_dock_path}/panes/performance/GlobalDockPerformancePane.h)
-set(_horo_dock_PhysicsPane_headers ${_horo_global_dock_path}/panes/physics/GlobalDockPhysicsPane.h)
+set(_horo_dock_PhysicsPane_headers
+    ${_horo_global_dock_path}/panes/physics/GlobalDockPhysicsPane.h
+    editor/physics/debug/PhysicsDebugPresentation.h)
 set(_horo_dock_BuildOutput_headers
     ${_horo_global_dock_path}/panes/build_output/GlobalDockBuildOutputPane.h
     editor/screens/workspace/docking/BuildDiagnosticNavigation.h)
@@ -91,6 +94,7 @@ foreach(pane IN ITEMS Host Chrome AssetLayout AssetCards NetworkPane McpPane Bui
     endforeach()
     target_include_directories(HoroEditorGlobalDock${pane}Internal INTERFACE "${_horo_dock_headers}")
 endforeach()
+target_include_directories(HoroEditorGlobalDockPhysicsPaneInternal PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/internal/global-dock-PhysicsPane")
 target_include_directories(HoroEditorGlobalDockAssetCardsInternal PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/internal/global-dock-AssetCards")
 
 include("${CMAKE_CURRENT_LIST_DIR}/panes/asset_browser/Targets.cmake")

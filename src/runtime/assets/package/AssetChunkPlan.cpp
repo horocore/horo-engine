@@ -155,9 +155,18 @@ namespace Horo::Assets {
         if (definitions.size() > limits.maximumChunks)
             return Result<AssetChunkPlan>::Failure(MakeError(ResourceLimit));
 
+        // Check the borrowed inventory before copying any nested asset or dependency arrays.
+        std::size_t assetCount{};
+        for (const auto &chunk : definitions) {
+            if (chunk.assets.size() > limits.maximumAssets - assetCount ||
+                chunk.dependencies.size() > limits.maximumDependenciesPerChunk)
+                return Result<AssetChunkPlan>::Failure(MakeError(ResourceLimit));
+            assetCount += chunk.assets.size();
+        }
         std::vector<AssetChunkDefinition> chunks(definitions.begin(), definitions.end());
         std::ranges::sort(chunks, {}, &AssetChunkDefinition::id);
         std::vector<AssetId> allAssets;
+        allAssets.reserve(assetCount);
         for (auto &chunk : chunks) {
             if (!IsChunkId(chunk.id.Value()) || !IsKnownKind(chunk.kind) ||
                 (chunk.kind == AssetChunkKind::Dlc && !chunk.requiredBaseManifest.has_value()) ||
@@ -165,9 +174,6 @@ namespace Horo::Assets {
                  chunk.requiredBaseManifest.has_value()) ||
                 (chunk.requiredBaseManifest.has_value() && IsZeroDigest(*chunk.requiredBaseManifest)) || chunk.assets.empty())
                 return Result<AssetChunkPlan>::Failure(MakeError(InvalidPlan));
-            if (chunk.assets.size() > limits.maximumAssets - allAssets.size() ||
-                chunk.dependencies.size() > limits.maximumDependenciesPerChunk)
-                return Result<AssetChunkPlan>::Failure(MakeError(ResourceLimit));
             std::ranges::sort(chunk.assets);
             if (std::ranges::adjacent_find(chunk.assets) != chunk.assets.end() || !std::ranges::all_of(chunk.assets, &AssetId::IsValid))
                 return Result<AssetChunkPlan>::Failure(MakeError(InvalidPlan));

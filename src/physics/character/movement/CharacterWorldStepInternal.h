@@ -99,11 +99,9 @@ namespace Horo::Character::Detail {
         if (const auto walkable = SelectGroundHit(evidence, descriptor);
             walkable && walkable->distanceMeters <= block.nearest + GroundDistanceTolerance)
             return Result<std::optional<CharacterSweepHit>>::Success(*walkable);
-        const auto nearest = std::ranges::find_if(evidence.hits.begin(), evidence.hits.begin() + evidence.hitCount,
-                                                  [&descriptor, &cast](const CharacterSweepHit &hit) {
-            return IsBlockingSweepHit(hit, descriptor) && Math::Dot(hit.normal, cast.direction) < -GroundNormalTolerance;
-        });
-        if (nearest == evidence.hits.begin() + evidence.hitCount || Math::Dot(nearest->normal, descriptor.up) <= 0.0F)
+        // A grazing obstruction cannot certify a rounded edge or be skipped in favor of a deeper contact.
+        const auto &nearest = evidence.hits[block.index];
+        if (Math::Dot(nearest.normal, descriptor.up) <= GroundNormalTolerance)
             return Result<std::optional<CharacterSweepHit>>::Success(std::nullopt);
         const float lift =
             std::max(0.0F, descriptor.maximumStepHeightMeters + descriptor.skinWidthMeters + GroundDistanceTolerance - cast.distance);
@@ -120,9 +118,9 @@ namespace Horo::Character::Detail {
             return Result<std::optional<CharacterSweepHit>>::Failure(ahead.ErrorValue());
         const auto support = SelectGroundHit(ahead.Value(), descriptor);
         if (const auto aheadBlock = SelectNearestSweepBlock(ahead.Value(), -descriptor.up, lift + cast.distance, descriptor);
-            !MatchesStepPlane(*nearest, support, aheadBlock))
+            !MatchesStepPlane(nearest, support, aheadBlock))
             return Result<std::optional<CharacterSweepHit>>::Success(std::nullopt);
-        auto certified = *nearest;
+        auto certified = nearest;
         certified.normal = support->normal;
         return Result<std::optional<CharacterSweepHit>>::Success(certified);
     }
@@ -296,10 +294,9 @@ namespace Horo::Character::Detail {
                                                                                const CharacterSweepProbeResult &evidence,
                                                                                const Math::Vec3 direction, const float nearest) {
         const auto &descriptor = query.descriptor;
-        if (const float walkableCosine = std::cos(descriptor.maximumSlopeDegrees * Math::Pi / 180.0F);
-            std::ranges::any_of(evidence.hits.begin(), evidence.hits.begin() + evidence.hitCount, [&](const CharacterSweepHit &hit) {
+        if (std::ranges::any_of(evidence.hits.begin(), evidence.hits.begin() + evidence.hitCount, [&](const CharacterSweepHit &hit) {
             return IsLowStepContact(hit, descriptor, motion, direction, nearest) &&
-                   !IsWalkableGroundNormal(hit.normal, descriptor.up, walkableCosine);
+                   !IsWalkableGroundNormal(hit.normal, descriptor.up, descriptor.maximumSlopeDegrees);
         }))
             return Result<std::optional<Math::Vec3>>::Success(std::nullopt);
         const float distance = descriptor.skinWidthMeters + GroundDistanceTolerance;

@@ -50,15 +50,21 @@ namespace {
     /** @brief Records only non-secret lookup metadata and simulates a vault rejecting a reference. */
     class UnavailableCredentialProvider final : public Horo::Security::CredentialProvider {
     public:
+        explicit UnavailableCredentialProvider(const Horo::ErrorCodeDescriptor &failure = Horo::SecurityErrors::CredentialRevoked)
+            : failure_(failure) {}
+
         Horo::Result<Horo::Security::SecureBytes> Resolve(const Horo::CredentialReference &reference, std::uint64_t nowMillis) override {
             references.emplace_back(reference.Value());
             times.push_back(nowMillis);
             return Horo::Result<Horo::Security::SecureBytes>::Failure(
-                Horo::MakeError(Horo::SecurityErrors::CredentialRevoked, "private vault detail"));
+                Horo::MakeError(failure_, "private vault detail"));
         }
 
         std::vector<std::string> references;
         std::vector<std::uint64_t> times;
+
+    private:
+        const Horo::ErrorCodeDescriptor &failure_;
     };
 }  // namespace
 
@@ -78,6 +84,20 @@ TEST_CASE("Model provider registry is inert and feature admission is explicit", 
     const auto outcome = AdmitModelRequest(request, onlyStreaming);
     REQUIRE_FALSE(outcome.Succeeded());
     REQUIRE(outcome.error->code == ModelErrorCode::UnsupportedCapability);
+}
+
+TEST_CASE("Provider admission bounds tool result IDs before serialization", "[agent][model][provider-budget]") {
+    auto request = Request("normal");
+    request.requiredFeatures.bits |= static_cast<std::uint32_t>(ModelFeature::Tools);
+    const std::string callId(256, 'a');
+    request.messages.push_back({ModelRole::Assistant, "", "", {{callId, "inspect", "{}"}}});
+    request.messages.push_back({ModelRole::Tool, "result", callId});
+    REQUIRE(AdmitModelRequest(request, request.requiredFeatures).Succeeded());
+
+    request.messages.back().toolCallId.push_back('b');
+    const auto rejected = AdmitModelRequest(request, request.requiredFeatures);
+    REQUIRE(rejected.error);
+    CHECK(rejected.error->code == ModelErrorCode::InvalidRequest);
 }
 
 TEST_CASE("Real local and cloud HTTP adapters satisfy one streaming contract", "[agent][model][http]") {
@@ -125,6 +145,46 @@ TEST_CASE("OpenAI adapter accepts SSE data fields without optional spaces and wi
     REQUIRE(events[3].kind == ModelEventKind::Completed);
 }
 
+TEST_CASE("Ollama accepts its final record with empty separators and rejects later data", "[agent][model][http]") {
+    const auto [model, valid] = GENERATE(Catch::Generators::table<const char *, bool>({
+        {"local-final-record", true},
+        {"local-trailing-content", false},
+        {"local-duplicate-final", false},
+    }));
+    CAPTURE(model);
+    auto provider = Create(false);
+    std::vector<ModelEvent> events;
+    const auto outcome = provider->Stream(Request(model), [&](const ModelEvent &event) {
+        events.push_back(event);
+        return true;
+    }, {});
+    REQUIRE(events.size() >= 2);
+    CHECK(events[0].kind == ModelEventKind::TextDelta);
+    CHECK(events[0].text == "Before completion");
+    CHECK(events[1].kind == ModelEventKind::TextDelta);
+    CHECK(events[1].text == " and final text");
+    if (valid) {
+        REQUIRE(outcome.Succeeded());
+        REQUIRE(events.size() == 4);
+        CHECK(events[2].kind == ModelEventKind::Usage);
+        CHECK(events[2].usage.inputTokens == 7);
+        CHECK(events[2].usage.outputTokens == 2);
+        CHECK(events[3].kind == ModelEventKind::Completed);
+    } else {
+        CHECK(events.size() == 2);
+        CHECK_FALSE(outcome.Succeeded());
+        if (outcome.error)
+            CHECK(outcome.error->code == ModelErrorCode::Protocol);
+
+        AgentTurnRuntime runtime;
+        const auto turn = runtime.Run(*provider, nullptr, 1, Request(model), {}, {});
+        CHECK(turn.status == AgentTurnStatus::ProviderFailed);
+        CHECK(turn.providerError == ModelErrorCode::Protocol);
+        CHECK(turn.messages.empty());
+        CHECK_FALSE(turn.finalUsage);
+    }
+}
+
 TEST_CASE("Real adapters assemble tool intents without executing them", "[agent][model][http]") {
     for (const bool cloud : {false, true}) {
         DYNAMIC_SECTION((cloud ? "cloud" : "local")) {
@@ -147,6 +207,109 @@ TEST_CASE("Real adapters assemble tool intents without executing them", "[agent]
             REQUIRE(events[2].kind == ModelEventKind::Completed);
         }
     }
+}
+
+TEST_CASE("Ollama output limit cannot complete a partial reply", "[agent][model][http]") {
+    auto provider = Create(false);
+    std::vector<ModelEvent> events;
+    const auto outcome = provider->Stream(Request("local-output-limit"), [&](const ModelEvent &event) {
+        events.push_back(event);
+        return true;
+    }, {});
+    REQUIRE(outcome.error);
+    CHECK(outcome.error->code == ModelErrorCode::Protocol);
+    CHECK(outcome.error->message.find("output limit") != std::string::npos);
+    REQUIRE(events.size() == 1);
+    CHECK(events.front().kind == ModelEventKind::TextDelta);
+    CHECK(events.front().text == "Partial answer");
+
+    AgentTurnRuntime runtime;
+    const auto turn = runtime.Run(*provider, nullptr, 1, Request("local-output-limit"), {});
+    CHECK(turn.status == AgentTurnStatus::ProviderFailed);
+    CHECK(turn.messages.empty());
+    CHECK_FALSE(turn.finalUsage);
+}
+
+TEST_CASE("An incomplete local tool batch withholds the entire scene plan before inspection", "[agent][model][http][plan]") {
+    const auto [model, expected] = GENERATE(Catch::Generators::table<const char *, ModelErrorCode>({
+        {"local-scene-plan-malformed", ModelErrorCode::Protocol},
+        {"local-scene-plan-truncated", ModelErrorCode::Protocol},
+        {"local-scene-plan-load", ModelErrorCode::Unavailable},
+        {"local-scene-plan-unload", ModelErrorCode::Unavailable},
+    }));
+    CAPTURE(model);
+    auto provider = Create(false);
+    auto request = Request(model);
+    request.requiredFeatures.bits |= static_cast<std::uint32_t>(ModelFeature::Tools);
+    request.tools = {{"scene.propose_edits", "Review scene edits", R"({"type":"object"})"}};
+    AgentTurnRuntime runtime;
+    std::size_t inspections{};
+    const AgentPlanToolValidator inspect = [&](const ModelToolIntent &intent) {
+        ++inspections;
+        CHECK(intent.name == "scene.propose_edits");
+        return AgentPlanToolInspection{AgentTurnStatus::Completed, AgentPlannedTool{AgentPlannedEffect::Presentation}};
+    };
+    const auto rejected = runtime.Plan(*provider, 1, request, {}, inspect);
+    CHECK(rejected.status == AgentTurnStatus::ProviderFailed);
+    CHECK(rejected.providerError == expected);
+    CHECK_FALSE(rejected.draft);
+    CHECK(rejected.tools.empty());
+    CHECK(inspections == 0);
+
+    request.model = "local-scene-plan";
+    const auto retry = runtime.Plan(*provider, 2, request, {}, inspect);
+    REQUIRE(retry.status == AgentTurnStatus::Completed);
+    REQUIRE(retry.draft);
+    REQUIRE(retry.draft->toolIntents.size() == 1);
+    CHECK(retry.draft->toolIntents.front().callId == "edit-1");
+    CHECK(retry.tools.size() == 1);
+    CHECK(inspections == 1);
+}
+
+TEST_CASE("Local tool batches reject ambiguous replies before delivery and recover after cancellation", "[agent][model][http]") {
+    auto provider = Create(false);
+    auto request = Request("local-tool-pair");
+    request.requiredFeatures.bits |= static_cast<std::uint32_t>(ModelFeature::Tools);
+    request.tools = {{"scene_query", "Read scene", R"({"type":"object","properties":{}})"}};
+    std::vector<ModelEvent> events;
+    std::stop_source stop;
+    auto expected = ModelErrorCode::Protocol;
+    SECTION("a malformed second call withholds the first intent") {
+        request.model = "local-tool-invalid";
+    }
+    SECTION("the second call fits the transport record but exceeds the tool argument budget") {
+        request.model = "local-tool-oversized";
+    }
+    SECTION("a repeated call ID cannot identify two results") {
+        request.model = "local-tool-duplicate";
+    }
+    SECTION("cancelling after the first validated intent suppresses later events") {
+        expected = ModelErrorCode::Cancelled;
+    }
+    const auto outcome = provider->Stream(request, [&](const ModelEvent &event) {
+        events.push_back(event);
+        if (expected == ModelErrorCode::Cancelled)
+            stop.request_stop();
+        return true;
+    }, stop.get_token());
+    REQUIRE(outcome.error);
+    CHECK(outcome.error->code == expected);
+    CHECK(events.size() == (expected == ModelErrorCode::Cancelled ? 1U : 0U));
+
+    events.clear();
+    request.model = "local-tool-pair";
+    const auto retry = provider->Stream(request, [&](const ModelEvent &event) {
+        events.push_back(event);
+        return true;
+    }, {});
+    REQUIRE(retry.Succeeded());
+    REQUIRE(events.size() == 4);
+    CHECK(events[0].kind == ModelEventKind::ToolIntent);
+    CHECK(events[0].tool.callId == "call-1");
+    CHECK(events[1].kind == ModelEventKind::ToolIntent);
+    CHECK(events[1].tool.callId == "call-2");
+    CHECK(events[2].kind == ModelEventKind::Usage);
+    CHECK(events[3].kind == ModelEventKind::Completed);
 }
 
 TEST_CASE("Real adapters carry the assistant intent and tool result into the next request", "[agent][model][http]") {
@@ -286,6 +449,16 @@ TEST_CASE("Local tool results require an exact pending assistant intent", "[agen
     REQUIRE(outcome.error.has_value());
     CHECK(outcome.error->code == ModelErrorCode::InvalidRequest);
     CHECK_FALSE(outcome.error->httpStatus.has_value());
+}
+
+TEST_CASE("Local model discovery returns a bounded list of distinct usable names", "[agent][model][http]") {
+    const auto provider = CreateOllamaModelProvider({.endpoint = Endpoint() + "/inventory"});
+    const auto discovery = provider->Discover({});
+    REQUIRE(discovery.outcome.Succeeded());
+    REQUIRE(discovery.models.size() == 64);
+    CHECK(discovery.models.front().id == "normal");
+    for (std::size_t index = 1; index < discovery.models.size(); ++index)
+        CHECK(discovery.models[index].id == "model-" + std::to_string(index - 1));
 }
 
 TEST_CASE("Local inference distinguishes a stopped service and a loading model", "[agent][model][http]") {
@@ -526,6 +699,19 @@ TEST_CASE("Typed cloud credential lookup requires HTTPS and an opaque reference"
         CHECK(stream.error->code == ModelErrorCode::InvalidRequest);
         CHECK(credentials->references.empty());
     }
+    SECTION("malformed HTTPS routes are rejected before accessing the secure provider") {
+        using namespace std::string_literals;
+        const auto endpoint = GENERATE("https://provider.invalid\0/path"s, "https:///provider.invalid"s,
+                                       "https://provider.invalid/private path"s, "https://provider.invalid/\npath"s);
+        auto provider = CreateOpenAIModelProviderWithCredentials({endpoint, reference}, credentials);
+        const auto discovery = provider->Discover({});
+        const auto stream = provider->Stream(Request("normal"), sink, {});
+        REQUIRE(discovery.outcome.error);
+        REQUIRE(stream.error);
+        CHECK(discovery.outcome.error->code == ModelErrorCode::InvalidRequest);
+        CHECK(stream.error->code == ModelErrorCode::InvalidRequest);
+        CHECK(credentials->references.empty());
+    }
     SECTION("malformed references never reach the secure provider") {
         auto provider = CreateOpenAIModelProviderWithCredentials({"https://provider.invalid", "malformed"}, credentials);
         const auto discovery = provider->Discover({});
@@ -534,7 +720,9 @@ TEST_CASE("Typed cloud credential lookup requires HTTPS and an opaque reference"
         CHECK(credentials->references.empty());
     }
     SECTION("a typed rejection is redacted and resolved once for each operation") {
-        auto provider = CreateOpenAIModelProviderWithCredentials({"https://provider.invalid", reference}, credentials);
+        const auto *failure = GENERATE(&Horo::SecurityErrors::CredentialRevoked, &Horo::SecurityErrors::CredentialExpired);
+        auto typedCredentials = std::make_shared<UnavailableCredentialProvider>(*failure);
+        auto provider = CreateOpenAIModelProviderWithCredentials({"https://provider.invalid", reference}, typedCredentials);
         const auto discovery = provider->Discover({});
         const auto generation = provider->Stream(Request("normal"), sink, {});
         REQUIRE(discovery.outcome.error);
@@ -543,10 +731,34 @@ TEST_CASE("Typed cloud credential lookup requires HTTPS and an opaque reference"
         CHECK(generation.error->code == ModelErrorCode::CredentialUnavailable);
         CHECK(discovery.outcome.error->message.find("private vault detail") == std::string::npos);
         CHECK(generation.error->message.find("private vault detail") == std::string::npos);
-        CHECK(credentials->references == std::vector{reference, reference});
-        REQUIRE(credentials->times.size() == 2);
-        CHECK(credentials->times[1] >= credentials->times[0]);
+        CHECK(typedCredentials->references == std::vector{reference, reference});
+        REQUIRE(typedCredentials->times.size() == 2);
+        CHECK(typedCredentials->times[1] >= typedCredentials->times[0]);
     }
+}
+
+TEST_CASE("Cancellation during cloud credential lookup wins over the lookup result", "[agent][model][credentials]") {
+    std::stop_source operation;
+    const auto lookup = GENERATE(std::optional<std::string>{}, std::optional<std::string>{"fixture-token"});
+    auto provider = CreateOpenAIModelProvider({"https://provider.invalid", "opaque-ref"}, [&](std::string_view) {
+        operation.request_stop();
+        return lookup;
+    });
+
+    SECTION("discovery") {
+        const auto discovery = provider->Discover(operation.get_token());
+        REQUIRE(discovery.outcome.error);
+        CHECK(discovery.outcome.error->code == ModelErrorCode::Cancelled);
+    }
+    SECTION("generation") {
+        const auto outcome = provider->Stream(Request("normal"), [](const ModelEvent &) {
+            FAIL("A cancelled credential lookup cannot deliver model events");
+            return false;
+        }, operation.get_token());
+        REQUIRE(outcome.error);
+        CHECK(outcome.error->code == ModelErrorCode::Cancelled);
+    }
+    CHECK(operation.stop_requested());
 }
 
 TEST_CASE("Real adapters reject unconfirmed tool support before network dispatch", "[agent][model]") {

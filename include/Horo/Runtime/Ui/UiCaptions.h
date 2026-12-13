@@ -171,7 +171,9 @@ namespace Horo::Runtime::Ui {
          */
         void BeginFrame(std::uint64_t tick) noexcept;
         /** @brief Consumes a bounded prefix from one independently owned producer queue.
-         * @param queue Semantic or audio-only producer queue with the current session.
+         * @param queue Semantic or audio-only producer queue.
+         * @details Queues staged for a future session remain untouched until activation. Draining a retired
+         * session discards its stale cues without changing the current session's replay window.
          * @return Number dropped because active capacity was exhausted.
          */
         [[nodiscard]] std::size_t Drain(CaptionCueQueue &queue) noexcept;

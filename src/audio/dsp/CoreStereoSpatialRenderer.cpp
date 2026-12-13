@@ -1,6 +1,8 @@
 #include "Horo/Audio/CoreStereoSpatialRenderer.h"
 
 #include "Horo/Audio/AudioErrors.h"
+#include "Horo/Audio/SpatialVoiceDebug.h"
+#include "Horo/Audio/SpeakerLayoutConverter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +12,20 @@
 
 namespace Horo::Audio {
     namespace {
+        /** @brief Use identical identity and motion boundaries for updates and control-only overlays. */
+        SpatialVoiceContinuity Continuity(const AudioSpatialSource &source, const AudioSpatialListener *listener,
+                                          const AudioSpatialIdentity &priorSource, const AudioSpatialIdentity &priorListener,
+                                          const std::uint64_t sourceRevision, const std::uint64_t listenerRevision) noexcept {
+            using enum SpatialVoiceContinuity;
+            if (source.identity != priorSource || (listener ? listener->identity : AudioSpatialIdentity{}) != priorListener)
+                return Rebound;
+            if (source.motion.discontinuous || source.motion.discontinuityRevision != sourceRevision)
+                return Teleport;
+            if (listener && (listener->motion.discontinuous || listener->motion.discontinuityRevision != listenerRevision))
+                return Teleport;
+            return Continuous;
+        }
+
         /** @brief Stop conversion on terminal/rejected progress or when the admitted input is exhausted. */
         bool ConversionFinished(const AudioResamplerProgress &progress, const bool inputExhausted) noexcept {
             using enum AudioResamplerStatus;
@@ -188,7 +204,8 @@ namespace Horo::Audio {
             }
             return Result<AudioStereoSpatialTarget>::Success(target);
         }
-        if (!listener || !ValidMotion(source.motion) || !ValidMotion(listener->motion) || !ValidSettings(settings))
+        if (!listener || source.identity.context != listener->identity.context || !ValidMotion(source.motion) ||
+            !ValidMotion(listener->motion) || !ValidSettings(settings))
             return Result<AudioStereoSpatialTarget>::Failure(MakeError(AudioErrors::ResamplerInvalid));
         const auto separation = Separate(source.motion.current.position, listener->motion.current.position);
         const auto right = listener->motion.current.orientation.Rotate({1.0F, 0.0F, 0.0F});
@@ -211,18 +228,13 @@ namespace Horo::Audio {
     /** @copydoc CoreStereoSpatialRenderer::Create */
     Result<CoreStereoSpatialRenderer> CoreStereoSpatialRenderer::Create(const AudioResamplerDescriptor &descriptor,
                                                                         const std::uint64_t maximumCoefficientBytes) {
-        if (descriptor.stage != AudioResamplerStage::ClipToMix || descriptor.quality != AudioResamplerQuality::Linear ||
-            (descriptor.channels != 1 && descriptor.channels != 2) || descriptor.pitch != 1.0 || descriptor.playbackSpeed != 1.0)
-            return Result<CoreStereoSpatialRenderer>::Failure(MakeError(AudioErrors::ResamplerInvalid));
-        const AudioResamplerBudget budget{2ULL * descriptor.channels * descriptor.maximumOutputFrames,
-                                          2ULL * descriptor.channels * sizeof(float), 1};
-        auto plan = AudioResamplerPlan::Prepare(descriptor, budget);
+        const SpatialVoiceRequest request{.requested = CoreStereoProviderId(),
+                                          .input = descriptor.channels == 1 ? AudioSpeakerPreset::Mono : AudioSpeakerPreset::Stereo,
+                                          .conversion = descriptor};
+        const auto plan = SpatialVoicePlan::Preflight(request);
         if (plan.HasError())
             return Result<CoreStereoSpatialRenderer>::Failure(plan.ErrorValue());
-        auto converter = AudioResampler::Create(plan.Value(), maximumCoefficientBytes);
-        if (converter.HasError())
-            return Result<CoreStereoSpatialRenderer>::Failure(converter.ErrorValue());
-        return Result<CoreStereoSpatialRenderer>::Success(CoreStereoSpatialRenderer{std::move(converter).Value(), descriptor});
+        return plan.Value().Prepare(maximumCoefficientBytes);
     }
 
     /** @copydoc CoreStereoSpatialRenderer::CoreStereoSpatialRenderer */
@@ -245,9 +257,9 @@ namespace Horo::Audio {
         AudioSpatialSource copied = source;
         const AudioSpatialIdentity listenerIdentity = threeD ? listener->identity : AudioSpatialIdentity{};
         const std::uint64_t listenerRevision = threeD ? listener->motion.discontinuityRevision : 0;
-        const bool changedIdentity = !initialized_ || source.identity != source_ || listenerIdentity != listener_;
-        const bool teleport = source.motion.discontinuous || (threeD && listener->motion.discontinuous) ||
-                              source.motion.discontinuityRevision != sourceRevision_ || listenerRevision != listenerRevision_;
+        const auto continuity = Continuity(source, threeD ? listener : nullptr, source_, listener_, sourceRevision_, listenerRevision_);
+        const bool changedIdentity = !initialized_ || continuity == SpatialVoiceContinuity::Rebound;
+        const bool teleport = continuity == SpatialVoiceContinuity::Teleport;
         if (teleport || changedIdentity)
             copied.motion.discontinuous = true;
         auto prepared = PrepareAudioStereoSpatialTarget(copied, threeD ? listener : nullptr, settings, descriptor_.channels);
@@ -332,6 +344,26 @@ namespace Horo::Audio {
         return 1;
     }
 
+    /** @copydoc CoreStereoSpatialRenderer::ProcessSpatial */
+    SpatialVoiceResult CoreStereoSpatialRenderer::ProcessSpatial(const AudioResamplerInput input,
+                                                                  const AudioResamplerOutput output) noexcept {
+        SpatialVoiceResult result{.progress = Process(input, output)};
+        // Process can reject inert owners before inspecting caller storage. Never clear an unchecked range.
+        if (result.progress.status == AudioResamplerStatus::InvalidBuffer ||
+            (result.progress.status == AudioResamplerStatus::InvalidState && !ValidBuffers(input, output, descriptor_, *this)))
+            return {.fault = SpatialVoiceFault::InvalidBuffer, .progress = {.status = AudioResamplerStatus::InvalidBuffer}};
+
+        if (result.progress.status == AudioResamplerStatus::InvalidState)
+            result.fault = SpatialVoiceFault::InvalidState;
+        else if (result.progress.sanitizedSamples != 0)
+            result.fault = SpatialVoiceFault::NonFiniteSignal;
+
+        const auto prefix = result.fault == SpatialVoiceFault::None ? result.progress.produced : 0U;
+        for (auto plane : output.planes)
+            std::ranges::fill(plane.subspan(prefix, output.capacity - prefix), 0.0F);
+        return result;
+    }
+
     /** @copydoc CoreStereoSpatialRenderer::Process */
     AudioResamplerProgress CoreStereoSpatialRenderer::Process(const AudioResamplerInput input, const AudioResamplerOutput output) noexcept {
         using enum AudioResamplerStatus;
@@ -363,5 +395,88 @@ namespace Horo::Audio {
             }
         }
         return progress;
+    }
+
+    namespace {
+        /** @brief Resolve exactly one complete identity without retaining a frame view. */
+        template <typename Entry>
+        const Entry *UniqueSpatialEntry(const std::span<const Entry> entries, const AudioSpatialIdentity &identity) noexcept {
+            const Entry *match{};
+            for (const auto &entry : entries) {
+                if (entry.identity != identity)
+                    continue;
+                if (match)
+                    return nullptr;
+                match = &entry;
+            }
+            return match;
+        }
+
+        /** @brief Reject oversized prefixes before constructing a frame span. */
+        bool ValidDebugFrame(const AudioSpatialFrame &frame, const SpatialVoiceDebugRequest &request,
+                             const SpatialVoiceDebugSnapshot *previous) noexcept {
+            if (frame.sequence == 0 || frame.sourceCount > frame.sources.size() || frame.listenerCount > frame.listeners.size())
+                return false;
+            if (!request.source.IsValid() || !request.listener.IsValid() || request.source.context != frame.context ||
+                request.listener.context != frame.context)
+                return false;
+            return !previous || (previous->sequence < frame.sequence && previous->request.source.context == frame.context &&
+                                 previous->request.listener.context == frame.context);
+        }
+
+        /** @brief Validate the actual post-provider mapping and pitch-adjusted rate without activating a voice. */
+        Result<void> ValidateDebugOutput(const SpatialVoiceDebugSnapshot &snapshot) {
+            auto conversion = snapshot.provider.conversion;
+            conversion.pitch = snapshot.target.pitch;
+            const auto pitch = AudioResamplerPlan::Prepare(conversion, {2ULL * conversion.channels * conversion.maximumOutputFrames,
+                                                                        2ULL * conversion.channels * sizeof(float),
+                                                                        snapshot.provider.lookAheadFrames});
+            if (pitch.HasError())
+                return Result<void>::Failure(pitch.ErrorValue());
+            const auto providerLayout = MakeAudioSpeakerLayout(SpatialVoiceDescriptor::Output);
+            const auto mapping = SpeakerLayoutConverter::Create({conversion.outputRate, providerLayout},
+                                                                {conversion.outputRate, MakeAudioSpeakerLayout(snapshot.request.output)});
+            if (mapping.HasError())
+                return Result<void>::Failure(mapping.ErrorValue());
+            return Result<void>::Success();
+        }
+    }  // namespace
+
+    /** @copydoc ExtractSpatialVoiceDebug */
+    Result<SpatialVoiceDebugSnapshot> ExtractSpatialVoiceDebug(const AudioSpatialFrame &frame, const SpatialVoiceDebugRequest &request,
+                                                              const SpatialVoicePlan &plan, const SpatialVoiceDebugSnapshot *previous) {
+        using Evidence = Result<SpatialVoiceDebugSnapshot>;
+        if (!ValidDebugFrame(frame, request, previous))
+            return Evidence::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
+        const auto *source = UniqueSpatialEntry(frame.Sources(), request.source);
+        const auto *listener = UniqueSpatialEntry(frame.Listeners(), request.listener);
+        if (!source || !listener)
+            return Evidence::Failure(MakeError(AudioErrors::HandleStale));
+        if (source->playback.spatialMode != AudioSpatialMode::ThreeD || request.settings.smoothingFrames > MaximumAudioCallbackFrames)
+            return Evidence::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
+
+        SpatialVoiceDebugSnapshot snapshot{.sequence = frame.sequence,
+                                           .request = request,
+                                           .provider = plan.Descriptor(),
+                                           .sourcePose = source->motion.current,
+                                           .listenerPose = listener->motion.current,
+                                           .sourceRevision = source->motion.discontinuityRevision,
+                                           .listenerRevision = listener->motion.discontinuityRevision};
+        if (previous)
+            snapshot.continuity = Continuity(*source, listener, previous->request.source, previous->request.listener,
+                                             previous->sourceRevision, previous->listenerRevision);
+        auto copied = *source;
+        copied.motion.discontinuous = snapshot.continuity != SpatialVoiceContinuity::Continuous;
+        const auto target = PrepareAudioStereoSpatialTarget(copied, listener, request.settings, snapshot.provider.conversion.channels);
+        if (target.HasError())
+            return Evidence::Failure(target.ErrorValue());
+        snapshot.target = target.Value();
+        if (const auto valid = ValidateDebugOutput(snapshot); valid.HasError())
+            return Evidence::Failure(valid.ErrorValue());
+        const auto separation = Separate(snapshot.sourcePose.position, snapshot.listenerPose.position);
+        snapshot.distanceMetres = separation.distance;
+        snapshot.distanceGain = DistanceGain(separation.distance, request.settings);
+        snapshot.directivityGain = ConeGain(*source, separation, request.settings);
+        return Evidence::Success(snapshot);
     }
 }  // namespace Horo::Audio

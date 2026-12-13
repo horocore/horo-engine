@@ -1,3 +1,4 @@
+#include "Horo/Accessibility/VisualAccessibility.h"
 #include "Horo/Gameplay/BehaviorRuntime.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 
@@ -5,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_vector.hpp>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -32,6 +34,8 @@ namespace {
         std::function<void()> onFactory;
         std::function<void()> onCreate;
         std::function<void()> onEnable;
+        std::function<void(const BehaviorContext &)> onFixed;
+        std::function<void(const BehaviorContext &)> onPresentation;
     };
 
     class RecordingBehavior final : public IBehaviorInstance {
@@ -68,6 +72,8 @@ namespace {
 
         void OnFixedUpdate(BehaviorContext &context, FixedDeltaTime) override {
             recorder_->calls.emplace_back("fixed");
+            if (recorder_->onFixed)
+                recorder_->onFixed(context);
             const auto input = context.InputActions();
             if (!input.empty() && input.front().down) {
                 auto transform = context.LocalTransform();
@@ -82,8 +88,10 @@ namespace {
             }
         }
 
-        void OnPresentationUpdate(BehaviorContext &, FrameDeltaTime) override {
+        void OnPresentationUpdate(BehaviorContext &context, FrameDeltaTime) override {
             recorder_->calls.emplace_back("presentation");
+            if (recorder_->onPresentation)
+                recorder_->onPresentation(context);
         }
 
         void OnDisable(BehaviorContext &) override {
@@ -152,6 +160,148 @@ namespace {
         return std::move(definition).Value();
     }
 }  // namespace
+
+TEST_CASE("Gameplay withholds malformed color preferences until a valid dispatch", "[gameplay][accessibility]") {
+    using Accessibility::ColorblindMode;
+    struct Query final : Accessibility::IColorAccessibilityQuery {
+        ColorblindMode mode{ColorblindMode::CustomMatrix};
+        float severity{1.0F};
+
+        ColorblindMode GetActiveColorblindMode() const noexcept override {
+            return mode;
+        }
+        float GetColorblindSeverity() const noexcept override {
+            return severity;
+        }
+        bool IsHighContrastEnabled() const noexcept override {
+            return true;
+        }
+    } query;
+    Recorder recorder;
+    auto registry = Registry(recorder);
+    auto scene = RuntimeScene::Create(Definition(), SceneRuntimeId{12});
+    REQUIRE(scene.HasValue());
+    auto runtime = BehaviorRuntime::Create(*scene.Value(), registry);
+    REQUIRE(runtime.HasValue());
+    std::vector<bool> observed;
+    recorder.onFixed = recorder.onPresentation = [&](const BehaviorContext &context) {
+        const auto *color = context.ColorAccessibility();
+        observed.push_back(color != nullptr);
+    };
+    const auto dispatch = [&] {
+        REQUIRE(runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, nullptr, &query).HasValue());
+        runtime.Value()->PresentationUpdate(FrameDeltaTime{}, &query);
+    };
+    dispatch();
+    SECTION("unknown mode") {
+        query.mode = static_cast<ColorblindMode>(255);
+    }
+    SECTION("nonfinite severity") {
+        query.severity = std::numeric_limits<float>::quiet_NaN();
+    }
+    SECTION("out-of-range severity") {
+        query.severity = 1.01F;
+    }
+    dispatch();
+    query.mode = ColorblindMode::None;
+    query.severity = 0.0F;
+    dispatch();
+    CHECK(observed == std::vector<bool>{true, true, false, false, true, true});
+}
+
+TEST_CASE("Invalid host assist preferences are withheld as a unit for one fixed tick", "[gameplay][accessibility]") {
+    Recorder recorder;
+    auto registry = Registry(recorder, true);
+    auto scene = RuntimeScene::Create(Definition(2), SceneRuntimeId{12});
+    REQUIRE(scene.HasValue());
+    auto runtime = BehaviorRuntime::Create(*scene.Value(), registry);
+    REQUIRE(runtime.HasValue());
+    constexpr GameplayAssistPreferences limits{1.0F, true, 1.0F, 10.0F, true, 60.0F, 10.0F};
+    auto preferences = limits;
+    SECTION("invalid aim") {
+        preferences.aimAssist = std::numeric_limits<float>::quiet_NaN();
+    }
+    SECTION("negative reduction") {
+        preferences.aggressionReduction = -0.01F;
+    }
+    SECTION("faster reaction") {
+        preferences.reactionTimeMultiplier = 0.99F;
+    }
+    SECTION("unbounded invulnerability") {
+        preferences.postHitInvulnerabilitySeconds = std::numeric_limits<float>::infinity();
+    }
+    SECTION("excessive damage") {
+        preferences.damageMultiplier = 10.01F;
+    }
+    std::vector<bool> present;
+    recorder.onFixed = [&](const BehaviorContext &context) {
+        present.push_back(context.AssistPreferences().has_value());
+        preferences = limits;
+    };
+    const auto update = [&] { return runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, &preferences); };
+    REQUIRE(update().HasValue());
+    REQUIRE(update().HasValue());
+    CHECK(present == std::vector<bool>{false, false, true, true});
+}
+
+TEST_CASE("Gameplay assist changes during a callback reach every behavior on the next tick", "[gameplay][accessibility]") {
+    Recorder recorder;
+    auto registry = Registry(recorder, true);
+    auto scene = RuntimeScene::Create(Definition(2), SceneRuntimeId{12});
+    REQUIRE(scene.HasValue());
+    auto runtime = BehaviorRuntime::Create(*scene.Value(), registry);
+    REQUIRE(runtime.HasValue());
+
+    GameplayAssistPreferences hostPreferences{.reactionTimeMultiplier = 2.0F};
+    std::vector<float> observed;
+    recorder.onFixed = [&](const BehaviorContext &context) {
+        const auto before = context.AssistPreferences();
+        REQUIRE(before.has_value());
+        observed.push_back(before->reactionTimeMultiplier);
+        hostPreferences.reactionTimeMultiplier = 3.0F;
+        CHECK(context.AssistPreferences().value().reactionTimeMultiplier == before->reactionTimeMultiplier);
+    };
+
+    REQUIRE(runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, &hostPreferences).HasValue());
+    REQUIRE(runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, &hostPreferences).HasValue());
+    CHECK(observed == std::vector<float>{2.0F, 2.0F, 3.0F, 3.0F});
+
+    recorder.onFixed = [](const BehaviorContext &context) {
+        CHECK_FALSE(context.AssistPreferences().has_value());
+    };
+    REQUIRE(runtime.Value()->FixedUpdate({}, FixedDeltaTime{}).HasValue());
+}
+
+TEST_CASE("Gameplay assist changes cannot start a second fixed dispatch from a behavior callback",
+          "[gameplay][accessibility][fixed]") {
+    Recorder recorder;
+    auto registry = Registry(recorder, true);
+    auto scene = RuntimeScene::Create(Definition(2), SceneRuntimeId{12});
+    REQUIRE(scene.HasValue());
+    auto runtime = BehaviorRuntime::Create(*scene.Value(), registry);
+    REQUIRE(runtime.HasValue());
+    GameplayAssistPreferences preferences{.reactionTimeMultiplier = 2.0F};
+    const auto update = [&] { return runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, &preferences); };
+    std::vector<float> observed;
+    recorder.onFixed = [&](const BehaviorContext &context) {
+        observed.push_back(context.AssistPreferences().value().reactionTimeMultiplier);
+        if (observed.size() == 1) {
+            preferences.reactionTimeMultiplier = 3.0F;
+            CHECK(update().HasError());
+        }
+    };
+    REQUIRE(update().HasValue());
+    CHECK(observed == std::vector<float>{2.0F, 2.0F});
+    SECTION("Normal next tick") {}
+    SECTION("A failed callback releases the dispatch guard") {
+        const auto observer = recorder.onFixed;
+        recorder.onFixed = [](const BehaviorContext &) { throw std::runtime_error{"fixed callback interrupted"}; };
+        REQUIRE_THROWS_AS(update(), std::runtime_error);
+        recorder.onFixed = observer;
+    }
+    REQUIRE(update().HasValue());
+    CHECK(observed == std::vector<float>{2.0F, 2.0F, 3.0F, 3.0F});
+}
 
 TEST_CASE("Gameplay group preparation never constructs callbacks and preserves the existing runner", "[prefab][gameplay]") {
     Recorder recorder;

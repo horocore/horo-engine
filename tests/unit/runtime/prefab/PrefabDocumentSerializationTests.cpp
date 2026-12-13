@@ -219,6 +219,30 @@ namespace Horo::Prefab {
         REQUIRE(parsed.Data().objects.front().behaviors.back().fields.size() == 8);
     }
 
+    TEST_CASE("Prefab source preserves signed behavior integer limits and rejects overflow", "[unit][prefab][serialization]") {
+        auto data = CanonicalData();
+        constexpr auto minimum = std::numeric_limits<std::int64_t>::min();
+        constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
+        data.objects.front().behaviors.front().fields = {{.name = "maximum", .value = maximum}, {.name = "minimum", .value = minimum}};
+        const auto encoded = SerializeDocument(std::move(data));
+        REQUIRE(encoded.HasValue());
+
+        for (const std::string_view invalid : {"9223372036854775808", "18446744073709551615", "-9223372036854775809"}) {
+            CAPTURE(invalid);
+            const auto malformed = ReplaceFirst(encoded.Value(), std::to_string(maximum), invalid);
+            REQUIRE_FALSE(malformed.empty());
+            const auto rejected = PrefabDocument::Parse(malformed, Limits());
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::DocumentInvalid.code.Value());
+        }
+
+        const auto restored = PrefabDocument::Parse(encoded.Value(), Limits());
+        REQUIRE(restored.HasValue());
+        const auto roundTrip = restored.Value().SerializeCanonical();
+        REQUIRE(roundTrip.HasValue());
+        CHECK(roundTrip.Value() == encoded.Value());
+    }
+
     TEST_CASE("Prefab nested composition serializes and parses as typed AssetId data", "[unit][prefab][serialization]") {
         PrefabDocumentData data = CanonicalData();
         const NestedPrefabPlacement first{.placementLocalId = {7},
@@ -240,6 +264,36 @@ namespace Horo::Prefab {
         const auto parsed = ParsedDocument(std::move(data));
         REQUIRE(parsed.Data().composition.has_value());
         CHECK(parsed.Data().composition->nestedPlacements == std::vector{first, second});
+    }
+
+    TEST_CASE("Nested prefab placements round-trip at the exact dynamic source payload limit", "[unit][prefab][serialization]") {
+        const auto child = PrefabAssetReference::Create(Asset(2)).Value();
+        const PrefabComposition composition{
+            .nestedPlacements = {{.placementLocalId = {7}, .sourcePrefab = child, .authoredAgainst = Revision()},
+                                 {.placementLocalId = {9}, .sourcePrefab = child, .authoredAgainst = Revision()}}};
+        const PrefabDocumentData data{.projectVersion = kProjectVersion,
+                                      .assetId = Asset(1),
+                                      .objects = {Root()},
+                                      .composition = composition,
+                                      .referencedAssets = {child.Asset()}};
+        PrefabProjectPolicy policy;
+        policy.maximumSourcePayloadBytes = data.objects.front().name.size() + child.Asset().Bytes().size();
+        const auto exact = PrefabLimitProfile::Create(policy).Value();
+        const auto document = PrefabDocument::Create(data, exact);
+        REQUIRE(document.HasValue());
+        const auto encoded = document.Value().SerializeCanonical();
+        REQUIRE(encoded.HasValue());
+
+        --policy.maximumSourcePayloadBytes;
+        const auto lowered = PrefabLimitProfile::Create(policy).Value();
+        CHECK(document.Value().ValidateLimits(lowered).HasError());
+        const auto rejected = PrefabDocument::Parse(encoded.Value(), lowered);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == PrefabErrors::PayloadTooLarge.code.Value());
+
+        const auto restored = PrefabDocument::Parse(encoded.Value(), exact);
+        REQUIRE(restored.HasValue());
+        CHECK(restored.Value().Data() == data);
     }
 
     TEST_CASE("Prefab variant composition serializes and parses its exact parent revision", "[unit][prefab][serialization]") {

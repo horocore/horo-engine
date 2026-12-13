@@ -161,6 +161,8 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroMaterialBindingTests", "HoroMaterialBindingPublicHeaderConsumer",
     "HoroMultiviewSceneExtractionPublicHeaderConsumer",
     "HoroReplicationStateCodecTests", "HoroAudioApiTests", "HoroAudioSceneModelTests",
+    "HoroNetworkSchemaReleaseTests", "HoroNetworkSchemaReleasePublicHeaderConsumer",
+    "HoroNetworkTransportPackageTests", "HoroNetworkTransportPackagePublicHeaderConsumer",
     "HoroNetworkDebuggerTests", "HoroNetworkDebuggerPublicHeaderConsumer",
     "HoroPlayTopologyTests", "HoroPlayTopologyPublicHeaderConsumer",
     "HoroTerrainAuthoringTests", "HoroTerrainAuthoringPublicHeaderConsumer",
@@ -1395,6 +1397,24 @@ def test_shader_job_keeps_vulkan_native_commands_in_the_same_build() -> None:
     assert 'FAIL_REGULAR_EXPRESSION "Validation Error;VUID-"' in tests_cmake
 
 
+def test_network_core_workflow_keeps_the_portable_cli_profile_isolated() -> None:
+    name = "ci-network-core"
+    configuration = preset("configurePresets", name)
+    assert configuration["inherits"] == "ci-network-base"
+    assert configuration["cacheVariables"]["HORO_NETWORK_CORE_ONLY"] == "ON"
+    assert configuration["cacheVariables"]["HORO_BUILD_NETWORK_GNS"] == "OFF"
+    assert preset("buildPresets", name)["configurePreset"] == name
+    tests = preset("testPresets", name)
+    assert tests["configurePreset"] == name
+    assert tests["inherits"] == "ci-test-base"
+    assert tests["output"]["outputJUnitFile"].endswith("/ci-network-core/ctest.xml")
+    assert preset("workflowPresets", name)["steps"] == [
+        {"type": kind, "name": name} for kind in ("configure", "build", "test")
+    ]
+    assert "run: cmake --workflow --preset ci-network-core" in WORKFLOW
+    assert "run: node --test tests/javascript/network-changes.test.js" in WORKFLOW
+
+
 def test_required_checks_and_sdl_composition_are_preserved() -> None:
     assert "name: Test · ${{ matrix.name }}" in WORKFLOW
     assert "name: Linux / GCC" in WORKFLOW
@@ -1689,7 +1709,15 @@ def test_pr_bursts_bound_matrix_width_without_dropping_platforms() -> None:
     assert "max-parallel: 1" in workflow_job("shaders")
     android = (ROOT / ".github/workflows/android-package.yml").read_text(encoding="utf-8")
     assert "max-parallel: 1" in android
-    assert "profile: [qualification-debug, qualification-release, qualification-vulkan-development, qualification-openxr-development]" in android
+    profile_matrix = android.split("      matrix:\n        include:\n", 1)[1].split("    steps:", 1)[0]
+    rows = [row.split() for row in profile_matrix.split("          - profile: ")[1:]]
+    quest = "qualification-openxr-quest-development"
+    assert rows == [
+        ["qualification-openxr-quest-projection-development", "rendererSessionProbe:", "true", "frameProbe:", "true"],
+        [quest, "rendererSessionProbe:", "true"], [quest, "sessionProbe:", "true"],
+        ["qualification-debug"], ["qualification-release"], ["qualification-vulkan-development"],
+        ["qualification-openxr-development"], [quest],
+    ]
     assert preset("buildPresets", "ci-audio-release")["jobs"] == 2
     assert preset("testPresets", "ci-audio-release")["execution"]["jobs"] == 1
 

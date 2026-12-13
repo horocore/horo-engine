@@ -3,6 +3,7 @@
 #include "AgentHistorySession.h"
 #include "Horo/Foundation/JobSystem.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
@@ -198,6 +199,158 @@ namespace Horo::Agent {
         CHECK(reopened.Conversations().front().messages.back().state == MessageState::Incomplete);
     }
 
+    TEST_CASE("An empty terminal answer cannot erase the approved draft before recovery", "[unit][agent][conversation_history]") {
+        Project project;
+        AgentHistoryStartedTurn turn;
+        {
+            const auto filter = [](const AgentHistoryTextKind kind, const std::string_view text) {
+                if (kind == AgentHistoryTextKind::AssistantMessage && text == "filtered answer")
+                    return AgentHistoryTextDecision{Security::AgentDataClass::EditorContext, std::string{}};
+                return HistoryFilter(kind, text);
+            };
+            auto store = AgentConversationStore::Open(project.files, project.root, "history-project", filter);
+            const auto started = store.BeginTurn({.title = "Draft", .userText = "Prompt", .now = 1});
+            REQUIRE(started.HasValue());
+            turn = started.Value();
+            const std::array references{AgentHistoryReference{AgentHistoryReferenceKind::ToolCall, 42, 1}};
+            REQUIRE(store.Checkpoint(turn.conversation, turn.response, MessageState::Streaming, "Approved draft", references, {3, 2}, 2)
+                        .HasValue());
+            const auto before = project.Image();
+            RequireError(store.Checkpoint(turn.conversation, turn.response, MessageState::Complete, {}, {}, {}, 3),
+                         AgentHistoryErrors::Invalid);
+            RequireError(store.Checkpoint(turn.conversation, turn.response, MessageState::Complete, "filtered answer", {}, {3, 4}, 4),
+                         AgentHistoryErrors::RejectedText);
+            CHECK(project.Image() == before);
+            CHECK(store.Conversations().front().messages.back().state == MessageState::Streaming);
+        }
+        auto reopened = project.Open();
+        REQUIRE(reopened.Availability() == Availability::Recovered);
+        REQUIRE(reopened.Conversations().size() == 1);
+        const auto &conversation = reopened.Conversations().front();
+        REQUIRE(conversation.messages.size() == 2);
+        const auto &answer = conversation.messages.back();
+        CHECK(answer.id == turn.response);
+        CHECK(answer.state == MessageState::Incomplete);
+        CHECK(answer.text == "Approved draft");
+        CHECK(answer.usage.outputTokens == 2);
+        REQUIRE(answer.references.size() == 1);
+        CHECK(answer.references.front().identity == 42);
+    }
+
+    TEST_CASE("History recovery never erases an approved response when a display filter returns empty text",
+              "[unit][agent][conversation_history]") {
+        Project project;
+        AgentHistoryStartedTurn turn;
+        auto state = MessageState::Streaming;
+        std::string_view text = "Approved text";
+        bool placeholder{};
+        SECTION("an interrupted turn keeps its last approved draft") {}
+        SECTION("a completed turn keeps its approved answer") {
+            state = MessageState::Complete;
+        }
+        SECTION("a prompt without any checkpoint still recovers") {
+            text = {};
+            placeholder = true;
+        }
+        SECTION("an intentionally empty checkpoint keeps its tool reference and usage") {
+            text = {};
+        }
+        {
+            auto store = project.Open();
+            const auto started = store.BeginTurn({.title = "Checkpoint", .userText = "Prompt", .now = 1});
+            REQUIRE(started.HasValue());
+            turn = started.Value();
+            const std::array references{AgentHistoryReference{AgentHistoryReferenceKind::ToolCall, 42, 1}};
+            if (!placeholder)
+                REQUIRE(store.Checkpoint(turn.conversation, turn.response, state, text, references, {3, 2}, 2).HasValue());
+        }
+        const auto before = project.Image();
+        const auto filter = [](const AgentHistoryTextKind kind, const std::string_view visible) {
+            if (kind == AgentHistoryTextKind::AssistantMessage)
+                return AgentHistoryTextDecision{Security::AgentDataClass::EditorContext, std::string{}};
+            return HistoryFilter(kind, visible);
+        };
+        {
+            const auto opened = AgentConversationStore::Open(project.files, project.root, "history-project", filter);
+            if (text.empty()) {
+                REQUIRE(opened.Availability() == Availability::Recovered);
+            } else {
+                CHECK(opened.Availability() == Availability::Unavailable);
+                CHECK(opened.Conversations().empty());
+                CHECK(project.Image() == before);
+            }
+        }
+        const auto reopened = project.Open();
+        REQUIRE(reopened.Conversations().size() == 1);
+        const auto &conversation = reopened.Conversations().front();
+        REQUIRE(conversation.messages.size() == 2);
+        const auto &answer = conversation.messages.back();
+        CHECK(answer.id == turn.response);
+        CHECK(answer.state == (state == MessageState::Streaming ? MessageState::Incomplete : state));
+        CHECK(answer.text == text);
+        CHECK(answer.usage.outputTokens == (placeholder ? 0 : 2));
+        REQUIRE(answer.references.size() == (placeholder ? 0U : 1U));
+        if (!placeholder)
+            CHECK(answer.references.front().identity == 42);
+    }
+
+    TEST_CASE("Agent history applies the current display policy before restoring or exporting a saved exchange",
+              "[unit][agent][conversation_history]") {
+        Project project;
+        AgentHistoryStartedTurn saved;
+        {
+            auto store = project.Open();
+            const auto started = store.BeginTurn({std::nullopt, "legacy title", "legacy prompt", {}, 1});
+            REQUIRE(started.HasValue());
+            saved = started.Value();
+            const std::array references{AgentHistoryReference{AgentHistoryReferenceKind::ToolCall, 23, 7}};
+            REQUIRE(store.Checkpoint(saved.conversation, saved.response, MessageState::Streaming, "legacy draft", references, {3, 5}, 2)
+                        .HasValue());
+        }
+        const auto before = project.Image();
+        bool deny{};
+        SECTION("obsolete display text is redacted before recovering the interrupted turn") {}
+        SECTION("a rejected message leaves the original image available without publishing its text") {
+            deny = true;
+        }
+        const auto filter = [deny](const AgentHistoryTextKind kind, const std::string_view visible) -> AgentHistoryTextDecision {
+            if (visible.starts_with("legacy ")) {
+                if (deny && kind == AgentHistoryTextKind::AssistantMessage)
+                    return {Security::AgentDataClass::RawSensorData, std::nullopt};
+                return {Security::AgentDataClass::EditorContext, "[redacted]"};
+            }
+            return HistoryFilter(kind, visible);
+        };
+        auto reopened = AgentConversationStore::Open(project.files, project.root, "history-project", filter);
+        if (deny) {
+            CHECK(reopened.Availability() == Availability::Unavailable);
+            CHECK(reopened.Conversations().empty());
+            const auto denied = reopened.Export(saved.conversation);
+            RequireError(denied, AgentHistoryErrors::Unavailable);
+            CHECK(denied.ErrorValue().message == "Conversation history is unavailable.");
+            CHECK(project.Image() == before);
+            return;
+        }
+        REQUIRE(reopened.Availability() == Availability::Recovered);
+        REQUIRE(reopened.Conversations().size() == 1);
+        const auto &conversation = reopened.Conversations().front();
+        CHECK(conversation.id == saved.conversation);
+        CHECK(conversation.title == "[redacted]");
+        REQUIRE(conversation.messages.size() == 2);
+        CHECK(conversation.messages.front().text == "[redacted]");
+        const auto &response = conversation.messages.back();
+        CHECK(response.id == saved.response);
+        CHECK(response.state == MessageState::Incomplete);
+        CHECK(response.text == "[redacted]");
+        CHECK(response.usage.outputTokens == 5);
+        REQUIRE(response.references.size() == 1);
+        CHECK(response.references.front().revision == 7);
+        const auto exported = reopened.Export(saved.conversation);
+        REQUIRE(exported.HasValue());
+        CHECK(exported.Value().find("legacy ") == std::string::npos);
+        CHECK_FALSE(Contains(project.Image(), "legacy "));
+    }
+
     TEST_CASE("Agent history rejects raw inputs and enforces project and retention boundaries", "[unit][agent][conversation_history]") {
         Project project;
         const AgentHistoryLimits limits{.conversations = 1, .messagesPerConversation = 2};
@@ -308,6 +461,118 @@ namespace Horo::Agent {
         CHECK(project.Image() == image);
     }
 
+    TEST_CASE("Agent history recovers gaps between turns but rejects broken message pairs", "[unit][agent][conversation_history]") {
+        Project project;
+        {
+            auto store = project.Open();
+            const auto first = store.RecordCompleted({.title = "Keep", .userText = "First", .now = 1}, {"Done", {}});
+            REQUIRE(first.HasValue());
+            const auto removed = store.RecordCompleted({.title = "Other", .userText = "Second", .now = 2}, {"Done", {}});
+            REQUIRE(removed.HasValue());
+            REQUIRE(store.Delete(removed.Value().conversation).HasValue());
+            const auto pending = store.BeginTurn(first.Value().conversation, "Third", {}, 3);
+            REQUIRE(pending.HasValue());
+            REQUIRE(pending.Value().value == 6);
+        }
+
+        auto image = project.Image();
+        const auto replaceDigit = [&](const std::string_view field, const char digit) {
+            const auto match = std::ranges::search(image, field);
+            REQUIRE(!match.empty());
+            match.back() = static_cast<std::uint8_t>(digit);
+        };
+        SECTION("a deleted prompt cannot claim a different response") {
+            replaceDigit(R"("id":5)", '3');
+        }
+        SECTION("a response identity cannot begin a turn") {
+            replaceDigit(R"("id":5)", '4');
+            replaceDigit(R"("id":6)", '5');
+        }
+        SECTION("the next turn cannot begin with a response identity") {
+            replaceDigit(R"("nextMessage":7)", '8');
+        }
+        SECTION("deleted turns may leave a gap before a valid interrupted turn") {
+            auto reopened = project.Open();
+            REQUIRE(reopened.Availability() == Availability::Recovered);
+            REQUIRE(reopened.Conversations().size() == 1);
+            const auto &messages = reopened.Conversations().front().messages;
+            REQUIRE(messages.size() == 4);
+            CHECK(messages.back().id.value == 6);
+            CHECK(messages.back().state == MessageState::Incomplete);
+            return;
+        }
+        REQUIRE(project.files.WriteDurable(project.Path(), std::as_bytes(std::span{image})).HasValue());
+        auto reopened = project.Open();
+        CHECK(reopened.Availability() == Availability::Corrupt);
+        CHECK(reopened.Conversations().empty());
+        CHECK(project.Image() == image);
+    }
+
+    TEST_CASE("Agent history rejects conflicting response states before recovering an interrupted turn",
+              "[unit][agent][conversation_history]") {
+        Project project;
+        {
+            auto store = project.Open();
+            const auto started = store.BeginTurn({.title = "Pending", .userText = "Prompt", .now = 1});
+            REQUIRE(started.HasValue());
+            const auto &turn = started.Value();
+            REQUIRE(store.Checkpoint(turn.conversation, turn.response, MessageState::Streaming, "unfinished", {}, {}, 2).HasValue());
+        }
+        // Keep the SQLite record length intact while introducing two competing states for the same response.
+        constexpr std::string_view original = R"("state":0,"text":"unfinished")";
+        constexpr std::string_view ambiguous = R"("state":0,"state":1,"text":"")";
+        static_assert(original.size() == ambiguous.size());
+        auto image = project.Image();
+        const auto match = std::ranges::search(image, original);
+        REQUIRE(!match.empty());
+        std::ranges::copy(ambiguous, match.begin());
+        REQUIRE(project.files.WriteDurable(project.Path(), std::as_bytes(std::span{image})).HasValue());
+
+        auto reopened = project.Open();
+        CHECK(reopened.Availability() == Availability::Corrupt);
+        CHECK(reopened.Conversations().empty());
+        RequireError(reopened.Create("New", 3), AgentHistoryErrors::Unavailable);
+        CHECK(project.Image() == image);
+    }
+
+    TEST_CASE("Agent history checks the declared reference format before recovering an interrupted turn",
+              "[unit][agent][conversation_history]") {
+        Project project;
+        auto kind = AgentHistoryReferenceKind::BuildOutput;
+        SECTION("version one cannot carry a version two build reference") {}
+        SECTION("version one permits a tool call reference") {
+            kind = AgentHistoryReferenceKind::ToolCall;
+        }
+        {
+            auto store = project.Open();
+            const auto created = store.Create("Prior conversation", 1);
+            REQUIRE(created.HasValue());
+            const std::array references{AgentHistoryReference{kind, 41, 12}};
+            REQUIRE(store.BeginTurn(created.Value(), "Pending question", references, 2).HasValue());
+        }
+        auto image = project.Image();
+        REQUIRE(image.size() >= 64);
+        image[63] = 1;
+        REQUIRE(project.files.WriteDurable(project.Path(), std::as_bytes(std::span{image})).HasValue());
+
+        auto reopened = project.Open();
+        if (kind == AgentHistoryReferenceKind::BuildOutput) {
+            CHECK(reopened.Availability() == Availability::Corrupt);
+            CHECK(reopened.Conversations().empty());
+            RequireError(reopened.Create("New", 3), AgentHistoryErrors::Unavailable);
+            CHECK(project.Image() == image);
+        } else {
+            REQUIRE(reopened.Availability() == Availability::Recovered);
+            REQUIRE(reopened.Conversations().size() == 1);
+            const auto &messages = reopened.Conversations().front().messages;
+            REQUIRE(messages.size() == 2);
+            REQUIRE(messages.front().references.size() == 1);
+            CHECK(messages.front().references.front().kind == kind);
+            CHECK(messages.back().state == MessageState::Incomplete);
+            CHECK(project.Image()[63] == 2);
+        }
+    }
+
     TEST_CASE("Editor history upgrades a version one image when saving an approved opaque reference",
               "[unit][agent][conversation_history]") {
         Project project;
@@ -413,6 +678,148 @@ namespace Horo::Agent {
         });
     }
 
+    TEST_CASE("Editor history stays opening while I/O queue admission is full", "[unit][agent][conversation_history]") {
+        using Phase = AgentHistorySessionPhase;
+        Project project;
+        Seed(project, "Existing conversation");
+        JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 1, .ioWorkerCount = 1}};
+        AgentHistorySession session{jobs, project.files, HistoryFilter};
+        PauseHistoryIo pause{jobs};
+        const auto queued = jobs.Submit({.resource = JobResource::Io}, [](const CancellationToken &) {
+        });
+        REQUIRE(queued.HasValue());
+        constexpr auto priority = static_cast<std::size_t>(JobPriority::Background);
+        const auto previousRejections = jobs.AdmissionSnapshot().rejected[priority];
+
+        session.SelectProject(AgentHistoryProject{project.root, "history-project"});
+        REQUIRE(jobs.AdmissionSnapshot().rejected[priority] == previousRejections + 1U);
+        const auto waiting = session.View();
+        REQUIRE(waiting.project.value != 0);
+        CHECK(waiting.phase == Phase::Opening);
+        CHECK_FALSE(waiting.availability);
+        CHECK(waiting.conversations.empty());
+
+        pause.Release();
+        PollUntil(session, [&] {
+            return session.View().availability == Availability::Ready;
+        });
+        const auto opened = session.View();
+        CHECK(opened.phase == Phase::Settled);
+        CHECK(opened.project == waiting.project);
+        REQUIRE(opened.conversations.size() == 1);
+        CHECK(opened.conversations.front().title == "Existing conversation");
+    }
+
+    TEST_CASE("Opening local history archives idle conversations and restores their activity", "[unit][agent][conversation_history]") {
+        using Phase = AgentHistorySessionPhase;
+        constexpr std::uint64_t Now = 2'000'000'000;
+        constexpr auto Duration = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::days{30}).count();
+        constexpr auto Threshold = Now - static_cast<std::uint64_t>(Duration);
+        constexpr auto RestoredAt = Now + 60;
+        Project project;
+        AgentConversationId restore;
+        AgentConversationId idle;
+        AgentConversationId threshold;
+        AgentConversationId fresh;
+        {
+            auto store = project.Open();
+            const auto create = [&](const std::string_view title, const std::uint64_t updated) {
+                const auto saved = store.RecordCompleted({.title = title, .userText = "Approved saved prompt", .now = updated},
+                                                         {"Approved saved answer", {}});
+                REQUIRE(saved.HasValue());
+                return saved.Value().conversation;
+            };
+            restore = create("Old conversation to restore", Threshold - 1);
+            idle = create("Another idle conversation", Threshold - 2);
+            threshold = create("Conversation at the exact threshold", Threshold);
+            fresh = create("Fresh conversation", Now);
+        }
+
+        const auto openAt = [&](AgentHistorySession &session, const std::uint64_t now) {
+            const AgentHistoryProject selected{project.root, "history-project"};
+            session.SelectProject(selected, {.nowUnixSeconds = now, .idleDays = 30});
+            PollUntil(session, [&] {
+                return session.View().phase == Phase::Settled;
+            });
+            REQUIRE(session.View().availability == Availability::Ready);
+            REQUIRE(session.View().conversations.size() == 4);
+        };
+        const auto requireConversation = [](const std::span<const AgentConversation> conversations,
+                                            const AgentConversationId id) -> const AgentConversation & {
+            const auto found = std::ranges::find(conversations, id, &AgentConversation::id);
+            REQUIRE(found != conversations.end());
+            REQUIRE(found->messages.size() == 2);
+            CHECK(found->messages.front().text == "Approved saved prompt");
+            CHECK(found->messages.back().text == "Approved saved answer");
+            return *found;
+        };
+
+        JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 2, .ioWorkerCount = 1}};
+        {
+            AgentHistorySession session{jobs, project.files, HistoryFilter};
+            openAt(session, Now);
+            const auto view = session.View().conversations;
+            CHECK(requireConversation(view, restore).archived);
+            CHECK(requireConversation(view, idle).archived);
+            CHECK_FALSE(requireConversation(view, threshold).archived);
+            CHECK_FALSE(requireConversation(view, fresh).archived);
+            const auto restored = session.SetArchived(session.View().project, restore, false, RestoredAt);
+            REQUIRE(restored.HasValue());
+            CHECK_FALSE(TakeMutation(session, restored.Value()).error);
+            const auto &active = requireConversation(session.View().conversations, restore);
+            CHECK_FALSE(active.archived);
+            CHECK(active.updatedUnixSeconds == RestoredAt);
+            session.Shutdown();
+        }
+        {
+            const auto persisted = project.Open();
+            REQUIRE(persisted.Availability() == Availability::Ready);
+            CHECK(requireConversation(persisted.Conversations(), idle).archived);
+            CHECK_FALSE(requireConversation(persisted.Conversations(), restore).archived);
+        }
+        {
+            AgentHistorySession reopened{jobs, project.files, HistoryFilter};
+            openAt(reopened, RestoredAt + 60);
+            const auto view = reopened.View().conversations;
+            CHECK_FALSE(requireConversation(view, restore).archived);
+            CHECK(requireConversation(view, idle).archived);
+            CHECK(requireConversation(view, threshold).archived);
+            CHECK_FALSE(requireConversation(view, fresh).archived);
+        }
+    }
+
+    TEST_CASE("Local history archive honors a configured idle age or disabled policy", "[unit][agent][conversation_history]") {
+        using Phase = AgentHistorySessionPhase;
+        constexpr std::uint64_t Now = 2'000'000'000;
+        constexpr auto FarOlder = static_cast<std::uint64_t>(std::chrono::seconds{std::chrono::days{75}}.count());
+        constexpr auto RecentlyOlder = static_cast<std::uint64_t>(std::chrono::seconds{std::chrono::days{45}}.count());
+        Project project;
+        {
+            auto store = project.Open();
+            REQUIRE(store.Create("Far older", Now - FarOlder).HasValue());
+            REQUIRE(store.Create("Recently older", Now - RecentlyOlder).HasValue());
+        }
+        const auto initial = project.Image();
+        JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 2, .ioWorkerCount = 1}};
+        const auto open = [&](const AgentHistoryArchivePolicy archive, const bool archiveOldest) {
+            AgentHistorySession session{jobs, project.files, HistoryFilter};
+            session.SelectProject(AgentHistoryProject{project.root, "history-project"}, archive);
+            PollUntil(session, [&] {
+                return session.View().phase == Phase::Settled;
+            });
+            const auto conversations = session.View().conversations;
+            REQUIRE(conversations.size() == 2);
+            CHECK(conversations.front().title == "Far older");
+            CHECK(conversations.front().archived == archiveOldest);
+            CHECK_FALSE(conversations.back().archived);
+        };
+        open({.nowUnixSeconds = Now, .idleDays = 0}, false);
+        CHECK(project.Image() == initial);
+        open({.nowUnixSeconds = 1, .idleDays = 60}, false);
+        CHECK(project.Image() == initial);
+        open({.nowUnixSeconds = Now, .idleDays = 60}, true);
+    }
+
     TEST_CASE("Editor history startup remains available when history cannot open", "[unit][agent][conversation_history]") {
         using Phase = AgentHistorySessionPhase;
         Project project;
@@ -432,6 +839,59 @@ namespace Horo::Agent {
         session.Shutdown();
         session.SelectProject(AgentHistoryProject{project.root, "history-project"});
         CHECK(session.View().phase == Phase::NoProject);
+    }
+
+    TEST_CASE("Idle editor history shutdown releases its lease without waiting for unrelated I/O", "[unit][agent][conversation_history]") {
+        using Phase = AgentHistorySessionPhase;
+        Project project;
+        Seed(project, "Committed conversation");
+        const auto image = project.Image();
+        JobSystem jobs{{.workerCount = 1, .maxQueuedJobs = 2, .ioWorkerCount = 1}};
+        AgentHistorySession session{jobs, project.files, HistoryFilter};
+        session.SelectProject(AgentHistoryProject{project.root, "history-project"});
+        PollUntil(session, [&] {
+            return session.View().phase == Phase::Settled;
+        });
+        REQUIRE(session.View().availability == Availability::Ready);
+        REQUIRE(project.Open().Availability() == Availability::Unavailable);
+
+        PauseHistoryIo unrelatedIo{jobs};
+        constexpr auto backgroundQueue = static_cast<std::size_t>(JobPriority::Background);
+        REQUIRE(jobs.AdmissionSnapshot().queued[backgroundQueue] == 0);
+        enum class ReleaseReason {
+            OwnerClosed,
+            QueuedIo,
+            Deadline
+        };
+        auto releaseReason = ReleaseReason::Deadline;
+        std::promise<void> reopenedStore;
+        auto reopenedSignal = reopenedStore.get_future();
+        std::jthread release([&] {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+            while (std::chrono::steady_clock::now() < deadline) {
+                if (reopenedSignal.wait_for(std::chrono::milliseconds{1}) == std::future_status::ready) {
+                    releaseReason = ReleaseReason::OwnerClosed;
+                    break;
+                }
+                if (jobs.AdmissionSnapshot().queued[backgroundQueue] != 0) {
+                    releaseReason = ReleaseReason::QueuedIo;
+                    break;
+                }
+            }
+            unrelatedIo.Release();
+        });
+
+        session.Shutdown();
+        const auto reopened = project.Open();
+        reopenedStore.set_value();
+        release.join();
+        CHECK(releaseReason == ReleaseReason::OwnerClosed);
+        CHECK(session.View().phase == Phase::NoProject);
+        CHECK(session.View().conversations.empty());
+        REQUIRE(reopened.Availability() == Availability::Ready);
+        REQUIRE(reopened.Conversations().size() == 1);
+        CHECK(reopened.Conversations().front().title == "Committed conversation");
+        CHECK(project.Image() == image);
     }
 
     TEST_CASE("Editor history commits visible turns and terminal responses through one bounded writer",

@@ -139,7 +139,8 @@ namespace Horo::Runtime::Ui {
 
         /** @brief Checks format controls that do not require an independent nominal glyph. */
         bool IsJoinerOrFormatControl(const std::uint32_t scalar) noexcept {
-            return scalar == 0x200CU || scalar == 0x200DU || (scalar >= 0xE0020U && scalar <= 0xE007FU);
+            const auto *property = utf8proc_get_property(static_cast<utf8proc_int32_t>(scalar));
+            return property->category == UTF8PROC_CATEGORY_CF && property->ignorable;
         }
 
         /** @brief Adds two logical coordinates without allowing signed overflow. */

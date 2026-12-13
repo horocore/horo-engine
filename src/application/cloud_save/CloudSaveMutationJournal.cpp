@@ -142,8 +142,9 @@ namespace Horo::Application {
     }
 
     CloudSaveDurableMutation::CloudSaveDurableMutation(CloudSaveMutationIntent intent, const Sha256Digest partition,
-                                                       CloudSaveObjectKey key, const std::uint64_t bindingRevision)
-        : intent_(std::move(intent)), partition_(partition), key_(std::move(key)), bindingRevision_(bindingRevision) {}
+                                                       CloudSaveObjectKey key, const std::uint64_t bindingRevision,
+                                                       const PlatformSubjectHandle subject)
+        : intent_(std::move(intent)), partition_(partition), key_(std::move(key)), subject_(subject), bindingRevision_(bindingRevision) {}
 
     CloudSaveMutationJournal::CloudSaveMutationJournal(std::shared_ptr<const ImmutableFileStorage> storage,
                                                        const CloudSaveTransport &transport)
@@ -177,13 +178,20 @@ namespace Horo::Application {
     Result<CloudSaveDurableMutation> CloudSaveMutationJournal::Store(CloudSaveMutationIntent intent,
                                                                     const CancellationToken &cancellation) const {
         using Response = Result<CloudSaveDurableMutation>;
-        if (!ValidIntent(intent))
-            return Response::Failure(MakeError(SaveErrors::CloudMetadataInvalid));
         const auto limit = UploadByteLimit();
         if (limit.HasError())
             return Response::Failure(limit.ErrorValue());
         if (intent.upload && intent.upload->size > limit.Value())
             return Response::Failure(MakeError(CloudObjectErrors::PayloadTooLarge));
+        return Persist(std::move(intent), cancellation);
+    }
+
+    /** @copydoc CloudSaveMutationJournal::Persist */
+    Result<CloudSaveDurableMutation> CloudSaveMutationJournal::Persist(CloudSaveMutationIntent intent,
+                                                                      const CancellationToken &cancellation) const {
+        using Response = Result<CloudSaveDurableMutation>;
+        if (!ValidIntent(intent))
+            return Response::Failure(MakeError(SaveErrors::CloudMetadataInvalid));
         auto key = transport_->Key(intent.slot);
         if (key.HasError())
             return Response::Failure(key.ErrorValue());
@@ -191,8 +199,8 @@ namespace Horo::Application {
         const auto published = storage_->Store(EntryName(intent.mutation), bytes, cancellation);
         if (published.HasError())
             return Response::Failure(published.ErrorValue());
-        return Response::Success(
-            CloudSaveDurableMutation{std::move(intent), transport_->journalPartition_, std::move(key).Value(), transport_->bindingRevision_});
+        return Response::Success(CloudSaveDurableMutation{std::move(intent), transport_->journalPartition_, std::move(key).Value(),
+                                                           transport_->bindingRevision_, transport_->subject_});
     }
 
     /** @copydoc CloudSaveMutationJournal::Load */
@@ -213,6 +221,6 @@ namespace Horo::Application {
         if (key.HasError() || !std::ranges::equal(key.Value().Bytes(), std::as_bytes(std::span{decoded->key})))
             return Response::Failure(MakeError(SaveErrors::CloudMetadataStale));
         return Response::Success(CloudSaveDurableMutation{std::move(decoded->intent), transport_->journalPartition_,
-                                                           std::move(key).Value(), transport_->bindingRevision_});
+                                                           std::move(key).Value(), transport_->bindingRevision_, transport_->subject_});
     }
 }

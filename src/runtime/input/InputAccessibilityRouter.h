@@ -6,6 +6,27 @@
 namespace Horo::Input::Detail {
     using AccessibilityActionIdentity = std::shared_ptr<const ActionId>;
 
+    /** @brief Shares keyboard ownership rules between frame-start cancellation and action routing.
+     * @param player Mapping audience, absent for aggregate reads. @param owner Current keyboard/pointer owner.
+     * @return Whether this audience sees keyboard and modifier state.
+     */
+    [[nodiscard]] inline bool OwnsKeyboardMouse(const std::optional<PlayerId> player, const std::optional<PlayerId> owner) noexcept {
+        return !player || player == owner;
+    }
+
+    /** @brief Identifies controls withdrawn by pointer capture exclusion or a pointing device disconnect. */
+    [[nodiscard]] inline bool RequiresPointer(const InputBinding &binding) noexcept {
+        using enum BindingControlKind;
+        return binding.kind == PointerButton || binding.kind == PointerWheelX || binding.kind == PointerWheelY;
+    }
+
+    /** @brief Identifies bindings that require the keyboard/pointer owner, including modified gamepad controls.
+     * @param binding Effective binding. @return Whether player-scoped delivery requires keyboard/pointer ownership.
+     */
+    [[nodiscard]] inline bool RequiresKeyboardMouse(const InputBinding &binding) noexcept {
+        return binding.kind <= BindingControlKind::PointerWheelY || binding.chordSize != 0 || binding.requiredModifiers != ModifierState{};
+    }
+
     /** @brief Call-duration exact ownership; the action lease is borrowed from immutable setup metadata. */
     struct AccessibilityMappingKey final {
         std::uint64_t context;
@@ -54,6 +75,7 @@ namespace Horo::Input::Detail {
             std::optional<DigitalAffordance> processor;
             DigitalAffordanceValue cached;
             bool awaitingNeutral{true}, chordHeld{}, physicalHeld{}, retired{}, pendingRelease{}, ownerRemoved{};
+            bool holdInterrupted{}; /**< A toggle's pending hold lost continuity since its last committed read. */
             ActionReadStatus releaseStatus{ActionReadStatus::Resolved};
         };
 
@@ -105,15 +127,22 @@ namespace Horo::Input::Detail {
 
         /** @brief Starts a new committed raw sample and cancels stale device/time incarnations.
          * @param raw Exact immutable sample. @param previous Previous committed sample, if available.
-         * @param assignments Current device authority.
-         * @return Whether clock or device discontinuity also requires context modifier baselines to reset.
+         * @param assignments Current gamepad authority. @param keyboardMousePlayer Current keyboard/pointer owner.
+         * @return Whether a clock or serial discontinuity requires context modifier baselines to reset.
          */
         [[nodiscard]] bool BeginFrame(const RawInputSnapshot &raw, const RawInputSnapshot *previous,
-                                      const InputDeviceAssignments &assignments) noexcept;
+                                      const InputDeviceAssignments &assignments, std::optional<PlayerId> keyboardMousePlayer) noexcept;
+        /** @brief Returns whether this sample retired the previous input timeline. */
+        [[nodiscard]] bool ClockReversed() const noexcept { return clockReversed_; }
         /** @brief Retires all mappings while retaining pending releases for their original owner. */
         void CancelAll() noexcept;
-        /** @brief Retires device-bound mappings after a device authority change. */
-        void CancelDevices() noexcept;
+        /** @brief Retires only mappings whose device authority changed.
+         * @param changed Exact device generation assigned or removed.
+         * @param displaced Previous gamepad of the destination player, if any.
+         */
+        void CancelDevices(GamepadDeviceId changed, std::optional<GamepadDeviceId> displaced = {}) noexcept;
+        /** @brief Withdraws player-filtered keyboard/pointer mappings without disturbing aggregate readers. */
+        void CancelAssignedKeyboardMouse() noexcept;
         /** @brief Retires one context's mappings; removed owners transfer release through TryDequeueRetired.
          * @param context Exact non-reusable context identity. @param ownerRemoved Whether its live token has ended.
          */
@@ -136,6 +165,7 @@ namespace Horo::Input::Detail {
         std::array<Cell, Capacity> cells_{};
         std::uint64_t serial_{};
         bool exhausted_{};
+        bool clockReversed_{};
         std::optional<InputSampleTime> previousTime_;
     };
 }  // namespace Horo::Input::Detail

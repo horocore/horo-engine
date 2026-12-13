@@ -409,7 +409,7 @@ namespace Horo::Prefab {
                     .Value();
             auto result = snapshot.Resolve(first, PrefabInstanceId::Create(1).Value(), ResolverLimits());
             REQUIRE(result.HasError());
-            REQUIRE(result.ErrorValue().code.Value() == PrefabErrors::DependencyGraphInvalid.code.Value());
+            REQUIRE(result.ErrorValue().code.Value() == PrefabErrors::CyclicComposition.code.Value());
         }
 
         TEST_CASE("Prefab captured graph revisions invalidate only reachable publications", "[unit][prefab][resolver][lifecycle]") {

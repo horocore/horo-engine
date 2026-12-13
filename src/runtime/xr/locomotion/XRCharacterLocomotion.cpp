@@ -1,6 +1,7 @@
 #include "Horo/XR/XRCharacterLocomotion.h"
 
 #include "Horo/XR/XRErrors.h"
+#include "XRLocomotionCutoff.h"
 
 #include <cmath>
 #include <new>
@@ -30,11 +31,6 @@ namespace Horo::XR {
         bool UnitHeading(Math::Quaternion heading) noexcept {
             const auto length = Square(heading.x) + Square(heading.y) + Square(heading.z) + Square(heading.w);
             return std::abs(length - 1.0) <= 0.001;
-        }
-
-        /** @brief Tests the selected reference against the exact tracking session and origin. */
-        bool MatchesSpace(const XRCoordinateSpace &space, const XRInteractionCutoff &tracking) noexcept {
-            return space.id.IsValid() && space.id.session == tracking.session && space.worldOriginRevision == tracking.origin;
         }
 
         /** @brief Validates the copied tick fields against the live scheduler issuer before touching any owner. */
@@ -93,11 +89,38 @@ namespace Horo::XR {
             capability.Revoke();
         }
 
-        /** @brief Checks current assignment, focus and tracking provenance without reading an input device. */
-        Result<void> ValidateScope(const XRLocomotionScope &scope, const XRTrackingSnapshot &tracking, std::uint64_t assignment) const {
-            if (assignment != binding.assignmentRevision || scope.assignmentRevision != assignment || scope.player != binding.player)
+        /** @brief Only the current fixed dispatch can advance the tracking cutoff or queue movement. */
+        static Result<void> ValidateDispatch(const std::shared_ptr<State> &state, const Runtime::FixedStepContext &step,
+                                             std::uint64_t tick) {
+            if (!state || !MatchesDispatch(state->binding.scheduler, step, tick))
                 return Reject<void>(XRErrors::IdentityStale);
-            if (scope.tracking.session != binding.session || scope.tracking != DescribeXRInteractionCutoff(tracking))
+            if (step.cancellation.IsCancellationRequested() || state->lifetime.Token().IsCancellationRequested())
+                return Reject<void>(XRErrors::OperationUnavailable);
+            return Result<void>::Success();
+        }
+
+        /** @brief Records even a neutral policy cutoff so earlier focused input cannot be replayed after loss. */
+        Result<void> ObserveTracking(const XRInteractionCutoff &cutoff, std::uint64_t assignment) {
+            if (assignment != binding.assignmentRevision)
+                return Reject<void>(XRErrors::IdentityStale);
+            if (cutoff.session != binding.session || !LocomotionInternal::CurrentOrNewer(cutoff, latestCutoff))
+                return Reject<void>(XRErrors::TrackingSnapshotStale);
+            latestCutoff = cutoff;
+            return Result<void>::Success();
+        }
+
+        /** @brief Requires an exact live source and a focused publication before dispatching a command. */
+        Result<void> ValidateIntent(const XRLocomotionIntent &intent, const XRTrackingSnapshot &tracking, std::uint64_t assignment) {
+            const auto &scope = intent.scope;
+            if (scope.assignmentRevision != assignment || scope.player != binding.player)
+                return Reject<void>(XRErrors::IdentityStale);
+            // The host publication supersedes older input even when the routed intent missed that update.
+            const auto current = DescribeXRInteractionCutoff(tracking);
+            if (auto observed = ObserveTracking(current, assignment); observed.HasError())
+                return observed;
+            if (intent.tick <= lastTick || intent.sequence <= lastSequence)
+                return Reject<void>(XRErrors::IdentityStale);
+            if (scope.tracking != current)
                 return Reject<void>(XRErrors::TrackingSnapshotStale);
             if (tracking.Focus() != XRTrackingFocusState::Focused || tracking.Visibility() != XRTrackingVisibilityState::Visible ||
                 tracking.State() != XRTrackingState::Active)
@@ -130,7 +153,7 @@ namespace Horo::XR {
 
         /** @brief Forwards a scoped destination for Character clearance and placement at its own safe point. */
         Submission Queue(const XRLocomotionIntent &intent, const XRLocomotionTeleport &teleport, std::uint64_t characterTick) const {
-            if (teleport.space.kind != XRSpaceKind::World || !MatchesSpace(teleport.space, intent.scope.tracking))
+            if (teleport.space.kind != XRSpaceKind::World || !LocomotionInternal::MatchesSpace(teleport.space, intent.scope.tracking))
                 return Reject<XRLocomotionAdmission>(XRErrors::CoordinateSpaceIncompatible);
             if (teleport.destinationRevision == 0 || !Finite(teleport.position) || !UnitHeading(teleport.heading))
                 return Reject<XRLocomotionAdmission>(XRErrors::PoseInvalid);
@@ -143,15 +166,15 @@ namespace Horo::XR {
 
         /** @brief Forwards reference replacement only to the selected application calibration owner. */
         Submission Queue(const XRLocomotionIntent &intent, const XRLocomotionRecenter &recenter, std::uint64_t) const {
-            if (const auto kind = recenter.reference.kind;
-                (kind != XRSpaceKind::Local && kind != XRSpaceKind::Stage) || !MatchesSpace(recenter.reference, intent.scope.tracking))
+            if (const auto kind = recenter.reference.kind; (kind != XRSpaceKind::Local && kind != XRSpaceKind::Stage) ||
+                                                           !LocomotionInternal::MatchesSpace(recenter.reference, intent.scope.tracking))
                 return Reject<XRLocomotionAdmission>(XRErrors::CoordinateSpaceIncompatible);
             const auto owner = binding.recenter.lock();
             return owner ? owner->QueueRecenter(intent, lifetime.Token()) : Reject<XRLocomotionAdmission>(XRErrors::OperationUnsupported);
         }
 
-        /** @brief Contains foreign owners and advances watermarks only after a command was copied. */
-        Submission Dispatch(const XRLocomotionIntent &intent, std::uint64_t characterTick) {
+        /** @brief Keeps the validated intent and its watermarks stable while an owner can reuse the caller's storage. */
+        Submission Dispatch(const XRLocomotionIntent intent, std::uint64_t characterTick) {
             const SubmissionScope scope{busy};
             try {
                 auto submitted = std::visit([this, &intent, characterTick](const auto &operation) {
@@ -173,6 +196,7 @@ namespace Horo::XR {
         const XRCharacterLocomotionBinding binding;
         Character::CharacterCapability capability;
         CancellationSource lifetime;
+        XRInteractionCutoff latestCutoff;
         std::uint64_t lastTick{};
         std::uint64_t lastSequence{};
         bool busy{};
@@ -233,15 +257,11 @@ namespace Horo::XR {
                                                     std::uint64_t assignmentRevision, const Runtime::FixedStepContext &step,
                                                     std::optional<std::uint64_t> characterTick) {
         const auto state = state_;
-        if (!state || !MatchesDispatch(state->binding.scheduler, step, intent.tick))
-            return Reject<XRLocomotionAdmission>(XRErrors::IdentityStale);
-        if (step.cancellation.IsCancellationRequested() || state->lifetime.Token().IsCancellationRequested())
-            return Reject<XRLocomotionAdmission>(XRErrors::OperationUnavailable);
+        if (auto dispatch = State::ValidateDispatch(state, step, intent.tick); dispatch.HasError())
+            return Submission::Failure(dispatch.ErrorValue());
         if (state->busy)
             return Submission::Success(XRLocomotionAdmission::Busy);
-        if (intent.tick <= state->lastTick || intent.sequence <= state->lastSequence)
-            return Reject<XRLocomotionAdmission>(XRErrors::IdentityStale);
-        if (auto live = state->ValidateScope(intent.scope, tracking, assignmentRevision); live.HasError())
+        if (auto live = state->ValidateIntent(intent, tracking, assignmentRevision); live.HasError())
             return Submission::Failure(live.ErrorValue());
         const auto target = characterTick.value_or(intent.tick);
         if (target == 0)
@@ -279,8 +299,18 @@ namespace Horo::XR {
         const auto opacity = frame.vignetteOpacity;
         if (!std::isfinite(opacity) || opacity < 0.0F || opacity > 1.0F)
             return Reject<XRLocomotionFrameAdmission>(XRErrors::OperationInvalid);
-        if (!frame.intent)
-            return opacity == 0.0F ? Outcome::Success({}) : Reject<XRLocomotionFrameAdmission>(XRErrors::OperationInvalid);
+        if (!frame.intent) {
+            if (opacity != 0.0F)
+                return Reject<XRLocomotionFrameAdmission>(XRErrors::OperationInvalid);
+            const auto state = state_;
+            if (auto dispatch = State::ValidateDispatch(state, step, step.simulationTick); dispatch.HasError())
+                return Outcome::Failure(dispatch.ErrorValue());
+            if (state->busy)
+                return Reject<XRLocomotionFrameAdmission>(XRErrors::OperationUnavailable);
+            if (auto observed = state->ObserveTracking(DescribeXRInteractionCutoff(tracking), assignmentRevision); observed.HasError())
+                return Outcome::Failure(observed.ErrorValue());
+            return Outcome::Success({});
+        }
         if (opacity > 0.0F) {
             const auto *motion = std::get_if<XRLocomotionMotion>(&frame.intent->operation);
             if (!motion || !motion->velocityMetersPerSecond || *motion->velocityMetersPerSecond == Math::Vec3{})

@@ -141,15 +141,28 @@ namespace Horo::Runtime {
             return record.request.address == request.address;
         }
 
-        void CancelRecord(State &state, State::Record &record) {
-            const SaveOperationHandle handle = record.controller.Handle();
-            const SaveCancellationRequestResult requested = handle.RequestCancellation();
-            if (requested == SaveCancellationRequestResult::Requested || requested == SaveCancellationRequestResult::AlreadyRequested) {
-                record.state = SaveArbiterState::Cancelling;
-                ++record.revision;
-                static_cast<void>(record.controller.ObserveCancellation());
-                static_cast<void>(SynchronizeTerminal(state, record));
+        /** @brief Explicit and replacement cancellation share one protected owner transition. */
+        SaveCancellationRequestResult CancelRecord(State &state, const OperationId operation) {
+            using enum SaveCancellationRequestResult;
+            const auto found = Find(state, operation);
+            if (found == state.records.end())
+                return InvalidHandle;
+            const bool queued = state.active != operation;
+            const SaveCancellationRequestResult result = found->controller.Handle().RequestCancellation();
+            if (result == Requested || result == AlreadyRequested) {
+                found->state = SaveArbiterState::Cancelling;
+                ++found->revision;
+                if (queued) {
+                    static_cast<void>(found->controller.ObserveCancellation());
+                    static_cast<void>(SynchronizeTerminal(state, *found));
+                }
             }
+            return result;
+        }
+
+        /** @brief StartNext transfers ownership before the producer publishes its first phase. */
+        [[nodiscard]] bool IsQueued(const State &state, const State::Record &record) {
+            return record.state == SaveArbiterState::Queued && state.active != record.request.operation.operation && !IsTerminal(record);
         }
 
         [[nodiscard]] Result<void> PublishCommitProgress(State::Record &record, const SaveOperationProgress progress) {
@@ -196,7 +209,7 @@ namespace Horo::Runtime {
 
         [[nodiscard]] RecordIterator FindQueuedEquivalent(State &state, const SaveArbiterRequest &request) {
             return std::ranges::find_if(state.records, [&](const State::Record &record) {
-                return record.state == SaveArbiterState::Queued && Equivalent(record, request) && !IsTerminal(record);
+                return IsQueued(state, record) && Equivalent(record, request);
             });
         }
 
@@ -221,14 +234,12 @@ namespace Horo::Runtime {
                 {.handle = equivalent->controller.Handle(), .disposition = SaveArbiterAdmissionDisposition::Coalesced});
         }
 
-        [[nodiscard]] std::optional<OperationId> ReplaceQueuedEquivalent(State &state, const SaveArbiterRequest &request) {
+        [[nodiscard]] std::optional<OperationId> FindReplacementTarget(State &state, const SaveArbiterRequest &request) {
             const RecordIterator equivalent =
                 FindQueuedEquivalentForPolicy(state, request, SaveArbiterConflictPolicy::ReplaceQueuedEquivalent);
             if (equivalent == state.records.end())
                 return std::nullopt;
-            const OperationId replaced = equivalent->request.operation.operation;
-            CancelRecord(state, *equivalent);
-            return replaced;
+            return equivalent->request.operation.operation;
         }
 
         [[nodiscard]] Result<SaveArbiterAdmission> AdmitNewRecord(State &state, SaveArbiterRequest request,
@@ -275,6 +286,17 @@ namespace Horo::Runtime {
                    (candidate.request.priority == selected.request.priority && candidate.enqueueOrder < selected.enqueueOrder);
         }
 
+        /** @brief Abandon producers while observers can see only the retired, empty session. */
+        void Retire(State *state) noexcept {
+            if (!state)
+                return;
+            state->mutating = true;
+            state->closed = true;
+            state->active.reset();
+            std::vector<State::Record> detached;
+            detached.swap(state->records);
+        }
+
         [[nodiscard]] bool IsReadyToComplete(const State::Record &record) noexcept {
             using enum SaveArbiterState;
             using enum SaveOperationKind;
@@ -293,15 +315,29 @@ namespace Horo::Runtime {
     }  // namespace
 
     /** @copydoc SaveOperationArbiter::~SaveOperationArbiter */
-    SaveOperationArbiter::~SaveOperationArbiter() = default;
+    SaveOperationArbiter::~SaveOperationArbiter() {
+        Retire(state_.get());
+    }
+
     SaveOperationArbiter::SaveOperationArbiter(SaveOperationArbiter &&) noexcept = default;
-    SaveOperationArbiter &SaveOperationArbiter::operator=(SaveOperationArbiter &&) noexcept = default;
+
+    /** @copydoc SaveOperationArbiter::operator= */
+    SaveOperationArbiter &SaveOperationArbiter::operator=(SaveOperationArbiter &&other) noexcept {
+        if (this != &other) {
+            Retire(state_.get());
+            state_ = std::move(other.state_);
+        }
+        return *this;
+    }
 
     SaveOperationArbiter::SaveOperationArbiter(std::unique_ptr<SaveOperationArbiterDetail::State> state) noexcept
         : state_(std::move(state)) {}
 
     /** @copydoc SaveOperationArbiter::Admit */
     Result<SaveArbiterAdmission> SaveOperationArbiter::Admit(SaveArbiterRequest request) {
+        if (state_->mutating)
+            return Result<SaveArbiterAdmission>::Failure(MakeError(SaveErrors::LifecycleReentrant));
+        const MutationScope scope(*state_);
         SaveStageObservation observation{SaveTelemetryStage::Queue, request.operation.operation};
         auto admitted = [this, &request] {
             if (state_->closed || !IsRequestValid(request) || Find(*state_, request.operation.operation) != state_->records.end())
@@ -310,8 +346,12 @@ namespace Horo::Runtime {
 
             if (const auto resolved = ResolveExistingConflict(*state_, request); resolved.has_value())
                 return *resolved;
-            const std::optional<OperationId> replaced = ReplaceQueuedEquivalent(*state_, request);
-            return AdmitNewRecord(*state_, std::move(request), replaced);
+            const std::optional<OperationId> replaced = FindReplacementTarget(*state_, request);
+            auto result = AdmitNewRecord(*state_, std::move(request), replaced);
+            // Retain the original intent until its successor owns a bounded record and a valid controller.
+            if (result.HasValue() && replaced)
+                static_cast<void>(CancelRecord(*state_, *replaced));
+            return result;
         }();
         const SaveTelemetryEvidence evidence{.droppedWork = admitted.HasError() || admitted.Value().disposition ==
                                                                                        SaveArbiterAdmissionDisposition::ReplacedQueued
@@ -327,11 +367,11 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveOperationArbiter::StartNext */
     std::optional<SaveArbiterSnapshot> SaveOperationArbiter::StartNext() {
-        if (state_->closed || state_->active.has_value())
+        if (state_->mutating || state_->closed || state_->active.has_value())
             return std::nullopt;
         auto selected = state_->records.end();
         for (auto iterator = state_->records.begin(); iterator != state_->records.end(); ++iterator) {
-            if (iterator->state != SaveArbiterState::Queued || IsTerminal(*iterator))
+            if (!IsQueued(*state_, *iterator))
                 continue;
             if (selected == state_->records.end() || Precedes(*iterator, *selected))
                 selected = iterator;
@@ -345,6 +385,9 @@ namespace Horo::Runtime {
     /** @copydoc SaveOperationArbiter::Advance */
     Result<void> SaveOperationArbiter::Advance(const OperationId operation, const SaveArbiterState next,
                                                const SaveOperationProgress progress) {
+        if (state_->mutating)
+            return Result<void>::Failure(MakeError(SaveErrors::LifecycleReentrant));
+        const MutationScope scope(*state_);
         const auto found = Find(*state_, operation);
         if (!state_->active.has_value() || *state_->active != operation || found == state_->records.end() ||
             !IsAllowedState(found->request.operation.kind, found->state, next))
@@ -363,6 +406,9 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveOperationArbiter::Complete */
     Result<void> SaveOperationArbiter::Complete(const OperationId operation) {
+        if (state_->mutating)
+            return Result<void>::Failure(MakeError(SaveErrors::LifecycleReentrant));
+        const MutationScope scope(*state_);
         const auto found = FindActiveRecord(*state_, operation);
         if (found == state_->records.end())
             return Result<void>::Failure(MakeError(SaveErrors::ArbiterInvalid));
@@ -375,6 +421,9 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveOperationArbiter::Fail */
     Result<void> SaveOperationArbiter::Fail(const OperationId operation, Error error, const SaveOperationCommitOutcome outcome) {
+        if (state_->mutating)
+            return Result<void>::Failure(MakeError(SaveErrors::LifecycleReentrant));
+        const MutationScope scope(*state_);
         const auto found = FindActiveRecord(*state_, operation);
         if (found == state_->records.end())
             return Result<void>::Failure(MakeError(SaveErrors::ArbiterInvalid));
@@ -393,6 +442,9 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveOperationArbiter::BeginShutdown */
     Result<void> SaveOperationArbiter::BeginShutdown() {
+        if (state_->mutating)
+            return Result<void>::Failure(MakeError(SaveErrors::LifecycleReentrant));
+        const MutationScope scope(*state_);
         state_->closed = true;
         for (auto &record : state_->records) {
             if (IsTerminal(record))
@@ -410,27 +462,33 @@ namespace Horo::Runtime {
         return Result<void>::Success();
     }
 
-    /** @copydoc SaveOperationArbiter::Cancel */
-    SaveCancellationRequestResult SaveOperationArbiter::Cancel(const OperationId operation) {
-        using enum SaveCancellationRequestResult;
-        const auto found = Find(*state_, operation);
-        if (found == state_->records.end())
-            return InvalidHandle;
-        const bool queued = state_->active != operation;
-        const SaveCancellationRequestResult result = found->controller.Handle().RequestCancellation();
-        if (result == Requested || result == AlreadyRequested) {
+    /** @copydoc SaveOperationArbiter::RequestDeadlineCancellation */
+    bool SaveOperationArbiter::RequestDeadlineCancellation(const OperationId operation, const std::chrono::steady_clock::time_point now) {
+        if (state_->mutating)
+            return false;
+        const auto found = FindActiveRecord(*state_, operation);
+        if (found == state_->records.end() || !found->controller.RequestDeadlineCancellation(now))
+            return false;
+        if (found->state != SaveArbiterState::Cancelling) {
             found->state = SaveArbiterState::Cancelling;
             ++found->revision;
-            if (queued) {
-                static_cast<void>(found->controller.ObserveCancellation());
-                static_cast<void>(SynchronizeTerminal(*state_, *found));
-            }
         }
-        return result;
+        return true;
+    }
+
+    /** @copydoc SaveOperationArbiter::Cancel */
+    SaveCancellationRequestResult SaveOperationArbiter::Cancel(const OperationId operation) {
+        if (state_->mutating)
+            return SaveCancellationRequestResult::InvalidHandle;
+        const MutationScope scope(*state_);
+        return CancelRecord(*state_, operation);
     }
 
     /** @copydoc SaveOperationArbiter::ObserveCancellation */
     Result<void> SaveOperationArbiter::ObserveCancellation(const OperationId operation) {
+        if (state_->mutating)
+            return Result<void>::Failure(MakeError(SaveErrors::LifecycleReentrant));
+        const MutationScope scope(*state_);
         const auto found = Find(*state_, operation);
         if (!state_->active.has_value() || *state_->active != operation || found == state_->records.end() ||
             found->state != SaveArbiterState::Cancelling)
@@ -442,6 +500,9 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveOperationArbiter::PollCancellation */
     Result<bool> SaveOperationArbiter::PollCancellation(const OperationId operation) {
+        if (state_->mutating)
+            return Result<bool>::Failure(MakeError(SaveErrors::LifecycleReentrant));
+        const MutationScope scope(*state_);
         const auto found = FindActiveRecord(*state_, operation);
         if (found == state_->records.end())
             return Result<bool>::Failure(MakeError(SaveErrors::ArbiterInvalid));
@@ -460,6 +521,8 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveOperationArbiter::Acknowledge */
     bool SaveOperationArbiter::Acknowledge(const OperationId operation) {
+        if (state_->mutating)
+            return false;
         const auto found = Find(*state_, operation);
         if (found == state_->records.end() || !IsTerminal(*found))
             return false;
@@ -474,8 +537,8 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveOperationArbiter::QueuedCount */
     std::size_t SaveOperationArbiter::QueuedCount() const noexcept {
-        return static_cast<std::size_t>(std::ranges::count_if(state_->records, [](const State::Record &record) {
-            return record.state == SaveArbiterState::Queued && !IsTerminal(record);
+        return static_cast<std::size_t>(std::ranges::count_if(state_->records, [this](const State::Record &record) {
+            return IsQueued(*state_, record);
         }));
     }
 
@@ -483,14 +546,15 @@ namespace Horo::Runtime {
     Result<SaveOperationArbiter> CreateSaveOperationArbiter(const SaveOperationArbiterLimits limits) {
         if (limits.maximumRetainedOperations == 0)
             return Result<SaveOperationArbiter>::Failure(MakeError(SaveErrors::ArbiterInvalid));
-        auto state = std::unique_ptr<State>{new (std::nothrow) State{.limits = limits}};
-        if (!state)
-            return Result<SaveOperationArbiter>::Failure(MakeError(SaveErrors::OperationAllocationFailed));
         try {
+            auto state = std::make_unique<State>();
+            if (limits.maximumRetainedOperations > state->records.max_size())
+                return Result<SaveOperationArbiter>::Failure(MakeError(SaveErrors::ArbiterInvalid));
+            state->limits = limits;
             state->records.reserve(limits.maximumRetainedOperations);
+            return Result<SaveOperationArbiter>::Success(SaveOperationArbiter{std::move(state)});
         } catch (const std::bad_alloc &) {
             return Result<SaveOperationArbiter>::Failure(MakeError(SaveErrors::OperationAllocationFailed));
         }
-        return Result<SaveOperationArbiter>::Success(SaveOperationArbiter{std::move(state)});
     }
 }  // namespace Horo::Runtime

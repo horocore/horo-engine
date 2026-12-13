@@ -206,6 +206,26 @@ namespace Horo::AI {
             ExpectError(PerceptionDescriptorRegistry::Capture({}, invalidCapabilities), AIErrors::PerceptionDescriptorInvalid);
         }
 
+        TEST_CASE("Perception registry canonicalizes the declared prefix of listener requirements", "[unit][ai][perception][registry]") {
+            const std::array senses{Sense(1, PerceptionDescriptorSourceKind::Native, 1, "Sight")};
+            const std::array stimuli{Stimulus(1, PerceptionDescriptorSourceKind::Native, 1, "Visual"),
+                                     Stimulus(2, PerceptionDescriptorSourceKind::Native, 1, "Thermal")};
+            auto listener = Listener(1, senses[0].identity, stimuli[0].identity);
+            listener.stimuli[1].identity = stimuli[1].identity;
+            listener.stimulusCount = 2;
+            auto reordered = listener;
+            std::swap(reordered.stimuli[0], reordered.stimuli[1]);
+            reordered.stimuli[2] = {MakeIdentity<StimulusTypeId>(99), 0, 0};
+
+            const auto first = PerceptionDescriptorRegistry::Capture({senses, stimuli, std::span{&listener, 1}}, {});
+            const auto second = PerceptionDescriptorRegistry::Capture({senses, stimuli, std::span{&reordered, 1}}, {});
+            REQUIRE(first.HasValue());
+            REQUIRE(second.HasValue());
+            CHECK(second.Value().Listeners().front() == first.Value().Listeners().front());
+            CHECK(second.Value().FindListener(listener.identity).Value().descriptor == listener);
+            CHECK(reordered.stimuli[2].identity.Value() == 99);
+        }
+
         TEST_CASE("Captured perception registry owns immutable source data", "[unit][ai][perception][registry]") {
             std::array senses{Sense(1, PerceptionDescriptorSourceKind::Native, 1, "Sight")};
             std::array stimuli{Stimulus(1, PerceptionDescriptorSourceKind::Native, 1, "Visual")};

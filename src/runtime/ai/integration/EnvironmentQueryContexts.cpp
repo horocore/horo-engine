@@ -192,6 +192,8 @@ namespace Horo::AI {
                                                                                      const Runtime::RuntimeSceneView &scene,
                                                                                      const QueryContextCaptureSource &source) {
         using SnapshotResult = Result<std::shared_ptr<const QueryContextSnapshot>>;
+        if (capturing_)
+            return SnapshotResult::Failure(MakeError(AIErrors::EnvironmentQueryContextInvalid));
         if (!scene.IsCurrent() || !scene.RuntimeId().IsValid())
             return SnapshotResult::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
         if (!plan.Id().IsValid() || !source.availableCapabilities.IsValid() || source.executionRevision == 0)
@@ -206,6 +208,16 @@ namespace Horo::AI {
         if (const auto valid = ValidateEntity(scene, source.querier); valid.HasError())
             return SnapshotResult::Failure(valid.ErrorValue());
 
+        struct CaptureScope final {
+            bool &active;
+
+            ~CaptureScope() {
+                active = false;
+            }
+        };
+
+        capturing_ = true;
+        const CaptureScope scope{capturing_};
         auto captured = std::make_shared<QueryContextSnapshot>();
         captured->scene_ = scene;
         captured->sceneStructure_ = structure;
@@ -221,7 +233,7 @@ namespace Horo::AI {
         if (!scene.IsCurrent() || scene.StructuralRevision() != structure)
             return SnapshotResult::Failure(MakeError(AIErrors::EnvironmentQueryContextStale));
         plan_ = plan.Id();
-        latestRevision_ = source.executionRevision;
+        latestRevision_ = captured->revision_;
         latest_ = std::move(captured);
         return SnapshotResult::Success(latest_);
     }

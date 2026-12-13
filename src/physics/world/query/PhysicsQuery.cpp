@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <ranges>
 #include <tuple>
 #include <type_traits>
@@ -20,14 +21,21 @@ namespace Horo::Physics {
             return std::abs(squaredNorm - 1.0) <= PhysicsQueryUnitVectorSquaredNormTolerance;
         }
 
+        /** @brief Bound casts to the longest local segment before single-precision intersection products can overflow. */
+        [[nodiscard]] Result<void> ValidateTravel(const Math::Vec3 direction, const float distanceMeters) {
+            constexpr float diagonal = 2.0F * MaximumPhysicsLocalHalfExtentMeters * std::numbers::sqrt3_v<float>;
+            if (!IsUnitDirection(direction) || !std::isfinite(distanceMeters) || distanceMeters <= 0 || distanceMeters > diagonal)
+                return Result<void>::Failure(
+                    MakeError(PhysicsErrors::DescriptorInvalid,
+                              "Casts require a unit direction and positive travel within the local cube diagonal."));
+            return Result<void>::Success();
+        }
+
         /** @brief Validates ray geometry in the active origin frame. */
         [[nodiscard]] Result<void> ValidateGeometry(const PhysicsRayQuery &query, const PhysicsWorldId) {
-            if (!Math::IsFinite(query.origin) || !IsUnitDirection(query.direction) || !std::isfinite(query.maximumDistanceMeters) ||
-                query.maximumDistanceMeters <= 0)
-                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid,
-                                                       "Ray queries require a finite origin, unit direction and "
-                                                       "positive distance."));
-            return Result<void>::Success();
+            if (!Math::IsFinite(query.origin))
+                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "Ray queries require a finite origin."));
+            return ValidateTravel(query.direction, query.maximumDistanceMeters);
         }
 
         /** @brief Validates resident swept shape identity and finite motion. */
@@ -36,11 +44,7 @@ namespace Horo::Physics {
                 return owner;
             if (const auto pose = ValidatePhysicsPose(query.pose); pose.HasError())
                 return pose;
-            if (!IsUnitDirection(query.direction) || !std::isfinite(query.maximumDistanceMeters) || query.maximumDistanceMeters <= 0)
-                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid,
-                                                       "Sweep queries require a unit direction and positive finite "
-                                                       "distance."));
-            return Result<void>::Success();
+            return ValidateTravel(query.direction, query.maximumDistanceMeters);
         }
 
         /** @brief Validates resident overlap shape identity and pose. */
@@ -70,9 +74,7 @@ namespace Horo::Physics {
             if (const auto capsule = ValidateGeometry(PhysicsCapsuleOverlapQuery{query.capsule, query.position, query.up}, world);
                 capsule.HasError())
                 return capsule;
-            if (!IsUnitDirection(query.direction) || !std::isfinite(query.maximumDistanceMeters) || query.maximumDistanceMeters <= 0)
-                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
-            return Result<void>::Success();
+            return ValidateTravel(query.direction, query.maximumDistanceMeters);
         }
 
         /** @brief Validates one point in the active origin frame. */
@@ -210,27 +212,24 @@ namespace Horo::Physics {
             return Result<void>::Success();
         }
 
-        /** @brief Semantic evidence requires physical support and coherent copied
-         * authoring/generation fields. */
-        bool ValidSurfaceDetails(const PhysicsQueryHit &hit) noexcept {
-            if (!hit.surface)
-                return true;
-            return hit.material.has_value() && hit.surface->surface.IsValid() && hit.surface->catalogRevision != 0 &&
-                   hit.surface->mappingGeneration != 0 && hit.surface->collider == hit.collider;
+        /** @brief Apply the same physical and semantic identity checks before admitting a fixture or publishing a hit.
+         * Source-free fixtures have no Scene collider slot. Their semantic evidence must also use zero. */
+        [[nodiscard]] Result<void> ValidateQueryMaterials(const std::optional<PhysicsQueryMaterial> &material,
+                                                          const std::optional<PhysicsSurfaceEvidence> &surface, std::uint64_t collider) {
+            if (material && (!material->asset.IsValid() || material->assetGeneration == 0 || !material->slot.IsValid()))
+                return Result<void>::Failure(
+                    MakeError(PhysicsErrors::DescriptorInvalid, "Material evidence requires exact asset, generation and slot identity."));
+            if (surface && (!material || !surface->surface.IsValid() || !surface->catalogRevision || !surface->mappingGeneration ||
+                            surface->collider != collider))
+                return Result<void>::Failure(MakeError(SurfaceErrors::Invalid));
+            return Result<void>::Success();
         }
 
         /** @brief Validates optional stable subshape/material evidence. */
         [[nodiscard]] Result<void> ValidateHitDetails(const PhysicsQueryHit &hit) {
             if (hit.subshape.has_value() && !hit.subshape->IsValid())
                 return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "A reported subshape identity must be non-zero."));
-            if (hit.material.has_value() &&
-                (!hit.material->asset.IsValid() || hit.material->assetGeneration == 0 || !hit.material->slot.IsValid()))
-                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid,
-                                                       "Material evidence requires exact asset, generation and slot "
-                                                       "identity."));
-            if (!ValidSurfaceDetails(hit))
-                return Result<void>::Failure(MakeError(SurfaceErrors::Invalid));
-            return Result<void>::Success();
+            return ValidateQueryMaterials(hit.material, hit.surface, hit.collider);
         }
 
         /** @brief Validate exact fixture selectors and the finite response vocabulary.
@@ -250,10 +249,7 @@ namespace Horo::Physics {
         Result<void> ValidateFixtureEvidence(const PhysicsQueryFixtureDescriptor &fixture) {
             if (fixture.subshape && !fixture.subshape->IsValid())
                 return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "Fixture subshape identity must be non-zero."));
-            if (fixture.material &&
-                (!fixture.material->asset.IsValid() || fixture.material->assetGeneration == 0 || !fixture.material->slot.IsValid()))
-                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "Fixture material evidence is incomplete."));
-            return Result<void>::Success();
+            return ValidateQueryMaterials(fixture.material, fixture.surface, 0);
         }
 
         /** @brief Compound contributors own their individual identities and retain
@@ -298,10 +294,8 @@ namespace Horo::Physics {
                 if (static_cast<std::uint8_t>(child.response) > static_cast<std::uint8_t>(PhysicsQueryFixtureResponse::Block))
                     return Result<void>::Failure(
                         MakeError(PhysicsErrors::OperationUnsupported, "Compound child query response is unknown."));
-                if (child.material.has_value() &&
-                    (!child.material->asset.IsValid() || child.material->assetGeneration == 0 || !child.material->slot.IsValid()))
-                    return Result<void>::Failure(
-                        MakeError(PhysicsErrors::DescriptorInvalid, "Compound child material evidence is incomplete."));
+                if (auto valid = ValidateQueryMaterials(child.material, child.surface, 0); valid.HasError())
+                    return valid;
                 identities.push_back(child.subshape.Value());
             }
             std::ranges::sort(identities);

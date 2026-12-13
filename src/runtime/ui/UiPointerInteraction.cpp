@@ -139,8 +139,7 @@ namespace Horo::Runtime::Ui {
             accessibleDrag_ = source.accessibleDrag_;
             hovered_ = source.hovered_;
             lastTap_ = source.lastTap_;
-            lastTapPosition_ = source.lastTapPosition_;
-            lastTapTime_ = source.lastTapTime_;
+            lastWorldProjectionLoss_ = source.lastWorldProjectionLoss_;
             time_ = source.time_;
             stopped_ = source.stopped_;
             source.Shutdown();
@@ -156,12 +155,28 @@ namespace Horo::Runtime::Ui {
 
     /** @copydoc UiPointerInteraction::CancelTransient */
     void UiPointerInteraction::CancelTransient() noexcept {
-        ++transientRevision_;
+        InvalidatePendingGestures();
         for (auto &contact : contacts_)
             contact = {};
         accessibleDrag_.reset();
         hovered_ = {};
+    }
+
+    /** @copydoc UiPointerInteraction::InvalidatePendingGestures */
+    void UiPointerInteraction::InvalidatePendingGestures() noexcept {
+        ++transientRevision_;
         lastTap_ = {};
+    }
+
+    /** @copydoc UiPointerInteraction::ForgetCancelledTarget */
+    void UiPointerInteraction::ForgetCancelledTarget(const UiElementHandle target) noexcept {
+        for (auto &contact : contacts_)
+            if (contact.capture.State() != UiPointerCaptureState::Inactive && contact.capture.Request().route.target == target)
+                contact = {};
+        if (accessibleDrag_ == target)
+            accessibleDrag_.reset();
+        if (hovered_ == target)
+            hovered_ = {};
     }
 
     /** @copydoc UiPointerInteraction::TargetsInFlight */
@@ -198,9 +213,20 @@ namespace Horo::Runtime::Ui {
             environment.presented.LastPresentedInteraction() != owner.interaction ||
             environment.captures.Ownership() != owner.instance.ownership)
             return Result<void>::Failure(MakeError(UiErrors::EventDispatchSourceStale));
-        if (hit.renderMode == UiRenderMode::WorldSpace && !environment.presented.WorldProjection()) {
-            CancelTransient();
-            return Result<void>::Failure(MakeError(UiErrors::HitTestNotPresented));
+        if (hit.renderMode == UiRenderMode::WorldSpace) {
+            const auto previousLoss = std::exchange(lastWorldProjectionLoss_, environment.presented.LastWorldProjectionLoss());
+            if (!environment.presented.WorldProjection()) {
+                CancelTransient();
+                return Result<void>::Failure(MakeError(UiErrors::HitTestNotPresented));
+            }
+            if (previousLoss != lastWorldProjectionLoss_) {
+                // Presentation may have recovered between pumps. Preserve already cancelled leases for routed cleanup.
+                InvalidatePendingGestures();
+                accessibleDrag_.reset();
+                for (auto &contact : contacts_)
+                    if (contact.capture.IsActive())
+                        contact = {};
+            }
         }
         return Result<void>::Success();
     }
@@ -314,6 +340,9 @@ namespace Horo::Runtime::Ui {
             return contact.capture.State() != UiPointerCaptureState::Inactive && contact.capture.Request().pointer == sample.pointer;
         });
         if (found == slots.end()) {
+            // Tracking can be lost between taps after the previous capture has already been released.
+            if (sample.edge == UiPointerEdge::Cancel)
+                lastTap_.CancelWorldPointer(sample.pointer);
             if (sample.modality == UiPointerModality::Mouse && (sample.edge == UiPointerEdge::Move || sample.edge == UiPointerEdge::Cancel))
                 return Hover(environment, sample.edge == UiPointerEdge::Move && resolved.hit ? resolved.hit->element : UiElementHandle{},
                              sample, resolved.position.value_or(UiLogicalPoint{}), nextSequence, result);
@@ -324,14 +353,20 @@ namespace Horo::Runtime::Ui {
         if (found->modality != sample.modality || found->capture.Request().button != sample.button)
             return Result<void>::Failure(MakeError(UiErrors::PointerCaptureInvalid));
         const auto position = resolved.position.value_or(found->position);
-        const auto previous = ObservePosition(*found, position);
-        const SampleContext context{environment, sample, resolved.hit, position, nextSequence, result};
         UiGestureEvent gesture{UiGestureKind::Cancel, sample.pointer.Value(), target};
         if (sample.edge == UiPointerEdge::Cancel || !found->capture.IsActive()) {
+            lastTap_.CancelWorldPointer(sample.pointer);
             *found = {};
             const auto emitted = Emit(environment, target, gesture, position, nextSequence, result);
             return emitted.HasError() ? Result<void>::Failure(emitted.ErrorValue()) : Result<void>::Success();
         }
+        if (sample.edge == UiPointerEdge::Move && !resolved.position) {
+            // Keep the held button captured, but a missing intersection cannot prove a stationary press.
+            found->exceededSlop = true;
+            return Result<void>::Success();
+        }
+        const auto previous = ObservePosition(*found, position);
+        const SampleContext context{environment, sample, resolved.hit, position, nextSequence, result};
         if (sample.edge == UiPointerEdge::Move)
             return MoveContact(*found, previous, gesture, context);
         return ReleaseContact(*found, gesture, context);
@@ -345,6 +380,7 @@ namespace Horo::Runtime::Ui {
                 continue;
             const auto request = contact.capture.Request();
             if (!contact.capture.IsActive()) {
+                lastTap_.CancelWorldPointer(request.pointer);
                 const auto position = contact.position;
                 contact = {};
                 const auto emitted =
@@ -378,31 +414,32 @@ namespace Horo::Runtime::Ui {
             milliseconds < time_ || samples.size() > MaximumUiInteractionSamples || nextSequence == 0 ||
             nextSequence > std::numeric_limits<std::uint64_t>::max() - 256)
             return Result<UiPointerInteractionResult>::Failure(MakeError(UiErrors::EventDispatchInvalid));
-        // Validate the entire batch before any default runs; coordinates outside the viewport are legal during capture.
-        std::array<ResolvedSample, MaximumUiInteractionSamples> resolved{};
+
+        // A callback can reuse the caller's input buffer. Keep each admitted edge with its resolved hit.
+        struct AdmittedSample final {
+            UiPointerSample input;
+            ResolvedSample resolved;
+        };
+
+        std::array<AdmittedSample, MaximumUiInteractionSamples> admitted{};
         for (std::size_t index = 0; index < samples.size(); ++index) {
             const auto sample = ResolveSample(environment, canvasSpace, samples[index]);
             if (sample.HasError())
                 return Result<UiPointerInteractionResult>::Failure(sample.ErrorValue());
-            resolved[index] = sample.Value();
+            admitted[index] = {samples[index], sample.Value()};
         }
         PumpGuard guard{pumping_};
         time_ = milliseconds;
         UiPointerInteractionResult result;
-        for (std::size_t index = 0; index < samples.size(); ++index) {
-            const auto processed = ProcessSample(environment, resolved[index], samples[index], nextSequence, result);
+        for (const auto &sample : std::span{admitted}.first(samples.size())) {
+            const auto processed = ProcessSample(environment, sample.resolved, sample.input, nextSequence, result);
             if (processed.HasError()) {
-                for (auto &contact : contacts_)
-                    contact = {};
-                accessibleDrag_.reset();
-                hovered_ = {};
+                CancelTransient();
                 return Result<UiPointerInteractionResult>::Failure(processed.ErrorValue());
             }
         }
         if (const auto ticked = Tick(environment, nextSequence, result); ticked.HasError()) {
-            for (auto &contact : contacts_)
-                contact = {};
-            hovered_ = {};
+            CancelTransient();
             return Result<UiPointerInteractionResult>::Failure(ticked.ErrorValue());
         }
         for (const auto &contact : contacts_)

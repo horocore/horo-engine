@@ -36,6 +36,14 @@ namespace Horo::Editor {
         return root_ && root_->savedInPlace.load();
     }
 
+    /** @copydoc SourceDocumentSnapshot::IsCurrentInPlaceSave */
+    bool SourceDocumentSnapshot::IsCurrentInPlaceSave() const noexcept {
+        if (!WasSavedInPlace())
+            return false;
+        const auto current = root_->currentRevision->load();
+        return current > root_->revision && current - root_->revision == 1;
+    }
+
     /** @copydoc SourceDocumentSnapshot::Revision */
     std::uint64_t SourceDocumentSnapshot::Revision() const noexcept {
         return root_ ? root_->revision : 0;

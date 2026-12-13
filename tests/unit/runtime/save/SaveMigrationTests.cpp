@@ -349,6 +349,59 @@ namespace {
         CHECK(result.ErrorValue().code.Value() == "save.migration.candidate_invalid");
     }
 
+    TEST_CASE("Migration plans bind source participant requirements before any transform", "[runtime][save][migration]") {
+        std::size_t calls = 0;
+        auto step = ArchiveStep("archive.1_to_2", 1, 2);
+        step.migrate = [&calls](SaveMigrationCandidate candidate, const SaveMigrationStepContext &) {
+            ++calls;
+            candidate.archiveFormatVersion = V<ArchiveFormatVersion>(2);
+            return Result<SaveMigrationCandidate>::Success(std::move(candidate));
+        };
+        auto registry = SaveMigrationRegistry::Create(std::vector<SaveMigrationDefinition>{step});
+        REQUIRE(registry.HasValue());
+        auto snapshot = registry.Value().Snapshot();
+        REQUIRE(snapshot.HasValue());
+        const auto support = Support(2, 1, 1, 1);
+        const auto plan = snapshot.Value().Plan(Source(), support);
+        REQUIRE(plan.HasValue());
+
+        auto changed = Source();
+        changed.participants.back().required = true;
+        const auto original = changed;
+        const auto stale = SaveMigrationExecutor::Migrate(changed, plan.Value());
+        REQUIRE(stale.HasError());
+        CHECK(stale.ErrorValue().code.Value() == SaveErrors::MigrationPlanInvalid.code.Value());
+        CHECK(calls == 0);
+        CHECK(changed == original);
+
+        const auto fresh = snapshot.Value().Plan(changed, support);
+        REQUIRE(fresh.HasValue());
+        CHECK(fresh.Value().routeIdentity != plan.Value().routeIdentity);
+        CHECK(fresh.Value().participantRequirementChanges);
+        auto otherChange = Source();
+        otherChange.participants.front().required = false;
+        const auto otherPlan = snapshot.Value().Plan(otherChange, support);
+        REQUIRE(otherPlan.HasValue());
+        CHECK(otherPlan.Value().participantRequirementChanges);
+        CHECK(otherPlan.Value().routeIdentity != fresh.Value().routeIdentity);
+        CHECK(SaveMigrationExecutor::Migrate(otherChange, fresh.Value()).HasError());
+        auto newer = Source();
+        newer.participants.front().schemaVersion = V<ParticipantSchemaVersion>(2);
+        CHECK(SaveMigrationExecutor::Migrate(newer, plan.Value()).HasError());
+        CHECK(calls == 0);
+
+        const auto migrated = SaveMigrationExecutor::Migrate(changed, fresh.Value());
+        REQUIRE(migrated.HasValue());
+        CHECK_FALSE(migrated.Value().participants.back().required);
+
+        auto repacked = Source();
+        repacked.archiveBytes = Bytes("same-inventory-different-framing");
+        const auto equivalent = snapshot.Value().Plan(repacked, support);
+        REQUIRE(equivalent.HasValue());
+        CHECK(equivalent.Value().routeIdentity == plan.Value().routeIdentity);
+        CHECK(SaveMigrationExecutor::Migrate(repacked, plan.Value()).HasValue());
+    }
+
     TEST_CASE("Save-schema migration retains unknown optional bytes and integrity evidence", "[runtime][save][migration]") {
         auto source = Source();
         auto unknown = ParticipantState("project.future.dlc.v1", 9, false, "opaque");
@@ -382,6 +435,9 @@ namespace {
             std::ranges::find(noEvidence.participants, Participant("project.future.dlc.v1"), &SaveMigrationParticipantState::participant);
         missingEvidence->preservedChunks.clear();
         CHECK(snapshot.Value().Plan(noEvidence, support).HasError());
+        const auto stale = SaveMigrationExecutor::Migrate(noEvidence, plan.Value());
+        REQUIRE(stale.HasError());
+        CHECK(stale.ErrorValue().code.Value() == SaveErrors::MigrationPlanInvalid.code.Value());
         auto droppable = support;
         droppable.compatibility.droppableUnknownParticipants = {Participant("project.future.dlc.v1")};
         CHECK(snapshot.Value().Plan(noEvidence, droppable).HasValue());

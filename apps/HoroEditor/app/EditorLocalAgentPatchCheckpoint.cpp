@@ -1,6 +1,7 @@
 #include "EditorLocalAgentPatchCheckpoint.h"
 
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/SourceDocumentErrors.h"
 #include "Horo/Foundation/Platform.h"
 
 #include <algorithm>
@@ -13,7 +14,6 @@ namespace Horo::Editor {
         using LoadResult = Result<std::optional<EditorLocalAgentPatchReview>>;
         constexpr std::string_view Header = "horo.source-review.v1\n";
         constexpr auto CheckpointPath = ".horo/local/agent/source-review";
-        constexpr std::size_t MaximumPaths = 32;
         constexpr std::size_t MaximumBytes = Limits{}.maximumWireBytes + 512U * 1024U;
 
         /** @brief Reads one canonical decimal field and advances only over the bounded field. */
@@ -87,13 +87,17 @@ namespace Horo::Editor {
             return result;
         }
 
-        /** @brief Matches original allowed paths to immutable snapshots explicitly supplied by the current workspace. */
+        /** @brief Open documents can block structural destinations without extending the checkpoint's file grants. */
         std::vector<SourcePathObservation> Observe(const std::vector<SourceDocumentId> &paths,
-                                                   const std::span<const SourceDocumentSnapshot> sources) {
+                                                   const std::span<const SourceDocumentSnapshot> sources,
+                                                   const std::span<const EditorPatchFileCard> cards) {
+            const bool hasDestination = std::ranges::any_of(cards, [](const auto &card) {
+                return card.kind == EditorPatchFileKind::Create || card.kind == EditorPatchFileKind::Rename;
+            });
             std::vector<SourcePathObservation> observations;
             for (const auto &source : sources) {
                 const auto path = source.Identity().key.source;
-                if (std::ranges::find(paths, path) != paths.end())
+                if (hasDestination || std::ranges::find(paths, path) != paths.end())
                     observations.push_back({path, source});
             }
             return observations;
@@ -114,7 +118,7 @@ namespace Horo::Editor {
             input.remove_prefix(Header.size());
             const auto revision = Number(input);
             const auto count = Number(input);
-            if (!revision || !count || *count == 0 || *count > MaximumPaths)
+            if (!revision || !count || *count == 0 || *count > ProjectPolicy::MaximumPathRules)
                 return {};
             auto paths = ReadPaths(input, static_cast<std::size_t>(*count));
             if (paths.size() != *count)
@@ -126,31 +130,68 @@ namespace Horo::Editor {
             return CheckpointEnvelope{*revision, std::move(paths), *proposed, *reviewed};
         }
 
+        /** @brief Rebuilds the exact file grants used by both checkpoint publication and recovery. */
+        Result<ProjectPolicy> CheckpointPolicy(const std::string_view project, const std::uint64_t revision,
+                                               const std::span<const SourceDocumentId> paths) {
+            if (paths.empty() || paths.size() > ProjectPolicy::MaximumPathRules)
+                return Result<ProjectPolicy>::Failure(MakeError(Errors::Invalid));
+            std::vector<PathRule> rules;
+            rules.reserve(paths.size());
+            for (const auto &path : paths)
+                rules.push_back({path, false});
+            return ProjectPolicy::Capture(std::string{project}, revision, std::move(rules));
+        }
+
+        /** @brief Rechecks accepted destinations after source reads that may have outlived their initial vacancy. */
+        Result<void> RecheckDestinations(const std::span<const EditorPatchFileCard> cards, const ReviewDecisions &decisions,
+                                         const std::filesystem::path &root, const DurableFileSystem &files, const CancellationToken &stop) {
+            for (std::size_t index = 0; index < cards.size(); ++index) {
+                const auto &card = cards[index];
+                if ((!card.destination && card.kind != EditorPatchFileKind::Create) || !decisions.HasAcceptedChanges(index))
+                    continue;
+                const auto &path = card.destination ? *card.destination : card.path;
+                const auto state = ObserveSourceDestination(path, root, files, stop);
+                if (stop.IsCancellationRequested())
+                    return Result<void>::Failure(MakeError(SourceDocumentErrors::Cancelled));
+                if (state != SourcePathState::Absent)
+                    return Result<void>::Failure(MakeError(Errors::StaleBase));
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Checks exact proposal identity and current source evidence before publishing restored decisions. */
         LoadResult Restore(CheckpointEnvelope envelope, const std::string_view project,
                            const std::span<const SourceDocumentSnapshot> sources, const std::filesystem::path &root,
                            const DurableFileSystem *files, const CancellationToken &stop) {
-            std::vector<PathRule> rules;
-            for (const auto &path : envelope.paths)
-                rules.push_back({path, false});
-            const auto policy = ProjectPolicy::Capture(std::string{project}, envelope.revision, std::move(rules));
+            const auto policy = CheckpointPolicy(project, envelope.revision, envelope.paths);
             if (policy.HasError())
                 return LoadResult::Failure(policy.ErrorValue());
             auto proposal = DecodeRecovery(envelope.proposal, policy.Value());
             if (proposal.HasError())
                 return LoadResult::Failure(proposal.ErrorValue());
             auto cards = DescribeEditorPatchFiles(proposal.Value());
-            auto observations = Observe(envelope.paths, sources);
+            auto observations = Observe(envelope.paths, sources, cards);
             if (files)
                 ObserveEditorPatchDestinations(cards, root, *files, observations, stop);
-            auto plan = PlanRecoveredWorkspaceEdits(proposal.Value(), policy.Value(), observations);
-            if (plan.HasError())
-                return LoadResult::Failure(plan.ErrorValue());
-            auto decisions = ReviewDecisions::Decode(proposal.Value(), plan.Value(), envelope.decisions);
+            auto planned = PlanRecoveredWorkspaceEdits(proposal.Value(), policy.Value(), observations);
+            if (planned.HasError())
+                return LoadResult::Failure(planned.ErrorValue());
+            auto plan = std::move(planned).Value();
+            if (files) {
+                const auto checked = ObserveEditorPatchSourceBases(cards, root, *files, plan, stop);
+                if (checked.HasError())
+                    return LoadResult::Failure(checked.ErrorValue());
+            }
+            auto decisions = ReviewDecisions::Decode(proposal.Value(), plan, envelope.decisions);
             if (decisions.HasError())
                 return LoadResult::Failure(decisions.ErrorValue());
+            if (files) {
+                const auto current = RecheckDestinations(cards, decisions.Value(), root, *files, stop);
+                if (current.HasError())
+                    return LoadResult::Failure(current.ErrorValue());
+            }
             return LoadResult::Success(EditorLocalAgentPatchReview{std::move(proposal).Value(),
-                                                                   std::make_shared<const WorkspaceEditPlan>(std::move(plan).Value()),
+                                                                   std::make_shared<const WorkspaceEditPlan>(std::move(plan)),
                                                                    std::move(cards),
                                                                    std::move(decisions).Value(),
                                                                    std::move(envelope.paths),
@@ -161,8 +202,14 @@ namespace Horo::Editor {
         /** @brief Serializes the checkpoint within its on-disk size budget. */
         Result<std::string> EncodeCheckpoint(const EditorPatchCheckpoint &checkpoint) {
             using Output = Result<std::string>;
-            if (checkpoint.offeredPaths.empty() || checkpoint.offeredPaths.size() > MaximumPaths)
+            if (!checkpoint.decisions.IsFor(checkpoint.proposal))
                 return Output::Failure(MakeError(Errors::Invalid));
+            const auto policy =
+                CheckpointPolicy(checkpoint.proposal.Project(), checkpoint.proposal.PolicyRevision(), checkpoint.offeredPaths);
+            if (policy.HasError())
+                return Output::Failure(policy.ErrorValue());
+            if (policy.Value().Digest() != checkpoint.proposal.PolicyDigest())
+                return Output::Failure(MakeError(Errors::PolicyDenied));
             const auto proposal = EncodeRecovery(checkpoint.proposal);
             if (proposal.HasError())
                 return Output::Failure(proposal.ErrorValue());
@@ -236,5 +283,12 @@ namespace Horo::Editor {
         if (!envelope)
             return LoadResult::Failure(MakeError(Errors::Malformed));
         return Restore(std::move(*envelope), project, sources, canonical.Value(), files, stop);
+    }
+
+    /** @copydoc ValidateRestoredEditorPatchCheckpoint */
+    Result<void> ValidateRestoredEditorPatchCheckpoint(const EditorLocalAgentPatchReview &review) {
+        if (review.decisions.HasAcceptedChanges() && !EditorPatchApplyKind(review))
+            return Result<void>::Failure(MakeError(Errors::StaleBase));
+        return Result<void>::Success();
     }
 }  // namespace Horo::Editor

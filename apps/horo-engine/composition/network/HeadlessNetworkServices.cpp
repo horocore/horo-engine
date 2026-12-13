@@ -684,9 +684,15 @@ namespace Horo::Application::Internal {
     }
 
     namespace {
-        /** @brief Copies only finite counters from the selected world's latest committed AI work. */
-        HeadlessAiHealth CollectAiHealth(const WorldRecord &record, const std::uint64_t committedTick) {
+        /** @brief Reads bounded counters from the current AI roster and latest committed work. */
+        std::optional<HeadlessAiHealth> CollectAiHealth(const WorldRecord &record, const std::uint64_t committedTick) {
+            const auto roster = record.ai->Snapshot();
+            if (roster.HasError())
+                return std::nullopt;
             HeadlessAiHealth health;
+            health.degradedAgents = static_cast<std::size_t>(
+                std::ranges::count(roster.Value().Agents(), AI::AiAgentActivationState::Degraded, &AI::AiAgentRuntimeRecord::state));
+            health.degraded = health.degradedAgents != 0;
             if (record.navigationPath) {
                 health.crowdPressure = record.navigationPath->CrowdPressure(committedTick);
                 health.crowdMetrics = record.navigationPath->CrowdMetrics(committedTick);
@@ -703,7 +709,8 @@ namespace Horo::Application::Internal {
                 health.deferred = report->deferred;
                 health.exhausted = report->exhausted;
                 health.failed = report->failed;
-                health.degraded = report->failed != 0 || report->exhausted != 0 || report->firstFailure || report->firstAdvisoryFailure;
+                health.degraded = health.degraded || report->failed != 0 || report->exhausted != 0 || report->firstFailure ||
+                                  report->firstAdvisoryFailure;
             }
             if (health.crowdPressure)
                 health.degraded = health.degraded || health.crowdPressure->IsSaturated();
@@ -713,7 +720,9 @@ namespace Horo::Application::Internal {
         /** @brief Looks up the exact live authoritative record within the host's bounded world slots. */
         std::optional<HeadlessAiHealth> ReadAiHealth(const WorldOwners &owners, const Network::NetworkModeWorld world,
                                                      const std::uint64_t committedTick) {
-            if (std::this_thread::get_id() != owners.owner || owners.retirementStarted)
+            using Kind = Network::NetworkModeWorldKind;
+            if (std::this_thread::get_id() != owners.owner || owners.retirementStarted ||
+                (world.kind != Kind::Standalone && world.kind != Kind::AuthorityServer))
                 return std::nullopt;
             for (const auto &slot : owners.known) {
                 const auto record = slot.lock();
@@ -887,7 +896,10 @@ namespace Horo::Application::Internal {
                                               [owners](std::uint32_t maximumRecords) {
             return owners->PollRetirement(maximumRecords);
         }};
-        if (owners->configured->cookedDecisions || owners->configured->perceptionPositions) {
+        // An unavailable controller can leave a degraded roster even with no decision or perception provider.
+        const auto &configured = *owners->configured;
+        if (configured.cookedDecisions || configured.perceptionPositions || !configured.aiControllers.empty() ||
+            configured.aiSettings.missingController == AI::AiMissingControllerPolicy::PreserveInactive) {
             composition.aiHealth = [owners](const Network::NetworkModeWorld world, const std::uint64_t tick) {
                 return ReadAiHealth(*owners, world, tick);
             };

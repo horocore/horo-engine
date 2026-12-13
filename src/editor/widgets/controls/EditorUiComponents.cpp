@@ -20,7 +20,10 @@
 #include <format>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <limits>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace Horo::Editor::Ui {
@@ -479,8 +482,7 @@ namespace Horo::Editor::Ui {
             font_ = fonts->sansCompact ? fonts->sansCompact : fonts->sans;
         Theme::PushFont(font_);
         fontScale_ = ImGui::GetCurrentWindowRead()->FontWindowScale;
-        if (font_)
-            ImGui::SetWindowFontScale(fontScale_ * Theme::Scale(Theme::TextPx::Label(), ImGui::GetFontSize()));
+        ImGui::SetWindowFontScale(fontScale_ * Theme::Scale(Theme::TextPx::Label(), ImGui::GetFontSize()));
     }
 
     /** @copydoc ScopedTooltip::~ScopedTooltip */
@@ -836,6 +838,9 @@ namespace Horo::Editor::Ui {
         DocumentTabAction action = DocumentTabAction::None;
         if (ImGui::InvisibleButton("##document-tab", {bodyWidth, height}, ImGuiButtonFlags_EnableNav))
             action = DocumentTabAction::Focus;
+        RecordControlMetadata(UiAccessibilityRole::TabItem, label,
+                              selected ? UiAccessibilityStateFlag::Selected : UiAccessibilityStateFlag::None, {}, false,
+                              Detail::EditorControlLabelKind::ResolvedText);
         const bool highlighted = ImGui::IsItemHovered() || ImGui::IsItemFocused();
         auto *draw = ImGui::GetWindowDrawList();
         ImVec4 surface = highlighted ? Theme::Hover() : Theme::Bg0();
@@ -847,11 +852,14 @@ namespace Horo::Editor::Ui {
                                 Theme::U32(Theme::Accent()));
         const float textRight = pos.x + bodyWidth - padding;
         const ImVec2 textPosition{pos.x + textPadding, pos.y + (height - ImGui::GetFontSize()) * 0.5F};
-        ImGui::RenderTextEllipsis(draw, textPosition, {textRight, pos.y + height}, textRight, textRight, label, nullptr, nullptr);
+        // The caption is resolved text. Its literal hashes are independent of the tab's stable ID.
+        ImGui::RenderTextEllipsis(draw, textPosition, {textRight, pos.y + height}, textRight, textRight, label, label + std::strlen(label),
+                                  nullptr);
         if (closable) {
             ImGui::SameLine(0, 0);
             if (IconCloseButton("##close", {closeWidth, height}, CloseButtonVariant::Compact))
                 action = DocumentTabAction::Close;
+            RecordControlMetadata(UiAccessibilityRole::Button, closeLabel, {}, {}, false, Detail::EditorControlLabelKind::ResolvedText);
             if (ImGui::IsItemHovered())
                 ShowTooltip(closeLabel, &fonts);
             ImGui::SameLine(0, 0);
@@ -1135,10 +1143,15 @@ namespace Horo::Editor::Ui {
     /** @copydoc ComboControl(const char*,int*,const char* const*,int,const Theme::Fonts&,ComboControlOptions) */
     bool ComboControl(const char *id, int *value, const char *const *items, const int itemCount, const Theme::Fonts &fonts,
                       const ComboControlOptions options) {
+        return ComboControl(nullptr, id, value, items, itemCount, fonts, options);
+    }
+
+    bool ComboControl(const char *label, const char *id, int *value, const char *const *items, const int itemCount,
+                      const Theme::Fonts &fonts, const ComboControlOptions options) {
         const ComboItemSource source{.label = [items](const int index) {
             return items[index];
         }};
-        return ComboControl(id, value, itemCount, source, fonts, options);
+        return ComboControl(label, id, value, itemCount, source, fonts, options);
     }
 
     /** @brief Identifies a dropdown's name and the label protocol used to render it. */
@@ -1252,7 +1265,14 @@ namespace Horo::Editor::Ui {
     /** @copydoc ComboControl(const char*,int*,int,const ComboItemSource&,const Theme::Fonts&,ComboControlOptions) */
     bool ComboControl(const char *id, int *value, const int itemCount, const ComboItemSource &source, const Theme::Fonts &fonts,
                       const ComboControlOptions options) {
-        return DrawComboControl(id, value, itemCount, source, fonts, options, {id, Detail::EditorControlLabelKind::FrameworkLabel});
+        return ComboControl(nullptr, id, value, itemCount, source, fonts, options);
+    }
+
+    bool ComboControl(const char *label, const char *id, int *value, const int itemCount, const ComboItemSource &source,
+                      const Theme::Fonts &fonts, const ComboControlOptions options) {
+        const ComboMetadataName name = label ? ComboMetadataName{label, Detail::EditorControlLabelKind::ResolvedText}
+                                             : ComboMetadataName{id, Detail::EditorControlLabelKind::FrameworkLabel};
+        return DrawComboControl(id, value, itemCount, source, fonts, options, name);
     }
 
     /** @copydoc WrappedText */
@@ -1288,6 +1308,11 @@ namespace Horo::Editor::Ui {
     /** @copydoc InputTextControl(const char *, char *, size_t, const Theme::Fonts &, const InputTextOptions &) */
     bool InputTextControl(const char *id, char *buffer, const size_t bufferSize, const Theme::Fonts &fonts,
                           const InputTextOptions &options) {
+        return InputTextControl(nullptr, id, buffer, bufferSize, fonts, options);
+    }
+
+    bool InputTextControl(const char *label, const char *id, char *buffer, const size_t bufferSize, const Theme::Fonts &fonts,
+                          const InputTextOptions &options) {
         const auto &tokens = Theme::GetActiveTokens();
         const auto &metrics = DesignSystem::MetricsFor(tokens, options.componentSize);
         const float renderedTextHeight = metrics.fontSize;
@@ -1321,7 +1346,8 @@ namespace Horo::Editor::Ui {
             auto metadataFlags = static_cast<Runtime::Ui::UiAccessibilityStateMask>(UiAccessibilityStateFlag::Editable);
             if (options.error)
                 metadataFlags |= static_cast<Runtime::Ui::UiAccessibilityStateMask>(UiAccessibilityStateFlag::Invalid);
-            RecordControlMetadata(UiAccessibilityRole::TextField, id, UiAccessibilityState{metadataFlags}, {}, true);
+            RecordControlMetadata(UiAccessibilityRole::TextField, label ? label : id, UiAccessibilityState{metadataFlags}, {}, true,
+                                  label ? Detail::EditorControlLabelKind::ResolvedText : Detail::EditorControlLabelKind::FrameworkLabel);
         }
         ImGui::PopItemWidth();
 
@@ -1345,11 +1371,16 @@ namespace Horo::Editor::Ui {
     /** @copydoc InputTextControl(const char *, std::string &, size_t, const Theme::Fonts &, const InputTextOptions &) */
     bool InputTextControl(const char *id, std::string &value, const size_t maxSize, const Theme::Fonts &fonts,
                           const InputTextOptions &options) {
+        return InputTextControl(nullptr, id, value, maxSize, fonts, options);
+    }
+
+    bool InputTextControl(const char *label, const char *id, std::string &value, const size_t maxSize, const Theme::Fonts &fonts,
+                          const InputTextOptions &options) {
         if (maxSize == 0)
             return false;
         value.resize(std::min(value.size(), maxSize - 1));
         value.resize(maxSize - 1, '\0');
-        const bool changed = InputTextControl(id, value.data(), value.size() + 1, fonts, options);
+        const bool changed = InputTextControl(label, id, value.data(), value.size() + 1, fonts, options);
         const auto nullPos = value.find('\0');
         value.resize(nullPos == std::string::npos ? value.size() : nullPos);
         return changed;
@@ -1417,11 +1448,15 @@ namespace Horo::Editor::Ui {
     }
 
     bool ColorHexControl(const char *id, std::string &value, const size_t maxSize, const Theme::Fonts &fonts) {
+        return ColorHexControl(nullptr, id, value, maxSize, fonts);
+    }
+
+    bool ColorHexControl(const char *label, const char *id, std::string &value, const size_t maxSize, const Theme::Fonts &fonts) {
         if (maxSize == 0)
             return false;
         value.resize(std::min(value.size(), maxSize - 1));
         value.resize(maxSize - 1, '\0');
-        const bool changed = ColorHexControl(id, value.data(), value.size() + 1, fonts);
+        const bool changed = ColorHexControl(label, id, value.data(), value.size() + 1, fonts);
         const auto nullPos = value.find('\0');
         value.resize(nullPos == std::string::npos ? value.size() : nullPos);
         return changed;
@@ -1465,6 +1500,10 @@ namespace Horo::Editor::Ui {
     }
 
     bool ColorHexControl(const char *id, char *buffer, const size_t bufferSize, const Theme::Fonts &fonts) {
+        return ColorHexControl(nullptr, id, buffer, bufferSize, fonts);
+    }
+
+    bool ColorHexControl(const char *label, const char *id, char *buffer, const size_t bufferSize, const Theme::Fonts &fonts) {
         const auto pack = [](const ImVec4 color) {
             return ImGui::ColorConvertFloat4ToU32(color);
         };
@@ -1487,8 +1526,10 @@ namespace Horo::Editor::Ui {
 
         const ImVec2 swatchPosition = ImGui::GetCursorScreenPos();
         constexpr ImVec2 swatchSize{34.0F, 34.0F};
-        ImGui::InvisibleButton("swatch", swatchSize);
-        const bool openPicker = ImGui::IsItemClicked();
+        constexpr ImGuiButtonFlags activation = static_cast<ImGuiButtonFlags>(ImGuiButtonFlags_EnableNav) | ImGuiButtonFlags_PressedOnClick;
+        const bool openPicker = ImGui::InvisibleButton("swatch", swatchSize, activation);
+        const auto kind = label ? Detail::EditorControlLabelKind::ResolvedText : Detail::EditorControlLabelKind::FrameworkLabel;
+        RecordControlMetadata(UiAccessibilityRole::Button, label ? label : id, {}, {}, false, kind);
         ImDrawList *const drawList = ImGui::GetWindowDrawList();
         const ImVec2 swatchEnd{swatchPosition.x + swatchSize.x, swatchPosition.y + swatchSize.y};
         drawList->AddRectFilled(swatchPosition, swatchEnd, ImGui::ColorConvertFloat4ToU32(current), Theme::GetActiveTokens().radii.control);
@@ -1502,7 +1543,9 @@ namespace Horo::Editor::Ui {
         bool validChange = false;
         {
             Theme::ScopedTextStyle ts(fonts.sansCompact, Theme::TextPx::Label(), Theme::FontPx::SansCompact);
-            if (ImGui::InputText("hex", buffer, bufferSize) && ParseHexColor(buffer, current)) {
+            const bool edited = ImGui::InputText("hex", buffer, bufferSize);
+            RecordControlMetadata(UiAccessibilityRole::TextField, label ? label : id, {}, {}, true, kind);
+            if (edited && ParseHexColor(buffer, current)) {
                 storage->SetInt(lastValidKey, static_cast<int>(pack(current)));
                 validChange = true;
             }
@@ -1511,7 +1554,8 @@ namespace Horo::Editor::Ui {
         PopControlStyle();
 
         if (ImGui::BeginPopup("picker")) {
-            ImGui::TextUnformatted("Accent color");
+            if (label)
+                ImGui::TextUnformatted(label);
             ImGui::Separator();
             if (ImGui::ColorPicker3("##color-picker", &current.x, ImGuiColorEditFlags_NoSidePreview)) {
                 WriteCanonicalColor(buffer, bufferSize, current);
@@ -1527,11 +1571,85 @@ namespace Horo::Editor::Ui {
     // ── InputIntControl ──────────────────────────────────────────────────
 
     void InputIntControl(const char *id, int *value, const Theme::Fonts &fonts, const bool showSteppers) {
+        InputIntControl(nullptr, id, value, fonts, showSteppers);
+    }
+
+    /** @brief Avoid exposing a representative number for mixed selections or a nonfinite model value. */
+    static UiAccessibilityValueInput FloatPropertyValue(const float value, const bool mixed = false) noexcept {
+        if (mixed || !std::isfinite(value))
+            return {};
+        return {.kind = UiAccessibilityValueKind::Number, .number = value};
+    }
+
+    /** @brief Composes native numeric editing and repeating buttons so each real child can be observed before EndGroup. */
+    template <typename Scalar>
+    static void DrawNumericInput(const char *label, const char *id, Scalar *value, const Scalar normalStep, const Scalar fastStep) {
+        constexpr bool floating = std::is_same_v<Scalar, float>;
+        constexpr auto type = floating ? ImGuiDataType_Float : ImGuiDataType_S32;
+        constexpr auto format = floating ? "%.1f" : "%d";
+        const auto recordField = [&] {
+            UiAccessibilityValueInput model;
+            if constexpr (floating)
+                model = FloatPropertyValue(*value);
+            else
+                model = {.kind = UiAccessibilityValueKind::Integer, .integer = *value};
+            RecordControlMetadata(UiAccessibilityRole::TextField, label ? label : id, UiAccessibilityStateFlag::Editable, model, false,
+                                  label ? Detail::EditorControlLabelKind::ResolvedText : Detail::EditorControlLabelKind::FrameworkLabel);
+        };
+        if (normalStep == 0) {
+            ImGui::InputScalar(id, type, value, nullptr, nullptr, format);
+            recordField();
+            return;
+        }
+
+        const float side = ImGui::GetFrameHeight();
+        const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+        ImGui::BeginGroup();
+        ImGui::PushID(id);
+        ImGui::SetNextItemWidth(std::max(1.0F, ImGui::CalcItemWidth() - 2 * (side + gap)));
+        ImGui::InputScalar("", type, value, nullptr, nullptr, format);
+        const auto field = GImGui->LastItemData;
+        const float padding = ImGui::GetStyle().FramePadding.y;
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {padding, padding});
+        ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
+        const auto step = [&](const char *symbol) {
+            ImGui::SameLine(0, gap);
+            if (ImGui::Button(symbol, {side, side})) {
+                const auto amount = ImGui::GetIO().KeyCtrl ? fastStep : normalStep;
+                ImGui::DataTypeApplyOp(type, *symbol, value, value, &amount);
+                ImGui::MarkItemEdited(ImGui::GetItemID());
+            }
+            return GImGui->LastItemData;
+        };
+        const auto minus = step("-");
+        const auto plus = step("+");
+        ImGui::PopItemFlag();
+        ImGui::PopStyleVar();
+
+        // Observe in navigation order with the final model value even on the frame a step is applied.
+        GImGui->LastItemData = field;
+        recordField();
+        GImGui->LastItemData = minus;
+        RecordControlMetadata(UiAccessibilityRole::Button, "-");
+        GImGui->LastItemData = plus;
+        RecordControlMetadata(UiAccessibilityRole::Button, "+");
+        const auto *end = ImGui::FindRenderedTextEnd(id);
+        if (end != id) {
+            ImGui::SameLine(0, gap);
+            ImGui::TextUnformatted(id, end);
+        }
+        ImGui::PopID();
+        ImGui::EndGroup();
+    }
+
+    void InputIntControl(const char *label, const char *id, int *value, const Theme::Fonts &fonts, const bool showSteppers) {
+        if (ImGui::GetCurrentWindowRead()->SkipItems)
+            return;
         PushControlStyle();
         ImGui::PushItemWidth(-1.0F);
         {
             Theme::ScopedTextStyle ts(fonts.sansCompact, Theme::TextPx::Body(), Theme::FontPx::SansCompact);
-            ImGui::InputInt(id, value, showSteppers ? 1 : 0, showSteppers ? 4 : 0);
+            DrawNumericInput(label, id, value, showSteppers ? 1 : 0, 4);
         }
         ImGui::PopItemWidth();
         PopControlStyle();
@@ -1540,11 +1658,17 @@ namespace Horo::Editor::Ui {
     // ── InputFloatControl ────────────────────────────────────────────────
 
     void InputFloatControl(const char *id, float *value, const Theme::Fonts &fonts) {
+        InputFloatControl(nullptr, id, value, fonts);
+    }
+
+    void InputFloatControl(const char *label, const char *id, float *value, const Theme::Fonts &fonts) {
+        if (ImGui::GetCurrentWindowRead()->SkipItems)
+            return;
         PushControlStyle();
         ImGui::PushItemWidth(-1.0F);
         {
             Theme::ScopedTextStyle ts(fonts.sansCompact, Theme::TextPx::Body(), Theme::FontPx::SansCompact);
-            ImGui::InputFloat(id, value, 0.1F, 1.0F, "%.1f");
+            DrawNumericInput(label, id, value, 0.1F, 1.0F);
         }
         ImGui::PopItemWidth();
         PopControlStyle();
@@ -1597,8 +1721,45 @@ namespace Horo::Editor::Ui {
 
     // ── SliderIntControl ─────────────────────────────────────────────────
 
+    namespace {
+        /** @brief Reserves horizontal navigation for the focused slider until focus moves to another item. */
+        bool SliderKey(const ImGuiKey key) {
+            const auto item = ImGui::GetItemID();
+            if (!ImGui::TestKeyOwner(key, item))
+                return false;
+            ImGui::SetKeyOwner(key, item);
+            return ImGui::IsKeyPressed(key, ImGuiInputFlags_Repeat, item);
+        }
+
+        /** @brief Keeps pointer and keyboard adjustments on a minimum-relative grid, with both endpoints reachable. */
+        int AdjustSlider(const int value, const int minimum, const int maximum, const int step, const float x, const float width) {
+            const auto range = static_cast<std::int64_t>(maximum) - minimum;
+            auto offset = static_cast<std::int64_t>(std::clamp(value, minimum, maximum)) - minimum;
+            if (ImGui::IsItemActive() && GImGui->ActiveIdSource == ImGuiInputSource_Mouse && ImGui::IsMousePosValid()) {
+                const double fraction = std::clamp((ImGui::GetIO().MousePos.x - x) / width, 0.0F, 1.0F);
+                offset = fraction == 1.0 ? range : std::llround(fraction * static_cast<double>(range) / step) * step;
+            } else if (ImGui::IsItemFocused() && (!ImGui::IsAnyItemActive() || ImGui::IsItemActive())) {
+                const bool left = SliderKey(ImGuiKey_LeftArrow);
+                const bool right = SliderKey(ImGuiKey_RightArrow);
+                if (left == right)
+                    return value;
+                offset = left ? ((offset - 1) / step) * step : (offset / step + 1) * step;
+            } else {
+                return value;
+            }
+            return static_cast<int>(minimum + std::clamp<std::int64_t>(offset, 0, range));
+        }
+    }  // namespace
+
     void SliderIntControl(const char *id, int *value, const int minValue, const int maxValue, const SliderValueFormat format,
                           const Theme::Fonts &fonts, const int step) {
+        SliderIntControl(nullptr, id, value, minValue, maxValue, format, fonts, step);
+    }
+
+    void SliderIntControl(const char *label, const char *id, int *value, const int minValue, const int maxValue,
+                          const SliderValueFormat format, const Theme::Fonts &fonts, const int step) {
+        if (ImGui::GetCurrentWindowRead()->SkipItems)
+            return;
         ImGui::PushID(id);
         const float TrackW = ScaledLayoutValue(Theme::Layout::ControlW - 54.0F);
         const float TrackH = ScaledLayoutValue(4.0F);
@@ -1606,23 +1767,24 @@ namespace Horo::Editor::Ui {
         const float KnobR = ScaledLayoutValue(7.0F);
 
         const ImVec2 pos = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("slider", {TrackW, HitH});
+        const bool valid = minValue < maxValue && step > 0;
+        ImGui::BeginDisabled(!valid);
+        ImGui::InvisibleButton("slider", {TrackW, HitH}, ImGuiButtonFlags_EnableNav);
         const bool active = ImGui::IsItemActive();
         const bool hovered = ImGui::IsItemHovered();
-
-        if (active && maxValue > minValue) {
-            const float mouseT = (ImGui::GetIO().MousePos.x - pos.x) / TrackW;
-            const float clampedT = std::clamp(mouseT, 0.0F, 1.0F);
-            const float rawValue = static_cast<float>(minValue) + clampedT * static_cast<float>(maxValue - minValue);
-            const int snapped =
-                minValue + static_cast<int>(std::round((rawValue - static_cast<float>(minValue)) / static_cast<float>(step))) * step;
-            *value = std::clamp(snapped, minValue, maxValue);
+        if (valid && !(GImGui->LastItemData.ItemFlags & ImGuiItemFlags_Disabled)) {
+            const int adjusted = AdjustSlider(*value, minValue, maxValue, step, pos.x, TrackW);
+            if (adjusted != *value) {
+                *value = adjusted;
+                ImGui::MarkItemEdited(ImGui::GetItemID());
+            }
         }
+        RecordControlMetadata(UiAccessibilityRole::Slider, label ? label : id, {},
+                              {.kind = UiAccessibilityValueKind::Integer, .integer = *value}, false,
+                              label ? Detail::EditorControlLabelKind::ResolvedText : Detail::EditorControlLabelKind::FrameworkLabel);
 
-        float t = 0.0F;
-        if (maxValue > minValue) {
-            t = static_cast<float>(*value - minValue) / static_cast<float>(maxValue - minValue);
-        }
+        const double range = static_cast<double>(maxValue) - minValue;
+        const float t = range > 0 ? static_cast<float>(std::clamp((static_cast<double>(*value) - minValue) / range, 0.0, 1.0)) : 0.0F;
         const float trackY = pos.y + (HitH - TrackH) * 0.5F;
         auto *dl = ImGui::GetWindowDrawList();
         dl->AddRectFilled({pos.x, trackY}, {pos.x + TrackW, trackY + TrackH}, Theme::U32(Theme::BorderStrong()), 2.0F);
@@ -1659,24 +1821,32 @@ namespace Horo::Editor::Ui {
             ImGui::TextUnformatted(text.c_str());
             ImGui::PopStyleColor();
         }
+        ImGui::EndDisabled();
         ImGui::PopID();
     }
 
     // ── ToggleControl ────────────────────────────────────────────────────
 
     [[nodiscard]] bool ToggleControl(const char *id, bool *value, const Theme::Fonts &fonts, const bool showLabel) {
+        return ToggleControl(nullptr, id, value, fonts, showLabel);
+    }
+
+    bool ToggleControl(const char *label, const char *id, bool *value, const Theme::Fonts &fonts, const bool showLabel) {
         ImGui::PushID(id);
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         const float scale = Theme::GetActiveTokens().sizes.uiScale;
         constexpr ImVec2 size{36.0F, 20.0F};
         const ImVec2 scaledSize{size.x * scale, size.y * scale};
-        ImGui::InvisibleButton("toggle", scaledSize);
-        const bool clicked = ImGui::IsItemClicked();
+        constexpr ImGuiButtonFlags flags = static_cast<ImGuiButtonFlags>(ImGuiButtonFlags_EnableNav) | ImGuiButtonFlags_PressedOnClick;
+        const bool clicked = ImGui::InvisibleButton("toggle", scaledSize, flags);
         if (clicked) {
             *value = !*value;
+            ImGui::MarkItemEdited(ImGui::GetItemID());
         }
-        RecordControlMetadata(UiAccessibilityRole::Toggle, id, *value ? UiAccessibilityStateFlag::Checked : UiAccessibilityStateFlag::None,
-                              {.kind = UiAccessibilityValueKind::Boolean, .boolean = *value});
+        RecordControlMetadata(UiAccessibilityRole::Toggle, label ? label : id,
+                              *value ? UiAccessibilityStateFlag::Checked : UiAccessibilityStateFlag::None,
+                              {.kind = UiAccessibilityValueKind::Boolean, .boolean = *value}, false,
+                              label ? Detail::EditorControlLabelKind::ResolvedText : Detail::EditorControlLabelKind::FrameworkLabel);
 
         const bool hovered = ImGui::IsItemHovered();
         auto *dl = ImGui::GetWindowDrawList();
@@ -2045,8 +2215,11 @@ namespace Horo::Editor::Ui {
 
             ImGui::SetCursorScreenPos(tabPosition);
             ImGui::PushID(static_cast<int>(index));
-            if (ImGui::InvisibleButton("##side_dock_tab", {tabWidth, tabHeight}))
+            if (ImGui::InvisibleButton("##side_dock_tab", {tabWidth, tabHeight}, ImGuiButtonFlags_EnableNav))
                 clickedTab = static_cast<int>(index);
+            RecordControlMetadata(UiAccessibilityRole::TabItem, tabs[index],
+                                  active ? UiAccessibilityStateFlag::Selected : UiAccessibilityStateFlag::None, {}, false,
+                                  Detail::EditorControlLabelKind::ResolvedText);
             ImGui::PopID();
 
             const bool hovered = ImGui::IsItemHovered();
@@ -2458,6 +2631,27 @@ namespace Horo::Editor::Ui {
         return changed;
     }
 
+    /** @brief Records the model value of a scalar property, never the transient editable text buffer. */
+    static void RecordScalarProperty(const char *label, const bool error, const UiAccessibilityValueInput value) noexcept {
+        const auto state = error ? UiAccessibilityStateFlag::Editable | UiAccessibilityStateFlag::Invalid
+                                 : static_cast<Runtime::Ui::UiAccessibilityStateMask>(UiAccessibilityStateFlag::Editable);
+        RecordControlMetadata(UiAccessibilityRole::TextField, label, UiAccessibilityState{state}, value, false,
+                              Detail::EditorControlLabelKind::ResolvedText);
+    }
+
+    /** @brief Preserves unsigned identities beyond the semantic schema's signed integer range as exact decimal digits. */
+    template <typename Integer> static void RecordIntegerProperty(const char *label, const bool error, const Integer value) noexcept {
+        if (std::in_range<std::int64_t>(value)) {
+            RecordScalarProperty(label, error, {.kind = UiAccessibilityValueKind::Integer, .integer = static_cast<std::int64_t>(value)});
+            return;
+        }
+        std::array<char, std::numeric_limits<std::uint64_t>::digits10 + 1> digits{};
+        const auto converted = std::to_chars(digits.data(), digits.data() + digits.size(), value);
+        const std::string_view decimal{digits.data(), converted.ptr};
+        RecordScalarProperty(label, error, {.kind = UiAccessibilityValueKind::Text,
+                                            .text = {decimal, Runtime::Ui::UiAccessibilityTextSource::UserContent}});
+    }
+
     /** @brief Draws one exact integer representation in the existing property-row surface. */
     template <typename Integer>
     static PropertyEditResult DrawIntegerProperty(const char *label, const char *id, Integer &value, const ImGuiDataType type,
@@ -2474,6 +2668,7 @@ namespace Horo::Editor::Ui {
             Theme::ScopedTextStyle text(fonts.sans, InspectorTypography::Field(), Theme::FontPx::Sans);
             result.changed = ImGui::InputScalar("##value", type, &value);
             result.committed = ImGui::IsItemDeactivatedAfterEdit();
+            RecordIntegerProperty(label, error, value);
         }
         if (error)
             ImGui::PopStyleColor(4);
@@ -2510,13 +2705,7 @@ namespace Horo::Editor::Ui {
             Theme::ScopedTextStyle ts(fonts.sans, InspectorTypography::Field(), Theme::FontPx::Sans);
             result.changed = ImGui::DragFloat("##value", &value, options.speed, options.minimum, options.maximum, options.format);
             result.committed = ImGui::IsItemDeactivatedAfterEdit();
-            const auto state = options.error ? UiAccessibilityStateFlag::Editable | UiAccessibilityStateFlag::Invalid
-                                             : static_cast<Runtime::Ui::UiAccessibilityStateMask>(UiAccessibilityStateFlag::Editable);
-            const auto metadata = std::isfinite(value)
-                                      ? UiAccessibilityValueInput{.kind = UiAccessibilityValueKind::Number, .number = value}
-                                      : UiAccessibilityValueInput{};
-            RecordControlMetadata(UiAccessibilityRole::TextField, label, UiAccessibilityState{state}, metadata, false,
-                                  Detail::EditorControlLabelKind::ResolvedText);
+            RecordScalarProperty(label, options.error, FloatPropertyValue(value));
         }
         if (options.error)
             ImGui::PopStyleColor(4);
@@ -2567,6 +2756,17 @@ namespace Horo::Editor::Ui {
             const float axisFontSize = InspectorTypography::Axis();
             Theme::ScopedTextStyle ts(fonts.sans, valueFontSize, Theme::FontPx::Sans);
             constexpr std::array<const char *, 3> axisLabels{"X", "Y", "Z"};
+            // Keep the suffix beyond the admission limit so an oversized name rejects the frame instead of truncating.
+            constexpr auto limit = Detail::EditorControlMetadataCapture::MaximumFieldBytes;
+            std::array<char, limit + 3> axisName;
+            std::size_t suffix{};
+            while (label && suffix < limit && label[suffix]) {
+                axisName[suffix] = label[suffix];
+                ++suffix;
+            }
+            if (suffix)
+                axisName[suffix++] = ' ';
+            axisName[suffix + 1] = '\0';
             const std::array axisColors{Theme::Err(), Theme::Ok(), ImVec4{0.30F, 0.65F, 1.0F, 1.0F}};
             constexpr float axisGap = 5.0F;
             constexpr float axisLabelWidth = 12.0F;
@@ -2587,7 +2787,10 @@ namespace Horo::Editor::Ui {
                 result.changedAxes[axis] = ImGui::DragFloat("##value", &value[axis], speed, 0.0F, 0.0F, "%.2f");
                 result.changed = result.changed || result.changedAxes[axis];
                 result.committed = result.committed || ImGui::IsItemDeactivatedAfterEdit();
-                if (mixed[axis] && !result.changedAxes[axis] && !ImGui::IsItemActive()) {
+                const bool showMixed = mixed[axis] && !result.changedAxes[axis] && !ImGui::IsItemActive();
+                axisName[suffix] = axisLabels[axis][0];
+                RecordScalarProperty(axisName.data(), false, FloatPropertyValue(value[axis], showMixed));
+                if (showMixed) {
                     const ImVec2 minimum = ImGui::GetItemRectMin();
                     const ImVec2 maximum = ImGui::GetItemRectMax();
                     ImDrawList *drawList = ImGui::GetWindowDrawList();

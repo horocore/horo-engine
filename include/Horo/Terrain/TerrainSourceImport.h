@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Horo::Terrain {
@@ -54,6 +55,20 @@ namespace Horo::Terrain {
         GeographicDegrees,
         Count
     };
+
+    /**
+     * @brief Checks the canonical projected coordinate identifier shared by import and authoring codecs.
+     * @param crs Full coordinate reference string, including the EPSG prefix.
+     * @return True for a supported 6 to 16 byte identifier with an ASCII decimal code.
+     */
+    [[nodiscard]] constexpr bool IsValidProjectedCrs(std::string_view crs) noexcept {
+        if (!crs.starts_with("EPSG:") || crs.size() < 6 || crs.size() > 16)
+            return false;
+        for (const char digit : crs.substr(5))
+            if (digit < '0' || digit > '9')
+                return false;
+        return true;
+    }
 
     /** @brief Borrowed exact bytes and interpretation for one single-channel raster. */
     struct TerrainRasterInput final {

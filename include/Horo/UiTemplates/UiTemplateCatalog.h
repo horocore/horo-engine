@@ -57,6 +57,8 @@ namespace Horo::UiTemplates {
          */
         [[nodiscard]] Result<void> ValidateProperty(const Assets::AssetTypeId &element, Runtime::Ui::UiStylePropertyId property,
                                                     const UiTemplateValue &value) const;
+        /** @brief Indicates whether the owner still accepts schema and template lookups. */
+        [[nodiscard]] bool IsActive() const noexcept { return active_; }
         /** @brief Closes resolution admission; existing independently owned expansion results remain valid. */
         void Shutdown() noexcept;
 

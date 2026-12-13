@@ -193,6 +193,8 @@ namespace Horo::Audio {
         std::uint64_t decodeNanoseconds{};        /**< Saturating cumulative worker Decode time; excludes open/seek and scheduler wait. */
         std::uint64_t fillSubmissionRejections{}; /**< Scheduler overload; no media was dropped or published. */
         AudioStreamStarvationCause starvationCause{}; /**< Current control observation, not retrospective callback causality. */
+        /** @brief Saturating live input frames refused for capacity. Each rejected attempt counts the entire block, including retries. */
+        std::uint64_t liveCapacityRejectedFrames{};
     };
 
     /** @brief Control-owned aggregate reservations and admission rejection counters, retained across stream retirement. */
@@ -308,15 +310,20 @@ namespace Horo::Audio {
          * @param previous Still-live, non-stopped exact predecessor identity; completed worker failures are reconciled before admission.
          * @param candidate Candidate returned by StageReplacement for this predecessor.
          * @return Success only after lookahead or a complete short stream is available; failures preserve the predecessor.
-         * @details Does not retarget any existing port or release media. The voice owner explicitly publishes a new port.
+         * @details The first successful commit cancels other staged candidates for this exact predecessor. The caller
+         * still retires each cancelled candidate to join its worker and release its lease. Failed attempts leave siblings
+         * eligible. Existing ports keep their media. The voice owner explicitly publishes a new port.
          */
         [[nodiscard]] Result<void> CommitReplacement(AudioStreamHandle previous, AudioStreamHandle candidate);
-        /** @brief Borrows the sole callback endpoint. @param handle Live stream identity. @return Port or stale/duplicate error. */
+        /** @brief Borrows the sole callback endpoint. @param handle Live stream identity.
+         * @return Port or typed stale/closed failure. Stopped streams cannot acquire a new port.
+         */
         [[nodiscard]] Result<AudioStreamRenderPort> RenderPort(AudioStreamHandle handle);
         /** @brief Borrow the sole port with a control-owned retirement pin.
          * @param handle Live exact stream generation.
-         * @return Port or typed stale/duplicate failure. Retire/Shutdown retain storage while this port exists.
-         * @details The service must outlive the port. Move/destruction occur only on detached control;
+         * @return Port or typed stale/closed failure. Stopped streams cannot acquire a new retirement pin.
+         * @details Retire/Shutdown retain storage while this port exists. The service must outlive the port.
+         * Move/destruction occur only on detached control;
          * destruction releases the pin without joining jobs or freeing ring storage. The host may then Retire.
          * Existing RenderPort callers retain their explicit host-detachment contract.
          */
@@ -332,8 +339,10 @@ namespace Horo::Audio {
         [[nodiscard]] Result<AudioStreamPlaybackFacts> PlaybackFacts(AudioStreamHandle handle) const;
         /** @brief Reaps completed fills and admits priority-ordered lookahead jobs without waiting. */
         void Pump();
-        /** @brief Requests cancellation and closes further fill admission. @param handle Live identity. @return Success or stale-handle
-         * error. */
+        /** @brief Close fill and port admission and cancel unpublished replacements of this generation.
+         * @param handle Live identity. @return Success or stale-handle error.
+         * @details Published replacements continue independently. The caller still retires each cancelled candidate.
+         */
         [[nodiscard]] Result<void> Stop(AudioStreamHandle handle);
         /**
          * @brief Joins cancelled worker work and releases one stream after its callback port is detached.
@@ -361,6 +370,7 @@ namespace Horo::Audio {
                                                                                           std::uint64_t minimumIntervalFrames);
         /**
          * @brief Stops admission, cancels and joins all jobs after backend callback detachment.
+         * @details Releases the source lease only after every stream retires. Failed shutdown retains it for retry.
          * @pre The host has proved every borrowed render port quiescent.
          * @return Success or bounded join interruption. The host must retry or follow the process-fatal
          * retention policy before destroying an incompletely shut down service.
@@ -376,6 +386,9 @@ namespace Horo::Audio {
         [[nodiscard]] const AudioStreamState *Find(AudioStreamHandle handle) const noexcept;
         /** @brief Issue the sole callback port after one shared liveness/duplicate check, with optional control retirement pin. */
         [[nodiscard]] Result<AudioStreamRenderPort> IssueRenderPort(AudioStreamHandle handle, bool retained);
+        /** @brief Cancel candidates that can no longer publish. @param previous Verified current predecessor. */
+        void CancelStagedReplacements(AudioStreamHandle previous);
+        friend class AudioCodecProvider;
         /** @brief Shared validated admission with an immutable per-stream package binding. */
         [[nodiscard]] Result<AudioStreamHandle> AdmitWithSource(const AudioStreamRequest &request, AudioStreamPackageSource source);
         /** @brief Charges one prevalidated stream reservation and publishes its slot after allocation. */

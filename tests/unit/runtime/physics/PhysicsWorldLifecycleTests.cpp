@@ -175,13 +175,17 @@ namespace Horo::Physics {
             const auto unloaded = candidate->UnloadScene();
             rejectedUnload =
                 unloaded.HasError() && unloaded.ErrorValue().code.Value() == PhysicsErrors::ThreadAffinityViolation.code.Value();
+            candidate->Shutdown();
+            runtime->Shutdown();
         });
         foreign.join();
         REQUIRE(rejectedPreparation);
         REQUIRE(rejectedActivation);
         REQUIRE(rejectedReset);
         REQUIRE(rejectedUnload);
+        REQUIRE(runtime->State() == PhysicsRuntimeState::Ready);
         REQUIRE(candidate->State() == PhysicsWorldState::PreparedNull);
+        REQUIRE(candidate->Activate(PhysicsWorldId::Create(102).Value()).HasValue());
     }
 
     TEST_CASE("Physics rejects duplicate active world identity without changing either world", "[physics][lifecycle]") {
@@ -233,6 +237,35 @@ namespace Horo::Physics {
     }
 
 #if HORO_TEST_PHYSICS_NATIVE
+    TEST_CASE("A tick observer cannot retire the world while publication is still on the stack", "[physics][native][lifecycle][tick]") {
+        auto fixture = CreateMutationFixture(828);
+        auto &world = *fixture.world;
+
+        struct Probe final {
+            PhysicsWorld &world;
+            bool rejectedUnload{};
+        } probe{world};
+
+        const PhysicsTickObserver observer{.context = &probe,
+                                           .phase = [](void *context, const PhysicsTickPhase phase, std::uint64_t) noexcept {
+            if (phase != PhysicsTickPhase::PublishCompletedTick)
+                return;
+            auto &state = *static_cast<Probe *>(context);
+            const auto unload = state.world.UnloadScene();
+            state.rejectedUnload = unload.HasError() && unload.ErrorValue().code.Value() == PhysicsErrors::InvalidState.code.Value();
+            state.world.Shutdown();
+        }};
+        constexpr auto delta = Duration::FromNanoseconds(16'666'667);
+        REQUIRE(world.AdvanceFixedTick({.simulationTick = 1, .sceneGeneration = 7, .fixedDelta = delta, .observer = observer}).HasValue());
+        REQUIRE(probe.rejectedUnload);
+        REQUIRE(world.State() == PhysicsWorldState::ActiveSolver);
+        REQUIRE(world.ReadSceneBodyReconciliation(fixture.body).HasValue());
+        REQUIRE(world.AdvanceFixedTick({.simulationTick = 2, .sceneGeneration = 7, .fixedDelta = delta}).HasValue());
+        REQUIRE(world.PublishedTick().completedTick == 2);
+        REQUIRE(world.UnloadScene().HasValue());
+        REQUIRE(world.State() == PhysicsWorldState::Destroyed);
+    }
+
     TEST_CASE("Canonical scene admission enforces lifecycle, ownership and descriptor boundaries", "[physics][native][scene]") {
         auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
         auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();

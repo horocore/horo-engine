@@ -44,11 +44,15 @@ namespace Horo::Editor {
             return SourceExternalState::Unreadable;
         }
 
-        /** @brief Classifies one disk observation against the immutable disk base. */
-        SourceExternalState ObservedState(const Result<std::shared_ptr<const Detail::SourceText>> &loaded, const Detail::SourceText &base) {
-            if (loaded.HasError())
-                return FailedObservation(loaded.ErrorValue());
-            return loaded.Value()->bytes == base.bytes ? SourceExternalState::InSync : SourceExternalState::Changed;
+        /** @brief A new draft expects an absent path. Even an empty file belongs to another writer. */
+        SourceExternalState ObservedState(const Result<std::shared_ptr<const Detail::SourceText>> &loaded,
+                                          const Detail::SourceDocumentRoot &root) {
+            const bool expectsAbsent = root.draft && !root.saveUnconfirmed;
+            if (loaded.HasError()) {
+                const auto failure = FailedObservation(loaded.ErrorValue());
+                return expectsAbsent && failure == SourceExternalState::Removed ? SourceExternalState::InSync : failure;
+            }
+            return !expectsAbsent && loaded.Value()->bytes == root.base->bytes ? SourceExternalState::InSync : SourceExternalState::Changed;
         }
 
         /** @brief Recognizes exact already-clean disk bytes without advancing a revision. */
@@ -184,7 +188,7 @@ namespace Horo::Editor {
 
     /** @copydoc SourceDocumentService::Storage::VerifyBatchBase */
     Result<void> SourceDocumentService::Storage::VerifyBatchBase(const Record &record, const CancellationToken cancellation) const {
-        if (record.root->external != SourceExternalState::InSync || record.root->saveUnconfirmed)
+        if (record.root->draft || record.root->external != SourceExternalState::InSync || record.root->saveUnconfirmed)
             return Failure<void>(SourceDocumentErrors::SaveConflict);
         const auto disk = ReadRecord(record, cancellation);
         if (disk.HasError())
@@ -297,6 +301,8 @@ namespace Horo::Editor {
         try {
             if (const auto access = CheckAccess(); access.HasError())
                 return Output::Failure(access.ErrorValue());
+            // The staged edits borrow live records through the final filesystem callbacks and publication.
+            Detail::SourcePublicationGuard guard{storage_->saving};
             auto stage = storage_->StageEdits(edits, cancellation);
             if (stage.HasError())
                 return Output::Failure(stage.ErrorValue());
@@ -451,10 +457,9 @@ namespace Horo::Editor {
             }
             if (cancellation.IsCancellationRequested())
                 return Failure<SourceFileReviewBatch>(SourceDocumentErrors::Cancelled);
-            if (!moves.empty()) {
-                if (const auto moved = storage_->MoveSources(moves, files, cancellation, &evidence, &batch); moved.HasError())
-                    return Output::Failure(moved.ErrorValue());
-            }
+            const auto *recheckEdits = moves.empty() ? nullptr : &batch;
+            if (const auto moved = storage_->MoveSources(moves, files, cancellation, &evidence, recheckEdits, drafts); moved.HasError())
+                return Output::Failure(moved.ErrorValue());
             storage_->PublishStagedEdits(batch.items);
             storage_->PublishMoves(moves);
             static_assert(std::is_nothrow_move_constructible_v<Storage::Record>);
@@ -468,8 +473,14 @@ namespace Horo::Editor {
 
     /** @copydoc SourceDocumentService::Storage::StageBatchUndo */
     Result<SourceDocumentService::Storage::StagedBatchUndo> SourceDocumentService::Storage::StageBatchUndo(
-        const SourceBatchItem &item, const CancellationToken cancellation, const std::size_t reservedBytes) {
+        const SourceBatchItem &item, const CancellationToken cancellation, const std::size_t reservedBytes,
+        const bool allowSavedEdit) {
         auto *record = FindCurrent(item.snapshot);
+        if (!record && allowSavedEdit && item.snapshot.IsCurrentInPlaceSave()) {
+            auto *saved = Find(item.snapshot.Identity().instance);
+            if (saved && saved->root->currentRevision == item.snapshot.root_->currentRevision)
+                record = saved;
+        }
         if (!record)
             return Failure<StagedBatchUndo>(SourceDocumentErrors::Stale);
         const auto step = record->Step(false);
@@ -511,10 +522,11 @@ namespace Horo::Editor {
             staged.reserve(batch.Items().size());
             snapshots.reserve(batch.Items().size());
             std::size_t reservedBytes{};
+            const bool editsOnly = drafts.empty() && reverseRenames.empty() && restores.empty();
             for (const auto &item : batch.Items()) {
                 if (!item.changed)
                     continue;
-                auto next = storage_->StageBatchUndo(item, cancellation, reservedBytes);
+                auto next = storage_->StageBatchUndo(item, cancellation, reservedBytes, editsOnly);
                 if (next.HasError())
                     return Output::Failure(next.ErrorValue());
                 const auto &prepared = staged.emplace_back(std::move(next).Value());
@@ -588,7 +600,8 @@ namespace Horo::Editor {
                                           : Detail::LoadSourceText(path.Value(), storage_->limits.maximumDocumentBytes, cancellation);
             if (cancellation.IsCancellationRequested())
                 return Failure<SourceDocumentSnapshot>(SourceDocumentErrors::Cancelled);
-            if (const auto disposition = ObservedState(loaded, *record.root->base); disposition != record.root->external) {
+            const auto disposition = ObservedState(loaded, *record.root);
+            if (disposition != record.root->external) {
                 auto next = Detail::NextRoot(*record.root);
                 if (next.HasError())
                     return Result<SourceDocumentSnapshot>::Failure(next.ErrorValue());
@@ -597,7 +610,7 @@ namespace Horo::Editor {
                     return Failure<SourceDocumentSnapshot>(SourceDocumentErrors::Cancelled);
                 record.Publish(std::move(next).Value());
             }
-            if (loaded.HasError())
+            if (loaded.HasError() && disposition != SourceExternalState::InSync)
                 return Result<SourceDocumentSnapshot>::Failure(loaded.ErrorValue());
             return Result<SourceDocumentSnapshot>::Success(SourceDocumentSnapshot{record.root});
         } catch (const std::bad_alloc &) {

@@ -48,10 +48,17 @@ namespace Horo::AI {
           pendingTerminal_(std::move(other.pendingTerminal_)), decisionFinished_(other.decisionFinished_) {}
 
     AiNavigationMovementTask::~AiNavigationMovementTask() {
-        if (!CancelMotion())
+        if (!movement_ || owner_ != std::this_thread::get_id() || operation_.sequence == 0)
             return;
         try {
-            (void)Finish({.state = AiTaskState::Cancelled, .cancellationReason = AiTaskCancellationReason::OwnerShutdown});
+            if (CancelMotion()) {
+                (void)Finish({.state = AiTaskState::Cancelled, .cancellationReason = AiTaskCancellationReason::OwnerShutdown});
+                return;
+            }
+            // Navigation may have retired or replaced this operation between the last advance and teardown.
+            const auto active = CanAdvance();
+            if (active.HasValue() && active.Value())
+                (void)ResolveOutcome();
         } catch (const std::bad_alloc &) {
             // Navigation is already retired. A rejected AI publication can only allocate diagnostic storage here.
         }
@@ -204,12 +211,20 @@ namespace Horo::AI {
             return Result<void>::Failure(MakeError(N::NavigationErrors::StaleSnapshot));
         // Preparation can terminalize the task while the exact tick still owes Character a stop.
         using enum N::NavigationMovementState;
-        if (work.preferred.state == Arrived || work.preferred.state == Cancelled || work.preferred.state == TimedOut)
+        const bool current = movement_->IsCurrentIntent(work.preferred);
+        if (current && (work.preferred.state == Arrived || work.preferred.state == Cancelled || work.preferred.state == TimedOut))
             return Result<void>::Success();
         const auto active = CanAdvance();
         if (active.HasError())
             return Result<void>::Failure(active.ErrorValue());
-        return active.Value() ? Result<void>::Success() : Result<void>::Failure(MakeError(N::NavigationErrors::StaleSnapshot));
+        if (active.Value() && current)
+            return Result<void>::Success();
+        // Navigation can retire this same operation while the solver runs. Preserve that outcome before rejecting late work.
+        if (active.Value()) {
+            if (auto outcome = ResolveOutcome(); outcome.HasError())
+                return outcome;
+        }
+        return Result<void>::Failure(MakeError(N::NavigationErrors::StaleSnapshot));
     }
 
     /** @copydoc AiNavigationMovementTask::Cancel */
@@ -222,8 +237,17 @@ namespace Horo::AI {
 
     /** @copydoc AiNavigationMovementTask::FailMotion */
     Error AiNavigationMovementTask::FailMotion(Error cause) {
-        if (!movement_ || owner_ != std::this_thread::get_id())
-            return MakeError(AIErrors::RuntimeUnavailable);
+        const auto active = CanAdvance();
+        if (active.HasError())
+            return active.ErrorValue();
+        if (!active.Value())
+            return cause;
+        // Safe-motion validation can retire Navigation before the host reports the failed publication.
+        if (movement_->Status().state >= N::NavigationMovementState::Arrived) {
+            if (auto outcome = ResolveOutcome(); outcome.HasError())
+                return std::move(outcome).ErrorValue();
+            return cause;
+        }
         return RecordFailure(AiTaskFailureKind::Execution, std::move(cause));
     }
 

@@ -126,6 +126,40 @@ namespace {
         CHECK(std::get<std::string>(configuration->Snapshot().Get(SettingKey{"editor.theme.active"})) == "midnight");
     }
 
+    TEST_CASE("Agent history archive age uses persisted user configuration", "[unit][editor][configuration]") {
+        using namespace Horo;
+        using namespace Horo::Editor;
+        const auto schema = CreateEditorConfigurationSchema(DefaultEditorSettings());
+        const SettingKey key{"editor.agent.history.archive_days"};
+        const auto *descriptor = schema.FindDescriptor(key);
+        REQUIRE(descriptor);
+        CHECK(descriptor->scope == SettingScope::User);
+        CHECK(descriptor->reloadPolicy == ReloadPolicy::ProcessRestart);
+        CHECK_FALSE(ConfigurationSchema::AllowsSource(*descriptor, ConfigurationSource::Project));
+
+        const auto defaults = ConfigurationResolver::Resolve(schema, {});
+        REQUIRE(defaults.HasValue());
+        CHECK(std::get<std::int64_t>(defaults.Value().Get(key)) == 30);
+        ConfigurationResolutionRequest request;
+        for (const std::int64_t days : {0, 60}) {
+            CAPTURE(days);
+            request.user.insert_or_assign(key, ConfigurationInputValue{.value = days});
+            const auto authored = ConfigurationResolver::Resolve(schema, request);
+            REQUIRE(authored.HasValue());
+            const auto json = authored.Value().SourceToJson(ConfigurationSource::User);
+            auto parsed = ConfigurationResolver::ParseDocument(schema, json, "editor-user");
+            REQUIRE(parsed.HasValue());
+            const auto reopened = ConfigurationResolver::Resolve(schema, {.user = std::move(parsed).Value()});
+            REQUIRE(reopened.HasValue());
+            CHECK(std::get<std::int64_t>(reopened.Value().Get(key)) == days);
+        }
+        for (const auto invalid : {std::int64_t{-1}, static_cast<std::int64_t>((std::numeric_limits<std::uint32_t>::max)()) + 1}) {
+            CAPTURE(invalid);
+            request.user.insert_or_assign(key, ConfigurationInputValue{.value = invalid});
+            CHECK(ConfigurationResolver::Resolve(schema, request).HasError());
+        }
+    }
+
     template <typename T> void RequireSettingValue(const Horo::ConfigurationSnapshot &snapshot, const char *key, const T &expected) {
         REQUIRE((std::get<T>(snapshot.Get(Horo::SettingKey{key})) == expected));
     }

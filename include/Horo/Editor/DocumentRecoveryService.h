@@ -7,6 +7,7 @@
 #include "Horo/Foundation/Result.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <span>
@@ -52,6 +53,11 @@ namespace Horo::Editor {
          * @return Success only after durable recovery publication; canonical source is never written.
          */
         [[nodiscard]] Result<void> Write(const DocumentRecoveryRecord &record, CancellationToken cancellation = {});
+        /** @brief Writes a capture and returns the exact durable metadata for later comparison or discard.
+         * @param record On a same-revision retry, retains the original durable capture time on success.
+         * @param cancellation Cooperative observer. @return Durable receipt in record or failure with record unchanged.
+         */
+        [[nodiscard]] Result<void> WriteWithReceipt(DocumentRecoveryRecord &record, CancellationToken cancellation = {});
         /** @brief Transfers a recovery slot after an explicit acceptance without deleting the prior durable candidate first.
          * @param record New owner's complete capture. @param accepted Exact candidate explicitly accepted by that owner.
          * @param cancellation Cooperative observer. @return Durable replacement or error preserving the prior candidate before commit.
@@ -66,7 +72,7 @@ namespace Horo::Editor {
 
     private:
         [[nodiscard]] Result<void> WriteRecord(const DocumentRecoveryRecord &record, const DocumentRecoveryRecord *accepted,
-                                               CancellationToken cancellation);
+                                               CancellationToken cancellation, std::uint64_t *retainedCaptureTime = nullptr);
         [[nodiscard]] Result<std::filesystem::path> Path(Assets::AssetId asset, const DocumentOpenKey &key) const;
         std::filesystem::path root_;
         const ProjectMutationCoordinator &mutations_;

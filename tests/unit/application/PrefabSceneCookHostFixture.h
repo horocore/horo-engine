@@ -119,9 +119,13 @@ namespace Horo::Application::PrefabCookTestSupport {
         }
 
         void WritePrefab(const float offset = 4, std::vector<AssetId> resources = {}) const {
+            WritePrefab(version, offset, std::move(resources));
+        }
+
+        void WritePrefab(const HoroVersion &projectVersion, const float offset, std::vector<AssetId> resources = {}) const {
             const auto limits = Prefab::PrefabLimitProfile::Create({});
             REQUIRE(limits.HasValue());
-            auto document = Prefab::PrefabDocument::Create({.projectVersion = version,
+            auto document = Prefab::PrefabDocument::Create({.projectVersion = projectVersion,
                                                             .assetId = prefabId,
                                                             .objects = {{.localId = {0}, .name = "Prefab root"},
                                                                         {.localId = {3},
@@ -144,6 +148,11 @@ namespace Horo::Application::PrefabCookTestSupport {
 
         PrefabSceneCookHost MakeHost(const std::uint8_t resourceSetting = 1,
                                      const std::span<const Assets::CookerContribution> additional = {}) {
+            return MakeHost(inspector, resourceSetting, additional);
+        }
+
+        PrefabSceneCookHost MakeHost(const ProjectCompatibilityInspector &compatibilityInspector, const std::uint8_t resourceSetting = 1,
+                                     const std::span<const Assets::CookerContribution> additional = {}) {
             CookerCatalog catalog;
             REQUIRE(catalog
                         .Register({.contributionId = "test.mesh",
@@ -155,7 +164,7 @@ namespace Horo::Application::PrefabCookTestSupport {
                 REQUIRE(catalog.Register(entry).HasValue());
             auto sealed = catalog.Publish();
             REQUIRE(sealed.HasValue());
-            return PrefabSceneCookHost{jobs, sealed.Value(), registry, inspector, mutations, migrations};
+            return PrefabSceneCookHost{jobs, sealed.Value(), registry, compatibilityInspector, mutations, migrations};
         }
 
         Result<AssetCookReport> Cook(const CancellationToken &token = {}) {

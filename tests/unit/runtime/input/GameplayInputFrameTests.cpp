@@ -2,12 +2,138 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 namespace {
     using namespace Horo::Input;
 
     InputBinding KeyBinding(const Key key, const float scale = 1.0F, const std::uint8_t component = 0) {
         return InputBinding{.kind = BindingControlKind::Key, .key = key, .scale = scale, .component = component};
+    }
+
+    TEST_CASE("Pointer interruption withdraws only pending pointer commands before the next tick",
+              "[unit][runtime][input][accessibility]") {
+        const bool repeat = GENERATE(false, true);
+        const bool keyboardJump = GENERATE(false, true);
+        const bool disconnect = GENERATE(false, true);
+        CAPTURE(repeat, keyboardJump, disconnect);
+        InputService input;
+        const InputContextId play{"play"};
+        InputBinding pointer{.kind = BindingControlKind::PointerButton, .pointerButton = PointerButton::Primary};
+        pointer.accessibility.digital = {.repeat = true, .repeatDelayMicroseconds = 50, .repeatIntervalMicroseconds = 20};
+        const InputBinding wheel{.kind = BindingControlKind::PointerWheelY};
+        REQUIRE(input.Router()
+                    .SetActionMap({{ActionId{"move"}, ActionValueType::Axis2D, play, true, {wheel}},
+                                   {ActionId{"jump"}, ActionValueType::Digital, play, true, {pointer, KeyBinding(Key::J)}},
+                                   {ActionId{"interact"}, ActionValueType::Digital, play, true, {KeyBinding(Key::K)}}})
+                    .HasValue());
+        auto context = input.Router().PushContext(play, InputContextKind::Gameplay);
+        GameplayInputFrameBuilder builder{ActionId{"move"}, ActionId{"look"}, ActionId{"jump"}, ActionId{"interact"}};
+        const auto capture = [&] {
+            static_cast<void>(input.CommitFrame());
+            builder.Capture(input.Router(), context);
+            REQUIRE(builder.LastCaptureStatus() == ActionReadStatus::Resolved);
+            input.Router().EndFrame();
+        };
+        input.BeginFrame(1, InputSampleTime{0});
+        capture();
+        if (repeat) {
+            input.BeginFrame(2, InputSampleTime{10});
+            input.Collector().SetPointerButton(PointerButton::Primary, true);
+            capture();
+            REQUIRE(builder.Consume(1).jumpPressed);
+        }
+        input.BeginFrame(3, InputSampleTime{60});
+        input.Collector().SetPointerButton(PointerButton::Primary, true);
+        input.Collector().AddPointerWheel(0.0F, 1.0F);
+        input.Collector().SetKey(Key::J, keyboardJump);
+        input.Collector().SetKey(Key::K, true);
+        capture();  // No fixed tick before the next sample.
+        input.BeginFrame(4, InputSampleTime{61});
+        if (disconnect) {
+            input.Collector().SetWindowState({.pointerDeviceAvailable = false});
+            input.Collector().SetWindowState({.pointerDeviceAvailable = true});
+        }
+        input.Collector().SetPointerButton(PointerButton::Primary, false);
+        input.Collector().SetKey(Key::J, false);
+        input.Collector().SetKey(Key::K, false);
+        capture();
+        const auto frame = builder.Consume(2);
+        CHECK(frame.jumpPressed == (keyboardJump || !disconnect));
+        CHECK(frame.movePressed == !disconnect);
+        CHECK(frame.interactPressed);
+        CHECK(builder.Consume(3) == GameplayInputFrame{.tick = 3});
+    }
+
+    TEST_CASE("Pending sticky holds cannot cross a temporary reassignment before the next tick",
+              "[unit][runtime][input][accessibility][assignment]") {
+        const bool keyboard = GENERATE(false, true);
+        CAPTURE(keyboard);
+        InputService input;
+        auto &router = input.Router();
+        VirtualGamepad pad{input.Collector()}, peer{input.Collector()};
+        const InputContextId play{"play"};
+        const ActionId jump{"jump"};
+        InputBinding binding = keyboard ? KeyBinding(Key::K) : InputBinding{.kind = BindingControlKind::GamepadButton};
+        binding.requiredModifiers.control = true;
+        binding.accessibility = {.digital = {.holdMicroseconds = 10}, .stickyModifiers = true};
+        REQUIRE(router.SetActionMap({{jump, ActionValueType::Digital, play, true, {binding}}}).HasValue());
+        auto context = router.PushContext(play, InputContextKind::Gameplay);
+        GameplayInputFrameBuilder builder{{}, {}, jump, {}};
+        input.BeginFrame(1, InputSampleTime{0});
+        const auto device = pad.Connect();
+        const auto other = peer.Connect();
+        static_cast<void>(input.CommitFrame());
+        REQUIRE(router.AssignGamepad(0, device));
+        REQUIRE(router.AssignGamepad(1, other));
+        const auto sample = [&](const FrameNumber frame, const bool control, const bool down) {
+            input.BeginFrame(frame, InputSampleTime{frame * 10});
+            input.Collector().SetModifiers({.control = control});
+            if (keyboard)
+                input.Collector().SetKey(Key::K, down);
+            else
+                REQUIRE((down ? pad.Press(GamepadButton::South) : pad.Release(GamepadButton::South)));
+            static_cast<void>(input.CommitFrame());
+            builder.Capture(router, context, 0);
+            REQUIRE(builder.LastCaptureStatus() == ActionReadStatus::Resolved);
+            router.EndFrame();
+        };
+        sample(2, false, false);
+        sample(3, true, false);
+        sample(4, false, true);
+        CHECK_FALSE(builder.Consume(1).jumpPressed);
+        sample(5, false, true);  // Hold threshold reached, no fixed tick yet.
+        bool retained = false;
+        SECTION("Ownership moves away and back") {
+            if (keyboard) {
+                router.AssignKeyboardMouse(2);
+                router.AssignKeyboardMouse(0);
+            } else {
+                REQUIRE(router.AssignGamepad(2, device));
+                REQUIRE(router.AssignGamepad(0, device));
+            }
+        }
+        SECTION("Ownership is temporarily removed") {
+            if (keyboard) {
+                router.AssignKeyboardMouse(std::nullopt);
+                router.AssignKeyboardMouse(0);
+            } else {
+                router.UnassignGamepad(device);
+                REQUIRE(router.AssignGamepad(0, device));
+            }
+        }
+        SECTION("Other players exchange a device") {
+            REQUIRE(router.AssignGamepad(2, other));
+            retained = true;
+        }
+        SECTION("The host confirms unchanged assignments") {
+            REQUIRE(router.AssignGamepad(0, device));
+            router.AssignKeyboardMouse(0);
+            retained = true;
+        }
+        sample(6, false, false);
+        CHECK(builder.Consume(2).jumpPressed == retained);
+        CHECK_FALSE(builder.Consume(3).jumpPressed);
     }
 
     TEST_CASE("Assigned gyro look rates reach fixed tick commands and recording without presentation integration",
@@ -255,6 +381,107 @@ namespace {
         REQUIRE(builder.Consume(8) == GameplayInputFrame{.tick = 8});
     }
 
+    TEST_CASE("Reversed input time withdraws queued repeats while admitting new gameplay edges",
+              "[unit][runtime][input][accessibility]") {
+        InputService input;
+        const InputContextId play{"play"};
+        auto jump = KeyBinding(Key::Space);
+        jump.accessibility.digital = {.repeat = true, .repeatDelayMicroseconds = 10};
+        REQUIRE(input.Router()
+                    .SetActionMap({{ActionId{"jump"}, ActionValueType::Digital, play, true, {jump}},
+                                   {ActionId{"interact"}, ActionValueType::Digital, play, true, {KeyBinding(Key::K)}}})
+                    .HasValue());
+        auto gameplay = input.Router().PushContext(play, InputContextKind::Gameplay);
+        GameplayInputFrameBuilder builder{{}, {}, ActionId{"jump"}, ActionId{"interact"}};
+        FrameNumber frame{};
+        const auto capture = [&](const std::uint64_t time, const bool held, const bool interact) {
+            input.BeginFrame(++frame, InputSampleTime{time});
+            input.Collector().SetKey(Key::Space, held);
+            input.Collector().SetKey(Key::K, interact);
+            static_cast<void>(input.CommitFrame());
+            builder.Capture(input.Router(), gameplay);
+        };
+        capture(0, false, false);
+        capture(1, true, false);
+        REQUIRE(builder.Consume(1).jumpPressed);
+        capture(11, true, false);  // No fixed tick consumes this repeat.
+        const bool reversed = GENERATE(false, true);
+        CAPTURE(reversed);
+        const std::uint64_t time = reversed ? 2 : 11;
+        capture(time, true, true);
+        GameplayInputRecording recording;
+        recording.Record(builder.Consume(2));
+        recording.Record(builder.Consume(3));
+        capture(time + 1, false, false);
+        capture(time + 2, true, false);
+        recording.Record(builder.Consume(4));
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 2, .jumpPressed = !reversed, .interactPressed = true});
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 3});
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 4, .jumpPressed = true});
+    }
+
+    TEST_CASE("Accessible remapping fences pending tick commands and preserves deterministic replay",
+              "[unit][runtime][input][accessibility][rebinding][replay]") {
+        InputService input;
+        auto &router = input.Router();
+        const InputContextId play{"play"};
+        const ActionId jump{"jump"};
+        auto original = KeyBinding(Key::Space);
+        original.accessibility.digital.toggle = true;
+        REQUIRE(router.SetActionMap({{jump, ActionValueType::Digital, play, true, {original}}}).HasValue());
+        auto context = router.PushContext(play, InputContextKind::Gameplay);
+        GameplayInputFrameBuilder builder{{}, {}, jump, {}};
+        VirtualGamepad pad{input.Collector()};
+        input.BeginFrame(1, InputSampleTime{0});
+        const auto device = pad.Connect();
+        static_cast<void>(input.CommitFrame());
+        REQUIRE(router.AssignGamepad(0, device));
+        builder.Capture(router, context, 0);
+        const auto capture = [&](FrameNumber frame, std::uint64_t time, bool key, bool button) {
+            router.EndFrame();
+            input.BeginFrame(frame, InputSampleTime{time});
+            input.Collector().SetKey(Key::Space, key);
+            REQUIRE((button ? pad.Press(GamepadButton::South) : pad.Release(GamepadButton::South)));
+            static_cast<void>(input.CommitFrame());
+            builder.Capture(router, context, 0);
+            REQUIRE(builder.LastCaptureStatus() == ActionReadStatus::Resolved);
+        };
+        capture(2, 10, true, false);  // Queue a toggle with no fixed tick yet.
+        InputBinding replacement{.kind = BindingControlKind::GamepadButton, .gamepadButton = GamepadButton::South};
+        replacement.accessibility.digital.holdMicroseconds = 50;
+        bool retained{};
+        SECTION("Rejected profile retains the pending keyboard edge") {
+            REQUIRE(router.SetProfile({.overrides = {{jump, {replacement, replacement}}}}).HasError());
+            retained = true;
+        }
+        SECTION("Applied profile retires the pending keyboard edge") {
+            REQUIRE(router.SetProfile({.overrides = {{jump, {replacement}}}}).HasValue());
+        }
+        capture(3, 20, false, false);
+        GameplayInputRecording recording;
+        recording.Record(builder.Consume(100));
+        if (retained)
+            REQUIRE(router.SetProfile({.overrides = {{jump, {replacement}}}}).HasValue());
+        // The retiring toggle delivers its release before the replacement can observe neutral input.
+        capture(4, 25, false, false);
+        capture(5, 30, false, false);
+        capture(6, 40, false, true);
+        capture(7, 89, false, true);
+        recording.Record(builder.Consume(101));
+        capture(8, 90, false, true);
+        capture(9, 91, false, true);
+        recording.Record(builder.Consume(102));
+        recording.Record(builder.Consume(103));
+        for (int pass = 0; pass < 2; ++pass) {
+            recording.ResetReplay();
+            CHECK(recording.Next() == GameplayInputFrame{.tick = 100, .jumpPressed = retained});
+            CHECK(recording.Next() == GameplayInputFrame{.tick = 101});
+            CHECK(recording.Next() == GameplayInputFrame{.tick = 102, .jumpPressed = true});
+            CHECK(recording.Next() == GameplayInputFrame{.tick = 103});
+            CHECK_FALSE(recording.Next());
+        }
+    }
+
     TEST_CASE("Gameplay Capture Preserves Clock Failures And Clears Previously Latched Commands", "[unit][runtime][input][accessibility]") {
         InputService input;
         const InputContextId gameplayId{"gameplay"};
@@ -342,6 +569,54 @@ namespace {
         REQUIRE((builder.Consume(4) == GameplayInputFrame{.tick = 4}));
         builder.Reset();
         REQUIRE((builder.Consume(5) == GameplayInputFrame{.tick = 5}));
+    }
+
+    TEST_CASE("Same-frame focus recovery clears queued gameplay presses and repeats before catch-up",
+              "[unit][runtime][input][accessibility]") {
+        InputService input;
+        auto &router = input.Router();
+        const InputContextId play{"play"};
+        auto interact = KeyBinding(Key::K);
+        interact.accessibility.digital = {.repeat = true, .repeatDelayMicroseconds = 10};
+        REQUIRE(router.SetActionMap({{ActionId{"move"}, ActionValueType::Axis2D, play, true, {KeyBinding(Key::W, 1.0F, 1)}},
+                                     {ActionId{"jump"}, ActionValueType::Digital, play, true, {KeyBinding(Key::Space)}},
+                                     {ActionId{"interact"}, ActionValueType::Digital, play, true, {interact}}})
+                    .HasValue());
+        auto gameplay = router.PushContext(play, InputContextKind::Gameplay);
+        GameplayInputFrameBuilder builder{ActionId{"move"}, {}, ActionId{"jump"}, ActionId{"interact"}};
+        const auto capture = [&] {
+            static_cast<void>(input.CommitFrame());
+            builder.Capture(router, gameplay);
+        };
+        input.BeginFrame(0, InputSampleTime{0});
+        capture();
+        input.BeginFrame(1, InputSampleTime{0});
+        input.Collector().SetKey(Key::K, true);
+        capture();
+        REQUIRE(builder.Consume(1).interactPressed);
+        input.BeginFrame(2, InputSampleTime{10});
+        input.Collector().SetKey(Key::W, true);
+        input.Collector().SetKey(Key::Space, true);
+        capture();  // No fixed tick consumes the movement, jump or interact repeat.
+        input.BeginFrame(3, InputSampleTime{11});
+        input.Collector().SetWindowState({.focused = false});
+        input.Collector().SetWindowState({.focused = true});
+        capture();
+        builder.Capture(router, gameplay);
+        CHECK(builder.LastCaptureStatus() == ActionReadStatus::Unavailable);
+        GameplayInputRecording recording;
+        recording.Record(builder.Consume(2));
+        recording.Record(builder.Consume(3));
+        input.BeginFrame(4, InputSampleTime{12});
+        input.Collector().SetKey(Key::Space, true);
+        capture();
+        CHECK(builder.LastCaptureStatus() == ActionReadStatus::Resolved);
+        recording.Record(builder.Consume(4));
+        recording.Record(builder.Consume(5));
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 2});
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 3});
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 4, .jumpPressed = true});
+        CHECK(recording.Next() == GameplayInputFrame{.tick = 5});
     }
 
     TEST_CASE("Gameplay Capture Uses The Consumption Ledger Before Tick Production", "[unit][runtime][input]") {

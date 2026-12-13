@@ -4,6 +4,8 @@
 #include "RecordingImmutableFiles.h"
 #include "assets/AssetCookServiceFixture.h"
 
+#include <stdexcept>
+
 using namespace Horo;
 using namespace Horo::Assets;
 using namespace Horo::Assets::ServiceTestSupport;
@@ -267,4 +269,51 @@ TEST_CASE("Cook projects storage cancellation with its original identity and no 
     CHECK(records->records.back().result == BuildOutputResult::Cancelled);
     CHECK(cache->stores == 0);
     CHECK_FALSE(std::filesystem::exists(cooked.path / "current.json"));
+}
+
+TEST_CASE("Cooker exceptions retain source navigation without publishing private provider text", "[native][assets][exception]") {
+    struct FaultingCooker final : ICookerStrategy {
+        bool foreign{};
+        Result<CookOutputSink> Cook(const CookSourceView &, const CancellationToken &) const override {
+            if (foreign)
+                throw 42;
+            throw std::runtime_error{"private-cooker-detail"};
+        }
+    };
+    TestProject project;
+    TempDir cacheDir;
+    TempDir cookedDir;
+    JobSystem jobs;
+    AssetRegistry registry;
+    REQUIRE(registry.Publish({TestMeshRecord()}).status == AssetRegistryBuildStatus::Complete);
+    const auto target = Target("headless-null");
+    auto cooker = std::make_shared<FaultingCooker>();
+    SECTION("foreign exception") { cooker->foreign = true; }
+    SECTION("standard exception") {}
+    CookerCatalog catalog;
+    REQUIRE(catalog.Register({"test.exception", Type("core.mesh"), {target}, cooker}).HasValue());
+    AssetCookService service{jobs, catalog.Publish().Value()};
+    BuildOutputStore output{8};
+    AssetCookRequest request{.sourceRoot = project.dir.path,
+                             .cacheFiles = Horo::TestSupport::NativeCacheFiles(cacheDir.path),
+                             .cookedRoot = cookedDir.path,
+                             .registry = registry.Snapshot(),
+                             .target = target,
+                             .buildOutputStore = &output};
+    CookPublicationTestSupport::ConfigureNativeCookPublication(request);
+    const auto result = service.Cook(request, {});
+    REQUIRE(result.HasError());
+    CHECK(result.ErrorValue().message.find("private-cooker-detail") == std::string::npos);
+    CHECK_FALSE(std::filesystem::exists(cookedDir.path / "current.json"));
+    const auto snapshot = output.SnapshotIfChanged(0);
+    REQUIRE(snapshot);
+    bool found{};
+    for (const auto &record : snapshot->records) {
+        CHECK(record.message.find("private-cooker-detail") == std::string::npos);
+        if (record.code.Value() == "asset.cook.cooker_failed" && record.source) {
+            found = true;
+            CHECK(record.source->absolutePath == project.sourceFile.string());
+        }
+    }
+    CHECK(found);
 }

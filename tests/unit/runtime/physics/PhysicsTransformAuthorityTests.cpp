@@ -142,6 +142,46 @@ namespace Horo::Physics {
                     PhysicsErrors::TransformAuthorityViolation);
     }
 
+    TEST_CASE("Transform authority admits one live generation per body slot", "[physics][transform][qualification]") {
+        auto authority = Prepared();
+        const auto initial = Body(0, 2);
+        const auto replacement = Body(0, 3);
+        Register(*authority, initial, PhysicsMotionType::Dynamic);
+        Register(*authority, Body(1), PhysicsMotionType::Static);
+        for (const auto conflict : {Body(0, 1), initial, replacement}) {
+            CAPTURE(conflict.slot.index, conflict.slot.generation);
+            RequireCode(authority->RegisterBody({.body = conflict, .motion = PhysicsMotionType::Kinematic}),
+                        PhysicsErrors::DescriptorInvalid);
+        }
+        RequireCode(authority->UnregisterBody(replacement), PhysicsErrors::HandleStale);
+        REQUIRE(authority->UnregisterBody(initial).HasValue());
+        Register(*authority, replacement, PhysicsMotionType::Dynamic);
+        REQUIRE(authority->Activate().HasValue());
+        REQUIRE(authority->ApplyPreStep(1).HasValue());
+        RequireCode(authority->PublishDynamicSnapshot(Snapshot(initial, 1, 99)), PhysicsErrors::HandleStale);
+        RequireCode(authority->CommitInterpolationTick(1), PhysicsErrors::QuerySnapshotStale);
+        REQUIRE(authority->PublishDynamicSnapshot(Snapshot(replacement, 1, 5)).HasValue());
+        REQUIRE(authority->CommitInterpolationTick(1).HasValue());
+        RequireCode(authority->InterpolationEndpoints(initial), PhysicsErrors::HandleStale);
+        REQUIRE(authority->InterpolationEndpoints(replacement).Value().currentPose == Pose(5));
+    }
+
+    TEST_CASE("Finite completed poses remain finite across opposite translation limits",
+              "[physics][transform][interpolation][qualification]") {
+        constexpr float limit = std::numeric_limits<float>::max();
+        const PhysicsInterpolationEndpoints pair{.body = Body(),
+                                                 .sceneGeneration = 9,
+                                                 .originGeneration = 1,
+                                                 .previousPose = {.translation = {-limit, limit, -limit}},
+                                                 .currentPose = {.translation = {limit, -limit, limit}},
+                                                 .previousTick = 1,
+                                                 .currentTick = 2,
+                                                 .hasPreviousTick = true};
+        REQUIRE(EvaluatePhysicsInterpolation(pair, 0.0F).Value() == pair.previousPose);
+        REQUIRE(EvaluatePhysicsInterpolation(pair, 0.5F).Value() == Pose(0));
+        REQUIRE(EvaluatePhysicsInterpolation(pair, 1.0F).Value() == pair.currentPose);
+    }
+
     TEST_CASE("Kinematic targets are consumed once at their fixed tick and ignore render cadence", "[physics][transform][kinematic]") {
         auto authority = Prepared();
         const auto body = Body();
@@ -330,6 +370,40 @@ namespace Horo::Physics {
         REQUIRE(midpoint.translation.x == 25.0F);
         REQUIRE(std::abs(midpoint.rotation.z - 0.70710678F) < 1.0e-5F);
         REQUIRE(std::abs(midpoint.rotation.w - 0.70710678F) < 1.0e-5F);
+    }
+
+    TEST_CASE("Origin shifts validate live endpoints without consulting obsolete kinematic seeds",
+              "[physics][transform][interpolation][origin]") {
+        constexpr float limit = std::numeric_limits<float>::max();
+        auto authority = Prepared();
+        const auto dynamic = Body(1);
+        const auto kinematic = Body(2);
+        Register(*authority, dynamic, PhysicsMotionType::Dynamic);
+        Register(*authority, kinematic, PhysicsMotionType::Kinematic, limit);
+        REQUIRE(authority->Activate().HasValue());
+        REQUIRE(authority->QueueTransformCommand(KinematicCommand(kinematic, 1, -limit)).HasValue());
+        REQUIRE(authority->ApplyPreStep(1).HasValue());
+        auto sample = Snapshot(dynamic, 1, 0, {1, 2, 3});
+        sample.state.angularVelocity = {0, 0, 1};
+        REQUIRE(authority->PublishDynamicSnapshot(sample).HasValue());
+        REQUIRE(authority->CommitInterpolationTick(1).HasValue());
+        const auto retained = authority->InterpolationEndpoints(kinematic).Value();
+
+        RequireCode(authority->RebaseInterpolationHistory({limit, 0, 0}, 2), PhysicsErrors::DescriptorInvalid);
+        REQUIRE(authority->InterpolationEndpoints(dynamic).Value().originGeneration == 1);
+        REQUIRE(authority->DynamicSnapshot(dynamic).Value().pose == Pose(0));
+        REQUIRE(authority->RebaseInterpolationHistory({-limit, 0, 0}, 2).HasValue());
+        const auto shifted = authority->InterpolationEndpoints(kinematic).Value();
+        CHECK(shifted.originGeneration == 2);
+        CHECK(shifted.previousPose == Pose(0));
+        CHECK(shifted.currentPose == Pose(0));
+        CHECK(authority->BodyTransform(kinematic).Value().authoredPose == Pose(limit));
+        CHECK(retained.originGeneration == 1);
+        CHECK(retained.currentPose == Pose(-limit));
+        const auto current = authority->DynamicSnapshot(dynamic).Value();
+        CHECK(current.pose == Pose(limit));
+        CHECK(current.linearVelocity == sample.state.linearVelocity);
+        CHECK(current.angularVelocity == sample.state.angularVelocity);
     }
 
     TEST_CASE("Teleport restore reload and origin shift never interpolate across a discontinuity",

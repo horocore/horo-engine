@@ -34,7 +34,7 @@ namespace Horo::XR {
         std::optional<XRSimulatorScenario> scenario;
         XRSimulatorStep controls;
         std::optional<XRSessionEvent> pendingEvent;
-        XRSimulationTime simulationTime;
+        XRSimulationTime simulationTime; /**< Last consumed host simulation cutoff for this session. */
         XRSimulatorPlayback playback{XRSimulatorPlayback::Paused};
         bool replay{};
         std::size_t cursor{};
@@ -56,14 +56,21 @@ namespace Horo::XR {
         [[nodiscard]] Result<void> Lane() const;
         void Close() noexcept;
         void Finish() noexcept;
-        [[nodiscard]] Result<void> Activate(const XRSimulatorScenario *scenario = nullptr);
+        [[nodiscard]] Result<void> Activate(XRSimulatorInitialState initial = XRSimulatorInitialState::Focused,
+                                            const XRSimulatorScenario *scenario = nullptr);
         [[nodiscard]] Result<void> Bootstrap(XRSimulatorInitialState initial);
         [[nodiscard]] Result<void> Prepare(XRSessionPreparation stage, const XRSessionId &candidate, const XRFeaturePlan &plan) override;
         void Release(XRSessionPreparation stage, const XRSessionId &session) noexcept override;
         [[nodiscard]] Result<void> CopyBindings(const XRResolvedActionBindings &plan);
         [[nodiscard]] Result<void> PrepareBindings(const XRSessionId &candidate);
-        [[nodiscard]] Result<void> CheckBindings() const;
+        /** @brief Withdraws tracking and ends active recording if the session loses its bound Input authority. */
+        [[nodiscard]] Result<void> CheckBindings();
         [[nodiscard]] static Result<void> ValidateControlBindings(const XRSimulatorStep &step, const Bindings &bindings);
+
+        [[nodiscard]] bool ReplayExhausted() const noexcept {
+            return replay && (!scenario || cursor >= scenario->Steps().size());
+        }
+
         [[nodiscard]] Result<XRSimulatorAdvance> Advance(XRSimulatorCutoff hostCutoff);
         [[nodiscard]] Result<void> Publish(const XRSimulatorStep &step, const XRFakeOutcome &outcome);
         [[nodiscard]] Result<void> PublishRecords(

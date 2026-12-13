@@ -82,14 +82,45 @@ namespace Horo::Audio::MixerDetail {
                    result.remainingTailFrames <= descriptor.tailFrames;
         }
 
+        /** @brief Advance prepared history in place or into a separate tap. Unprimed slots always produce silence. */
+        void DelayBlock(const MixerRenderPlan::State &s, Delay &delay, const AudioPlanarBlockView &input,
+                        const AudioPlanarBlockView &output) noexcept {
+            if (!delay.frames)
+                return;
+            auto *ring = reinterpret_cast<AudioSample *>(s.storage.get() + delay.offset);
+            for (std::uint32_t f = 0; f < input.validFrames; ++f) {
+                auto *slot = ring + delay.cursor * input.planes.size();
+                for (std::size_t c = 0; c < input.planes.size(); ++c) {
+                    const auto sample = input.planes[c][f];
+                    output.planes[c][f] = delay.primed < delay.frames ? 0.0F : slot[c];
+                    slot[c] = sample;
+                }
+                if (++delay.cursor == delay.frames)
+                    delay.cursor = 0;
+                if (delay.primed < delay.frames)
+                    ++delay.primed;
+            }
+        }
+
         /** @brief Run the insert chain with disjoint output storage; pre-fader taps become immutable only afterward. */
         bool Inserts(const MixerRenderPlan::State &s, BusState &bus, const std::uint32_t frames) noexcept {
             AudioPlanarBlockView input = Block(bus, bus.pre, frames, s.profile.maximumFrames);
             AudioPlanarBlockView output = Block(bus, bus.work, frames, s.profile.maximumFrames);
             for (Insert &insert : bus.inserts) {
-                std::array<AudioDSPPortBuffer, 1> inputs{{{true, input}}};
+                DelayBlock(s, insert.alignMain, input, input);
+                std::array<AudioDSPPortBuffer, 2> inputs{{{true, input}, {}}};
+                if (insert.detectorBus) {
+                    const BusState &source = s.processing[*insert.detectorBus];
+                    auto detector = Block(source, source.post, frames, s.profile.maximumFrames);
+                    if (insert.alignDetector.frames) {
+                        auto aligned = Block(bus, bus.post, frames, s.profile.maximumFrames);
+                        DelayBlock(s, insert.alignDetector, detector, aligned);
+                        detector = aligned;
+                    }
+                    inputs[1] = {true, detector};
+                }
                 std::array<AudioDSPPortBuffer, 1> outputs{{{true, output}}};
-                const AudioDSPProcessContext context{inputs,
+                const AudioDSPProcessContext context{std::span(inputs).first(insert.descriptor.inputs.size()),
                                                      outputs,
                                                      insert.parameters,
                                                      {s.storage.get() + insert.stateOffset, insert.descriptor.memory.stateBytes},
@@ -100,6 +131,7 @@ namespace Horo::Audio::MixerDetail {
                 if (const AudioDSPProcessResult result = insert.node->Process(context);
                     !ValidResult(result, insert.descriptor, frames) || !Normalize(output))
                     return false;
+                DelayBlock(s, insert.bypass, output, output);
                 std::swap(input, output);
             }
             if (input.planes.data() != bus.pre.data()) {
@@ -110,32 +142,55 @@ namespace Horo::Audio::MixerDetail {
         }
 
         /** @brief Pull only already-complete taps; destination clearing cannot touch any source buffer. */
-        bool Routes(MixerRenderPlan::State &s, const MixerCompiledBus &bus, const AudioPlanarBlockView &accumulator) noexcept {
+        bool Routes(MixerRenderPlan::State &s, const MixerCompiledBus &bus, BusState &destination,
+                    const AudioPlanarBlockView &accumulator) noexcept {
             for (std::uint32_t i = bus.firstIncoming; i < bus.firstIncoming + bus.incomingCount; ++i) {
                 const MixerCompiledRoute &route = s.routes[i];
                 const BusState &source = s.processing[route.sourceBus];
                 const auto &planes = route.tap == MixerSendTap::PostFader ? source.post : source.pre;
-                if (!Accumulate(Block(source, planes, accumulator.validFrames, s.profile.maximumFrames), accumulator, s.routeState[i].gain))
+                auto tap = Block(source, planes, accumulator.validFrames, s.profile.maximumFrames);
+                auto &state = s.routeState[i];
+                if (state.compensation.frames) {
+                    auto aligned = Block(destination, destination.work, accumulator.validFrames, s.profile.maximumFrames);
+                    DelayBlock(s, state.compensation, tap, aligned);
+                    tap = aligned;
+                }
+                if (!Accumulate(tap, accumulator, state.gain))
                     return false;
             }
             return true;
         }
 
         /** @brief Publish separate post-fader storage without modifying pre-fader samples still read by sends. */
-        bool Fader(const MixerCompiledBus &bus, const BusState &processing, const std::uint32_t frames) noexcept {
-            for (std::size_t c = 0; c < bus.layout.orderedChannels.size(); ++c)
-                for (std::uint32_t f = 0; f < frames; ++f)
-                    if (!Store(static_cast<double>(processing.pre[c][f]) * (processing.muted ? 0.0F : processing.gain),
-                               processing.post[c][f]))
+        bool Fader(const MixerCompiledBus &bus, BusState &processing, const std::uint32_t frames) noexcept {
+            const float target = processing.muted ? 0.0F : processing.gain;
+            for (std::uint32_t f = 0; f < frames; ++f) {
+                float gain = target;
+                if (processing.fadeRemaining) {
+                    const auto remaining = processing.fadeRemaining--;
+                    gain = remaining == 1 ? target : processing.fadeGain + (target - processing.fadeGain) / static_cast<float>(remaining);
+                    processing.fadeGain = gain;
+                }
+                for (std::size_t c = 0; c < bus.layout.orderedChannels.size(); ++c)
+                    if (!Store(static_cast<double>(processing.pre[c][f]) * gain, processing.post[c][f]))
                         return false;
+            }
             return true;
         }
 
         /** @brief Clear all retained signal/history after a fault, leaving the complete generation owned. */
         void ResetAfterFault(MixerRenderPlan::State &s) noexcept {
+            const auto reset = [](Delay &delay) noexcept { delay.cursor = delay.primed = 0; };
+            for (auto &route : s.routeState)
+                reset(route.compensation);
             for (BusState &bus : s.processing) {
-                for (Insert &insert : bus.inserts)
+                reset(bus.direct);
+                for (Insert &insert : bus.inserts) {
+                    reset(insert.alignMain);
+                    reset(insert.alignDetector);
+                    reset(insert.bypass);
                     insert.node->Reset();
+                }
                 Silence(Block(bus, bus.pre, s.profile.maximumFrames, s.profile.maximumFrames));
                 Silence(Block(bus, bus.post, s.profile.maximumFrames, s.profile.maximumFrames));
                 Silence(Block(bus, bus.work, s.profile.maximumFrames, s.profile.maximumFrames));
@@ -156,7 +211,8 @@ namespace Horo::Audio::MixerDetail {
                     if (voice.busIndex == index && !Accumulate(voice.samples, accumulator, 1.0F, sourceOffset))
                         return false;
             }
-            return Routes(s, bus, accumulator) && Inserts(s, processing, frames) && Fader(bus, processing, frames);
+            DelayBlock(s, processing.direct, accumulator, accumulator);
+            return Routes(s, bus, processing, accumulator) && Inserts(s, processing, frames) && Fader(bus, processing, frames);
         }
     }  // namespace
 
@@ -180,6 +236,8 @@ namespace Horo::Audio::MixerDetail {
                 return MixerRenderStatus::DSPFault;
             }
         }
+        if (s.meter)
+            MeasureBus(s, output.validFrames);
         const BusState &master = s.processing.back();
         for (std::size_t c = 0; c < output.planes.size(); ++c) {
             std::copy_n(master.post[c], output.validFrames, output.planes[c]);
@@ -189,6 +247,23 @@ namespace Horo::Audio::MixerDetail {
     }
 
     namespace {
+        /** @brief Reject unprojected targets before snapshot precedence can cancel the current graph's trajectories. */
+        MixerSnapshotStatus CheckSnapshotBindings(const MixerRenderPlan::State &state, const PreparedMixerSnapshot &snapshot) noexcept {
+            const auto &batch = snapshot.batch;
+            if (batch.commandCount == 0 || batch.commandCount > MaximumMixerSnapshotParameters)
+                return MixerSnapshotStatus::InvalidTransition;
+            for (std::uint32_t index = 0; index < batch.commandCount; ++index) {
+                const auto *command = std::get_if<AudioAutomateParameterCommand>(&batch.commands[index].payload);
+                if (!command)
+                    return MixerSnapshotStatus::InvalidTransition;
+                if (std::ranges::none_of(state.projections, [command](const ParameterProjection &projection) {
+                    return projection.binding.address == command->request.address;
+                }))
+                    return MixerSnapshotStatus::InvalidBinding;
+            }
+            return MixerSnapshotStatus::Ok;
+        }
+
         /** @brief Project all admitted physical values before rendering one source-offset sample through the prepared graph. */
         MixerRenderStatus RenderAutomatedSample(MixerRenderPlan::State &state, const std::span<const MixerVoiceInput> voices,
                                                 const AudioPlanarBlockView &output, const AudioParameterAutomation &automation,
@@ -203,6 +278,8 @@ namespace Horo::Audio::MixerDetail {
                     return DSPFault;
                 }
             }
+            if (state.meter)
+                MeasureBus(state, 1);
             const auto &master = state.processing.back();
             for (std::size_t channel = 0; channel < output.planes.size(); ++channel)
                 output.planes[channel][frame] = master.post[channel][0];
@@ -232,6 +309,10 @@ namespace Horo::Audio::MixerDetail {
                          snapshot->batch.target.sampleFrame < context.clock.sampleFrame || snapshot->batch.target.sampleFrame > end)) {
             result.snapshotStatus = MixerSnapshotStatus::InvalidTransition;
             snapshot = nullptr;
+        } else if (snapshot) {
+            result.snapshotStatus = CheckSnapshotBindings(state, *snapshot);
+            if (result.snapshotStatus != MixerSnapshotStatus::Ok)
+                snapshot = nullptr;
         }
         auto clock = context.clock;
         for (std::uint32_t frame = 0; frame < output.validFrames; ++frame) {

@@ -50,6 +50,9 @@ namespace Horo::Editor {
     /** @copydoc EvaluateThemeContrastPair */
     Result<Accessibility::TextContrast> EvaluateThemeContrastPair(const ThemeContrastPair pair,
                                                                   const Accessibility::ContrastTextSize size) {
+        // Native colors and Theme::U32 both apply style alpha at draw time, after the raw color lookup.
+        if (!ImGui::GetCurrentContext() || ImGui::GetStyle().Alpha != 1.0F)
+            return Result<Accessibility::TextContrast>::Failure(MakeError(Accessibility::ContrastErrors::InvalidColor));
         switch (pair) {
             case ThemeContrastPair::PrimaryRoot:
                 return EvaluateOpaqueContrastPair(Theme::Text(), Theme::Bg0(), size);
@@ -84,15 +87,18 @@ namespace Horo::Editor {
 
     /** @copydoc EditorControlFocusHistory::Observe */
     void EditorControlFocusHistory::Observe(const std::uint64_t frame, const Detail::EditorControlMetadataRecord *focused,
-                                            const bool named) noexcept {
+                                            const bool named, const bool valueChanged) noexcept {
         if (frame <= lastFrame_)
             return;
+        const bool consecutive = frame - lastFrame_ == 1;
         lastFrame_ = frame;
         const auto focus = focused ? Focus{focused->window, focused->item, named ? State::Named : State::Unnamed} : Focus{};
-        if (previous_ == focus)
+        // The first observation cannot reveal edits made before opt-in or across gaps in the panel's history.
+        const bool changed = focused && consecutive && previous_ == focus && valueChanged;
+        if (previous_ == focus && !changed)
             return;
         previous_ = focus;
-        entries_[(oldest_ + count_) % Capacity] = {frame, focus.state};
+        entries_[(oldest_ + count_) % Capacity] = {frame, focus.state, changed};
         if (count_ == Capacity)
             oldest_ = (oldest_ + 1) % Capacity;
         else
@@ -146,21 +152,28 @@ namespace Horo::Editor {
 
     /** @copydoc AccessibilityContrastView::StartControlInspection */
     void AccessibilityContrastView::StartControlInspection() {
-        controlCaptureUnavailable_ = true;
+        inspectionStartFrame_ = ImGui::GetFrameCount();
+        controlBinding_ = Detail::EditorControlMetadataCapture::CurrentBinding();
+        controlCaptureUnavailable_ = false;
+        if (controlBinding_.context)
+            return;
         try {
             auto capture = std::make_unique<Detail::EditorControlMetadataCapture>();
-            if (!capture->Bind(ImGui::GetCurrentContext()))
+            if (capture->Bind(ImGui::GetCurrentContext())) {
+                controlBinding_ = Detail::EditorControlMetadataCapture::CurrentBinding();
+                controlCapture_ = std::move(capture);
                 return;
-            controlCapture_ = std::move(capture);
-            controlCaptureUnavailable_ = false;
+            }
         } catch (const std::bad_alloc &) {
             // The inspection is optional; allocation failure must leave the workspace usable.
         }
+        controlCaptureUnavailable_ = true;
     }
 
     /** @copydoc AccessibilityContrastView::ResetControlInspection */
     void AccessibilityContrastView::ResetControlInspection() noexcept {
         controlCapture_.reset();
+        controlBinding_ = {};
         focusHistory_ = {};
         controlCaptureUnavailable_ = false;
     }
@@ -168,18 +181,22 @@ namespace Horo::Editor {
     /** @copydoc AccessibilityContrastView::DrawControlInspection */
     void AccessibilityContrastView::DrawControlInspection(const AccessibilityContrastContext &context) {
         const auto &localization = context.localization;
-        const auto label = std::string{kTextScope.Text(localization, controlCapture_ ? "controls_stop" : "controls_start").c_str()} +
-                           "###ControlInspectionToggle";
+        const auto action = controlBinding_.context ? "controls_stop" : "controls_start";
+        const auto label = std::string{kTextScope.Text(localization, action).c_str()} + "###ControlInspectionToggle";
         if (Ui::Button({.label = label.c_str(), .font = context.fonts.sans})) {
-            if (controlCapture_)
+            if (controlBinding_.context)
                 ResetControlInspection();
             else
                 StartControlInspection();
         }
         if (controlCaptureUnavailable_)
             ImGui::TextWrapped("%s", kTextScope.Text(localization, "controls_unavailable").c_str());
-        if (controlCapture_) {
-            DrawControlInspectionFrame(context, controlCapture_->Frame());
+        if (controlBinding_.context) {
+            if (Detail::EditorControlMetadataCapture::CurrentBinding() != controlBinding_) {
+                ResetControlInspection();
+                return;
+            }
+            DrawControlInspectionFrame(context, Detail::CurrentEditorControlMetadata());
             DrawControlFocusHistory(context);
         }
     }
@@ -189,8 +206,8 @@ namespace Horo::Editor {
                                                                const Detail::EditorControlMetadataFrame &frame) {
         const auto &localization = context.localization;
         using enum Detail::EditorControlMetadataStatus;
-        // Binding starts during this panel's draw. The first frame missed controls drawn before it.
-        if (frame.status == NoFrame || frame.sequence == 1) {
+        // Exclude both pre-opt-in host evidence and the frame in which inspection began.
+        if (frame.status == NoFrame || ImGui::GetFrameCount() - inspectionStartFrame_ < 2) {
             ImGui::TextWrapped("%s", kTextScope.Text(localization, "controls_waiting").c_str());
             return;
         }
@@ -210,7 +227,7 @@ namespace Horo::Editor {
             return;
         }
         const auto name = frame.Text(focused->name);
-        focusHistory_.Observe(frame.sequence, std::to_address(focused), !name.empty());
+        focusHistory_.Observe(frame.sequence, std::to_address(focused), !name.empty(), frame.focusedValueChanged);
         if (name.empty())
             ImGui::TextWrapped("%s", kTextScope.Text(localization, "controls_focus_unnamed").c_str());
         else
@@ -227,8 +244,8 @@ namespace Horo::Editor {
         constexpr std::array labels{"controls_history_no_focus", "controls_history_named", "controls_focus_unnamed"};
         for (std::size_t index = 0; index < focusHistory_.Size(); ++index) {
             const auto entry = focusHistory_.Read(index).value();
-            ImGui::TextWrapped("%llu %s", static_cast<unsigned long long>(entry.frame),
-                               kTextScope.Text(localization, labels[static_cast<std::size_t>(entry.state)]).c_str());
+            const auto key = entry.valueChanged ? "controls_history_value_changed" : labels[static_cast<std::size_t>(entry.state)];
+            ImGui::TextWrapped("%llu %s", static_cast<unsigned long long>(entry.frame), kTextScope.Text(localization, key).c_str());
         }
     }
 
@@ -256,7 +273,10 @@ namespace Horo::Editor {
                                 kTextScope.Text(localization, "pair_native_disabled").c_str()};
         static_assert(labels.size() == static_cast<std::size_t>(ThemeContrastPair::Count));
         int selection = static_cast<int>(themePair_);
-        if (Ui::ComboControl("##ContrastThemePair", &selection, labels.data(), static_cast<int>(labels.size()), context.fonts))
+        const auto &selectionLabel = kTextScope.Text(context.localization, "pair_label");
+        ImGui::TextWrapped("%s", selectionLabel.c_str());
+        if (Ui::ComboControl(selectionLabel.c_str(), "##ContrastThemePair", &selection,
+                             labels.data(), static_cast<int>(labels.size()), context.fonts))
             themePair_ = static_cast<ThemeContrastPair>(selection);
     }
 
@@ -267,22 +287,29 @@ namespace Horo::Editor {
         const std::array sourceLabels{kTextScope.Text(context.localization, "custom").c_str(),
                                       kTextScope.Text(context.localization, "theme").c_str()};
         int source = inspectTheme_ ? 1 : 0;
-        if (Ui::ComboControl("##ContrastSource", &source, sourceLabels.data(), static_cast<int>(sourceLabels.size()), context.fonts))
+        const auto &sourceLabel = kTextScope.Text(context.localization, "source_label");
+        ImGui::TextWrapped("%s", sourceLabel.c_str());
+        if (Ui::ComboControl(sourceLabel.c_str(), "##ContrastSource", &source,
+                             sourceLabels.data(), static_cast<int>(sourceLabels.size()), context.fonts))
             inspectTheme_ = source == 1;
         if (!inspectTheme_) {
-            ImGui::TextUnformatted(kTextScope.Text(context.localization, "foreground").c_str());
-            static_cast<void>(
-                Ui::ColorHexControl("##ContrastForeground", draft_.foreground.data(), draft_.foreground.size(), context.fonts));
-            ImGui::TextUnformatted(kTextScope.Text(context.localization, "background").c_str());
-            static_cast<void>(
-                Ui::ColorHexControl("##ContrastBackground", draft_.background.data(), draft_.background.size(), context.fonts));
+            const auto color = [&](const char *key, const char *id, auto &draft) {
+                const auto &label = kTextScope.Text(context.localization, key);
+                ImGui::TextWrapped("%s", label.c_str());
+                static_cast<void>(Ui::ColorHexControl(label.c_str(), id, draft.data(), draft.size(), context.fonts));
+            };
+            color("foreground", "##ContrastForeground", draft_.foreground);
+            color("background", "##ContrastBackground", draft_.background);
         } else {
             DrawThemePairSelection(context);
         }
         const std::array labels{kTextScope.Text(context.localization, "standard").c_str(),
                                 kTextScope.Text(context.localization, "large").c_str()};
         int category = static_cast<int>(draft_.size);
-        if (Ui::ComboControl("##ContrastTextCategory", &category, labels.data(), static_cast<int>(labels.size()), context.fonts))
+        const auto &categoryLabel = kTextScope.Text(context.localization, "category_label");
+        ImGui::TextWrapped("%s", categoryLabel.c_str());
+        if (Ui::ComboControl(categoryLabel.c_str(), "##ContrastTextCategory", &category,
+                             labels.data(), static_cast<int>(labels.size()), context.fonts))
             draft_.size = static_cast<Accessibility::ContrastTextSize>(category);
         ImGui::TextWrapped("%s", kTextScope.Text(context.localization, "large_hint").c_str());
         const auto result = inspectTheme_ ? EvaluateThemeContrastPair(themePair_, draft_.size) : draft_.Evaluate();

@@ -1,5 +1,6 @@
 #include "CharacterPlatformTestHelpers.h"
 
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 
 namespace Horo::Character {
@@ -86,6 +87,37 @@ namespace Horo::Character {
             }
         }
 
+        TEST_CASE("Explicit departure without final support transfers once and preserves jump continuation",
+                  "[physics][character][platform][detach-timing]") {
+            const bool jump = GENERATE(false, true);
+            CAPTURE(jump);
+            PlatformScenario scenario(true, 64, false, CharacterPlatformLeaveVelocityPolicy::Linear);
+            scenario.probe.body.motion = Physics::PhysicsMotionType::Dynamic;
+            REQUIRE(scenario.Tick(1).HasValue());
+            scenario.probe.groundPresent = false;
+            const Math::Vec3 transfer{3, 0, 0};
+            scenario.probe.body.linearVelocityMetersPerSecond = transfer;
+            const Math::Vec3 intent{0, 0, 3};
+            REQUIRE(scenario.Tick(2, jump, {}, true, intent).HasValue());
+            const auto detached = scenario.Snapshot();
+            constexpr float seconds = 16'666'667.0F / 1'000'000'000.0F;
+            const auto speed = ControllerDescriptor(scenario.world->Descriptor()).jumpSpeedMetersPerSecond;
+            const auto continuation = transfer + Math::Vec3{0, jump ? speed : 0.F, 0};
+            const auto displacement = (intent + (jump ? continuation : Math::Vec3{})) * seconds;
+            CHECK(detached.movement.jumpApplied == jump);
+            CHECK_FALSE(detached.movement.platformAttached);
+            CHECK(detached.movement.platformAttachmentChange == CharacterPlatformAttachmentChange::Detached);
+            RequireNear(detached.movement.platformCarriedDisplacement, {});
+            RequireNear(detached.movement.platformLeaveVelocityMetersPerSecond, transfer);
+            RequireNear(detached.transform.position, displacement);
+            RequireNear(detached.movement.gravityVelocityMetersPerSecond, continuation);
+            REQUIRE(scenario.Tick(3).HasValue());
+            const auto airborne = scenario.Snapshot();
+            RequireNear(airborne.movement.platformLeaveVelocityMetersPerSecond, {});
+            RequireNear(airborne.movement.gravityVelocityMetersPerSecond, continuation);
+            RequireNear(airborne.transform.position, displacement + continuation * seconds);
+        }
+
         TEST_CASE("Blocked carry is swept and detaches rather than transporting through a wall", "[physics][character][platform]") {
             PlatformScenario scenario;
             REQUIRE(scenario.Tick(1).HasValue());
@@ -134,6 +166,74 @@ namespace Horo::Character {
                 REQUIRE(scenario.Tick(2).HasError());
                 REQUIRE(scenario.Snapshot().stateRevision == saved.stateRevision);
             }
+        }
+
+        TEST_CASE("Platform discontinuities detach before transfer even when the target cancels the jump in pose",
+                  "[physics][character][platform]") {
+            for (const bool changedSource : {false, true}) {
+                PlatformScenario scenario(false, 64, false, CharacterPlatformLeaveVelocityPolicy::Point, true);
+                REQUIRE(scenario.Tick(1).HasValue());
+                const float jump = scenario.world->Settings().Values().work.maximumDisplacementMetersPerTick + 1.0F;
+                scenario.probe.body.pose.translation.x = changedSource ? jump : 0.0F;
+                const std::array targets{Target(scenario, 2, {{changedSource ? 0.0F : jump, 0, 0}, Math::Quaternion::Identity()})};
+                REQUIRE(scenario.Tick(2, false, targets).HasValue());
+                const auto detached = scenario.Snapshot();
+                REQUIRE_FALSE(detached.transform.grounded);
+                REQUIRE_FALSE(detached.movement.platformAttachment);
+                REQUIRE(detached.movement.platformAttachmentChange == CharacterPlatformAttachmentChange::Stale);
+                REQUIRE(detached.movement.groundTransition == CharacterGroundTransition::LeftGround);
+                RequireNear(detached.transform.position, {});
+                RequireNear(detached.movement.platformCarriedDisplacement, {});
+                RequireNear(detached.movement.platformLeaveVelocityMetersPerSecond, {});
+                REQUIRE(scenario.probe.bodyReads == 2);
+
+                scenario.probe.body.pose = {};
+                REQUIRE(scenario.Tick(3).HasValue());
+                const auto reacquired = scenario.Snapshot();
+                REQUIRE(reacquired.movement.platformAttachmentChange == CharacterPlatformAttachmentChange::Attached);
+                REQUIRE(reacquired.movement.platformAttachment->sourceTick == 3);
+                RequireNear(reacquired.movement.gravityVelocityMetersPerSecond, {});
+            }
+        }
+
+        TEST_CASE("Platform transport admits the exact displacement limit", "[physics][character][platform]") {
+            PlatformScenario scenario;
+            REQUIRE(scenario.Tick(1).HasValue());
+            const float limit = scenario.world->Settings().Values().work.maximumDisplacementMetersPerTick;
+            const std::array targets{Target(scenario, 2, {{limit, 0, 0}, Math::Quaternion::Identity()})};
+            REQUIRE(scenario.Tick(2, false, targets).HasValue());
+            const auto moved = scenario.Snapshot();
+            REQUIRE(moved.movement.platformAttached);
+            RequireNear(moved.movement.platformCarriedDisplacement, {limit, 0, 0});
+        }
+
+        TEST_CASE("A discontinuous captured base cannot launch an explicitly departing character", "[physics][character][platform]") {
+            PlatformScenario scenario(false, 64, false, CharacterPlatformLeaveVelocityPolicy::Linear);
+            REQUIRE(scenario.Tick(1).HasValue());
+            scenario.probe.body.pose.translation.x = 256.0F;
+            const std::array targets{Target(scenario, 2, {})};
+            REQUIRE(scenario.Tick(2, false, targets, true).HasValue());
+            const auto detached = scenario.Snapshot();
+            REQUIRE(detached.movement.platformAttachmentChange == CharacterPlatformAttachmentChange::Stale);
+            RequireNear(detached.movement.platformLeaveVelocityMetersPerSecond, {});
+            RequireNear(detached.movement.gravityVelocityMetersPerSecond, {});
+            scenario.probe.groundPresent = false;
+            REQUIRE(scenario.Tick(3).HasValue());
+            RequireNear(scenario.Snapshot().transform.position, {});
+        }
+
+        TEST_CASE("Origin generation mismatch rejects carry before reading any platform evidence", "[physics][character][platform]") {
+            PlatformScenario scenario;
+            REQUIRE(scenario.Tick(1).HasValue());
+            const auto saved = scenario.Snapshot();
+            auto input = scenario.QueuedTick(2);
+            ++input.query.originGeneration;
+            RequireError(scenario.world->AdvanceFixedTick(input), CharacterErrors::QuerySnapshotStale);
+            REQUIRE(scenario.probe.bodyReads == 1);
+            REQUIRE(scenario.Snapshot().stateRevision == saved.stateRevision);
+            REQUIRE(scenario.Snapshot().movement.platformAttachment->sourceTick == 1);
+            REQUIRE(scenario.Tick(3).HasValue());
+            REQUIRE(scenario.Snapshot().movement.platformAttachment->sourceTick == 3);
         }
 
         TEST_CASE("Moving attachment without a query provider fails explicitly and retains its committed state",
@@ -195,6 +295,37 @@ namespace Horo::Character {
 
         TEST_CASE("Explicit detach transfers point velocity before the admitted platform quarter-turn", "[physics][character][platform]") {
             RequireRotatingDeparture(2);
+        }
+
+        TEST_CASE("Point departure resolves equivalent half turns and preserves small kinematic rotations",
+                  "[physics][character][platform]") {
+            PlatformScenario scenario(false, 64, false, CharacterPlatformLeaveVelocityPolicy::Point, false, {2, 0, 0});
+            REQUIRE(scenario.Tick(1).HasValue());
+            Math::Quaternion yaw{};
+            float radians{};
+            SECTION("An exact positive half turn") {
+                yaw = {0, 1, 0, 0};
+                radians = Math::Pi;
+            }
+            SECTION("The opposite quaternion represents the same half turn") {
+                yaw = {0, -1, 0, -0.0F};
+                radians = Math::Pi;
+            }
+            SECTION("A negative turn just short of pi keeps its shortest arc") {
+                radians = -Math::Pi + 1.0e-5F;
+                yaw = Math::Quaternion::FromAxisAngle({0, 1, 0}, radians);
+            }
+            SECTION("A small nonzero rotation still transfers velocity") {
+                radians = 1.0e-6F;
+                yaw = Math::Quaternion::FromAxisAngle({0, 1, 0}, radians);
+            }
+            const std::array targets{Target(scenario, 2, {{}, yaw})};
+            REQUIRE(scenario.Tick(2, false, targets, true).HasValue());
+            const auto moved = scenario.Snapshot();
+            constexpr float seconds = 16'666'667.0F / 1'000'000'000.0F;
+            RequireNear(moved.movement.platformLeaveVelocityMetersPerSecond, {0, 0, -2.0F * radians / seconds});
+            RequireNear(moved.movement.platformCarriedDisplacement, {});
+            REQUIRE_FALSE(moved.movement.platformAttached);
         }
 
         TEST_CASE("Blocked jump carry cannot leak platform transfer into displacement or gravity continuation",

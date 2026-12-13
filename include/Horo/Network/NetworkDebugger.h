@@ -2,11 +2,16 @@
 /** @file NetworkDebugger.h
  * @brief Bounded immutable network diagnostic publication, with exact host lifetime fences.
  */
+#include "Horo/Foundation/Sha256.h"
 #include "Horo/Network/NetworkMetrics.h"
 #include "Horo/Network/NetworkTransport.h"
+#include "Horo/Network/ProtocolIdentity.h"
+#include "Horo/Network/ReplicationRoles.h"
+#include "Horo/Network/RpcDescriptor.h"
 
 #include <array>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace Horo::Network {
@@ -37,6 +42,8 @@ namespace Horo::Network {
         std::uint64_t bytes{};
         std::uint64_t peerSessionGeneration{}; /**< Zero for transport-only evidence. */
         bool gameplayAdmitted{};               /**< True only after the real session owner publishes Active. */
+        ProtocolId protocol{};                 /**< Agreed family only when the session owner confirms negotiation. */
+        ProtocolVersion version{};
     };
 
     /** @brief Actual committed mapping or state-copy totals; never inferred wire replication. */
@@ -49,15 +56,139 @@ namespace Horo::Network {
         std::uint64_t accepted{}, succeeded{}, failed{}, cancelled{};
     };
 
+    /** @brief Closed RPC evidence classes. Never propagate application or peer error strings. */
+    enum class NetworkRpcOutcome : std::uint8_t {
+        Rejected,
+        Queued,
+        Duplicate,
+        Rate,
+        Permission,
+        Target,
+        Capacity,
+        Invalid,
+        Executed,
+        Cancelled,
+        HandlerFailed,
+        Count
+    };
+
+    /** @brief Retired carries the original receipt tick when the cancellation path has no simulation clock. */
+    enum class NetworkRpcPhase : std::uint8_t {
+        Receive,
+        Execute,
+        Retired,
+        Count
+    };
+
+    /** @brief Metadata only. Identity fields stay invalid for rejection before complete envelope validation. */
+    struct NetworkRpcEvent final {
+        ConnectionHandle connection;
+        std::uint64_t peerSessionGeneration{};
+        std::uint64_t tick{};
+        NetworkPeerId sender;
+        RpcDirection direction{RpcDirection::Count};
+        DeliveryPolicy delivery{DeliveryPolicy::Count};
+        RpcId id{};
+        NetworkObjectId object{};
+        std::uint64_t invocation{};
+        NetworkRpcPhase phase{};
+        NetworkRpcOutcome outcome{};
+    };
+
     /** @brief Measured timing projection; does not claim rollback or replay is implemented. */
     struct NetworkPredictionRecord final {
         std::uint64_t localTick{}, serverTick{}, sampleAgeTicks{};
-        bool hasMapping{}, stale{};
+        bool hasMapping{}, stale{}; /**< Mapping evidence requires a retained sample from the current clock epoch. */
+    };
+
+    /** @brief Closed semantic state owners. No user labels or component data enter the debugger. */
+    enum class NetworkPredictionCategory : std::uint8_t {
+        Unavailable,
+        Gameplay,
+        Scene,
+        Physics,
+        Character,
+        Animation,
+        Clock,
+        RandomStream,
+        Count
+    };
+
+    /** @brief Two owner-computed canonical hashes for the same field at one committed fixed tick. */
+    struct NetworkPredictionComparison final {
+        std::uint64_t tick{};
+        FieldId field;
+        NetworkPredictionCategory category{};
+        Sha256Digest predicted;
+        Sha256Digest authoritative;
+        std::uint64_t correctionMicrounits{}; /**< Absolute error in millionths of the field's declared unit, never a tolerance. */
+
+        bool operator==(const NetworkPredictionComparison &) const noexcept = default;
+    };
+
+    /** @brief Redacted mismatch evidence. No input frame, credential, checkpoint or restore handle is retained. */
+    struct NetworkPredictionDivergence final {
+        NetworkPredictionComparison comparison;
+        NetworkSessionGeneration session;
+        NetworkObjectId object;
+        ReplicationRoleRevision ownership;
+        ReplicationSchemaId schema;
+        ReplicationSchemaVersion schemaVersion;
+        std::uint64_t inputStream{};
+        std::uint64_t firstSequence{}, lastSequence{}; /**< Inclusive newly retired range, at most one input window. */
+        std::uint64_t latestMissingTick{};             /**< Most recent neutral server decision, zero if none. */
+
+        bool operator==(const NetworkPredictionDivergence &) const noexcept = default;
+    };
+
+    /** @brief Read-only outcome for a selected object. Aggregate records have no per-object outcome. */
+    enum class NetworkInterestOutcome : std::uint8_t {
+        Aggregate,
+        Denied,
+        Outside,
+        Owner,
+        Explicit,
+        Always,
+        Group,
+        Spatial,
+        Count
     };
 
     /** @brief Owner-provided interest accounting; unavailable until an actual scheduler publishes evidence. */
     struct NetworkInterestRecord final {
         std::uint64_t considered{}, relevant{}, deferred{};
+        NetworkSessionGeneration session{};
+        NetworkPeerId recipient{};
+        NetworkObjectId object{};
+        std::uint64_t tick{};
+        NetworkInterestOutcome outcome{};
+    };
+
+    /** @brief First exhausted reservation in scheduler admission order. */
+    enum class NetworkBudgetOutcome : std::uint8_t {
+        Unavailable,
+        Selected,
+        Oversized,
+        Reserved,
+        Messages,
+        Bytes,
+        Fields,
+        Work,
+        Tokens,
+        Count
+    };
+
+    /** @brief Sanitized per-object decision. Bytes are an encoding reservation, not transport throughput. */
+    struct NetworkScheduleRecord final {
+        NetworkSessionGeneration session;
+        NetworkPeerId recipient;
+        NetworkObjectId object;
+        std::uint64_t tick{};
+        std::uint64_t bytes{};
+        std::uint32_t age{};
+        std::uint8_t priority{};
+        std::uint8_t relevance{};
+        NetworkBudgetOutcome reason{};
     };
 
     /** @brief Fixed metadata-only capture entry; no peer-controlled text or payload bytes. */
@@ -68,7 +199,7 @@ namespace Horo::Network {
         std::uint64_t amount{};
     };
 
-    /** @brief Finite oldest-first retained history; overflow drops the incoming record and increments dropped. */
+    /** @brief Finite oldest-first history. Dropped counts evictions for live evidence or rejected entries for capture. */
     template <typename T, std::size_t Capacity> struct NetworkDiagnosticHistory final {
         std::array<T, Capacity> records{};
         std::size_t size{};
@@ -82,6 +213,49 @@ namespace Horo::Network {
         Other
     };
 
+    /** @brief Wire-total deltas between distinct publisher revisions. Zero duration means unavailable. */
+    struct NetworkTrafficWindow final {
+        std::uint64_t elapsedNanoseconds{};
+        std::uint64_t sentBytes{};
+        std::uint64_t receivedBytes{};
+    };
+
+    /** @brief Optional recipient cadence, separate from authority state. */
+    enum class NetworkObjectCadence : std::uint8_t {
+        Unknown,
+        Irrelevant,
+        Active,
+        Reduced,
+        Dormant,
+        Count
+    };
+
+    /** @brief Metadata for a mapped occurrence. No values, serializer pins, template intents or entity pointers. */
+    struct NetworkObjectRecord final {
+        NetworkObjectId object;
+        ReplicationSchemaId schema;
+        ReplicationSchemaVersion version;
+        std::uint32_t entityIndex{}, entityGeneration{};
+        std::uint64_t authoredObject{};
+        ReplicationExecutionRole role{ReplicationExecutionRole::Count};
+        NetworkPeerId owner{};
+        std::uint64_t groups{};
+        NetworkObjectCadence cadence{};
+        std::uint64_t lastUpdate{}, baselineRevision{};
+        bool descriptorKnown{};
+        std::array<FieldId, 8> fields{};
+        std::size_t fieldCount{}; /**< Total declared fields. Only the leading identifiers fit in fields. */
+    };
+
+    /** @brief A bounded, occurrence-sorted page of one recipient's relevant set at one mapping revision. */
+    struct NetworkObjectPage final {
+        NetworkSessionGeneration session;
+        NetworkPeerId recipient;
+        std::uint64_t mappingRevision{};
+        std::size_t first{}, total{}, size{};
+        std::array<NetworkObjectRecord, 32> records{};
+    };
+
     /** @brief Complete safe-point copy. Retaining this value never retains a runtime owner or mutable state. */
     struct NetworkDebuggerSnapshot final {
         NetworkDiagnosticSource source{};
@@ -91,10 +265,22 @@ namespace Horo::Network {
         NetworkDiagnosticHistory<NetworkConnectionRecord, 32> connections;
         NetworkDiagnosticHistory<NetworkReplicationRecord, 32> replication;
         NetworkDiagnosticHistory<NetworkRpcRecord, 32> rpc;
+        NetworkDiagnosticHistory<NetworkRpcEvent, 64> rpcEvents;
         NetworkDiagnosticHistory<NetworkPredictionRecord, 32> prediction;
         NetworkDiagnosticHistory<NetworkInterestRecord, 32> interest;
         NetworkDiagnosticHistory<NetworkCaptureRecord, 256> capture;
         bool attached{}, enabled{}, capturePaused{};
+        NetworkDiagnosticHistory<NetworkPredictionDivergence, 32> divergence;
+        NetworkDiagnosticHistory<NetworkScheduleRecord, 32> scheduling;
+        std::uint64_t metricNanoseconds{}; /**< First observation of the current metric revision, independent of capture commands. */
+        NetworkTrafficWindow traffic;
+        NetworkObjectPage objects;
+        /** @brief First accepted mismatch since Begin or Clear, independent of recent-history eviction and capture pause.
+         * Observation order defines the first mismatch because ticks from different streams need not be comparable.
+         * This redacted copy does not participate in duplicate suppression or retain an input receipt.
+         */
+        std::optional<NetworkPredictionDivergence> firstDivergence;
+        std::uint64_t lastClearRevision{}; /**< Publication that last cleared histories for this source, or zero before any clear. */
     };
     /** @brief Typed command stamped with the immutable projection the user acted on. */
     enum class NetworkCaptureAction : std::uint8_t {
@@ -132,12 +318,33 @@ namespace Horo::Network {
         /** @brief Records actual RPC accounting. @param source Cached producer identity.
          * @param record Owner report. @return Whether admitted. */
         [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkRpcRecord &record) noexcept;
+        /** @brief Records one redacted RPC event. @param source Cached producer identity.
+         * @param event Fixed identity and outcome. @return Whether admitted. */
+        [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkRpcEvent &event) noexcept;
         /** @brief Records timing evidence. @param source Cached producer identity.
          * @param record Owner report. @return Whether admitted. */
         [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkPredictionRecord &record) noexcept;
+        /** @brief Records only mismatched canonical hashes from a qualified owner.
+         * @param source Cached producer identity. @param record Redacted comparison and receipt metadata.
+         * @return False for matching, incomplete, out-of-window, repeated or stale evidence. */
+        [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkPredictionDivergence &record) noexcept;
         /** @brief Records actual interest accounting. @param source Cached producer identity.
          * @param record Owner report. @return Whether admitted. */
         [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkInterestRecord &record) noexcept;
+        /** @brief Record one selected object's scheduler outcome.
+         * @param source Exact producer lifetime. @param record One bounded decision. @return Whether admitted. */
+        [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkScheduleRecord &record) noexcept;
+        /** @brief Replace the pending inspection page for this publication only.
+         * @param source Pinned debugger identity. @param page Exact bounded recipient metadata. @return Whether accepted. */
+        [[nodiscard]] bool Observe(const NetworkDiagnosticSource &source, const NetworkObjectPage &page) noexcept;
+        /** @brief Select the adjacent inspection page without changing simulation.
+         * @param source Pinned identity. @param revision Displayed publication. @param next Forward when true.
+         * @return Whether a valid page transition was requested. */
+        [[nodiscard]] bool RequestObjects(const NetworkDiagnosticSource &source, std::uint64_t revision, bool next);
+        /** @brief Retrieve the display cursor on the owner thread.
+         * @param session Authoritative world. @param recipient Exact peer.
+         * @return Zero for a new selection, otherwise the requested first index. */
+        [[nodiscard]] std::size_t ObjectOffset(NetworkSessionGeneration session, NetworkPeerId recipient) const;
         /** @brief Publishes at an owner safe point and consumes bounded typed commands.
          * @param source Exact producer lifetime. @param nowNanoseconds Monotonic host time.
          * @param metrics Optional already-published metric evidence. @return False on invalid/stale input. */
@@ -166,6 +373,17 @@ namespace Horo::Network {
         NetworkDebuggerSnapshot published_;
         std::array<Command, 8> commands_{};
         std::size_t commandCount_{};
+        std::size_t objectOffset_{};
         std::uint64_t sequence_{};
     };
+
+    /** @brief Optional borrowed observation for one pinned recipient and occurrence. Rebind on activation change. */
+    struct NetworkObjectProbe final {
+        NetworkDebugger &debugger;
+        NetworkDiagnosticSource source;
+        NetworkSessionGeneration session;
+        NetworkPeerId recipient;
+        NetworkObjectId object;
+    };
+
 }  // namespace Horo::Network

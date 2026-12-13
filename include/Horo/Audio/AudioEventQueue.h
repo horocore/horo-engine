@@ -7,6 +7,7 @@
 
 #include "Horo/Audio/AudioCallbackEvents.h"
 #include "Horo/Audio/AudioCommands.h"
+#include "Horo/Audio/AudioVoiceTerminalReason.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -15,14 +16,6 @@
 
 namespace Horo::Audio {
     inline constexpr std::uint32_t MaximumAudioEventSlots = 65'536;
-
-    /** @brief Final disposition of one admitted voice operation. */
-    enum class AudioVoiceTerminalReason : std::uint8_t {
-        Finished,
-        Stopped,
-        Cancelled,
-        Failed,
-    };
 
     /** @brief Exactly one terminal outcome for an accepted voice operation. */
     struct AudioVoiceTerminalEvent final {

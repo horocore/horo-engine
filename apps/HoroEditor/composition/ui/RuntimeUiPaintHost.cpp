@@ -1,6 +1,7 @@
 #include "RuntimeUiPaintHostInternal.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace Horo::Application::Internal {
     using namespace Runtime::Ui;
@@ -90,9 +91,15 @@ namespace Horo::Application::Internal {
     }
 
     /** @copydoc RuntimeUiPaintPort::UpdateVisualAccessibility */
-    Result<void> RuntimeUiPaintPort::UpdateVisualAccessibility(const UiVisualPresentationPolicy &policy) const {
+    Result<void> RuntimeUiPaintPort::UpdateVisualAccessibility(const UiVisualPresentationPolicy &configured) const {
         if (!state_ || !state_->Available() || state_->dispatching)
             return Unavailable();
+        // A defaults-only configuration starts at zero. Runtime UI reserves zero for an unconfigured owner.
+        if (configured.revision == std::numeric_limits<ConfigurationRevision>::max())
+            return Result<void>::Failure(
+                MakeError(UiErrors::RevisionInvalid, "The configuration revision exceeds the one-based UI revision range."));
+        auto policy = configured;
+        ++policy.revision;
         if (auto valid = policy.ValidateReplacement(state_->accessibility); valid.HasError())
             return valid;
         if (state_->output && (policy.scale != state_->accessibility.scale ||

@@ -521,6 +521,30 @@ TEST_CASE("Scene Recovery Round Trips Without Mutating Canonical Scene", "[unit]
     REQUIRE((!absent.Value().has_value()));
 }
 
+TEST_CASE("Retiring a Scene checkpoint preserves another writer's newer recovery", "[unit][editor][persistence][recovery]") {
+    TemporaryProject project;
+    project.PrepareEmptyScene();
+    NativeDurableFileSystem files;
+    ProjectMutationCoordinator mutations(files);
+    auto authored = AuthoredScene();
+    const auto original = WriteProjectSceneRecovery(project.Root(), project.ScenePath(), authored, {}, {1}, mutations, files, std::nullopt);
+    REQUIRE(original.HasValue());
+
+    // Distinct editor sessions can reuse the same document revision and state IDs.
+    authored.objects.front().name = "Newer recovery";
+    const auto replacement = WriteProjectSceneRecovery(project.Root(), project.ScenePath(), authored, {}, {1}, mutations, files, std::nullopt);
+    REQUIRE(replacement.HasValue());
+    REQUIRE(DiscardProjectSceneRecovery(project.Root(), mutations, files, &original.Value()).HasValue());
+    const auto inspected = InspectProjectSceneRecovery(project.Root(), project.ScenePath());
+    REQUIRE(inspected.HasValue());
+    REQUIRE(inspected.Value());
+    CHECK(inspected.Value()->objects.front().name == authored.objects.front().name);
+
+    REQUIRE(DiscardProjectSceneRecovery(project.Root(), mutations, files, &replacement.Value()).HasValue());
+    CHECK_FALSE(std::filesystem::exists(project.RecoveryPath()));
+    CHECK(DiscardProjectSceneRecovery(project.Root(), mutations, files, &replacement.Value()).HasValue());
+}
+
 TEST_CASE("Scene recovery validates redacted approval evidence separately from the Scene", "[unit][editor][persistence][recovery]") {
     TemporaryProject project;
     project.PrepareEmptyScene();
@@ -572,6 +596,70 @@ TEST_CASE("Scene recovery validates redacted approval evidence separately from t
     CHECK_FALSE(recovered.Value()->approval);
     REQUIRE(recovered.Value()->objects.size() == authored.objects.size());
     RequireSameSceneObject(recovered.Value()->objects.front(), authored.objects.front());
+}
+
+TEST_CASE("An invalid recovery revision cannot replace an approved Scene checkpoint", "[unit][editor][persistence][recovery]") {
+    TemporaryProject project;
+    project.PrepareEmptyScene();
+    NativeDurableFileSystem files;
+    ProjectMutationCoordinator mutations(files);
+    auto snapshot = AuthoredScene();
+    const SceneApprovalRecoveryReceipt original{41, {snapshot.revision.value - 1}, snapshot.state, 1, true};
+    REQUIRE(WriteProjectSceneRecovery(project.Root(), project.ScenePath(), snapshot, {}, {1}, mutations, files, original).HasValue());
+
+    auto replacement = original;
+    ++replacement.reviewId;
+    DocumentRevision saved{};
+    SECTION("the approval and snapshot both name an invalid state") {
+        snapshot.state = {};
+        replacement.committedState = {};
+    }
+    SECTION("the saved baseline has advanced beyond the approved edit") {
+        saved = {snapshot.revision.value + 1};
+    }
+    CHECK(WriteProjectSceneRecovery(project.Root(), project.ScenePath(), snapshot, saved, {1}, mutations, files, replacement).HasError());
+
+    const auto recovered = InspectProjectSceneRecovery(project.Root(), project.ScenePath());
+    REQUIRE(recovered.HasValue());
+    REQUIRE(recovered.Value());
+    CHECK(recovered.Value()->approval == original);
+    CHECK(recovered.Value()->recoveredState == original.committedState);
+    CHECK(recovered.Value()->recoveredRevision == snapshot.revision);
+}
+
+TEST_CASE("An unrestorable Scene cannot replace an approved checkpoint", "[unit][editor][persistence][recovery]") {
+    TemporaryProject project;
+    project.PrepareEmptyScene();
+    NativeDurableFileSystem files;
+    ProjectMutationCoordinator mutations(files);
+    auto snapshot = AuthoredScene();
+    const SceneApprovalRecoveryReceipt approval{41, {snapshot.revision.value - 1}, snapshot.state, 1, true};
+    const auto original = WriteProjectSceneRecovery(project.Root(), project.ScenePath(), snapshot, {}, {1}, mutations, files, approval);
+    REQUIRE(original.HasValue());
+
+    SECTION("a later autosave repeats an object identity") {
+        snapshot.objects.push_back(snapshot.objects.front());
+    }
+    SECTION("a later autosave introduces a hierarchy cycle") {
+        snapshot.objects.front().parent = snapshot.objects.front().id;
+    }
+    SECTION("a later autosave leaves a prefab parent outside the Scene") {
+        REQUIRE_FALSE(snapshot.prefabInstances.empty());
+        snapshot.prefabInstances.front().parent = SceneObjectId{};
+    }
+    ++snapshot.revision.value;
+    ++snapshot.state.value;
+    CHECK(WriteProjectSceneRecovery(project.Root(), project.ScenePath(), snapshot, {}, {1}, mutations, files).HasError());
+
+    auto recovered = InspectProjectSceneRecovery(project.Root(), project.ScenePath());
+    REQUIRE(recovered.HasValue());
+    REQUIRE(recovered.Value());
+    CHECK(recovered.Value()->approval == approval);
+    SceneDocument restored;
+    const auto &record = *recovered.Value();
+    CHECK(restored.LoadRecovered(record.objects, record.prefabInstances, record.childScenes).HasValue());
+    REQUIRE(DiscardProjectSceneRecovery(project.Root(), mutations, files, &original.Value()).HasValue());
+    CHECK_FALSE(std::filesystem::exists(project.RecoveryPath()));
 }
 
 TEST_CASE("Scene recovery retains exact approval evidence after deleting the last object", "[unit][editor][persistence][recovery]") {

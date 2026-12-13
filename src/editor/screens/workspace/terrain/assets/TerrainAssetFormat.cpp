@@ -34,13 +34,8 @@ namespace Horo::Editor {
             const auto oz = std::get_if<double>(&values[5]);
             const auto crs = std::get_if<std::string>(&values[6]);
             if (!sx || !sz || !ox || !oz || !crs || !std::isfinite(*sx) || !std::isfinite(*sz) || *sx <= 0 || *sz <= 0 ||
-                !std::isfinite(*ox) || !std::isfinite(*oz) || crs->size() > 64 ||
-                (!crs->empty() && (!crs->starts_with("EPSG:") || crs->size() == 5)))
+                !std::isfinite(*ox) || !std::isfinite(*oz) || (!crs->empty() && !Terrain::IsValidProjectedCrs(*crs)))
                 return Return::Failure(MakeError(Terrain::TerrainSourceErrors::InvalidCoordinates));
-            if (!crs->empty())
-                for (const char c : std::string_view(*crs).substr(5))
-                    if (c < '0' || c > '9')
-                        return Return::Failure(MakeError(Terrain::TerrainSourceErrors::InvalidCoordinates));
             Settings result{static_cast<std::uint32_t>(*width), static_cast<std::uint32_t>(*height)};
             result.coordinates.space =
                 crs->empty() ? Terrain::TerrainCoordinateSpace::LocalMeters : Terrain::TerrainCoordinateSpace::ProjectedMeters;

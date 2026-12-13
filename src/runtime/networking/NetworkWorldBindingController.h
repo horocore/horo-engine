@@ -71,6 +71,14 @@ namespace Horo::Network {
         [[nodiscard]] Result<ReplicationInitialOwnership> InitialClientOwnership(Runtime::SceneRuntimeId scene,
                                                                                  NetworkSessionGeneration session,
                                                                                  NetworkObjectId object) const;
+        /** @brief Reads the last confirmed client projection on an active negotiated ownership lane.
+         * @param scene Exact active replica Scene.
+         * @param session Exact bound world occurrence.
+         * @param object Exact live identity in the acknowledged roster.
+         * @return Projected role evidence, never authority to submit commands. Pending during a handoff. */
+        [[nodiscard]] Result<ReplicationInitialOwnership> CurrentClientOwnership(Runtime::SceneRuntimeId scene,
+                                                                                 NetworkSessionGeneration session,
+                                                                                 NetworkObjectId object) const;
         /** @brief Authorize non-Control dispatch against the same live peer and published local world. */
         [[nodiscard]] Result<void> AdmitWorldDispatch(ConnectionHandle connection, NetworkOperationGeneration generation,
                                                       const PeerSessionLifecycle &peer, std::uint64_t nowTick) const;
@@ -93,8 +101,10 @@ namespace Horo::Network {
                                                  NetworkAuthoredSceneProjection client = {});
         /** @brief Whether one finite local travel candidate still exists; false after expiry/cancel/teardown. */
         [[nodiscard]] bool TravelPending() const noexcept;
-        /** @brief Query pending status or its original canonical retirement reason. */
-        [[nodiscard]] Result<void> TravelStatus() const;
+        /** @brief Revoke a terminal client before testing travel readiness.
+         * @param cancellation Current host frame cancellation.
+         * @return Pending status or the original canonical retirement reason. */
+        [[nodiscard]] Result<void> ReconcileTravel(const CancellationToken &cancellation);
         /** @brief Whether every local detached candidate and required commit outbox reservation is ready. */
         [[nodiscard]] bool TravelReady() const noexcept;
         /** @brief Commit only at the actual canonical safe point after all dependent service preparation. */

@@ -579,7 +579,8 @@ namespace Horo::Runtime::Ui {
           elements_(document.Elements().begin(), document.Elements().end()),
           dependencies_(document.Dependencies().begin(), document.Dependencies().end()),
           routes_(document.Routes().begin(), document.Routes().end()),
-          profiles_(document.PresentationProfiles().begin(), document.PresentationProfiles().end()), payload_(std::move(payload)) {}
+          profiles_(document.PresentationProfiles().begin(), document.PresentationProfiles().end()),
+          localizedAssets_(document.LocalizedAssets().begin(), document.LocalizedAssets().end()), payload_(std::move(payload)) {}
 
     /** @copydoc CookedUiDocument::Create */
     Result<CookedUiDocument> CookedUiDocument::Create(const UiDocument &document, std::vector<std::uint8_t> payload) {
@@ -627,6 +628,11 @@ namespace Horo::Runtime::Ui {
     /** @copydoc CookedUiDocument::Routes */
     std::span<const UiRouteMetadata> CookedUiDocument::Routes() const noexcept {
         return routes_;
+    }
+
+    /** @copydoc CookedUiDocument::LocalizedAssets */
+    std::span<const UiLocalizedAssetReference> CookedUiDocument::LocalizedAssets() const noexcept {
+        return localizedAssets_;
     }
 
     /** @copydoc CookedUiDocument::PresentationProfiles */
@@ -692,6 +698,11 @@ namespace Horo::Runtime::Ui {
         return document_.Routes();
     }
 
+    /** @copydoc UiRuntimeInstance::LocalizedAssets */
+    std::span<const UiLocalizedAssetReference> UiRuntimeInstance::LocalizedAssets() const noexcept {
+        return document_.LocalizedAssets();
+    }
+
     /** @copydoc UiRuntimeInstance::PresentationProfiles */
     std::span<const UiDocumentPresentationProfiles> UiRuntimeInstance::PresentationProfiles() const noexcept {
         return document_.PresentationProfiles();
@@ -726,6 +737,8 @@ namespace Horo::Runtime::Ui {
         std::vector<UiDocumentElement>{}.swap(document_.elements_);
         std::vector<UiAssetDependency>{}.swap(document_.dependencies_);
         std::vector<UiRouteMetadata>{}.swap(document_.routes_);
+        std::vector<UiLocalizedAssetReference>{}.swap(document_.localizedAssets_);
+        std::vector<UiDocumentPresentationProfiles>{}.swap(document_.profiles_);
         std::vector<std::uint8_t>{}.swap(document_.payload_);
         std::vector<UiRuntimeAsset>{}.swap(assets_);
     }

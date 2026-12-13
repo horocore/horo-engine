@@ -24,6 +24,8 @@ namespace Horo::Editor {
         std::uint64_t target{};
         std::uint32_t samples{};
         std::uint32_t intervalMs{};
+
+        [[nodiscard]] bool operator==(const EditorDebugCaptureRequest &) const noexcept = default;
     };
 
     enum class EditorDebugCapturePhase {

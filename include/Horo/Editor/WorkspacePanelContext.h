@@ -53,6 +53,7 @@ namespace Horo::PlatformServices {
 }
 
 namespace Horo::Editor {
+    struct EditorPhysicsDebugFrame;
     struct NavigationViewportAccess;
     class EditorDataBus;
     class EditorSurfaceEventContext;
@@ -104,6 +105,8 @@ namespace Horo::Editor {
         EditorSurfaceEventContext *surfaceEvents{nullptr};
         const Application::INetworkDebuggerQuery *networkDebuggerQuery{};
         Application::INetworkDebuggerControl *networkDebuggerControl{};
+        /** @brief Optional owner-thread Play inspection. The immutable frame never borrows a simulation. */
+        std::function<std::shared_ptr<const EditorPhysicsDebugFrame>()> readPhysicsDebugger{};
         Extensions::EditorInspectorHost *extensionInspectors{}; /**< Explicit owner-lane host, outliving panel attachment. */
         const NavigationViewportAccess *navigationOverlays{};   /**< Explicit owner-lane saved/cooked geometry query. */
         Extensions::EditorViewportHost *extensionViewport{};    /**< Explicit owner of viewport publication and picking. */

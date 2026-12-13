@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -253,6 +254,8 @@ namespace {
         REQUIRE((focusCapture.HasValue()));
         collector.BeginFrame(6);
         collector.SetWindowState({.focused = false, .pointerInside = true, .pointerDeviceAvailable = true});
+        if (GENERATE(false, true))
+            collector.SetWindowState({.focused = true, .pointerInside = true, .pointerDeviceAvailable = true});
         router.BeginFrame(collector.Commit());
         REQUIRE((owner.cancelled == CaptureCancellationReason::FocusLost && !router.HasCapture()));
 
@@ -450,6 +453,44 @@ namespace {
         const InputBinding gamepad{.kind = BindingControlKind::GamepadButton};
         REQUIRE(CommitBindingProfileChange(nextSession, paths, BindingProfileScope::ProjectUser, {jump, {gamepad}}).HasValue());
         REQUIRE(LoadBindingProfile(paths.projectUser).Value().overrides.front().bindings.front().kind == BindingControlKind::GamepadButton);
+    }
+
+    TEST_CASE("An accessible rebind cannot save inactive control fields that the next session rejects",
+              "[unit][runtime][input][accessibility][profile]") {
+        const Horo::Tests::OwnedTestDirectory directory{"horo-input-rebind-storage"};
+        const BindingProfilePaths paths{{}, {}, directory.Path() / "project.json"};
+        const ActionId action{"jump"};
+        InputRouter router;
+        REQUIRE(router.SetActionMap({{action, ActionValueType::Digital, InputContextId{"game"}, true, {KeyBinding(Key::A)}}}).HasValue());
+        auto binding = KeyBinding(Key::K);
+        binding.accessibility.digital.toggle = true;
+        const auto commit = [&] {
+            return CommitBindingProfileChange(router, paths, BindingProfileScope::ProjectUser, {action, {binding}});
+        };
+        REQUIRE(commit().HasValue());
+        const auto previous = router.Profile();
+        binding.key = Key::J;
+        SECTION("pointer slot") {
+            binding.pointerButton = PointerButton::Count;
+        }
+        SECTION("gamepad button") {
+            binding.gamepadButton = GamepadButton::Count;
+        }
+        SECTION("gamepad axis") {
+            binding.gamepadAxis = GamepadAxis::Count;
+        }
+        SECTION("raw control index") {
+            binding.rawControl = 256;
+        }
+        SECTION("keyboard slot on a gamepad binding") {
+            binding.kind = BindingControlKind::GamepadButton;
+            binding.key = Key::Count;
+        }
+        CHECK(commit().HasError());
+        CHECK(router.Profile() == previous);
+        const auto persisted = LoadBindingProfile(paths.projectUser);
+        REQUIRE(persisted.HasValue());
+        CHECK(persisted.Value() == previous);
     }
 
     TEST_CASE("Profile conflicts corruption and failed promotion retain the last active bindings", "[unit][runtime][input]") {
@@ -817,6 +858,47 @@ namespace {
         REQUIRE((recording.Next() == recording.Frames()[0]));
     }
 
+    TEST_CASE("Gamepad routing honors the complete admitted scalar deadzone range", "[unit][runtime][input]") {
+        const auto policy = GENERATE(DeadzoneKind::Axial, DeadzoneKind::Threshold, DeadzoneKind::UnipolarFromNegativeOne,
+                                     DeadzoneKind::UnipolarFromPositiveOne);
+        const bool raw = policy == DeadzoneKind::UnipolarFromNegativeOne || policy == DeadzoneKind::UnipolarFromPositiveOne;
+        const InputBinding binding{.kind = raw ? BindingControlKind::RawGamepadAxis : BindingControlKind::GamepadAxis,
+                                   .deadzoneKind = policy,
+                                   .deadzone = 255.0F / 256.0F,
+                                   .digitalThreshold = 0.125F};
+        RawInputCollector collector;
+        InputRouter router;
+        const InputContextId contextId{"gameplay"};
+        const ActionId action{"accelerate"};
+        REQUIRE(router.SetActionMap({{action, ActionValueType::Axis1D, contextId, true, {binding}}}).HasValue());
+        auto context = router.PushContext(contextId, InputContextKind::Gameplay);
+        collector.BeginFrame(1);
+        VirtualGamepad pad{collector};
+        const auto id = raw ? collector.ConnectGamepad("unknown", false, 0, 1) : pad.Connect();
+        router.BeginFrame(collector.Commit());
+        REQUIRE(router.AssignGamepad(0, id));
+        const auto sample = [&](const unsigned frame, const float normalized) {
+            collector.BeginFrame(frame);
+            if (raw) {
+                const float axis = normalized * 2.0F - 1.0F;
+                REQUIRE(collector.SetRawGamepadAxis(id, 0, policy == DeadzoneKind::UnipolarFromPositiveOne ? -axis : axis));
+            } else
+                REQUIRE(pad.SetAxis(GamepadAxis::LeftX, normalized));
+            router.BeginFrame(collector.Commit());
+            return router.ReadActionEvidence(context, action, 0);
+        };
+
+        const auto below = sample(2, 127.0F / 128.0F);
+        CHECK(below.value.x == 0.0F);
+        CHECK_FALSE(below.value.pressed);
+        CHECK_FALSE(below.meaningful);
+        const auto full = sample(3, 1.0F);
+        CHECK(full.value.x == 1.0F);
+        CHECK(full.value.pressed);
+        CHECK(full.meaningful);
+        CHECK(sample(4, 127.0F / 128.0F).value.released);
+    }
+
     TEST_CASE("Subframe gamepad taps retain both edges through production routing", "[unit][runtime][input]") {
         RawInputCollector collector;
         InputRouter router;
@@ -1178,6 +1260,298 @@ namespace {
         REQUIRE(LoadBindingProfile(paths.editorUser).Value().overrides.front().action == ActionId{"editor.save"});
         REQUIRE(router.Profile().overrides.size() == 1);
         REQUIRE(router.Profile().overrides.front().action == ActionId{"jump"});
+    }
+
+    TEST_CASE("Required axes need a binding that can move an analog component", "[unit][runtime][input]") {
+        const InputContextId contextId{"gameplay"};
+        const ActionId action{"move"};
+        for (const auto type : {ActionValueType::Axis1D, ActionValueType::Axis2D}) {
+            CAPTURE(type);
+            const auto component = static_cast<std::uint8_t>(type == ActionValueType::Axis2D);
+            const std::vector muted{KeyBinding(Key::A, 0.0F), KeyBinding(Key::B, -0.0F, component)};
+            InputRouter router;
+            REQUIRE(router.SetActionMap({{action, type, contextId, false, muted}}).HasValue());
+            auto context = router.PushContext(contextId, InputContextKind::Gameplay);
+            RawInputCollector collector;
+            collector.BeginFrame(1);
+            collector.SetKey(Key::A, true);
+            collector.SetKey(Key::B, true);
+            router.BeginFrame(collector.Commit());
+            const auto value = router.ReadActionEvidence(context, action);
+            CHECK(value.value.down);
+            CHECK(value.value.x == 0.0F);
+            CHECK(value.value.y == 0.0F);
+            CHECK_FALSE(value.meaningful);
+
+            const std::array required{ActionDescriptor{action, type, contextId, true, muted}};
+            const auto report = ValidateBindingProfile(required, {});
+            REQUIRE(report.diagnostics.size() == 1);
+            CHECK(report.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+            CHECK(report.diagnostics.front().action == action);
+            const InputBindingProfile restored{.overrides = {{action, {muted.front(), KeyBinding(Key::B, -1.0F, component)}}}};
+            CHECK(ValidateBindingProfile(required, restored).IsValid());
+        }
+    }
+
+    TEST_CASE("Required radial controls must reach beyond the deadzone as a vector", "[unit][runtime][input][accessibility]") {
+        const InputContextId contextId{"gameplay"};
+        const ActionId move{"move"};
+        InputBinding x{.kind = BindingControlKind::GamepadAxis,
+                       .gamepadAxis = GamepadAxis::LeftX,
+                       .scale = -0.5F,
+                       .deadzoneKind = DeadzoneKind::Radial,
+                       .deadzone = 0.5F};
+        auto y = x;
+        y.gamepadAxis = GamepadAxis::LeftY;
+        y.component = 1;
+        const std::array actions{ActionDescriptor{move, ActionValueType::Axis2D, contextId, true, {x, y}}};
+        REQUIRE(ValidateBindingProfile(actions, {}).IsValid());
+        const auto read = [&](std::vector<InputBinding> bindings, const ModifierState modifiers = {}, const bool chord = false) {
+            RawInputCollector collector;
+            collector.BeginFrame(1);
+            collector.SetModifiers(modifiers);
+            collector.SetKey(Key::K, chord);
+            const auto pad = collector.ConnectGamepad("stick");
+            REQUIRE(collector.SetGamepadAxis(pad, GamepadAxis::LeftX, 1.0F));
+            REQUIRE(collector.SetGamepadAxis(pad, GamepadAxis::LeftY, 1.0F));
+            const auto raw = collector.ConnectGamepad("raw", false, 0, 1);
+            REQUIRE(collector.SetRawGamepadAxis(raw, 0, 1.0F));
+            InputRouter router;
+            REQUIRE(router.SetActionMap({{move, ActionValueType::Axis2D, contextId, false, std::move(bindings)}}).HasValue());
+            auto context = router.PushContext(contextId, InputContextKind::Gameplay);
+            router.BeginFrame(collector.Commit());
+            return router.ReadActionEvidence(context, move).meaningful;
+        };
+        CHECK(read({x, y}));
+        const auto validate = [&](const InputBinding &horizontal, const InputBinding &vertical) {
+            return ValidateBindingProfile(actions, {.overrides = {{move, {horizontal, vertical}}}});
+        };
+        SECTION("different modifier combinations cannot form a diagonal") {
+            auto modified = y;
+            modified.requiredModifiers.control = true;
+            CHECK_FALSE(read({x, modified}));
+            CHECK_FALSE(read({x, modified}, modified.requiredModifiers));
+            const auto split = validate(x, modified);
+            REQUIRE(split.diagnostics.size() == 1);
+            CHECK(split.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+            auto matching = x;
+            matching.requiredModifiers = modified.requiredModifiers;
+            CHECK(read({matching, modified}, modified.requiredModifiers));
+            CHECK(validate(matching, modified).IsValid());
+        }
+        SECTION("an optional axis cannot contribute to a diagonal without its own deadzone") {
+            for (const auto kind : {BindingControlKind::GamepadAxis, BindingControlKind::RawGamepadAxis}) {
+                CAPTURE(kind);
+                auto gated = y;
+                gated.kind = kind;
+                gated.chord[0] = Key::K;
+                gated.chordSize = 1;
+                gated.deadzone = 0.8F;
+                CHECK_FALSE(read({x, gated}));
+                CHECK_FALSE(read({x, gated}, {}, true));
+                const auto silent = validate(x, gated);
+                CHECK(silent.diagnostics.size() == 1);
+                if (!silent.diagnostics.empty())
+                    CHECK(silent.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+                gated.deadzone = 0.6F;
+                CHECK(read({x, gated}, {}, true));
+                CHECK(validate(x, gated).IsValid());
+            }
+        }
+        SECTION("an unconditional radial threshold applies even when its axis scale is zero") {
+            auto strict = y;
+            strict.deadzone = 0.8F;
+            auto relaxed = x;
+            relaxed.deadzone = 0.25F;
+            CHECK_FALSE(read({relaxed, strict}));
+            const auto masked = validate(relaxed, strict);
+            REQUIRE(masked.diagnostics.size() == 1);
+            CHECK(masked.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+            strict.scale = 0.0F;
+            CHECK_FALSE(read({relaxed, strict}));
+            CHECK_FALSE(validate(relaxed, strict).IsValid());
+            strict.chord[0] = Key::K;
+            strict.chordSize = 1;
+            CHECK(read({relaxed, strict}));
+            CHECK(validate(relaxed, strict).IsValid());
+            relaxed.chord = strict.chord;
+            relaxed.chordSize = strict.chordSize;
+            CHECK_FALSE(read({relaxed, strict}, {}, true));
+            CHECK_FALSE(validate(relaxed, strict).IsValid());
+        }
+
+        CHECK_FALSE(read({x}));
+        x.scale = y.scale = 0.25F;
+        CHECK_FALSE(read({x, y}));
+        for (const auto &bindings : {std::vector{actions.front().defaultBindings.front()}, std::vector{x, y}}) {
+            const InputBindingProfile muted{.overrides = {{move, bindings}}};
+            const auto report = ValidateBindingProfile(actions, muted);
+            REQUIRE(report.diagnostics.size() == 1);
+            CHECK(report.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+        }
+        const InputBindingProfile mixed{.overrides = {{move, {x, KeyBinding(Key::W, 1.0F, 1)}}}};
+        CHECK(ValidateBindingProfile(actions, mixed).IsValid());
+    }
+
+    TEST_CASE("An unconditional radial deadzone applies to keyboard alternatives even without an assigned pad",
+              "[unit][runtime][input][accessibility]") {
+        const InputContextId play{"play"};
+        const ActionId move{"move"};
+        const auto key = KeyBinding(Key::W, 0.4F, 1);
+        const std::array actions{ActionDescriptor{move, ActionValueType::Axis2D, play, true, {key}}};
+        InputBinding axis{.kind = BindingControlKind::GamepadAxis, .scale = 0.0F, .deadzoneKind = DeadzoneKind::Radial, .deadzone = 0.5F};
+        const auto validate = [&](const InputBinding &alternative) {
+            return ValidateBindingProfile(actions, {.overrides = {{move, {axis, alternative}}}});
+        };
+        const auto read = [&](const InputBinding &alternative, const bool assigned) {
+            InputService input;
+            auto &router = input.Router();
+            REQUIRE(router.SetActionMap({{move, ActionValueType::Axis2D, play, false, {axis, alternative}}}).HasValue());
+            auto context = router.PushContext(play, InputContextKind::Gameplay);
+            input.BeginFrame(1);
+            const auto pad = input.Collector().ConnectGamepad("stick");
+            REQUIRE(input.Collector().SetGamepadAxis(pad, GamepadAxis::LeftX, 1.0F));
+            input.Collector().SetKey(Key::W, true);
+            input.Collector().AddPointerWheel(4.0F, 0.0F);
+            REQUIRE(input.Collector().SetSensorSample(SensorKind::Gyroscope, {SensorAvailability::Available, {100, 0, 0}, 0, 1}));
+            static_cast<void>(input.CommitFrame());
+            REQUIRE(router.AssignGamepad(assigned ? 0 : 1, pad));
+            return router.ReadAction(context, move, 0).y;
+        };
+        CHECK(read(key, false) == 0.0F);
+        CHECK(read(key, true) == 0.0F);
+        const auto muted = validate(key);
+        CHECK(muted.diagnostics.size() == 1);
+        if (!muted.diagnostics.empty())
+            CHECK(muted.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+
+        const InputBinding wheel{.kind = BindingControlKind::PointerWheelX, .scale = 0.2F, .component = 1};
+        CHECK(read(wheel, false) > 0.0F);
+        CHECK(validate(wheel).IsValid());
+        InputBinding gyro{.kind = BindingControlKind::GyroscopeAxis, .scale = 0.4F, .component = 1};
+        CHECK(read(gyro, false) == 0.0F);
+        CHECK_FALSE(validate(gyro).IsValid());
+        gyro.scale = 0.6F;
+        CHECK(read(gyro, false) > 0.0F);
+        CHECK(validate(gyro).IsValid());
+
+        axis.requiredModifiers.control = true;
+        CHECK(read(key, false) > 0.0F);
+        CHECK(validate(key).IsValid());
+        axis.requiredModifiers = {};
+        axis.chord[0] = Key::K;
+        axis.chordSize = 1;
+        CHECK(read(key, true) > 0.0F);
+        CHECK(validate(key).IsValid());
+        axis.chordSize = 0;
+        axis.scale = 0.4F;
+        CHECK(read(key, true) > 0.0F);
+        CHECK(validate(key).IsValid());
+    }
+
+    TEST_CASE("An essential digital action cannot rely solely on wheel impulses with a hold threshold",
+              "[unit][runtime][input][accessibility]") {
+        const auto kind = GENERATE(BindingControlKind::PointerWheelX, BindingControlKind::PointerWheelY);
+        const bool sticky = GENERATE(false, true);
+        CAPTURE(kind, sticky);
+        const InputContextId play{"play"};
+        const ActionId jump{"jump"};
+        InputBinding wheel{.kind = kind, .requiredModifiers = {.control = sticky}};
+        wheel.accessibility = {.digital = {.toggle = sticky, .holdMicroseconds = 10}, .stickyModifiers = sticky};
+        InputService input;
+        auto &router = input.Router();
+        REQUIRE(router.SetActionMap({{jump, ActionValueType::Digital, play, false, {wheel}}}).HasValue());
+        auto context = router.PushContext(play, InputContextKind::Gameplay);
+        const auto sample = [&](const FrameNumber frame, const bool scroll) {
+            input.BeginFrame(frame, InputSampleTime{frame * 20});
+            input.Collector().SetModifiers({.control = sticky && scroll});
+            if (scroll)
+                input.Collector().AddPointerWheel(1.0F, 1.0F);
+            static_cast<void>(input.CommitFrame());
+            return router.ReadAction(context, jump);
+        };
+        REQUIRE_FALSE(sample(1, false).down);
+        CHECK_FALSE(sample(2, true).pressed);
+        CHECK_FALSE(sample(3, true).pressed);
+        CHECK_FALSE(sample(4, false).down);
+
+        const auto key = KeyBinding(Key::K);
+        const std::array actions{ActionDescriptor{jump, ActionValueType::Digital, play, true, {key}}};
+        const auto report = ValidateBindingProfile(actions, {.overrides = {{jump, {wheel}}}});
+        CHECK(report.diagnostics.size() == 1);
+        if (!report.diagnostics.empty())
+            CHECK(report.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+        CHECK(ValidateBindingProfile(actions, {.overrides = {{jump, {wheel, key}}}}).IsValid());
+        wheel.accessibility.digital.holdMicroseconds = 0;
+        CHECK(ValidateBindingProfile(actions, {.overrides = {{jump, {wheel}}}}).IsValid());
+        REQUIRE(router.SetProfile({.overrides = {{jump, {wheel}}}}).HasValue());
+        REQUIRE_FALSE(sample(5, false).down);
+        CHECK(sample(6, true).pressed);
+    }
+
+    TEST_CASE("An earlier wheel hold can consume every impulse of a required immediate chord",
+              "[unit][runtime][input][accessibility]") {
+        const auto kind = GENERATE(BindingControlKind::PointerWheelX, BindingControlKind::PointerWheelY);
+        const bool sticky = GENERATE(false, true);
+        CAPTURE(kind, sticky);
+        const InputContextId play{"play"};
+        const ActionId jump{"jump"};
+        const std::array actions{ActionDescriptor{jump, ActionValueType::Digital, play, true, {KeyBinding(Key::K)}}};
+        InputBinding hold{.kind = kind, .requiredModifiers = {.control = sticky}};
+        hold.accessibility = {.digital = {.holdMicroseconds = 10}, .stickyModifiers = sticky};
+        auto instant = hold;
+        instant.chord[0] = Key::J;
+        instant.chordSize = 1;
+        instant.accessibility.digital.holdMicroseconds = 0;
+        const auto check = [&](const InputBinding &first, const InputBinding &second, const bool reachable) {
+            InputService input;
+            auto &router = input.Router();
+            REQUIRE(router.SetActionMap({{jump, ActionValueType::Digital, play, false, {first, second}}}).HasValue());
+            auto context = router.PushContext(play, InputContextKind::Gameplay);
+            input.BeginFrame(1, InputSampleTime{0});
+            static_cast<void>(input.CommitFrame());
+            REQUIRE_FALSE(router.ReadAction(context, jump).pressed);
+            input.BeginFrame(2, InputSampleTime{10});
+            input.Collector().SetModifiers({.control = sticky});
+            static_cast<void>(input.CommitFrame());
+            input.BeginFrame(3, InputSampleTime{20});
+            input.Collector().SetModifiers({});
+            input.Collector().SetKey(Key::J, true);
+            input.Collector().AddPointerWheel(1.0F, 1.0F);
+            static_cast<void>(input.CommitFrame());
+            REQUIRE(router.ReadAction(context, jump).pressed == reachable);
+            const auto report = ValidateBindingProfile(actions, {.overrides = {{jump, {first, second}}}});
+            CHECK(report.IsValid() == reachable);
+            if (!report.IsValid())
+                CHECK(report.diagnostics.front().code == BindingDiagnosticCode::RequiredActionUnbound);
+        };
+        check(hold, instant, false);
+        check(instant, hold, true);
+        auto independent = hold;
+        independent.kind =
+            kind == BindingControlKind::PointerWheelX ? BindingControlKind::PointerWheelY : BindingControlKind::PointerWheelX;
+        check(independent, instant, true);
+        if (sticky) {
+            auto physical = hold;
+            physical.accessibility.stickyModifiers = false;
+            check(physical, instant, true);
+        }
+        hold.chord[0] = Key::L;
+        hold.chordSize = 1;
+        check(hold, instant, true);
+    }
+
+    TEST_CASE("A zero scale preserves the press edge of a required digital action", "[unit][runtime][input]") {
+        const InputContextId contextId{"gameplay"};
+        const ActionId action{"jump"};
+        InputRouter router;
+        REQUIRE(router.SetActionMap({{action, ActionValueType::Digital, contextId, true, {KeyBinding(Key::A, 0.0F)}}}).HasValue());
+        auto context = router.PushContext(contextId, InputContextKind::Gameplay);
+        RawInputCollector collector;
+        collector.BeginFrame(1);
+        collector.SetKey(Key::A, true);
+        router.BeginFrame(collector.Commit());
+        CHECK(router.ReadAction(context, action).pressed);
     }
 
     TEST_CASE("Saved profile validation diagnoses a higher layer without changing live routing", "[unit][runtime][input]") {

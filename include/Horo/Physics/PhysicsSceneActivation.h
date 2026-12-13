@@ -5,9 +5,11 @@
  */
 
 #include "Horo/Physics/CharacterControllerContracts.h"
+#include "Horo/Physics/CharacterDebugSnapshot.h"
 #include "Horo/Physics/CharacterWorldSettings.h"
 #include "Horo/Physics/PhysicsWorld.h"
 #include "Horo/Runtime/RuntimeDispatchEvidence.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Runtime/Scene/SceneActivationParticipant.h"
 #include "Horo/Runtime/Scene/SceneStructuralParticipant.h"
 
@@ -148,6 +150,15 @@ namespace Horo::Physics {
             return characterBindings_;
         }
 
+        /** @brief Copies debug evidence for a single exact selection without exposing live world storage.
+         * @param selection Owned copy of the selected authored binding, including entity and controller generations.
+         * @param maximumAgeTicks Maximum accepted age of the last committed controller pose.
+         * @return Typed scene rejection or the Character capture with its own availability and truncation status.
+         * @pre Call on the owner thread after aggregate publication and outside a fixed step.
+         */
+        [[nodiscard]] Result<Character::CharacterDebugCapture> CaptureCharacterInspection(PhysicsSceneCharacterBinding selection,
+                                                                                          std::uint64_t maximumAgeTicks) const;
+
         /** @copydoc Runtime::SceneActivationCandidate::Publish */
         void Publish() noexcept override;
         /** @copydoc Runtime::SceneActivationCandidate::Shutdown */
@@ -255,6 +266,7 @@ namespace Horo::Physics {
      * RuntimePhase::CommitDeferredLifecycleChanges, after all fixed ticks and queries have drained.
      * All session access, including binding queries and destruction, stays on that owner thread.
      * Reload always creates a fresh world; solver velocity, sleep and contact state are not transferred.
+     * Pending publication retains weak source identity and structural revision. C++ consumers must rebuild.
      */
     class PhysicsPlayWorldSession final {
     public:
@@ -322,10 +334,16 @@ namespace Horo::Physics {
         PhysicsSceneActivationParticipant participant_;
         std::unique_ptr<Runtime::SceneActivationCandidate> pending_;
         std::unique_ptr<Runtime::SceneActivationCandidate> active_;
-        Runtime::SceneRuntimeId pendingScene_;
-        Runtime::SceneDefinitionId pendingDefinition_;
-        Runtime::SceneDefinitionRevision pendingRevision_;
-        Assets::AssetRegistryRevision pendingAssets_;
+        /** @brief Detached publication evidence with no Scene storage borrow or lifetime extension. */
+        struct PendingSource final {
+            Runtime::SceneRuntimeId scene;
+            Runtime::SceneDefinitionId definition;
+            Runtime::SceneDefinitionRevision revision;
+            Assets::AssetRegistryRevision assets;
+            Runtime::RuntimeSceneView::IncarnationIdentity owner;
+            std::uint64_t structuralRevision{};
+        };
+        PendingSource pendingSource_;
         Runtime::SceneRuntimeId activeScene_;
     };
 }  // namespace Horo::Physics

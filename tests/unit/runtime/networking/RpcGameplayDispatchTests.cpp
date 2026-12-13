@@ -394,10 +394,87 @@ TEST_CASE("RPC debugger records real terminal execution and cancellation without
     REQUIRE(debugger.Publish(source, 100));
     const auto snapshot = debugger.Snapshot();
     REQUIRE(snapshot.rpc.size == 2);
+    REQUIRE(snapshot.rpcEvents.size == 4);
+    CHECK(snapshot.rpcEvents.records[1].phase == NetworkRpcPhase::Execute);
+    CHECK(snapshot.rpcEvents.records[1].outcome == NetworkRpcOutcome::Executed);
+    CHECK(snapshot.rpcEvents.records[1].tick == 23);
+    CHECK(snapshot.rpcEvents.records[3].phase == NetworkRpcPhase::Retired);
+    CHECK(snapshot.rpcEvents.records[3].outcome == NetworkRpcOutcome::Cancelled);
+    CHECK(snapshot.rpcEvents.records[3].tick == 22);
     const auto &totals = snapshot.rpc.records[snapshot.rpc.size - 1];
     REQUIRE(totals.accepted == 2);
     REQUIRE(totals.succeeded == 1);
     REQUIRE(totals.cancelled == 1);
     REQUIRE(totals.failed == 0);
     REQUIRE(snapshot.capture.records[snapshot.capture.size - 1].kind == NetworkCaptureKind::Rpc);
+}
+
+TEST_CASE("RPC log distinguishes duplicate, target, permission and rate failures without inspecting payloads", "[network][rpc][debugger]") {
+    using namespace Horo::Network;
+    NetworkDebugger debugger;
+    const NetworkDiagnosticSource source{1, 2, 9, 5};
+    REQUIRE(debugger.Begin(source, true));
+    RpcDispatchTestSupport::Fixture f{debugger};
+    REQUIRE(f.dispatch->HandleAdmitted(f.Context(), f.Message(1)).HasValue());
+    CHECK(f.dispatch->HandleAdmitted(f.Context(), f.Message(1)).HasError());
+    const auto unknown = NetworkObjectId::Create(f.object.Epoch(), 87, 1).Value();
+    CHECK(f.dispatch->HandleAdmitted(f.Context(), f.Message(2, unknown)).HasError());
+    CHECK(f.dispatch->HandleAdmitted(f.Context(), f.Message(2, {}, f.peer)).HasError());
+    for (unsigned i = 2; i <= 5; ++i)
+        REQUIRE(f.dispatch->HandleAdmitted(f.Context(), f.Message(i)).HasValue());
+    CHECK(f.dispatch->HandleAdmitted(f.Context(), f.Message(6)).HasError());
+    REQUIRE(debugger.Publish(source, 100));
+    const auto events = debugger.Snapshot().rpcEvents;
+    REQUIRE(events.size == 9);
+    CHECK(events.records[0].outcome == NetworkRpcOutcome::Queued);
+    CHECK(events.records[0].sender == f.peer);
+    CHECK(events.records[0].object == f.object);
+    CHECK(events.records[0].id == f.rpc);
+    CHECK(events.records[0].tick == 22);
+    CHECK(events.records[1].outcome == NetworkRpcOutcome::Duplicate);
+    CHECK(events.records[2].outcome == NetworkRpcOutcome::Target);
+    CHECK(events.records[2].object == unknown);
+    CHECK(events.records[3].outcome == NetworkRpcOutcome::Permission);
+    CHECK(events.records[8].outcome == NetworkRpcOutcome::Rate);
+    f.dispatch->RevokeObject(f.object);
+    REQUIRE(debugger.Publish(source, 101));
+    const auto retired = debugger.Snapshot().rpcEvents;
+    REQUIRE(retired.size == 14);
+    CHECK(retired.records[13].outcome == NetworkRpcOutcome::Cancelled);
+}
+
+TEST_CASE("RPC evidence evicts old events, rejects foreign producers and never borrows payloads", "[network][rpc][debugger]") {
+    using namespace Horo::Network;
+    static_assert(std::is_trivially_copyable_v<NetworkRpcEvent>);
+    NetworkDebugger debugger;
+    const NetworkDiagnosticSource source{1, 2, 9, 5};
+    REQUIRE(debugger.Begin(source, true));
+    RpcDispatchTestSupport::Fixture f{debugger};
+    auto malformed = f.Message(1);
+    malformed.payload.resize(10);
+    REQUIRE(f.dispatch->HandleAdmitted(f.Context(), malformed).HasError());
+    REQUIRE(debugger.Publish(source, 100));
+    const auto receipt = debugger.Snapshot().rpcEvents;
+    REQUIRE(receipt.size == 1);
+    auto event = receipt.records[0];
+    CHECK(event.outcome == NetworkRpcOutcome::Invalid);
+    CHECK_FALSE(event.id.IsValid());
+    CHECK_FALSE(event.object.IsValid());
+    CHECK(event.invocation == 0);
+    for (unsigned i = 1; i <= 70; ++i) {
+        event.tick = i;
+        REQUIRE(debugger.Observe(source, event));
+    }
+    REQUIRE(debugger.Publish(source, 101));
+    const auto snapshot = debugger.Snapshot();
+    CHECK(snapshot.rpcEvents.dropped == 7);
+    REQUIRE(snapshot.rpcEvents.size == 64);
+    CHECK(snapshot.rpcEvents.records.front().tick == 7);
+    REQUIRE(debugger.Request(source, snapshot.revision, NetworkCaptureAction::Clear));
+    REQUIRE(debugger.Publish(source, 102));
+    CHECK(debugger.Snapshot().rpcEvents.size == 0);
+    REQUIRE(debugger.Begin({1, 3, 9, 6}, true));
+    REQUIRE(f.dispatch->HandleAdmitted(f.Context(), f.Message(1)).HasValue());
+    REQUIRE(debugger.Publish(debugger.Source(), 103));
+    CHECK(debugger.Snapshot().rpcEvents.size == 0);
 }

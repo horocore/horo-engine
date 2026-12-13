@@ -15,8 +15,11 @@ namespace Horo::Runtime {
         class BarrierClock final : public Clock {
         public:
             Duration now;
+            bool fail{};
 
             [[nodiscard]] Duration MonotonicNow() const override {
+                if (fail)
+                    throw std::runtime_error("unavailable test clock");
                 return now;
             }
         };
@@ -224,6 +227,17 @@ namespace Horo::Runtime {
                 CHECK(denied.barrier.denial == SaveBarrierDenial::MutationCannotQuiesce);
                 REQUIRE(fixture.barrier->EndMutation(busy, {.value = 41}).HasValue());
             }
+            SECTION("Waiting on preparation checks only the matching operation and never captures") {
+                fixture.clock.now = Duration::FromMilliseconds(100);
+                RequireError(fixture.barrier->CheckQuiescenceDeadline(92), SaveErrors::OperationInvalid);
+                CHECK(fixture.barrier->Snapshot().Value().state == SaveBarrierState::Pending);
+                RequireError(fixture.barrier->CheckQuiescenceDeadline(91), SaveErrors::OperationDeadlineExceeded);
+                const auto timedOut = fixture.barrier->Snapshot().Value();
+                CHECK(timedOut.state == expected);
+                CHECK(timedOut.reason == SaveBarrierReason::Timeout);
+                CHECK(timedOut.elapsed == fixture.clock.now);
+                RequireError(fixture.barrier->CheckQuiescenceDeadline(91), SaveErrors::OperationInvalid);
+            }
             SECTION("Deadline includes waiting across safe points") {
                 fixture.clock.now = Duration::FromMilliseconds(100);
                 const auto timedOut = fixture.Capture();
@@ -235,6 +249,19 @@ namespace Horo::Runtime {
             }
             CHECK(fixture.captures == 0);
             CHECK(fixture.barrier->BeginMutation(0).HasValue());
+        }
+
+        TEST_CASE("A failed deadline clock releases mutation admission and leaves an acknowledgeable request", "[unit][save][barrier]") {
+            BarrierFixture fixture;
+            fixture.Request();
+            fixture.clock.fail = true;
+            RequireError(fixture.barrier->CheckQuiescenceDeadline(91), SaveErrors::LifecycleCallbackFailed);
+            CHECK(fixture.captures == 0);
+            CHECK(fixture.barrier->Snapshot().Value().state == SaveBarrierState::Failed);
+            REQUIRE(fixture.barrier->Acknowledge(91).HasValue());
+            fixture.clock.fail = false;
+            fixture.Request(92);
+            CHECK(fixture.Capture().capture.has_value());
         }
 
         TEST_CASE("Save barrier measures synchronous budget and discards late capture", "[unit][save][barrier]") {

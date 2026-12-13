@@ -99,6 +99,7 @@ namespace Horo::Assets {
          */
         [[nodiscard]] std::optional<std::size_t> StoredByteLength(AssetId id) const noexcept;
         /** @brief Returns only verified mounted chunk definitions, including selected dependency closure.
+         * @details OpenSelected preserves dependency-first mount order. Open retains canonical archive order.
          * @return Immutable mount evidence valid for this provider's lifetime; never an unmounted release inventory.
          */
         [[nodiscard]] std::span<const AssetChunkDefinition> MountedChunks() const noexcept;

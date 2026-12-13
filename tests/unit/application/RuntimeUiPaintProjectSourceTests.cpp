@@ -316,6 +316,7 @@ TEST_CASE("Registered World canvas needs an actual selected Scene consumer befor
     CHECK(failure->code.Value() == UiErrors::CapabilityUnsupported.code.Value());
     CHECK(prior.IsCurrent());
     CHECK(fixture.scenes.ActiveScene()->RuntimeId() == prior.RuntimeId());
+    CHECK(std::holds_alternative<std::monostate>(Take(fixture.port.ReadWorldPointerTarget(prior.RuntimeId()))));
     CHECK_FALSE(fixture.port.InputEligible({Source::Owner(), 1, 1}));
     fixture.Frame();
     CHECK(Tests::RenderFrontendTesting::lifecycleState.uiPaint.graphCalls == 0);
@@ -336,6 +337,8 @@ TEST_CASE("Project World canvas enters the scene route without claiming screen p
     CHECK_FALSE(fixture.port.InputEligible({Source::Owner(), 1, 1}));
 
     const auto stable = fixture.scenes.ActiveScene()->RuntimeId();
+    CHECK_FALSE(Take(fixture.port.ReadPresentedWorldCanvas(stable)));
+    CHECK(std::holds_alternative<RuntimeUiPaintWorldCanvasPending>(Take(fixture.port.ReadWorldPointerTarget(stable))));
     const auto failure = fixture.Publish(2, 2);
     REQUIRE(failure);
     CHECK(failure->code.Value() == UiErrors::CapacityExceeded.code.Value());
@@ -353,6 +356,7 @@ TEST_CASE("Project Camera canvas uses game viewport dimensions instead of the ma
     REQUIRE(fixture.port.UpdateCameraOutput(expected).HasValue());
     REQUIRE_FALSE(fixture.Publish(1, 1));
     const auto scene = fixture.scenes.ActiveScene()->RuntimeId();
+    CHECK(std::holds_alternative<std::monostate>(Take(fixture.port.ReadWorldPointerTarget(scene))));
     std::size_t frames{};
     fixture.observeViewport = [&](const std::uint64_t frame) {
         const auto source = Take(fixture.port.ReadSceneCanvasFrame(frame, scene));

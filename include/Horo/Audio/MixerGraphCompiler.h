@@ -24,6 +24,24 @@ namespace Horo::Audio {
         auto operator<=>(const MixerPlanIdentity &) const noexcept = default;
     };
 
+    /** @brief Optional analysis of one 48 kHz mono or stereo bus, resolved before activation. */
+    struct MixerMeterTap final {
+        AudioBusId bus;
+        MixerSendTap position{MixerSendTap::PostFader};
+        bool operator==(const MixerMeterTap &) const = default;
+    };
+
+    /** @brief Decimated numeric observations for handoff by the host. No sample storage escapes the callback. */
+    struct MixerMeterReading final {
+        MixerMeterTap tap;
+        std::uint64_t endFrame{}; /**< Exclusive frame in this uninterrupted generation, reset on render fault. */
+        double samplePeak{};      /**< Maximum magnitude across channels over the preceding 100 ms. */
+        double rms{};             /**< Unweighted RMS across all channel samples over the same interval. */
+        double truePeak{};        /**< Four-phase interpolated peak including sample peaks, with causal FIR delay. */
+        std::optional<double> momentaryLufs; /**< Last 400 ms, absent during warmup or digital silence. */
+        std::optional<double> shortTermLufs; /**< Last three seconds, absent during warmup or digital silence. */
+    };
+
     /** @brief Control-selected resource bounds, lowered beneath the compiled schema ceilings. */
     struct MixerCompileProfile final {
         MixerAssetSchemaLimits schema;
@@ -36,6 +54,8 @@ namespace Horo::Audio {
         std::size_t maximumStorageBytes{MaximumAudioMemoryBytes};
         std::size_t maximumScratchBytes{MaximumAudioDSPScratchBytes};
         std::uint64_t maximumSampleOperations{64U * 1024U * 1024U};
+        std::optional<MixerMeterTap> meter{}; /**< Disabled by default. Storage and processing count toward plan limits. */
+        std::uint32_t maximumLatencyFrames{}; /**< Zero rejects latency. Positive values opt into bounded path compensation. */
         bool operator==(const MixerCompileProfile &) const = default;
     };
 
@@ -43,6 +63,8 @@ namespace Horo::Audio {
     struct MixerDSPStrategy final {
         std::unique_ptr<IAudioDSPNode> node;
         std::uint64_t maximumOperationsPerFrame{}; /**< Positive bound includes all channels and private DSP work. */
+        std::optional<AudioBusId> sidechainSource{}; /**< Required second input reads this bus's current post-fader tap. */
+        std::uint64_t migrationKey{}; /**< Zero disables reuse. Equal keys guarantee equivalent prepared strategies for equal effects. */
     };
 
     /** @brief Explicit off-callback construction port; returned nodes own every provider/code lease.
@@ -69,6 +91,8 @@ namespace Horo::Audio {
         std::uint32_t incomingCount{};
         std::size_t preFaderOffset{};
         std::size_t postFaderOffset{};
+        std::uint32_t latencyFrames{}; /**< Aligned direct-input to output delay, including inserts and detector dependencies. */
+        std::uint64_t tailFrames{}; /**< Conservative extra silent-input frames after latency for this signal path. */
     };
 
     /** @brief Canonical incoming route; matching layouts are required until explicit conversion exists. */
@@ -97,7 +121,7 @@ namespace Horo::Audio {
         /** @brief Read immutable admitted callback block bound on control. @return Maximum frames per block. */
         [[nodiscard]] std::uint32_t MaximumFrames() const noexcept;
         /** @brief Copies the algorithmic DSP latency guaranteed by the graph compiler.
-         * @return Delay in frames at SampleRate(); plans requiring compensation cannot be compiled.
+         * @return Aligned master delay in frames at SampleRate().
          */
         [[nodiscard]] std::uint32_t DspLatencyFrames() const noexcept;
         /** @brief Return canonical topological buses. @return Borrow valid through plan retirement. */
@@ -134,8 +158,8 @@ namespace Horo::Audio {
      * @param profile Explicit format and bounded resource limits.
      * @param factory Control-only DSP construction port; null admits only effect-free graphs.
      * @return Owned prepared plan or typed failure; no invalid/partial plan escapes.
-     * Matching layouts, single-main-input/output inserts and zero-latency nodes are supported.
-     * Extra ports/control dependencies and layout conversion fail explicitly. Insert tails are bounded
+     * Matching layouts and one main input/output per insert are required. Latency compensation is opt-in.
+     * One required sidechain may read a matching post-fader tap. Cyclic dependencies fail compilation. Insert tails are bounded
      * by the DSP declaration and cancelled on graph replacement; no implicit migration/overlap occurs.
      * Disabled routes remain structurally validated but are omitted from execution.
      */
@@ -173,6 +197,8 @@ namespace Horo::Audio {
         std::uint64_t acknowledgedSequence{};
         bool commandRejected{}; /**< Independent command failure does not hide a simultaneous render fault. */
         MixerSnapshotStatus snapshotStatus{MixerSnapshotStatus::Ok}; /**< Optional snapshot admission, independent of rendered signal. */
+        std::uint64_t drainFrames{}; /**< Upper bound on silent input needed to retire latency and tails after the last voice block. */
+        std::optional<MixerMeterReading> meter{}; /**< Latest 100 ms window completed in this block, if any. */
     };
 
     /** @brief Exact epoch and retained command producer composed by the Audio control owner. */
@@ -220,6 +246,15 @@ namespace Horo::Audio {
          */
         [[nodiscard]] AudioCommandAdmission Publish(std::unique_ptr<MixerRenderPlan> &plan, const MixerPlanIdentity &current,
                                                     AudioCommandStaging &staging) noexcept;
+        /** @brief Preserve compatible, non-automated DSP history across authored bus fader changes.
+         * @param plan Detached replacement. Only accepted publication consumes it.
+         * @param current Exact replacement identity. @param staging Same control-owned transport as Publish.
+         * @param sourceGeneration Required reconciled generation. @param fadeFrames Linear amplitude ramp, zero for immediate.
+         * @return Admission status. Incompatible providers or topology leave the live graph untouched.
+         */
+        [[nodiscard]] AudioCommandAdmission PublishReload(std::unique_ptr<MixerRenderPlan> &plan, const MixerPlanIdentity &current,
+                                                          AudioCommandStaging &staging, std::uint64_t sourceGeneration,
+                                                          std::uint32_t fadeFrames) noexcept;
         /** @brief Render one complete buffer boundary and at most one host-dispatched graph command.
          * @param scope Exact admitted runtime/epoch/context; foreign entry cannot mutate active state.
          * @param swap Optional record consumed from existing staging by the host dispatcher; only SwapGraph is admitted.

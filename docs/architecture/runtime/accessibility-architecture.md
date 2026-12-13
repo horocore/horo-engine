@@ -284,6 +284,9 @@ struct VisualAccessibilitySettings {
   selected using the snapshot-backed `IColorAccessibilityQuery`.
 - Motion and flash suppression settings provide explicit hooks in camera and particle
   systems to clamp or skip strobe effects.
+- The Editor captures visual settings once at frame start. Runtime UI, viewport
+  camera shake, particle extraction and both Editor theme layers use that admitted
+  revision. Configuration committed during the frame takes effect on the next one.
 - The Camera owner samples a cosmetic world-space translation at frame commit.
   The host projects the scale from its committed visual-safety snapshot. Translation
   affects only the copied render camera and look target, including both cross-fade
@@ -308,20 +311,13 @@ Accessibility controls extend semantic mapping, following
 [Input Layer Ownership](./input-layer-ownership.md). No per-key DataBus events are
 published and no raw snapshot is rewritten by an accessibility consumer.
 
-```cpp
-struct AccessibilityControls {
-    bool  allowFullRemapping;
-    bool  enableToggleActions;     // Converts hold-actions into toggle-actions
-    bool  enableStickyKeys;        // Sequential modifier keys instead of simultaneous chords
-    float holdDurationSeconds;     // Adjustable threshold to register a "hold"
-    float repeatDelaySeconds;      // Delay before repeated input begins
-    float repeatRateSeconds;       // Interval for repeating actions
-    bool  enableGyroAim;           // Motion-assisted pointer / aiming
-    float gyroSensitivity;         // Sensitivity multiplier for motion hardware
-    bool  invertXAxis;
-    bool  invertYAxis;
-};
-```
+Schema 2 stores a `BindingAccessibilityPolicy` on each `InputBinding`. The
+`accessibility` object contains `stickyModifiers`, `toggle`, `holdMicroseconds`,
+`repeat`, `repeatDelayMicroseconds` and `repeatIntervalMicroseconds`. Switches
+default to false. The default durations are 0, 400000 and 100000 microseconds,
+respectively. Gyroscope bindings also carry a separate `gyroscope` object.
+See the [binding profile migration guide](../../guides/input-accessibility-binding-migration.md)
+for calibration, validation and schema 1 migration.
 
 #### Invariants (Remapping)
 
@@ -611,35 +607,62 @@ Consumers of a shared preference never register another descriptor for it.
 | `accessibility.colorblind.*` | Backend-neutral visual-settings domain | Render, UI, gameplay |
 | `accessibility.visual.ui.*` | UI visual-settings domain | UI/HUD, semantic contrast query |
 | `accessibility.visual.safety.*` | Backend-neutral visual-settings domain | UI animation, Camera, VFX |
-| `accessibility.input.*` | Input mapping domain | Router/action resolution |
+| `accessibility.input.*` | Reserved for input mapping | Per-binding preferences persist in binding profiles |
 | `accessibility.screen_reader.*` | Platform accessibility domain | Bridge and UI settings |
 | `accessibility.gameplay.*` | Gameplay domain | Tick-boundary assist consumers |
 | `editor.accessibility.*` | Editor diagnostics | Editor tools |
 
 Subnamespace ownership is exclusive; composition rejects duplicate keys or a key
 outside its declared owner's namespace. Broad `accessibility.visual.*` registration
-is forbidden. The previously proposed flat `visual.ui_scale`, `visual.high_contrast`,
-`visual.reduce_motion` and `visual.flash_suppression` keys move to the subnamespaces
-below. No dual live aliases remain; if a prototype persisted the old keys, import
-migrates them once before validation (an explicitly supplied new key wins).
+is forbidden. The proposed prototype keys `visual.ui_scale`, `visual.high_contrast`,
+`visual.reduce_motion` and `visual.flash_suppression` have no live aliases.
+A host importing a prototype format must migrate those keys once before
+validation and preserve any explicitly supplied canonical value. The shared
+configuration schema accepts only the canonical visual keys below.
 
 | Setting Key | Type | Default | Scope | Description |
 |---|---|---|---|---|
 | `accessibility.captions.enabled` | `bool` | `false` | `User` | Master closed captions toggle |
-| `accessibility.captions.font_size` | `float` | `1.0` | `User` | Caption text scale multiplier |
-| `accessibility.captions.show_speaker` | `bool` | `true` | `User` | Show speaker name prefix |
-| `accessibility.colorblind.mode` | `enum` | `None` | `User` | Colorblind filter mode |
-| `accessibility.colorblind.severity` | `float` | `1.0` | `User` | Color transform strength |
-| `accessibility.input.sticky_keys` | `bool` | `false` | `User` | Enable sequential modifier chords |
-| `accessibility.input.toggle_actions` | `bool` | `false` | `User` | Enable toggle mode for held actions |
-| `accessibility.input.hold_duration` | `float` | `0.4` | `User` | Hold action duration threshold (seconds) |
+| `accessibility.captions.font_size` | `integer` | `1000` | `User` | Text scale in thousandths, 500–3000 inclusive |
+| `accessibility.captions.text_color` | `integer` | `4294967295` | `User` | Packed RRGGBBAA, 0–4294967295. Default opaque white |
+| `accessibility.captions.background_color` | `integer` | `255` | `User` | Packed RRGGBBAA, 0–4294967295. Default opaque black |
+| `accessibility.captions.background_opacity` | `integer` | `750` | `User` | Background alpha multiplier in thousandths, 0–1000 inclusive |
+| `accessibility.captions.position` | `integer` | `0` | `User` | 0 bottom, 1 top, 2 follow speaker with bottom fallback |
+| `accessibility.captions.show_speaker` | `bool` | `true` | `User` | Show the localized speaker name when supplied |
+| `accessibility.captions.show_sound_descriptions` | `bool` | `true` | `User` | Include sound and music descriptions |
+| `accessibility.captions.show_directional_indicators` | `bool` | `false` | `User` | Request directional labels from the text owner |
+| `accessibility.captions.safe_area_margin_percent` | `integer` | `5000` | `User` | Margin per edge in thousandths of a percent, 0–25000 |
+| `accessibility.colorblind.mode` | `integer` | `0` | `User` | 0 None, 1 Protanopia, 2 Deuteranopia, 3 Tritanopia, 4 Achromatopsia, 5 CustomMatrix |
+| `accessibility.colorblind.severity` | `integer` | `1000` | `User` | Transform strength in thousandths, 0–1000 inclusive |
+| `accessibility.colorblind.custom.mRC` | `integer` | `1000000` on the diagonal, `0` elsewhere | `User` | Nine row-major coefficients in millionths, −4000000 to 4000000 inclusive. Replace R and C with row and column indices 0–2, as in `m01`. |
 | `accessibility.screen_reader.enabled` | `bool` | `false` | `User` | Master screen reader bridge toggle |
-| `accessibility.visual.ui.ui_scale` | `float` | `1.0` | `User` | Global UI scaling factor |
+| `accessibility.visual.ui.ui_scale` | `integer` | `1000` | `User` | UI scale in thousandths, 500–3000 inclusive |
 | `accessibility.visual.ui.high_contrast` | `bool` | `false` | `User` | High contrast UI mode |
 | `accessibility.visual.safety.reduce_motion` | `bool` | `false` | `User` | Suppress non-essential motion/shake |
-| `accessibility.visual.safety.flash_suppression`| `bool`| `false` | `User` | Clamp high-frequency flashes |
-| `accessibility.gameplay.aim_assist` | `float` | `0.0` | `User` | Aim assist strength |
+| `accessibility.visual.safety.flash_suppression` | `bool` | `false` | `User` | Suppress tagged flashes |
+| `accessibility.visual.safety.camera_shake_multiplier` | `integer` | `1000` | `User` | Camera shake in thousandths, 0–1000 inclusive |
+| `accessibility.gameplay.aim_assist` | `integer` | `0` | `User` | Aim assist strength, 0–1000 thousandths |
+| `accessibility.gameplay.auto_aim_snap` | `bool` | `false` | `User` | Snap aim to targets |
+| `accessibility.gameplay.aggression_reduction` | `integer` | `0` | `User` | Aggression reduction, 0–1000 thousandths |
+| `accessibility.gameplay.reaction_time_multiplier` | `integer` | `1000` | `User` | Reaction time multiplier, 1000–10000 thousandths |
 | `accessibility.gameplay.skip_qte` | `bool` | `false` | `User` | Automatically pass QTE events |
+| `accessibility.gameplay.post_hit_invulnerability_ms` | `integer` | `0` | `User` | Invulnerability after a hit, 0–60000 milliseconds |
+| `accessibility.gameplay.damage_multiplier` | `integer` | `1000` | `User` | Damage multiplier, 0–10000 thousandths |
+
+The UI and safety settings use `NextFrame` reload. UI scale `1250` means 125%.
+Reduce motion suppresses camera shake and decorative motion while preserving
+the configured shake multiplier. Essential motion remains enabled. Flash
+suppression is independent of reduce motion.
+
+Gameplay assist limits are inclusive. The shared Accessibility tab edits these
+integer and boolean values. At the next tick boundary,
+`GameplayAssistTickSnapshot::Capture` converts thousandths into strengths and
+multipliers and milliseconds into seconds. For example, an aim assist setting
+of `750` becomes `0.75` and an invulnerability setting of `250` becomes `0.25` seconds.
+A direct host supplying `GameplayAssistPreferences` to `BehaviorRuntime::FixedUpdate`
+uses those same limits in converted units. If any value is nonfinite or outside its
+range, all callbacks run without the optional preferences for that tick. A corrected
+set can be admitted on the next tick.
 
 ### Provenance And Synchronization
 

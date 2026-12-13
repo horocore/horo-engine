@@ -1,4 +1,5 @@
 #include "Horo/Application/PrefabProjectSettings.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
@@ -47,7 +48,7 @@ namespace Horo::Editor {
 
         /** @brief Admits only portable filenames in existing ordinary project asset directories. */
         Result<void> ValidateDestination(const std::filesystem::path &root, const std::filesystem::path &destination,
-                                         const DurableFileSystem &files) {
+                                         const Assets::AssetRegistrySnapshot &registry, const DurableFileSystem &files) {
             const auto invalid = [] {
                 return Result<void>::Failure(MakeError(Assets::AssetSourceErrors::InvalidPath));
             };
@@ -61,6 +62,9 @@ namespace Horo::Editor {
                 if (auto admitted = ValidatePathPart(part); admitted.HasError())
                     return admitted;
             }
+            const auto spelling = relative.generic_u8string();
+            if (Assets::HasPortableSourcePathConflict(registry, std::string{spelling.begin(), spelling.end()}))
+                return Result<void>::Failure(MakeError(Assets::AssetSourceErrors::Conflict));
             auto current = root;
             for (auto part = relative.begin(); part != relative.end(); ++part) {
                 if (std::next(part) == relative.end())
@@ -252,7 +256,7 @@ namespace Horo::Editor {
                                                  PrefabCreationOutcome &outcome, DurableFileSystem &files,
                                                  std::array<std::optional<ExclusiveFileLock>, 3> &locks) {
             using Return = Result<PreparedCreation>;
-            if (const auto path = ValidateDestination(request.projectRoot, request.destination, files); path.HasError())
+            if (const auto path = ValidateDestination(request.projectRoot, request.destination, request.registry, files); path.HasError())
                 return Return::Failure(path.ErrorValue());
             if (const auto source = LockSceneSource(request, files, locks); source.HasError())
                 return Return::Failure(source.ErrorValue());
@@ -365,7 +369,7 @@ namespace Horo::Editor {
         return PublishCreation(projectRoot, asset, mutations, files, [&](auto &outcome, auto &locks) -> Result<bool> {
             if (!asset.IsValid() || asset == draft.Data().assetId || registry.Find(asset))
                 return Result<bool>::Failure(MakeError(Prefab::PrefabErrors::IdentityCollision));
-            if (const auto path = ValidateDestination(projectRoot, destination, files); path.HasError())
+            if (const auto path = ValidateDestination(projectRoot, destination, registry, files); path.HasError())
                 return Result<bool>::Failure(path.ErrorValue());
             const auto settings = Application::LoadPrefabProjectSettings(projectRoot);
             if (settings.HasError())

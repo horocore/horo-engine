@@ -19,7 +19,7 @@ namespace Horo::Runtime::Ui {
     enum class UiLayoutWorkCause : std::uint16_t {
         None = 0,
         Topology = 1U << 0U,             /**< Initial topology or retained-tree revision replacement. */
-        RootInputs = 1U << 1U,           /**< Root constraints, assignment, or font scale changed. */
+        RootInputs = 1U << 1U,           /**< Root constraints, assignment, or reading direction changed. */
         SourceRevision = 1U << 2U,       /**< Source changed without precise queued invalidations. */
         ExplicitInvalidation = 1U << 3U, /**< Element, structure, or all invalidation admitted by the owner. */
         AncestorMeasure = 1U << 4U,      /**< Descendant measure invalidation propagated to this ancestor. */

@@ -1,0 +1,413 @@
+#include "Horo/VirtualTexture/PageProvider.h"
+
+#include "Horo/Foundation/JobSystem.h"
+#include "PublicationRead.h"
+#include "TextureCompatibility.h"
+
+#include <algorithm>
+#include <limits>
+#include <map>
+#include <new>
+#include <tuple>
+
+namespace Horo::VirtualTexture {
+    namespace PageReadErrors {
+        const ErrorCodeDescriptor Closed{.domain = ErrorDomainId{"horo.vtx.provider"},
+                                          .code = ErrorCode{"vtx.provider.closed"},
+                                          .defaultSeverity = ErrorSeverity::Info,
+                                          .summary = "The virtual texture provider or reservation is closed.",
+                                          .remediationHint = "Request a page from a live generation.",
+                                          .deprecatedBy = std::nullopt};
+        const ErrorCodeDescriptor Missing{.domain = ErrorDomainId{"horo.vtx.provider"},
+                                           .code = ErrorCode{"vtx.provider.missing"},
+                                           .defaultSeverity = ErrorSeverity::Error,
+                                           .summary = "The page or artifact is absent from the pinned generation.",
+                                           .remediationHint = "Check the selected manifest and page coordinates.",
+                                           .deprecatedBy = std::nullopt};
+        const ErrorCodeDescriptor Unavailable{.domain = ErrorDomainId{"horo.vtx.provider"},
+                                               .code = ErrorCode{"vtx.provider.unavailable"},
+                                               .defaultSeverity = ErrorSeverity::Error,
+                                               .summary = "The selected publication could not supply a texture artifact.",
+                                               .remediationHint = "Check the provider failure and the installed package inventory.",
+                                               .deprecatedBy = std::nullopt};
+        const ErrorCodeDescriptor Busy{.domain = ErrorDomainId{"horo.vtx.provider"},
+                                        .code = ErrorCode{"vtx.provider.busy"},
+                                        .defaultSeverity = ErrorSeverity::Info,
+                                        .summary = "All virtual texture read slots are reserved.",
+                                        .remediationHint = "Retry after a reservation is released.",
+                                        .retryable = true,
+                                        .deprecatedBy = std::nullopt};
+    }  // namespace PageReadErrors
+
+    /** @copydoc Detail::ReadPublication */
+    Result<std::vector<std::uint8_t>> Detail::ReadPublication(const Assets::IAssetProvider &provider, const Assets::AssetId id,
+                                                               const CancellationToken &stop) {
+        using Return = Result<std::vector<std::uint8_t>>;
+        if (stop.IsCancellationRequested())
+            return Return::Failure(MakeError(ExtractionCancelled));
+        try {
+            auto bytes = provider.Load(id, stop);
+            if (bytes.HasError()) {
+                const auto &reason = stop.IsCancellationRequested() ? ExtractionCancelled : PageReadErrors::Unavailable;
+                return Return::Failure(WrapError(reason, std::move(bytes).ErrorValue()));
+            }
+            if (stop.IsCancellationRequested())
+                return Return::Failure(MakeError(ExtractionCancelled));
+            return bytes;
+        } catch (const std::bad_alloc &) {
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        } catch (...) {
+            return Return::Failure(MakeError(stop.IsCancellationRequested() ? ExtractionCancelled : PageReadErrors::Unavailable));
+        }
+    }
+
+    struct PageProvider::State final {
+        PageGenerationLease generation;
+        PageProviderLimits limits;
+        std::size_t envelopeBytes{};
+        std::map<Assets::AssetId, const PageArtifact *> artifacts;
+        std::atomic<std::size_t> outstanding{};
+        std::atomic<bool> closed{};
+
+        /** @brief Nonblocking shared admission for page reservations and complete artifact loads. */
+        bool Acquire() noexcept {
+            auto active = outstanding.load();
+            while (active < limits.maximumOutstanding) {
+                if (outstanding.compare_exchange_weak(active, active + 1))
+                    return true;
+            }
+            return false;
+        }
+    };
+
+    struct PageReadHandle::Reservation final {
+        std::shared_ptr<PageProvider::State> owner;
+        PageReadRequest request;
+        CancellationToken cancellation;
+        const PageRange *range{};
+
+        explicit Reservation(std::shared_ptr<PageProvider::State> state = {}) noexcept : owner(std::move(state)) {}
+        Reservation(const Reservation &) = delete;
+        Reservation &operator=(const Reservation &) = delete;
+
+        ~Reservation() {
+            if (owner)
+                --owner->outstanding;
+        }
+    };
+
+    /** @copydoc PageReadHandle::PageReadHandle */
+    PageReadHandle::PageReadHandle(std::unique_ptr<Reservation> reservation) noexcept : reservation_(std::move(reservation)) {}
+    /** @copydoc PageReadHandle::PageReadHandle */
+    PageReadHandle::PageReadHandle(PageReadHandle &&) noexcept = default;
+    /** @copydoc PageReadHandle::operator= */
+    PageReadHandle &PageReadHandle::operator=(PageReadHandle &&) noexcept = default;
+    /** @copydoc PageReadHandle::~PageReadHandle */
+    PageReadHandle::~PageReadHandle() = default;
+
+    /** @copydoc PageReadHandle::Complete */
+    Result<PageReadResult> PageReadHandle::Complete() {
+        const auto read = std::move(reservation_);
+        return Decode(read.get());
+    }
+
+    /** @copydoc PageReadHandle::Decode */
+    Result<PageReadResult> PageReadHandle::Decode(const Reservation *read) {
+        using Return = Result<PageReadResult>;
+        if (!read || read->owner->closed.load())
+            return Return::Failure(MakeError(PageReadErrors::Closed));
+        if (read->cancellation.IsCancellationRequested())
+            return Return::Failure(MakeError(ExtractionCancelled));
+        const auto &generation = *read->owner->generation;
+        const auto &range = *read->range;
+        const auto &pack = generation.packs[range.pack];
+        if (pack.payloadBytes > pack.envelope.size() || range.offset > pack.payloadBytes ||
+            range.receipt.storedBytes > pack.payloadBytes - range.offset)
+            return Return::Failure(MakeError(PageIntegrityFailed));
+        const auto payload = std::as_bytes(std::span{pack.envelope}).last(pack.payloadBytes);
+        const auto bytes = payload.subspan(range.offset, range.receipt.storedBytes);
+        try {
+            PageReadResult result{read->request, std::vector<std::byte>(generation.encoding.PageBytes())};
+            if (auto decoded = generation.encoding.Decode(range.receipt, bytes, result.bytes); decoded.HasError())
+                return Return::Failure(decoded.ErrorValue());
+            if (read->owner->closed.load())
+                return Return::Failure(MakeError(PageReadErrors::Closed));
+            if (read->cancellation.IsCancellationRequested())
+                return Return::Failure(MakeError(ExtractionCancelled));
+            return Return::Success(std::move(result));
+        } catch (const std::bad_alloc &) {
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        }
+    }
+
+    struct PageReadJob::Operation final {
+        PageReadHandle read;
+        JobHandle job;
+        std::optional<PageReadResult> output;
+
+        explicit Operation(PageReadHandle handle) : read(std::move(handle)) {}
+    };
+
+    /** @copydoc PageReadJob::Snapshot */
+    std::optional<JobSnapshot> PageReadJob::Snapshot() const {
+        return operation_ ? operation_->job.Snapshot() : std::nullopt;
+    }
+
+    /** @copydoc PageReadJob::Cancel */
+    void PageReadJob::Cancel() {
+        if (auto operation = std::move(operation_))
+            (void)operation->job.RequestCancel();
+    }
+
+    /** @copydoc PageReadJob::Poll */
+    Result<std::optional<PageReadResult>> PageReadJob::Poll(const PageProvider &active, const PageReadRequest &expected) {
+        using Return = Result<std::optional<PageReadResult>>;
+        if (!operation_)
+            return Return::Failure(MakeError(PageReadErrors::Closed));
+        const auto &read = *operation_->read.reservation_;
+        if (read.cancellation.IsCancellationRequested()) {
+            Cancel();
+            return Return::Failure(MakeError(ExtractionCancelled));
+        }
+        if (expected != read.request || active.Identity() != read.request.generation) {
+            Cancel();
+            return Return::Failure(MakeError(ImportErrors::Stale));
+        }
+        const auto snapshot = Snapshot();
+        if (snapshot && !snapshot->terminalResult)
+            return Return::Success(std::nullopt);
+
+        // Only a terminal scheduler snapshot synchronizes access to the worker's output.
+        const auto operation = std::move(operation_);
+        if (!snapshot)
+            return Return::Failure(MakeError(PageReadErrors::Closed));
+        const auto &terminal = *snapshot->terminalResult;
+        if (terminal.state == JobState::Cancelled)
+            return Return::Failure(MakeError(ExtractionCancelled));
+        if (terminal.error)
+            return Return::Failure(*terminal.error);
+        if (!operation->output || !active.Matches(expected, *operation->output))
+            return Return::Failure(MakeError(ImportErrors::Stale));
+        return Return::Success(std::move(operation->output));
+    }
+
+    /** @copydoc PageProvider::ReadAsync */
+    Result<PageReadJob> PageProvider::ReadAsync(const JobSystem &jobs, PageReadRequest request, CancellationToken cancellation) const {
+        using Return = Result<PageReadJob>;
+        auto read = BeginRead(request, cancellation);
+        if (read.HasError())
+            return Return::Failure(read.ErrorValue());
+        try {
+            auto operation = std::make_shared<PageReadJob::Operation>(std::move(read).Value());
+            JobDescriptor descriptor;
+            descriptor.parentCancellation = std::move(cancellation);
+            descriptor.priority = JobPriority::Background;
+            auto job = jobs.SubmitContext(descriptor, [weak = std::weak_ptr{operation}](const JobExecutionContext &context) {
+                const auto work = weak.lock();
+                if (!work || context.Cancellation().IsCancellationRequested())
+                    return JobCancelled();
+                if (auto progress = context.UpdateProgress("page.decode", 0.0F); progress.HasError())
+                    return progress;
+                auto decoded = PageReadHandle::Decode(work->read.reservation_.get());
+                if (context.Cancellation().IsCancellationRequested())
+                    return JobCancelled();
+                if (decoded.HasError())
+                    return Result<void>::Failure(decoded.ErrorValue());
+                work->output.emplace(std::move(decoded).Value());
+                return context.UpdateProgress("page.decode", 1.0F);
+            });
+            if (job.HasError())
+                return Return::Failure(job.ErrorValue());
+            operation->job = std::move(job).Value();
+            return Return::Success(PageReadJob(std::move(operation)));
+        } catch (const std::bad_alloc &) {
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        }
+    }
+
+    /** @copydoc PageProvider::PageProvider */
+    PageProvider::PageProvider(std::shared_ptr<State> state) noexcept : state_(std::move(state)) {}
+
+    /** @copydoc PageProvider::~PageProvider */
+    PageProvider::~PageProvider() { Shutdown(); }
+
+    /** @copydoc PageProvider::Create */
+    Result<std::shared_ptr<PageProvider>> PageProvider::Create(const Assets::IAssetProvider &published, PageGenerationLease generation,
+                                                               const PageProviderLimits limits, const CancellationToken &cancellation) {
+        return Admit(std::move(generation), limits, cancellation, &published);
+    }
+
+    /** @copydoc PageProvider::Admit */
+    Result<std::shared_ptr<PageProvider>> PageProvider::Admit(PageGenerationLease generation, const PageProviderLimits limits,
+                                                              const CancellationToken &cancellation,
+                                                              const Assets::IAssetProvider *compare) {
+        using Return = Result<std::shared_ptr<PageProvider>>;
+        if (!generation || !limits.maximumOutstanding || !limits.maximumAssetBytes ||
+            generation->encoding.PageBytes() > limits.maximumPageBytes)
+            return Return::Failure(MakeError(ImportErrors::Capacity, "Supply a generation and positive provider budgets."));
+        try {
+            auto state = std::make_shared<State>();
+            state->limits = limits;
+            state->generation = std::move(generation);
+            const auto &packs = state->generation->packs;
+            for (std::size_t index = 0; index <= packs.size(); ++index) {
+                if (cancellation.IsCancellationRequested())
+                    return Return::Failure(MakeError(ExtractionCancelled));
+                const auto &artifact = index ? packs[index - 1] : state->generation->manifest;
+                if (compare) {
+                    const auto selected = Detail::ReadPublication(*compare, artifact.id, cancellation);
+                    if (selected.HasError())
+                        return Return::Failure(selected.ErrorValue());
+                    if (selected.Value() != artifact.envelope)
+                        return Return::Failure(MakeError(ImportErrors::Stale, "The selected publication differs from the requested texture."));
+                }
+                if (artifact.envelope.size() > std::numeric_limits<std::size_t>::max() - state->envelopeBytes)
+                    return Return::Failure(MakeError(ImportErrors::Capacity));
+                state->envelopeBytes += artifact.envelope.size();
+                if (!state->artifacts.emplace(artifact.id, &artifact).second)
+                    return Return::Failure(MakeError(PageIntegrityFailed));
+            }
+            if (cancellation.IsCancellationRequested())
+                return Return::Failure(MakeError(ExtractionCancelled));
+            return Return::Success(std::shared_ptr<PageProvider>(new PageProvider(std::move(state))));
+        } catch (const std::bad_alloc &) {
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        }
+    }
+
+    /** @copydoc PageProvider::RetainedEnvelopeBytes */
+    std::size_t PageProvider::RetainedEnvelopeBytes() const noexcept {
+        const auto state = state_.load();
+        return state ? state->envelopeBytes : 0;
+    }
+
+    /** @copydoc PageProvider::Identity */
+    PageGenerationId PageProvider::Identity() const noexcept {
+        const auto state = state_.load();
+        if (!state || state->closed.load())
+            return {};
+        const auto &manifest = state->generation->manifest;
+        return {manifest.id, manifest.digest, state};
+    }
+
+    /** @copydoc PageProvider::Matches */
+    bool PageProvider::Matches(const PageReadRequest &expected, const PageReadResult &result) const noexcept {
+        const auto state = state_.load();
+        return state && expected.operation && expected == result.request && expected.generation.owner_.lock() == state &&
+               result.bytes.size() == state->generation->encoding.PageBytes() && result.bytes.size() <= expected.maximumResultBytes &&
+               !state->closed.load();
+    }
+
+    /** @copydoc PageProvider::Describe */
+    Result<TextureDescriptor> PageProvider::Describe(const TextureReference &reference, const TextureTier admitted) const {
+        using Return = Result<TextureDescriptor>;
+        const auto state = state_.load();
+        if (!state || state->closed.load())
+            return Return::Failure(MakeError(PageReadErrors::Closed));
+        const auto &generation = *state->generation;
+        try {
+            if (auto match = Detail::MatchTextureReference(reference, generation.image, admitted); match.HasError())
+                return Return::Failure(match.ErrorValue());
+            const PageGenerationId id{generation.manifest.id, generation.manifest.digest, state};
+            TextureDescriptor descriptor{generation.image, id, generation.encoding.Codec(),
+                                         generation.encoding.PageBytes(), admitted, state->limits};
+            if (state->closed.load())
+                return Return::Failure(MakeError(PageReadErrors::Closed));
+            return Return::Success(std::move(descriptor));
+        } catch (const std::bad_alloc &) {
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        }
+    }
+
+    /** @copydoc PageProvider::BeginRead */
+    Result<PageReadHandle> PageProvider::BeginRead(PageReadRequest request, CancellationToken cancellation) const {
+        using Return = Result<PageReadHandle>;
+        const auto state = state_.load();
+        if (!state || state->closed.load())
+            return Return::Failure(MakeError(PageReadErrors::Closed));
+        if (cancellation.IsCancellationRequested())
+            return Return::Failure(MakeError(ExtractionCancelled));
+        const auto &generation = *state->generation;
+        if (!request.operation || request.generation.owner_.lock() != state)
+            return Return::Failure(MakeError(ImportErrors::Stale, "Check the operation ID and live provider identity."));
+        if (generation.encoding.PageBytes() > request.maximumResultBytes)
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        const auto order = [](PageCoordinate page) { return std::tuple{page.mip, page.y, page.x}; };
+        const auto found = std::ranges::lower_bound(generation.pages, order(request.page), {}, [&](const PageRange &range) {
+            return order(range.coordinate);
+        });
+        if (found == generation.pages.end() || found->coordinate != request.page)
+            return Return::Failure(MakeError(PageReadErrors::Missing));
+        try {
+            auto reservation = std::make_unique<PageReadHandle::Reservation>();
+            if (!state->Acquire())
+                return Return::Failure(MakeError(PageReadErrors::Busy));
+            reservation->owner = state;
+            reservation->request = request;
+            reservation->range = &*found;
+            reservation->cancellation = std::move(cancellation);
+            if (state->closed.load())
+                return Return::Failure(MakeError(PageReadErrors::Closed));
+            return Return::Success(PageReadHandle(std::move(reservation)));
+        } catch (const std::bad_alloc &) {
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        }
+    }
+
+    /** @copydoc PageProvider::Exists */
+    Result<bool> PageProvider::Exists(const Assets::AssetId id, const CancellationToken &cancellation) const {
+        const auto state = state_.load();
+        if (!state || state->closed.load())
+            return Result<bool>::Failure(MakeError(PageReadErrors::Closed));
+        if (cancellation.IsCancellationRequested())
+            return Result<bool>::Failure(MakeError(ExtractionCancelled));
+        return Result<bool>::Success(state->artifacts.contains(id));
+    }
+
+    /** @copydoc PageProvider::Load */
+    Result<std::vector<std::uint8_t>> PageProvider::Load(const Assets::AssetId id, const CancellationToken &cancellation) const {
+        using Return = Result<std::vector<std::uint8_t>>;
+        const auto state = state_.load();
+        if (!state || state->closed.load())
+            return Return::Failure(MakeError(PageReadErrors::Closed));
+        if (cancellation.IsCancellationRequested())
+            return Return::Failure(MakeError(ExtractionCancelled));
+        const auto found = state->artifacts.find(id);
+        if (found == state->artifacts.end())
+            return Return::Failure(MakeError(PageReadErrors::Missing));
+        const auto &bytes = found->second->envelope;
+        if (bytes.size() > state->limits.maximumAssetBytes)
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        if (!state->Acquire())
+            return Return::Failure(MakeError(PageReadErrors::Busy));
+        const PageReadHandle::Reservation slot{state};
+        try {
+            constexpr std::size_t chunkBytes = 64 * 1024;
+            std::vector<std::uint8_t> result;
+            result.reserve(bytes.size());
+            while (result.size() < bytes.size()) {
+                if (state->closed.load())
+                    return Return::Failure(MakeError(PageReadErrors::Closed));
+                if (cancellation.IsCancellationRequested())
+                    return Return::Failure(MakeError(ExtractionCancelled));
+                const auto chunk = std::span{bytes}.subspan(result.size()).first(std::min(chunkBytes, bytes.size() - result.size()));
+                result.insert(result.end(), chunk.begin(), chunk.end());
+            }
+            if (state->closed.load())
+                return Return::Failure(MakeError(PageReadErrors::Closed));
+            if (cancellation.IsCancellationRequested())
+                return Return::Failure(MakeError(ExtractionCancelled));
+            return Return::Success(std::move(result));
+        } catch (const std::bad_alloc &) {
+            return Return::Failure(MakeError(ImportErrors::Capacity));
+        }
+    }
+
+    /** @copydoc PageProvider::Shutdown */
+    void PageProvider::Shutdown() noexcept {
+        if (auto state = state_.load()) {
+            state->closed.store(true);
+            state_.store(nullptr);
+        }
+    }
+}  // namespace Horo::VirtualTexture

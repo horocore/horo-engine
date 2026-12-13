@@ -84,14 +84,8 @@ namespace Horo::Input {
             return RawAxisBinding(gamepad, baseline, valueType, range);
         }
 
-        /** @brief Selects one typed control after lifecycle admission, with deterministic keyboard/pointer/gamepad priority. */
-        BindingCaptureResult SnapshotBinding(const RawInputSnapshot &snapshot, std::vector<GamepadState> &baselines,
-                                             const ActionValueType valueType, const RawAxisCaptureRange range) {
-            for (std::size_t index = 1; index < snapshot.keyboard.size(); ++index)
-                if (snapshot.keyboard[index].pressed)
-                    return {BindingCaptureStatus::Captured, InputBinding{.kind = BindingControlKind::Key,
-                                                                         .key = static_cast<Key>(index),
-                                                                         .requiredModifiers = snapshot.modifiers}};
+        /** @brief Resolves a button or wheel edge only after the router admits this pointer recipient. */
+        BindingCaptureResult PointerBinding(const RawInputSnapshot &snapshot, const ActionValueType valueType) {
             if (const auto button = PressedButton(snapshot.pointer.buttons))
                 return {BindingCaptureStatus::Captured, InputBinding{.kind = BindingControlKind::PointerButton,
                                                                      .pointerButton = static_cast<PointerButton>(*button),
@@ -104,6 +98,21 @@ namespace Horo::Input {
                 return {BindingCaptureStatus::Captured, InputBinding{.kind = BindingControlKind::PointerWheelY,
                                                                      .requiredModifiers = snapshot.modifiers,
                                                                      .scale = CaptureScale(snapshot.pointer.wheelY, valueType)}};
+            return {};
+        }
+
+        /** @brief Selects one typed control after lifecycle admission, with deterministic keyboard/pointer/gamepad priority. */
+        BindingCaptureResult SnapshotBinding(const RawInputSnapshot &snapshot, std::vector<GamepadState> &baselines,
+                                             const ActionValueType valueType, const RawAxisCaptureRange range, const bool routePointer) {
+            for (std::size_t index = 1; index < snapshot.keyboard.size(); ++index)
+                if (snapshot.keyboard[index].pressed)
+                    return {BindingCaptureStatus::Captured, InputBinding{.kind = BindingControlKind::Key,
+                                                                         .key = static_cast<Key>(index),
+                                                                         .requiredModifiers = snapshot.modifiers}};
+            if (routePointer) {
+                if (const auto pointer = PointerBinding(snapshot, valueType); pointer.binding)
+                    return pointer;
+            }
             for (const auto &pad : snapshot.gamepads) {
                 auto &baseline = *std::ranges::find(baselines, pad.id, &GamepadState::id);
                 if (const auto binding = GamepadBinding(pad, baseline, valueType, range); binding.status != BindingCaptureStatus::Pending)
@@ -111,22 +120,13 @@ namespace Horo::Input {
             }
             return {};
         }
-
-        /** @brief Checks exact device generations and raw shapes before indexing stored baselines. */
-        bool SameDevices(const RawInputSnapshot &snapshot, const std::vector<GamepadState> &baselines) {
-            return snapshot.gamepads.size() == baselines.size() && std::ranges::all_of(snapshot.gamepads, [&](const GamepadState &pad) {
-                const auto baseline = std::ranges::find(baselines, pad.id, &GamepadState::id);
-                return baseline != baselines.end() && baseline->rawAxes.size() == pad.rawAxes.size() &&
-                       baseline->rawButtons.size() == pad.rawButtons.size();
-            });
-        }
     }  // namespace
 
     /** @copydoc InputBindingCapture::InputBindingCapture */
     InputBindingCapture::InputBindingCapture(InputBindingCapture &&other) noexcept
         : routerIdentity_(std::exchange(other.routerIdentity_, nullptr)), routerLifetime_(std::move(other.routerLifetime_)),
           routing_(other.routing_), valueType_(other.valueType_), rawAxisRange_(other.rawAxisRange_), frame_(other.frame_),
-          terminal_(std::exchange(other.terminal_, true)), baselines_(std::move(other.baselines_)) {}
+          terminal_(std::exchange(other.terminal_, true)), baseline_(std::move(other.baseline_)) {}
 
     /** @copydoc InputBindingCapture::operator= */
     InputBindingCapture &InputBindingCapture::operator=(InputBindingCapture &&other) noexcept {
@@ -138,7 +138,7 @@ namespace Horo::Input {
             rawAxisRange_ = other.rawAxisRange_;
             frame_ = other.frame_;
             terminal_ = std::exchange(other.terminal_, true);
-            baselines_ = std::move(other.baselines_);
+            baseline_ = std::move(other.baseline_);
         }
         return *this;
     }
@@ -164,7 +164,10 @@ namespace Horo::Input {
         capture.valueType_ = descriptor->valueType;
         capture.rawAxisRange_ = rawAxisRange;
         capture.frame_ = router.Snapshot().frame;
-        capture.baselines_ = std::make_unique<std::vector<GamepadState>>(router.Snapshot().gamepads);
+        const auto continuity = router.impl_->BindingContinuity(capture.routing_.contextIdentity);
+        if (!continuity)
+            return Result<InputBindingCapture>::Failure(MakeError(Errors::RoutingIdentityExhausted));
+        capture.baseline_ = std::make_unique<Baseline>(router.Snapshot().gamepads, continuity);
         return Result<InputBindingCapture>::Success(std::move(capture));
     }
 
@@ -181,7 +184,8 @@ namespace Horo::Input {
         const auto &snapshot = router.Snapshot();
         if (!router.IsContextActive(context) || !snapshot.window.focused || routing.contextIdentity != routing_.contextIdentity ||
             routing.configurationRevision != routing_.configurationRevision || routing.assignmentRevision != routing_.assignmentRevision ||
-            !SameDevices(snapshot, *baselines_)) {
+            router.impl_->BindingContinuity(routing.contextIdentity) != baseline_->continuity ||
+            !SameGamepadLayout(snapshot, baseline_->gamepads)) {
             terminal_ = true;
             router.FinishBindingCapture();
             return {BindingCaptureStatus::Cancelled, {}};
@@ -189,12 +193,8 @@ namespace Horo::Input {
         if (snapshot.frame == frame_)
             return {};
         frame_ = snapshot.frame;
-        if (snapshot.State(Key::Escape).pressed) {
-            terminal_ = true;
-            router.FinishBindingCapture();
-            return {BindingCaptureStatus::Cancelled, {}};
-        }
-        const auto binding = SnapshotBinding(snapshot, *baselines_, valueType_, rawAxisRange_);
+        const bool routePointer = router.impl_->MayRoutePointer(routing.contextIdentity);
+        const auto binding = SnapshotBinding(snapshot, baseline_->gamepads, valueType_, rawAxisRange_, routePointer);
         terminal_ = binding.status != BindingCaptureStatus::Pending;
         if (terminal_)
             router.FinishBindingCapture();

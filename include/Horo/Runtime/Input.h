@@ -9,6 +9,7 @@
 #include "Horo/Runtime/InputPresentation.h"
 
 #include <array>
+#include <bitset>
 #include <compare>
 #include <filesystem>
 #include <memory>
@@ -74,6 +75,7 @@ namespace Horo::Input {
         float wheelX{0.0F};
         float wheelY{0.0F};
         std::array<ButtonState, static_cast<std::size_t>(PointerButton::Count)> buttons{};
+        bool deviceLostThisFrame{}; /**< A reconnect cannot restore the prior pointer's capture or synthetic holds. */
     };
 
     inline constexpr std::size_t MaximumTouchContacts = 16;
@@ -172,9 +174,15 @@ namespace Horo::Input {
         std::uint64_t compositionRevision{0}; /**< Advances on native pre-edit updates and cancellation. */
         ModifierState modifiers{};
         WindowInputState window{};
+        bool focusLostThisFrame{}; /**< A later focus gain in this collection cannot restore the prior text owner. */
 
         std::array<SensorSample, static_cast<std::size_t>(SensorKind::Count)> sensors{}; /**< Owned permission-filtered sensor evidence. */
         std::optional<InputSampleTime> sampleTime; /**< Exact host sample boundary; never synthesized from physical transitions. */
+
+        /** @brief Checks pointer ownership across one collection, independently of window focus. */
+        [[nodiscard]] bool HasContinuousPointerDevice() const noexcept {
+            return window.pointerDeviceAvailable && !pointer.deviceLostThisFrame;
+        }
 
         [[nodiscard]] const ButtonState &State(Key key) const noexcept;
         [[nodiscard]] const ButtonState &State(PointerButton button) const noexcept;
@@ -217,6 +225,10 @@ namespace Horo::Input {
         void CancelTouchContacts(TouchCancellationReason reason) noexcept;
         void AppendText(std::string_view utf8);
         void SetTextComposition(std::string_view utf8, std::int32_t selectionStart, std::int32_t selectionLength);
+        /** @brief Ends active pre-edit without discarding committed text or mutating a sealed snapshot.
+         * @details Between frames cancellation applies at the start of the next collection, before new native edits.
+         */
+        void CancelTextComposition() noexcept;
         /** @brief Replace one finite monotonic sensor sample; invalid data never changes the last valid sample.
          * @param sensor Canonical sensor kind. @param sample Owned value; unavailable values are forcibly zeroed.
          * @return False for invalid kind, nonfinite data, nonpositive or regressing available timestamp.
@@ -769,6 +781,15 @@ namespace Horo::Input {
         void CommitRawFrame(const RawInputSnapshot &snapshot);
         /** @brief Neutralizes terminal rebinding delivery before the capture owner releases its context. */
         void FinishBindingCapture() noexcept;
+        /** @brief Preserves the origins of a routed edge before actions are coalesced for fixed ticks. */
+        struct ActivationEdges {
+            bool pressed{}, repeated{};
+            bool pointerPressed{}, pointerRepeated{};
+            std::bitset<MaximumCollectedInputSources> present, activated;
+        };
+        /** @brief Resolves once through the consumption ledger, optionally exposing per-source activation evidence. */
+        [[nodiscard]] ActionEvidence ResolveAction(const InputContextToken &context, const ActionId &actionId,
+                                                   std::optional<PlayerId> player, ActivationEdges *edges);
         friend class IInputCaptureOwner;
         friend class InputContextToken;
         friend class PointerCaptureToken;
@@ -829,6 +850,7 @@ namespace Horo::Input {
          * loss, or NeedsAxisCalibration for a moved raw axis with a non-neutral starting sample.
          * @details Canonical held axes must move from their captured baseline. Raw axes use the host's declared neutral range;
          * a non-neutral raw starting sample requires a fresh capture after release or range selection.
+         * Interruption is tracked at commit and context preemption even when the host skips polling a frame.
          * Terminal captures remain cancelled on later polls. Polling a different router only compares the stored identity.
          * Terminal delivery neutralizes routing for that frame and blocks lower contexts through the following close frame.
          */
@@ -843,7 +865,12 @@ namespace Horo::Input {
         RawAxisCaptureRange rawAxisRange_{RawAxisCaptureRange::Centered};
         FrameNumber frame_{};
         bool terminal_{};
-        std::unique_ptr<std::vector<GamepadState>> baselines_; /**< Owned separately so capture moves never allocate. */
+        /** @brief Captured together so moving a pending operation preserves the original interruption boundary. */
+        struct Baseline final {
+            std::vector<GamepadState> gamepads;
+            std::uint64_t continuity{};
+        };
+        std::unique_ptr<Baseline> baseline_;
     };
 
     /** @brief Headless-capable composition that owns collection, immutable frame commit, and semantic routing. */
@@ -891,8 +918,12 @@ namespace Horo::Input {
          *          Jump and interact accept activation and configured semantic repeat edges. Multiple
          *          pending edges coalesce into one command; catch-up ticks do not repeat that command.
          *          A new context, binding configuration or player scope clears pending edges before
-         *          sampling the new snapshot. Changes to that scope's keyboard or gamepad assignment,
-         *          and a committed withdrawal of a collected source, also clear pending edges.
+         *          sampling the new snapshot. Reversed sample time, changes to that scope's keyboard or
+         *          gamepad assignment and withdrawal of a collected source also clear pending edges.
+         *          A transfer and restoration between captures still interrupt the affected player's ownership.
+         *          Within a retained source an omitted action withdraws only that source's pending press for the action.
+         *          Pointer device loss withdraws queued pointer activations while preserving independent
+         *          activations of the same or other actions.
          *          A missing timed sample clock or mapping capacity failure clears the complete pending
          *          projection. LastCaptureStatus preserves that failure until a new snapshot is captured.
          *          Call once per committed snapshot after all higher-priority input consumers have run.
@@ -927,7 +958,7 @@ namespace Horo::Input {
             std::uint64_t configuration{};
             std::optional<PlayerId> player;
             std::optional<GamepadDeviceId> gamepad;
-            bool ownsKeyboardMouse{};
+            std::uint64_t playerAssignment{};
             [[nodiscard]] friend bool operator==(const RoutingOwnership &, const RoutingOwnership &) noexcept = default;
         };
 
@@ -944,10 +975,17 @@ namespace Horo::Input {
         float moveY_{0.0F};
         float lookX_{0.0F};
         float lookY_{0.0F};
-        bool pendingJump_{false};
-        bool pendingInteract_{false};
+        /** @brief Retains unconsumed presses independently for sources with different lifetimes. */
+        struct PendingActivation {
+            bool physical{}, pointer{};
+            std::bitset<MaximumCollectedInputSources> collected;
+            /** @brief Applies one committed cutoff. Only discrete actions admit repeats. */
+            void Include(const InputRouter::ActivationEdges &edges, bool pointerContinuous, bool allowRepeat) noexcept;
+            /** @brief Transfers the combined edge to exactly one gameplay tick. */
+            [[nodiscard]] bool Consume() noexcept;
+        };
+        PendingActivation pendingMove_, pendingJump_, pendingInteract_;
         bool moveDown_{false};
-        bool pendingMovePressed_{false};
         bool pendingMoveReleased_{false};
     };
 

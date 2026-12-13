@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace Horo::Assets {
@@ -25,7 +26,7 @@ namespace Horo::Runtime::Ui {
 
     /** @brief Bounded limits for one asynchronous Runtime UI document and dependency preparation. */
     struct UiRuntimeAssetLoadLimits final {
-        std::size_t maximumOutstanding{64};
+        std::size_t maximumOutstanding{64}; /**< Includes cancelled requests with unfinished provider reads. */
         std::size_t maximumConcurrentLoads{8};
         std::size_t maximumResidentBytes{256ULL * 1024ULL * 1024ULL};
         std::size_t maximumArtifactBytes{MaximumUiRuntimeArtifactBytes};
@@ -61,6 +62,17 @@ namespace Horo::Runtime::Ui {
         [[nodiscard]] Result<UiRuntimeInstance> CreateInstance(RuntimeUiInstanceId instance) &&;
     };
 
+    /**
+     * @brief Resolves a complete locale switch against the instance's resident asset leases without I/O.
+     * @param instance Prepared or active generation owned by the caller throughout selection.
+     * @param chain Ordered locale evidence for the candidate switch.
+     * @param selections Exactly one slot per authored binding. Omitted assets receive an empty slot.
+     * @return Success after replacing all slots, or a typed error leaving every previous selection intact.
+     * @pre Call on the instance owner thread. Recompute the selections when replacing the generation.
+     */
+    [[nodiscard]] Result<void> ResolveUiLocalizedAssets(const UiRuntimeInstance &instance, const UiLocaleFallbackChain &chain,
+                                                        std::span<std::optional<Assets::AssetId>> selections);
+
     /** @brief Observable lifecycle state of one Runtime UI asset preparation. */
     enum class UiRuntimeAssetLoadState : std::uint8_t {
         Queued,
@@ -85,10 +97,15 @@ namespace Horo::Runtime::Ui {
 
         /** @brief Observes the current state without blocking or performing provider I/O. @return Current state. */
         [[nodiscard]] UiRuntimeAssetLoadState State() const noexcept;
+        /** @brief Checks whether the successful closure still belongs to the live loader's selected publication.
+         * @return False after shutdown or registry replacement, even after TakeResult transferred the closure.
+         * @pre Call at the registry owner's publication boundary, serialized with registry changes and loader teardown.
+         */
+        [[nodiscard]] bool HasCurrentPublication() const noexcept;
         /** @brief Requests cancellation of the root and every admitted dependency load. @return Typed shutdown/error state. */
         [[nodiscard]] Result<void> RequestCancel();
         /**
-         * @brief Waits for terminal preparation while advancing only this request.
+         * @brief Waits for terminal preparation and joins remaining reads for this request, including after cancellation.
          * @details This is an explicit load-time operation and must not be called from a frame-hot path.
          * @return Success once the operation is terminal, or a typed shutdown/wait failure.
          */
@@ -136,7 +153,7 @@ namespace Horo::Runtime::Ui {
 
         /**
          * @brief Submits against an explicitly captured immutable registry snapshot.
-         * @param snapshot Registry publication used for every root and dependency resolution.
+         * @param snapshot Current publication of this loader's registry, pinned for every root and dependency resolution.
          * @param request Stable root canvas and optional package target/type evidence.
          * @param parentCancellation Cooperative cancellation ancestry.
          * @return Move-only request handle or typed validation/admission failure.

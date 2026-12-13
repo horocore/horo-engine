@@ -215,10 +215,14 @@ namespace Horo::Application {
                 return false;
             for (const auto &entry : *controllers) {
                 ProjectLocalPolicyController binding;
-                if (!ReadModelController(entry, binding) ||
-                    std::ranges::find(policy.controllers, binding.controller, &ProjectLocalPolicyController::controller) !=
-                        policy.controllers.end())
+                if (!ReadModelController(entry, binding))
                     return false;
+                // Controllers may bind different Blackboard keys, but a cooked artifact has a single tensor shape.
+                for (const auto &prior : policy.controllers) {
+                    if (prior.controller == binding.controller ||
+                        (prior.artifact == binding.artifact && prior.featureKeys.size() != binding.featureKeys.size()))
+                        return false;
+                }
                 policy.controllers.push_back(std::move(binding));
             }
             return true;

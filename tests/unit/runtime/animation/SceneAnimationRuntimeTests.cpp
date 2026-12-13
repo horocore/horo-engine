@@ -137,6 +137,70 @@ return horo.behavior {
         CHECK(probe.output.translation.x == 42.0F);
     }
 
+    TEST_CASE("Lua animation action queue policy reaches the committed Scene owner", "[animation][scene][gameplay][lua]") {
+        Test::Scene::Fixture fixture(false, true, [](Test::Cook::Fixture &cook) -> std::optional<AnimationAuthoringComponent> {
+            auto graph = Test::Actions::Data();
+            graph.actions.front().interruption = GraphActionInterruption::Immediate;
+            Test::Actions::AddSecond(graph);
+            const Test::Actions::Prepared source(std::move(graph));
+            cook.Replace(*source.skeleton, source.compileClips, source.graph);
+            return std::nullopt;
+        });
+        LuaAnimationProbe probe;
+        probe.entity = {fixture.entity.runtime.value, fixture.entity.entity.index, fixture.entity.entity.generation};
+        CancellationSource lifetime;
+        probe.grant = Test::Cook::Take(
+            Gameplay::CreateGameplayAnimationContext(fixture.forward->adapter, fixture.entity.runtime, "game.animation", lifetime.Token()));
+        const auto type = Test::Cook::Take(Gameplay::BehaviorTypeId::Parse("game.animation.queue_policy"));
+        const auto program = Test::Cook::Take(Gameplay::LuaBehaviorProgram::Compile(R"lua(
+local active, waiting, idle, interrupt
+local stage = 0
+return horo.behavior {
+    type_id = "game.animation.queue_policy", display_name = "Queue Policy", category = "Tests", schema_version = 1,
+    on_fixed_update = function(ctx)
+        local animation = ctx.animation
+        if stage == 0 then
+            for _, policy in ipairs({"unknown", 1, false}) do
+                local handle, reason = animation.queue_action("10", nil, policy)
+                assert(handle == nil and reason == "animation.handle.malformed")
+            end
+            active = assert(animation.queue_action("10", "1"))
+            waiting = assert(animation.queue_action("10", nil, "queue"))
+            idle = assert(animation.queue_action("10", nil, "if_idle"))
+        elseif stage == 1 then
+            assert(animation.action(active).terminal_tick == "0")
+            assert(animation.action(waiting).terminal_tick == "0")
+            assert(animation.action(active).phase ~= animation.action(waiting).phase)
+            assert(animation.action(idle).terminal_tick ~= "0")
+            assert(animation.release_action(idle))
+            interrupt = assert(animation.queue_action("20", nil, "interrupt"))
+        else
+            assert(animation.action(active).terminal_tick ~= "0")
+            assert(animation.release_action(active))
+            assert(animation.action(interrupt).terminal_tick == "0")
+            assert(animation.action(waiting).terminal_tick == "0")
+            assert(animation.action(interrupt).phase ~= animation.action(waiting).phase)
+        end
+        stage = stage + 1
+        ctx.transform.set_position(stage, 0.0, 0.0)
+    end
+}
+)lua",
+                                                                                    type, "animation_queue_policy.horo_script"));
+        const auto factory = program->Registration().factory;
+        const auto destroy = [factory](Gameplay::IBehaviorInstance *instance) {
+            factory.destroy(factory.userData, instance);
+        };
+        const std::unique_ptr<Gameplay::IBehaviorInstance, decltype(destroy)> instance(factory.create(factory.userData), destroy);
+        REQUIRE(instance);
+        Gameplay::BehaviorContext context{probe};
+        for (int step = 1; step <= 3; ++step) {
+            instance->OnFixedUpdate(context, {0.01});
+            REQUIRE(probe.output.translation.x == static_cast<float>(step));
+            REQUIRE(fixture.Tick().HasValue());
+        }
+    }
+
     TEST_CASE("Gameplay animation grant reads only its Scene and retires with the module", "[animation][scene][gameplay]") {
         Test::Scene::Fixture fixture(false, true, PrepareSocketGraph);
         CancellationSource module;

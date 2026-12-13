@@ -85,13 +85,23 @@ namespace Horo::Application {
             return validate ? validate(stop) : Result<void>::Success();
         }
 
+        /** @brief Checks approval and cancellation without treating a verifier's success as live authority. */
+        Result<void> CheckTestAdmission(const std::optional<GameplayTestBuildInput> &build, const CancellationToken &stop) {
+            if (stop.IsCancellationRequested())
+                return JobCancelled(MakeError(Cancelled));
+            if (!build)
+                return Result<void>::Success();
+            auto valid = ValidateBuild(*build, stop);
+            if (stop.IsCancellationRequested())
+                return JobCancelled(MakeError(Cancelled));
+            return valid;
+        }
+
         /** @brief Checks approved inputs again before publishing the child outcome. */
         Result<void> CompleteTestRun(Result<ExternalProcessResult> result, const std::optional<GameplayTestBuildInput> &expectedBuild,
                                      const CancellationToken &stop) {
-            if (expectedBuild && !stop.IsCancellationRequested()) {
-                if (auto valid = ValidateBuild(*expectedBuild, stop); valid.HasError())
-                    return valid;
-            }
+            if (auto valid = CheckTestAdmission(expectedBuild, stop); valid.HasError())
+                return valid;
             if (result.HasError())
                 return Result<void>::Failure(std::move(result).ErrorValue());
             return TestOutcome(result.Value());
@@ -108,16 +118,16 @@ namespace Horo::Application {
             const auto lock = files.TryAcquireExclusive(lockPath, "gameplay tests");
             if (lock.HasError())
                 return Result<void>::Failure(lock.ErrorValue());
-            if (expectedBuild) {
-                if (auto valid = ValidateBuild(*expectedBuild, stop); valid.HasError())
-                    return valid;
-            }
+            if (auto valid = CheckTestAdmission(expectedBuild, stop); valid.HasError())
+                return valid;
             const auto build = GameplayLocalBuildDirectory(request.workingDirectory);
             const auto inventory = build / "CTestTestfile.cmake";
             std::error_code error;
             if (!ExactNativePath(inventory) || !std::filesystem::is_regular_file(inventory, error))
                 return Result<void>::Failure(MakeError(Unavailable));
             request.workingDirectory = build;
+            if (stop.IsCancellationRequested())
+                return JobCancelled(MakeError(Cancelled));
             return CompleteTestRun(processes.Run(request, stop), expectedBuild, stop);
         }
 

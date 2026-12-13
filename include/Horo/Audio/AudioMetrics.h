@@ -12,6 +12,7 @@
 #include "Horo/Foundation/Telemetry/Telemetry.h"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -101,6 +102,35 @@ namespace Horo::Audio {
         bool closed{};                                                      /**< No further observations may enter. */
     };
 
+    /** @brief Freshness is relative to the most recent control publication, independent of the measured value. */
+    enum class AudioProfilerSampleState : std::uint8_t { Unavailable, Current, Stale };
+
+    /** @brief Last measurement. An absent sample must never be rendered as measured zero. */
+    struct AudioProfilerReading final {
+        double value{};
+        AudioProfilerSampleState state{AudioProfilerSampleState::Unavailable};
+    };
+
+    /** @brief Caller-owned refresh cursor and display values for one independent profiler reader.
+     * @details Loss deltas count source observations since this reader's previous refresh, or lifetime totals
+     * on first attachment. Skipped publications are a reader-side gap, independent of producer loss.
+     * A stale reading retains its actual last value even when retirement resets the OBS gauges.
+     */
+    struct AudioProfilerFrame final {
+        std::uint64_t ownerGeneration{};
+        std::uint64_t revision{};
+        std::array<std::uint64_t, AudioMetricCounterCount> counters{};
+        std::array<AudioProfilerReading, AudioMetricGaugeCount> gauges{};
+        std::array<AudioProfilerReading, AudioMetricTimingCount> timings{};
+        std::uint64_t extractionDrops{};
+        std::uint64_t eventDrops{};
+        std::uint64_t skippedPublications{};
+        std::uint64_t invalidObservations{};
+        bool saturated{};
+        bool enabled{};
+        bool closed{};
+    };
+
     /**
      * @brief Control-owner accumulator over real queue, callback and memory facts.
      * @details Callers pass values copied from owning APIs at a safe point. No callback uses this class;
@@ -157,6 +187,13 @@ namespace Horo::Audio {
         [[nodiscard]] bool Publish() noexcept;
         /** @brief Copies the last published projection without touching live source owners. @return Coherent snapshot. */
         [[nodiscard]] AudioMetricSnapshot Snapshot() const noexcept;
+        /** @brief Try one bounded reader refresh without draining producers or waiting on another reader.
+         * @param frame Reuse one zero-initialized cursor per reader, without editing its contents.
+         * @return False on reader contention, leaving the cursor unchanged. True includes disabled, empty,
+         * repeated and retired publications. Only measurements from a new live revision are current.
+         * @pre Keep this collector alive throughout the call. Use outside the audio callback.
+         */
+        [[nodiscard]] bool TryRefresh(AudioProfilerFrame &frame) const noexcept;
         /** @brief Cheap owner-thread collection gate. @return False when disabled or closed. */
         [[nodiscard]] bool IsCollecting() const noexcept;
         /** @brief Retires collection, zeros observed gauges and retains lifetime totals; unobserved gauges stay unavailable.
@@ -183,8 +220,28 @@ namespace Horo::Audio {
         std::array<MemoryCursor, MaximumAudioMetricMemorySources> memoryCursors_{};
         std::size_t memoryCursorCount_{};
         std::uint64_t highestMemorySourceGeneration_{};
-        mutable std::mutex publishedMutex_;
-        AudioMetricSnapshot published_;
+        /** @brief One complete publication with observation flags separate from the stable OBS snapshot. */
+        struct Publication final {
+            AudioMetricSnapshot snapshot;
+            std::array<bool, AudioMetricGaugeCount> gauges{};
+            std::array<bool, AudioMetricTimingCount> timings{};
+        };
+
+        /** @brief Mark one validated gauge measured, including repeats of an identical value. */
+        void SetGauge(AudioMetricGauge kind, double value) noexcept;
+        /** @brief Hand off the writer slot without taking a reader lock or waiting for a consumed revision. */
+        void PublishProjection() noexcept;
+        /** @brief Claim the latest slot while holding the reader mutex. Its reference expires at unlock. */
+        [[nodiscard]] const Publication &Latest() const noexcept;
+
+        // Writer, exchange cell and serialized readers own distinct slots. Only the cell changes hands.
+        static constexpr std::uint32_t Pending = 4;
+        std::array<Publication, 3> publications_{};
+        std::uint32_t writer_{1};
+        std::uint32_t lastWritten_{};   /**< Owner-only cursor for nonblocking control export. */
+        mutable std::atomic<std::uint32_t> exchange_{2};
+        mutable std::mutex readerMutex_;
+        mutable std::uint32_t reader_{};
     };
 
     /** @brief Pre-registered single-series OBS handles; empty when host collection is off. */

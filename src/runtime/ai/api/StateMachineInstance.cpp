@@ -44,6 +44,13 @@ namespace Horo::AI {
             return {};
         }
 
+        /** @brief Identifies paths that need a subplan adapter even when no further actions will run. */
+        bool HasActiveCall(const CookedStateMachinePlan &plan, const std::span<const std::size_t> path) noexcept {
+            return std::ranges::any_of(path, [&plan](const std::size_t index) {
+                return plan.States()[index].call.has_value();
+            });
+        }
+
         bool FreshRestart(const AiTaskOperationContext *previous, const AiTaskOperationContext &next) noexcept {
             return previous && next.taskDefinition == previous->taskDefinition && next.task.incarnation == previous->task.incarnation &&
                    next.task.slot.index == previous->task.slot.index && next.task.slot.generation > previous->task.slot.generation;
@@ -111,7 +118,8 @@ namespace Horo::AI {
     Result<AiTaskTransitionDisposition> StateMachineInstance::Cancel(const AiTaskCancellationReason reason, StateMachineActions *actions) {
         if (evaluating_)
             return Result<AiTaskTransitionDisposition>::Failure(MakeError(StateMachineErrors::StepInvalid));
-        if (depth_ != 0 && !HasRequiredActions(actions))
+        EvaluationFence fence(evaluating_, actions_, actions);
+        if (HasActiveCall(*plan_, std::span{path_}.first(depth_)) && (!actions || !actions->SupportsSubplans()))
             return Result<AiTaskTransitionDisposition>::Failure(MakeError(AIErrors::TaskContextInvalid));
         auto result = lifecycle_.RequestCancellation(reason);
         if (result.HasValue()) {
@@ -219,6 +227,8 @@ namespace Horo::AI {
             return Result<void>::Failure(result.ErrorValue());
         if (result.Value() < Running || result.Value() > Cancelled)
             return Result<void>::Failure(MakeError(AIErrors::TaskFailureInvalid));
+        if (auto ready = CheckBoundary(blackboard); ready.HasError())
+            return ready;
         childOutcomes_[index] = result.Value();
         return Result<void>::Success();
     }
@@ -258,7 +268,9 @@ namespace Horo::AI {
             const auto index = phase == StateMachineActionPhase::Exit ? path[end - 1 - (offset - begin)] : path[offset];
             auto result = RunState(plan_->source_.states[index], index, phase, blackboard, tick, actions);
             if (result.HasError()) {
-                StopCalls(path, begin, end, actions, AiTaskCancellationReason::Requested);
+                // Fail owns the active path. Only an unpublished entry prefix needs separate cleanup.
+                if (phase == StateMachineActionPhase::Entry)
+                    StopCalls(path, begin, offset + 1, actions, AiTaskCancellationReason::Requested);
                 return result;
             }
         }
@@ -313,10 +325,15 @@ namespace Horo::AI {
         if (auto exited = RunActions(path_, common, depth_, StateMachineActionPhase::Exit, blackboard, tick, actions); exited.HasError())
             return exited;
         if (auto entered = RunActions(candidate, common, candidateDepth, StateMachineActionPhase::Entry, blackboard, tick, actions);
-            entered.HasError())
+            entered.HasError()) {
+            depth_ = common;
             return entered;
-        if (auto ready = CheckBoundary(blackboard); ready.HasError())
+        }
+        if (auto ready = CheckBoundary(blackboard); ready.HasError()) {
+            depth_ = common;
+            StopCalls(candidate, common, candidateDepth, actions, AiTaskCancellationReason::Requested);
             return ready;
+        }
         path_ = candidate;
         depth_ = candidateDepth;
         return Result<void>::Success();
@@ -358,33 +375,35 @@ namespace Horo::AI {
         });
     }
 
-    Result<bool> StateMachineInstance::FinishTerminal(StateMachineActions *actions) {
-        const auto terminal = plan_->source_.states[path_[depth_ - 1]].terminal;
-        if (terminal == DecisionStateTerminal::None)
-            return Result<bool>::Success(false);
+    Result<DecisionNodeId> StateMachineInstance::FinishTerminal(StateMachineActions *actions) {
+        const auto &leaf = plan_->source_.states[path_[depth_ - 1]];
+        if (leaf.terminal == DecisionStateTerminal::None)
+            return Result<DecisionNodeId>::Success(DecisionNodeId{});
         StopCalls(path_, 0, depth_, actions, AiTaskCancellationReason::Requested);
-        if (auto completed = terminal == DecisionStateTerminal::Succeeded
+        if (auto completed = leaf.terminal == DecisionStateTerminal::Succeeded
                                  ? lifecycle_.CompleteSuccess(binding_.agent)
                                  : lifecycle_.CompleteFailure(binding_.agent, {AiTaskFailureKind::Execution,
                                                                                MakeError(StateMachineErrors::AuthoredFailure)});
             completed.HasError())
-            return Result<bool>::Failure(completed.ErrorValue());
+            return Result<DecisionNodeId>::Failure(completed.ErrorValue());
         depth_ = 0;
-        return Result<bool>::Success(true);
+        return Result<DecisionNodeId>::Success(leaf.id);
     }
 
-    Result<bool> StateMachineInstance::PreparePath(const BlackboardSnapshot &blackboard, std::uint64_t tick, StateMachineActions *actions) {
+    Result<DecisionNodeId> StateMachineInstance::PreparePath(const BlackboardSnapshot &blackboard, std::uint64_t tick,
+                                                             StateMachineActions *actions) {
         if (depth_ == 0) {
             if (auto entered = Enter(plan_->source_.initial, blackboard, tick, actions); entered.HasError())
-                return Result<bool>::Failure(entered.ErrorValue());
+                return Result<DecisionNodeId>::Failure(entered.ErrorValue());
         }
         return FinishTerminal(actions);
     }
 
-    Result<bool> StateMachineInstance::CommitTransition(const StateMachineTransition &transition, const BlackboardSnapshot &blackboard,
-                                                        std::uint64_t tick, StateMachineActions *actions) {
+    Result<DecisionNodeId> StateMachineInstance::CommitTransition(const StateMachineTransition &transition,
+                                                                  const BlackboardSnapshot &blackboard, std::uint64_t tick,
+                                                                  StateMachineActions *actions) {
         if (auto entered = Enter(transition.target, blackboard, tick, actions, plan_->Index(transition.source)); entered.HasError())
-            return Result<bool>::Failure(entered.ErrorValue());
+            return Result<DecisionNodeId>::Failure(entered.ErrorValue());
         return FinishTerminal(actions);
     }
 
@@ -395,8 +414,12 @@ namespace Horo::AI {
                                                               StateMachineActions *const actions) {
         if (!ValidStep(tick, events))
             return Result<StateMachineStepResult>::Failure(MakeError(StateMachineErrors::StepInvalid));
-        committedTransitionCount_ = 0;
         EvaluationFence fence(evaluating_, actions_, actions);
+        // Resume and snapshot validation can both retire the path. Keep it retryable until its child can be stopped.
+        const bool actionsReady = !lifecycle_.TerminalResult() && HasRequiredActions(actions);
+        if (!actionsReady && HasActiveCall(*plan_, std::span{path_}.first(depth_)))
+            return Result<StateMachineStepResult>::Failure(MakeError(AIErrors::TaskContextInvalid));
+        committedTransitionCount_ = 0;
         const auto resumed = lifecycle_.PrepareResume(AiTaskResumeReason::FixedTick, current.agent);
         if (resumed.HasError())
             return Result<StateMachineStepResult>::Failure(resumed.ErrorValue());
@@ -407,14 +430,15 @@ namespace Horo::AI {
         }
         if (!MatchesInput(current, blackboard))
             return Fail(MakeError(AIErrors::BlackboardInstanceStale));
-        if (!HasRequiredActions(actions))
+        if (!actionsReady)
             return Result<StateMachineStepResult>::Failure(MakeError(AIErrors::TaskContextInvalid));
         lastTick_ = tick;
         auto terminal = PreparePath(blackboard, tick, actions);
         if (terminal.HasError())
             return Fail(terminal.ErrorValue());
-        if (terminal.Value())
-            return Result<StateMachineStepResult>::Success({StateMachineStepDisposition::Terminal});
+        if (terminal.Value().IsValid())
+            return Result<StateMachineStepResult>::Success(
+                {.disposition = StateMachineStepDisposition::Terminal, .terminalState = terminal.Value()});
         if (auto updated = RunActions(path_, 0, depth_, StateMachineActionPhase::Update, blackboard, tick, actions); updated.HasError())
             return Fail(std::move(updated).ErrorValue());
         return AdvanceTransitions(tick, blackboard, events, actions);
@@ -446,8 +470,11 @@ namespace Horo::AI {
             if (terminal.HasError())
                 return Fail(terminal.ErrorValue());
             committedTransitions_[committedTransitionCount_++] = transition->id;
-            if (terminal.Value())
-                return Result<StateMachineStepResult>::Success({StateMachineStepDisposition::Terminal, {}, transition->id, count + 1});
+            if (terminal.Value().IsValid())
+                return Result<StateMachineStepResult>::Success({.disposition = StateMachineStepDisposition::Terminal,
+                                                                .lastTransition = transition->id,
+                                                                .transitions = count + 1,
+                                                                .terminalState = terminal.Value()});
             visited[nextLeaf] = true;
             result = {StateMachineStepDisposition::Transitioned, ActiveState(), transition->id, count + 1};
         }

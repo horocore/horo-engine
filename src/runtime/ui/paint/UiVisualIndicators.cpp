@@ -52,9 +52,40 @@ namespace Horo::Runtime::Ui {
 
         constexpr UiLinearColor IndicatorBackground{0, 0, 0, 1};
         constexpr UiLinearColor IndicatorForeground{1, 1, 1, 1};
-        constexpr std::int32_t IndicatorCellMaximum = 2 * 64;
+        constexpr std::int32_t IndicatorCellMaximum = 2 * UiScalarUnitsPerDip;
         constexpr std::int32_t BadgeCells = 5;
         constexpr std::int32_t BadgeStride = BadgeCells + 1;
+
+        /** @brief Counts occupied cells including the single gap between adjacent badges. */
+        constexpr std::int32_t BadgeSpan(const std::int32_t count) noexcept {
+            return count > 0 ? count * BadgeStride - 1 : 0;
+        }
+
+        struct BadgeGrid final {
+            std::int32_t columns;
+            std::int32_t rows;
+            std::int32_t cell;
+        };
+
+        /** @brief Preserves the preferred row unless a compact target needs wrapping to keep strokes after edge snapping. */
+        BadgeGrid FitBadges(const UiLogicalExtent extent, const std::int32_t inset, const std::int32_t badges) noexcept {
+            const auto width = extent.width - 2 * inset;
+            const auto height = extent.height - 2 * inset;
+            const auto row = BadgeSpan(badges);
+            const auto preferred = std::min({IndicatorCellMaximum, extent.width / (row + 2), extent.height / 10, width / row,
+                                             height / BadgeCells});
+            // A stroke exactly one DIP wide can still collapse when both edges round to the same even pixel.
+            constexpr auto minimum = UiScalarUnitsPerDip + 1;
+            if (preferred < minimum) {
+                const auto columns = std::min(badges, (width / minimum + 1) / BadgeStride);
+                if (columns > 0) {
+                    const auto rows = (badges + columns - 1) / columns;
+                    if (BadgeSpan(rows) * minimum <= height)
+                        return {columns, rows, minimum};
+                }
+            }
+            return {badges, 1, preferred};
+        }
 
         /** @brief Internal writer preserving the surface's inherited presentation scopes on every emitted draw. */
         struct IndicatorWriter final {
@@ -70,17 +101,21 @@ namespace Horo::Runtime::Ui {
                 output[count++] = draw;
             }
 
-            void DrawFocus() noexcept {
+            /** @brief Returns the inset occupied by both borders, reserving room for a minimum badge row when present. */
+            [[nodiscard]] std::int32_t DrawFocus(const std::int32_t rowCells) noexcept {
                 auto [origin, extent] = surface.rect;
-                const auto width = std::min({IndicatorCellMaximum / 2, extent.width / 4, extent.height / 4});
-                if (width == 0)
-                    return;
+                auto width = std::min({IndicatorCellMaximum / 2, extent.width / 4, extent.height / 4});
+                if (rowCells > 0 && extent.width >= rowCells + 4 && extent.height >= BadgeCells + 4)
+                    width = std::min({width, (extent.width - rowCells) / 4, (extent.height - BadgeCells) / 4});
+                if (width <= 0)
+                    return 0;
                 Add(surface.rect, UiBorderDraw{IndicatorBackground, width});
                 origin.x += width;
                 origin.y += width;
                 extent.width -= 2 * width;
                 extent.height -= 2 * width;
                 Add({origin, extent}, UiBorderDraw{IndicatorForeground, width});
+                return 2 * width;
             }
 
             void DrawBadge(const IndicatorShape &shape, const UiLogicalPoint origin, const std::int32_t cell) noexcept {
@@ -118,16 +153,24 @@ namespace Horo::Runtime::Ui {
         if (output.size() < UiVisualIndicatorLimits::Commands)
             return Result<std::size_t>::Failure(MakeError(UiErrors::CapacityExceeded));
         IndicatorWriter writer{surface, output};
-        if (focused)
-            writer.DrawFocus();
-        const auto cell = std::min({IndicatorCellMaximum, extent.width / (badges * BadgeStride + 1), extent.height / 10});
-        if (badges == 0 || cell == 0)
+        const auto rowCells = BadgeSpan(badges);
+        const auto inset = focused ? writer.DrawFocus(rowCells) : 0;
+        if (badges == 0)
             return Result<std::size_t>::Success(writer.count);
-        UiLogicalPoint position{static_cast<std::int32_t>(right) - (badges * BadgeStride + 1) * cell, origin.y + 3 * cell};
+        const auto [columns, rows, cell] = FitBadges(extent, inset, badges);
+        if (cell == 0)
+            return Result<std::size_t>::Success(writer.count);
+        const auto width = BadgeSpan(columns) * cell;
+        const auto rightMargin = std::clamp(2 * cell, inset, extent.width - inset - width);
+        const auto topMargin = std::clamp(3 * cell, inset, extent.height - inset - BadgeSpan(rows) * cell);
+        const auto left = static_cast<std::int32_t>(right) - rightMargin - width;
+        std::int32_t index = 0;
         for (const auto &shape : IndicatorShapes) {
             if (state.Contains(UiVisualStateMask{shape.state})) {
+                const UiLogicalPoint position{left + (index % columns) * BadgeStride * cell,
+                                              origin.y + topMargin + (index / columns) * BadgeStride * cell};
                 writer.DrawBadge(shape, position, cell);
-                position.x += BadgeStride * cell;
+                ++index;
             }
         }
         return Result<std::size_t>::Success(writer.count);

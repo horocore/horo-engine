@@ -20,7 +20,9 @@ namespace Horo::Runtime::Ui {
     Result<std::uint32_t> UiAnimationOwner::RestartReloadTimelines(const Storage &source, Storage &replacement) {
         auto count = std::uint32_t{};
         for (const auto &old : source.timelines) {
-            if (!old.occupied || old.required || old.terminalIssued || old.cursor.sample.outcome != UiAnimationOutcome::None)
+            // A queued cancellation already released its property claims for a replacement Start.
+            if (!old.occupied || old.required || old.terminalIssued || old.cursor.sample.outcome != UiAnimationOutcome::None ||
+                old.cancellation != UiAnimationCancellation::None)
                 continue;
             const auto id = source.definition.animations[old.definition].id;
             const auto found = std::ranges::find(replacement.definition.animations, id, &UiAnimationDefinition::id);

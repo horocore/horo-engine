@@ -109,6 +109,7 @@ namespace Horo::Network {
         if (!Known(queue))
             return Invalid();
         current_.queueDepth[static_cast<std::size_t>(queue)] = depth;
+        current_.queueObserved[static_cast<std::size_t>(queue)] = true;
         return true;
     }
 
@@ -117,6 +118,7 @@ namespace Horo::Network {
         if (!CanRecord())
             return false;
         current_.activeConnections = count;
+        current_.activeConnectionsObserved = true;
         return true;
     }
 

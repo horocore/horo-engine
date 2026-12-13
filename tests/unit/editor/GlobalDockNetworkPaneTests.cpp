@@ -50,7 +50,10 @@ namespace {
             ImGui::SetNextWindowPos({0, 0});
             ImGui::SetNextWindowSize({width + 24, 650});
             ImGui::Begin("Network test", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+            ImGui::LogToBuffer();
             pane.Draw(ImGui::GetCursorScreenPos(), width, context);
+            visibleText = ImGui::GetCurrentContext()->LogBuffer.c_str();
+            ImGui::LogFinish();
             ImGui::End();
             ImGui::Render();
         }
@@ -62,11 +65,15 @@ namespace {
             return nullptr;
         }
 
-        ImVec2 PausePosition() const {
+        ImVec2 ChipPosition(std::string_view target) const {
             const auto *toolbar = Toolbar();
             REQUIRE(toolbar);
             float x = toolbar->DC.CursorStartPos.x;
-            for (const auto *key : {"connections", "replication", "rpc", "prediction", "interest", "trace"}) {
+            for (const auto *key : {"trace", "connections", "replication", "rpc", "prediction", "interest", "divergence", "budget",
+                                    "rpc_log", "objects", "preview.clear", "preview.congested", "preview.blackout", "preview.lag_spike"}) {
+                if (target == "next_source" || target == key ||
+                    (std::string_view{key}.starts_with("preview.") && !target.starts_with("preview.")))
+                    break;
                 const std::string full = std::string{"workspace.global_dock.network."} + key;
                 x += MeasureGlobalDockToolbarChip({.id = key, .label = localization.Get("editor", full)}, theme.fonts) +
                      ResolveGlobalDockPaneMetrics().toolbarGap;
@@ -74,8 +81,8 @@ namespace {
             return {x + 10, toolbar->DC.CursorStartPos.y + 10};
         }
 
-        void ClickPause(GlobalDockNetworkPane &pane) {
-            const auto position = PausePosition();
+        void Click(GlobalDockNetworkPane &pane, std::string_view target) {
+            const auto position = ChipPosition(target);
             auto &io = ImGui::GetIO();
             io.AddMousePosEvent(position.x, position.y);
             io.AddMouseButtonEvent(0, true);
@@ -84,6 +91,23 @@ namespace {
             Draw(pane);
         }
 
+        /** @brief Select the last visible row through the shared table's actual hit area. */
+        void SelectLastRow(GlobalDockNetworkPane &pane) {
+            auto &tables = ImGui::GetCurrentContext()->Tables;
+            REQUIRE(tables.GetAliveCount() == 1);
+            auto *table = tables.GetByIndex(0);
+            REQUIRE(table);
+            auto &io = ImGui::GetIO();
+            io.AddMousePosEvent(table->OuterRect.Min.x + 10, (table->RowPosY1 + table->RowPosY2) * 0.5F);
+            Draw(pane);
+            io.AddMouseButtonEvent(0, true);
+            Draw(pane);
+            io.AddMouseButtonEvent(0, false);
+            Draw(pane);
+            Draw(pane);
+        }
+
+        std::string visibleText;
         EngineDataBus engineEvents;
         EditorDataBus editorEvents;
         LocalizationService localization;
@@ -121,12 +145,12 @@ TEST_CASE("Net pane renders actual loopback evidence and acknowledged typed capt
     REQUIRE(pane.Projection().snapshot.source == source);
     REQUIRE(pane.Projection().snapshot.metrics.bytes[1][0] == 4);
     REQUIRE(pane.Projection().snapshot.connections.records[1].bytes == 4);
-    harness.ClickPause(pane);
+    harness.Click(pane, "pause");
     REQUIRE_FALSE(pane.Projection().snapshot.capturePaused);
     REQUIRE(service.Publish(source));
     harness.Draw(pane);
     REQUIRE(pane.Projection().snapshot.capturePaused);
-    harness.ClickPause(pane);
+    harness.Click(pane, "pause");
     REQUIRE(service.Publish(source));
     harness.Draw(pane);
     REQUIRE_FALSE(pane.Projection().snapshot.capturePaused);
@@ -146,7 +170,7 @@ TEST_CASE("Net pane disabled stale and narrow localized states never present a l
     harness.Draw(pane);
     harness.Draw(pane);
     REQUIRE(pane.Projection().state == Application::NetworkDebuggerState::Disabled);
-    harness.ClickPause(pane);
+    harness.Click(pane, "pause");
     REQUIRE(disabled.Publish(disabled.Producer().Source()));
     REQUIRE_FALSE(disabled.Query().snapshot.capturePaused);
     Application::NetworkDebuggerService stale{std::chrono::nanoseconds{0}};
@@ -155,7 +179,7 @@ TEST_CASE("Net pane disabled stale and narrow localized states never present a l
     pane.Attach(&stale, &stale);
     harness.Draw(pane);
     REQUIRE(pane.Projection().state == Application::NetworkDebuggerState::Stale);
-    harness.ClickPause(pane);
+    harness.Click(pane, "pause");
     REQUIRE(stale.Publish(stale.Producer().Source()));
     REQUIRE_FALSE(stale.Query().snapshot.capturePaused);
     REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
@@ -175,4 +199,656 @@ TEST_CASE("Net pane disabled stale and narrow localized states never present a l
     stale.Producer().Detach();
     harness.Draw(pane, 180);
     REQUIRE(pane.Projection().state == Application::NetworkDebuggerState::Detached);
+}
+
+TEST_CASE("Prediction timing separates unavailable and stale estimates from measured ticks", "[unit][editor][gui][network]") {
+    Harness harness;
+    GlobalDockNetworkPane pane;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(7, 8, true));
+    auto &producer = service.Producer();
+    const auto source = producer.Source();
+    REQUIRE(service.Publish(source));
+    pane.Attach(&service, nullptr);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "prediction");
+    CHECK(harness.visibleText.find("No measured evidence") != std::string::npos);
+    CHECK(harness.visibleText.find("Records: 0") == std::string::npos);
+    bool mapped = false;
+    bool stale = false;
+    SECTION("An absent mapping does not publish an invented sample age") {}
+    SECTION("A stale projection keeps the measured age but hides the obsolete server estimate") {
+        mapped = true;
+        stale = true;
+    }
+    SECTION("A measured mapping preserves a genuine zero sample age") {
+        mapped = true;
+    }
+    REQUIRE(producer.Observe(source, Network::NetworkPredictionRecord{42, 987654, stale ? 19U : 0U, mapped, stale}));
+    REQUIRE(service.Publish(source));
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.SelectLastRow(pane);
+    INFO(harness.visibleText);
+    CHECK(harness.visibleText.find("Local tick: 42") != std::string::npos);
+    CHECK((harness.visibleText.find("987654") != std::string::npos) == (mapped && !stale));
+    CHECK((harness.visibleText.find("Sample age (ticks): 0") != std::string::npos) == (mapped && !stale));
+    if (stale) {
+        CHECK(harness.visibleText.find("Stale mapping") != std::string::npos);
+        CHECK(harness.visibleText.find("Sample age (ticks): 19") != std::string::npos);
+    }
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Draw(pane, 180);
+    CHECK(harness.Toolbar()->ScrollMax.x > 0);
+    CHECK(harness.visibleText.find("[missing:") == std::string::npos);
+}
+
+TEST_CASE("Budget and divergence views follow exact source and locale", "[unit][editor][gui][network]") {
+    using namespace Horo::Network;
+    Harness harness;
+    GlobalDockNetworkPane pane;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(17, 6, true));
+    auto &producer = service.Producer();
+    const auto source = producer.Source();
+    const auto session = NetworkSessionGeneration::Create(6).Value();
+    const auto object = NetworkObjectId::Create(ReplicationAuthorityEpoch::Create(55).Value(), 456, 2).Value();
+    REQUIRE(producer.Observe(source, NetworkScheduleRecord{session, NetworkPeerId::Create(9).Value(), object, 123, 45, 6, 2, 7,
+                                                           NetworkBudgetOutcome::Fields}));
+    REQUIRE(producer.Observe(source, NetworkPredictionDivergence{{123, FieldId::Create(4).Value(), NetworkPredictionCategory::Gameplay,
+                                                                  Sha256Digest{{1}}, Sha256Digest{{2}}, 73569},
+                                                                 session,
+                                                                 object,
+                                                                 ReplicationRoleRevision::Create(1).Value(),
+                                                                 ReplicationSchemaId::Create(3).Value(),
+                                                                 {1, 0},
+                                                                 7,
+                                                                 10,
+                                                                 12,
+                                                                 122}));
+    REQUIRE(producer.Observe(source, NetworkInterestRecord{3, 1, 0, session, NetworkPeerId::Create(9).Value(), object, 123,
+                                                           NetworkInterestOutcome::Group}));
+    REQUIRE(service.Publish(source));
+    pane.Attach(&service, nullptr);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "interest");
+    CHECK(harness.visibleText.find("Shared group") != std::string::npos);
+    harness.Click(pane, "budget");
+    INFO(harness.visibleText);
+    CHECK(harness.visibleText.find("55:456:2") != std::string::npos);
+    CHECK(harness.visibleText.find("Field limit") != std::string::npos);
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Alan sınırı") != std::string::npos);
+    harness.Click(pane, "divergence");
+    CHECK(harness.visibleText.find("73569") != std::string::npos);
+    CHECK(harness.visibleText.find("10–12") != std::string::npos);
+    CHECK(harness.visibleText.find("Oynanış") != std::string::npos);
+    harness.SelectLastRow(pane);
+    CHECK(harness.visibleText.find("Durum kategorisi: Oynanış") != std::string::npos);
+    CHECK(harness.visibleText.find("sha256:") == std::string::npos);
+    const auto &published = pane.Projection().snapshot;
+    REQUIRE(published.firstDivergence);
+    auto later = *published.firstDivergence;
+    later.comparison.correctionMicrounits = 16;
+    later.latestMissingTick = 0;
+    for (std::size_t index = 0; index < published.divergence.records.size(); ++index) {
+        ++later.comparison.tick;
+        REQUIRE(producer.Observe(source, later));
+    }
+    REQUIRE(service.Publish(source));
+    harness.Draw(pane);
+    REQUIRE(pane.Projection().snapshot.divergence.dropped == 1);
+    CHECK(harness.visibleText.find("İlk sapma") != std::string::npos);
+    CHECK(harness.visibleText.find("73569") != std::string::npos);
+    harness.Draw(pane, 180);
+    REQUIRE(harness.Toolbar()->ScrollMax.x > 0);
+    producer.Detach();
+    REQUIRE(service.Begin(18, 7, true));
+    REQUIRE(service.Publish(producer.Source()));
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("73569") == std::string::npos);
+    CHECK(harness.visibleText.find(harness.localization.Get("editor", "workspace.global_dock.network.unavailable")) != std::string::npos);
+}
+
+TEST_CASE("Connection overview distinguishes measured values from unsupported or stale sources", "[unit][editor][gui][network]") {
+    Harness harness;
+    GlobalDockNetworkPane pane;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(14, 3, true));
+    const auto source = service.Producer().Source();
+    Network::NetworkMetrics metrics{source.session, true};
+    REQUIRE(metrics.Publish());
+    auto first = metrics.Snapshot();
+    REQUIRE(service.Publish(source, &first));
+    REQUIRE(metrics.RecordRttMilliseconds(52));
+    REQUIRE(metrics.RecordRttMilliseconds(30));
+    REQUIRE(metrics.SetQueueDepth(Network::NetworkMetricQueue::Outbound, 75));
+    REQUIRE(metrics.RecordLoss(0));
+    REQUIRE(metrics.RecordDrop(Network::NetworkMetricDrop::Capacity, 17));
+    REQUIRE(metrics.RecordMessage(Network::NetworkMetricDirection::Sent, Network::NetworkMetricCategory::Transport, 1025));
+    REQUIRE(metrics.Publish());
+    auto second = metrics.Snapshot();
+    REQUIRE(service.Publish(source, &second));
+    pane.Attach(&service, nullptr);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "connections");
+    INFO(harness.visibleText);
+    CHECK(harness.visibleText.find("Mean RTT 41 ms") != std::string::npos);
+    CHECK(harness.visibleText.find("Packet loss 0") != std::string::npos);
+    CHECK(harness.visibleText.find("Send 1025") != std::string::npos);
+    CHECK(harness.visibleText.find("17 / 0 / 0 / 0 / 0") != std::string::npos);
+    CHECK(harness.visibleText.find(" / 75 / ") != std::string::npos);
+    CHECK(harness.visibleText.find("B/s") != std::string::npos);
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Ortalama RTT 41 ms") != std::string::npos);
+    harness.Draw(pane, 180);
+    REQUIRE(harness.Toolbar()->ScrollMax.x > 0);
+    Application::NetworkDebuggerService disabled;
+    REQUIRE(disabled.Begin(18, 5, false));
+    Application::NetworkDebuggerService stale{std::chrono::nanoseconds{0}};
+    REQUIRE(stale.Begin(24, 7, true));
+    Network::NetworkMetrics oldMetrics{stale.Producer().Source().session, true};
+    REQUIRE(oldMetrics.RecordRttMilliseconds(77));
+    REQUIRE(oldMetrics.Publish());
+    const auto old = oldMetrics.Snapshot();
+    REQUIRE(stale.Publish(stale.Producer().Source(), &old));
+    const std::array roster{GlobalDockNetworkPane::Endpoint{&service, &service}, GlobalDockNetworkPane::Endpoint{&disabled, nullptr},
+                            GlobalDockNetworkPane::Endpoint{&stale, nullptr}};
+    REQUIRE(pane.AttachSources(roster));
+    const std::array invalid{GlobalDockNetworkPane::Endpoint{}};
+    CHECK_FALSE(pane.AttachSources(invalid));
+    harness.Draw(pane);
+    harness.Draw(pane);
+    for (const auto expected :
+         {Application::NetworkDebuggerState::Disabled, Application::NetworkDebuggerState::Stale, Application::NetworkDebuggerState::Live}) {
+        harness.Click(pane, "next_source");
+        harness.Draw(pane);
+        REQUIRE(pane.Projection().state == expected);
+        CHECK(harness.visibleText.find("77 ms") == std::string::npos);
+        CHECK((harness.visibleText.find("41 ms") != std::string::npos) == (expected == Application::NetworkDebuggerState::Live));
+    }
+    pane.Detach();
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("41 ms") == std::string::npos);
+}
+
+TEST_CASE("RPC log filters safe identities and outcomes across locale and source changes", "[unit][editor][gui][network]") {
+    using namespace Horo::Network;
+    Harness harness;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(99, 1, true));
+    auto &producer = service.Producer();
+    const auto source = producer.Source();
+    NetworkRpcEvent event{ConnectionHandle::Create(3, 5).Value(),
+                          6,
+                          42,
+                          NetworkPeerId::Create(15).Value(),
+                          RpcDirection::ClientToAuthority,
+                          DeliveryPolicy::ReliableOrdered,
+                          RpcId::Create(97531).Value(),
+                          NetworkObjectId::Create(ReplicationAuthorityEpoch::Create(23).Value(), 56, 9).Value(),
+                          3,
+                          NetworkRpcPhase::Receive,
+                          NetworkRpcOutcome::Duplicate};
+    REQUIRE(producer.Observe(source, event));
+    event.id = RpcId::Create(35798).Value();
+    event.outcome = NetworkRpcOutcome::Rate;
+    REQUIRE(producer.Observe(source, event));
+    REQUIRE(service.Publish(source));
+    GlobalDockNetworkPane pane;
+    pane.Attach(&service, nullptr);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "rpc_log");
+    INFO(harness.visibleText);
+    CHECK(harness.visibleText.find("Duplicate invocation") != std::string::npos);
+    CHECK(harness.visibleText.find("Rate limited") != std::string::npos);
+    CHECK(harness.visibleText.find("Client to authority") != std::string::npos);
+    CHECK(harness.visibleText.find("Reliable ordered") != std::string::npos);
+    CHECK(harness.visibleText.find("23:56:9") != std::string::npos);
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Yinelenen çağrı") != std::string::npos);
+    const auto *bar = harness.Toolbar();
+    REQUIRE(bar);
+    auto &io = ImGui::GetIO();
+    const auto metrics = ResolveGlobalDockPaneMetrics();
+    io.AddMousePosEvent(bar->Pos.x + metrics.contentPadding + 32, bar->Pos.y + bar->Size.y + metrics.toolbarHeight * 0.5F);
+    io.AddMouseButtonEvent(0, true);
+    harness.Draw(pane);
+    io.AddMouseButtonEvent(0, false);
+    harness.Draw(pane);
+    io.AddInputCharactersUTF8("97531");
+    harness.Draw(pane);
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Yinelenen çağrı") != std::string::npos);
+    CHECK(harness.visibleText.find("35798") == std::string::npos);
+    harness.Draw(pane, 180);
+    REQUIRE(harness.Toolbar()->ScrollMax.x > 0);
+    REQUIRE(service.Begin(100, 2, false));
+    REQUIRE(service.Publish(producer.Source()));
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Yinelenen çağrı") == std::string::npos);
+    CHECK(pane.Projection().state == Application::NetworkDebuggerState::Disabled);
+}
+
+TEST_CASE("Preview chips submit only against the authorized live application source", "[unit][editor][gui][network]") {
+    struct Preview final : Application::INetworkPreviewControl {
+        Application::NetworkPreviewStatus status;
+        std::uint64_t revision{};
+        std::uint64_t submissions{};
+
+        Application::NetworkPreviewStatus Status() const override {
+            return status;
+        }
+
+        bool Submit(Network::NetworkDiagnosticSource source, std::uint64_t stamp, Application::NetworkPreviewAction action) override {
+            CHECK(source == status.source);
+            CHECK(action == (submissions == 0 ? Application::NetworkPreviewAction::Clear : Application::NetworkPreviewAction::LagSpike));
+            status.pending = true;
+            status.audit.records[0] = {stamp, action, Application::NetworkPreviewOutcome::Queued};
+            status.audit.size = 1;
+            revision = stamp;
+            ++submissions;
+            return true;
+        }
+    } preview;
+
+    Harness harness;
+    GlobalDockNetworkPane pane;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(7, 8, true, Network::NetworkDiagnosticProvider::Deterministic));
+    preview.status.source = service.Producer().Source();
+    preview.status.connection = Network::ConnectionHandle::Create(0, 1).Value();
+    REQUIRE(service.Publish(preview.status.source));
+    const std::array endpoints{GlobalDockNetworkPane::Endpoint{&service, nullptr, &preview}};
+    REQUIRE(pane.AttachSources(endpoints));
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "preview.clear");
+    CHECK(preview.submissions == 0);
+    preview.status.enabled = true;
+    harness.Click(pane, "preview.clear");
+    REQUIRE(preview.submissions == 1);
+    CHECK(preview.revision == service.Query().snapshot.revision);
+    harness.Click(pane, "preview.clear");
+    CHECK(preview.submissions == 1);
+    harness.Click(pane, "connections");
+    CHECK(harness.visibleText.find("Pending owner approval") != std::string::npos);
+    preview.status.pending = false;
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Draw(pane, 180);
+    CHECK(harness.Toolbar()->ScrollMax.x > 0);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    CHECK(harness.localization.Get("editor", "workspace.global_dock.network.preview.lag_spike") == "Geçici gecikme uygula");
+    harness.Click(pane, "preview.lag_spike");
+    REQUIRE(preview.submissions == 2);
+    preview.status.pending = false;
+    REQUIRE(service.Begin(7, 9, true, Network::NetworkDiagnosticProvider::Deterministic));
+    REQUIRE(service.Publish(service.Producer().Source()));
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "preview.lag_spike");
+    CHECK(preview.submissions == 2);
+    pane.Detach();
+}
+
+TEST_CASE("Object inspection refreshes details by exact occurrence through row changes and reuse", "[unit][editor][gui][network]") {
+    using namespace Horo::Network;
+    Harness harness;
+    GlobalDockNetworkPane pane;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(88, 5, true));
+    const auto source = service.Producer().Source();
+    NetworkObjectPage page;
+    page.session = NetworkSessionGeneration::Create(91).Value();
+    page.recipient = NetworkPeerId::Create(52).Value();
+    page.mappingRevision = 1;
+    page.size = page.total = 1;
+    auto &item = page.records[0];
+    const auto epoch = ReplicationAuthorityEpoch::Create(14).Value();
+    item.object = NetworkObjectId::Create(epoch, 84, 1).Value();
+    item.entityGeneration = 3;
+    item.schema = ReplicationSchemaId::Create(99234).Value();
+    item.version = {1, 0};
+    item.role = ReplicationExecutionRole::AuthorityServer;
+    item.cadence = NetworkObjectCadence::Dormant;
+    item.groups = 0x40;
+    item.lastUpdate = 47351;
+    const auto publish = [&] {
+        REQUIRE(service.Producer().Observe(source, page));
+        REQUIRE(service.Publish(source));
+    };
+    publish();
+    pane.Attach(&service, &service);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "objects");
+    harness.Draw(pane);
+    INFO(harness.visibleText);
+    CHECK(harness.visibleText.find("14:84:1") != std::string::npos);
+    CHECK(harness.visibleText.find("Dormant") != std::string::npos);
+    CHECK(harness.visibleText.find("0x40") != std::string::npos);
+    harness.SelectLastRow(pane);
+    INFO(harness.visibleText);
+    REQUIRE(harness.visibleText.find("Unknown descriptor") != std::string::npos);
+    CHECK(harness.visibleText.find("47351") != std::string::npos);
+    page.size = page.total = 2;
+    ++page.mappingRevision;
+    auto &moved = page.records[1];
+    moved = item;
+    moved.descriptorKnown = true;
+    moved.fields[0] = FieldId::Create(37456).Value();
+    moved.fieldCount = 1;
+    moved.lastUpdate = 47352;
+    item.object = NetworkObjectId::Create(epoch, 1, 1).Value();
+    publish();
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("37456") != std::string::npos);
+    CHECK(harness.visibleText.find("47352") != std::string::npos);
+    CHECK(harness.visibleText.find("Uykuda") != std::string::npos);
+    harness.Draw(pane, 180);
+    CHECK(harness.Toolbar()->ScrollMax.x > 0);
+    moved.object = moved.object.NextGeneration().Value();
+    ++page.mappingRevision;
+    publish();
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("37456") == std::string::npos);
+    CHECK(harness.visibleText.find("14:84:2") != std::string::npos);
+    REQUIRE(service.Publish(source));
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("14:84:2") == std::string::npos);
+}
+
+TEST_CASE("RPC source navigation requires the selected live redacted occurrence", "[unit][editor][gui][network][rpc_source]") {
+    using namespace Horo::Network;
+
+    struct Navigation final : Application::INetworkRpcNavigation {
+        std::optional<Application::NetworkRpcSelection> selected;
+
+        bool Reveal(const Application::NetworkRpcSelection &selection) override {
+            selected = selection;
+            return true;
+        }
+    } navigation;
+
+    struct QuerySource final : Application::INetworkDebuggerQuery {
+        Application::NetworkDebuggerProjection live;
+        mutable unsigned queries{};
+        bool replaceOnClick{};
+
+        Application::NetworkDebuggerProjection Query() const override {
+            auto result = live;
+            if (replaceOnClick && ++queries > 1)
+                ++result.snapshot.source.sceneGeneration;
+            return result;
+        }
+    } query;
+
+    Harness harness;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(42, 1, true));
+    const auto source = service.Producer().Source();
+    NetworkRpcEvent event{ConnectionHandle::Create(3, 5).Value(),
+                          6,
+                          42,
+                          NetworkPeerId::Create(15).Value(),
+                          RpcDirection::ClientToAuthority,
+                          DeliveryPolicy::ReliableOrdered,
+                          RpcId::Create(81).Value(),
+                          NetworkObjectId::Create(ReplicationAuthorityEpoch::Create(23).Value(), 56, 9).Value(),
+                          3,
+                          NetworkRpcPhase::Receive,
+                          NetworkRpcOutcome::Duplicate};
+    bool expected = false;
+    bool stale = false;
+    bool authorized = true;
+    SECTION("localized duplicate") {
+        REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+        REQUIRE(harness.localization.ActivatePrepared());
+        expected = true;
+    }
+    SECTION("rate limit after decoding") {
+        event.outcome = NetworkRpcOutcome::Rate;
+        expected = true;
+    }
+    SECTION("permission denial") {
+        event.outcome = NetworkRpcOutcome::Permission;
+        expected = true;
+    }
+    SECTION("unavailable target") {
+        event.outcome = NetworkRpcOutcome::Target;
+        expected = true;
+    }
+    SECTION("early rejection has no decoded identity") {
+        event.id = {};
+        event.object = {};
+        event.invocation = 0;
+        event.outcome = NetworkRpcOutcome::Rate;
+    }
+    SECTION("invalid payload") {
+        event.outcome = NetworkRpcOutcome::Invalid;
+    }
+    SECTION("no capability") {
+        authorized = false;
+    }
+    SECTION("old revision") {
+        stale = true;
+    }
+    bool replaceOnClick = false;
+    SECTION("scene replacement during activation") {
+        replaceOnClick = true;
+    }
+    REQUIRE(service.Producer().Observe(source, event));
+    REQUIRE(service.Publish(source));
+    GlobalDockNetworkPane pane;
+    query.live = service.Query();
+    REQUIRE_FALSE(harness.localization.Get("editor", "workspace.global_dock.network.call.source").starts_with("[missing:"));
+    const std::array endpoints{GlobalDockNetworkPane::Endpoint{.query = &query, .rpcNavigation = authorized ? &navigation : nullptr}};
+    REQUIRE(pane.AttachSources(endpoints));
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "rpc_log");
+    harness.Draw(pane);
+    harness.SelectLastRow(pane);
+    ImGuiWindow *details{};
+    for (auto *window : ImGui::GetCurrentContext()->Windows)
+        if (window->Active && std::strstr(window->Name, "##NetworkDetails"))
+            details = window;
+    REQUIRE(details);
+    REQUIRE_FALSE(navigation.selected);
+    if (stale)
+        ++query.live.snapshot.revision;
+    query.replaceOnClick = replaceOnClick;
+    ImGui::ActivateItemByID(details->GetID("NetworkRpcSource"));
+    harness.Draw(pane);
+    if (replaceOnClick)
+        REQUIRE(query.queries == 2);
+    REQUIRE(navigation.selected.has_value() == expected);
+    if (expected) {
+        const auto &selected = *navigation.selected;
+        CHECK(selected.source == source);
+        CHECK(selected.revision == pane.Projection().snapshot.revision);
+        CHECK(selected.ordinal == 1);
+        CHECK(selected.event.id == event.id);
+        CHECK(selected.event.object == event.object);
+        CHECK(selected.event.connection == event.connection);
+        CHECK(selected.event.peerSessionGeneration == event.peerSessionGeneration);
+        CHECK(selected.event.invocation == event.invocation);
+        CHECK(selected.event.outcome == event.outcome);
+        REQUIRE(selected.Matches(query.live));
+        query.live.state = Application::NetworkDebuggerState::Disabled;
+        CHECK_FALSE(selected.Matches(query.live));
+        query.live.state = Application::NetworkDebuggerState::Stale;
+        CHECK_FALSE(selected.Matches(query.live));
+        query.live.state = Application::NetworkDebuggerState::Live;
+        ++query.live.snapshot.rpcEvents.records[0].invocation;
+        CHECK_FALSE(selected.Matches(query.live));
+    }
+    harness.Draw(pane, 180);
+    CHECK(harness.Toolbar()->ScrollMax.x > 0);
+    pane.Detach();
+    harness.Draw(pane);
+    CHECK_FALSE(details->Active);
+}
+
+TEST_CASE("Localized stale evidence keeps keyboard search usable in narrow high DPI panes", "[unit][editor][gui][network][net_ux]") {
+    Harness harness;
+    REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
+    REQUIRE(harness.localization.ActivatePrepared());
+    Application::NetworkDebuggerService service{std::chrono::nanoseconds{0}};
+    REQUIRE(service.Begin(55, 1, true));
+    const auto source = service.Producer().Source();
+    REQUIRE(service.Publish(source));
+    GlobalDockNetworkPane pane;
+    pane.Attach(&service, &service);
+    auto &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Theme::ApplyUiScale(100, 2.0F);
+    io.DisplayFramebufferScale = {2, 2};
+    harness.Draw(pane, 220);
+    harness.Draw(pane, 220);
+    auto *root = ImGui::FindWindowByName("Network test");
+    REQUIRE(root);
+    const auto id = root->GetID("##NetworkSearch");
+    ImGui::ActivateItemByID(id);
+    harness.Draw(pane, 220);
+    REQUIRE(ImGui::GetActiveID() == id);
+    io.AddInputCharactersUTF8("123");
+    harness.Draw(pane, 220);
+    const auto *state = ImGui::GetInputTextState(id);
+    REQUIRE(state);
+    CHECK(std::string_view(state->TextA.Data) == "123");
+    CHECK(state->Scroll.x == 0);
+    CHECK(pane.Projection().state == Application::NetworkDebuggerState::Stale);
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    harness.Draw(pane, 220);
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    harness.Draw(pane, 220);
+    CHECK(ImGui::GetActiveID() != id);
+    Theme::ApplyUiScale(100, 1.0F);
+}
+
+TEST_CASE("Capture overflow and clear follow owner publication and source replacement", "[unit][editor][gui][network][net_ux]") {
+    using namespace Horo::Network;
+    Harness harness;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(55, 1, true));
+    const auto source = service.Producer().Source();
+    const auto connection = ConnectionHandle::Create(0, 1).Value();
+    for (std::uint64_t amount = 1; amount <= 259; ++amount)
+        REQUIRE(service.Producer().Observe(source, NetworkConnectionRecord{connection, NetworkTransportEventKind::PacketReceived, amount}));
+    REQUIRE(service.Publish(source));
+    GlobalDockNetworkPane pane;
+    pane.Attach(&service, &service);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Dropped: 3") != std::string::npos);
+    REQUIRE(pane.Projection().snapshot.capture.size == 256);
+    CHECK(pane.Projection().snapshot.capture.records.back().amount == 256);
+    REQUIRE(harness.Toolbar());
+    ImGui::ActivateItemByID(ImHashStr("##chip", 0, harness.Toolbar()->GetID("NetworkClear")));
+    harness.Draw(pane);
+    CHECK(pane.Projection().snapshot.capture.size == 256);
+    REQUIRE(service.Publish(source));
+    harness.Draw(pane);
+    CHECK(pane.Projection().snapshot.capture.size == 0);
+    CHECK(pane.Projection().snapshot.capture.dropped == 0);
+    REQUIRE(service.Begin(56, 2, false));
+    REQUIRE(service.Publish(service.Producer().Source()));
+    harness.Draw(pane);
+    CHECK(pane.Projection().state == Application::NetworkDebuggerState::Disabled);
+    CHECK(harness.visibleText.find("Dropped: 3") == std::string::npos);
+}
+
+TEST_CASE("Connection selection observes a clear from another reader even when it misses the empty publication",
+          "[unit][editor][gui][network]") {
+    using namespace Horo::Network;
+    Harness harness;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(41, 2, true));
+    const auto source = service.Producer().Source();
+    const auto connection = ConnectionHandle::Create(0, 1).Value();
+    const auto publishPacket = [&](std::uint64_t bytes) {
+        REQUIRE(service.Producer().Observe(source, NetworkConnectionRecord{connection, NetworkTransportEventKind::PacketReceived, bytes}));
+        REQUIRE(service.Publish(source));
+    };
+    publishPacket(145);
+    GlobalDockNetworkPane pane;
+    pane.Attach(&service, nullptr);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "connections");
+    harness.Draw(pane);
+    harness.SelectLastRow(pane);
+    REQUIRE(harness.visibleText.find("Bytes: 145") != std::string::npos);
+    publishPacket(154);
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Bytes: 145") != std::string::npos);
+    REQUIRE(service.Request(source, service.Query().snapshot.revision, NetworkCaptureAction::Clear));
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Bytes: 145") != std::string::npos);
+    REQUIRE(service.Publish(source));
+    publishPacket(461);
+    harness.Draw(pane);
+    REQUIRE(pane.Projection().snapshot.connections.size == 1);
+    CHECK(pane.Projection().snapshot.connections.records[0].bytes == 461);
+    CHECK(harness.visibleText.find("Record Details") == std::string::npos);
+    CHECK(harness.visibleText.find("Bytes: 145") == std::string::npos);
+
+    harness.Draw(pane);
+    harness.SelectLastRow(pane);
+    REQUIRE(harness.visibleText.find("Bytes: 461") != std::string::npos);
+    REQUIRE(harness.visibleText.find("Record Details") != std::string::npos);
+    service.Producer().Detach();
+    harness.Draw(pane);
+    CHECK(pane.Projection().state == Application::NetworkDebuggerState::Detached);
+    CHECK(harness.visibleText.find("Record Details") == std::string::npos);
+    CHECK(pane.Projection().snapshot.connections.size == 1);
+}
+
+TEST_CASE("Connection details distinguish transport measurements from session admission", "[unit][editor][gui][network]") {
+    using namespace Horo::Network;
+    Harness harness;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(22, 8, true));
+    const auto source = service.Producer().Source();
+    NetworkConnectionRecord record{ConnectionHandle::Create(2, 1).Value(), NetworkTransportEventKind::Connected};
+    const char *admission = "No measured evidence";
+    const char *bytes = "No measured evidence";
+    SECTION("empty packet") {
+        record.event = NetworkTransportEventKind::PacketReceived;
+        bytes = "0";
+    }
+    SECTION("transport connected") {}
+    SECTION("session negotiating") {
+        record.peerSessionGeneration = 3;
+        admission = "No";
+    }
+    REQUIRE(service.Producer().Observe(source, record));
+    REQUIRE(service.Publish(source));
+    GlobalDockNetworkPane pane;
+    pane.Attach(&service, nullptr);
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "connections");
+    harness.Draw(pane);
+    harness.SelectLastRow(pane);
+    REQUIRE(harness.visibleText.find("Record Details") != std::string::npos);
+    CHECK(harness.visibleText.find(std::string{"Gameplay admitted: "} + admission + "\n") != std::string::npos);
+    CHECK(harness.visibleText.find(std::string{"Bytes: "} + bytes) != std::string::npos);
+    CHECK(harness.visibleText.find("not admitted") == std::string::npos);
 }

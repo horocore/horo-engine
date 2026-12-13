@@ -221,15 +221,35 @@ namespace Horo::Gameplay::Detail {
                         lua_pushboolean);
         }
 
+        /** @brief Reads the optional Lua policy without bypassing the Graph owner's admission rules. */
+        std::optional<A::GraphActionQueuePolicy> ReadQueuePolicy(lua_State *state, const int index) noexcept {
+            using enum A::GraphActionQueuePolicy;
+            if (lua_isnoneornil(state, index))
+                return Queue;
+            if (lua_type(state, index) != LUA_TSTRING)
+                return std::nullopt;
+            std::size_t size{};
+            const char *text = lua_tolstring(state, index, &size);
+            const std::string_view policy{text, size};
+            if (policy == "queue")
+                return Queue;
+            if (policy == "if_idle")
+                return IfIdle;
+            if (policy == "interrupt")
+                return Interrupt;
+            return std::nullopt;
+        }
+
         int QueueAction(lua_State *state) {
             const auto id = ReadId(state, 1);
             const auto section = ReadId(state, 2);
-            if (id == 0 || (!lua_isnoneornil(state, 2) && section == 0))
+            const auto policy = ReadQueuePolicy(state, 3);
+            if (id == 0 || (!lua_isnoneornil(state, 2) && section == 0) || !policy)
                 return Error(state, Invalid);
             auto *handle = static_cast<A::GraphActionHandle *>(lua_newuserdatauv(state, sizeof(A::GraphActionHandle), 0));
             luaL_setmetatable(state, ActionMetatable);
-            const auto reply = Invoke(state, [id, section](const auto &grant, const auto &snapshot) {
-                GameplayAnimationAction request{.action = A::GraphActionId::Create(id).Value()};
+            const auto reply = Invoke(state, [id, section, queue = *policy](const auto &grant, const auto &snapshot) {
+                GameplayAnimationAction request{.action = A::GraphActionId::Create(id).Value(), .queue = queue};
                 if (section != 0)
                     request.startSection = A::GraphActionSectionId::Create(section).Value();
                 return grant.QueueAction(snapshot.actor, request);

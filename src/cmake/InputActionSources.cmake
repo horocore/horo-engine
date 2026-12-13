@@ -1,0 +1,9 @@
+set(HORO_INPUT_ACTION_SOURCES
+    "${CMAKE_CURRENT_LIST_DIR}/../runtime/input/InputAccessibility.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../runtime/input/InputAccessibilityRouter.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../runtime/input/InputAccessibilityProfile.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../runtime/input/InputGyroscope.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../runtime/input/Input.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../runtime/input/InputBindingCapture.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../runtime/input/InputCollection.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/../runtime/input/InputErrors.cpp")

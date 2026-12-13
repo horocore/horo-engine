@@ -158,8 +158,9 @@ The command reports the source and target contract baselines, whether the
 selected chain contains prefab source adoption, and its ordered definition
 IDs as a newline-delimited string. It uses the same compatibility, recovery
 inspection and migration registry as editor project-open. A compatible project
-returns an empty chain. Pending recovery or an unavailable chain returns a typed
-failure. Planning reads project metadata and recovery evidence without running
+returns an empty chain. A pending journal blocks both planning and verification
+with `project.migration.recovery_failed`, even when the editor can recover it.
+Planning reads project metadata and recovery evidence without running
 transforms or modifying project files.
 
 Add `--verify` to run the complete selected chain when it includes prefab source

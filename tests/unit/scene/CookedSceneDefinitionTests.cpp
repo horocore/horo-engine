@@ -74,6 +74,51 @@ TEST_CASE("Cooked Scene v6 preserves canonical direct child identity and rejects
     reject(downgrade);
 }
 
+TEST_CASE("Activated child identity cannot also name a non-Scene asset dependency", "[native][prefab-cook][scene-instances]") {
+    const auto asset = Assets::AssetId::Parse("00112233-4455-6677-8899-aabbccddeeff").Value();
+    const auto childId = SceneDefinitionIdForAsset(asset);
+    const auto payload = EncodeCookedSceneDefinition(Runtime::SceneDefinitionBuilder{childId, {12}}.Build().Value()).Value();
+    const Runtime::SceneChildDefinitionReference child{{3}, asset, childId, {12}, ComputeSha256(std::as_bytes(std::span{payload}))};
+    const Runtime::SceneAssetDependency mesh{asset, Assets::AssetTypeId::Parse("core.mesh").Value()};
+    Runtime::SceneDefinitionBuilder parent{{1}, {2}};
+
+    SECTION("cook admits the dependency closure before child occurrences") {
+        REQUIRE(parent.RequireAsset(mesh).HasValue());
+        const auto conflict = parent.RequireChildScene(child);
+        REQUIRE(conflict.HasError());
+        CHECK(conflict.ErrorValue().code.Value() == "scene.asset.dependency_conflict");
+        const auto definition = std::move(parent).Build().Value();
+        CHECK(definition.ChildScenes().empty());
+        REQUIRE(definition.AssetDependencies().size() == 1);
+        CHECK(definition.AssetDependencies().front() == mesh);
+    }
+
+    SECTION("wire intake admits the child first and preserves a matching Scene dependency") {
+        REQUIRE(parent.RequireChildScene(child).HasValue());
+        const auto conflict = parent.RequireAsset(mesh);
+        REQUIRE(conflict.HasError());
+        CHECK(conflict.ErrorValue().code.Value() == "scene.asset.dependency_conflict");
+        REQUIRE(parent.RequireAsset({asset, Assets::AssetTypeId::Parse("core.scene").Value()}).HasValue());
+        auto other = child;
+        other.occurrence = {4};
+        REQUIRE(parent.RequireChildScene(other).HasValue());
+        const auto definition = std::move(parent).Build().Value();
+        const auto cooked = EncodeCookedSceneDefinition(definition).Value();
+        const auto decoded = DecodeCookedSceneDefinition(cooked, {1}, {2});
+        REQUIRE(decoded.HasValue());
+        CHECK(decoded.Value().ChildScenes().size() == 2);
+        CHECK(decoded.Value().AssetDependencies().size() == 1);
+
+        auto wire = nlohmann::json::parse(cooked);
+        wire["dependencies"][0]["type"] = "core.mesh";
+        const auto text = wire.dump() + '\n';
+        const std::vector<std::uint8_t> forged{text.begin(), text.end()};
+        const auto invalid = DecodeCookedSceneDefinition(forged, {1}, {2});
+        REQUIRE(invalid.HasError());
+        CHECK(invalid.ErrorValue().code.Value() == "scene.asset.dependency_conflict");
+    }
+}
+
 TEST_CASE("Cooked scene payload is canonical source-free and round trips typed runtime content", "[native][prefab-cook]") {
     const auto scene = Scene();
     const auto encoded = EncodeCookedSceneDefinition(scene);

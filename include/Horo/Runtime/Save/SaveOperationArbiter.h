@@ -150,6 +150,10 @@ namespace Horo::Runtime {
      *
      * The arbiter owns producer controllers until acknowledgement or destruction. Consumer
      * handle release and observer removal therefore never cancel admitted work implicitly.
+     * Synchronous observers may read snapshots and use consumer handles. Nested owner mutations
+     * return LifecycleReentrant or the method's existing rejection value (false, empty, InvalidHandle).
+     * Defer acknowledgement, transfer and destruction until the owner transition returns.
+     * Abandonment observers run against the retired empty owner before a new session is installed.
      */
     class SaveOperationArbiter final {
     public:
@@ -207,6 +211,11 @@ namespace Horo::Runtime {
          * @return Success; active publication beyond its commit gate remains host-owned.
          */
         [[nodiscard]] Result<void> BeginShutdown();
+        /** @brief Requests deadline cancellation while retaining active producer ownership until cleanup.
+         * @param operation Active identity. @param now Current monotonic time.
+         * @return True for a pending precommit cancellation at expiry, false for other identities or stages.
+         */
+        [[nodiscard]] bool RequestDeadlineCancellation(OperationId operation, std::chrono::steady_clock::time_point now);
         /** @brief Explicitly cancels queued or active pre-commit work. @param operation Identity. @return Atomic request disposition. */
         [[nodiscard]] SaveCancellationRequestResult Cancel(OperationId operation);
         /** @brief Lets the active producer acknowledge a pending cooperative cancellation. @param operation Active identity.

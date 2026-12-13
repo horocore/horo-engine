@@ -274,6 +274,7 @@ namespace Horo::Application::Internal {
                 selection.cpuWorkerCount = std::clamp(std::thread::hardware_concurrency(), 1U, maximumCpuWorkers);
                 auto &assets = selection.simulationAssets.emplace();
                 assets.runtimePrefabs = launch.gameplay && launch.gameplay->prefabPermission == GameplayPrefabPermission::Granted;
+                assets.reducedPopulation = launch.reducedPopulation;
                 for (const auto &binding : launch.cookedDecisionBindings) {
                     assets.decisions.push_back(binding.artifact);
                     if (binding.prefab)
@@ -489,9 +490,9 @@ namespace Horo::Application::Internal {
         }
 
         /** @brief Retain the same adapter in the world binding and selected secure transport factory. */
-        [[nodiscard]] Result<std::shared_ptr<HeadlessInitialStateHost>> SelectSceneInitialState(const ProductLaunch &launch,
-                                                                                                const Net::NetworkProjectProfileV1 &profile,
-                                                                                                ProductRuntimeCapabilities &capabilities) {
+        [[nodiscard]] Result<std::shared_ptr<HeadlessInitialStateHost>> SelectSceneInitialState(
+            const ProductLaunch &launch, const Net::NetworkProjectSettings &project, ProductRuntimeCapabilities &capabilities,
+            const std::shared_ptr<NetworkDebuggerService> &debugger) {
             using Outcome = Result<std::shared_ptr<HeadlessInitialStateHost>>;
             if (!capabilities.initialState)
                 return Outcome::Success(nullptr);
@@ -501,11 +502,17 @@ namespace Horo::Application::Internal {
             if (const auto valid = ValidateInitialSceneSelection(launch, capabilities, binding); valid.HasError())
                 return Outcome::Failure(valid.ErrorValue());
             try {
+                const auto &profile = project.Profile();
                 std::optional<HeadlessAuthorityUpdateLimits> limits;
-                if (binding->policy.stateUpdates && scene.authority)
+                if (binding->policy.stateUpdates && scene.authority) {
+                    // The alias pins the service owning the producer, even during synchronous transport teardown.
+                    auto producer = std::shared_ptr<Net::NetworkDebugger>{debugger, &debugger->Producer()};
                     limits = HeadlessAuthorityUpdateLimits{profile.maxCapturedObjectsPerTick.value,
                                                            profile.maxCandidatesPerConnectionPerTick.value,
-                                                           profile.maxSerializedFieldsPerConnectionPerTick.value};
+                                                           profile.maxSerializedFieldsPerConnectionPerTick.value,
+                                                           std::make_shared<const Net::NetworkProjectSettings>(project),
+                                                           {producer, producer->Source()}};
+                }
                 auto adapter = std::make_shared<HeadlessInitialStateHost>(scene.authority, binding->initialStateHost, scene.replica,
                                                                           binding->stateUpdateHost, limits);
                 auto updates = binding->stateUpdateHost;
@@ -590,7 +597,8 @@ namespace Horo::Application::Internal {
             std::shared_ptr<Clock> clock, const ProductLaunch &launch, const Net::NetworkProjectSettings &project,
             std::shared_ptr<const Runtime::RuntimeSceneDefinition> scene, const ProductWorlds &worlds,
             Net::NetworkTargetDiagnostic &diagnostic, ProductRuntimeCapabilities capabilities) {
-            auto initialHost = SelectSceneInitialState(launch, project.Profile(), capabilities);
+            auto debugger = CreateProductDebugger(worlds, launch.role);
+            auto initialHost = SelectSceneInitialState(launch, project, capabilities, debugger);
             if (initialHost.HasError())
                 return Result<std::unique_ptr<NetworkProductHost>>::Failure(std::move(initialHost).ErrorValue());
             const auto binding = capabilities.admission ? capabilities.admission->WorldBinding() : std::nullopt;
@@ -605,7 +613,6 @@ namespace Horo::Application::Internal {
                 return Result<std::unique_ptr<NetworkProductHost>>::Failure(selection.ErrorValue());
             const Net::NetworkModePresentation presentation{.localPlayer = launch.role == Net::NetworkProjectRole::Client ||
                                                                            launch.role == Net::NetworkProjectRole::ListenServer};
-            auto debugger = CreateProductDebugger(worlds, launch.role);
             auto sessions = CreateProductSessions(clock, launch.role);
             auto configured =
                 ComposeProductWorldServices(std::move(scene), launch, project,
@@ -709,7 +716,8 @@ namespace Horo::Application::Internal {
                           << " evaluated=" << health->evaluated << " work_units=" << health->workUnits
                           << " worker_submissions=" << health->workersSubmitted << " deferred=" << health->deferred
                           << " exhausted=" << health->exhausted << " failed=" << health->failed
-                          << " perception_listeners=" << health->perceptionListeners << '\n';
+                          << " perception_listeners=" << health->perceptionListeners << " degraded_agents=" << health->degradedAgents
+                          << '\n';
                 if (health->crowdPressure)
                     PrintCrowdPressure(*health->crowdPressure);
                 if (health->crowdMetrics)

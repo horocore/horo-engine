@@ -2,15 +2,20 @@
 
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Foundation/JobAdmission.h"
 
 #include <algorithm>
 #include <chrono>
+#include <format>
+#include <iterator>
 #include <utility>
 
 namespace Horo::Editor {
     using namespace Agent;
 
     namespace {
+        constexpr std::size_t MessagesPerPage = 8;
+
         /** @brief Only healthy and recoverable project images can accept writes or exports. */
         bool Available(const AgentHistorySessionView &view) {
             using enum AgentHistoryAvailability;
@@ -69,8 +74,8 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc EditorLocalAgentHistory::EditorLocalAgentHistory */
-    EditorLocalAgentHistory::EditorLocalAgentHistory(const JobSystem &jobs, DurableFileSystem &files)
-        : LocalizedGui("workspace.local_agent"), history_(jobs, files, RedactHistoryDisplayText) {}
+    EditorLocalAgentHistory::EditorLocalAgentHistory(const JobSystem &jobs, DurableFileSystem &files, const std::uint32_t archiveIdleDays)
+        : LocalizedGui("workspace.local_agent"), history_(jobs, files, RedactHistoryDisplayText), archiveIdleDays_(archiveIdleDays) {}
 
     /** @copydoc EditorLocalAgentHistory::Attach */
     void EditorLocalAgentHistory::Attach(AgentHistoryProject project) {
@@ -88,7 +93,11 @@ namespace Horo::Editor {
         pending_.reset();
         deletion_.reset();
         selected_ = {};
+        messagePageFromNewest_ = 0;
         title_.clear();
+        searchQuery_.clear();
+        ClearSearchMatch();
+        searchNotFound_ = false;
         export_.reset();
         status_ = nullptr;
         managing_ = false;
@@ -97,24 +106,29 @@ namespace Horo::Editor {
     /** @copydoc EditorLocalAgentHistory::Poll */
     bool EditorLocalAgentHistory::Poll() {
         if (attached_) {
-            history_.SelectProject(std::move(attached_));
+            history_.SelectProject(std::move(attached_), {.nowUnixSeconds = WallSeconds(), .idleDays = archiveIdleDays_});
             attached_.reset();
         }
         history_.Poll();
+        if (recovery_ && !pending_ && recovery_->settlementRetryAt && std::chrono::steady_clock::now() >= *recovery_->settlementRetryAt)
+            SubmitRecoverySettlement(false);
         auto completed = history_.TakeMutation();
         if (!completed || !pending_ || completed->operation != pending_->id || completed->project != Project())
             return false;
         const auto accepted = *pending_;
         const auto action = accepted.action;
         pending_.reset();
+        if (action != Action::Export) {
+            ClearSearchMatch();
+            if (!completed->error)
+                searchNotFound_ = false;
+        }
         if (action == Action::SaveDraft) {
             AdoptDraftReceipt(!completed->error, accepted.checkpointTime);
             return false;
         }
         if (completed->error) {
             status_ = "history_write_error";
-            if (action == Action::FinishRecovery && recovery_ && !recovery_->answer)
-                recovery_.reset();
             return false;
         }
         if (action == Action::StartRecovery) {
@@ -153,8 +167,8 @@ namespace Horo::Editor {
             return;
         if (saved)
             recovery_->checkpointTime = checkpointTime;
-        if (const auto settlement = std::exchange(recovery_->pendingSettlement, std::nullopt))
-            FinishRecovery(*settlement);
+        if (recovery_->pendingSettlement)
+            SubmitRecoverySettlement(true);
     }
 
     /** @copydoc EditorLocalAgentHistory::Project */
@@ -215,7 +229,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorLocalAgentHistory::ReviewLiveDraft */
     void EditorLocalAgentHistory::ReviewLiveDraft(const AgentHistoryLiveDraft &draft) {
-        if (!recovery_ || pending_ || recovery_->answer)
+        if (!recovery_ || pending_ || recovery_->answer || recovery_->pendingSettlement)
             return;
         auto preview = draft.Review(recovery_->binding);
         if (preview.HasValue()) {
@@ -228,7 +242,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorLocalAgentHistory::ReviewRecoveryAnswer */
     void EditorLocalAgentHistory::ReviewRecoveryAnswer(std::string_view answer, const AgentHistoryUsage usage) {
-        if (!recovery_)
+        if (!recovery_ || recovery_->pendingSettlement)
             return;
         recovery_->draft.reset();
         auto prepared = AgentHistoryAnswerReview::Prepare(recovery_->binding, answer, usage);
@@ -241,23 +255,25 @@ namespace Horo::Editor {
 
     /** @copydoc EditorLocalAgentHistory::FinishRecovery */
     void EditorLocalAgentHistory::FinishRecovery(const AgentHistoryMessageState state) {
-        if (!recovery_)
+        if (!recovery_ || recovery_->pendingSettlement || (pending_ && pending_->action != Action::SaveDraft))
             return;
         recovery_->draft.reset();
-        if (pending_) {
-            if (pending_->action == Action::SaveDraft)
-                recovery_->pendingSettlement = state;
-            return;
-        }
+        recovery_->answer.reset();
+        recovery_->pendingSettlement = state;
+        if (!pending_)
+            SubmitRecoverySettlement(true);
+    }
+
+    /** @copydoc EditorLocalAgentHistory::SubmitRecoverySettlement */
+    void EditorLocalAgentHistory::SubmitRecoverySettlement(const bool allowDelayedRetry) {
+        recovery_->settlementRetryAt.reset();
         const auto &binding = recovery_->binding;
         const auto submitted = history_.Checkpoint(binding.project, {.conversation = binding.turn.conversation,
                                                                      .response = binding.turn.response,
-                                                                     .state = state,
+                                                                     .state = *recovery_->pendingSettlement,
                                                                      .now = std::max(recovery_->checkpointTime, WallSeconds())});
-        if (Queue(submitted, Action::FinishRecovery))
-            recovery_->answer.reset();
-        else if (!recovery_->answer)
-            recovery_.reset();
+        if (!Queue(submitted, Action::FinishRecovery) && allowDelayedRetry && IsJobAdmissionPressure(submitted.ErrorValue()))
+            recovery_->settlementRetryAt = std::chrono::steady_clock::now() + std::chrono::milliseconds{250};
     }
 
     bool EditorLocalAgentHistory::Button(const ILocalizationService &locale, const char *key, bool enabled) {
@@ -294,6 +310,11 @@ namespace Horo::Editor {
         }
         if (!recovery_)
             return;
+        if (recovery_->pendingSettlement) {
+            if (!pending_ && !recovery_->settlementRetryAt && Button(locale, "history_recovery_retry_settlement", enabled))
+                SubmitRecoverySettlement(true);
+            return;
+        }
         DrawDraft(locale, enabled);
         if (!recovery_->answer)
             return;
@@ -343,8 +364,6 @@ namespace Horo::Editor {
         if (Button(locale, "history_save", Available(view) && !pending_) &&
             Queue(review_->SaveApproved(history_, LocalizedText(locale, "history_title"), WallSeconds()), Action::Save))
             review_.reset();
-        if (view.phase == AgentHistorySessionPhase::Settled && !Available(view))
-            ImGui::TextWrapped("%s", LocalizedText(locale, "history_unavailable").c_str());
     }
 
     /** @brief Shows the same reference in the review and saved history. */
@@ -376,6 +395,7 @@ namespace Horo::Editor {
 
     void EditorLocalAgentHistory::Select(const AgentConversation &conversation) {
         selected_ = conversation.id;
+        messagePageFromNewest_ = 0;
         title_ = conversation.title;
         export_.reset();
     }
@@ -388,6 +408,7 @@ namespace Horo::Editor {
             managing_ = !managing_;
         if (!managing_)
             return false;
+        const bool searchActive = DrawSearch(context, view);
         const auto selected = std::ranges::find(view.conversations, selected_, &AgentConversation::id);
         if (selected == view.conversations.end())
             Select(view.conversations.back());
@@ -402,11 +423,144 @@ namespace Horo::Editor {
             Select(conversations[static_cast<std::size_t>(index)]);
         ImGui::EndDisabled();
         const auto &conversation = conversations[static_cast<std::size_t>(index)];
+        if (searchMatch_ == SearchMatch{view.project, conversation.id, std::nullopt})
+            DrawText(LocalizedText(locale, "history_search_current_match"));
         const bool textActive = DrawActions(context, view, conversation);
+        DrawMessagePage(locale, view.project, conversation);
+        return searchActive || textActive;
+    }
+
+    /** @copydoc EditorLocalAgentHistory::DrawSearch */
+    bool EditorLocalAgentHistory::DrawSearch(const EditorGuiContext &context, const AgentHistorySessionView &view) {
+        const auto &locale = context.localization;
+        const auto &hint = LocalizedText(locale, "history_search_query");
+        ImGui::BeginDisabled(pending_.has_value());
+        const bool submitted = Ui::InputTextControl("##LocalHistorySearch", searchQuery_, AgentHistoryLimits::MaximumTitleBytes + 1U,
+                                                    context.theme.fonts, {.hint = hint.c_str(), .submitOnEnter = true});
+        const bool textActive = ImGui::IsItemActive();
+        if (ImGui::IsItemEdited()) {
+            ClearSearchMatch();
+            searchNotFound_ = false;
+        }
+        ImGui::EndDisabled();
+        const bool enabled = !pending_ && !searchQuery_.empty();
+        if (Button(locale, "history_search", enabled) || (enabled && submitted)) {
+            ClearSearchMatch();
+            searchNotFound_ = !SelectSearchMatch(view, false);
+        }
+        if (searchMatch_ && searchMatch_->project == view.project && searchCanAdvance_) {
+            ImGui::PushID(static_cast<int>(view.project.value >> 32U));
+            ImGui::PushID(static_cast<int>(view.project.value & 0xffffffffU));
+            ImGui::PushID(static_cast<int>(searchGeneration_ >> 32U));
+            ImGui::PushID(static_cast<int>(searchGeneration_ & 0xffffffffU));
+            const bool next = Button(locale, "history_search_next", enabled);
+            ImGui::PopID();
+            ImGui::PopID();
+            ImGui::PopID();
+            ImGui::PopID();
+            if (next && !SelectSearchMatch(view, true))
+                ClearSearchMatch();
+        }
+        if (searchNotFound_)
+            DrawText(LocalizedText(locale, "history_search_not_found"));
+        return textActive;
+    }
+
+    /** @copydoc EditorLocalAgentHistory::SelectSearchMatch */
+    bool EditorLocalAgentHistory::SelectSearchMatch(const AgentHistorySessionView &view, const bool advance) {
+        struct LocatedMatch final {
+            const AgentConversation *conversation;
+            SearchMatch identity;
+            std::size_t page;
+        };
+
+        if (advance && (!searchMatch_ || searchMatch_->project != view.project))
+            return false;
+        const auto matches = [this](const std::string_view text) {
+            return text.find(searchQuery_) != std::string_view::npos;
+        };
+        std::optional<LocatedMatch> first;
+        std::optional<LocatedMatch> following;
+        bool encounteredCurrent = false;
+        bool multiple = false;
+        const auto consider = [&](const AgentConversation &conversation, const std::optional<AgentHistoryMessageId> message,
+                                  const std::size_t page) {
+            const LocatedMatch hit{&conversation, {view.project, conversation.id, message}, page};
+            if (first)
+                multiple = true;
+            else
+                first = hit;
+            if (encounteredCurrent)
+                following = hit;
+            encounteredCurrent |= searchMatch_ == hit.identity;
+            return multiple && (!advance || following.has_value());
+        };
+        bool done = false;
+        for (auto current = view.conversations.rbegin(); current != view.conversations.rend() && !done; ++current) {
+            const auto &conversation = *current;
+            if (matches(conversation.title))
+                done = consider(conversation, std::nullopt, 0);
+            for (std::size_t offset = 0; offset < conversation.messages.size() && !done; ++offset) {
+                const auto &message = conversation.messages[conversation.messages.size() - offset - 1];
+                if (matches(message.text))
+                    done = consider(conversation, message.id, offset / MessagesPerPage);
+            }
+        }
+        if (!first || (advance && !encounteredCurrent))
+            return false;
+        const auto &selected = following ? *following : *first;
+        if (selected.conversation->id != selected_)
+            Select(*selected.conversation);
+        messagePageFromNewest_ = selected.page;
+        searchMatch_ = selected.identity;
+        searchCanAdvance_ = multiple;
+        return true;
+    }
+
+    /** @copydoc EditorLocalAgentHistory::ClearSearchMatch */
+    void EditorLocalAgentHistory::ClearSearchMatch() noexcept {
+        if (searchMatch_)
+            ++searchGeneration_;
+        searchMatch_.reset();
+        searchCanAdvance_ = false;
+    }
+
+    /** @copydoc EditorLocalAgentHistory::DrawMessagePage */
+    void EditorLocalAgentHistory::DrawMessagePage(const ILocalizationService &locale, const AgentHistoryProjectRevision project,
+                                                  const AgentConversation &conversation) {
         const auto messages = std::span{conversation.messages};
-        if (messages.size() > 8)
-            ImGui::TextUnformatted(LocalizedText(locale, "history_recent_messages").c_str());
-        for (const auto &message : messages.last(std::min(messages.size(), std::size_t{8}))) {
+        const auto total = messages.size();
+        const auto oldestPage = total == 0 ? 0 : (total - 1) / MessagesPerPage;
+        messagePageFromNewest_ = std::min(messagePageFromNewest_, oldestPage);
+        if (oldestPage != 0) {
+            // Conversation IDs are only unique within one project. Scope queued keyboard input to both owners.
+            ImGui::PushID(static_cast<int>(project.value >> 32U));
+            ImGui::PushID(static_cast<int>(project.value & 0xffffffffU));
+            ImGui::PushID(static_cast<int>(conversation.id.value >> 32U));
+            ImGui::PushID(static_cast<int>(conversation.id.value & 0xffffffffU));
+            const bool older = Button(locale, "history_messages_older", messagePageFromNewest_ < oldestPage);
+            const bool newer = Button(locale, "history_messages_newer", messagePageFromNewest_ != 0);
+            ImGui::PopID();
+            ImGui::PopID();
+            ImGui::PopID();
+            ImGui::PopID();
+            if (older)
+                ++messagePageFromNewest_;
+            else if (newer)
+                --messagePageFromNewest_;
+        }
+        const auto end = total - messagePageFromNewest_ * MessagesPerPage;
+        const auto begin = end - std::min(end, MessagesPerPage);
+        if (oldestPage != 0) {
+            const auto first = begin + 1;
+            messageRangeLabel_.clear();
+            std::vformat_to(std::back_inserter(messageRangeLabel_), LocalizedText(locale, "history_messages_range"),
+                            std::make_format_args(first, end, total));
+            DrawText(messageRangeLabel_);
+        }
+        for (const auto &message : messages.subspan(begin, end - begin)) {
+            if (searchMatch_ == SearchMatch{project, conversation.id, message.id})
+                DrawText(LocalizedText(locale, "history_search_current_match"));
             if (const auto key = ResponseStateKey(message.state))
                 ImGui::TextUnformatted(LocalizedText(locale, key).c_str());
             DrawText(message.text);
@@ -414,7 +568,6 @@ namespace Horo::Editor {
             for (const auto reference : message.references)
                 DrawReference(locale, reference);
         }
-        return textActive;
     }
 
     bool EditorLocalAgentHistory::DrawActions(const EditorGuiContext &context, const AgentHistorySessionView &view,
@@ -423,13 +576,15 @@ namespace Horo::Editor {
         const bool enabled = Available(view) && !pending_ && !recovery_ && !recoveryPrompt_;
         ImGui::TextUnformatted(LocalizedText(locale, "history_name").c_str());
         ImGui::BeginDisabled(!enabled);
-        static_cast<void>(Ui::InputTextControl("##LocalHistoryName", title_, AgentHistoryLimits::MaximumTitleBytes, context.theme.fonts));
+        static_cast<void>(
+            Ui::InputTextControl("##LocalHistoryName", title_, AgentHistoryLimits::MaximumTitleBytes + 1U, context.theme.fonts));
         const bool textActive = ImGui::IsItemActive();
         ImGui::EndDisabled();
         if (Button(locale, "history_rename", enabled && !title_.empty() && title_ != conversation.title))
             static_cast<void>(Queue(history_.Rename(view.project, conversation.id, title_), Action::Change));
         if (Button(locale, conversation.archived ? "history_restore" : "history_archive", enabled && !pending_))
-            static_cast<void>(Queue(history_.SetArchived(view.project, conversation.id, !conversation.archived), Action::Change));
+            static_cast<void>(
+                Queue(history_.SetArchived(view.project, conversation.id, !conversation.archived, WallSeconds()), Action::Change));
         if (Button(locale, "history_export", enabled && !pending_))
             static_cast<void>(Queue(history_.Export(view.project, conversation.id), Action::Export));
         if (Button(locale, "history_delete", enabled && !pending_)) {
@@ -477,6 +632,8 @@ namespace Horo::Editor {
             if (Button(context.localization, "history_copy_export"))
                 ImGui::SetClipboardText(export_->c_str());
         }
+        if (view.availability && !Available(view))
+            DrawText(LocalizedText(context.localization, "history_unavailable"));
         if (status_)
             ImGui::TextWrapped("%s", LocalizedText(context.localization, status_).c_str());
         return textActive;

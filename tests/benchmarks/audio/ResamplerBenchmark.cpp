@@ -104,6 +104,7 @@ int main() {
             }
             Measure(quality, execution, 2, 44'100);
             Measure(quality, execution, 8, 96'000);
+            Measure(quality, execution, 8, 88'200);
         });
     });
 #endif

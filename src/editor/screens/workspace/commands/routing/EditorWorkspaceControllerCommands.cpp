@@ -5,6 +5,7 @@
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/document/EditorViewportPicking.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
@@ -99,8 +100,10 @@ namespace Horo::Editor {
             case EditorWorkspaceViewCommand::CancelObjectTransformPreview:
                 CancelObjectTransformPreview();
                 break;
-            case EditorWorkspaceViewCommand::ResolveAgentSceneReview:
-                if (const auto decision = cmd.agentSceneReviewDecision) {
+            case EditorWorkspaceViewCommand::ResolveAgentSceneReview: {
+                const auto *review = m_viewModel->SceneReview();
+                if (const auto &decision = cmd.agentSceneReviewDecision;
+                    decision && review && decision->workspaceIdentity == review->workspaceIdentity) {
                     using enum EditorWorkspaceViewCommandData::AgentSceneReviewDecision::Action;
                     switch (decision->action) {
                         case Discard:
@@ -117,6 +120,7 @@ namespace Horo::Editor {
                     }
                 }
                 break;
+            }
             case EditorWorkspaceViewCommand::PreviewLightComponent:
                 if (cmd.objectPayload.has_value() && cmd.lightPayload.has_value())
                     PreviewLightComponent(*cmd.objectPayload, *cmd.lightPayload);

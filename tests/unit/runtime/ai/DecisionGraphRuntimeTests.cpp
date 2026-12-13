@@ -1,7 +1,9 @@
 #include "DecisionGraphCompilerTestSupport.h"
+#include "Horo/AI/AIReplayEvidence.h"
 
 #include <algorithm>
 #include <catch2/generators/catch_generators.hpp>
+#include <limits>
 #include <thread>
 
 namespace Horo::AI {
@@ -54,8 +56,119 @@ namespace Horo::AI {
                 CHECK(record.transitionCount == index + 1);
                 CHECK(record.occurrence.graph == Graph(1));
             }
+            const auto &terminal = trace.Records().back();
+            CHECK(terminal.kind == DecisionStepRecordKind::StateMachineStep);
+            CHECK(terminal.node == Node(StateMachineLimits::TransitionsPerStep + 1));
+            CHECK(terminal.state == AiTaskState::Succeeded);
             CHECK(trace.DroppedRecords() == 0);
             CheckTraceReplay(sources, trace, {});
+        }
+
+        TEST_CASE("Nondeterministic AI replay boundaries still require supported schemas", "[ai][decision-graph-runtime][replay]") {
+            constexpr auto scene = static_cast<std::size_t>(AiReplayBoundary::SceneInput);
+            constexpr auto decision = static_cast<std::size_t>(AiReplayBoundary::Decision);
+            constexpr auto canonical = static_cast<std::size_t>(AiReplayBoundary::CanonicalAi);
+            const auto digest = ComputeSha256(std::as_bytes(std::span{"replay fixture"}));
+            AiReplayManifest manifest;
+            manifest.boundaries[scene] = {AiReplayCoverage::Deterministic, 1, digest};
+            manifest.boundaries[decision] = {AiReplayCoverage::Nondeterministic, DecisionTraceHeader::CurrentVersion, digest};
+            manifest.boundaries[canonical] = {AiReplayCoverage::Nondeterministic, AiCanonicalReferenceRecordVersion, digest};
+            std::array ticks{AiReplayTick{.tick = 1}};
+            ticks.front().observations[scene] = AiReplayObservation{{1, 1}, digest};
+            const auto supported = CompareAiReplayEvidence(manifest, ticks, manifest, ticks);
+            REQUIRE(supported.HasValue());
+            CHECK_FALSE(supported.Value());
+
+            SECTION("an unsupported decision trace version is rejected even when both manifests agree") {
+                ++manifest.boundaries[decision].schemaVersion;
+            }
+            SECTION("an unsupported canonical record version is rejected even when both manifests agree") {
+                ++manifest.boundaries[canonical].schemaVersion;
+            }
+            TestSupport::ExpectError(CompareAiReplayEvidence(manifest, ticks, manifest, ticks), AIErrors::CanonicalSchemaUnsupported);
+        }
+
+        TEST_CASE("Decision replay locates the first changed operation in the original trace", "[ai][decision-graph-runtime][replay]") {
+            Fixture fixture;
+            auto source = TransitionChain(1);
+            auto &machine = std::get<StateMachineAssetDescriptor>(source.body);
+            const std::array events{MakeIdentity<StateMachineEventId>(1)};
+            // External events apply only to the first transition of a step.
+            auto alternative = machine.transitions.front();
+            alternative.id = Node(500);
+            alternative.event = events.front();
+            alternative.priority = 1;
+            machine.transitions.push_back(alternative);
+            const auto plan = fixture.Compile(std::span{&source, 1}, 1);
+
+            AiReplayManifest manifest;
+            manifest.decisionSubject = MakeIdentity<AgentId>(1);
+            manifest.boundaries[static_cast<std::size_t>(AiReplayBoundary::Decision)] = {AiReplayCoverage::Deterministic,
+                                                                                         DecisionTraceHeader::CurrentVersion,
+                                                                                         plan->Digest()};
+            const auto capture = [&](DecisionStepTrace &trace, std::span<const StateMachineEventId> input, bool cancel = false) {
+                auto instance = fixture.Instance(plan);
+                const auto snapshot = fixture.blackboard->Snapshot();
+                REQUIRE(snapshot.HasValue());
+                if (cancel)
+                    fixture.cancellation.RequestCancellation();
+                REQUIRE(instance->StepWithTrace({1, fixture.binding, snapshot.Value(), input}, trace).HasValue());
+                AiReplayTick tick{.tick = 1};
+                tick.decision =
+                    AiReplayDecisionObservation{manifest.decisionSubject, fixture.binding, snapshot.Value().CapturedRevision(), &trace};
+                return tick;
+            };
+            DecisionStepTrace baseline, candidate;
+            const std::array recorded{capture(baseline, {})};
+            const auto compare = [&](const AiReplayTick &tick) {
+                const auto difference = CompareAiReplayEvidence(manifest, recorded, manifest, std::span{&tick, 1});
+                REQUIRE(difference.HasValue());
+                REQUIRE(difference.Value());
+                CHECK(difference.Value()->boundary == AiReplayBoundary::Decision);
+                return difference.Value()->decisionRecordIndex;
+            };
+            SECTION("a different committed edge reaches the same terminal state") {
+                const auto index = compare(capture(candidate, events));
+                REQUIRE(index == 0);
+                CHECK(baseline.Header().outcome == candidate.Header().outcome);
+                CHECK(baseline.Records()[*index].node == Node(200));
+                CHECK(candidate.Records()[*index].node == alternative.id);
+            }
+            SECTION("cancelled evaluation has no first record") {
+                CHECK(compare(capture(candidate, {}, true)) == 0);
+                CHECK(candidate.Records().empty());
+            }
+            SECTION("different owner generation with identical operations has no record mismatch") {
+                ++fixture.binding.schemaGeneration;
+                auto replacement = BlackboardInstance::Create(fixture.binding, fixture.schema);
+                REQUIRE(replacement.HasValue());
+                fixture.blackboard = std::move(replacement).Value();
+                CHECK_FALSE(compare(capture(candidate, {})));
+            }
+        }
+
+        TEST_CASE("Decision traces retain an initially terminal HSM leaf after its path closes", "[ai][decision-graph-runtime][trace]") {
+            Fixture fixture;
+            auto source = TerminalMachine(1, DecisionStateTerminal::Failed);
+            auto &machine = std::get<StateMachineAssetDescriptor>(source.body);
+            machine.initial = Node(2);
+            machine.states.front().parent = machine.initial;
+            machine.states.push_back({.id = machine.initial, .initialChild = Node(1), .source = Location()});
+            const std::array sources{source};
+            auto instance = fixture.Instance(fixture.Compile(sources, 1));
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            DecisionStepTrace trace;
+            REQUIRE(instance->StepWithTrace({1, fixture.binding, snapshot.Value(), {}}, trace).Value() == AiTaskState::Failed);
+            REQUIRE(trace.Records().size() == 1);
+            const auto &record = trace.Records().front();
+            CHECK(record.kind == DecisionStepRecordKind::StateMachineStep);
+            CHECK(record.node == Node(1));
+            CHECK(record.state == AiTaskState::Failed);
+            CHECK(record.task == source.executionTask);
+            CHECK(record.handle.IsValid());
+            CHECK(record.transitionCount == 0);
+            CheckTraceReplay(sources, trace, fixture.probe.tasks);
         }
 
         TEST_CASE("HSM chain trace overflow preserves all independent call outcomes", "[ai][decision-graph-runtime][trace]") {
@@ -97,6 +210,71 @@ namespace Horo::AI {
             CHECK(fixture.probe.cleanups == 1);
         }
 
+        TEST_CASE("Decision diagnostics locate condition and service callback errors", "[ai][decision-graph-runtime]") {
+            Fixture fixture;
+            std::array registrations{Registration(fixture.probe), Registration(fixture.probe, 502), Registration(fixture.probe, 503)};
+            registrations[1].contract.role = DecisionNodeRole::Condition;
+            registrations[2].contract.role = DecisionNodeRole::Service;
+            auto generation = DecisionNodeGeneration::Capture(registrations, fixture.admission);
+            REQUIRE(generation.HasValue());
+            fixture.providers = std::move(generation).Value();
+            auto condition = TreeNode(2, DecisionControlKind::Condition);
+            condition.kind = BehaviorTreeNodeKind::Decorator;
+            condition.type = MakeIdentity<BehaviorTreeNodeTypeId>(502);
+            condition.minimumChildren = condition.maximumChildren = 1;
+            auto service = TreeNode(4, DecisionControlKind::Service);
+            service.kind = BehaviorTreeNodeKind::Service;
+            service.type = MakeIdentity<BehaviorTreeNodeTypeId>(503);
+            service.control.intervalTicks = 2;
+            auto attached = Edge(3, 2, 4);
+            attached.kind = BehaviorTreeEdgeKind::ServiceAttachment;
+            const std::array sources{Tree(1, {TreeNode(1, DecisionControlKind::Root), condition, TreeNode(3, DecisionControlKind::Task), service},
+                                          {Edge(1, 1, 2), Edge(2, 2, 3), attached})};
+            const auto plan = fixture.Compile(sources, 1);
+            auto instance = fixture.Instance(plan);
+            const auto snapshot = fixture.blackboard->Snapshot().Value();
+            const auto error = MakeError(AIErrors::CapabilityUnavailable, "Behavior provider failed.");
+            const bool failService = GENERATE(false, true);
+            (failService ? fixture.probe.serviceFailure : fixture.probe.conditionFailure) = error;
+            AiWorkBudget budget{plan->MaximumDecisionWorkUnits().value()};
+            std::optional<DecisionProviderFailure> failure;
+            const auto step = instance->StepBudgeted({1, fixture.binding, snapshot, {}}, budget, &failure);
+            REQUIRE(step.HasError());
+            CHECK(step.ErrorValue().code.Value() == error.code.Value());
+            REQUIRE(failure);
+            CHECK(failure->asset == Graph(1));
+            CHECK(failure->node == Node(failService ? 4 : 2));
+            CHECK(failure->error.message == error.message);
+            CHECK(fixture.probe.starts == 0);
+        }
+
+        TEST_CASE("Nested HSM action failures identify the authored provider in budgeted decision diagnostics",
+                  "[ai][decision-graph-runtime]") {
+            Fixture fixture;
+            auto machine = TransitionChain(2);
+            auto &state = std::get<StateMachineAssetDescriptor>(machine.body).states[2];
+            state.entry = MakeIdentity<TaskId>(6001);
+            state.entryProvider = StateMachineProviderAction{{.id = Node(500), .type = Type(501), .source = Location()}, {}};
+            const std::array sources{CallTree(1, 2, DecisionPlanKind::StateMachine), machine};
+            const auto plan = fixture.Compile(sources, 1);
+            auto instance = fixture.Instance(plan);
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            const auto error = MakeError(AIErrors::CapabilityUnavailable, "Entry provider failed.");
+            fixture.probe.startOutcome = Result<AiTaskState>::Failure(error);
+            AiWorkBudget budget{plan->MaximumDecisionWorkUnits().value()};
+            std::optional<DecisionProviderFailure> failure;
+            const auto step = instance->StepBudgeted({1, fixture.binding, snapshot.Value(), {}}, budget, &failure);
+            REQUIRE(step.HasError());
+            REQUIRE(failure.has_value());
+            CHECK(failure->asset == Graph(2));
+            CHECK(failure->node == Node(500));
+            CHECK(failure->error.code.Value() == error.code.Value());
+            CHECK(failure->error.message == error.message);
+            CHECK(fixture.probe.starts == 1);
+            CHECK(fixture.probe.cleanups == 1);
+        }
+
         TEST_CASE("BT to HSM to BT executes real independent parallel call occurrences across committed ticks",
                   "[ai][decision-graph-runtime]") {
             Fixture fixture;
@@ -116,6 +294,153 @@ namespace Horo::AI {
             CHECK(fixture.Step(*instance, 3) == AiTaskState::Succeeded);
             CHECK(fixture.probe.resumes == 2);
             CHECK(fixture.probe.cleanups == 2);
+        }
+
+        TEST_CASE("Decision breakpoints see a completed sibling only on its actual visit", "[ai][decision-graph-runtime][trace]") {
+            Fixture fixture;
+            const std::array registrations{Registration(fixture.probe), Registration(fixture.probe, 502, true)};
+            auto generation = DecisionNodeGeneration::Capture(registrations, fixture.admission);
+            REQUIRE(generation.HasValue());
+            fixture.providers = std::move(generation).Value();
+            auto composite = TreeNode(2, DecisionControlKind::Parallel);
+            composite.control.kind = GENERATE(DecisionControlKind::Sequence, DecisionControlKind::Parallel);
+            composite.pins.back().cardinality = BehaviorTreePinCardinality::Multiple;
+            auto immediate = TreeNode(3, DecisionControlKind::Task);
+            immediate.type = MakeIdentity<BehaviorTreeNodeTypeId>(502);
+            const std::array sources{Tree(1, {TreeNode(1, DecisionControlKind::Root), composite, immediate,
+                                              TreeNode(4, DecisionControlKind::Task)},
+                                          {Edge(1, 1, 2), Edge(2, 2, 3), Edge(3, 2, 4, 1)})};
+            auto instance = fixture.Instance(fixture.Compile(sources, 1));
+            const auto snapshot = fixture.blackboard->Snapshot().Value();
+            DecisionStepTrace trace;
+            REQUIRE(instance->StepWithTrace({1, fixture.binding, snapshot, {}}, trace).Value() == AiTaskState::Running);
+            const auto first = std::ranges::find(trace.Records(), Node(3), &DecisionStepRecord::node);
+            REQUIRE(first != trace.Records().end());
+            CHECK(first->state == AiTaskState::Succeeded);
+
+            REQUIRE(instance->StepWithTrace({2, fixture.binding, snapshot, {}}, trace).Value() == AiTaskState::Succeeded);
+            CHECK(std::ranges::find(trace.Records(), Node(3), &DecisionStepRecord::node) == trace.Records().end());
+            const auto resumed = std::ranges::find(trace.Records(), Node(4), &DecisionStepRecord::node);
+            REQUIRE(resumed != trace.Records().end());
+            CHECK(resumed->state == AiTaskState::Succeeded);
+            CHECK(fixture.probe.starts == 2);
+            CHECK(fixture.probe.resumes == 1);
+        }
+
+        TEST_CASE("Decision traces retain a superseded selector task only in its cancellation tick",
+                  "[ai][decision-graph-runtime][trace]") {
+            Fixture fixture;
+            fixture.probe.succeedTick = 3;
+            fixture.probe.condition = false;
+            std::array registrations{Registration(fixture.probe), Registration(fixture.probe, 502)};
+            registrations[1].contract.role = DecisionNodeRole::Condition;
+            auto generation = DecisionNodeGeneration::Capture(registrations, fixture.admission);
+            REQUIRE(generation.HasValue());
+            fixture.providers = std::move(generation).Value();
+
+            auto selector = TreeNode(2, DecisionControlKind::Selector);
+            selector.kind = BehaviorTreeNodeKind::Composite;
+            selector.minimumChildren = selector.maximumChildren = 2;
+            selector.pins.back().cardinality = BehaviorTreePinCardinality::Multiple;
+            auto condition = TreeNode(3, DecisionControlKind::Condition);
+            condition.kind = BehaviorTreeNodeKind::Decorator;
+            condition.type = MakeIdentity<BehaviorTreeNodeTypeId>(502);
+            condition.minimumChildren = condition.maximumChildren = 1;
+            condition.control.abortMode = BehaviorTreeAbortMode::LowerPriority;
+            const std::array sources{Tree(1,
+                                          {TreeNode(1, DecisionControlKind::Root), selector, condition,
+                                           TreeNode(4, DecisionControlKind::Task), TreeNode(5, DecisionControlKind::Task)},
+                                          {Edge(1, 1, 2), Edge(2, 2, 3), Edge(3, 3, 4), Edge(4, 2, 5, 1)})};
+            auto instance = fixture.Instance(fixture.Compile(sources, 1));
+            const auto snapshot = fixture.blackboard->Snapshot().Value();
+            DecisionStepTrace trace;
+            REQUIRE(instance->StepWithTrace({1, fixture.binding, snapshot, {}}, trace).Value() == AiTaskState::Running);
+            REQUIRE(fixture.probe.tasks.size() == 1);
+            const auto original = fixture.probe.tasks.front();
+            fixture.probe.condition = true;
+            REQUIRE(instance->StepWithTrace({2, fixture.binding, snapshot, {}}, trace).Value() == AiTaskState::Running);
+            REQUIRE(fixture.probe.abortedTasks == std::vector{original});
+            const auto retired = std::ranges::find(trace.Records(), original, &DecisionStepRecord::handle);
+            REQUIRE(retired != trace.Records().end());
+            CHECK(retired->node == Node(5));
+            CHECK(retired->state == AiTaskState::Cancelled);
+            REQUIRE(instance->StepWithTrace({3, fixture.binding, snapshot, {}}, trace).Value() == AiTaskState::Succeeded);
+            CHECK(std::ranges::find(trace.Records(), original, &DecisionStepRecord::handle) == trace.Records().end());
+        }
+
+        TEST_CASE("A yielded loop traces its completed task only in the owning decision tick", "[ai][decision-graph-runtime][trace]") {
+            Fixture fixture;
+            fixture.probe.succeedTick = 1;
+            auto timer = TreeNode(2, DecisionControlKind::TimeLimit);
+            timer.kind = BehaviorTreeNodeKind::Decorator;
+            timer.minimumChildren = timer.maximumChildren = 1;
+            timer.control.durationTicks = GENERATE(1U, 2U);
+            auto loop = TreeNode(3, DecisionControlKind::Loop);
+            loop.kind = BehaviorTreeNodeKind::Decorator;
+            loop.minimumChildren = loop.maximumChildren = 1;
+            loop.control.iterations = 2;
+            const std::array sources{Tree(1, {TreeNode(1, DecisionControlKind::Root), timer, loop, TreeNode(4, DecisionControlKind::Task)},
+                                          {Edge(1, 1, 2), Edge(2, 2, 3), Edge(3, 3, 4)})};
+            auto instance = fixture.Instance(fixture.Compile(sources, 1));
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            DecisionStepTrace trace;
+            REQUIRE(instance->StepWithTrace({1, fixture.binding, snapshot.Value(), {}}, trace).Value() == AiTaskState::Running);
+            REQUIRE(fixture.probe.tasks.size() == 1);
+            const auto task = std::ranges::find(trace.Records(), Node(4), &DecisionStepRecord::node);
+            REQUIRE(task != trace.Records().end());
+            CHECK(task->handle == fixture.probe.tasks.front());
+            CHECK(task->state == AiTaskState::Succeeded);
+            CHECK_FALSE(fixture.probe.continuation.IsCurrent());
+            CHECK(instance->NextFixedWakeTick() == 2);
+
+            const auto next = instance->StepWithTrace({2, fixture.binding, snapshot.Value(), {}}, trace);
+            REQUIRE(next.HasValue());
+            const auto second = std::ranges::find(trace.Records(), Node(4), &DecisionStepRecord::node);
+            if (timer.control.durationTicks == 1) {
+                CHECK(next.Value() == AiTaskState::Failed);
+                CHECK(second == trace.Records().end());
+                CHECK(fixture.probe.tasks.size() == 1);
+            } else {
+                CHECK(next.Value() == AiTaskState::Succeeded);
+                REQUIRE(fixture.probe.tasks.size() == 2);
+                REQUIRE(second != trace.Records().end());
+                CHECK(second->handle == fixture.probe.tasks.back());
+                CHECK(second->handle != fixture.probe.tasks.front());
+            }
+        }
+
+        TEST_CASE("A repeated tree call advances its nested state machine generation once per iteration",
+                  "[ai][decision-graph-runtime][trace]") {
+            Fixture fixture;
+            auto loop = TreeNode(2, DecisionControlKind::Loop);
+            loop.kind = BehaviorTreeNodeKind::Decorator;
+            loop.minimumChildren = 1;
+            loop.maximumChildren = 1;
+            loop.control.iterations = 2;
+            auto call = TreeNode(3, DecisionControlKind::Subplan);
+            call.call = DecisionSubplanCall{Graph(2), DecisionPlanKind::BehaviorTree, {1, 1}};
+            const std::array sources{Tree(1, {TreeNode(1, DecisionControlKind::Root), loop, call}, {Edge(1, 1, 2), Edge(2, 2, 3)}),
+                                     CallTree(2, 3, DecisionPlanKind::StateMachine), TerminalMachine(3)};
+            auto binding = fixture.RuntimeBinding();
+            binding.firstTaskGeneration = std::numeric_limits<std::uint32_t>::max() - 1;
+            auto instance = DecisionGraphInstance::Create(fixture.Compile(sources, 1), fixture.providers, binding);
+            REQUIRE(instance.HasValue());
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            DecisionStepTrace trace;
+            for (std::uint32_t iteration = 0; iteration < 2; ++iteration) {
+                const auto step = instance.Value()->StepWithTrace({iteration + 1, fixture.binding, snapshot.Value(), {}}, trace);
+                REQUIRE(step.HasValue());
+                CHECK(step.Value() == (iteration == 0 ? AiTaskState::Running : AiTaskState::Succeeded));
+                const auto records = trace.Records();
+                const auto machine = std::ranges::find_if(records, [](const auto &record) {
+                    return record.kind == DecisionStepRecordKind::StateMachineStep;
+                });
+                REQUIRE(machine != records.end());
+                CHECK(machine->occurrence.graph == Graph(3));
+                CHECK(machine->handle.slot.generation == binding.firstTaskGeneration + iteration);
+            }
         }
 
         TEST_CASE("Composed decision wakes include the active descendant and expire after retirement", "[ai][decision-graph-runtime]") {
@@ -458,6 +783,103 @@ namespace Horo::AI {
                 CHECK(fixture.probe.aborts == 1);
                 CHECK(fixture.probe.cleanups == 1);
             }
+        }
+
+        TEST_CASE("HSM subplan callbacks cannot publish after cancellation or blackboard retirement",
+                  "[ai][decision-graph-runtime][state-machine]") {
+            struct Adapter final : StateMachineActions {
+                CancellationSource *cancelOnEntry{};
+                CancellationSource *cancelOnUpdate{};
+                BlackboardInstance *retireOnUpdate{};
+                unsigned updates{};
+                unsigned cancellations{};
+
+                bool SupportsSubplans() const noexcept override {
+                    return true;
+                }
+
+                Result<void> Invoke(const StateMachineActionInvocation &) noexcept override {
+                    return Result<void>::Success();
+                }
+
+                Result<void> EnterState(const StateMachineStateInvocation &) noexcept override {
+                    if (cancelOnEntry)
+                        cancelOnEntry->RequestCancellation();
+                    return Result<void>::Success();
+                }
+
+                Result<AiTaskState> UpdateState(const StateMachineStateInvocation &) noexcept override {
+                    ++updates;
+                    if (cancelOnUpdate)
+                        cancelOnUpdate->RequestCancellation();
+                    if (retireOnUpdate)
+                        static_cast<void>(retireOnUpdate->TeardownAtBlackboardSync());
+                    return Result<AiTaskState>::Success(AiTaskState::Running);
+                }
+
+                void CancelState(DecisionNodeId, AiTaskCancellationReason) noexcept override {
+                    ++cancellations;
+                }
+            };
+
+            Fixture fixture;
+            const std::array sources{CallingMachine(1, 2, DecisionPlanKind::BehaviorTree), TaskTree(2)};
+            const auto plan = fixture.Compile(sources, 1);
+            const auto root = std::ranges::find(plan->Graphs(), plan->Root(), &DecisionCompiledGraph::asset);
+            REQUIRE(root != plan->Graphs().end());
+            const auto machine = std::get<std::shared_ptr<const CookedStateMachinePlan>>(root->execution);
+            auto instance = StateMachineInstance::Create(machine, fixture.binding, fixture.RuntimeBinding().operation);
+            REQUIRE(instance.HasValue());
+            const auto snapshot = fixture.blackboard->Snapshot();
+            REQUIRE(snapshot.HasValue());
+            Adapter adapter;
+            SECTION("entry cancellation releases the unpublished child") {
+                adapter.cancelOnEntry = &fixture.cancellation;
+                REQUIRE(instance.Value()->Step(1, fixture.binding, snapshot.Value(), {}, &adapter).HasError());
+                REQUIRE(instance.Value()->TerminalResult());
+                CHECK(instance.Value()->TerminalResult()->state == AiTaskState::Cancelled);
+                CHECK(adapter.updates == 0);
+            }
+            SECTION("the last running child cancels the operation") {
+                adapter.cancelOnUpdate = &fixture.cancellation;
+                REQUIRE(instance.Value()->Step(1, fixture.binding, snapshot.Value(), {}, &adapter).HasError());
+                REQUIRE(instance.Value()->TerminalResult());
+                CHECK(instance.Value()->TerminalResult()->state == AiTaskState::Cancelled);
+                CHECK(adapter.updates == 1);
+            }
+            SECTION("the last running child retires the snapshot") {
+                adapter.retireOnUpdate = fixture.blackboard.get();
+                TestSupport::ExpectError(instance.Value()->Step(1, fixture.binding, snapshot.Value(), {}, &adapter),
+                                         AIErrors::BlackboardInstanceStale);
+                CHECK(adapter.updates == 1);
+            }
+            SECTION("retirement without a subplan adapter preserves the child for cleanup on retry") {
+                REQUIRE(instance.Value()->Step(1, fixture.binding, snapshot.Value(), {}, &adapter).HasValue());
+                const bool cancelled = GENERATE(true, false);
+                if (cancelled)
+                    fixture.cancellation.RequestCancellation();
+                else
+                    REQUIRE(fixture.blackboard->TeardownAtBlackboardSync().HasValue());
+
+                TestSupport::ExpectError(instance.Value()->Step(2, fixture.binding, snapshot.Value()), AIErrors::TaskContextInvalid);
+                CHECK(instance.Value()->ActiveState() == Node(1));
+                CHECK_FALSE(instance.Value()->TerminalResult());
+                CHECK(adapter.cancellations == 0);
+
+                const auto retried = instance.Value()->Step(2, fixture.binding, snapshot.Value(), {}, &adapter);
+                if (cancelled) {
+                    REQUIRE(retried.HasValue());
+                    CHECK(retried.Value().disposition == StateMachineStepDisposition::Terminal);
+                } else {
+                    TestSupport::ExpectError(retried, AIErrors::BlackboardInstanceStale);
+                }
+                REQUIRE(instance.Value()->TerminalResult());
+                CHECK(instance.Value()->TerminalResult()->state == (cancelled ? AiTaskState::Cancelled : AiTaskState::Failed));
+                CHECK(adapter.updates == 1);
+            }
+            CHECK(adapter.cancellations == 1);
+            CHECK_FALSE(instance.Value()->ActiveState().IsValid());
+            CHECK(instance.Value()->CommittedTransitions().empty());
         }
 
         TEST_CASE("HSM normal exit cancels a running child before invoking its actual exit provider", "[ai][decision-graph-runtime]") {

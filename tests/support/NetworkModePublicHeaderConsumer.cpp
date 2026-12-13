@@ -1,5 +1,7 @@
 #include "Horo/Network/AdmissionProtection.h"
 #include "Horo/Network/InboundMessageDispatcher.h"
+#include "Horo/Network/InterestPolicy.h"
+#include "Horo/Network/LocalCorrectionPresentation.h"
 #include "Horo/Network/NetworkAdmissionController.h"
 #include "Horo/Network/NetworkAuthoredScenePage.h"
 #include "Horo/Network/NetworkInitialStateStream.h"
@@ -7,15 +9,30 @@
 #include "Horo/Network/NetworkObjectMapping.h"
 #include "Horo/Network/NetworkPrefabLifecycle.h"
 #include "Horo/Network/NetworkWorldBinding.h"
+#include "Horo/Network/RemotePresentationBuffer.h"
+#include "Horo/Network/ReplicationDormancy.h"
 #include "Horo/Network/ReplicationInboundApply.h"
+#include "Horo/Network/ReplicationInspection.h"
+#include "Horo/Network/ReplicationInterest.h"
+#include "Horo/Network/ReplicationScheduler.h"
 #include "Horo/Network/ReplicationSnapshotHistory.h"
 #include "Horo/Network/ReplicationStateCapture.h"
 #include "Horo/Network/ReplicationStateCodec.h"
+#include "Horo/Network/ReplicationWorldBudget.h"
 #include "Horo/Network/RpcGameplayDispatch.h"
 #include "Horo/Network/SceneReplicationApplyOwner.h"
 #include "Horo/Network/SceneReplicationCommitSource.h"
+#include "Horo/Network/SpatialInterest.h"
 
 #include <type_traits>
+
+static_assert(std::is_same_v<decltype(&Horo::Network::NetworkModeComposition::CurrentClientOwnership),
+                             decltype(&Horo::Network::NetworkModeComposition::InitialClientOwnership)>);
+static_assert(std::is_trivially_copyable_v<Horo::Network::ReplicationOwnershipTransfer>);
+static_assert(std::is_same_v<decltype(&Horo::Network::RpcGameplayDispatch::TransferOwnershipAtSafePoint),
+                             Horo::Result<Horo::Network::ReplicationRoleBinding> (Horo::Network::RpcGameplayDispatch::*)(
+                                 const Horo::Network::ReplicationWorldWorkRequest &, const Horo::Network::ReplicationOwnershipTransfer &,
+                                 std::uint64_t)>);
 
 namespace {
     template <typename Dispatcher>

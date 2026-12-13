@@ -5,6 +5,16 @@
 #include <algorithm>
 
 namespace Horo::Audio::Backend {
+    /** @copydoc AudioCallbackViolation::DeadlineObservation */
+    std::optional<AudioCallbackEvent> AudioCallbackViolation::DeadlineObservation() const noexcept {
+        if (kind != AudioCallbackViolationKind::Deadline || !budgetNanoseconds || observedNanoseconds <= budgetNanoseconds)
+            return std::nullopt;
+        const AudioCallbackEvent event{epoch, sampleFrame, startedAt, AudioCallbackFault{AudioCallbackFaultCode::DeadlineExceeded}};
+        if (!ValidateAudioCallbackEvent(event, epoch, startedAt.clockDomain))
+            return std::nullopt;
+        return event;
+    }
+
     /** @copydoc AudioCallbackWatchdog::Configure */
     void AudioCallbackWatchdog::Configure(const std::uint64_t deadlineNanoseconds,
                                           const std::uint64_t minimumFramesBetweenRecords) noexcept {
@@ -30,7 +40,7 @@ namespace Horo::Audio::Backend {
             dropped_.fetch_add(1, std::memory_order_relaxed);
             return;
         }
-        records_[write % Capacity] = {activeEpoch_, activeFrame_, kind, observedNanoseconds, deadlineNanoseconds_};
+        records_[write % Capacity] = {activeEpoch_, activeFrame_, kind, observedNanoseconds, deadlineNanoseconds_, activeStart_};
         lastRecordedFrame_[index] = activeFrame_;
         recorded_[index] = true;
         write_.store(write + 1, std::memory_order_release);
@@ -45,8 +55,9 @@ namespace Horo::Audio::Backend {
 
     /** @copydoc AudioCallbackWatchdog::ObserveDuration */
     void AudioCallbackWatchdog::ObserveDuration(const AudioDeviceEpoch &epoch, const std::uint64_t sampleFrame,
-                                                const std::uint64_t elapsedNanoseconds) noexcept {
+                                                const std::uint64_t elapsedNanoseconds, const AudioMonotonicTimestamp startedAt) noexcept {
 #if !defined(NDEBUG)
+        activeStart_ = startedAt;
         activeEpoch_ = epoch;
         activeFrame_ = sampleFrame;
         latestDurationNanoseconds_.store(elapsedNanoseconds, std::memory_order_relaxed);
@@ -57,6 +68,7 @@ namespace Horo::Audio::Backend {
         static_cast<void>(epoch);
         static_cast<void>(sampleFrame);
         static_cast<void>(elapsedNanoseconds);
+        static_cast<void>(startedAt);
 #endif
     }
 
@@ -65,6 +77,7 @@ namespace Horo::Audio::Backend {
 #if defined(NDEBUG)
         return port.process(port.context, invocation);
 #else
+        activeStart_ = invocation.startedAt;
         activeEpoch_ = invocation.epoch;
         activeFrame_ = invocation.sampleFrame;
         const Safety::AudioCallbackSafetyScope scope(this, &AudioCallbackWatchdog::RecordAttempt);
@@ -72,7 +85,7 @@ namespace Horo::Audio::Backend {
         const RenderResult result = port.process(port.context, invocation);
         const auto end = std::chrono::steady_clock::now();
         if (const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count(); elapsed > 0)
-            ObserveDuration(invocation.epoch, invocation.sampleFrame, static_cast<std::uint64_t>(elapsed));
+            ObserveDuration(invocation.epoch, invocation.sampleFrame, static_cast<std::uint64_t>(elapsed), invocation.startedAt);
         return result;
 #endif
     }
@@ -82,6 +95,7 @@ namespace Horo::Audio::Backend {
 #if defined(NDEBUG)
         return port.process(port.context, invocation);
 #else
+        activeStart_ = invocation.startedAt;
         activeEpoch_ = invocation.epoch;
         activeFrame_ = invocation.sampleFrame;
         const Safety::AudioCallbackSafetyScope scope(this, &AudioCallbackWatchdog::RecordAttempt);

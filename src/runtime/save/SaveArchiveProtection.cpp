@@ -4,7 +4,7 @@
 #include "Horo/Runtime/Save/SaveErrors.h"
 
 #include <algorithm>
-#include <memory>
+#include <new>
 #include <utility>
 
 namespace Horo::Runtime {
@@ -41,6 +41,36 @@ namespace Horo::Runtime {
                    capabilities.minimumNonceBytes <= capabilities.maximumNonceBytes &&
                    capabilities.maximumNonceBytes <= limits.maximumNonceBytes && capabilities.maximumSealedBytes != 0;
         }
+
+        [[nodiscard]] Result<SaveProtectionCapabilities> CheckProvider(SaveArchiveProtectionProvider *provider,
+                                                                       const SaveProtectionIdentity &identity,
+                                                                       const SaveProtectionLimits &limits) {
+            if (provider == nullptr)
+                return Result<SaveProtectionCapabilities>::Failure(MakeError(SaveErrors::ProtectionUnavailable));
+            const Log::ScopedDiagnosticSuppression suppressProviderDiagnostics;
+            if (provider->Id() != identity.providerId)
+                return Result<SaveProtectionCapabilities>::Failure(MakeError(SaveErrors::ProtectionUnsupported));
+            const auto capabilities = provider->Capabilities();
+            if (!ValidCapabilities(capabilities, limits))
+                return Result<SaveProtectionCapabilities>::Failure(MakeError(SaveErrors::ProtectionUnsupported));
+            return Result<SaveProtectionCapabilities>::Success(capabilities);
+        }
+
+        template <typename Callback> [[nodiscard]] auto InvokeProvider(Callback &&callback) {
+            const Log::ScopedDiagnosticSuppression suppressProviderDiagnostics;
+            using Outcome = decltype(callback());
+            try {
+                auto result = callback();
+                if (result.HasError())
+                    return Outcome::Failure(MakeError(SafeProviderError(result.ErrorValue())));
+                return result;
+            } catch (const std::bad_alloc &) {
+                return Outcome::Failure(MakeError(SaveErrors::ArchiveAllocationFailed));
+            } catch (...) {
+                // Only safe engine-owned diagnostics may escape a foreign provider.
+                return Outcome::Failure(MakeError(SaveErrors::ProtectionUnavailable));
+            }
+        }
     }  // namespace
 
     /** @copydoc ProtectSaveArchive */
@@ -50,20 +80,16 @@ namespace Horo::Runtime {
         if (!ValidLimits(limits, associatedData) || !Nonzero(identity.providerId) || !Nonzero(identity.keyReference) || plaintext.empty() ||
             plaintext.size() > limits.maximumArchiveBytes)
             return Result<SaveProtectedArchive>::Failure(MakeError(SaveErrors::ProtectionInvalid));
-        if (provider == nullptr)
-            return Result<SaveProtectedArchive>::Failure(MakeError(SaveErrors::ProtectionUnavailable));
-        if (provider->Id() != identity.providerId)
-            return Result<SaveProtectedArchive>::Failure(MakeError(SaveErrors::ProtectionUnsupported));
-        const auto capabilities = provider->Capabilities();
-        if (!ValidCapabilities(capabilities, limits))
-            return Result<SaveProtectedArchive>::Failure(MakeError(SaveErrors::ProtectionUnsupported));
+        const auto checked = CheckProvider(provider, identity, limits);
+        if (checked.HasError())
+            return Result<SaveProtectedArchive>::Failure(checked.ErrorValue());
+        const auto &capabilities = checked.Value();
 
-        auto sealed = [&] {
-            const Log::ScopedDiagnosticSuppression suppressProviderDiagnostics;
+        auto sealed = InvokeProvider([&] {
             return provider->Seal(identity.keyReference, associatedData, plaintext);
-        }();
+        });
         if (sealed.HasError())
-            return Result<SaveProtectedArchive>::Failure(MakeError(SafeProviderError(sealed.ErrorValue())));
+            return Result<SaveProtectedArchive>::Failure(sealed.ErrorValue());
         auto result = std::move(sealed).Value();
         if (result.identity.providerId != identity.providerId || result.identity.keyReference != identity.keyReference ||
             result.nonce.size() < capabilities.minimumNonceBytes || result.nonce.size() > capabilities.maximumNonceBytes ||
@@ -78,42 +104,38 @@ namespace Horo::Runtime {
                                                            const SaveProtectionIdentity &expectedIdentity,
                                                            const std::span<const std::byte> associatedData,
                                                            SaveArchiveProtectionProvider *provider, const SaveArchiveReader &reader,
-                                                           const SaveProtectionLimits &limits) {
+                                                           const SaveProtectionLimits &limits, const SaveSignatureAdmission &signature) {
         if (!ValidLimits(limits, associatedData) || !Nonzero(expectedIdentity.providerId) || !Nonzero(expectedIdentity.keyReference) ||
             archive.nonce.empty() || archive.nonce.size() > limits.maximumNonceBytes || archive.sealedBytes.empty() ||
             archive.sealedBytes.size() > limits.maximumArchiveBytes)
             return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::ProtectionInvalid));
         if (archive.identity.providerId != expectedIdentity.providerId || archive.identity.keyReference != expectedIdentity.keyReference)
             return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::ProtectionUnsupported));
-        if (provider == nullptr)
-            return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::ProtectionUnavailable));
-        if (provider->Id() != expectedIdentity.providerId)
-            return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::ProtectionUnsupported));
-        const auto capabilities = provider->Capabilities();
-        if (!ValidCapabilities(capabilities, limits))
-            return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::ProtectionUnsupported));
+        const auto checked = CheckProvider(provider, expectedIdentity, limits);
+        if (checked.HasError())
+            return Result<ValidatedSaveArchive>::Failure(checked.ErrorValue());
+        const auto &capabilities = checked.Value();
         if (archive.nonce.size() < capabilities.minimumNonceBytes || archive.nonce.size() > capabilities.maximumNonceBytes ||
             archive.sealedBytes.size() > capabilities.maximumSealedBytes)
             return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::ProtectionInvalid));
 
         // Open is the only producer of plaintext. Its contract requires full tag/AAD verification first.
-        auto plaintext = [&] {
-            const Log::ScopedDiagnosticSuppression suppressProviderDiagnostics;
+        auto plaintext = InvokeProvider([&] {
             return provider->Open(archive, associatedData);
-        }();
+        });
         if (plaintext.HasError())
-            return Result<ValidatedSaveArchive>::Failure(MakeError(SafeProviderError(plaintext.ErrorValue())));
+            return Result<ValidatedSaveArchive>::Failure(plaintext.ErrorValue());
         if (plaintext.Value().empty() || plaintext.Value().size() > limits.maximumArchiveBytes)
             return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::ProtectionInvalid));
-        auto owned = std::make_shared<const std::vector<std::byte>>(std::move(plaintext).Value());
-        return reader.Read(std::move(owned));
+        return signature.Admit(std::move(plaintext).Value(), reader, limits.maximumArchiveBytes);
     }
 
     /** @copydoc AdmitUnencryptedLocalSaveArchive */
     Result<ValidatedSaveArchive> AdmitUnencryptedLocalSaveArchive(std::vector<std::byte> archive, const SaveProtectionPolicy policy,
-                                                                  const SaveArchiveReader &reader) {
+                                                                  const SaveArchiveReader &reader,
+                                                                  const SaveSignatureAdmission &signature) {
         if (policy != SaveProtectionPolicy::UnencryptedLocal)
             return Result<ValidatedSaveArchive>::Failure(MakeError(SaveErrors::ProtectionRequired));
-        return reader.Read(std::make_shared<const std::vector<std::byte>>(std::move(archive)));
+        return signature.Admit(std::move(archive), reader, SaveArchiveReaderLimits{}.maximumArchiveBytes);
     }
 }  // namespace Horo::Runtime

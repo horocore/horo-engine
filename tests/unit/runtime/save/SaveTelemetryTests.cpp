@@ -941,6 +941,95 @@ TEST_CASE("Save retained summary bounds malformed oversized and missing inputs w
     REQUIRE(summary.Value().second.find("\"missing_sources\":1") != std::string::npos);
 }
 
+TEST_CASE("Save retained summary resumes after an oversized record and admits exactly 4096 bytes", "[save][telemetry][summary][bounded]") {
+    Session session;
+    REQUIRE(session.host);
+    const auto path = session.directory / "mixed.jsonl";
+    const std::string row =
+        R"({"category":"runtime.save.stage","fields":{"stage":"queue","outcome":"succeeded","duration_ns":1,"bytes":3,"retries":0,"dropped_work":0,"queue_depth":2}})";
+    {
+        std::ofstream output{path, std::ios::binary};
+        output << row << std::string(4097 - row.size(), ' ') << '\n'
+               << row << std::string(4096 - row.size(), ' ') << '\n'
+               << row << '\n'
+               << row;
+        REQUIRE(output.good());
+    }
+    const auto summary = SummarizeSaveTelemetry(std::array{path});
+    REQUIRE(summary.HasValue());
+    const auto &content = summary.Value().second;
+    CHECK(content.find("\"truncated\":true") != std::string::npos);
+    CHECK(content.find("\"observations\":2") != std::string::npos);
+    CHECK(content.find("\"inspected_rows\":3") != std::string::npos);
+    CHECK(content.find("\"invalid_rows\":1") != std::string::npos);
+    CHECK(content.find("\"bytes\":6") != std::string::npos);
+}
+
+TEST_CASE("Save retained summary rejects ambiguous and deeply nested rows before aggregation", "[save][telemetry][summary][bounded]") {
+    Session session;
+    REQUIRE(session.host);
+    const auto path = session.directory / "ambiguous.jsonl";
+    {
+        std::ofstream output{path, std::ios::binary};
+        const auto append = [&](const std::string &prefix, const std::string &suffix) {
+            output
+                << '{' << prefix
+                << R"("category":"runtime.save.stage","fields":{"stage":"queue","outcome":"succeeded","duration_ns":1,"bytes":3,"retries":0,"dropped_work":0,"queue_depth":2}})"
+                << suffix << '\n';
+        };
+        append(R"("categ\u006fry":"private",)", "");
+        append(R"("context":)" + std::string(65, '[') + std::string(65, ']') + ",", "");
+        append("", std::string{"\0private", 8});
+        append("", "");
+        REQUIRE(output.good());
+    }
+    const auto summary = SummarizeSaveTelemetry(std::array{path});
+    REQUIRE(summary.HasValue());
+    const auto &content = summary.Value().second;
+    CHECK(content.find("\"observations\":1") != std::string::npos);
+    CHECK(content.find("\"invalid_rows\":3") != std::string::npos);
+    CHECK(content.find("private") == std::string::npos);
+}
+
+TEST_CASE("Save retained summary reports sources skipped at an exact row boundary", "[save][telemetry][summary][bounded]") {
+    Session session;
+    REQUIRE(session.host);
+    const auto path = session.directory / "full.jsonl";
+    {
+        std::ofstream output{path};
+        for (std::size_t row = 0; row < 2048; ++row)
+            output << "{}\n";
+        REQUIRE(output.good());
+    }
+    const auto complete = SummarizeSaveTelemetry(std::array{path});
+    REQUIRE(complete.HasValue());
+    CHECK(complete.Value().second.find("\"truncated\":false") != std::string::npos);
+    const auto partial = SummarizeSaveTelemetry(std::array{path, session.directory / "skipped.jsonl"});
+    REQUIRE(partial.HasValue());
+    CHECK(partial.Value().second.find("\"truncated\":true") != std::string::npos);
+    CHECK(partial.Value().second.find("\"missing_sources\":0") != std::string::npos);
+}
+
+TEST_CASE("Save retained summary charges discarded bytes to the export budget", "[save][telemetry][summary][bounded]") {
+    Session session;
+    REQUIRE(session.host);
+    const auto path = session.directory / "huge.jsonl";
+    {
+        std::ofstream output{path, std::ios::binary};
+        const std::string block(8192, 'x');
+        for (std::size_t chunk = 0; chunk < 1024; ++chunk)
+            output << block;
+        output << "\n{}\n";
+        REQUIRE(output.good());
+    }
+    const auto summary = SummarizeSaveTelemetry(std::array{path, session.directory / "skipped.jsonl"});
+    REQUIRE(summary.HasValue());
+    const auto &content = summary.Value().second;
+    CHECK(content.find("\"truncated\":true") != std::string::npos);
+    CHECK(content.find("\"inspected_rows\":0") != std::string::npos);
+    CHECK(content.find("\"missing_sources\":0") != std::string::npos);
+}
+
 TEST_CASE("Unregistered or disabled Save observations do not bind context or change results", "[save][telemetry][disabled]") {
     Log::Logger::Shutdown();
     Log::LogContext ambient{"ordinary", "preserved"};
@@ -949,10 +1038,20 @@ TEST_CASE("Unregistered or disabled Save observations do not bind context or cha
     SaveStageObservation observation{SaveTelemetryStage::Capture, 99};
     REQUIRE_FALSE(observation.IsActive());
     REQUIRE_FALSE(Log::CaptureLogContext().IsIsolationBoundary());
-    const auto result = ObserveSaveStage(SaveTelemetryStage::Encode, 99, [] {
-        return Result<void>::Success();
-    });
-    REQUIRE(result.HasValue());
+    Tests::AllocationProbe::Measurement cost;
+    bool succeeded = true;
+    {
+        Tests::AllocationProbe::ScopedMeasurement measurement;
+        for (std::size_t attempt = 0; attempt < 1024; ++attempt) {
+            const auto result = ObserveSaveStage(SaveTelemetryStage::Encode, 99, [] {
+                return Result<void>::Success();
+            });
+            succeeded &= result.HasValue();
+        }
+        cost = measurement.Snapshot();
+    }
+    REQUIRE(succeeded);
+    CHECK(cost.requests == 0);
 }
 
 TEST_CASE("Save safe lineage survives retained platform request completion under private ambient context",

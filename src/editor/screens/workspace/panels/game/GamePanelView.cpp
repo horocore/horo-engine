@@ -3,6 +3,7 @@
 #include "Horo/Editor/EditorUiComponents.h"
 
 #include <algorithm>
+#include <cmath>
 #include <imgui.h>
 
 namespace Horo::Editor {
@@ -36,26 +37,39 @@ namespace Horo::Editor {
                     result.action = choice;
             }
 
+            if (frame.aiPolicy && (frame.state == EditorPlayState::Playing || frame.state == EditorPlayState::Paused))
+                DrawGameAiPolicy(*frame.aiPolicy, context);
+
             const auto inspection =
                 agentInspection.Draw(frame.agentHistory, frame.debug,
-                                     frame.canRequestDecisionAction && std::holds_alternative<std::monostate>(result.action), context);
+                                     frame.canRequestDecisionAction && std::holds_alternative<std::monostate>(result.action), context,
+                                     frame.decisionReload);
             result.visibleAgent = inspection.visibleAgent;
             if (inspection.action)
                 result.action = *inspection.action;
+            else if (inspection.reload)
+                result.action = *inspection.reload;
             return result;
         }
 
         /** @brief Draws the current Play error or centered placeholder inside the viewport area. */
         void DrawUnavailable(const ImVec2 &origin, const ImVec2 &size, const GamePanelFrame &frame,
                              const GameInspectionDrawContext &context) {
+            const float available = std::min(size.x, ImGui::GetContentRegionAvail().x);
+            if (available <= 1.0F || size.y <= 0.0F)
+                return;
             const auto fallback = GameViewportPlaceholder(frame.source);
             const std::string_view message =
                 frame.playError.empty() ? kGameTextScope.Text(context.localization, fallback) : frame.playError;
-            const auto *end = message.data() + message.size();
-            const auto extent = ImGui::CalcTextSize(message.data(), end);
-            ImGui::SetCursorScreenPos(
-                ImVec2(origin.x + std::max(0.0F, (size.x - extent.x) * 0.5F), origin.y + std::max(0.0F, (size.y - extent.y) * 0.5F)));
-            ImGui::TextUnformatted(message.data(), end);
+            const auto extent = [&] {
+                Theme::ScopedTextStyle text{context.fonts.sans, Theme::TextPx::Body(), Theme::FontPx::Sans};
+                const float wrap = std::max(1.0F, std::floor(available) - 1.0F);
+                return ImGui::CalcTextSize(message.data(), message.data() + message.size(), false, wrap);
+            }();
+            // Preserve the measured line breaks after the shared control reserves its wrap margin.
+            const float width = std::min(available, extent.x + 2.0F);
+            ImGui::SetCursorScreenPos(ImVec2(origin.x + (available - width) * 0.5F, origin.y + std::max(0.0F, (size.y - extent.y) * 0.5F)));
+            Ui::WrappedText(width, message, Theme::Text(), context.fonts);
         }
 
         /** @brief Publishes the area left by the overlays and draws the admitted logical viewport binding. */
@@ -73,9 +87,15 @@ namespace Horo::Editor {
                                                              .hasTexture = image.textureId != 0});
                 if (route == GameViewportImageRoute::SelectedXr ||
                     (route == GameViewportImageRoute::NeedsReadyRenderer && viewport->IsReady())) {
-                    ImGui::GetWindowDrawList()->AddImage(static_cast<ImTextureID>(image.textureId), origin,
-                                                         ImVec2(origin.x + size.x, origin.y + size.y), ImVec2(image.u0, image.v0),
-                                                         ImVec2(image.u1, image.v1));
+                    auto &draw = *ImGui::GetWindowDrawList();
+                    const ImVec2 end{origin.x + size.x, origin.y + size.y};
+                    draw.AddImage(static_cast<ImTextureID>(image.textureId), origin, end, ImVec2(image.u0, image.v0),
+                                  ImVec2(image.u1, image.v1));
+                    if (frame.captions.preview && frame.captions.draw) {
+                        draw.PushClipRect(origin, end, true);
+                        frame.captions.draw(draw, origin, size, context.fonts, *frame.captions.preview);
+                        draw.PopClipRect();
+                    }
                     return;
                 }
             }

@@ -290,6 +290,14 @@ namespace Horo::Network {
         [[nodiscard]] Result<ReplicationInitialOwnership> InitialClientOwnership(Runtime::SceneRuntimeId scene,
                                                                                  NetworkSessionGeneration session,
                                                                                  NetworkObjectId object) const;
+        /** @brief Reads the last confirmed client projection on an active negotiated ownership lane.
+         * @param scene Exact active replica Scene.
+         * @param session Exact bound world occurrence.
+         * @param object Exact live identity in the acknowledged roster.
+         * @return Projected role evidence, never authority to submit commands. Pending during a handoff. */
+        [[nodiscard]] Result<ReplicationInitialOwnership> CurrentClientOwnership(Runtime::SceneRuntimeId scene,
+                                                                                 NetworkSessionGeneration session,
+                                                                                 NetworkObjectId object) const;
 
     private:
         friend struct NetworkModeHostAccess;

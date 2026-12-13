@@ -159,6 +159,51 @@ namespace Horo::Character {
             return {};
         }
 
+        /** @brief Only active sweep hits with a captured semantic mapping require complete provenance. */
+        std::string SweepSurfaceProperty(const Recipe &input) {
+            const auto descriptor = GeneratedDescriptor(input);
+            const CharacterSweepProbeRequest request{.controller = {descriptor.sceneGeneration, descriptor.characterWorld, {0, 1}},
+                                                     .sceneGeneration = descriptor.sceneGeneration,
+                                                     .characterWorld = descriptor.characterWorld,
+                                                     .physicsWorld = descriptor.physicsWorld,
+                                                     .capsule = descriptor.capsule,
+                                                     .maximumDistanceMeters = 1.0F,
+                                                     .collisionProfile = descriptor.collisionProfile,
+                                                     .queryChannel = descriptor.queryChannel};
+            CharacterSweepProbeResult result;
+            result.hitCount = 1 + input.words[1] % MaximumCharacterSweepHits;
+            for (std::uint32_t index{}; index < result.hitCount; ++index)
+                result.hits[index].shape = Physics::ShapeHandle{descriptor.physicsWorld, {index, 1}};
+            auto &surface = result.hits[result.hitCount - 1].surface.emplace();
+            surface.surface = Physics::SurfaceMaterialId::FromBytes({1});
+            surface.catalogRevision = 1ULL + input.words[2];
+            surface.mappingGeneration = 1ULL + input.words[3];
+            surface.catalogFingerprint.bytes[input.words[4] % surface.catalogFingerprint.bytes.size()] = 1;
+            if (ValidateCharacterSweepProbeResult(result, request).HasError())
+                return "generated sweep rejected";
+            switch (input.words[0] % 4) {
+                case 0:
+                    surface.surface = {};
+                    break;
+                case 1:
+                    surface.catalogRevision = 0;
+                    break;
+                case 2:
+                    surface.mappingGeneration = 0;
+                    break;
+                default:
+                    surface.catalogFingerprint = {};
+                    break;
+            }
+            const auto invalid = ValidateCharacterSweepProbeResult(result, request);
+            if (invalid.HasValue() || invalid.ErrorValue().code.Value() != CharacterErrors::DescriptorInvalid.code.Value())
+                return "malformed sweep surface typed rejection";
+            --result.hitCount;
+            if (ValidateCharacterSweepProbeResult(result, request).HasError())
+                return "inactive sweep surface inspected";
+            return {};
+        }
+
         std::string SnapshotProperty(const Recipe &input) {
             const auto descriptor = GeneratedDescriptor(input);
             CharacterLocomotionSnapshot snapshot;
@@ -227,6 +272,10 @@ namespace Horo::Character {
 
     TEST_CASE("Generated Character components reject durable schema skew", "[physics][character][character-property][fuzz]") {
         PropertyTest::Corpus("component-schema", ComponentProperty);
+    }
+
+    TEST_CASE("Generated Character sweeps validate active surface evidence", "[physics][character][character-property][sweep][fuzz]") {
+        PropertyTest::Corpus("sweep-surface", SweepSurfaceProperty);
     }
 
     TEST_CASE("Generated Character snapshots reject mixed publication state", "[physics][character][character-property][fuzz]") {

@@ -176,6 +176,9 @@ namespace Horo::Assets {
         /** @brief True if this importer supports creating a meta sidecar. */
         bool supportsMetaSidecar{true};
 
+        /** @brief Checks an import route for lowercase ASCII letters, digits, hyphens and underscores without a dot. */
+        [[nodiscard]] static bool IsValidSourceExtension(std::string_view extension) noexcept;
+
         /** @brief Returns true when this contribution handles the given extension. */
         [[nodiscard]] bool HandlesExtension(std::string_view extension) const noexcept;
     };

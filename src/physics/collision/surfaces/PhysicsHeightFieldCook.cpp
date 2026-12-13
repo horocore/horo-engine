@@ -89,19 +89,29 @@ namespace Horo::Physics {
         [[nodiscard]] bool ValidScale(const Math::Vec3 origin, const float spacingX, const float spacingZ,
                                       const float sampleScaleY) noexcept {
             return Math::IsFinite(origin) && std::isfinite(spacingX) && spacingX > 0.0F && std::isfinite(spacingZ) && spacingZ > 0.0F &&
-                   std::isfinite(sampleScaleY) && sampleScaleY > 0.0F &&
-                   std::isfinite(static_cast<float>(static_cast<double>(origin.x) + spacingX)) &&
-                   std::isfinite(static_cast<float>(static_cast<double>(origin.z) + spacingZ));
+                   std::isfinite(sampleScaleY) && sampleScaleY > 0.0F;
+        }
+
+        /** @brief Validates the binary32 coordinates of every cell edge, including interior rounding ties. */
+        [[nodiscard]] Result<float> AxisMaximum(const float origin, const float spacing, const std::uint32_t count, const char axis) {
+            float previous = origin;
+            for (std::uint32_t index = 1; index < count; ++index) {
+                const double coordinate = static_cast<double>(origin) + static_cast<double>(index) * spacing;
+                if (coordinate > std::numeric_limits<float>::max() || static_cast<float>(coordinate) <= previous)
+                    return Failure<float>(PhysicsErrors::ShapeCookSourceInvalid,
+                                          std::format("Heightfield {} coordinate {} overflows or collapses a cell.", axis, index));
+                previous = static_cast<float>(coordinate);
+            }
+            return Result<float>::Success(previous);
         }
 
         Result<Math::Aabb> ComputeBounds(const HeightFieldGridView &grid, const CancellationToken *cancellation) {
-            const auto maximumX =
-                static_cast<float>(static_cast<double>(grid.origin.x) + static_cast<double>(grid.width - 1U) * grid.spacingX);
-            const auto maximumZ =
-                static_cast<float>(static_cast<double>(grid.origin.z) + static_cast<double>(grid.height - 1U) * grid.spacingZ);
-            if (!std::isfinite(maximumX) || !std::isfinite(maximumZ) || maximumX <= grid.origin.x || maximumZ <= grid.origin.z)
-                return Failure<Math::Aabb>(PhysicsErrors::ShapeCookSourceInvalid,
-                                           "Heightfield tile horizontal extent is not representable.");
+            const auto maximumX = AxisMaximum(grid.origin.x, grid.spacingX, grid.width, 'X');
+            if (maximumX.HasError())
+                return Result<Math::Aabb>::Failure(maximumX.ErrorValue());
+            const auto maximumZ = AxisMaximum(grid.origin.z, grid.spacingZ, grid.height, 'Z');
+            if (maximumZ.HasError())
+                return Result<Math::Aabb>::Failure(maximumZ.ErrorValue());
             float minimumY = std::numeric_limits<float>::infinity();
             float maximumY = -std::numeric_limits<float>::infinity();
             for (std::size_t index = 0; index < grid.samples.size(); ++index) {
@@ -111,14 +121,15 @@ namespace Horo::Physics {
                 const float sample = grid.samples[index];
                 if (!std::isfinite(sample))
                     return Failure<Math::Aabb>(PhysicsErrors::ShapeCookSourceInvalid, "Heightfield tile contains a non-finite sample.");
-                const auto y = static_cast<float>(static_cast<double>(grid.origin.y) + static_cast<double>(sample) * grid.sampleScaleY);
-                if (!std::isfinite(y))
+                const double height = static_cast<double>(grid.origin.y) + static_cast<double>(sample) * grid.sampleScaleY;
+                if (std::abs(height) > std::numeric_limits<float>::max())
                     return Failure<Math::Aabb>(PhysicsErrors::ShapeCookSourceInvalid, "Heightfield tile height is not representable.");
+                const auto y = static_cast<float>(height);
                 minimumY = std::min(minimumY, y);
                 maximumY = std::max(maximumY, y);
             }
             return Result<Math::Aabb>::Success(
-                {.minimum = {grid.origin.x, minimumY, grid.origin.z}, .maximum = {maximumX, maximumY, maximumZ}});
+                {.minimum = {grid.origin.x, minimumY, grid.origin.z}, .maximum = {maximumX.Value(), maximumY, maximumZ.Value()}});
         }
 
         Result<void> ValidateMappings(const std::span<const std::uint8_t> holes, const std::span<const PhysicsMaterialSlotId> materials,
@@ -174,8 +185,11 @@ namespace Horo::Physics {
             auto bounds = ComputeBounds({request.width, request.height, request.origin, request.spacingX, request.spacingZ,
                                          request.sampleScaleY, request.samples},
                                         &cancellation);
-            if (bounds.HasError())
-                return Result<Math::Aabb>::Failure(bounds.ErrorValue());
+            if (bounds.HasError()) {
+                auto error = std::move(bounds).ErrorValue();
+                error.message = Context(request, error.message);
+                return Result<Math::Aabb>::Failure(std::move(error));
+            }
             return bounds;
         }
 

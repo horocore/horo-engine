@@ -151,6 +151,11 @@ namespace Horo::Runtime {
          * @return Success or typed invalid/busy/lifecycle error.
          */
         [[nodiscard]] Result<void> Request(OperationId operation, SaveRuntimeGeneration generation);
+        /** @brief Samples an existing quiescence budget without invoking capture while owner evidence is unready.
+         * @param operation Exact pending request. @return Success while pending, or a typed request, clock or deadline error.
+         * @post Expiration applies the same failure policy as capture and never restarts the original deadline.
+         */
+        [[nodiscard]] Result<void> CheckQuiescenceDeadline(OperationId operation);
         /** @brief Checks all authorities and captures once at the current declared owner safe point.
          * @param phase Must be CommitDeferredLifecycleChanges. @param generation Exact current incarnation.
          * @param provenance Current coherent epoch/source revision, matching generation and registry.
@@ -201,6 +206,7 @@ namespace Horo::Runtime {
                                                                 std::optional<Error> error = {}) const;
         void ApplyFailure(SaveBarrierReason reason);
         void MeasureElapsed();
+        [[nodiscard]] bool QuiescenceExpired();
 
         std::uint64_t authority_{};
         Clock *clock_{};

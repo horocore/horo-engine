@@ -129,6 +129,23 @@ TEST_CASE("Real session and tick-alignment producers publish generation-fenced d
     REQUIRE(debugger.Publish(Source, 100));
     REQUIRE(debugger.Snapshot().connections.records[0].peerSessionGeneration == 7);
     REQUIRE_FALSE(debugger.Snapshot().connections.records[0].gameplayAdmitted);
+    CHECK_FALSE(debugger.Snapshot().connections.records[0].protocol.IsValid());
+    HandshakeSelection agreed;
+    agreed.connection = MakeConnectionHandle();
+    agreed.sessionGeneration = NetworkOperationGeneration::Create(7).Value();
+    agreed.protocol = ProtocolId::Create(27).Value();
+    agreed.version = {1, 4};
+    agreed.schemaFingerprint = 42;
+    agreed.transport.capabilityRevision = 1;
+    agreed.transport.admittedDelivery[static_cast<std::size_t>(DeliveryPolicy::ReliableOrdered)] = true;
+    agreed.transport.channelCount = 2;
+    agreed.transport.maximumMessageBytes = 1024;
+    REQUIRE(session.AcceptNegotiation(agreed, 2).HasValue());
+    REQUIRE(debugger.Publish(Source, 100));
+    const auto negotiated = debugger.Snapshot().connections.records[1];
+    CHECK(negotiated.protocol == agreed.protocol);
+    CHECK(negotiated.version == agreed.version);
+    CHECK_FALSE(negotiated.gameplayAdmitted);
     auto mapperResult =
         NetworkTickAlignment::Create(MakeConnectionHandle(), NetworkOperationGeneration::Create(7).Value(), {8, 2, 3}, &debugger);
     REQUIRE(mapperResult.HasValue());
@@ -174,7 +191,12 @@ TEST_CASE("Real loopback measurements reach the application projection without s
     REQUIRE(live.snapshot.provider == NetworkDiagnosticProvider::Deterministic);
     REQUIRE(service.Request(source, live.snapshot.revision, NetworkCaptureAction::Clear));
     REQUIRE(service.Publish(source));
-    REQUIRE(service.Query().snapshot.capture.size == 0);
+    const auto cleared = service.Query().snapshot;
+    REQUIRE(cleared.capture.size == 0);
+    CHECK(cleared.lastClearRevision == cleared.revision);
+    CHECK(live.snapshot.lastClearRevision == 0);
+    REQUIRE(service.Publish(source));
+    CHECK(service.Query().snapshot.lastClearRevision == cleared.revision);
     service.Producer().Detach();
     REQUIRE(service.Begin(9, 5, true, NetworkDiagnosticProvider::Deterministic));
     REQUIRE(
@@ -182,9 +204,120 @@ TEST_CASE("Real loopback measurements reach the application projection without s
     REQUIRE(transport.Advance(3, events).Value() == 1);
     REQUIRE(service.Publish(service.Producer().Source()));
     REQUIRE(service.Query().snapshot.connections.size == 0);
+    CHECK(service.Query().snapshot.lastClearRevision == 0);
     REQUIRE_FALSE(service.Request(source, live.snapshot.revision, NetworkCaptureAction::Pause));
     service.Producer().Detach();
     REQUIRE(service.Query().state == Application::NetworkDebuggerState::Detached);
     (void)transport.Shutdown();
     REQUIRE(metrics.Close());
+}
+
+TEST_CASE("A delayed measurement cannot roll back a live debugger publication", "[network][debugger][metrics]") {
+    NetworkDebugger debugger;
+    REQUIRE(debugger.Begin(Source, true));
+    NetworkMetrics metrics{Source.session, true};
+    REQUIRE(metrics.Publish());
+    const auto early = metrics.Snapshot();
+    REQUIRE(metrics.RecordMessage(NetworkMetricDirection::Sent, NetworkMetricCategory::Transport, 95));
+    REQUIRE(metrics.Publish());
+    const auto latest = metrics.Snapshot();
+    REQUIRE(debugger.Publish(Source, 100, &latest));
+    CHECK_FALSE(debugger.Publish(Source, 101, &early));
+    CHECK(debugger.Snapshot().metrics.bytes[0][0] == 95);
+}
+
+TEST_CASE("Traffic windows exclude duplicate publications, saturated counters and replacement owners", "[network][debugger][metrics]") {
+    NetworkDebugger debugger;
+    REQUIRE(debugger.Begin(Source, true));
+    NetworkMetrics metrics{Source.session, true};
+    REQUIRE(metrics.SetQueueDepth(NetworkMetricQueue::Outbound, 0));
+    REQUIRE(metrics.SetActiveConnections(0));
+    REQUIRE(metrics.Publish());
+    auto sample = metrics.Snapshot();
+    CHECK(sample.queueObserved[1]);
+    CHECK_FALSE(sample.queueObserved[0]);
+    CHECK(sample.activeConnectionsObserved);
+    REQUIRE(debugger.Publish(Source, 10, &sample));
+    REQUIRE(debugger.Publish(Source, 20, &sample));
+    CHECK(debugger.Snapshot().metricNanoseconds == 10);
+    CHECK(debugger.Snapshot().traffic.elapsedNanoseconds == 0);
+    REQUIRE(metrics.RecordMessage(NetworkMetricDirection::Sent, NetworkMetricCategory::Transport, 95));
+    REQUIRE(metrics.RecordMessage(NetworkMetricDirection::Received, NetworkMetricCategory::Transport, 43));
+    REQUIRE(metrics.RecordMessage(NetworkMetricDirection::Sent, NetworkMetricCategory::Rpc, 30));
+    REQUIRE(metrics.Publish());
+    sample = metrics.Snapshot();
+    REQUIRE(debugger.Publish(Source, 50, &sample));
+    const auto window = debugger.Snapshot().traffic;
+    CHECK(window.elapsedNanoseconds == 40);
+    CHECK(window.sentBytes == 95);
+    CHECK(window.receivedBytes == 43);
+    REQUIRE(debugger.Publish(Source, 60));
+    CHECK(debugger.Snapshot().metricNanoseconds == 50);
+    ++sample.revision;
+    REQUIRE(debugger.Publish(Source, 60, &sample));
+    CHECK(debugger.Snapshot().traffic.sentBytes == 0);
+    CHECK(debugger.Snapshot().traffic.elapsedNanoseconds == 10);
+    ++sample.revision;
+    sample.saturated = true;
+    REQUIRE(debugger.Publish(Source, 70, &sample));
+    CHECK(debugger.Snapshot().traffic.elapsedNanoseconds == 0);
+    REQUIRE(debugger.Begin({1, 3, 3, 5}, true));
+    CHECK_FALSE(debugger.Publish(debugger.Source(), 80, &sample));
+    CHECK(debugger.Snapshot().metricNanoseconds == 0);
+}
+
+TEST_CASE("Capture commands cannot freshen obsolete metrics", "[network][debugger][metrics]") {
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(7, 8, true));
+    const auto source = service.Producer().Source();
+    NetworkMetrics metrics{source.session, true};
+    REQUIRE(metrics.Publish());
+    const auto measured = metrics.Snapshot();
+    REQUIRE(service.Producer().Publish(source, 1, &measured));
+    REQUIRE(service.Publish(source, &measured));
+    CHECK(service.Query().state == Application::NetworkDebuggerState::Live);
+    CHECK_FALSE(service.Query().metricsFresh);
+    REQUIRE(metrics.Publish());
+    const auto next = metrics.Snapshot();
+    REQUIRE(service.Publish(source, &next));
+    CHECK(service.Query().metricsFresh);
+}
+
+TEST_CASE("A resumed network clock cannot report measured prediction timing until a fresh sample", "[network][debugger][producer]") {
+    NetworkDebugger debugger;
+    REQUIRE(debugger.Begin(Source, true));
+    const auto connection = MakeConnectionHandle();
+    const auto session = NetworkOperationGeneration::Create(7).Value();
+    auto mapper = NetworkTickAlignment::Create(connection, session, {8, 2, 3}, &debugger).Value();
+    REQUIRE(mapper.Observe({connection, session, 1, 1, 0, 100, 2}).HasValue());
+    REQUIRE(mapper.Advance(1).HasValue());
+    SECTION("Game pause") {
+        REQUIRE(mapper.Pause().HasValue());
+        REQUIRE(mapper.Resume().HasValue());
+    }
+    SECTION("Platform suspension") {
+        REQUIRE(mapper.Suspend().HasValue());
+        REQUIRE(mapper.ResumeFromSuspend().HasValue());
+    }
+    const auto resumed = mapper.Advance(2).Value();
+    CHECK(resumed.hasMapping);
+    CHECK(resumed.retainedSamples == 0);
+    REQUIRE(debugger.Publish(Source, 1));
+    const auto pending = debugger.Snapshot().prediction.records[1];
+    CHECK(pending.localTick == 2);
+    CHECK_FALSE(pending.hasMapping);
+    REQUIRE(mapper.Observe({connection, session, resumed.clockEpoch, 2, 2, 104, 2}).HasValue());
+    REQUIRE(mapper.Advance(3).HasValue());
+    REQUIRE(debugger.Publish(Source, 2));
+    const auto fresh = debugger.Snapshot().prediction.records[2];
+    CHECK(fresh.hasMapping);
+    CHECK_FALSE(fresh.stale);
+    CHECK(fresh.sampleAgeTicks == 1);
+    REQUIRE(mapper.Advance(4).HasValue());
+    REQUIRE(mapper.Advance(5).HasValue());
+    REQUIRE(debugger.Publish(Source, 3));
+    const auto stale = debugger.Snapshot().prediction.records[4];
+    CHECK(stale.hasMapping);
+    CHECK(stale.stale);
+    CHECK(stale.sampleAgeTicks == 3);
 }

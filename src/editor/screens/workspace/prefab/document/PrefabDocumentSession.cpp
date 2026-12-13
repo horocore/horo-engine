@@ -314,17 +314,19 @@ namespace Horo::Editor {
     }
 
     /** @copydoc PrefabDocumentSession::CaptureExternalInspection */
-    PrefabExternalInspection PrefabDocumentSession::CaptureExternalInspection() const {
-        return {root_,   path_,   {owner_, identity_.instance, revision_},  accepted_,
-                source_, limits_, conflict_ ? externalComparison_ : nullptr};
+    PrefabExternalInspection PrefabDocumentSession::CaptureExternalInspection() {
+        return {root_, path_, {owner_, identity_.instance, revision_}, accepted_, source_, limits_,
+                conflict_ ? externalComparison_ : nullptr, ++externalObservation_};
     }
 
     /** @copydoc PrefabDocumentSession::ObserveExternal */
     bool PrefabDocumentSession::ObserveExternal(const PrefabExternalInspection &request,
                                                 std::shared_ptr<const PrefabExternalComparison> comparison) {
         if (Admit(request.fence).HasError() || request.accepted != accepted_ || request.draft != source_ ||
-            request.limits.Policy() != limits_.Policy())
+            request.limits.Policy() != limits_.Policy() || request.observation != externalObservation_)
             return false;
+        // A completed inspection is consumed even if the disk is unchanged.
+        ++externalObservation_;
         if (externalComparison_ && externalComparison_ == comparison)
             return false;
         if (!conflict_ && !comparison)
@@ -350,6 +352,7 @@ namespace Horo::Editor {
     Result<void> PrefabDocumentSession::InspectExternal() {
         if (auto admitted = Admit({owner_, identity_.instance, revision_}); admitted.HasError())
             return admitted;
+        ++externalObservation_;
         auto capture = Assets::CaptureAssetSource(root_, path_, Prefab::PrefabHardLimits::SourceDocumentBytes);
         if (capture.HasError()) {
             conflict_ = true;

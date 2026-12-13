@@ -270,6 +270,27 @@ namespace Horo::AI {
             CHECK(plan->BindingsForNode(MakeIdentity<DecisionNodeId>(999)).empty());
         }
 
+        TEST_CASE("Decision asset bounds combined authored and provider requirements per node", "[unit][ai][decision_asset]") {
+            const auto schema = Schema(7, 1,
+                                       {Key(10, BlackboardValueKind::Boolean, Scalar(BlackboardScalarValue{false})),
+                                        Key(20, BlackboardValueKind::Boolean, Scalar(BlackboardScalarValue{true}))});
+            const auto asset = Asset(100, 7, {Node(1, 101, {Requirement(10, BlackboardValueKind::Boolean)})});
+            const std::array descriptors{
+                Descriptor(101, 501, DecisionDescriptorSourceKind::Package, {Requirement(20, BlackboardValueKind::Boolean)})};
+            const std::array schemas{schema};
+            auto limits = DecisionAssetValidationLimits{};
+            limits.maximumRequirementsPerNode = 2;
+            const auto exact = DecisionAssetCompiler::Compile(asset, {}, descriptors, schemas, limits);
+            REQUIRE(exact.HasValue());
+            REQUIRE(exact.Value().IsValid());
+
+            limits.maximumRequirementsPerNode = 1;
+            const auto exceeded = DecisionAssetCompiler::Compile(asset, {}, descriptors, schemas, limits);
+            REQUIRE(exceeded.HasValue());
+            CHECK_FALSE(exceeded.Value().IsValid());
+            CHECK(HasCode(exceeded.Value().validation, AIErrors::DecisionAssetLimitExceeded));
+        }
+
         TEST_CASE("Decision asset validation reports missing and ambiguous descriptors with source locations",
                   "[unit][ai][decision_asset]") {
             const auto schema = Schema(7, 1, {Key(10, BlackboardValueKind::Boolean, Scalar(BlackboardScalarValue{false}))});

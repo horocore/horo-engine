@@ -28,9 +28,9 @@ namespace Horo::Runtime {
         return Result<void>::Success();
     }
 
-    /** @copydoc RuntimeSceneService::CommitReplicaTransformBatch */
-    Result<void> RuntimeSceneService::CommitReplicaTransformBatch(const RuntimeSceneView &expected, const SceneCommandBuffer &commands,
-                                                                  const RuntimeDispatchEvidence &evidence) {
+    /** @copydoc RuntimeSceneService::ValidateReplicaPresentation */
+    Result<void> RuntimeSceneService::ValidateReplicaPresentation(const RuntimeSceneView &expected,
+                                                                  const RuntimeDispatchEvidence &evidence) const {
         RuntimeDispatchFacts facts;
         if (evidence.Read(replicaTransformDispatch_, RuntimePhase::CommitDeferredLifecycleChanges, facts) != RuntimeDispatchStatus::Valid)
             return Result<void>::Failure(MakeError(SceneErrors::InvalidCandidate));
@@ -40,6 +40,14 @@ namespace Horo::Runtime {
             return Result<void>::Failure(MakeError(SceneErrors::StaleView));
         if (mutatingLifecycle_ || transition_ != TransitionKind::None || structuralCommands_ || preparation_)
             return Result<void>::Failure(MakeError(SceneErrors::OperationInProgress));
+        return Result<void>::Success();
+    }
+
+    /** @copydoc RuntimeSceneService::CommitReplicaTransformBatch */
+    Result<void> RuntimeSceneService::CommitReplicaTransformBatch(const RuntimeSceneView &expected, const SceneCommandBuffer &commands,
+                                                                  const RuntimeDispatchEvidence &evidence) {
+        if (const auto admitted = ValidateReplicaPresentation(expected, evidence); admitted.HasError())
+            return admitted;
         const auto admittedTransform = [](const auto &command) {
             const auto *transform = std::get_if<SceneCommandBuffer::SetLocalTransformCommand>(&command);
             return transform && transform->admission.has_value();

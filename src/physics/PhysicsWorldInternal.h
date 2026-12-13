@@ -69,14 +69,7 @@ namespace Horo::Physics {
 
         [[nodiscard]] Result<std::shared_ptr<const PhysicsQueryBatchCompletion>> Poll() {
             std::lock_guard lock(terminalMutex);
-            // access_ is an immutable, non-null admission pin from QueueQueryBatch.
-            // Poll reads only its cancellation token, never the owner-thread-only world
-            // pointer/flags. The terminal lock arbitrates revocation and completion;
-            // committed results never change.
-            if (!terminal && access_->revocation.IsCancellationRequested()) {
-                failureCode = revokedCode_;
-                terminal = true;
-            }
+            (void)IsTerminalLocked();
             if (failureCode)
                 return Result<std::shared_ptr<const PhysicsQueryBatchCompletion>>::Failure(MakeError(*failureCode));
             if (failure)
@@ -90,7 +83,7 @@ namespace Horo::Physics {
 
         [[nodiscard]] bool Fail(Error error) {
             std::lock_guard lock(terminalMutex);
-            if (terminal)
+            if (IsTerminalLocked())
                 return false;
             failure = std::move(error);
             terminal = true;
@@ -99,7 +92,7 @@ namespace Horo::Physics {
 
         [[nodiscard]] bool FailCode(const ErrorCodeDescriptor &code) noexcept {
             std::lock_guard lock(terminalMutex);
-            if (terminal)
+            if (IsTerminalLocked())
                 return false;
             failureCode = &code;
             terminal = true;
@@ -108,13 +101,8 @@ namespace Horo::Physics {
 
         [[nodiscard]] bool Complete(std::shared_ptr<const PhysicsQueryBatchCompletion> value) noexcept {
             std::lock_guard lock(terminalMutex);
-            if (terminal)
+            if (IsTerminalLocked())
                 return false;
-            if (access_->revocation.IsCancellationRequested()) {
-                failureCode = revokedCode_;
-                terminal = true;
-                return false;
-            }
             // This lock is the publication point: a prior Cancel wins and discards all
             // prepared hits.
             completion = std::move(value);
@@ -122,17 +110,28 @@ namespace Horo::Physics {
             return true;
         }
 
-        [[nodiscard]] bool IsTerminal() const noexcept {
+        [[nodiscard]] bool IsTerminal() noexcept {
             std::lock_guard lock(terminalMutex);
-            return terminal;
+            return IsTerminalLocked();
         }
 
     private:
+        /** @brief Observe the immutable admission token under terminalMutex before any terminal decision.
+         * Workers never read the owner-thread world pointer or flags. Once committed, an outcome cannot change.
+         */
+        [[nodiscard]] bool IsTerminalLocked() noexcept {
+            if (!terminal && access_->revocation.IsCancellationRequested()) {
+                failureCode = revokedCode_;
+                terminal = true;
+            }
+            return terminal;
+        }
+
         const ErrorCodeDescriptor *const cancelledCode_{&PhysicsErrors::QueryCancelled};
         const ErrorCodeDescriptor *const revokedCode_{&PhysicsErrors::CapabilityRevoked};
         std::vector<PhysicsQueryCommand> commands_;
         std::shared_ptr<PhysicsQueryEventCapabilityState> access_;
-        mutable std::mutex terminalMutex;
+        std::mutex terminalMutex;
         bool terminal{};
         const ErrorCodeDescriptor *failureCode{};
         std::optional<Error> failure;
@@ -293,19 +292,30 @@ namespace Horo::Physics {
     /** @brief Owns one candidate's settings/native state and unregisters its
      * identity before releasing the runtime lease. */
     struct PhysicsWorld::Impl final {
-        Impl(std::shared_ptr<PhysicsRuntime::Impl> runtimeOwner, const PhysicsWorldSettings &worldSettings)
-            : runtime(std::move(runtimeOwner)), settings(worldSettings), commands(worldSettings.Values().budgets.maximumCommands),
-              sourceOrder(worldSettings.Values().budgets.maximumCommands), queryEvents(worldSettings) {
+        Impl(std::shared_ptr<PhysicsRuntime::Impl> runtimeOwner, const PhysicsWorldSettings &worldSettings,
+             const PhysicsWorldSimulationBinding &binding, Detail::CanonicalWorldHandle replayCandidate = {})
+            : runtime(std::move(runtimeOwner)), settings(worldSettings), simulation(binding),
+              surfaceFingerprint(PhysicsSurfaceWorldFingerprint(simulation.surfaces)), commands(settings.Values().budgets.maximumCommands),
+              sourceOrder(settings.Values().budgets.maximumCommands), queryEvents(settings),
+              borrowedReplay(replayCandidate.value != nullptr) {
+            native = replayCandidate;
             containment.quarantined.reserve(worldSettings.Values().world.capacity.maximumBodies);
             containment.retiredCommands.reserve(worldSettings.Values().budgets.maximumCommands);
-            runtime->identities.push_back(&identity);
+            if (!borrowedReplay)
+                runtime->identities.push_back(&identity);
         }
 
         Impl(const Impl &) = delete;
         Impl &operator=(const Impl &) = delete;
 
         ~Impl() {
-            Retire(PhysicsWorldLifecycleCause::ProcessShutdown);
+            if (!borrowedReplay)
+                Retire(PhysicsWorldLifecycleCause::ProcessShutdown);
+        }
+
+        /** @brief Owner-thread admission for direct solver access after the affinity and Null checks. */
+        [[nodiscard]] bool HasIdleSolver() const noexcept {
+            return state == PhysicsWorldState::ActiveSolver && runtime->state == PhysicsRuntimeState::Ready && !stepping;
         }
 
         void Retire(const PhysicsWorldLifecycleCause cause) noexcept {
@@ -327,6 +337,7 @@ namespace Horo::Physics {
             commandCount = 0;
             containment.retiredCommands.clear();
             queryEvents.events.Reset();
+            jointBreaks.clear();
             statistics.pendingCommands = 0;
             std::erase(runtime->identities, &identity);
             runtime->ReleaseNativeWhenIdle();
@@ -426,6 +437,7 @@ namespace Horo::Physics {
             commandOrderDirty = false;
             stepping = false;
             queryEvents.events.Reset();
+            jointBreaks.clear();
             publication.Reset();
             statistics = {};
             diagnostics.lastFailure.reset();
@@ -458,16 +470,17 @@ namespace Horo::Physics {
 
         [[nodiscard]] Result<void> Reinitialize() {
             using enum PhysicsWorldState;
+            ClearForReset();
             Detail::DestroyCanonicalWorld(native);
             native = {};
-            ClearForReset();
             if (runtime->mode == PhysicsRuntimeMode::Null) {
                 state = PreparedNull;
                 return Result<void>::Success();
             }
 
             try {
-                const Result<Detail::CanonicalWorldHandle> created = Detail::CreateCanonicalWorld(runtime->native, settings);
+                const auto created =
+                    Detail::CreateCanonicalWorld(runtime->native, settings, Detail::CanonicalFailurePoint::None, simulation);
                 if (created.HasError()) {
                     state = Failed;
                     diagnostics.lastFailure = created.ErrorValue();
@@ -509,8 +522,8 @@ namespace Horo::Physics {
         std::shared_ptr<PhysicsRuntime::Impl> runtime;
         PhysicsWorldSettings settings;
         std::shared_ptr<Detail::PhysicsWorldSnapshotState> snapshots;
-        PhysicsSurfaceWorldBinding surfaces;
-        Sha256Digest surfaceFingerprint{};
+        const PhysicsWorldSimulationBinding simulation;
+        const Sha256Digest surfaceFingerprint;
         Detail::PhysicsContainmentState containment;
         Detail::PhysicsDiagnosticState diagnostics;
         PhysicsWorldState state{PhysicsWorldState::Preparing};
@@ -523,12 +536,14 @@ namespace Horo::Physics {
         std::uint32_t commandHead{};
         std::uint32_t commandCount{};
         std::uint64_t activeTick{};
+        std::vector<PhysicsJointBreakEvent> jointBreaks; /**< Reserved on first arm. No per-step allocation. */
         std::uint64_t querySceneGeneration{};
         bool commandOrderDirty{};
         bool stepping{};
         PhysicsPublicationState publication;
         PhysicsTickStatistics statistics;
         PhysicsWorldLifecycleCause lifecycleCause{PhysicsWorldLifecycleCause::None};
+        const bool borrowedReplay; /**< The snapshot workspace retains the unpublished solver and owns its destruction. */
     };
 
     /** @brief Private deterministic corruption seam used only by containment tests.

@@ -1,7 +1,24 @@
 #include "PrefabHierarchyTestSupport.h"
+#include "Horo/Prefab/PrefabErrors.h"
+
+#include <catch2/generators/catch_generators.hpp>
 
 namespace Horo::Editor {
     using namespace PrefabHierarchyTestSupport;
+
+    namespace {
+        /** @brief Writes a canonical dependency pair separately from publishing its registry identity. */
+        Prefab::PrefabSourceRevision WriteDependency(const Project &project, const Assets::AssetRecord &record) {
+            const auto child = ScenePrefabDocument(
+                record.id, {{.localId = {0}, .name = "Nested root"},
+                            {.localId = {1}, .parentLocalId = Prefab::LocalObjectId{0}, .name = "Nested member"}});
+            const auto bytes = child.SerializeCanonical().Value();
+            std::ofstream(project.directory.path / record.sourcePath.String(), std::ios::binary) << bytes;
+            std::ofstream(project.directory.path / record.metadataPath.String())
+                << "{\"schemaVersion\":1,\"assetId\":\"" << record.id.ToString() << "\",\"assetType\":\"core.prefab\"}";
+            return {ScenePrefabVersion(), ComputeSha256(std::as_bytes(std::span{bytes}))};
+        }
+    }  // namespace
 
     TEST_CASE("Hierarchy source capture reads only typed source closure and fences changed bytes", "[editor][prefab][hierarchy][native]") {
         Project project;
@@ -48,20 +65,63 @@ namespace Horo::Editor {
         CHECK(project.registry.Snapshot().Records().size() == 1);
     }
 
+    TEST_CASE("Hierarchy capture identifies the exact owner of missing and mistyped prefab dependencies",
+              "[editor][prefab][hierarchy][native]") {
+        Project project;
+        const auto dependency = PrefabAsset(2);
+        const auto target = dependency.Asset();
+        const auto child = ScenePrefabRecord(target, "dependency");
+        const auto revision = WriteDependency(project, child);
+        const bool variant = GENERATE(false, true);
+        Prefab::PrefabDocumentData data{.projectVersion = ScenePrefabVersion(), .assetId = project.asset, .referencedAssets = {target}};
+        if (variant)
+            data.composition = Prefab::PrefabComposition{.variantParent = dependency, .variantAuthoredAgainst = revision};
+        else {
+            data.objects.push_back({.localId = {0}, .name = "Owner"});
+            data.composition = Prefab::PrefabComposition{
+                .nestedPlacements = {{.placementLocalId = {17}, .sourcePrefab = dependency, .authoredAgainst = revision}}};
+        }
+        auto owner = Prefab::PrefabDocument::Create(std::move(data), ScenePrefabLimits());
+        REQUIRE(owner.HasValue());
+        const auto encoded = owner.Value().SerializeCanonical().Value();
+        std::ofstream(project.source, std::ios::binary | std::ios::trunc) << encoded;
+        const bool mistyped = GENERATE(false, true);
+        if (mistyped) {
+            const Assets::AssetRecord mesh{target, Assets::AssetTypeId::Parse("core.mesh").Value(),
+                                           ProjectPath::Parse("assets/mesh.obj").Value(),
+                                           ProjectPath::Parse("assets/mesh.obj.horo").Value()};
+            REQUIRE(project.registry.Publish({project.record, mesh}).status == Assets::AssetRegistryBuildStatus::Complete);
+        }
+        const auto registry = project.registry.Snapshot();
+        const std::array roots{project.asset};
+        const auto result = project.Capture(registry, roots, ScenePrefabLimits(), {});
+        REQUIRE(result.HasError());
+        const auto &error = result.ErrorValue();
+        const auto &reason = mistyped ? Prefab::PrefabErrors::DependencyTypeMismatch : Prefab::PrefabErrors::DependencyUnavailable;
+        CHECK(error.code.Value() == reason.code.Value());
+        REQUIRE(error.diagnostics.size() == 1);
+        const auto &diagnostic = error.diagnostics.front();
+        CHECK(diagnostic.code.Value() == reason.code.Value());
+        CHECK(diagnostic.location.source == project.record.sourcePath.String());
+        CHECK(diagnostic.path == (variant ? "/composition/variantParent" : "/composition/nestedPlacements"));
+        CHECK(diagnostic.message.find(target.ToString()) != std::string::npos);
+        if (!variant)
+            CHECK(diagnostic.message.find("placement=17") != std::string::npos);
+        CHECK(project.registry.Snapshot().Revision() == registry.Revision());
+
+        REQUIRE(project.registry.Publish({project.record, child}).status == Assets::AssetRegistryBuildStatus::Complete);
+        const auto repaired = project.Capture(project.registry.Snapshot(), roots, ScenePrefabLimits(), {});
+        REQUIRE(repaired.HasValue());
+        CHECK(repaired.Value().sources.inputs.Sources().size() == 2);
+        CHECK(diagnostic.message.find(target.ToString()) != std::string::npos);
+    }
+
     TEST_CASE("Hierarchy source capture follows actual nested edges and retains source-qualified identities",
               "[editor][prefab][hierarchy][native]") {
         Project project;
         const auto childAsset = PrefabAsset(2).Asset();
         const auto childRecord = ScenePrefabRecord(childAsset, "nested");
-        const auto child =
-            ScenePrefabDocument(childAsset, {{.localId = {0}, .name = "Nested root"},
-                                             {.localId = {1}, .parentLocalId = Prefab::LocalObjectId{0}, .name = "Nested member"}});
-        const auto childBytes = child.SerializeCanonical().Value();
-        const Prefab::PrefabSourceRevision childRevision{ScenePrefabVersion(),
-                                                         ComputeSha256(std::as_bytes(std::span(childBytes.data(), childBytes.size())))};
-        std::ofstream(project.directory.path / childRecord.sourcePath.String()) << childBytes;
-        std::ofstream(project.directory.path / childRecord.metadataPath.String())
-            << "{\"schemaVersion\":1,\"assetId\":\"" << childAsset.ToString() << "\",\"assetType\":\"core.prefab\"}";
+        const auto childRevision = WriteDependency(project, childRecord);
         auto parent =
             Prefab::PrefabDocument::Create({.projectVersion = ScenePrefabVersion(),
                                             .assetId = project.asset,

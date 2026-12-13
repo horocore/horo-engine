@@ -37,6 +37,7 @@ namespace Horo::Network {
         std::uint16_t duplicatePerTenThousand{}; /**< Complete-message duplication rate. */
         std::uint16_t reorderPerTenThousand{};   /**< Chance to delay a copy by one extra tick. */
         std::size_t maximumFragmentBytes{};      /**< Positive fragment payload bound. */
+        std::uint32_t bandwidthBytesPerTick{};   /**< Per-link serialization rate in Simulated mode. Zero preserves unshaped delivery. */
 
         constexpr auto operator<=>(const TransportImpairmentScenarioV1 &) const noexcept = default;
     };
@@ -151,7 +152,14 @@ namespace Horo::Network {
         DeterministicTransport &operator=(const DeterministicTransport &) = delete;
 
     private:
+        // A reservation ends at this transmit tick with bytesUsed already consumed from its per-link quota.
+        struct Transmission final {
+            std::uint64_t tick{};
+            std::uint32_t bytesUsed{};
+        };
+
         struct ScheduledDelivery final {
+            Transmission transmission{};
             std::uint64_t dueTick{};
             std::uint64_t sequence{};
             ConnectionHandle connection{};
@@ -177,7 +185,8 @@ namespace Horo::Network {
                                NetworkMetrics *metrics, NetworkDebugger *debugger) noexcept;
         [[nodiscard]] std::uint64_t NextRandom() noexcept;
         [[nodiscard]] bool Draw(std::uint16_t rate) noexcept;
-        [[nodiscard]] std::uint64_t DeliveryTick() noexcept;
+        [[nodiscard]] Transmission LastTransmission(ConnectionHandle connection) const noexcept;
+        [[nodiscard]] std::uint64_t DeliveryTick(Transmission &transmission, std::size_t bytes) noexcept;
         [[nodiscard]] std::size_t DeliveryCapacity() const noexcept;
         [[nodiscard]] std::size_t FreeDeliveries() const noexcept;
         [[nodiscard]] std::size_t MatchingDeliveries(ConnectionHandle connection, std::uint64_t replaceableKey) const noexcept;

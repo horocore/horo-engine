@@ -2,6 +2,8 @@
 
 #include "Horo/WorldCook/WorldCookPublication.h"
 
+#include <map>
+
 namespace Horo::WorldCook::Detail {
     /** @brief Returns the exact optional Navigation membership in a validated source capture. */
     [[nodiscard]] const CellNavigationBinding *FindNavigationCell(const SourceCapture &source, WorldStreaming::StreamingCellId cell);
@@ -33,8 +35,15 @@ namespace Horo::WorldCook::Detail {
     [[nodiscard]] Result<void> ValidateInventory(const SourceCapture &source, const ReleaseCapture &release,
                                                  const Assets::AssetCookGenerationContents &inventory, const PublicationLimits &limits);
 
-    /** @brief Validates all borrowed raw outputs and provider envelopes before copying or durable staging. */
-    [[nodiscard]] Result<void> ValidateReleaseCoverage(const SourceCapture &source, const ReleaseCapture &release,
-                                                       const ArtifactViews &artifacts, const PublicationLimits &limits,
-                                                       const CancellationToken &cancellation);
+    /** @brief Verified external envelope and its unique release chunk, excluding generated World artifacts. */
+    struct ReleaseAsset final {
+        Assets::AssetTypeId type;
+        Assets::AssetChunkId chunk;
+    };
+    using ReleaseAssets = std::map<Assets::AssetId, ReleaseAsset>;
+
+    /** @brief Admits complete package membership and returns the verified external assets available to Scene cells. */
+    [[nodiscard]] Result<ReleaseAssets> ValidateReleaseCoverage(const SourceCapture &source, const ReleaseCapture &release,
+                                                                const ArtifactViews &artifacts, const PublicationLimits &limits,
+                                                                const CancellationToken &cancellation);
 }  // namespace Horo::WorldCook::Detail

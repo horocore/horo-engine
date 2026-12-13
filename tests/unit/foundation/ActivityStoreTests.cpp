@@ -10,6 +10,7 @@
 
 TEST_CASE("Build output store retains a bounded typed snapshot", "[foundation][diagnostics]") {
     Horo::BuildOutputStore store{2};
+    CHECK_FALSE(store.OldestRetainedSequence());
     const auto session = store.BeginSession();
     REQUIRE(session.has_value());
     store.Append({.sessionId = session,
@@ -17,6 +18,7 @@ TEST_CASE("Build output store retains a bounded typed snapshot", "[foundation][d
                   .stage = "prepare",
                   .code = Horo::DiagnosticCode{"build.prepare.started"},
                   .message = "one"});
+    CHECK(store.OldestRetainedSequence() == 1);
     store.Append({.sessionId = session,
                   .operationId = 41,
                   .severity = Horo::DiagnosticSeverity::Warning,
@@ -24,6 +26,7 @@ TEST_CASE("Build output store retains a bounded typed snapshot", "[foundation][d
                   .code = Horo::DiagnosticCode{"build.compiler.warning"},
                   .message = "two",
                   .source = Horo::DiagnosticSourceLocation{.absolutePath = "/project/source.cpp", .line = 12, .column = 3}});
+    CHECK(store.OldestRetainedSequence() == 1);
     store.Append({.sessionId = session,
                   .operationId = 41,
                   .result = Horo::BuildOutputResult::Succeeded,
@@ -43,6 +46,7 @@ TEST_CASE("Build output store retains a bounded typed snapshot", "[foundation][d
     REQUIRE((snapshot->records.front().sessionId == session));
     REQUIRE((snapshot->records.front().operationId == 41));
     REQUIRE((snapshot->records.front().sequence + 1U == snapshot->records.back().sequence));
+    CHECK(store.OldestRetainedSequence() == snapshot->records.front().sequence);
     REQUIRE((!store.SnapshotIfChanged(snapshot->revision).has_value()));
 }
 

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <concepts>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <utility>
 
 namespace Horo::Editor {
@@ -16,13 +17,14 @@ namespace Horo::Editor {
             return std::ranges::any_of(pointer.buttons, &Input::ButtonState::pressed) || pointer.wheelX != 0.0F || pointer.wheelY != 0.0F;
         }
 
-        /** @brief Preserves the replaced control's component and direction in a composite action. */
+        /** @brief Preserves accessibility settings, component and direction when replacing a binding. */
         InputMappingBindingChange CapturedBindingChange(const Input::ActionDescriptor &action, const Input::InputBindingProfile &profile,
                                                         const std::optional<std::size_t> index, Input::InputBinding captured) {
             Input::BindingOverride change{action.id, EffectiveInputBindings(action, profile)};
             if (index && *index < change.bindings.size()) {
                 const auto &previous = change.bindings[*index];
                 captured.component = previous.component;
+                captured.accessibility = previous.accessibility;
                 captured.scale *= previous.scale;
                 change.bindings[*index] = captured;
             } else {
@@ -52,6 +54,11 @@ namespace Horo::Editor {
                                                                               Input::InputRouter *input,
                                                                               const InputMappingProfileSource &source,
                                                                               const EditorGuiContext &context) {
+        if (checkedProfile_ && (!input || checkedProfile_->owner != input || !checkedProfile_->revision ||
+                                input->RoutingState({}).configurationRevision != checkedProfile_->revision)) {
+            checkedProfile_.reset();
+            status_.clear();
+        }
         // The frame that completes capture must not activate any other panel control.
         const bool capturing = capture_.has_value();
         ImGui::BeginDisabled(capturing);
@@ -81,6 +88,7 @@ namespace Horo::Editor {
     void InputMappingPresentation::CancelPresentation() noexcept {
         capture_.reset();
         view_.CancelDrafts();
+        checkedProfile_.reset();
         status_.clear();
     }
 
@@ -110,8 +118,9 @@ namespace Horo::Editor {
                                                const ILocalizationService &localization) {
         if (!capture_)
             return;
-        // A gesture belonging to another surface cannot also author a pointer binding here.
-        if (IsPointerGesture(input.Snapshot().pointer) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
+        // Raw capture bypasses ImGui buttons. Respect the host's disabled scope and other surfaces' pointer gestures.
+        if ((ImGui::GetCurrentContext()->CurrentItemFlags & ImGuiItemFlags_Disabled) ||
+            (IsPointerGesture(input.Snapshot().pointer) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows))) {
             capture_.reset();
             status_.clear();
             return;
@@ -165,6 +174,7 @@ namespace Horo::Editor {
             status_ = applied.HasError() ? applied.ErrorValue().message : kInputMappingTextScope.Text(localization, "profile_loaded");
         } else {
             const auto checked = input.ValidateSavedProfile(paths.Value());
+            checkedProfile_ = CheckedProfile{&input, input.RoutingState({}).configurationRevision};
             status_ = checked.HasError() ? checked.ErrorValue().message : SavedProfileStatus(checked.Value(), localization);
         }
     }
@@ -173,6 +183,10 @@ namespace Horo::Editor {
     std::optional<GyroscopeBindingEditRequest> InputMappingPresentation::ApplyIntent(InputMappingIntent intent, Input::InputRouter &input,
                                                                                      const InputMappingProfileSource &source,
                                                                                      const ILocalizationService &localization) {
+        if (checkedProfile_ && !std::holds_alternative<std::monostate>(intent)) {
+            checkedProfile_.reset();
+            status_.clear();
+        }
         if (auto *gyro = std::get_if<GyroscopeBindingEditRequest>(&intent)) {
             capture_.reset();
             return std::move(*gyro);

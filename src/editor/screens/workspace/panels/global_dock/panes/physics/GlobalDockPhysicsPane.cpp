@@ -3,238 +3,219 @@
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneChrome.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockPaneLayout.h"
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <string>
-#include <string_view>
 
 namespace Horo::Editor {
     namespace {
-        struct PhysicsRow {
-            std::string_view body;
-            const char *stateKey;
-            GlobalDockTone stateTone;
-            const char *shapeKey;
-            const char *layerKey;
-            const char *timingKey;
-        };
+        using Category = PhysicsPaneCategory;
+        using Endpoint = PhysicsPaneEndpoint;
+        using Tone = GlobalDockTone;
+        constexpr std::array Categories{"bodies",     "shapes",  "contacts", "constraints",
+                                        "broadphase", "queries", "pipeline", "character.controllers"};
+        static_assert(Categories.size() == static_cast<std::size_t>(Category::Count));
 
-        constexpr std::array Rows{
-            PhysicsRow{"Player", "state.active", GlobalDockTone::Positive, "shape.capsule", "layer.player", "timing.player"},
-            PhysicsRow{"PF Enemy", "state.active", GlobalDockTone::Positive, "shape.convex", "layer.enemy", "timing.enemy"},
-            PhysicsRow{"Floor 000", "state.static", GlobalDockTone::Neutral, "shape.mesh", "layer.terrain", "timing.floor"},
-        };
-
-    }  // namespace
-
-    struct GlobalDockPhysicsPane::TableLayout {
-        float body;
-        float state;
-        float shape;
-        float layer;
-        float timing;
-    };
-
-    void GlobalDockPhysicsPane::Draw(const ImVec2 &contentOrigin, const float contentWidth, const EditorGuiContext &context) {
-        const float availableHeight = std::max(1.0F, ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - contentOrigin.y);
-        const GlobalDockPaneRegions regions =
-            ResolveGlobalDockPaneRegions(contentOrigin, contentWidth, availableHeight, {.hasToolbar = true});
-        DrawToolbar(regions.toolbarOrigin, regions.toolbarWidth, context);
-        const float metricHeight = DrawMetrics(regions.contentOrigin, regions.contentWidth, context);
-        DrawTable({regions.contentOrigin.x, regions.contentOrigin.y + metricHeight}, regions.contentWidth,
-                  std::max(1.0F, regions.contentHeight - metricHeight), context);
-    }
-
-    void GlobalDockPhysicsPane::DrawToolbar(const ImVec2 &contentOrigin, const float contentWidth, const EditorGuiContext &context) {
-        const Theme::Fonts &fonts = context.theme.fonts;
-        const GlobalDockPaneMetrics metrics = ResolveGlobalDockPaneMetrics();
-        const float availableHeight = std::max(1.0F, ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - contentOrigin.y);
-        const GlobalDockPaneRegions regions =
-            ResolveGlobalDockPaneRegions(contentOrigin, contentWidth, availableHeight, {.hasToolbar = true});
-        const auto localized = [&](const char *key) -> const std::string & {
+        /** @brief Resolve against the active catalog, including after a locale switch. */
+        const std::string &Label(const EditorGuiContext &context, std::string_view key) {
             return GlobalDockPhysicsPane::kTextScope.Text(context.localization, key);
-        };
-
-        DrawGlobalDockToolbarSurface(regions.toolbarOrigin, regions.toolbarWidth, metrics.toolbarHeight);
-        const float controlY = regions.toolbarOrigin.y + (metrics.toolbarHeight - metrics.controlHeight) * 0.5F;
-        const float fixedWidth = MeasureToolbarActions(context);
-        const float searchWidth = ResolveGlobalDockSearchWidth(regions.toolbarWidth, fixedWidth);
-        float x = regions.toolbarOrigin.x + metrics.toolbarPaddingX;
-
-        const std::string &searchHint = localized("search");
-        x = DrawGlobalDockSearchControl({x, controlY}, searchWidth, "##PhysicsSearch", m_search, searchHint, fonts);
-        DrawWorldSelector(x, controlY, context);
-        DrawToolbarActions(x, controlY, context);
-    }
-
-    float GlobalDockPhysicsPane::MeasureToolbarActions(const EditorGuiContext &context) const {
-        const auto &fonts = context.theme.fonts;
-        const auto &localization = context.localization;
-        const std::array props{GlobalDockToolbarChipProps{.id = "PhysicsColliders",
-                                                          .label = GlobalDockPhysicsPane::kTextScope.Text(localization, "colliders")},
-                               GlobalDockToolbarChipProps{.id = "PhysicsContacts",
-                                                          .label = GlobalDockPhysicsPane::kTextScope.Text(localization, "contacts")},
-                               GlobalDockToolbarChipProps{.id = "PhysicsConstraints",
-                                                          .label = GlobalDockPhysicsPane::kTextScope.Text(localization, "constraints")},
-                               GlobalDockToolbarChipProps{.id = "PhysicsPause",
-                                                          .label = GlobalDockPhysicsPane::kTextScope.Text(localization,
-                                                                                                          m_paused ? "resume" : "pause"),
-                                                          .icon = m_paused ? Ui::UiIcon::Play : Ui::UiIcon::Pause},
-                               GlobalDockToolbarChipProps{.id = "PhysicsStep",
-                                                          .label = GlobalDockPhysicsPane::kTextScope.Text(localization, "step"),
-                                                          .icon = Ui::UiIcon::Play}};
-        float width = 132.0F * Theme::GetActiveTokens().sizes.uiScale;
-        for (const auto &propsItem : props)
-            width += MeasureGlobalDockToolbarChip(propsItem, fonts);
-        const GlobalDockPaneMetrics metrics = ResolveGlobalDockPaneMetrics();
-        return width + metrics.toolbarGap * 7.0F + Theme::GetActiveTokens().sizes.uiScale;
-    }
-
-    void GlobalDockPhysicsPane::DrawWorldSelector(float &x, const float y, const EditorGuiContext &context) {
-        const float width = 132.0F * Theme::GetActiveTokens().sizes.uiScale;
-        const std::array<std::string, 2> labels{GlobalDockPhysicsPane::kTextScope.Text(context.localization, "world.room"),
-                                                GlobalDockPhysicsPane::kTextScope.Text(context.localization, "world.all")};
-        const std::array<const char *, 2> items{labels[0].c_str(), labels[1].c_str()};
-        ImGui::SetCursorScreenPos({x, y});
-        ImGui::SetNextItemWidth(width);
-        static_cast<void>(Ui::ComboControl("PhysicsWorld", &m_worldSelection, items.data(), static_cast<int>(items.size()),
-                                           context.theme.fonts,
-                                           {.height = GlobalDockLayout::ControlHeight,
-                                            .componentSize = Ui::ComponentSize::Small,
-                                            .surface = Ui::ComboControlSurface::BottomDockToolbar}));
-        x += width + ResolveGlobalDockPaneMetrics().toolbarGap;
-    }
-
-    void GlobalDockPhysicsPane::DrawToolbarActions(float x, const float y, const EditorGuiContext &context) {
-        const auto &fonts = context.theme.fonts;
-        const auto &localization = context.localization;
-        std::array props{GlobalDockToolbarChipProps{.id = "PhysicsColliders",
-                                                    .label = GlobalDockPhysicsPane::kTextScope.Text(localization, "colliders"),
-                                                    .active = m_colliders},
-                         GlobalDockToolbarChipProps{.id = "PhysicsContacts",
-                                                    .label = GlobalDockPhysicsPane::kTextScope.Text(localization, "contacts"),
-                                                    .active = m_contacts},
-                         GlobalDockToolbarChipProps{.id = "PhysicsConstraints",
-                                                    .label = GlobalDockPhysicsPane::kTextScope.Text(localization, "constraints"),
-                                                    .active = m_constraints}};
-        std::array<bool *, 3> values{&m_colliders, &m_contacts, &m_constraints};
-        const GlobalDockPaneMetrics metrics = ResolveGlobalDockPaneMetrics();
-        for (std::size_t index = 0; index < props.size(); ++index) {
-            const float width = MeasureGlobalDockToolbarChip(props[index], fonts);
-            if (DrawGlobalDockToolbarChip({x, y}, width, props[index], fonts))
-                *values[index] = !*values[index];
-            x += width + metrics.toolbarGap;
         }
-        DrawGlobalDockToolbarSeparator(x, y);
-        x += metrics.toolbarGap + Theme::GetActiveTokens().sizes.uiScale;
-        const GlobalDockToolbarChipProps pause{.id = "PhysicsPause",
-                                               .label = GlobalDockPhysicsPane::kTextScope.Text(localization, m_paused ? "resume" : "pause"),
-                                               .tone = GlobalDockTone::Accent,
-                                               .active = true,
-                                               .icon = m_paused ? Ui::UiIcon::Play : Ui::UiIcon::Pause};
-        const float pauseWidth = MeasureGlobalDockToolbarChip(pause, fonts);
-        if (DrawGlobalDockToolbarChip({x, y}, pauseWidth, pause, fonts))
-            m_paused = !m_paused;
-        x += pauseWidth + metrics.toolbarGap;
-        const GlobalDockToolbarChipProps step{.id = "PhysicsStep",
-                                              .label = GlobalDockPhysicsPane::kTextScope.Text(localization, "step"),
-                                              .disabled = !m_paused,
-                                              .icon = Ui::UiIcon::Play};
-        static_cast<void>(DrawGlobalDockToolbarChip({x, y}, MeasureGlobalDockToolbarChip(step, fonts), step, fonts));
+
+        /** @brief Use the current dock width and font role for all wrapped evidence. */
+        void Line(const EditorGuiContext &context, std::string_view text, Tone tone = Tone::Neutral) {
+            DrawGlobalDockWrappedText(std::max(1.F, ImGui::GetContentRegionAvail().x), text, tone, context.theme.fonts);
+        }
+
+        /** @brief Retain exact technical values when the localized caption changes. */
+        std::string Detail(const PhysicsDebugTableRow &row, const EditorGuiContext &context) {
+            const auto &label = Label(context, row.detailKey);
+            return row.value.empty() ? label : std::format("{} {}", label, row.value);
+        }
+
+        /** @brief Keep the age visible even if movement is absent after spawn or teleport. */
+        void DrawCharacterDetails(const CharacterPaneDetails &details, const EditorGuiContext &context) {
+            Line(context, std::format("{} {} · {} {} · {} {}", Label(context, "character.source"), details.sourceTick,
+                                      Label(context, "character.age"), details.age, Label(context, "character.state_revision"),
+                                      details.stateRevision));
+            Line(context, std::format("{} {} / {} (+{})", Label(context, "character.probes"), details.probes, details.probeCapacity,
+                                      details.omittedProbes));
+            if (!details.contacts)
+                return;
+            Line(context, std::format("{} {} (+{})", Label(context, "character.contacts"), *details.contacts, details.omittedContacts));
+            if (details.slopeDegrees)
+                Line(context, std::format("{} {:.3f}°", Label(context, "character.slope"), *details.slopeDegrees));
+            if (details.platform)
+                Line(context, std::format("{} {}", Label(context, "character.platform"), *details.platform));
+            if (details.truncated)
+                Line(context, Label(context, "character.truncated"), Tone::Warning);
+        }
+
+        /** @brief Stable column meanings for each category. */
+        std::array<const char *, 2> Columns(Category category) {
+            switch (category) {
+                case Category::Body:
+                    return {"body", "related"};
+                case Category::Shape:
+                    return {"shape", "body"};
+                case Category::Constraint:
+                    return {"constraint", "bodies"};
+                case Category::Query:
+                    return {"body", "shape"};
+                case Category::Character:
+                    return {"character.owner", "character.controller"};
+                case Category::Pipeline:
+                    return {"commands", "events"};
+                default:
+                    return {"first", "second"};
+            }
+        }
     }
 
-    float GlobalDockPhysicsPane::DrawMetrics(const ImVec2 &origin, const float width, const EditorGuiContext &context) const {
-        const auto localized = [&](const char *key) -> const std::string & {
-            return GlobalDockPhysicsPane::kTextScope.Text(context.localization, key);
-        };
-        const std::array<GlobalDockMetricCardProps, 4> cards{
-            GlobalDockMetricCardProps{.label = localized("metric.step"), .value = "0.72 ms", .valueTone = GlobalDockTone::Positive},
-            GlobalDockMetricCardProps{.label = localized("metric.active_sleeping"), .value = "28", .note = "/ 64"},
-            GlobalDockMetricCardProps{.label = localized("metric.contacts_pairs"), .value = "14", .note = "/ 37"},
-            GlobalDockMetricCardProps{.label = localized("metric.snapshot"),
-                                      .value = "8 / 16",
-                                      .note = localized("metric.dropped"),
-                                      .noteTone = GlobalDockTone::Positive},
-        };
-        return DrawGlobalDockMetricGrid(origin, width, cards, context.theme.fonts);
-    }
-
-    void GlobalDockPhysicsPane::DrawTable(const ImVec2 &origin, const float width, const float height,
-                                          const EditorGuiContext &context) const {
-        const Theme::Fonts &fonts = context.theme.fonts;
-        const float scale = std::max(Theme::GetActiveTokens().sizes.uiScale, 0.01F);
-        const GlobalDockPaneMetrics metrics = ResolveGlobalDockPaneMetrics();
-        const auto localized = [&](const char *key) -> const std::string & {
-            return GlobalDockPhysicsPane::kTextScope.Text(context.localization, key);
-        };
-        ImDrawList *drawList = ImGui::GetWindowDrawList();
-        const ImVec2 headerMin = origin;
-        DrawGlobalDockTableHeaderSurface(headerMin, width, metrics.tableHeaderHeight);
-        const TableLayout layout{.body = headerMin.x + metrics.contentPadding,
-                                 .state = headerMin.x + metrics.contentPadding + 110.0F * scale + metrics.columnGap,
-                                 .shape = headerMin.x + metrics.contentPadding + 200.0F * scale + metrics.columnGap * 2.0F,
-                                 .layer = headerMin.x + metrics.contentPadding + 290.0F * scale + metrics.columnGap * 3.0F,
-                                 .timing = headerMin.x + metrics.contentPadding + 390.0F * scale + metrics.columnGap * 4.0F};
-        const float headerY = headerMin.y + (metrics.tableHeaderHeight - Theme::TextPx::Caption()) * 0.5F;
-        const auto headerText = [&](const float textX, const char *key) {
-            drawList->AddText(fonts.sansCompact, Theme::TextPx::Caption(), {textX, headerY}, Theme::U32(Theme::Muted()),
-                              localized(key).c_str());
-        };
-        headerText(layout.body, "column.body");
-        headerText(layout.state, "column.state");
-        headerText(layout.shape, "column.shape");
-        headerText(layout.layer, "column.layer");
-        headerText(layout.timing, "column.timing");
-
-        const ImVec2 rowsOrigin{headerMin.x, headerMin.y + metrics.tableHeaderHeight};
-        const float rowsHeight = std::max(1.0F, height - metrics.tableHeaderHeight);
-        ImGui::SetCursorScreenPos(rowsOrigin);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.0F, 0.0F});
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, Theme::BottomDockContentSurface());
-        ImGui::BeginChild("##PhysicsRows", {width, rowsHeight}, false,
-                          ImGuiWindowFlags_AlwaysVerticalScrollbar | ImGuiWindowFlags_NoSavedSettings);
-        for (std::size_t index = 0; index < Rows.size(); ++index)
-            DrawRow(index, width, layout, context);
+    /** @copydoc GlobalDockPhysicsPane::Draw */
+    void GlobalDockPhysicsPane::Draw(const ImVec2 &origin, float width, const EditorGuiContext &context) {
+        const auto metrics = ResolveGlobalDockPaneMetrics();
+        const float height = std::max(1.F, ImGui::GetWindowPos().y + ImGui::GetWindowHeight() - origin.y);
+        const auto regions = ResolveGlobalDockPaneRegions(origin, width, height, {.hasToolbar = true});
+        DrawGlobalDockToolbarSurface(regions.toolbarOrigin, regions.toolbarWidth, metrics.toolbarHeight);
+        const ImVec2 search{regions.toolbarOrigin.x + metrics.toolbarPaddingX,
+                            regions.toolbarOrigin.y + (metrics.toolbarHeight - metrics.controlHeight) * 0.5F};
+        static_cast<void>(DrawGlobalDockSearchControl(search, std::max(1.F, regions.toolbarWidth - 2 * metrics.toolbarPaddingX),
+                                                      "##PhysicsSearch", m_search, Label(context, "search"), context.theme.fonts));
+        ImGui::SetCursorScreenPos(regions.contentOrigin);
+        if (ImGui::BeginChild("##PhysicsDebugger", {regions.contentWidth, regions.contentHeight}, false,
+                              ImGuiWindowFlags_NoSavedSettings)) {
+            std::array<const char *, Categories.size()> items{};
+            std::ranges::transform(Categories, items.begin(), [&](const char *key) {
+                return Label(context, key).c_str();
+            });
+            ImGui::SetNextItemWidth(std::max(1.F, ImGui::GetContentRegionAvail().x));
+            if (Ui::ComboControl("PhysicsCategory", &m_category, items.data(), static_cast<int>(items.size()), context.theme.fonts,
+                                 {.height = GlobalDockLayout::ControlHeight,
+                                  .componentSize = Ui::ComponentSize::Small,
+                                  .surface = Ui::ComboControlSurface::BottomDockToolbar}))
+                ClearSelection();
+            const auto category = static_cast<Category>(m_category);
+            const auto frame = m_read ? m_read() : nullptr;
+            if (!frame || !frame->observation) {
+                m_source.reset();
+                ClearSelection();
+                Line(context, Label(context, "disconnected"));
+            } else if (frame->observation->stamp != frame->current || !frame->current.world || !frame->current.tick ||
+                       !frame->current.revision) {
+                ClearSelection();
+                Line(context, Label(context, "stale"), Tone::Warning);
+            } else if (category >= Category::Count || !frame->observation->sections[m_category].available) {
+                ClearSelection();
+                Line(context, Label(context, "unavailable"));
+            } else {
+                if (m_source.lock() != frame->observation) {
+                    m_source = frame->observation;
+                    if (category == Category::Character && m_controller)
+                        m_selected = frame->observation->sections[m_category].FindCharacter(*m_controller);
+                    else
+                        ClearSelection();
+                }
+                DrawRecords(*frame, category, context);
+            }
+        }
         ImGui::EndChild();
-        ImGui::PopStyleColor();
-        ImGui::PopStyleVar();
     }
 
-    void GlobalDockPhysicsPane::DrawRow(const std::size_t index, const float width, const TableLayout &layout,
-                                        const EditorGuiContext &context) const {
-        const PhysicsRow &row = Rows[index];
-        const std::string &state = GlobalDockPhysicsPane::kTextScope.Text(context.localization, row.stateKey);
-        const std::string &shape = GlobalDockPhysicsPane::kTextScope.Text(context.localization, row.shapeKey);
-        const std::string &layer = GlobalDockPhysicsPane::kTextScope.Text(context.localization, row.layerKey);
-        const std::string &timing = GlobalDockPhysicsPane::kTextScope.Text(context.localization, row.timingKey);
-        if (const std::string_view search{m_search.data()};
-            !GlobalDockContainsCaseInsensitive(row.body, search) && !GlobalDockContainsCaseInsensitive(state, search) &&
-            !GlobalDockContainsCaseInsensitive(shape, search) && !GlobalDockContainsCaseInsensitive(layer, search))
+    /** @copydoc GlobalDockPhysicsPane::DrawRecords */
+    void GlobalDockPhysicsPane::DrawRecords(const EditorPhysicsDebugFrame &frame, Category category, const EditorGuiContext &context) {
+        const auto &section = frame.observation->sections[static_cast<std::size_t>(category)];
+        Line(context,
+             std::format("{} {} · {} {} · {} {} · {} {}", Label(context, "world"), frame.current.world, Label(context, "tick"),
+                         frame.current.tick, Label(context, "revision"), frame.current.revision, Label(context, "records"),
+                         section.rows.size()),
+             Tone::Accent);
+        if (section.truncated || section.dropped)
+            Line(context,
+                 std::format("{} {} · {} {}", Label(context, "truncated"), section.truncated, Label(context, "dropped"), section.dropped),
+                 Tone::Warning);
+        m_ordinals.clear();
+        bool visible = false;
+        for (std::size_t ordinal = 0; ordinal < section.rows.size(); ++ordinal) {
+            const auto &row = section.rows[ordinal];
+            const auto matches = [&](std::string_view value) {
+                return GlobalDockContainsCaseInsensitive(value, m_search.data());
+            };
+            if (!matches(row.primary) && !matches(row.secondary) && !matches(row.value) && !matches(Label(context, row.detailKey)) &&
+                !(row.character && row.character->platform && matches(*row.character->platform)))
+                continue;
+            const auto slot = m_ordinals.size();
+            m_ordinals.push_back(ordinal);
+            if (slot == m_rows.size())
+                m_rows.emplace_back().cells.resize(3);
+            auto &cells = m_rows[slot].cells;
+            const auto color = m_selected == ordinal ? Theme::Accent() : Theme::Text();
+            cells[0] = {row.primary, color};
+            cells[1] = {row.secondary, color};
+            cells[2] = {Detail(row, context), color};
+            visible |= m_selected == ordinal;
+        }
+        if (!visible)
+            ClearSelection();
+        if (m_ordinals.empty()) {
+            Line(context, Label(context, section.rows.empty() ? "empty" : "no_match"));
             return;
-        const GlobalDockPaneMetrics metrics = ResolveGlobalDockPaneMetrics();
-        const float scale = std::max(Theme::GetActiveTokens().sizes.uiScale, 0.01F);
-        ImGui::PushID(static_cast<int>(index));
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##physics-row", {width, metrics.tableRowHeight});
-        DrawGlobalDockTableRowSurface(origin, width, metrics.tableRowHeight, ImGui::IsItemHovered());
-        ImDrawList *drawList = ImGui::GetWindowDrawList();
-        const float textY = origin.y + (metrics.tableRowHeight - Theme::TextPx::Label()) * 0.5F;
-        const float bottom = origin.y + metrics.tableRowHeight;
-        DrawGlobalDockClippedText(*drawList, context.theme.fonts.sansCompact, Theme::TextPx::Label(), {layout.body, textY},
-                                  {layout.state - metrics.columnGap, bottom}, Theme::Text(), row.body);
-        static_cast<void>(DrawGlobalDockStatePill({layout.state, origin.y + (metrics.tableRowHeight - 22.0F * scale) * 0.5F}, state,
-                                                  row.stateTone, context.theme.fonts));
-        DrawGlobalDockClippedText(*drawList, context.theme.fonts.sansCompact, Theme::TextPx::Label(), {layout.shape, textY},
-                                  {layout.layer - metrics.columnGap, bottom}, Theme::Text(), shape);
-        DrawGlobalDockClippedText(*drawList, context.theme.fonts.sansCompact, Theme::TextPx::Label(), {layout.layer, textY},
-                                  {layout.timing - metrics.columnGap, bottom}, Theme::Text(), layer);
-        DrawGlobalDockClippedText(*drawList, context.theme.fonts.sansCompact, Theme::TextPx::Label(), {layout.timing, textY},
-                                  {origin.x + width - metrics.contentPadding, bottom}, Theme::Text(), timing);
-        ImGui::PopID();
+        }
+        DrawSelection(frame, category, context);
+        const auto keys = Columns(category);
+        std::array<Ui::TableColumn, 3> columns{};
+        const std::array labels{keys[0], keys[1], "details"};
+        const auto width = std::max(1.F, ImGui::GetContentRegionAvail().x);
+        const auto minWidth = ImGui::GetFontSize() * 12.F;
+        float required = 0;
+        for (std::size_t i = 0; i < columns.size(); ++i) {
+            auto &column = columns[i];
+            column.id = labels[i];
+            column.label = Label(context, labels[i]);
+            column.width = std::max(minWidth, ImGui::CalcTextSize(column.label.c_str()).x + 2 * ImGui::GetFontSize());
+            required += column.width;
+        }
+        ImGui::SetNextWindowContentSize({std::max(required, width), 0});
+        if (ImGui::BeginChild("##PhysicsTableArea",
+                              {width, std::max(4 * ResolveGlobalDockPaneMetrics().tableRowHeight, ImGui::GetContentRegionAvail().y)}, false,
+                              ImGuiWindowFlags_HorizontalScrollbar)) {
+            const auto action = Ui::DrawTable({.id = "##PhysicsRecords"}, columns,
+                                              std::span<const Ui::TableRow>{m_rows}.first(m_ordinals.size()), context.theme.fonts);
+            if (action.activatedRow && *action.activatedRow < m_ordinals.size()) {
+                ClearSelection();
+                m_selected = m_ordinals[*action.activatedRow];
+                if (const auto &details = section.rows[*m_selected].character)
+                    m_controller = details->key;
+            }
+        }
+        ImGui::EndChild();
     }
 
+    /** @copydoc GlobalDockPhysicsPane::DrawSelection */
+    void GlobalDockPhysicsPane::DrawSelection(const EditorPhysicsDebugFrame &frame, Category category, const EditorGuiContext &context) {
+        if (!m_selected)
+            return;
+        const auto &selected = frame.observation->sections[static_cast<std::size_t>(category)].rows[*m_selected];
+        Line(context, std::format("{} · {} · {}", selected.primary, selected.secondary, Detail(selected, context)), Tone::Accent);
+        if (selected.character)
+            DrawCharacterDetails(*selected.character, context);
+        if (Ui::TextLink("PhysicsCloseDetails", Label(context, "close").c_str(), context.theme.fonts.sansCompact, Theme::TextPx::Label())) {
+            ClearSelection();
+            return;
+        }
+        if (!frame.requestedSelection || category == Category::Pipeline || category == Category::Character)
+            return;
+        const auto action = [&](Endpoint endpoint, const char *label) {
+            if (Ui::TextLink(label, Label(context, label).c_str(), context.theme.fonts.sansCompact, Theme::TextPx::Label()))
+                *frame.requestedSelection = PhysicsPaneNavigation{m_source, category, *m_selected, endpoint};
+        };
+        if (category == Category::Contact || category == Category::Broadphase) {
+            action(Endpoint::First, "select_first");
+            action(Endpoint::Second, "select_second");
+        } else
+            action(Endpoint::Row, "select");
+    }
 }  // namespace Horo::Editor

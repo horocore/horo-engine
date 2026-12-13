@@ -88,7 +88,8 @@ namespace Horo::Prefab::Detail {
     /** @copydoc PrefabTemplateProviderState::ReleasePins */
     void PrefabTemplateProviderState::ReleasePins(PrefabTemplateRequest &request) noexcept {
         if (payloads) {
-            payloads->Evict(request.rootLease.Digest());
+            if (!request.rootLease.Bytes().empty())
+                payloads->Evict(request.rootLease.Digest());
             for (const auto &dependency : request.dependencies)
                 payloads->Evict(dependency.artifact.Digest());
         }
@@ -200,10 +201,11 @@ namespace Horo::Prefab::Detail {
     bool PrefabTemplateProviderState::CancelRequest(PrefabTemplateRequest &request) {
         if (!request.cancellation.Token().IsCancellationRequested())
             return false;
+        // The worker owns its load inputs. Retain its slot until acknowledgement, but discard the partial template now.
+        ReleasePins(request);
         if (request.pending && InFlight(*request.pending))
             return true;
         request.pending.reset();
-        ReleasePins(request);
         if (!request.error)
             request.error = MakeError(PrefabErrors::Cancelled);
         request.status = PrefabTemplateLoadState::Cancelled;

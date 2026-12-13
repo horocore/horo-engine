@@ -12,7 +12,7 @@ add_library(HoroEditorInspectorEditSessionInternal STATIC
     "${_horo_inspector_edit_session}/InspectorCharacterEditSession.cpp")
 target_compile_features(HoroEditorInspectorEditSessionInternal PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorInspectorEditSessionInternal
-    PUBLIC HoroEditorInspectorComponentEditTypesInternal HoroEditorDocumentRevisionInternal HoroEditorSceneObjectPresentationInternal
+    PUBLIC HoroEngine::EditorSceneTransactionContracts HoroEditorInspectorComponentEditTypesInternal HoroEditorDocumentRevisionInternal HoroEditorSceneObjectPresentationInternal
     PRIVATE HoroEditorSceneDocumentValidationInternal HoroEngine::PhysicsModel)
 
 set(_horo_inspector_edit_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/inspector-edit-session")

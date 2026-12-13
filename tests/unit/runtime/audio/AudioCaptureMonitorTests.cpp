@@ -73,6 +73,7 @@ namespace Horo::Audio::Backend {
             auto wrongBus = fixture.route;
             wrongBus.bus.owner = AudioRuntimeId::Create(10).Value();
             CHECK(ReadAudioMonitorBlock(buffer, wrongBus, {5, 21'000}, block, pcm) == AudioMonitorRead::Cancelled);
+            CHECK(ReadAudioMonitorBlock(buffer, fixture.route, {6, 21'000}, block, pcm) == AudioMonitorRead::Cancelled);
             CHECK((pcm == std::array{0.0F, 0.0F, 99.0F}));
             REQUIRE(ReadAudioMonitorBlock(buffer, fixture.route, {5, 21'000}, block, pcm) == AudioMonitorRead::Copied);
             CHECK(block.sequence == 1);
@@ -80,6 +81,49 @@ namespace Horo::Audio::Backend {
             CHECK(ReadAudioMonitorBlock(buffer, fixture.route, {5, 200'022'001}, block, pcm) == AudioMonitorRead::Expired);
             CHECK(block.sequence == 1);
             CHECK((pcm == std::array{0.0F, 0.0F, 99.0F}));
+        }
+
+        TEST_CASE("Incomplete output epochs cannot consume queued monitor PCM", "[audio][capture][monitor]") {
+            const MonitorFixture fixture;
+            auto buffer = fixture.Buffer();
+            const std::array input{0.25F, -0.5F};
+            REQUIRE(buffer.TryWrite({5, 1}, 0, 1, input) == AudioCaptureWrite::Accepted);
+            AudioCapturedBlock block;
+            std::array<AudioSample, 2> pcm{9, 9};
+            auto route = fixture.route;
+            SECTION("missing output device generation") {
+                route.output.device.generation = 0;
+            }
+            SECTION("missing format revision") {
+                route.output.formatRevision = 0;
+            }
+            SECTION("missing callback epoch") {
+                route.output.callbackEpoch = 0;
+            }
+            REQUIRE(ReadAudioMonitorBlock(buffer, route, {5, 2}, block, pcm) == AudioMonitorRead::Cancelled);
+            CHECK(block.sequence == 0);
+            CHECK((pcm == std::array{9.0F, 9.0F}));
+            REQUIRE(ReadAudioMonitorBlock(buffer, fixture.route, {5, 2}, block, pcm) == AudioMonitorRead::Copied);
+            CHECK(block.sequence == 1);
+            CHECK((pcm == std::array{0.125F, -0.25F}));
+        }
+
+        TEST_CASE("Echo references reject non-finite program samples without reading unused storage", "[audio][capture][monitor]") {
+            const MonitorFixture fixture;
+            std::array input{1.5F, -2.0F, 0.0F, 0.25F, std::numeric_limits<float>::quiet_NaN()};
+            const AudioEchoReferenceBlock reference{fixture.output, AudioEchoReferenceTap::ProgramBeforeMonitor,
+                                                    {5, 1}, fixture.capture.format, 2, std::span(input).first(4)};
+            REQUIRE(AcceptAudioEchoReference(fixture.route, reference, fixture.output, {5, 2}));
+            SECTION("NaN in the first channel") {
+                input.front() = std::numeric_limits<float>::quiet_NaN();
+            }
+            SECTION("negative infinity in a later frame") {
+                input[2] = -std::numeric_limits<float>::infinity();
+            }
+            SECTION("positive infinity in the last channel") {
+                input[3] = std::numeric_limits<float>::infinity();
+            }
+            CHECK_FALSE(AcceptAudioEchoReference(fixture.route, reference, fixture.output, {5, 2}));
         }
 
         TEST_CASE("Echo reference accepts only a current opted-in pre-monitor program tap", "[audio][capture][monitor]") {

@@ -81,6 +81,7 @@ add_executable(horo-engine
     horo-engine/cli_host/CliHostErrorTranslation.cpp
     horo-engine/cli_host/PackageCliHost.cpp
     horo-engine/cli_host/NavigationCliHost.cpp
+    horo-engine/cli_host/SaveCliHost.cpp
     horo-engine/cli_host/PlatformServicesCliHost.cpp
     horo-engine/cli_host/PrefabCliHost.cpp
     horo-engine/cli_host/CliHostCommands.cpp
@@ -98,6 +99,7 @@ target_sources(horo-engine PRIVATE
 target_link_libraries(horo-engine PRIVATE HoroEngine::ExtensionLuaBindings HoroHostSignatureDocuments)
 target_link_libraries(horo-engine PRIVATE HoroWorkspaceLiveCliInternal nlohmann_json::nlohmann_json)
 target_link_libraries(horo-engine PRIVATE HoroNativeCliInvocationInternal)
+target_link_libraries(horo-engine PRIVATE HoroSaveArchiveInspection)
 target_link_libraries(horo-engine PRIVATE HoroEngine::AnimationCookedAssets)
 target_sources(horo-engine PRIVATE horo-engine/cli_host/ModuleScriptCliExecution.cpp)
 target_link_libraries(horo-engine PRIVATE HoroScriptModuleHostInternal HoroModuleScriptPackageInternal)

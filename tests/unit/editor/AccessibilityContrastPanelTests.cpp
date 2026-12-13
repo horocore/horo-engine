@@ -1,5 +1,7 @@
 #include "Horo/Accessibility/VisualAccessibility.h"
 #include "Horo/Editor/DefaultWorkspacePanels.h"
+#include "Horo/Editor/EditorDataBus.h"
+#include "Horo/Editor/EditorWorkspaceEvents.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
@@ -11,6 +13,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <imgui_internal.h>
+#include <string>
 
 namespace Horo::Editor {
     namespace {
@@ -69,9 +72,13 @@ namespace Horo::Editor {
             ImGui::SetNextWindowPos({0, 0});
             ImGui::SetNextWindowSize({640, 620});
             ImGui::Begin("Contrast tool preview test");
+            ImGui::LogToBuffer();
             panel.DrawPanel({}, ImGui::GetContentRegionAvail(), model, command, fixture.context);
+            const std::string output{ImGui::GetCurrentContext()->LogBuffer.c_str()};
+            ImGui::LogFinish();
             ImGui::End();
             fixture.imgui.EndFrame();
+            return output;
         };
         draw();
         auto &ui = *ImGui::GetCurrentContext();
@@ -79,8 +86,13 @@ namespace Horo::Editor {
             return window->Active && std::string_view{window->Name}.find("##ContrastInspection") != std::string_view::npos;
         });
         REQUIRE(child != ui.Windows.end());
-        ImGui::FocusWindow(*child);
-        const auto seed = ImHashStr("##ColorVisionPreview", 0, (*child)->IDStack.back());
+        auto *const window = *child;
+        ImGui::FocusWindow(window);
+        ImGui::ActivateItemByID(ImHashStr("###ControlInspectionToggle", 0, window->IDStack.back()));
+        draw();
+        REQUIRE(draw().find("Stop inspection") != std::string::npos);
+        ImGui::FocusWindow(window);
+        const auto seed = ImHashStr("##ColorVisionPreview", 0, window->IDStack.back());
         ImGui::ActivateItemByID(ImHashStr("Combo#####ColorVisionPreview", 0, seed));
         draw();
         draw();
@@ -98,8 +110,17 @@ namespace Horo::Editor {
         REQUIRE(viewport.preview);
         CHECK(viewport.preview->mode == Accessibility::ColorblindMode::Deuteranopia);
         CHECK(viewport.requests == 1);
-        panel.OnPresentationHidden(command);
+        SECTION("A displaced dock panel releases its override without a document callback") {
+            context.dataBus.Publish(WorkspacePanelClosedEvent{"horo.inspector", WorkspaceDockArea::Right});
+            CHECK(viewport.requests == 1);
+            context.dataBus.Publish(WorkspacePanelClosedEvent{panel.GetId(), WorkspaceDockArea::Right});
+            context.dataBus.Publish(WorkspacePanelClosedEvent{panel.GetId(), WorkspaceDockArea::Right});
+        }
+        SECTION("A document temporarily replaces the panel") {
+            panel.OnPresentationHidden(command);
+        }
         CHECK_FALSE(viewport.preview);
+        CHECK(draw().find("Inspect editor controls") != std::string::npos);
         CHECK(viewport.requests == 2);
         panel.OnDetach();
         CHECK(viewport.requests == 2);

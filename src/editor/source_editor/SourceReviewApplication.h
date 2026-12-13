@@ -30,6 +30,9 @@ namespace Horo::Editor {
         std::shared_ptr<const Proposals::WorkspaceEditPlan> plan;
     };
 
+    /** @brief Lifetime of the currently applied review, owned only by its transaction owner. */
+    struct SourceReviewValidationLifetime final {};
+
     /** @brief Live owner evidence for one exact saved proposal, ready for a separate disk verification.
      * @details The receipt carries no permission to save, build, or run tests.
      */
@@ -37,6 +40,7 @@ namespace Horo::Editor {
         std::shared_ptr<const Proposals::SourceReviewAudit> audit;
         std::vector<SourceDocumentSnapshot> sources;
         std::vector<SourceDocumentId> removed;
+        std::weak_ptr<const SourceReviewValidationLifetime> lifetime;
 
         /** @brief Checks the saved bytes and removed names without changing the workspace.
          * @param root Authorized canonical project root.
@@ -123,6 +127,10 @@ namespace Horo::Editor {
         [[nodiscard]] bool QueueUndo(const CancellationToken &lifetime, SourceReviewCommand &command) const;
 
     private:
+        /** @brief Replaces the live application and withdraws validation of its predecessor. */
+        void PublishAudit(std::shared_ptr<const Proposals::SourceReviewAudit> audit) noexcept;
+        /** @brief Records a completed undo and withdraws validation of the reverted application. */
+        void MarkUndone() noexcept;
         /** @brief Classifies the latest successful group's owner or save evidence. */
         [[nodiscard]] Proposals::SourceReviewDisposition Disposition() const noexcept;
         /** @brief Schedules the initial read only when no earlier read was submitted or attempted. */
@@ -136,10 +144,11 @@ namespace Horo::Editor {
         /** @brief Replays the current source review as one group. */
         void Undo(const SourceEditBatch &receipt, SourceDocumentService &documents, const CancellationToken &lifetime);
         /** @brief Directs an exact unchanged draft undo through the owning document registry. */
-        void UndoDraft(const SourceDocumentSnapshot &receipt, SourceFileOpenService *open, const CancellationToken &lifetime);
+        void UndoDraft(const SourceDocumentSnapshot &receipt, SourceFileOpenService *open, const DurableFileSystem *files,
+                       const CancellationToken &lifetime);
         /** @brief Reverts the exact edit and draft receipt together. */
         void UndoDraftGroup(const std::shared_ptr<const SourceFileReviewBatch> &receipt, SourceFileOpenService *open,
-                            const CancellationToken &lifetime);
+                            const DurableFileSystem *files, const CancellationToken &lifetime);
         /** @brief Captures current disk evidence for every reverse rename on the I/O worker. */
         void StartGroupRestore(const std::shared_ptr<const SourceFileReviewBatch> &receipt, const JobSystem *jobs,
                                const std::filesystem::path &root, const DurableFileSystem *files, const CancellationToken &lifetime);
@@ -151,7 +160,7 @@ namespace Horo::Editor {
                                 const DurableFileSystem *files, const CancellationToken &lifetime);
         /** @brief Stages and presents one draft or retires the draft if the workspace rejects its tab. */
         bool CommitDraft(Proposals::PreparedSourceCreate &creation, SourceFileOpenService *open, WorkspacePanelHost *host,
-                         const CancellationToken &lifetime);
+                         const DurableFileSystem &files, const CancellationToken &lifetime);
         /** @brief Moves an explicitly confirmed clean source to project Trash before closing its tab. */
         bool CommitDelete(Proposals::PreparedSourceDelete &deletion, SourceFileOpenService *open, DurableFileSystem &files,
                           const ProjectMutationCoordinator *mutations, const CancellationToken &lifetime);
@@ -193,6 +202,7 @@ namespace Horo::Editor {
                                                                        const CancellationToken &lifetime);
         std::optional<DeletedSource> deleted_;
         std::shared_ptr<const Proposals::SourceReviewAudit> audit_;
+        mutable std::shared_ptr<const SourceReviewValidationLifetime> validationLifetime_;
         Proposals::SourceTransactionFeedback feedback_{};
         bool reverted_{};
         std::optional<Proposals::SourceReviewDisposition> committedFileOutcome_;
@@ -223,6 +233,7 @@ namespace Horo::Editor {
         std::uint64_t auditSequence_{};
         Proposals::SourceReviewDisposition scheduledDisposition_{};
         bool auditReadRequested_{};
+        bool auditWriteRequested_{}; /**< Current live audit has entered persistence, even if the first append failed. */
         bool auditHistoryError_{};
     };
 }  // namespace Horo::Editor

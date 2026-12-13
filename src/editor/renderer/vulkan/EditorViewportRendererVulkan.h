@@ -382,6 +382,7 @@ namespace Horo::Editor {
             std::size_t count{};
             std::uint16_t initialScale{};
             bool configured{};
+            bool suspended{};
         };
 
         [[nodiscard]] Result<std::optional<Render::RenderTargetHandle>> PrepareDynamicResources(const Render::RenderSceneView &scene);

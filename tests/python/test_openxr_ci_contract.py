@@ -153,13 +153,14 @@ class OpenXRCIContractTests(unittest.TestCase):
         app = ROOT / "apps/android-package-qualification"
         entry = (app / "NativeEntry.cpp").read_text(encoding="utf-8")
         self.assertIn("discovery.Command(command)", entry)
-        self.assertIn("discovery.Pump(app)", entry)
+        self.assertIn("discovery.Pump(app, raw)", entry)
+        self.assertLess(entry.index("const auto &snapshot = collector.Commit()"), entry.index("owner.Pump(app, snapshot)"))
         host = (app / "OpenXRDiagnosticHost.cpp").read_text(encoding="utf-8")
         command, pump = host.split("OpenXRDiagnosticHost::Command(", 1)[1].split("OpenXRDiagnosticHost::Pump(", 1)
         self.assertIn("APP_CMD_RESUME", command)
         self.assertIn("APP_CMD_PAUSE", command)
-        self.assertNotIn("Probe(app)", command)
-        self.assertLess(pump.index("State::Attempted"), pump.index("Probe(app)"))
+        self.assertNotIn("Probe(app", command)
+        self.assertLess(pump.index("State::Attempted"), pump.index("Probe(app, raw)"))
         probe = host.split("OpenXRDiagnosticHost::Probe(", 1)[1].split("OpenXRDiagnosticHost::Command(", 1)[0]
         retirement = host.split("OpenXRDiagnosticHost::PollRetirement(", 1)[1]
         self.assertIn("discovery_ = std::make_unique<AndroidOpenXRColdDiscovery>", probe)

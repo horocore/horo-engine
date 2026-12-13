@@ -9,6 +9,9 @@
 #include <memory>
 
 namespace Horo::Runtime::Ui {
+    class UiPresentedInteractionState;
+    struct UiPresentationReceipt;
+
     inline constexpr std::uint32_t MaximumUiAccessibilityChanges = 16'384;
     inline constexpr std::uint32_t MaximumUiAccessibilityAnnouncements = 256;
 
@@ -108,7 +111,8 @@ namespace Horo::Runtime::Ui {
         Exposure = 1U << 9U,
         Bounds = 1U << 10U,
         Relations = 1U << 11U,
-        Actions = 1U << 12U
+        Actions = 1U << 12U,
+        FocusOrder = 1U << 13U /**< Sequential participation or rank changed. Read the new snapshot's FocusOrder(). */
     };
 
     /** @brief One owned change; node is old for Removed, new for other kinds, and invalid for cleared focus/resync. */
@@ -195,6 +199,15 @@ namespace Horo::Runtime::Ui {
          * adopts a snapshot nor acknowledges announcements, and allocates no storage.
          */
         [[nodiscard]] bool IsCurrentSnapshot(const UiAccessibilitySnapshot &snapshot) const noexcept;
+        /** @brief Checks whether the adopted semantics correspond to the view's latest successful presentation.
+         * @param snapshot Exact publication submitted to the adapter.
+         * @param receipt Original, unmodified completion applied by the view owner.
+         * @param presented Authoritative state after applying that receipt.
+         * @return False for stale publications, unsuccessful outcomes or mismatched view, canvas or revisions.
+         * @details Read-only correlation check. Does not advance presentation state or acknowledge speech.
+         */
+        [[nodiscard]] bool MatchesPresentation(const UiAccessibilitySnapshot &snapshot, const UiPresentationReceipt &receipt,
+                                               const UiPresentedInteractionState &presented) const noexcept;
         /** @brief Returns bounded immutable change records. @return Borrowed output with the class lifetime rules. */
         [[nodiscard]] std::span<const UiAccessibilityChange> Changes() const noexcept;
         /** @brief Resolves an announcement's owned text. @param text Range from current Changes(). @return Text or empty for invalid range.

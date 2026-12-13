@@ -90,6 +90,8 @@ namespace Horo::Editor {
             return ErrorFor(InvalidModal);
         if (m_stack.empty() || m_stack.back().modal->Id() != parentId)
             return ErrorFor(ParentNotTop);
+        if (m_stack.back().pendingClose || !m_pendingChildOpens.empty())
+            return ErrorFor(Busy);
         if (const Result<void> validation = ValidateModalForPush(*modal); validation.HasError())
             return validation;
         const ModalId id = modal->Id();
@@ -107,15 +109,19 @@ namespace Horo::Editor {
             LOG_WARN("editor.modal_host", "RequestClose rejected: modal %llu is not the top of stack.", modalId.Value());
             return ErrorFor(ModalNotTop);
         }
+        if (!m_pendingChildOpens.empty())
+            return ErrorFor(Busy);
         if (reason == ModalCloseReason::ApplicationShutdown && !m_stack.back().modal->ClosePolicy().allowApplicationShutdown)
             return ErrorFor(CloseDenied);
+        if (m_stack.back().pendingClose)
+            return Result<void>::Success();
         if (m_stack.back().opened && m_stack.back().modal->CanClose(reason) != CloseDecision::Allow) {
             LOG_DEBUG("editor.modal_host", "RequestClose for modal %llu denied by CanClose (reason %d).", modalId.Value(),
                       static_cast<int>(reason));
             return ErrorFor(CloseDenied);
         }
         LOG_DEBUG("editor.modal_host", "Queuing close for modal %llu (reason %d).", modalId.Value(), static_cast<int>(reason));
-        m_pendingCloseReasons.push_back(reason);
+        m_stack.back().pendingClose = reason;
         return Result<void>::Success();
     }
 
@@ -178,7 +184,6 @@ namespace Horo::Editor {
                 return ErrorFor(CloseDenied);
         }
         m_acceptingRequests = false;
-        m_pendingCloseReasons.clear();
         m_pendingChildOpens.clear();
         while (!m_stack.empty())
             RemoveTop(ModalCloseReason::ApplicationShutdown);
@@ -191,7 +196,6 @@ namespace Horo::Editor {
         if (m_shutdown)
             return;
         m_acceptingRequests = false;
-        m_pendingCloseReasons.clear();
         m_pendingChildOpens.clear();
         while (!m_stack.empty()) {
             RemoveTop(ModalCloseReason::ApplicationShutdown);
@@ -240,13 +244,8 @@ namespace Horo::Editor {
     }
 
     void EditorModalHost::CommitPendingCloses() {
-        while (!m_pendingCloseReasons.empty() && !m_stack.empty()) {
-            const ModalCloseReason reason = m_pendingCloseReasons.back();
-            m_pendingCloseReasons.pop_back();
-            RemoveTop(reason);
-        }
-        if (m_stack.empty())
-            m_pendingCloseReasons.clear();
+        if (!m_stack.empty() && m_stack.back().pendingClose)
+            RemoveTop(*m_stack.back().pendingClose);
     }
 
     void EditorModalHost::RemoveTop(ModalCloseReason reason) {

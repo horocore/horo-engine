@@ -193,6 +193,30 @@ namespace {
         CHECK(document->Snapshot().Value().source->rows == removed.source->rows);
     }
 
+    TEST_CASE("Retiring a Blackboard reference group invalidates its reserved replay without editing the schema", "[editor][blackboard]") {
+        auto document = Open();
+        const auto original = document->Snapshot().Value();
+        const auto key = original.source->rows.front().descriptor.key;
+        constexpr std::uint64_t group = 19;
+        const auto removal = document->PrepareReferenceChange(original.revision, RemoveBlackboardKey{key}, group);
+        REQUIRE(removal.HasValue());
+        REQUIRE(document->PublishReferenceChange(*removal.Value()));
+        const auto removed = document->Snapshot().Value();
+        const auto undo = document->PrepareReferenceReplay(removed.revision, group, false);
+        REQUIRE(undo.HasValue());
+        document->RetireReferenceGroup(group + 1);
+        REQUIRE(document->CanPublishReferenceChange(*undo.Value()));
+        document->RetireReferenceGroup(group);
+        CHECK_FALSE(document->CanPublishReferenceChange(*undo.Value()));
+        CHECK_FALSE(document->PublishReferenceChange(*undo.Value()));
+        const auto current = document->Snapshot().Value();
+        CHECK(current.revision == removed.revision);
+        CHECK(current.source == removed.source);
+        CHECK(current.schema == removed.schema);
+        CHECK_FALSE(document->NextReferenceGroup(false));
+        CHECK_FALSE(document->NextReferenceGroup(true));
+    }
+
     TEST_CASE("A stale Blackboard reference reservation cannot replace the latest authoring root", "[editor][blackboard]") {
         auto document = Open();
         auto other = Open();
@@ -371,6 +395,41 @@ namespace {
         CHECK(durable.source->rows[0].descriptor.key == *start.nextKey);
         CHECK(durable.source->rows[0].displayName == "Visible");
         CHECK(reopened.Value()->Execute(durable.revision, RemoveBlackboardKey{*start.nextKey}).HasError());
+    }
+
+    TEST_CASE("Saving a Blackboard key removal invalidates an outstanding reference replay", "[editor][blackboard][source]") {
+        FileFixture fixture;
+        SourceFileOpenService service{fixture.root, fixture.documents};
+        const auto opened = service.Open({.path = fixture.path});
+        REQUIRE(opened.HasValue());
+        REQUIRE(opened.Value().document);
+        const auto registry = fixture.registry.Snapshot();
+        auto loaded = BlackboardSchemaDocument::OpenFile(opened.Value().document->identity, registry, fixture.root, fixture.path);
+        REQUIRE(loaded.HasValue());
+        auto &document = *loaded.Value();
+        const auto start = document.Snapshot().Value();
+        constexpr std::uint64_t group = 20;
+        const auto key = start.source->rows.front().descriptor.key;
+        const auto removal = document.PrepareReferenceChange(start.revision, RemoveBlackboardKey{key}, group);
+        REQUIRE(removal.HasValue());
+        REQUIRE(document.PublishReferenceChange(*removal.Value()));
+        const auto removed = document.Snapshot().Value();
+        const auto undo = document.PrepareReferenceReplay(removed.revision, group, false);
+        REQUIRE(undo.HasValue());
+        REQUIRE(document.CanPublishReferenceChange(*undo.Value()));
+
+        REQUIRE(document.Save(removed.revision, registry, fixture.mutations, fixture.files).HasValue());
+        CHECK_FALSE(document.CanPublishReferenceChange(*undo.Value()));
+        CHECK_FALSE(document.PublishReferenceChange(*undo.Value()));
+        const auto saved = document.Snapshot().Value();
+        CHECK(saved.revision == removed.revision);
+        CHECK(saved.source == removed.source);
+        CHECK(saved.schema == removed.schema);
+        CHECK_FALSE(saved.dirty);
+        const auto fresh = document.PrepareReferenceReplay(saved.revision, group, false);
+        REQUIRE(fresh.HasValue());
+        REQUIRE(document.PublishReferenceChange(*fresh.Value()));
+        CHECK(document.Snapshot().Value().source->rows == start.source->rows);
     }
 
     TEST_CASE("Blackboard source conflict preserves dirty edits until explicit revision-fenced reload", "[editor][blackboard][source]") {

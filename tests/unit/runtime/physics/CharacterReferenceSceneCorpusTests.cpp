@@ -1,6 +1,7 @@
 #include "CharacterReferenceSceneCorpus.h"
 #include "CharacterReferenceSceneCorpusTestHelpers.h"
 #include "Horo/Physics/PhysicsCollisionSchema.h"
+#include "internal/CharacterSceneFixedAccess.h"
 
 #include <algorithm>
 #include <array>
@@ -9,14 +10,16 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 #include <cmath>
+#include <limits>
+#include <thread>
 
 namespace Horo::Character {
     namespace {
         using namespace Corpus;
 
         TEST_CASE("Character reference manifest has canonical stable identities and finite schedules", "[physics][character-reference]") {
-            CHECK(Version == 1);
-            REQUIRE(Recipes.size() == 15);
+            CHECK(Version == 2);
+            REQUIRE(Recipes.size() == 16);
             std::array<bool, Recipes.size()> kinds{};
             std::string_view previous;
             for (const auto &recipe : Recipes) {
@@ -74,7 +77,9 @@ namespace Horo::Character {
             Physics::CollisionProfileId profile;
             Physics::PhysicsQueryChannelId channel;
 
-            NativeScene(const Recipe &source, const bool reverse) : recipe(source) {
+            NativeScene(const Recipe &source, const bool reverse, std::uint32_t impulseCapacity = 0,
+                        CharacterWorldHistoryBudgets history = {})
+                : recipe(source) {
                 auto settings = Physics::Test::SmallWorldSettings().Values();
                 settings.world.gravity = {};
                 const auto policy = ControllerDescriptor({61, WorldId(), PhysicsWorldId(), 1, 101, 1});
@@ -116,10 +121,14 @@ namespace Horo::Character {
                 owner.physicsSnapshotRevision = physics->PublishedTick().publicationRevision;
                 CharacterWorldSettingsDescriptor configuration;
                 configuration.capacities.maximumControllers = recipe.controllers;
+                configuration.history = history;
+                if (impulseCapacity)
+                    configuration.capacities.maximumStagedImpulses = impulseCapacity;
                 configuration.work.maximumQueriesPerTick = 512;
                 configuration.work.maximumCommandsPerTick = 32;
                 character = CharacterWorld::Prepare(owner, CharacterWorldSettings::Capture(configuration).Value()).Value();
-                for (std::uint32_t ordinal = 0; ordinal < recipe.controllers; ++ordinal) {
+                for (std::uint32_t index = 0; index < recipe.controllers; ++index) {
+                    const auto ordinal = reverse ? recipe.controllers - index - 1 : index;
                     auto descriptor = ControllerDescriptor(character->Descriptor());
                     descriptor.capsule = {0.25F, 0.5F};
                     descriptor.gravity = {};
@@ -144,6 +153,8 @@ namespace Horo::Character {
             Math::Vec3 Start(const std::uint32_t ordinal) const {
                 if (Platform())
                     return {1, 1.02F, 0};
+                if (recipe.semantics == Semantics::PlanarPairs)
+                    return {ordinal % 2 == 0 ? -0.5F : 0.5F, 0.77F, static_cast<float>(ordinal / 2) * 2};
                 if (recipe.scene == ReferenceScene::Crowd)
                     return {ordinal % 2 == 0 ? -0.25F : 0.25F, 0.77F, static_cast<float>(ordinal / 2) * 2};
                 return {0, 0.77F, 0};
@@ -199,7 +210,11 @@ namespace Horo::Character {
                     expected = positions[tick - 1];
                 } else if (Dynamic())
                     expected.x = 0.48F;
-                else
+                else if (recipe.semantics == Semantics::PlanarPairs) {
+                    // After 240 mm of travel the pair has exactly one skin width between capsules.
+                    constexpr std::array offsets{0.4F, 0.3F, 0.26F, 0.26F};
+                    expected.x = std::copysign(offsets[tick - 1], expected.x);
+                } else
                     expected.x +=
                         static_cast<float>(tick) * 0.1F * (recipe.scene == ReferenceScene::Crowd && ordinal % 2 != 0 ? -1.0F : 1.0F);
                 return expected;
@@ -263,10 +278,12 @@ namespace Horo::Character {
                     for (std::uint32_t index = 0; index < recipe.controllers; ++index) {
                         const auto ordinal = reverse ? recipe.controllers - index - 1 : index;
                         auto request = Movement(controllers[ordinal], tick, tick);
-                        const float speed = Dynamic()                                                   ? 10.0F
-                                            : Platform()                                                ? 0.0F
-                                            : recipe.scene == ReferenceScene::Crowd && ordinal % 2 != 0 ? -1.0F
-                                                                                                        : 1.0F;
+                        const float speed =
+                            Dynamic()    ? 10.0F
+                            : Platform() ? 0.0F
+                            : (recipe.scene == ReferenceScene::Crowd || recipe.semantics == Semantics::PlanarPairs) && ordinal % 2 != 0
+                                ? -1.0F
+                                : 1.0F;
                         request.desiredVelocityMetersPerSecond = Math::Vec3{speed, 0, 0};
                         REQUIRE(character->QueueMovementCommand(request).HasValue());
                     }
@@ -280,13 +297,30 @@ namespace Horo::Character {
                         targets[0] = Target(tick);
                         input.platformTargets = targets;
                     }
-                    const auto advanced = character->AdvanceFixedTick(input);
-                    if (advanced.HasError())
-                        UNSCOPED_INFO(advanced.ErrorValue().message);
-                    REQUIRE(advanced.HasValue());
-                    RequireMovementBudget(*character, capture);
-                    REQUIRE(capture.snapshot.queries > 0);
-                    REQUIRE_FALSE(capture.snapshot.failed);
+                    if (recipe.semantics == Semantics::PlanarPairs) {
+                        using Access = Detail::CharacterSceneFixedAccess;
+                        std::array<Detail::CharacterPeerBinding, MaximumControllers> roster{};
+                        for (std::uint32_t index = 0; index < recipe.controllers; ++index) {
+                            const auto ordinal = reverse ? recipe.controllers - index - 1 : index;
+                            roster[index] = {ordinal + 1, controllers[ordinal]};
+                        }
+                        const auto staged = Access::Stage(*character, {tick, tick},
+                                                          {.delta = input.fixedDelta,
+                                                           .query = Query(tick),
+                                                           .peers = std::span{roster}.first(recipe.controllers)});
+                        if (staged.HasError())
+                            UNSCOPED_INFO(staged.ErrorValue().message);
+                        REQUIRE(staged.HasValue());
+                        Access::Commit(*character, {tick, tick});
+                    } else {
+                        const auto advanced = character->AdvanceFixedTick(input);
+                        if (advanced.HasError())
+                            UNSCOPED_INFO(advanced.ErrorValue().message);
+                        REQUIRE(advanced.HasValue());
+                        RequireMovementBudget(*character, capture);
+                        REQUIRE(capture.snapshot.queries > 0);
+                        REQUIRE_FALSE(capture.snapshot.failed);
+                    }
                     REQUIRE(character->PublishedTick().completedTick == tick);
                     for (std::uint32_t ordinal = 0; ordinal < recipe.controllers; ++ordinal) {
                         INFO("controller ordinal=" << ordinal);
@@ -300,6 +334,12 @@ namespace Horo::Character {
                         CHECK(snapshot.movement.grounded);
                         CHECK(snapshot.movement.termination == CharacterMovementTermination::Complete);
                         CHECK(snapshot.movement.sequence == tick);
+                        if (recipe.semantics == Semantics::PlanarPairs) {
+                            const auto flags = tick < 3 ? CharacterCollisionFlags::Ground
+                                                        : CharacterCollisionFlags::Ground | CharacterCollisionFlags::Sides;
+                            CHECK(snapshot.movement.collisions == flags);
+                            CHECK(std::abs(snapshot.transform.position.x) >= 0.26F - recipe.replayToleranceMeters);
+                        }
                         if (Platform()) {
                             CHECK(snapshot.movement.groundBody == body);
                             CHECK(snapshot.movement.platformAttached);
@@ -375,6 +415,413 @@ namespace Horo::Character {
             }
         };
 
+        TEST_CASE("Character checkpoint capture observes disabled and undersized history budgets",
+                  "[physics][native][character][checkpoint]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            const auto &recipe = *Find(ReferenceScene::Flat);
+            SECTION("no history") {
+                NativeScene scene(recipe, false);
+                RequireError(Access::CaptureCheckpoint(*scene.character, *scene.physics), CharacterErrors::OperationUnsupported);
+            }
+            SECTION("one byte cannot retain the roster") {
+                NativeScene scene(recipe, false, 0, {1, 1, 1});
+                RequireError(Access::CaptureCheckpoint(*scene.character, *scene.physics), CharacterErrors::CapacityExceeded);
+                CHECK(scene.character->PublishedTick().completedTick == 0);
+            }
+        }
+
+        TEST_CASE("Revoked commands cannot exhaust a checkpoint or remove live queued input",
+                  "[physics][native][character][checkpoint][checkpoint-revocation]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            NativeScene scene(*Find(ReferenceScene::Flat), false, 0, {1, 32768, 1});
+            auto &world = *scene.character;
+            auto &physics = *scene.physics;
+            const auto controller = scene.controllers[0];
+            auto grant = world.IssueCapability().Value();
+            REQUIRE(world.QueueMovementCommand(Movement(controller, 1, 1)).Value().status == CharacterCommandAdmissionStatus::Deferred);
+            for (std::uint64_t tick = 2; tick <= 257; ++tick) {
+                const auto admitted = grant.QueueMovementCommand(Movement(controller, tick, tick));
+                REQUIRE(admitted.HasValue());
+                REQUIRE(admitted.Value().status == CharacterCommandAdmissionStatus::Deferred);
+            }
+            RequireError(Access::CaptureCheckpoint(world, physics), CharacterErrors::CapacityExceeded);
+            grant.Revoke();
+            auto checkpoint = Access::CaptureCheckpoint(world, physics);
+            REQUIRE(checkpoint.HasValue());
+            auto restored = Access::RestoreCheckpoint(world, physics, *checkpoint.Value());
+            REQUIRE(restored.HasValue());
+            CHECK(restored.Value().world->TickStatistics().pendingCommands == 1);
+            CHECK(world.TickStatistics().pendingCommands == 257);
+            CHECK(world.PublishedTick().completedTick == 0);
+        }
+
+        TEST_CASE("An in-process Character checkpoint restores a fresh roster with exact pending input and no live writes",
+                  "[physics][native][character][checkpoint]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto recipe = *Find(ReferenceScene::Crowd);
+            recipe.controllers = 2;
+            NativeScene scene(recipe, true, 0, {1, 131072, 1});
+            auto &world = *scene.character;
+            auto &physics = *scene.physics;
+            const auto first = scene.controllers[1];
+            const auto second = scene.controllers[0];
+            auto command = Movement(first, 1, 1);
+            command.desiredVelocityMetersPerSecond = Math::Vec3{1, 0, 0};
+            command.shapeChange = CharacterShapeChangeRequest{{0.25F, 0.3F}};
+            REQUIRE(world.QueueMovementCommand(command).HasValue());
+            auto input = FixedTick(1);
+            input.query = scene.Query(1);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            auto snapshot = world.ControllerLocomotionSnapshot(first).Value();
+            REQUIRE(snapshot.stance == CharacterStance::Custom);
+            auto next = Movement(first, 2, 2);
+            next.desiredVelocityMetersPerSecond = Math::Vec3{-1, 0, 0};
+            REQUIRE(world.QueueMovementCommand(next).HasValue());
+            CancellationSource producer;
+            auto capability = world.IssueCapability(producer.Token()).Value();
+            REQUIRE(capability.QueueMovementCommand(Movement(second, 2, 1)).HasValue());
+            auto checkpoint = Access::CaptureCheckpoint(world, physics).Value();
+            REQUIRE(checkpoint);
+            RequireError(Access::CaptureCheckpoint(world, physics), CharacterErrors::CapacityExceeded);
+            const auto published = world.PublishedTick();
+            auto restored = Access::RestoreCheckpoint(world, physics, *checkpoint);
+            REQUIRE(restored.HasValue());
+            auto &fork = *restored.Value().world;
+            REQUIRE(restored.Value().controllers.size() == 2);
+            CHECK(restored.Value().controllers[0].first == first);
+            CHECK(restored.Value().controllers[1].first == second);
+            const auto mapped = restored.Value().controllers[0].second;
+            CHECK(mapped.world != first.world);
+            CHECK(fork.PublishedTick() == published);
+            CHECK(fork.TickStatistics().pendingCommands == 2);
+            REQUIRE(fork.ControllerLocomotionSnapshot(first).HasError());
+            const auto copy = fork.ControllerLocomotionSnapshot(mapped).Value();
+            CHECK(copy.controller == mapped);
+            CHECK(copy.transform.controller == mapped);
+            CHECK(copy.movement.controller == mapped);
+            CHECK(copy.transform.position == snapshot.transform.position);
+            CHECK(copy.movement.achievedVelocityMetersPerSecond == snapshot.movement.achievedVelocityMetersPerSecond);
+            CHECK(copy.movement.grounded == snapshot.movement.grounded);
+            CHECK(copy.stance == snapshot.stance);
+            CHECK(copy.capsule.radiusMeters == snapshot.capsule.radiusMeters);
+            CHECK(copy.capsule.cylindricalHalfHeightMeters == snapshot.capsule.cylindricalHalfHeightMeters);
+            RequireError(fork.QueueMovementCommand(Movement(mapped, 2, 1)), CharacterErrors::CommandOrderInvalid);
+            producer.RequestCancellation();
+            auto revoked = Access::RestoreCheckpoint(world, physics, *checkpoint);
+            REQUIRE(revoked.HasValue());
+            CHECK(revoked.Value().world->TickStatistics().pendingCommands == 1);
+            input = FixedTick(2);
+            input.query = scene.adapter->Context(QueryExpectations(fork.Descriptor(), 2));
+            REQUIRE(fork.AdvanceFixedTick(input).HasValue());
+            CHECK(fork.PublishedTick().appliedCommands == 1);
+            CHECK(world.PublishedTick() == published);
+            CHECK(world.TickStatistics().pendingCommands == 2);
+            input.query = scene.Query(2);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            const auto live = world.ControllerLocomotionSnapshot(first).Value();
+            CHECK(fork.ControllerLocomotionSnapshot(mapped).Value().transform.position == live.transform.position);
+            auto rewind = Access::RestoreCheckpoint(world, physics, *checkpoint);
+            REQUIRE(rewind.HasValue());
+            CHECK(rewind.Value().world->PublishedTick() == published);
+            CHECK(world.PublishedTick().completedTick == 2);
+            checkpoint.reset();
+            CHECK(Access::CaptureCheckpoint(world, physics).HasValue());
+        }
+
+        TEST_CASE("Character continuation rejects foreign owners, stale publications, cancellation and open attempts atomically",
+                  "[physics][native][character][checkpoint]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            const auto &recipe = *Find(ReferenceScene::PlatformTranslation);
+            NativeScene scene(recipe, false, 0, {2, 131072, 2});
+            auto &world = *scene.character;
+            auto &physics = *scene.physics;
+            auto controller = scene.controllers[0];
+            REQUIRE(world.QueueMovementCommand(Movement(controller, 1, 1)).HasValue());
+            auto input = FixedTick(1);
+            input.query = scene.Query(1);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            auto support = world.ControllerLocomotionSnapshot(controller).Value().movement.platformAttachment;
+            REQUIRE(support.has_value());
+            const auto before = world.PublishedTick();
+            auto checkpoint = Access::CaptureCheckpoint(world, physics);
+            REQUIRE(checkpoint.HasValue());
+            auto candidate = Access::RestoreCheckpoint(world, physics, *checkpoint.Value());
+            REQUIRE(candidate.HasValue());
+            const auto mapped = candidate.Value().controllers.front().second;
+            const auto copy = candidate.Value().world->ControllerLocomotionSnapshot(mapped).Value();
+            REQUIRE(copy.movement.platformAttachment);
+            CHECK(copy.movement.platformAttachment->body == support->body);
+            CHECK(copy.movement.platformAttachment->sampledBodyPose == support->sampledBodyPose);
+            CHECK(copy.movement.platformAttachment->localRoot == support->localRoot);
+            SECTION("same Physics generation cannot substitute another controller owner") {
+                RequireError(Access::RestoreCheckpoint(*candidate.Value().world, physics, *checkpoint.Value()),
+                             CharacterErrors::CapabilityStale);
+            }
+            SECTION("foreign lanes cannot read the registry or issue a checkpoint") {
+                bool captureRejected{}, restoreRejected{};
+                std::jthread reader([&] {
+                    captureRejected = Access::CaptureCheckpoint(world, physics).HasError();
+                    restoreRejected = Access::RestoreCheckpoint(world, physics, *checkpoint.Value()).HasError();
+                });
+                reader.join();
+                CHECK(captureRejected);
+                CHECK(restoreRejected);
+            }
+            SECTION("reset cannot revive an earlier checkpoint by reusing the numeric IDs") {
+                const auto original = physics.PublishedTick();
+                REQUIRE(physics.Reset().HasValue());
+                REQUIRE(physics.Activate(PhysicsWorldId()).HasValue());
+                scene.AddResidentBody();
+                REQUIRE(physics.AdvanceFixedTick({.simulationTick = 1, .sceneGeneration = 61, .fixedDelta = input.fixedDelta}).HasValue());
+                CHECK(physics.PublishedTick().publicationRevision == original.publicationRevision);
+                REQUIRE(Access::RestoreCheckpoint(world, physics, *checkpoint.Value()).HasError());
+            }
+            SECTION("producer cancellation never installs a partial roster") {
+                CancellationSource cancelled;
+                cancelled.RequestCancellation();
+                RequireError(Access::CaptureCheckpoint(world, physics, cancelled.Token()), Physics::PhysicsErrors::QueryCancelled);
+                RequireError(Access::RestoreCheckpoint(world, physics, *checkpoint.Value(), cancelled.Token()),
+                             Physics::PhysicsErrors::QueryCancelled);
+            }
+            SECTION("the owner fence remains closed while an attempt is staged") {
+                REQUIRE(Access::Stage(world, {2, 2}, {.delta = input.fixedDelta, .query = scene.Query(2)}).HasValue());
+                RequireError(Access::CaptureCheckpoint(world, physics), CharacterErrors::InvalidState);
+                RequireError(Access::RestoreCheckpoint(world, physics, *checkpoint.Value()), CharacterErrors::InvalidState);
+                Access::Abort(world, {2, 2});
+            }
+            SECTION("new Physics evidence invalidates the entire saved roster") {
+                REQUIRE(physics.AdvanceFixedTick({.simulationTick = 2, .sceneGeneration = 61, .fixedDelta = input.fixedDelta}).HasValue());
+                RequireError(Access::RestoreCheckpoint(world, physics, *checkpoint.Value()), CharacterErrors::QuerySnapshotStale);
+            }
+            CHECK(world.PublishedTick() == before);
+            CHECK(world.ControllerLocomotionSnapshot(controller).Value().movement.platformAttachment->body == support->body);
+        }
+
+        TEST_CASE("Detached resimulation counts from the captured tick and preserves the published source",
+                  "[physics][native][character][checkpoint-replay]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto recipe = *Find(ReferenceScene::Crowd);
+            recipe.controllers = 2;
+            NativeScene scene(recipe, true, 0, {4, 131072, 2});
+            auto &world = *scene.character;
+            auto &physics = *scene.physics;
+            auto history = Access::PrepareJournal(world, 3, 4).Value();
+            const auto actor = scene.controllers[0];
+            const auto idle = scene.controllers[1];
+            auto first = Movement(actor, 1, 1);
+            first.desiredVelocityMetersPerSecond = Math::Vec3{2, 0, 0};
+            REQUIRE(world.QueueMovementCommand(first).HasValue());
+            auto input = FixedTick(1);
+            input.query = scene.Query(1);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            const auto checkpoint = Access::CaptureCheckpoint(world, physics).Value();
+            auto second = Movement(actor, 2, 2);
+            second.desiredVelocityMetersPerSecond = Math::Vec3{-1, 0, 0};
+            REQUIRE(Access::Record(world, *history, 2, input.fixedDelta, std::span{&second, 1}).HasValue());
+            REQUIRE(world.QueueMovementCommand(second).HasValue());
+            const auto queued = Access::CaptureCheckpoint(world, physics).Value();
+            input = FixedTick(2);
+            input.query = scene.Query(2);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            const auto expected = world.ControllerLocomotionSnapshot(actor).Value();
+            auto gap = Access::PrepareJournal(world, 1, 0).Value();
+            REQUIRE(Access::Record(world, *gap, 3, input.fixedDelta, {}).HasValue());
+            REQUIRE(Access::Record(world, *history, 3, input.fixedDelta, {}).HasValue());
+            input = FixedTick(3);
+            input.query = scene.Query(3);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            auto fourth = Movement(actor, 4, 3);
+            fourth.desiredVelocityMetersPerSecond = Math::Vec3{3, 0, 0};
+            REQUIRE(Access::Record(world, *history, 4, input.fixedDelta, std::span{&fourth, 1}).HasValue());
+            REQUIRE(world.QueueMovementCommand(fourth).HasValue());
+            input = FixedTick(4);
+            input.query = scene.Query(4);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            const auto before = world.PublishedTick();
+            const auto position = world.ControllerLocomotionSnapshot(actor).Value().transform.position;
+            REQUIRE(position != expected.transform.position);
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *checkpoint, *history, 1), CharacterErrors::CommandOrderInvalid);
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *checkpoint, *history, 4), CharacterErrors::CapacityExceeded);
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *checkpoint, *history, 5), CharacterErrors::CommandOrderInvalid);
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *queued, *history, 2), CharacterErrors::InvalidState);
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *checkpoint, *gap, 2), CharacterErrors::CommandOrderInvalid);
+            CancellationSource cancelled;
+            cancelled.RequestCancellation();
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *checkpoint, *history, 3, cancelled.Token()),
+                         Physics::PhysicsErrors::QueryCancelled);
+            for (std::uint64_t through : {2, 3}) {
+                auto result = Access::ReplayFromCheckpoint(world, physics, *checkpoint, *history, through);
+                REQUIRE(result.HasValue());
+                const auto &fork = result.Value();
+                REQUIRE(fork.controllers.size() == 2);
+                CHECK(fork.controllers[0].first == idle);
+                CHECK(fork.controllers[1].first == actor);
+                CHECK(fork.world->PublishedTick().completedTick == through);
+                CHECK(fork.world->PublishedTick().appliedCommands == (through == 2 ? 1 : 0));
+                const auto copy = fork.world->ControllerLocomotionSnapshot(fork.controllers[1].second).Value();
+                CHECK(copy.transform.position == expected.transform.position);
+                CHECK(copy.movement.achievedVelocityMetersPerSecond == expected.movement.achievedVelocityMetersPerSecond);
+                CHECK(copy.stateRevision == expected.stateRevision);
+                CHECK(copy.movement.sequence == 2);
+            }
+            CHECK(world.PublishedTick() == before);
+            CHECK(world.ControllerLocomotionSnapshot(actor).Value().transform.position == position);
+            REQUIRE(world.TeleportController({idle, 5, {8, 0.77F, 0}}, scene.Query(5)).HasValue());
+            RequireError(Access::ReplayFromCheckpoint(world, physics, *checkpoint, *history, 2), CharacterErrors::OperationUnsupported);
+        }
+
+        TEST_CASE("Replay from spawn restores a command prefix against a pinned native floor without publishing live effects",
+                  "[physics][native][character][spawn-replay]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto recipe = *Find(ReferenceScene::Crowd);
+            recipe.controllers = 2;
+            NativeScene scene(recipe, true, 0, {4, 65536, 3});
+            auto &world = *scene.character;
+            auto &physics = *scene.physics;
+            const auto physicsTick = physics.PublishedTick();
+            const auto delta = Duration::FromNanoseconds(100'000'000);
+            auto history = Access::PrepareSpawnReplay(world, 4, 8).Value();
+            RequireError(Access::ReplayFromSpawn(world, physics, *history, 1), CharacterErrors::CommandOrderInvalid);
+            std::array<std::array<CharacterLocomotionSnapshot, 2>, 3> samples{};
+            for (std::uint64_t tick = 1; tick <= 4; ++tick) {
+                std::array<CharacterMovementRequest, 2> commands{};
+                for (std::size_t i = 0; i < commands.size(); ++i) {
+                    commands[i] = Movement(scene.controllers[i], tick, tick == 1 ? 1 : tick - 1);
+                    commands[i].desiredVelocityMetersPerSecond = Math::Vec3{i == 0 ? 1.F : -1.F, 0, 0};
+                }
+                const auto frame = std::span{commands}.first(tick == 2 ? 0 : commands.size());
+                REQUIRE(Access::Record(world, *history, tick, delta, frame).HasValue());
+                for (const auto &command : frame)
+                    REQUIRE(world.QueueMovementCommand(command).HasValue());
+                auto input = FixedTick(tick);
+                input.fixedDelta = delta;
+                input.query = scene.Query(tick);
+                REQUIRE(world.AdvanceFixedTick(input).HasValue());
+                if (tick <= samples.size()) {
+                    for (std::size_t i = 0; i < samples.front().size(); ++i)
+                        samples[tick - 1][i] = world.ControllerLocomotionSnapshot(scene.controllers[i]).Value();
+                }
+            }
+            const auto current = world.PublishedTick();
+            const auto live = world.ControllerLocomotionSnapshot(scene.controllers[0]).Value();
+            RequireError(Access::PrepareSpawnReplay(world, 1, 1), CharacterErrors::InvalidState);
+            RequireError(Access::ReplayFromSpawn(world, physics, *history, 4), CharacterErrors::CapacityExceeded);
+            RequireError(Access::ReplayFromSpawn(world, physics, *history, 0), CharacterErrors::CommandOrderInvalid);
+            CancellationSource cancelled;
+            cancelled.RequestCancellation();
+            RequireError(Access::ReplayFromSpawn(world, physics, *history, 3, cancelled.Token()), Physics::PhysicsErrors::QueryCancelled);
+            for (std::uint64_t tick = 1; tick <= 3; ++tick) {
+                const auto result = Access::ReplayFromSpawn(world, physics, *history, tick);
+                if (result.HasError())
+                    UNSCOPED_INFO(result.ErrorValue().message);
+                REQUIRE(result.HasValue());
+                REQUIRE(result.Value().size() == 2);
+                for (std::size_t i = 0; i < 2; ++i) {
+                    const auto &endpoint = result.Value()[1 - i];
+                    CHECK(endpoint.source == scene.controllers[i]);
+                    CHECK(endpoint.grounded);
+                    CHECK(endpoint.stance == samples[tick - 1][i].stance);
+                    CHECK(endpoint.velocity == samples[tick - 1][i].movement.achievedVelocityMetersPerSecond);
+                    CHECK(endpoint.heading == samples[tick - 1][i].transform.heading);
+                    CHECK(endpoint.position == samples[tick - 1][i].transform.position);
+                    if (tick == 3)
+                        CHECK(endpoint.position.x == Catch::Approx(i == 0 ? -0.05F : 0.05F).margin(0.00001F));
+                }
+            }
+            CHECK(physics.PublishedTick().publicationRevision == physicsTick.publicationRevision);
+            REQUIRE(
+                physics.AdvanceFixedTick({.simulationTick = 2, .sceneGeneration = 61, .fixedDelta = Duration::FromNanoseconds(16'666'667)})
+                    .HasValue());
+            RequireError(Access::ReplayFromSpawn(world, physics, *history, 1), CharacterErrors::QuerySnapshotStale);
+            CHECK(world.PublishedTick() == current);
+            const auto after = world.ControllerLocomotionSnapshot(scene.controllers[0]).Value();
+            CHECK(after.transform.position == live.transform.position);
+            CHECK(after.stateRevision == live.stateRevision);
+            CHECK(history->Size() == 4);
+        }
+
+        TEST_CASE("Spawn replay rejects committed external teleports but preserves rejected placement eligibility",
+                  "[physics][native][character][spawn-replay]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto recipe = *Find(ReferenceScene::Crowd);
+            recipe.controllers = 2;
+            NativeScene scene(recipe, false, 0, {2, 65536, 2});
+            auto &world = *scene.character;
+            auto &physics = *scene.physics;
+            auto history = Access::PrepareSpawnReplay(world, 2, 0).Value();
+            const auto controller = scene.controllers[1];
+            auto input = FixedTick(1);
+            input.query = scene.Query(1);
+            REQUIRE(Access::Record(world, *history, 1, input.fixedDelta, {}).HasValue());
+            const CharacterTeleportRequest teleport{controller, 1, {8, 0.77F, 0}};
+            bool committed = false;
+            SECTION("a committed placement on the second controller is absent from the movement journal") {
+                REQUIRE(world.TeleportController(teleport, input.query).HasValue());
+                committed = true;
+            }
+            SECTION("cancelled clearance releases the reservation without changing the source") {
+                auto cancelled = input.query;
+                cancelled.overlap = [](void *, const CharacterOverlapProbeRequest &) noexcept {
+                    return Result<CharacterOverlapProbeResult>::Failure(MakeError(Physics::PhysicsErrors::QueryCancelled));
+                };
+                RequireError(world.TeleportController(teleport, cancelled), Physics::PhysicsErrors::QueryCancelled);
+            }
+            SECTION("overlap rejection leaves the roster replayable") {
+                auto blocked = teleport;
+                blocked.targetPosition.y = 0;
+                RequireError(world.TeleportController(blocked, input.query), CharacterErrors::PlacementInvalid);
+            }
+
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            const auto prior = world.PublishedTick();
+            const auto pose = world.ControllerTransform(controller).Value();
+            const auto result = Access::ReplayFromSpawn(world, physics, *history, 1);
+            if (committed) {
+                REQUIRE(pose.position == teleport.targetPosition);
+                if (result.HasValue() && !result.Value().empty())
+                    UNSCOPED_INFO("unexpected replay x=" << result.Value().back().position.x << ", source x=" << pose.position.x);
+                RequireError(result, CharacterErrors::OperationUnsupported);
+            } else {
+                REQUIRE(result.HasValue());
+                REQUIRE(result.Value().size() == 2);
+                CHECK(result.Value().back().position == pose.position);
+            }
+            CHECK(world.PublishedTick() == prior);
+            CHECK(world.ControllerTransform(controller).Value().position == pose.position);
+            CHECK(history->Size() == 1);
+            if (committed) {
+                // A later placement overwrites the controller's last teleport tick, but the first frame remains incomplete.
+                REQUIRE(world.TeleportController({controller, 2, {9, 0.77F, 0}}, scene.Query(2)).HasValue());
+                RequireError(Access::ReplayFromSpawn(world, physics, *history, 1), CharacterErrors::OperationUnsupported);
+                CancellationSource cancelled;
+                cancelled.RequestCancellation();
+                RequireError(Access::ReplayFromSpawn(world, physics, *history, 1, cancelled.Token()),
+                             Physics::PhysicsErrors::QueryCancelled);
+            }
+        }
+
+        TEST_CASE("Spawn replay honors explicit enablement, retained bytes and frame limits before reserving storage",
+                  "[physics][native][character][spawn-replay]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            const auto &recipe = *Find(ReferenceScene::Flat);
+            SECTION("History is disabled by default") {
+                NativeScene disabled(recipe, false);
+                RequireError(Access::PrepareSpawnReplay(*disabled.character, 1, 1), CharacterErrors::OperationUnsupported);
+            }
+            SECTION("Retained bytes include roster storage") {
+                NativeScene small(recipe, false, 0, {2, 2, 1});
+                RequireError(Access::PrepareSpawnReplay(*small.character, 1, 0), CharacterErrors::CapacityExceeded);
+            }
+            SECTION("Frame capacity is independent of the requested replay horizon") {
+                NativeScene limited(recipe, false, 0, {2, 65536, 1});
+                RequireError(Access::PrepareSpawnReplay(*limited.character, 3, 0), CharacterErrors::CapacityExceeded);
+                auto history = Access::PrepareSpawnReplay(*limited.character, 2, 0).Value();
+                RequireError(Access::ReplayFromSpawn(*limited.character, *limited.physics, *history, 1),
+                             CharacterErrors::CommandOrderInvalid);
+                CHECK(limited.character->PublishedTick().completedTick == 0);
+            }
+        }
+
         TEST_CASE("Character reference query cancellation retains the complete prior multi-tick publication",
                   "[physics][native][character-reference][cancellation]") {
             NativeScene scene{*Find(ReferenceScene::Flat), false};
@@ -400,6 +847,164 @@ namespace Horo::Character {
             scene.character->Shutdown();
             scene.physics->Shutdown();
             CHECK(ValidateCharacterLocomotionSnapshot(before, descriptor).HasValue());
+        }
+
+        /** @brief Start from a completed paired publication and capture a real off-center impact on a 1 kg box. */
+        void StagePush(NativeScene &scene, std::uint64_t attempt = 1, bool reverse = false, float lateralSpeed = 0) {
+            if (attempt == 1) {
+                auto first = FixedTick(1);
+                first.query = scene.Query(1);
+                REQUIRE(scene.character->AdvanceFixedTick(first).HasValue());
+                for (std::size_t i = 0; i < scene.recipe.controllers; ++i) {
+                    const auto index = reverse ? scene.recipe.controllers - 1 - i : i;
+                    auto command = Movement(scene.controllers[index], 2, 1);
+                    command.desiredVelocityMetersPerSecond = Math::Vec3{40, 0, lateralSpeed};
+                    REQUIRE(scene.character->QueueMovementCommand(command).HasValue());
+                }
+            }
+            const auto result = Detail::CharacterSceneFixedAccess::Stage(*scene.character, {2, attempt},
+                                                                         {.delta = FixedTick(2).fixedDelta, .query = scene.Query(2)});
+            if (result.HasError())
+                UNSCOPED_INFO(result.ErrorValue().message);
+            REQUIRE(result.HasValue());
+            const auto movement = Detail::CharacterSceneFixedAccess::ReadMovement(*scene.character, {2, attempt}, scene.controllers[0]);
+            REQUIRE(movement.HasValue());
+            REQUIRE(movement.Value());
+            REQUIRE(movement.Value()->contactCount > 0);
+            const auto contacts = std::span{movement.Value()->contacts}.first(movement.Value()->contactCount);
+            const auto impact = std::ranges::find(contacts, scene.body, &CharacterSurfaceContact::body);
+            REQUIRE(impact != contacts.end());
+            REQUIRE(impact->impactVelocityMetersPerSecond);
+        }
+
+        const Recipe &PushRecipe(ReferenceScene kind) {
+            const auto found = std::ranges::find(Recipes, kind, &Recipe::scene);
+            REQUIRE(found != Recipes.end());
+            return *found;
+        }
+
+        constexpr Detail::CharacterPushProfile PushPolicy{1, 0.5F, 2, 1, 0, 3, 2, 1, 1, Physics::PhysicsWakePolicy::WakeIfSleeping};
+
+        TEST_CASE("One-way contact uses bounded reduced mass without granting pose authority", "[physics][native][character-push]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            NativeScene scene(PushRecipe(ReferenceScene::DynamicSleeping), false);
+            auto policy = PushPolicy;
+            float expected = 1;
+            SECTION("aggregate cap") {}
+            SECTION("per body") {
+                policy.perTick = 8;
+                expected = 2;
+            }
+            SECTION("per contact") {
+                policy.perTick = policy.perBody = 8;
+                expected = 3;
+            }
+            SECTION("equal masses exchange half of the closing momentum") {
+                policy.perTick = policy.perBody = policy.perContact = 100;
+                expected = 20;
+            }
+            SECTION("outside the mass window") {
+                policy.minimumMass = 1.1F;
+                expected = 0;
+            }
+            SECTION("preserve sleeping") {
+                policy.wake = Physics::PhysicsWakePolicy::PreserveSleeping;
+                expected = 0;
+            }
+            StagePush(scene);
+            const auto position = Access::ReadMovement(*scene.character, {2, 1}, scene.controllers[0]).Value()->finalPosition;
+            const auto advanced = Access::CommitOneWayPush(*scene.character, {2, 1}, *scene.physics, policy);
+            if (advanced.HasError())
+                UNSCOPED_INFO(advanced.ErrorValue().message);
+            REQUIRE(advanced.HasValue());
+            const auto state = scene.physics->ReadSceneBodyReconciliation(*scene.body).Value().state;
+            CHECK(state.linearVelocity.x == Catch::Approx(expected).epsilon(0.002));
+            CHECK((state.activity == Physics::PhysicsBodyActivity::Awake) == (expected > 0));
+            CHECK((Math::Length(state.angularVelocity) > 0) == (expected > 0));
+            CHECK(scene.physics->PublishedTick().appliedCommands == (expected > 0 ? 1 : 0));
+            CHECK(scene.physics->PublishedTick().completedTick == 2);
+            CHECK(scene.character->PublishedTick().completedTick == 2);
+            CHECK(scene.character->ControllerTransform(scene.controllers[0]).Value().position == position);
+            RequireError(Access::CommitOneWayPush(*scene.character, {2, 1}, *scene.physics, policy), CharacterErrors::InvalidState);
+        }
+
+        TEST_CASE("A diagonal push respects the impulse limit after solver precision conversion",
+                  "[physics][native][character-push][impulse-rounding]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            NativeScene scene(PushRecipe(ReferenceScene::DynamicSleeping), false);
+            auto policy = PushPolicy;
+            policy.tangentTransfer = 1;
+            const auto speed = GENERATE(-39.0F, -30.0F, -1.0F, 1.0F, 30.0F, 39.0F);
+            CAPTURE(speed);
+            StagePush(scene, 1, false, speed);
+            REQUIRE(Access::CommitOneWayPush(*scene.character, {2, 1}, *scene.physics, policy).HasValue());
+            const auto velocity = scene.physics->ReadSceneBodyReconciliation(*scene.body).Value().state.linearVelocity;
+            // A stationary 1 kg body without damping or gravity exposes the delivered impulse directly.
+            const auto delivered = std::hypot(double(velocity.x), double(velocity.y), double(velocity.z));
+            CHECK(delivered <= policy.perTick);
+            CHECK(delivered > 0.999999);
+            CHECK(velocity.z * speed > 0);
+        }
+
+        TEST_CASE("Multiple controllers share a body budget and overflow rejects the complete batch", "[physics][native][character-push]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            const auto reverse = GENERATE(false, true);
+            const auto overflow = GENERATE(false, true);
+            auto recipe = PushRecipe(ReferenceScene::DynamicSleeping);
+            recipe.controllers = 2;
+            NativeScene scene(recipe, reverse, overflow ? 1 : 2);
+            StagePush(scene, 1, reverse);
+            auto policy = PushPolicy;
+            policy.perContact = 1;
+            policy.perBody = 1.5F;
+            policy.perTick = 10;
+            const auto result = Access::CommitOneWayPush(*scene.character, {2, 1}, *scene.physics, policy);
+            const auto state = scene.physics->ReadSceneBodyReconciliation(*scene.body).Value().state;
+            if (overflow) {
+                RequireError(result, CharacterErrors::CapacityExceeded);
+                CHECK(scene.physics->PublishedTick().completedTick == 1);
+                CHECK(scene.character->PublishedTick().completedTick == 1);
+                CHECK(state.activity == Physics::PhysicsBodyActivity::Sleeping);
+                CHECK(state.linearVelocity == Math::Vec3{});
+                Access::Abort(*scene.character, {2, 1});
+                return;
+            }
+            REQUIRE(result.HasValue());
+            CHECK(scene.physics->PublishedTick().appliedCommands == 2);
+            CHECK(state.linearVelocity.x == Catch::Approx(1.5F).epsilon(0.002));
+        }
+
+        TEST_CASE("Stale and cancelled one-way attempts cannot wake the body or consume a queued movement",
+                  "[physics][native][character-push]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            NativeScene scene(PushRecipe(ReferenceScene::DynamicSleeping), true);
+            StagePush(scene);
+            auto &world = *scene.character;
+            auto &physics = *scene.physics;
+            const auto before = physics.PublishedTick();
+            CancellationSource cancelled;
+            cancelled.RequestCancellation();
+            RequireError(Access::CommitOneWayPush(world, {2, 1}, physics, PushPolicy, cancelled.Token()),
+                         Physics::PhysicsErrors::QueryCancelled);
+            auto invalid = PushPolicy;
+            invalid.perTick = std::numeric_limits<float>::quiet_NaN();
+            RequireError(Access::CommitOneWayPush(world, {2, 1}, physics, invalid), CharacterErrors::DescriptorInvalid);
+            Access::Abort(world, {2, 1});
+            StagePush(scene, 2);
+            RequireError(Access::CommitOneWayPush(world, {2, 1}, physics, PushPolicy), CharacterErrors::InvalidState);
+            CHECK(physics.PublishedTick().publicationRevision == before.publicationRevision);
+            CHECK(world.PublishedTick().completedTick == 1);
+            auto retirement = physics.PrepareSceneGroup({}, {}).Value();
+            const std::array retired{*scene.body};
+            REQUIRE(retirement->PrepareRetirement(retired, {}, {}).HasValue());
+            REQUIRE(retirement->ValidatePublication().HasValue());
+            retirement->Publish();
+            scene.AddResidentBody();
+            REQUIRE(*scene.body != retired.front());
+            RequireError(Access::CommitOneWayPush(world, {2, 2}, physics, PushPolicy), Physics::PhysicsErrors::QuerySnapshotStale);
+            CHECK(physics.PublishedTick().completedTick == 1);
+            CHECK(world.PublishedTick().completedTick == 1);
+            Access::Abort(world, {2, 2});
         }
 
         TEST_CASE("Versioned Character reference scenes match authored outcomes and admission-order replay",

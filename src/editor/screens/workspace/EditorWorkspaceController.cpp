@@ -119,6 +119,11 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc EditorWorkspaceController::ReadPhysicsDebugger */
+    std::shared_ptr<const EditorPhysicsDebugFrame> EditorWorkspaceController::ReadPhysicsDebugger() const {
+        return m_playSession->ReadPhysicsDebugger();
+    }
+
     /** @copydoc EditorWorkspaceController::ViewModel */
     const EditorWorkspaceViewModel &EditorWorkspaceController::ViewModel() const noexcept {
         return *m_viewModel;
@@ -427,6 +432,7 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ShutdownGameplayModules */
     Result<void> EditorWorkspaceController::ShutdownGameplayModules() {
         m_playSceneReplacement.reset();
+        m_viewModel->replicationInspector.reset();
         m_playSession->RetireOnLeave(m_gameplayRegistry);
         m_pendingGameplayRegistry.reset();
         m_gameplayRegistry.reset();
@@ -474,6 +480,8 @@ namespace Horo::Editor {
         for (const ProjectGameplayDiagnostic &diagnostic : m_gameplayRegistry->ReloadChangedLuaSources())
             LOG_ERROR("editor.gameplay", "Lua reload kept the last working revision for '%s': %s",
                       WorkspacePathText(diagnostic.source).c_str(), diagnostic.error.message.c_str());
+        // Metadata-only refreshes and failed Lua loads can change evidence independently of the behavior menu.
+        m_viewModel->replicationInspector = m_gameplayRegistry->ReplicationProjection();
         if (priorDecisionCatalog != m_gameplayRegistry->DecisionUsageMetadata())
             RefreshAvailableBehaviorProjection();
         if (!m_gameplayRegistry->ConsumeNativeArtifactChange())

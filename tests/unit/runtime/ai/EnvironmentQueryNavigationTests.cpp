@@ -13,6 +13,7 @@
 #include "PerceptionSightTestSupport.h"
 #endif
 
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 #include <thread>
 
@@ -103,6 +104,54 @@ namespace Horo::AI {
             CHECK(replacement.Release(*admitted.Value()));
         }
 
+        TEST_CASE("Cover selections require the exact Scene owner when runtime and entity IDs match",
+                  "[unit][ai][navigation][eqs][cover]") {
+            auto scene = QueryTestSupport::MakeScene();
+            const auto view = scene->View();
+            const auto replacement = QueryTestSupport::MakeScene();
+            const auto foreign = replacement->View();
+            REQUIRE(view.RuntimeId() == foreign.RuntimeId());
+            REQUIRE_FALSE(view.SameIncarnation(foreign));
+            const auto anchor = *view.Find({1});
+            const auto occupant = *view.Find({2});
+            REQUIRE(foreign.Find({1}) == anchor);
+            REQUIRE(foreign.Find({2}) == occupant);
+            const std::array points{CoverPoint(anchor)};
+            TacticalCoverRegistry cover;
+            REQUIRE(cover.Publish(view, 1, points).HasValue());
+            const auto selected = cover.Capture(view, 1).Value().front().handle;
+            const auto original = cover.TryReserve(view, selected, occupant);
+            REQUIRE(original.HasValue());
+            REQUIRE(original.Value());
+
+            const auto stale = [](const auto &result) {
+                return result.HasError() && result.ErrorValue().code.Value() == AIErrors::EnvironmentQueryContextStale.code.Value();
+            };
+            const auto reachable = QueryTestSample{.stage = QueryStageId::Create(1).Value(), .filter = true};
+            const auto occluded = QueryTestSample{.stage = QueryStageId::Create(2).Value(), .filter = false};
+            const auto contention = QueryStageId::Create(3).Value();
+            CHECK(stale(cover.Capture(foreign, 1)));
+            CHECK(stale(cover.Resolve(foreign, selected)));
+            CHECK(stale(cover.Score(foreign, selected, reachable, occluded, contention)));
+            CHECK(stale(cover.TryReserve(foreign, selected, occupant)));
+            CHECK(stale(cover.Publish(foreign, 2, points)));
+
+            Runtime::SceneCommandBuffer unrelatedEdit;
+            REQUIRE(unrelatedEdit.Create({}).IsValid());
+            REQUIRE(scene->Commit(unrelatedEdit).HasValue());
+            const auto current = scene->View();
+            CHECK(stale(cover.Capture(view, 1)));
+            REQUIRE(cover.Publish(current, 2, points).HasValue());
+            CHECK(cover.Resolve(current, selected).HasValue());
+            CHECK(cover.Score(current, selected, reachable, occluded, contention).Value().back().filter == false);
+            CHECK(cover.TryReserve(current, selected, occupant).Value() == original.Value());
+
+            scene.reset();
+            CHECK(stale(cover.Resolve(foreign, selected)));
+            CHECK(stale(cover.TryReserve(foreign, selected, occupant)));
+            CHECK(stale(cover.Publish(foreign, 3, points)));
+        }
+
         TEST_CASE("Cover registry rejects off-lane access before reading or changing the inventory", "[unit][ai][navigation][eqs][cover]") {
             const auto scene = QueryTestSupport::MakeScene();
             const auto view = scene->View();
@@ -191,10 +240,47 @@ namespace Horo::AI {
             std::array evidence{Examples::GuardCoverObservation{candidates.Value()[1].handle, reachable, hidden},
                                 Examples::GuardCoverObservation{candidates.Value()[0].handle, reachable, hidden}};
 
+            std::array duplicate{evidence[0], evidence[0]};
+            duplicate[1].visibility.filter = true;
+            const auto rejected = Examples::TrySelectGuardCover(cover, view, second, duplicate, contention);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == AIErrors::EnvironmentQueryIdentityConflict.code.Value());
+            const auto stillFree = cover.Score(view, duplicate[0].cover, reachable, hidden, contention);
+            REQUIRE(stillFree.HasValue());
+            CHECK(stillFree.Value().back().filter == true);
+
+            // Both records are individually well-formed, but the cheaper one reverses the query's stage roles.
+            auto mixed = evidence;
+            mixed[1].reachability.stage = sight;
+            mixed[1].reachability.metric = 1.0;
+            mixed[1].visibility.stage = route;
+            QueryTestSupport::ExpectError(Examples::TrySelectGuardCover(cover, view, first, mixed, contention),
+                                          AIErrors::EnvironmentQuerySchemaInvalid);
+            for (const auto &candidate : candidates.Value())
+                CHECK(cover.Score(view, candidate.handle, reachable, hidden, contention).Value().back().filter == true);
+
+            // The cheaper point's blocked flag conflicts with its exposure fraction.
+            auto measured = evidence;
+            measured[0].visibility.metric = 0.0;
+            measured[1].reachability.metric = 1.0;
+            for (const auto exposure : {0.25, -0.5, std::numeric_limits<double>::quiet_NaN()}) {
+                measured[1].visibility.metric = exposure;
+                const auto safe = Examples::TrySelectGuardCover(cover, view, first, measured, contention);
+                REQUIRE(safe.HasValue());
+                REQUIRE(safe.Value());
+                CHECK(safe.Value()->reservation.cover == measured[0].cover);
+                CHECK(cover.Score(view, measured[1].cover, reachable, hidden, contention).Value().back().filter == true);
+                REQUIRE(cover.Release(safe.Value()->reservation));
+            }
+
             const auto winner = Examples::TrySelectGuardCover(cover, view, first, evidence, contention);
             REQUIRE(winner.HasValue());
             REQUIRE(winner.Value());
             CHECK(winner.Value()->destination == near.position);
+            const auto repeated = Examples::TrySelectGuardCover(cover, view, first, evidence, contention);
+            REQUIRE(repeated.HasValue());
+            REQUIRE(repeated.Value());
+            CHECK(repeated.Value()->reservation == winner.Value()->reservation);
             const auto alternate = Examples::TrySelectGuardCover(cover, view, second, evidence, contention);
             REQUIRE(alternate.HasValue());
             REQUIRE(alternate.Value());
@@ -204,6 +290,40 @@ namespace Horo::AI {
             const auto empty = Examples::TrySelectGuardCover(cover, view, first, evidence, contention);
             REQUIRE(empty.HasValue());
             CHECK_FALSE(empty.Value());
+        }
+
+        TEST_CASE("Guard cover validates the requester before reporting no eligible cover", "[unit][ai][navigation][eqs][cover][example]") {
+            auto scene = QueryTestSupport::MakeScene();
+            const auto view = scene->View();
+            const auto anchor = *view.Find({1});
+            const auto guard = *view.Find({2});
+            const std::array points{CoverPoint(anchor)};
+            TacticalCoverRegistry cover;
+            REQUIRE(cover.Publish(view, 1, points).HasValue());
+            const auto handle = cover.Capture(view, 1).Value().front().handle;
+            const auto contention = QueryStageId::Create(3).Value();
+            const std::array exposed{
+                Examples::GuardCoverObservation{handle,
+                                                {.stage = QueryStageId::Create(1).Value(), .filter = true, .metric = 2.0},
+                                                {.stage = QueryStageId::Create(2).Value(), .filter = true}}};
+            CHECK_FALSE(Examples::TrySelectGuardCover(cover, view, guard, exposed, contention).Value());
+            const auto invalidStage = Examples::TrySelectGuardCover(cover, view, guard, {}, {});
+            REQUIRE(invalidStage.HasError());
+            CHECK(invalidStage.ErrorValue().code.Value() == AIErrors::EnvironmentQuerySchemaInvalid.code.Value());
+
+            Runtime::SceneCommandBuffer unload;
+            unload.Destroy(guard);
+            REQUIRE(scene->Commit(unload).HasValue());
+            const auto current = scene->View();
+            const auto retired = Examples::TrySelectGuardCover(cover, current, guard, exposed, contention);
+            REQUIRE(retired.HasError());
+            CHECK(retired.ErrorValue().code.Value() == AIErrors::EnvironmentQueryContextStale.code.Value());
+            const auto stale =
+                cover.ScoreFor(current, exposed.front().cover, exposed.front().reachability, exposed.front().visibility, contention, guard);
+            REQUIRE(stale.HasError());
+            CHECK(stale.ErrorValue().code.Value() == AIErrors::EnvironmentQueryContextStale.code.Value());
+            CHECK_FALSE(Examples::TrySelectGuardCover(cover, current, anchor, exposed, contention).Value());
+            CHECK(cover.TryReserve(current, handle, anchor).Value().has_value());
         }
 
         [[nodiscard]] QueryGeneratorOutput SurfaceOutput(std::span<QueryGeneratedItem> items) {
@@ -249,6 +369,30 @@ namespace Horo::AI {
                 REQUIRE(stale.HasError());
                 CHECK(stale.ErrorValue().code.Value() == NavigationErrors::StaleSnapshot.code.Value());
             }
+            SECTION("provider samples must be ordered by distance") {
+                samples.samples[2].distanceMeters = 1.0F;
+                const auto unordered = GenerateQueryNavigationSurface(input, current, output);
+                REQUIRE(unordered.HasError());
+                CHECK(unordered.ErrorValue().code.Value() == AIErrors::EnvironmentQuerySchemaInvalid.code.Value());
+            }
+            SECTION("equal distances must be ordered by canonical polygon index") {
+                samples.samples[2].provenance.polygonIndex = 2;
+                const auto unordered = GenerateQueryNavigationSurface(input, current, output);
+                REQUIRE(unordered.HasError());
+                CHECK(unordered.ErrorValue().code.Value() == AIErrors::EnvironmentQuerySchemaInvalid.code.Value());
+            }
+            SECTION("a nonfinite distance cannot participate in candidate ordering") {
+                samples.samples.back().distanceMeters = std::numeric_limits<float>::quiet_NaN();
+                const auto unordered = GenerateQueryNavigationSurface(input, current, output);
+                REQUIRE(unordered.HasError());
+                CHECK(unordered.ErrorValue().code.Value() == AIErrors::EnvironmentQuerySchemaInvalid.code.Value());
+            }
+            SECTION("a candidate must carry a canonical polygon identity") {
+                samples.samples.back().provenance.polygonIndex = NavigationPathNoPolygon;
+                const auto malformed = GenerateQueryNavigationSurface(input, current, output);
+                REQUIRE(malformed.HasError());
+                CHECK(malformed.ErrorValue().code.Value() == AIErrors::EnvironmentQuerySchemaInvalid.code.Value());
+            }
             SECTION("bounded provider truncation") {
                 samples.truncated = true;
                 CHECK(GenerateQueryNavigationSurface(input, current, output).HasError());
@@ -279,6 +423,157 @@ namespace Horo::AI {
                 REQUIRE(coordinator.Commit(Current(callers)) == count);
             }
         };
+
+        /** @brief Reports a nearby point and accepts paths only in provider-local meters. */
+        struct LocalQueryBackend final : INavigationQueryBackend {
+            const CancellationSource *cancelDuringPath{};
+            mutable unsigned pathCalls{};
+
+            NavigationProviderCapabilities Capabilities() const noexcept override {
+                return MakeAvailableGroundedQueryCapabilities(1, Request().requirement.limits, 1);
+            }
+
+            Result<NavigationSamplePositionResult> SamplePosition(const NavigationSamplePositionRequest &request,
+                                                                  const CancellationToken &) const override {
+                if (request.center != Math::Vec3{1, 2, -3})
+                    return Result<NavigationSamplePositionResult>::Failure(MakeError(NavigationErrors::NoNavigationData));
+                return Result<NavigationSamplePositionResult>::Success(
+                    NavigationSamplePositionResult{{{.position = {2, 2, -3}, .provenance = {request.world, request.topology, {}, 1}}}});
+            }
+
+            Result<NavigationPath> FindPath(const NavigationPathRequest &request, const CancellationToken &) const override {
+                ++pathCalls;
+                if (cancelDuringPath)
+                    cancelDuringPath->RequestCancellation();
+                if (request.start != Math::Vec3{1, 2, -3} || request.destination != Math::Vec3{2, 2, -3})
+                    return Result<NavigationPath>::Failure(MakeError(NavigationErrors::NoNavigationData));
+                NavigationPath path;
+                path.sourceGeneration = request.topology;
+                path.status = NavigationPathStatus::Reachable;
+                path.points = {request.start, request.destination};
+                return Result<NavigationPath>::Success(std::move(path));
+            }
+        };
+
+        TEST_CASE("EQS detached navigation rejects cancellation before dispatch and during path evaluation", "[unit][ai][navigation][eqs]") {
+            LocalQueryBackend backend;
+            CancellationSource caller;
+            const bool beforeDispatch = GENERATE(false, true);
+            if (beforeDispatch)
+                caller.RequestCancellation();
+            else
+                backend.cancelDuringPath = &caller;
+
+            const auto stage = QueryStageId::Create(1).Value();
+            const auto start = Math::WorldCoordinate64::FromMillimeters(1000, 2000, -3000);
+            const auto destination = Math::WorldCoordinate64::FromMillimeters(2000, 2000, -3000);
+            QueryTestSupport::ExpectError(EvaluateBuiltinPointNavigationPath(backend, Request(), stage, start, destination, caller.Token()),
+                                          NavigationErrors::QueryCancelled);
+            CHECK(backend.pathCalls == (beforeDispatch ? 0U : 1U));
+
+            backend.cancelDuringPath = nullptr;
+            const auto independent = EvaluateBuiltinPointNavigationPath(backend, Request(), stage, start, destination, {});
+            REQUIRE(independent.HasValue());
+            CHECK(independent.Value().filter == true);
+        }
+
+        /** @brief Exposes one controllable frame over the real path coordinator. */
+        struct LocalQueryOwner final : IQueryNavigationOwner {
+            ProbeOwner provider{std::make_unique<LocalQueryBackend>()};
+            std::array<NavigationPathCaller, 1> callers{Caller()};
+            Math::WorldCoordinate64 origin;
+            NavigationQueryRequirement requirement{Request().requirement};
+            std::uint64_t deadlineTicks{20};
+            std::uint64_t tick{};
+
+            std::optional<QueryNavigationAccess> ReadQueryNavigation(const Runtime::RuntimeSceneView &,
+                                                                     Runtime::EntityRef) const noexcept override {
+                return QueryNavigationAccess{provider.world,         provider.coordinator.ObservePathRequests(),
+                                             Current(callers, tick), callers.front(),
+                                             Request().filter,       requirement,
+                                             deadlineTicks,          origin};
+            }
+        };
+
+        TEST_CASE("EQS surface samples and paths share one exact provider origin", "[unit][ai][navigation][eqs][origin]") {
+            using Math::WorldCoordinate64;
+            constexpr std::int64_t base = 9'000'000'000'000'000'000LL;
+            LocalQueryOwner owner;
+            owner.origin = WorldCoordinate64::FromMillimeters(base, -1000, -base);
+            const auto scene = QueryTestSupport::MakeScene();
+            const auto view = scene->View();
+            auto context = QueryTestSupport::Source(view);
+            context.querierLocation = WorldCoordinate64::FromMillimeters(base + 1000, 1000, -base - 3000);
+            const auto registry = CaptureBuiltinQuerySchema().Value();
+            const auto stage = QueryStageId::Create(24).Value();
+            const auto surface = CreateBuiltinNavigationSurfaceQuery(QueryId::Create(21).Value(), QueryStageId::Create(22).Value(),
+                                                                     QueryResultSchemaId::Create(23).Value(), "Surface", {2000, 4}, 2);
+            REQUIRE(surface.HasValue());
+            const auto asset = AddBuiltinPointNavigationTest(surface.Value(), stage);
+            REQUIRE(asset.HasValue());
+            const auto plan = EnvironmentQueryPlan::Compile(asset.Value(), registry);
+            REQUIRE(plan.HasValue());
+            QueryContextCapture capture;
+            const auto providers = QueryContextProviderRegistry::Capture({}, registry).Value();
+            const auto contexts = capture.Capture(plan.Value(), registry, providers, view, context);
+            REQUIRE(contexts.HasValue());
+            const QueryExecutionInputs inputs{{AiRuntimeIncarnation::Create(7).Value(), {1, 1}}, contexts.Value()};
+            const QueryExecutionSettings settings{0, 20, 4, 2, 100};
+            const auto live =
+                CaptureBuiltinNavigationSurfaceGenerator(plan.Value(), registry, view, context.querier, inputs, settings, owner);
+            REQUIRE(live.HasValue());
+            auto test =
+                PrepareBuiltinPointNavigationTest(plan.Value(), registry, view, context.querier, inputs, settings, owner, &live.Value());
+            REQUIRE(test.HasValue());
+            auto &source = *test.Value().source;
+            std::array<QueryGeneratedItem, 4> items{};
+            const QueryGeneratorOutput output{live.Value().provenance, items.size(), items};
+            const auto generated = source.Generate(inputs, output);
+            REQUIRE(generated.HasValue());
+            REQUIRE(generated.Value().itemCount == 1);
+            CHECK(items[0] == QueryGeneratedItem{WorldCoordinate64::FromMillimeters(base + 2000, 1000, -base - 3000)});
+
+            // Reject lost millimeter precision before submission and keep the probe available for the next candidate.
+            const auto distant = WorldCoordinate64::FromMillimeters(base + 100'000'001, 1000, -base - 3000);
+            QueryTestSupport::ExpectError(source.StartTest(inputs, stage, distant), Math::WorldCoordinateErrors::CoordinateOutOfRange);
+            CHECK(owner.provider.coordinator.IsDrained());
+            REQUIRE(source.StartTest(inputs, stage, items[0]).Value());
+            owner.provider.Complete(owner.callers, 1);
+            owner.tick = 1;
+            SECTION("the same frame accepts a completed path") {
+                const auto result = source.PollTest();
+                REQUIRE(result.HasValue());
+                REQUIRE(result.Value());
+                CHECK(result.Value()->filter == true);
+            }
+            SECTION("a changed path grant retires completed work even when the world stays current") {
+                SECTION("search budget") {
+                    owner.requirement.limits.maximumNodeExpansions = 8;
+                }
+                SECTION("quality") {
+                    owner.requirement.quality = NavigationQualityLevel::Low;
+                }
+                SECTION("query kind") {
+                    owner.requirement.query = NavigationQueryKind::SamplePosition;
+                }
+                SECTION("deadline") {
+                    owner.deadlineTicks = 2;
+                }
+                CHECK_FALSE(source.IsCurrent(inputs));
+                QueryTestSupport::ExpectError(source.PollTest(), NavigationErrors::StaleSnapshot);
+                owner.provider.coordinator.CollectRetiredAtSafePoint();
+                CHECK(owner.provider.coordinator.IsDrained());
+                QueryTestSupport::ExpectError(source.StartTest(inputs, stage, items[0]), NavigationErrors::StaleSnapshot);
+            }
+            SECTION("changing the offset without advancing the revision cannot alias retained work") {
+                owner.origin = {};
+                CHECK_FALSE(source.IsCurrent(inputs));
+                QueryTestSupport::ExpectError(source.PollTest(), NavigationErrors::StaleSnapshot);
+                const auto retained = items;
+                QueryTestSupport::ExpectError(source.Generate(inputs, output), NavigationErrors::StaleSnapshot);
+                CHECK(items == retained);
+            }
+        }
 
         /** @brief Composes the real query and Navigation reservation APIs against one retained scene authority. */
         class RetirementSource final : public IQueryExecutionSource {
@@ -439,6 +734,81 @@ namespace Horo::AI {
             CHECK(owner.coordinator.IsDrained());
         }
 
+        TEST_CASE("EQS Navigation reserves no path for a caller cancelled at admission", "[unit][ai][navigation][eqs][qualification]") {
+            struct AdmissionBackend final : INavigationQueryBackend {
+                ControlledBackend provider;
+                const CancellationSource *caller{};
+                mutable bool checked{};
+
+                NavigationProviderCapabilities Capabilities() const noexcept override {
+                    if (caller) {
+                        checked = true;
+                        caller->RequestCancellation();
+                    }
+                    return provider.Capabilities();
+                }
+
+                Result<NavigationPath> FindPath(const NavigationPathRequest &request, const CancellationToken &token) const override {
+                    return provider.FindPath(request, token);
+                }
+            };
+            CancellationSource caller;
+            auto backend = std::make_unique<AdmissionBackend>();
+            auto &admission = *backend;
+            ProbeOwner owner{std::move(backend)};
+            QueryNavigationProbe probe{owner.coordinator};
+            const auto stage = QueryStageId::Create(1).Value();
+            auto input = Input();
+            input.cancellation = caller.Token();
+            admission.caller = &caller;
+            const bool beforeAdmission = GENERATE(false, true);
+            if (beforeAdmission)
+                caller.RequestCancellation();
+
+            QueryTestSupport::ExpectError(probe.Start(owner.world, stage, input, 0), NavigationErrors::QueryCancelled);
+            CHECK(admission.checked == !beforeAdmission);
+            CHECK(owner.coordinator.IsDrained());
+
+            admission.caller = nullptr;
+            REQUIRE(probe.Start(owner.world, stage, Input(), 0).Value());
+            const std::array callers{input.caller};
+            owner.Complete(callers, 1);
+            const auto result = probe.Poll(Current(callers));
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value());
+            CHECK(result.Value()->filter == true);
+        }
+
+        TEST_CASE("EQS Navigation releases an unconsumed path when its caller cancels", "[unit][ai][navigation][eqs][qualification]") {
+            ProbeOwner owner{std::make_unique<ControlledBackend>()};
+            QueryNavigationProbe probe{owner.coordinator};
+            CancellationSource caller;
+            auto input = Input();
+            input.cancellation = caller.Token();
+            const std::array callers{input.caller};
+            const auto stage = QueryStageId::Create(1).Value();
+            REQUIRE(probe.Start(owner.world, stage, input, 0).Value());
+
+            QueryNavigationProbe independent{owner.coordinator};
+            REQUIRE(independent.Start(owner.world, stage, Input(), 0).Value());
+            const bool published = GENERATE(false, true);
+            if (published)
+                owner.Complete(callers, 2);
+            caller.RequestCancellation();
+            const auto cancelled = probe.Poll(Current(callers));
+            REQUIRE(cancelled.HasError());
+            CHECK(cancelled.ErrorValue().code.Value() == NavigationErrors::QueryCancelled.code.Value());
+            CHECK_FALSE(probe.Poll(Current(callers)).Value().has_value());
+            if (!published)
+                owner.Complete(callers, 1);
+            const auto result = independent.Poll(Current(callers));
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value());
+            CHECK(result.Value()->filter == true);
+            owner.coordinator.CollectRetiredAtSafePoint();
+            CHECK(owner.coordinator.IsDrained());
+        }
+
         TEST_CASE("EQS Navigation rejects a completed path after its world retires", "[unit][ai][navigation][eqs]") {
             ProbeOwner owner;
             QueryNavigationProbe probe{owner.coordinator};
@@ -570,10 +940,10 @@ namespace Horo::AI {
             return *reachable.Value();
         }
 
-        TEST_CASE("Cover combines actual reachability and occlusion without claiming occupancy", "[unit][ai][navigation][eqs][cover]") {
+        TEST_CASE("Guard cover exposure follows the current stance before an explicit reservation", "[unit][ai][navigation][eqs][cover]") {
             auto scene = QueryTestSupport::MakeScene();
             const auto view = scene->View();
-            const auto point = CoverPoint(*view.Find({1}));
+            auto point = CoverPoint(*view.Find({1}));
             const auto occupant = *view.Find({2});
             TacticalCoverRegistry cover;
             REQUIRE(cover.Publish(view, 1, std::span{&point, 1}).HasValue());
@@ -589,22 +959,29 @@ namespace Horo::AI {
 
             SightTest::SightWorld physics;
             (void)physics.Box(-5);
-            physics.Advance();
-            const auto tick = physics.world->PublishedTick();
-            const QueryPhysicsPublication publication{physics.capability.Identity(), 7, tick.publicationRevision, tick.completedTick};
-            QueryPhysicsProbe sight;
-            // The Physics fixture is rebased to a threat ten meters in front of the cover.
-            const std::array rays{Physics::PhysicsRayQuery{.origin = {-0.25F, 0, 0}, .maximumDistanceMeters = 10},
-                                  Physics::PhysicsRayQuery{.origin = {0.25F, 0, 0}, .maximumDistanceMeters = 10}};
-            REQUIRE(sight.StartExposure(physics.capability, publication, exposureStage, rays, {.channel = SightTest::VisibilityChannel()})
-                        .Value());
-            REQUIRE(physics.world->ProcessQueryBatch().HasValue());
-            const auto visibility = sight.Poll(publication);
-            REQUIRE(visibility.HasValue());
-            REQUIRE(visibility.Value().has_value());
-            REQUIRE(visibility.Value()->filter == false);
+            const auto measureExposure = [&](const TacticalCoverPoint &captured) {
+                physics.Advance();
+                const auto tick = physics.world->PublishedTick();
+                const QueryPhysicsPublication publication{physics.capability.Identity(), 7, tick.publicationRevision, tick.completedTick};
+                // This synthetic Physics frame is centered at the cover anchor.
+                const auto ray = Examples::BuildGuardCoverExposure(captured, {}, {0.25F, 0.75F, 10.0F});
+                REQUIRE(ray.HasValue());
+                QueryPhysicsProbe sight;
+                REQUIRE(sight
+                            .StartExposure(physics.capability, publication, exposureStage, std::span{&ray.Value(), 1},
+                                           {.channel = SightTest::VisibilityChannel()})
+                            .Value());
+                REQUIRE(physics.world->ProcessQueryBatch().HasValue());
+                const auto sample = sight.Poll(publication);
+                REQUIRE(sample.HasValue());
+                REQUIRE(sample.Value());
+                return *sample.Value();
+            };
+            const auto crouched = measureExposure(candidates.Value().front().point);
+            REQUIRE(crouched.filter == false);
+            const auto crouchedPublication = physics.world->PublishedTick().publicationRevision;
 
-            const auto scored = cover.Score(view, selection, reachable, *visibility.Value(), contentionStage);
+            const auto scored = cover.Score(view, selection, reachable, crouched, contentionStage);
             REQUIRE(scored.HasValue());
             CHECK(scored.Value()[0].stage == exposureStage);
             CHECK(scored.Value()[0].filter == true);
@@ -612,14 +989,37 @@ namespace Horo::AI {
             CHECK(scored.Value()[1].filter == true);
             CHECK(scored.Value()[2].stage == reachableStage);
             CHECK(scored.Value()[2].filter == true);
-            const std::array observation{Examples::GuardCoverObservation{selection, reachable, *visibility.Value()}};
+            const std::array observation{Examples::GuardCoverObservation{selection, reachable, crouched}};
             const auto reserved = Examples::TrySelectGuardCover(cover, view, occupant, observation, contentionStage);
             REQUIRE(reserved.HasValue());
             REQUIRE(reserved.Value());
             CHECK(reserved.Value()->destination == point.position);
-            const auto occupied = cover.Score(view, selection, reachable, *visibility.Value(), contentionStage);
+            const auto occupied = cover.Score(view, selection, reachable, crouched, contentionStage);
             REQUIRE(occupied.HasValue());
             CHECK(occupied.Value()[1].filter == false);
+            REQUIRE(cover.Release(reserved.Value()->reservation));
+
+            point.stance = TacticalCoverStance::Standing;
+            REQUIRE(cover.Publish(view, 2, std::span{&point, 1}).HasValue());
+            REQUIRE(cover.Resolve(view, selection).HasError());
+            const auto updated = cover.Capture(view, 1);
+            REQUIRE(updated.HasValue());
+            REQUIRE(updated.Value().size() == 1);
+            const auto standingHandle = updated.Value().front().handle;
+            CHECK(standingHandle.id == selection.id);
+            CHECK(standingHandle.anchor == selection.anchor);
+            CHECK(standingHandle.revision > selection.revision);
+            const auto standing = measureExposure(updated.Value().front().point);
+            CHECK(physics.world->PublishedTick().publicationRevision > crouchedPublication);
+            REQUIRE(standing.filter == true);
+            const std::array exposed{Examples::GuardCoverObservation{standingHandle, reachable, standing}};
+            const auto rejected = Examples::TrySelectGuardCover(cover, view, occupant, exposed, contentionStage);
+            REQUIRE(rejected.HasValue());
+            CHECK_FALSE(rejected.Value());
+            const auto unoccupied = cover.Score(view, standingHandle, reachable, standing, contentionStage);
+            REQUIRE(unoccupied.HasValue());
+            CHECK(unoccupied.Value()[0].filter == false);
+            CHECK(unoccupied.Value()[1].filter == true);
         }
 #endif
 

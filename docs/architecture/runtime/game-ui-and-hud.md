@@ -434,6 +434,10 @@ receipt's view, canvas and revisions. A later receipt can move the plane
 without changing layout. Unpresented output revokes the retained placement.
 World ray callers now pass only a view, canvas and ray in `UiWorldRayQuery`.
 Hosts must supply the actual rendered plane in `UiPresentationReceipt`.
+Nondegenerate small planes retain their authored size. The ray's parallel
+cutoff uses its angle to the plane, independent of the canvas dimensions.
+Ray intersections are computed relative to the presented origin so a small
+pointer movement remains measurable far from the world origin.
 The input debugger follows the same targeting path.
 The scene UI host retains the hit geometry alongside the extracted World
 snapshot. Native presentation admits that exact pair. A headset submission
@@ -441,6 +445,9 @@ retains both until its own completion, including when the mirror presents first.
 The shared pointer recognizer accepts bounded world rays for capture and
 gestures. A ray that crosses the plane outside the canvas can still move a
 captured contact. A tracking-loss cancellation can release it without geometry.
+When a valid ray stops intersecting the plane, the held button stays captured
+until release or cancellation. The missing intersection disqualifies tap
+and long press for that contact and produces no drag or pan update.
 World samples use the presented plane and share the same gesture dispatch and
 control defaults as viewport pointers.
 The application World pointer port routes an admitted context through the
@@ -522,9 +529,11 @@ Absolute/anchored elements do not contribute to flex/grid flow but do contribute
 to post-arrange overflow.
 
 Each presentation view supplies its horizontal reading direction. Direction changes
-invalidate retained layout and publish new hit-test geometry with a new interaction
-revision. Right-to-left arrangement reflects eligible child placements and logical
-box edges inside each parent. An element with physical horizontal placement keeps
+invalidate arrangement and publish new hit-test geometry with a new interaction
+revision. A direction change alone reuses intrinsic measurements. Concurrent
+font scaling still remeasures text and its ancestors, while independent images
+retain their metrics. Right-to-left arrangement reflects eligible child placements
+and logical box edges inside each parent. An element with physical placement keeps
 its authored physical alignment. The source and cooked layouts store that opt-out
 as an optional `horizontalPlacement` field. Older layouts default to following the
 view's direction. Published record order remains authored order. The focus graph
@@ -647,7 +656,10 @@ it owns neither the retained tree nor renderer/layout state. Authored neighbor
 links and declared defaults are resolved deterministically. Missing or stale
 targets return typed no-target or recovery outcomes, while modal roots form an
 inclusive top-only trap and save a bounded stable-ID restoration path. Reloads
-publish a complete candidate before reconciling by stable ID, and retirement
+reject a capacity below the current modal depth before changing state. On a
+successful reload the graph reconciles roots by stable ID from outer to inner.
+A missing root or one moved outside its enclosing modal retires that activation
+and all deeper activations. Focus recovers within the remaining scope. Retirement
 closes admission before releasing focus, modal, and restoration state.
 
 Focus changes may include typed bring-into-view evidence for the scroll owner,
@@ -665,6 +677,13 @@ until a matching update, and empty graphs are valid focus scopes. Existing calle
 keep their authored links; owners enabling geometry call UpdateLayout after creation
 or replacement and after adopting a newly presented layout. No public header ownership
 or target dependency changes are required: both contracts remain RuntimeUi-owned.
+
+`UiFocusGraph::PreviewSpatialNeighbors` lets an authoring tool inspect the four
+automatic directions from an eligible source in a matching layout candidate.
+It uses the same spatial ranking, modal boundaries and wrap as runtime navigation.
+It ignores authored links and leaves Next and Previous empty. This owner-thread
+read borrows layout scratch outside aggregate publication. It never adopts a
+candidate revision or changes presented geometry, focus or restoration state.
 
 Cardinal Move uses authored links first. Without a link it searches positive-area
 layout boxes inside the active modal, excluding nonfocusable nodes and hidden or
@@ -851,6 +870,9 @@ context. It hit-tests the last successfully presented interaction snapshot. Swit
 ray/direct modes, tracking or session loss, assignment change, modal/route exclusion,
 presentation-revision loss and source destruction release capture and neutralize the
 source. A Physics/Renderer hit is evidence only; it cannot set focus or invoke a widget.
+World canvas input also requires the presented plane to remain current. A
+skipped or failed presentation withdraws input until a successful receipt
+supplies the plane again, even when the logical layout revision stays the same.
 The OpenXR Play host can provide a controller ray and the down state of a
 consumer-selected, registered digital action from one committed tracking cutoff.
 The action must come from the exact controller that supplied the ray. An
@@ -940,6 +962,23 @@ Translation, font and localized visual/audio asset fallback remain independent.
 Localization supplies the normalized locale chain, ADR-075 selects font faces,
 Assets delivers declared stable asset variants, and the owning UI document chooses
 Required, UseNeutral or Omit presentation policy.
+
+Cooked UI documents without localized asset bindings retain their version 4
+encoding. Version 5 appends a nonzero little-endian 32-bit binding count and
+one length-prefixed canonical UTF-8 JSON object per authored reference in
+document order. Each object uses the source asset-reference codec and is
+limited to 16 KiB. The decoded references must agree with the ordered typed
+dependency manifest, including required neutral assets. The runtime instance
+owns these immutable bindings alongside its asset leases until shutdown.
+Versions 1 through 4 have no binding table. Recook the authored document to
+recover mappings that older writers discarded.
+
+For a prepared or active instance, `ResolveUiLocalizedAssets` checks the
+ordered locale chain against the leases held by that generation. Missing
+optional variants fall through to the next resident match, then to the
+declared neutral or omission policy. The owner supplies one output slot per
+binding. A failure leaves every slot unchanged. Selections must be resolved
+again for a replacement instance before publishing the new presentation.
 
 ## Runtime Text And Font Contract
 
@@ -1273,9 +1312,14 @@ wall-clock assertion, and validates accepted evidence or transactional refusal.
 
 The `[accessibility][reference]` case in `HoroRuntimeUiAccessibilityTests`
 checks detached layout and semantic snapshots for desktop and portrait
-viewport evidence with different DPI, safe-area insets and supplied localized
-labels. Its expected geometry and semantic fields are independent of native
-renderers. The separate Metal UI paint smoke suite measures native pixels of
+viewports with different DPI, safe-area insets, user scales and text scales.
+English, Turkish and right-to-left Arabic cases verify slider hit geometry,
+the accessible label relationship and reading order after shutdown. Fixed
+text metrics exercise wrapping without claiming native font shaping. Each
+case retries a rejected malformed UTF-8 label at the same semantic revision
+and checks that an unchanged projection emits no changes.
+
+The separate Metal UI paint smoke suite measures native pixels of
 rounded masks, opacity and nested groups when its cooked shader fixture and a
 Metal device are available. Cross-backend reference images require the same
 paint features to be available in each participating native renderer.

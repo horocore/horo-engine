@@ -151,7 +151,11 @@ namespace Horo::Application::Internal {
         [[nodiscard]] Result<Navigation::NavigationMovementObservation> ObserveMotionInput(
             const Runtime::RuntimeSceneView &scene, const HeadlessNavigationMotionPolicy &policy, const Actor &actor,
             const Navigation::NavigationCrowdSnapshot &capture, Navigation::NavigationAvoidanceRequest &limits) const;
-        /** @brief Captures authoritative Character and crowd facts for the exact owner tick. */
+        /**
+         * @brief Captures authoritative Character and crowd facts for the exact owner tick.
+         * @return A verified snapshot, an internal no-work result after a BestEffort capture provider or capacity fault
+         *         is delivered to the affected current tasks, or a fatal capture error.
+         */
         [[nodiscard]] Result<Navigation::NavigationCrowdSnapshot> CaptureMotion(const Runtime::RuntimeSceneView &scene,
                                                                                 const HeadlessNavigationMotionPolicy &policy);
         /** @brief Resolves the exact actor and fresh observation before admitting a detached result. */

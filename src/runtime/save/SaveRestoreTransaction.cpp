@@ -192,6 +192,11 @@ namespace Horo::Runtime {
             std::size_t currentIndex_{};
         };
 
+        [[nodiscard]] bool OwnsUnpublishedCandidates(const StagedRestoreTransactionState state) noexcept {
+            using enum StagedRestoreTransactionState;
+            return state == Created || state == Preparing || state == ReadyToActivate;
+        }
+
         [[nodiscard]] Error TerminalErrorOr(const SaveOperationHandle &operation, const ErrorCodeDescriptor &fallback) {
             if (const auto snapshot = operation.Snapshot(); snapshot.has_value() && snapshot->terminalError.has_value())
                 return *snapshot->terminalError;
@@ -201,9 +206,7 @@ namespace Horo::Runtime {
 
     /** @copydoc StagedRestoreTransaction::~StagedRestoreTransaction */
     StagedRestoreTransaction::~StagedRestoreTransaction() {
-        using enum StagedRestoreTransactionState;
-        if (state_ == Created || state_ == Preparing || state_ == ReadyToActivate)
-            RollbackCandidates();
+        RollbackCandidates();
     }
 
     /** @copydoc StagedRestoreTransaction::StagedRestoreTransaction */
@@ -223,8 +226,7 @@ namespace Horo::Runtime {
         using enum StagedRestoreTransactionState;
         if (this == &other)
             return *this;
-        if (state_ == Created || state_ == Preparing || state_ == ReadyToActivate)
-            RollbackCandidates();
+        RollbackCandidates();
         context_ = other.context_;
         operation_ = std::move(other.operation_);
         participants_ = std::move(other.participants_);
@@ -318,7 +320,6 @@ namespace Horo::Runtime {
         const SaveOperationTransitionResult ready = operation_.PublishProgress(SaveOperationStage::ReadyToCommit, {1, 1});
         if (ready == SaveOperationTransitionResult::CancellationWon) {
             RollbackCandidates();
-            state_ = StagedRestoreTransactionState::RolledBack;
             return Result<void>::Failure(TerminalErrorOr(operation_.Handle(), SaveErrors::OperationCancelled));
         }
         if (ready != SaveOperationTransitionResult::Applied)
@@ -400,15 +401,15 @@ namespace Horo::Runtime {
 
     /** @copydoc StagedRestoreTransaction::BeginAggregateCommit */
     Result<void> StagedRestoreTransaction::BeginAggregateCommit(IStagedRestoreAggregatePublication &aggregate) {
-        if (auto ready = CheckFinalPublication(aggregate); ready.HasError())
-            return FailUnpublished(std::move(ready).ErrorValue());
-        // A foreign validator cannot publish recursively or resume after explicitly rolling back.
+        auto ready = CheckFinalPublication(aggregate);
+        // An explicit rollback during validation owns the terminal cause, even if the validator also failed.
         if (state_ != StagedRestoreTransactionState::ReadyToActivate)
-            return Failure<void>(SaveErrors::RestoreTransitionInvalid);
+            return Result<void>::Failure(TerminalErrorOr(operation_.Handle(), SaveErrors::RestoreTransitionInvalid));
+        if (ready.HasError())
+            return FailUnpublished(std::move(ready).ErrorValue());
         const SaveCommitGateResult gate = operation_.BeginCommit();
         if (gate == SaveCommitGateResult::CancellationWon) {
             RollbackCandidates();
-            state_ = StagedRestoreTransactionState::RolledBack;
             return Result<void>::Failure(TerminalErrorOr(operation_.Handle(), SaveErrors::OperationCancelled));
         }
         if (gate != SaveCommitGateResult::Entered) {
@@ -423,7 +424,7 @@ namespace Horo::Runtime {
     /** @copydoc StagedRestoreTransaction::Rollback */
     void StagedRestoreTransaction::Rollback(Error error) {
         using enum StagedRestoreTransactionState;
-        if (state_ != Created && state_ != Preparing && state_ != ReadyToActivate)
+        if (!OwnsUnpublishedCandidates(state_))
             return;
         RollbackCandidates();
         state_ =
@@ -524,6 +525,11 @@ namespace Horo::Runtime {
     }
 
     void StagedRestoreTransaction::RollbackCandidates() noexcept {
+        using enum StagedRestoreTransactionState;
+        if (!OwnsUnpublishedCandidates(state_))
+            return;
+        // Revoke activation before the first foreign callback can reenter with previously valid evidence.
+        state_ = RolledBack;
         for (const std::size_t index : std::views::reverse(restorePlan_)) {
             RollbackParticipant(*staged_[index]);
             Record(StagedRestorePhase::Rollback, StagedRestoreEventOutcome::Succeeded, index);
@@ -537,7 +543,6 @@ namespace Horo::Runtime {
             return Result<void>::Success();
         if (transition == SaveOperationTransitionResult::CancellationWon) {
             RollbackCandidates();
-            state_ = StagedRestoreTransactionState::RolledBack;
             return Result<void>::Failure(TerminalErrorOr(operation_.Handle(), SaveErrors::OperationCancelled));
         }
         return FailPreparation(MakeError(SaveErrors::OperationTransitionInvalid), phase, participantIndex);
@@ -624,6 +629,8 @@ namespace Horo::Runtime {
     }
 
     Result<void> StagedRestoreTransaction::FailUnpublished(Error error) {
+        if (!OwnsUnpublishedCandidates(state_))
+            return Result<void>::Failure(TerminalErrorOr(operation_.Handle(), SaveErrors::RestoreTransitionInvalid));
         Error returned = error;
         RollbackCandidates();
         if (operation_.Fail(std::move(error), SaveOperationCommitOutcome::NotCommitted) == SaveOperationTransitionResult::CancellationWon) {

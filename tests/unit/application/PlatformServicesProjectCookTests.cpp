@@ -197,6 +197,48 @@ namespace Horo::Tests::PlatformMigration {
         CHECK(project.Read(".horo/project.json") == original);
     }
 
+    TEST_CASE("Cook rejects a hidden second document in every platform sidecar and retries from the prior pair",
+              "[platform-cook-publication]") {
+        const std::array<std::pair<std::string_view, const ErrorCodeDescriptor *>, 5> sources{{
+            {PlatformServicesDocumentPaths::Ledger, &StableIdErrors::InvalidLedger},
+            {PlatformServicesDocumentPaths::Achievements, &AchievementDefinitionErrors::InvalidDefinition},
+            {PlatformServicesDocumentPaths::Stats, &PlatformDefinitionErrors::InvalidDefinition},
+            {PlatformServicesDocumentPaths::Leaderboards, &PlatformDefinitionErrors::InvalidDefinition},
+            {PlatformServicesDocumentPaths::Presence, &PlatformDefinitionErrors::InvalidDefinition},
+        }};
+        for (const auto &[path, expected] : sources) {
+            DYNAMIC_SECTION(path) {
+                Project project;
+                project.InitializeCurrent();
+                CookFiles files;
+                const auto cook = [&](const Assets::AssetSourceIdentity &base) {
+                    auto captured = CapturePlatformServicesProjectSources(project.root, InspectProjectCompatibility(project.root),
+                                                                          {.profile = PlatformServicesHostProfile::Cook});
+                    if (captured.HasError())
+                        return Result<PlatformServicesProjectCookPublication>::Failure(std::move(captured).ErrorValue());
+                    return Publish(project, captured.Value(), files, base);
+                };
+                const auto initial = cook({});
+                REQUIRE(initial.HasValue());
+                const auto previous = Output(project);
+                const auto original = project.Read(path);
+                project.Write(path, original + '\0' + R"({"schemaVersion":999})");
+                const auto rejected = cook(previous.identity);
+                CHECK(files.commits == 1);
+                CHECK(Output(project).bytes == previous.bytes);
+                REQUIRE(rejected.HasError());
+                CHECK(rejected.ErrorValue().code.Value() == expected->code.Value());
+
+                project.Write(path, original + " \n");
+                const auto retry = cook(previous.identity);
+                REQUIRE(retry.HasValue());
+                CHECK(files.commits == 2);
+                CHECK(retry.Value().generationFingerprint == initial.Value().generationFingerprint);
+                CHECK(Output(project).bytes == previous.bytes);
+            }
+        }
+    }
+
     TEST_CASE("Cook preserves its previous pair when any captured source changes after staging", "[platform-cook-publication]") {
         const std::array paths{std::string_view{".horo/project.json"},      PlatformServicesDocumentPaths::Ledger,
                                PlatformServicesDocumentPaths::Achievements, PlatformServicesDocumentPaths::Stats,

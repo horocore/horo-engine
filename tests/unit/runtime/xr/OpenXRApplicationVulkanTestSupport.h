@@ -4,6 +4,7 @@
  */
 #include "../renderer/VulkanShaderDispatchFixture.h"
 #include "VulkanExternalGraphBackendTestSupport.h"
+#include "support/OpenXRApplicationNativeScriptTestSupport.h"
 #include "support/OpenXRApplicationNativeTestSupport.h"
 #include "support/ShaderReflectionCookTestSupport.h"
 
@@ -21,7 +22,7 @@ namespace Horo::Tests::OpenXRApplication {
             driver = &state;
             state.specializationCount = 0;
             state.admittedAttributeCounts = {1, 3};
-            state.admittedUniformRanges = {1744, 64, 2624, 4096, 32};
+            state.admittedUniformRanges = {1744, 64, 2640, 4096, 32};
         }
 
         ShaderDriverScope(const ShaderDriverScope &) = delete;
@@ -37,6 +38,7 @@ namespace Horo::Tests::OpenXRApplication {
     public:
         std::size_t multiviewUniformWrites{};
         std::size_t motionUniformWrites{};
+        std::vector<std::array<float, 4>> multiviewTints;
         std::vector<std::array<float, 8>> comfortUniformWrites;
         std::function<Result<std::shared_ptr<Render::IResidentStereoCoverageReducer>>(
             const RenderNative::VulkanStereoCoveragePreparation &)>
@@ -44,14 +46,22 @@ namespace Horo::Tests::OpenXRApplication {
 
         explicit GraphGraphicsPort(Render::VulkanGraphTest::NativeGraphFixture &native) : native_(native) {}
 
-        Result<RenderNative::VulkanEditorDevice> QueryDevice() const override {
-            auto device = PreparedGraphicsPort::QueryDevice();
+        Result<RenderNative::VulkanGraphicsDevice> QueryGraphicsDevice() const override {
+            auto device = PreparedGraphicsPort::QueryGraphicsDevice();
             if (device.HasError())
                 return device;
             auto value = std::move(device).Value();
             value.device = OpenXR::NativeHandle<VkDevice>(1);
             value.graphicsQueue = native_.commandState.queues[0].native;
             value.graphicsFamily = native_.commandState.queues[0].family;
+            return Result<RenderNative::VulkanGraphicsDevice>::Success(value);
+        }
+
+        Result<RenderNative::VulkanEditorDevice> QueryDevice() const override {
+            auto device = PreparedGraphicsPort::QueryDevice();
+            if (device.HasError())
+                return device;
+            auto value = std::move(device).Value();
             value.deviceResolver = &Render::VulkanGraphTest::GraphResolver;
             value.graphicsIdentity = native_.commandState.queues[0].identity;
             return Result<RenderNative::VulkanEditorDevice>::Success(std::move(value));
@@ -104,17 +114,19 @@ namespace Horo::Tests::OpenXRApplication {
                                       const std::span<const std::byte> bytes) override {
             if (!native_.graph.CanWriteFrameInputs(frame))
                 return Result<void>::Failure(MakeError(XR::XRErrors::OperationIncompatible));
-            REQUIRE((bytes.size() == 1744 || bytes.size() == 64 || bytes.size() == 2624 || bytes.size() == 4096 || bytes.size() == 32));
+            REQUIRE((bytes.size() == 1744 || bytes.size() == 64 || bytes.size() == 2640 || bytes.size() == 4096 || bytes.size() == 32));
             if (bytes.size() == 32) {
                 auto &words = comfortUniformWrites.emplace_back();
                 std::memcpy(words.data(), bytes.data(), bytes.size());
             }
             if (bytes.size() == 4096)
                 ++motionUniformWrites;
-            if (bytes.size() == 2624) {
-                CHECK(std::ranges::all_of(bytes.subspan(2612), [](const std::byte value) {
+            if (bytes.size() == 2640) {
+                CHECK(std::ranges::all_of(bytes.subspan(2612, 12), [](const std::byte value) {
                     return value == std::byte{};
                 }));
+                auto &tint = multiviewTints.emplace_back();
+                std::memcpy(tint.data(), bytes.data() + 2624, sizeof(tint));
                 ++multiviewUniformWrites;
             }
             return native_.resources.WriteHostFrameBuffer(instance, bytes);

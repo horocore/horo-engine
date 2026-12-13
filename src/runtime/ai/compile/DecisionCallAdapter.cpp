@@ -18,29 +18,26 @@ namespace Horo::AI {
                                                                   const AiTaskOperationContext &operation) noexcept {
         if (!owner.Available())
             return Unavailable<AiTaskState>();
-        auto result = provider->Start(context, operation);
-        ObserveTaskFailure(context.node, result);
-        return result;
+        return StepObservation::Observe(owner, index, context.node, provider->Start(context, operation));
     }
 
     Result<AiTaskState> DecisionGraphInstance::CallAdapter::Resume(const BehaviorTreeEvaluationContext &context,
                                                                    const AiTaskOperationContext &operation) noexcept {
         if (!owner.Available())
             return Unavailable<AiTaskState>();
-        auto result = provider->Resume(context, operation);
-        ObserveTaskFailure(context.node, result);
-        return result;
+        return StepObservation::Observe(owner, index, context.node, provider->Resume(context, operation));
     }
 
-    /** @copydoc DecisionGraphInstance::CallAdapter::ObserveTaskFailure */
-    void DecisionGraphInstance::CallAdapter::ObserveTaskFailure(DecisionNodeId node, const Result<AiTaskState> &result) const noexcept {
-        if (!result.HasError() || !owner.input_ || !owner.Available())
+    /** @copydoc DecisionGraphInstance::StepObservation::ObserveFailure */
+    void DecisionGraphInstance::StepObservation::ObserveFailure(const DecisionGraphInstance &owner, std::size_t index,
+                                                                DecisionNodeId node, const Error &error) noexcept {
+        if (!owner.input_ || !owner.Available())
             return;
         auto *failure = owner.input_->providerFailure;
         if (!failure || *failure)
             return;
         try {
-            failure->emplace(DecisionProviderFailure{owner.TraceOccurrence(index).graph, node, result.ErrorValue()});
+            failure->emplace(DecisionProviderFailure{owner.TraceOccurrence(index).graph, node, error});
         } catch (const std::bad_alloc &) {
             // Evidence must not change the task outcome when diagnostic memory is unavailable.
         }
@@ -55,11 +52,15 @@ namespace Horo::AI {
     }
 
     Result<bool> DecisionGraphInstance::CallAdapter::Check(const BehaviorTreeEvaluationContext &context) noexcept {
-        return owner.Available() ? provider->Check(context) : Unavailable<bool>();
+        if (!owner.Available())
+            return Unavailable<bool>();
+        return StepObservation::Observe(owner, index, context.node, provider->Check(context));
     }
 
     Result<void> DecisionGraphInstance::CallAdapter::Service(const BehaviorTreeEvaluationContext &context) noexcept {
-        return owner.Available() ? provider->Service(context) : Unavailable<void>();
+        if (!owner.Available())
+            return Unavailable<void>();
+        return StepObservation::Observe(owner, index, context.node, provider->Service(context));
     }
 
     Result<AiTaskState> DecisionGraphInstance::CallAdapter::EvaluateSubplan(const BehaviorTreeEvaluationContext &context,

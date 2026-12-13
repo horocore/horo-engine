@@ -47,6 +47,9 @@ namespace Horo::Editor::Proposals {
      */
     class ProjectPolicy final {
     public:
+        /** @brief Maximum explicit paths, including one destination for each possible rename. */
+        static constexpr std::size_t MaximumPathRules = 2 * Limits{}.maximumFiles;
+
         /** @brief Captures a finite host policy. @param project Stable project identity. @param revision Host policy revision.
          * @param rules Explicit allowed files/subtrees; no default wildcard. @return Policy or typed invalid/bounds failure. */
         static Result<ProjectPolicy> Capture(std::string project, std::uint64_t revision, std::vector<PathRule> rules);
@@ -192,7 +195,7 @@ namespace Horo::Editor::Proposals {
         std::uint64_t policyRevision_{};
     };
 
-    /** @brief Checks real source text/base identity and UTF-8 hunk boundaries without applying anything.
+    /** @brief Checks source identity and ensures hunks preserve UTF-8 and CRLF boundaries without applying anything.
      * @param base Captured proposal base. @param hunks Original-base ranges. @param current Actual source lease.
      * @return Success or stale/invalid failure; no buffer, history, save-base or disk mutation. */
     Result<void> ValidateAgainstSnapshot(const FileBase &base, std::span<const TextHunk> hunks, const SourceDocumentSnapshot &current);
@@ -271,6 +274,7 @@ namespace Horo::Editor::Proposals {
     struct WorkspaceEditPlan final {
         Sha256Digest proposal;
         std::vector<std::variant<FilePreview, PlanConflict>> entries;
+        Limits limits{}; /**< Captured planning bounds also apply to partial selections. */
     };
 
     /** @brief Projects an admitted proposal onto an explicitly observed workspace without performing I/O.
@@ -482,6 +486,11 @@ namespace Horo::Editor::Proposals {
     public:
         /** @brief Creates pending decisions in canonical proposal order. */
         explicit ReviewDecisions(ChangeSet proposal);
+
+        /** @brief Checks whether the decisions belong to this immutable proposal, including its project policy. */
+        [[nodiscard]] bool IsFor(const ChangeSet &proposal) const noexcept {
+            return proposal_.Digest() == proposal.Digest();
+        }
         /** @brief Reads the exact selected unit or its aggregate. @return Invalid for unknown units. */
         [[nodiscard]] Result<ReviewState> State(ReviewTarget target = {}) const;
         /** @brief Reports whether at least one proposal unit was accepted. */

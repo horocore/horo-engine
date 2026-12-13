@@ -588,12 +588,14 @@ namespace Horo::Editor {
     /** @copydoc ProjectGameplayRegistry::ReloadChangedLuaSources */
     std::vector<ProjectGameplayDiagnostic> ProjectGameplayRegistry::ReloadChangedLuaSources() {
         std::vector<ProjectGameplayDiagnostic> diagnostics;
+        replicationSourceUnavailable_ = false;
         if (auto refreshed = RefreshReplicationSource(); refreshed.HasError())
             diagnostics.emplace_back(projectRoot_ / ".horo/project.json", refreshed.ErrorValue());
         for (const std::size_t index : std::views::iota(std::size_t{0}, luaPrograms_.size())) {
             std::error_code error;
             const LuaSourceStat sourceStat = ReadLuaSourceStat(luaSources_[index], error);
             if (error) {
+                replicationSourceUnavailable_ = true;
                 diagnostics.emplace_back(luaSources_[index],
                                          MakeError(Gameplay::GameplayErrors::InvalidBehaviorComponent, error.message()));
                 continue;
@@ -603,10 +605,12 @@ namespace Horo::Editor {
             luaSourceStats_[index] = sourceStat;
             auto candidate = Gameplay::LuaBehaviorProgram::LoadFiles(luaSources_[index], LuaMetadataPath(luaSources_[index]));
             if (candidate.HasError()) {
+                rejectedLuaReplication_[index] = true;
                 diagnostics.emplace_back(luaSources_[index], candidate.ErrorValue());
                 continue;
             }
-            Result<void> replaced = ReplaceLuaGeneration(index, std::move(candidate).Value());
+            Result<void> replaced = PublishReplicationMetadata(false, std::move(candidate).Value(), index);
+            rejectedLuaReplication_[index] = replaced.HasError();
             if (replaced.HasError())
                 diagnostics.emplace_back(luaSources_[index], replaced.ErrorValue());
         }

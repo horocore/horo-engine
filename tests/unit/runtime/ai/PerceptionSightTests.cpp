@@ -96,6 +96,45 @@ namespace Horo::AI {
                   PerceptionSightEvidence::OutsideCone);
         }
 
+        TEST_CASE("Sight refuses a foreign Scene with matching numeric identities", "[unit][ai][sight]") {
+            SightScene owner;
+            SightScene foreign;
+            REQUIRE(owner.listener == foreign.listener);
+            REQUIRE(owner.target == foreign.target);
+            const Physics::PhysicsQueryEventCapability unavailable;
+            const auto frame = Frame(owner.listener);
+            const auto publication = Publication(unavailable, frame);
+            PerceptionSight sight;
+            PerceptionSightBudget budget{.simulationTick = 2};
+            const auto mismatched = sight.Begin(foreign.scene->View(), *owner.spatial, unavailable, frame, {}, budget);
+            REQUIRE(mismatched.HasError());
+            CHECK(mismatched.ErrorValue().code.Value() == AIErrors::PerceptionSpatialStale.code.Value());
+            const auto admitted = sight.Begin(owner.scene->View(), *owner.spatial, unavailable, frame, {}, budget);
+            REQUIRE(admitted.HasValue());
+            const AgentHandle agent{AiRuntimeIncarnation::Create(9).Value(), {1, 1}};
+            auto memory = AIPerceptionMemory::Create(77, agent).Value();
+            const auto listener = PerceptionListenerTypeId::Create(1).Value();
+            CHECK(StagePerceptionSightAtSensePoll(foreign.scene->View(), *owner.spatial, admitted.Value(), listener, memory).HasError());
+            CHECK(memory.AdvanceTo(1).HasValue());
+
+            const auto unexpected = sight.Poll(foreign.scene->View(), owner.revision, publication);
+            REQUIRE(unexpected.HasValue());
+            REQUIRE(unexpected.Value().count == 1);
+            CHECK(unexpected.Value().observations[0].evidence == PerceptionSightEvidence::Stale);
+            CHECK_FALSE(unexpected.Value().observations[0].visible);
+            ++budget.simulationTick;
+            const auto replacement = sight.Begin(foreign.scene->View(), *foreign.spatial, unavailable, frame, {}, budget);
+            REQUIRE(replacement.HasError());
+            CHECK(replacement.ErrorValue().code.Value() == AIErrors::PerceptionSpatialStale.code.Value());
+
+            const auto retained = sight.Poll(owner.scene->View(), owner.revision, publication);
+            REQUIRE(retained.HasValue());
+            REQUIRE(retained.Value().count == 1);
+            CHECK(retained.Value().observations[0].evidence == PerceptionSightEvidence::Stale);
+            sight.Reset();
+            REQUIRE(sight.Begin(foreign.scene->View(), *foreign.spatial, unavailable, frame, {}, budget).HasValue());
+        }
+
         TEST_CASE("Sight idle budget fallback and repeated polling allocate no sight storage", "[unit][ai][sight][allocation]") {
             SightScene scene;
             const Physics::PhysicsQueryEventCapability unavailable;
@@ -220,6 +259,98 @@ namespace Horo::AI {
                 REQUIRE(query.Published());
                 CHECK(query.Published()->status == QueryExecutionStatus::StaleInputs);
                 CHECK(query.Published()->winners.empty());
+            }
+        }
+
+        TEST_CASE("EQS visibility keeps independent distance evidence when a Physics batch is unavailable", "[unit][ai][sight][eqs]") {
+            using Capture = Result<std::optional<QueryPhysicsVisibilityResult>>;
+
+            class Provider final : public IQueryPhysicsVisibilityOwner {
+            public:
+                const ErrorCodeDescriptor *failure{&Physics::PhysicsErrors::CapabilityUnavailable};
+                std::size_t attempts{};
+
+                bool RetainsVisibilityAuthority(const Runtime::RuntimeSceneView &,
+                                                const QueryPhysicsPublication &) const noexcept override {
+                    return false;
+                }
+
+                Capture CaptureVisibility(const QueryPhysicsVisibilityRequest &request) override {
+                    ++attempts;
+                    CHECK(request.points.size() == 9);
+                    return Capture::Failure(MakeError(*failure));
+                }
+            } provider;
+
+            auto expected = QueryScoreStatus::ProviderUnavailable;
+            SECTION("missing capability") {
+                provider.failure = &Physics::PhysicsErrors::CapabilityUnavailable;
+            }
+            SECTION("unsupported profile operation") {
+                provider.failure = &Physics::PhysicsErrors::OperationUnsupported;
+            }
+            SECTION("hard capacity refusal") {
+                provider.failure = &Physics::PhysicsErrors::CapacityExceeded;
+                expected = QueryScoreStatus::Incomparable;
+            }
+            SECTION("retired publication remains a terminal error") {
+                provider.failure = &Physics::PhysicsErrors::QuerySnapshotStale;
+            }
+
+            SightScene fixture;
+            const auto scene = fixture.scene->View();
+            const auto registry = CaptureBuiltinQuerySchema();
+            REQUIRE(registry.HasValue());
+            const auto initial = CreateBuiltinLatticeQuery(QueryId::Create(1).Value(), QueryStageId::Create(1).Value(),
+                                                           QueryResultSchemaId::Create(1).Value(), "Mixed visibility",
+                                                           {.stepMillimeters = 500, .outerSteps = 1}, 1);
+            REQUIRE(initial.HasValue());
+            const auto visibility = QueryStageId::Create(2).Value();
+            const auto distance = QueryStageId::Create(3).Value();
+            const auto visible = AddBuiltinPointVisibilityTest(initial.Value(), visibility, VisibilityChannel().Bytes());
+            REQUIRE(visible.HasValue());
+            const auto source = AddBuiltinPointDistanceTest(visible.Value(), distance, {4000, true, 2});
+            REQUIRE(source.HasValue());
+            const auto plan = EnvironmentQueryPlan::Compile(source.Value(), registry.Value());
+            REQUIRE(plan.HasValue());
+            const auto providers = QueryContextProviderRegistry::Capture({}, registry.Value());
+            REQUIRE(providers.HasValue());
+            QueryContextCapture capture;
+            const auto contexts = capture.Capture(plan.Value(), registry.Value(), providers.Value(), scene,
+                                                  {.querier = fixture.listener, .executionRevision = 1});
+            REQUIRE(contexts.HasValue());
+            const AgentHandle agent{AiRuntimeIncarnation::Create(1).Value(), {1, 1}};
+            const QueryExecutionSettings settings{.submittedTick = 1,
+                                                  .deadlineTick = 32,
+                                                  .maximumCandidates = 9,
+                                                  .bestCount = 1,
+                                                  .debugCapture = {.maximumSamples = 9}};
+            auto admitted = AdmitBuiltinPointVisibilityQuery(plan.Value(), registry.Value(), scene, fixture.listener,
+                                                             {agent, contexts.Value()}, settings, provider);
+            REQUIRE(admitted.HasValue());
+            auto &query = *admitted.Value();
+            for (std::uint64_t tick = 2; tick <= settings.deadlineTick; ++tick) {
+                if (query.Sync(tick))
+                    break;
+                AiWorkBudget allowance{128};
+                query.Advance(tick, {allowance, allowance, allowance});
+            }
+            REQUIRE(query.Published());
+            CHECK(provider.attempts == 1);
+            CHECK(query.Published()->winners.empty());
+            if (provider.failure == &Physics::PhysicsErrors::QuerySnapshotStale) {
+                REQUIRE(query.Published()->error);
+                CHECK(query.Published()->error->code.Value() == provider.failure->code.Value());
+                return;
+            }
+            CHECK(query.Published()->status == QueryExecutionStatus::Completed);
+            CHECK(query.Published()->evaluated == 9);
+            const auto debug = query.ReadDebugSnapshot(scene);
+            REQUIRE(debug);
+            REQUIRE(debug->stages.size() == 18);
+            for (const auto &stage : debug->stages) {
+                CHECK((stage.score.stage == visibility || stage.score.stage == distance));
+                CHECK(stage.score.status == (stage.score.stage == visibility ? expected : QueryScoreStatus::Eligible));
             }
         }
 

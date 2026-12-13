@@ -179,6 +179,12 @@ namespace Horo::Audio {
      */
     [[nodiscard]] Result<void> ValidateAudioAssetSchemaLimits(const AudioAssetSchemaLimits &limits);
 
+    /** @brief Validate the shared decoded media facts without a payload or annotations.
+     * @param media Decoded format and positive frame extent, at most 2^40 frames.
+     * @return Success or AssetSchemaInvalid for an inadmissible extent or semantic format.
+     */
+    [[nodiscard]] Result<void> ValidateAudioMediaDescriptor(const AudioMediaDescriptor &media);
+
     /**
      * @brief Validates a resident AudioClip schema without mutation or normalization.
      * @param schema Candidate persisted schema.

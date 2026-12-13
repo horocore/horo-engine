@@ -17,6 +17,8 @@ namespace {
         staged.Value()->FinishRetirements();
         if (scheduler.EvaluateAtDecision(1).HasError() || scheduler.CommitAtIntentDispatch(1).HasError())
             return 4;
+        if (scheduler.WasAgentEvaluatedAtCompletedTick({}, 1))
+            return 8;
         scheduler.Shutdown();
         return 0;
     }

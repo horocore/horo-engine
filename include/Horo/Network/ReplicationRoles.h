@@ -63,6 +63,16 @@ namespace Horo::Network {
 
         /** @brief Validates role, peer, session, object, and schema invariants. @return Whether the binding is coherent. */
         [[nodiscard]] bool IsValid() const noexcept;
+        /** @brief Checks whether the world can host this binding, including non-owned objects in an autonomous world.
+         * @param world Published world execution role.
+         * @return True only for a valid compatible object role. */
+        [[nodiscard]] bool IsValidFor(ReplicationExecutionRole world) const noexcept;
+
+        /** @brief Derives a client projection from this authority publication without changing the owner or revision.
+         * @param recipient Exact peer in this world session.
+         * @return Recipient binding for field routing and presentation, or a typed invalid-context failure. */
+        [[nodiscard]] Result<ReplicationRoleBinding> ProjectRecipient(NetworkPeerId recipient) const;
+
         [[nodiscard]] auto operator<=>(const ReplicationRoleBinding &) const noexcept = default;
     };
 
@@ -127,6 +137,15 @@ namespace Horo::Network {
          * @return Success or typed stale, affinity, or lifecycle failure.
          */
         [[nodiscard]] Result<void> CommitAtSafePoint(ReplicationRoleRevision revision);
+
+        /**
+         * @brief Tests exact committed evidence without copying or observing a staged transition.
+         * @param binding Previously granted role, including its revision and object occurrence.
+         * @return False on a foreign thread, after shutdown, or when the publication differs.
+         */
+        [[nodiscard]] bool IsCurrent(const ReplicationRoleBinding &binding) const noexcept {
+            return std::this_thread::get_id() == ownerThread_ && !stopped_ && current_ == binding;
+        }
 
         /** @brief Returns an owned copy of the current binding on the owner thread. @return Current binding or typed failure. */
         [[nodiscard]] Result<ReplicationRoleBinding> Snapshot() const;

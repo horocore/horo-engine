@@ -118,11 +118,14 @@ namespace Horo::XR {
             scope_ = {};
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
         }
-        if (!scope_.session.IsValid() || (estimate && estimate->scope != scope_))
+        if (!scope_.session.IsValid())
             return Outcome::Failure(MakeError(XRErrors::IdentityStale));
         if (!now.IsValid() || now < lastClock_)
             return Outcome::Failure(MakeError(XRErrors::TimeDomainIncompatible));
+        // The active session supplies the clock independently of the provider's observation.
         lastClock_ = now;
+        if (estimate && estimate->scope != scope_)
+            return Outcome::Failure(MakeError(XRErrors::IdentityStale));
         if (!estimate)
             return Outcome::Success(std::nullopt);
         if (estimate->provenance != XRLightEstimateProvenance::AndroidOpenXR)
@@ -132,8 +135,10 @@ namespace Horo::XR {
             now.Nanoseconds() - timestamp.Nanoseconds() > policy_.maximumAge.ToNanoseconds())
             return Outcome::Failure(MakeError(XRErrors::TrackingSnapshotStale));
         auto next = Project(*estimate, policy_);
-        if (next.HasError())
+        if (next.HasError()) {
+            lastSample_ = timestamp;
             return Outcome::Failure(next.ErrorValue());
+        }
         if (timestamp == lastSample_) {
             current_ = RetainRepeatedObservation(std::move(previous), *estimate);
             return Outcome::Success(current_);

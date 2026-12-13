@@ -139,11 +139,7 @@ namespace Horo::PlatformServices {
 
         [[nodiscard]] Result<void> ValidateSourceStat(const StatDefinitionRegistry &stats, const LeaderboardDefinition &definition,
                                                       const std::size_t index) {
-            if (!definition.sourceStat)
-                return Result<void>::Success();
-            if (const auto source = stats.Find(*definition.sourceStat);
-                source.HasError() || source.Value()->valueKind != definition.valueKind ||
-                source.Value()->range.minimum > definition.range.minimum || source.Value()->range.maximum < definition.range.maximum)
+            if (!DefinitionRegistryDetail::HasCompatibleSourceStat(stats, definition))
                 return Result<void>::Failure(FieldError(PlatformDefinitionErrors::InvalidCrossReference, index, "sourceStat",
                                                         "Source stat must exist with a compatible kind and covering range."));
             return Result<void>::Success();

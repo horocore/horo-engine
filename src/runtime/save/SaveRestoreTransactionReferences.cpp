@@ -10,6 +10,27 @@
 
 namespace Horo::Runtime {
     namespace {
+        /** @brief Verify participant claims against this transaction's pinned candidates before any owner fixup. */
+        [[nodiscard]] bool HasPreparedTarget(const SaveRestoreReferenceResult &reference,
+                                             const std::span<const StagedRestoreParticipantRequirement> requirements,
+                                             const SaveParticipantRegistrySnapshot &registry) noexcept {
+            const auto *target = std::get_if<SaveRestoreParticipantTarget>(&reference.target);
+            // Optional absence retains the original selector, not a claim that the target was prepared.
+            if (!target || reference.disposition == SaveRestoreReferenceDisposition::OptionalAbsent)
+                return true;
+            const auto prepared =
+                std::ranges::lower_bound(requirements, target->identity, {}, &StagedRestoreParticipantRequirement::participant);
+            if (prepared == requirements.end() || prepared->participant != target->identity || prepared->schemaVersion != target->schema)
+                return false;
+            if (!target->record)
+                return true;
+            const auto *binding = registry.Find(target->identity);
+            if (!binding)
+                return false;
+            const auto &records = binding->Descriptor().ownedRecords;
+            return std::ranges::find(records, *target->record) != records.end();
+        }
+
         /** @brief Contains resolver faults with preconstructed failures while preserving the caller's rollback boundary. */
         Result<SaveRestoreReferenceContext> InvokeReferenceResolver(IStagedRestoreReferenceResolver &resolver,
                                                                     const StagedRestoreContext &context,
@@ -21,9 +42,9 @@ namespace Horo::Runtime {
                 const Log::ScopedDiagnosticSuppression suppressResolverDiagnostics;
                 return resolver.Resolve(context, prepared);
             } catch (const std::bad_alloc &) {
-                return std::move(allocationFailure);
+                return allocationFailure;
             } catch (...) {
-                return std::move(callbackFailure);
+                return callbackFailure;
             }
         }
     }  // namespace
@@ -66,7 +87,8 @@ namespace Horo::Runtime {
                 return FailPreparation(MakeError(SaveErrors::RestoreActivationStale), StagedRestorePhase::FixupReferences,
                                        requirements_.size());
             for (const auto &reference : resolved.Value().Results())
-                if (!std::ranges::binary_search(requirements_, reference.owner, {}, &StagedRestoreParticipantRequirement::participant))
+                if (!std::ranges::binary_search(requirements_, reference.owner, {}, &StagedRestoreParticipantRequirement::participant) ||
+                    !HasPreparedTarget(reference, requirements_, participants_))
                     return FailPreparation(MakeError(SaveErrors::RestoreParticipantInvalid), StagedRestorePhase::FixupReferences,
                                            requirements_.size());
             references_ = std::move(resolved).Value();

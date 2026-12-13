@@ -6,6 +6,8 @@
 #include <pthread.h>
 #include <signal.h>
 #include <string>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace {
     /** @brief Owns temporary parent suppression while proving that native bootstrap changes only the child. */
@@ -88,4 +90,33 @@ TEST_CASE("External process control signals are independent of parent suppressio
     CHECK(signalled.Value().exitCode == 128 + SIGTERM);
     CHECK(signalled.Value().stopCause == Horo::ProcessStopCause::None);
     CHECK(parent.IsInstalled());
+}
+
+TEST_CASE("POSIX process capture survives closed standard descriptors in the parent", "[unit][platform][process]") {
+    // Keep the test harness streams intact while forcing pipe ends into the standard descriptor slots.
+    const auto probe = fork();
+    if (probe == 0) {
+        close(STDIN_FILENO);
+        close(STDOUT_FILENO);
+        close(STDERR_FILENO);
+        Horo::NativeExternalProcessRunner runner;
+        bool output{}, diagnostic{};
+        const auto result = runner.Run({.executable = HORO_PROCESS_TEST_CHILD,
+                                        .arguments = {"flood"},
+                                        .timeout = std::chrono::seconds{5},
+                                        .onOutput =
+                                            [&](Horo::ProcessOutputLine line) {
+            if (line.stream == Horo::ProcessOutputStream::StandardOutput)
+                output = line.text.starts_with('o');
+            else
+                diagnostic = line.text.starts_with('e');
+        }},
+                                       {});
+        _exit(result.HasValue() && result.Value().exitCode == 0 && output && diagnostic ? 0 : 1);
+    }
+    REQUIRE(probe > 0);
+    int status{};
+    REQUIRE(waitpid(probe, &status, 0) == probe);
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
 }

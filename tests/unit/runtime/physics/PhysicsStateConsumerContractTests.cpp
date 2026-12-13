@@ -64,26 +64,54 @@ namespace Horo::Physics::StateTest {
             REQUIRE(retained);
             CHECK(measured.requests == 0);
             CHECK(packets.Outstanding() == 1);
-            checkpoint = {};
-            fixture.Advance(2);
-            CHECK(std::ranges::equal(rollback->Bytes(), original));
-            bool unchanged{};
-            std::thread consumer([payload = std::move(packet), &unchanged, &original]() mutable {
-                unchanged = std::ranges::equal(payload.Bytes(), original);
-                payload.Reset();
-            });
-            consumer.join();
-            CHECK(unchanged);
-            CHECK(packets.Outstanding() == 0);
-            const auto lastGood = fixture.world->PublishedTick();
-            auto candidate = Take(fixture.world->PrepareStateRestore(rollback));
-            CHECK(SamePublication(fixture.world->PublishedTick(), lastGood));
-            Check(candidate.ValidatePublication());
-            candidate.Publish();
-            CHECK(fixture.world->PublishedTick().completedTick == rollback->World().completedTick);
-            CHECK(std::ranges::equal(Take(fixture.world->CaptureState())->Bytes(), original));
-            // This is actual native same-topology rewind plus real Save/Network byte ownership.
-            // It does not advertise a structural-history rollback driver, network authority or transport send capability.
+            SECTION("Content mismatch survives Save and Network delivery even with every receiving slot leased") {
+                fixture.content = std::make_shared<const std::string>("PhysicsStateWorldFixture.v2");
+                static_cast<void>(fixture.Configure(1));
+                auto current = fixture.Capture();
+                REQUIRE(current->Compatibility().content != rollback->Compatibility().content);
+                const auto before = fixture.world->PublishedTick();
+                Test::RequireError(fixture.world->PrepareStateRestore(rollback), PhysicsErrors::ProfileUnsupported);
+                Test::RequireError(fixture.world->DecodeStateSnapshot(saved.Records()[0].Segment(0)), PhysicsErrors::ProfileUnsupported);
+                Test::RequireError(fixture.world->DecodeStateSnapshot(packet.Bytes()), PhysicsErrors::ProfileUnsupported);
+                Test::RequireError(fixture.world->DecodeStateSnapshot(current->Bytes()), PhysicsErrors::CapacityExceeded);
+                REQUIRE(SamePublication(fixture.world->PublishedTick(), before));
+                const std::vector<std::byte> retry(current->Bytes().begin(), current->Bytes().end());
+                current = {};
+                PhysicsStateSnapshotLease decoded;
+                {
+                    Tests::AllocationProbe::ScopedMeasurement scope;
+                    auto result = fixture.world->DecodeStateSnapshot(retry);
+                    if (result.HasValue())
+                        decoded = std::move(result).Value();
+                    measured = scope.Snapshot();
+                }
+                REQUIRE(decoded.IsValid());
+                CHECK(measured.requests == 0);
+                CHECK(std::ranges::equal(decoded->Bytes(), retry));
+                CHECK(std::ranges::equal(rollback->Bytes(), original));
+            }
+            SECTION("Same-content delivery and rollback retain the original publication") {
+                checkpoint = {};
+                fixture.Advance(2);
+                CHECK(std::ranges::equal(rollback->Bytes(), original));
+                bool unchanged{};
+                std::thread consumer([payload = std::move(packet), &unchanged, &original]() mutable {
+                    unchanged = std::ranges::equal(payload.Bytes(), original);
+                    payload.Reset();
+                });
+                consumer.join();
+                CHECK(unchanged);
+                CHECK(packets.Outstanding() == 0);
+                const auto lastGood = fixture.world->PublishedTick();
+                auto candidate = Take(fixture.world->PrepareStateRestore(rollback));
+                CHECK(SamePublication(fixture.world->PublishedTick(), lastGood));
+                Check(candidate.ValidatePublication());
+                candidate.Publish();
+                CHECK(fixture.world->PublishedTick().completedTick == rollback->World().completedTick);
+                CHECK(std::ranges::equal(Take(fixture.world->CaptureState())->Bytes(), original));
+                // This is actual native same-topology rewind plus real Save/Network byte ownership.
+                // It does not advertise a structural-history rollback driver, network authority or transport send capability.
+            }
         }
     }  // namespace
 }  // namespace Horo::Physics::StateTest

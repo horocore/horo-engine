@@ -1,3 +1,4 @@
+#include "../../support/DecisionGraphCompilerTestSupport.h"
 #include "Horo/AI/DecisionGraphCompiler.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphCanvasModel.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayout.h"
@@ -24,6 +25,25 @@ namespace Horo::Editor {
         CHECK_FALSE(view.nodes[1].validationSeverity);
         ApplyDecisionCanvasValidation(view, graph, {});
         CHECK_FALSE(view.nodes[0].validationSeverity);
+    }
+
+    TEST_CASE("Decision projection ranks sparse tree child orders within each parent", "[unit][editor][decision][canvas]") {
+        using namespace AI::DecisionGraphTestSupport;
+        using enum AI::DecisionControlKind;
+        auto sequence = TreeNode(2, Sequence);
+        sequence.kind = AI::BehaviorTreeNodeKind::Composite;
+        sequence.minimumChildren = 1;
+        sequence.maximumChildren = 2;
+        sequence.pins.back().cardinality = AI::BehaviorTreePinCardinality::Multiple;
+        const auto graph = Tree(11, {TreeNode(1, Root), sequence, TreeNode(3, Task), TreeNode(4, Task)},
+                                {Edge(1, 1, 2), Edge(2, 2, 3, 9), Edge(3, 2, 4, 4)});
+        const DecisionGraphDocumentFence fence{DocumentInstanceId::Create(7).Value(), 1};
+        const auto view = ProjectDecisionCanvas(graph, fence, true);
+        REQUIRE(view.nodes.size() == 4);
+        CHECK_FALSE(view.nodes[0].incomingOrder);
+        CHECK(view.nodes[1].incomingOrder == 0);
+        CHECK(view.nodes[2].incomingOrder == 1);
+        CHECK(view.nodes[3].incomingOrder == 0);
     }
 
     TEST_CASE("Decision projection retains maximum machine transitions and utility option links", "[unit][editor][decision][canvas]") {

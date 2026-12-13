@@ -34,10 +34,27 @@ namespace Horo::Runtime::Ui {
                    static_cast<std::int64_t>(glyph.origin.y) + glyph.extent.height <= extent.height;
         }
 
-        /** @brief Checks that the run references only the cue's fonts and glyphs. */
-        bool RunFits(const UiTextRun &run, const CaptionPaintCue &cue) noexcept {
-            return run.fontResource < cue.resources.size() && run.firstGlyph <= cue.glyphs.size() &&
-                   run.glyphCount <= cue.glyphs.size() - run.firstGlyph;
+        /** @brief Validate every quad and require a positive-area glyph in at least one referenced range. */
+        bool HasValidText(const CaptionPaintCue &cue, const UiLogicalExtent extent, std::span<std::uint32_t> drawablePrefix) noexcept {
+            // A prefix count keeps overlapping and out-of-order runs linear in the supplied glyph and run counts.
+            if (drawablePrefix.size() <= cue.glyphs.size())
+                return false;
+            drawablePrefix[0] = 0;
+            for (std::size_t i = 0; i < cue.glyphs.size(); ++i) {
+                const auto &glyph = cue.glyphs[i];
+                if (!GlyphFits(glyph, extent))
+                    return false;
+                const bool drawable = glyph.extent.width > 0 && glyph.extent.height > 0;
+                drawablePrefix[i + 1] = drawablePrefix[i] + (drawable ? 1U : 0U);
+            }
+            bool hasDrawable = false;
+            for (const auto &run : cue.runs) {
+                if (run.fontResource >= cue.resources.size() || run.firstGlyph > cue.glyphs.size() ||
+                    run.glyphCount > cue.glyphs.size() - run.firstGlyph)
+                    return false;
+                hasDrawable = hasDrawable || drawablePrefix[run.firstGlyph + run.glyphCount] != drawablePrefix[run.firstGlyph];
+            }
+            return hasDrawable;
         }
 
         /** @brief Applies only semantic time and caption-owned display preferences, never audio/device/backend state. */
@@ -47,20 +64,30 @@ namespace Horo::Runtime::Ui {
                    (active.cue.kind == CaptionCueKind::Dialogue || appearance.showSoundDescriptions);
         }
 
-        /** @brief Rejects duplicate, foreign or independently re-created catalog input before any paint extraction. */
-        bool ValidPreparedSources(const CaptionTimeline &timeline, const std::span<const CaptionPaintCue> prepared) noexcept {
+        /** @brief Validate all supplied sources before visibility filtering or safe-area placement can skip them. */
+        Result<void> ValidatePreparedSources(const UiElementTree &tree, const CaptionTimeline &timeline,
+                                             const CaptionAppearance &appearance, const Sha256Digest &localization,
+                                             const std::span<const CaptionPaintCue> prepared, const std::uint32_t resourceLimit) {
             for (std::size_t i = 0; i < prepared.size(); ++i) {
                 const auto &entry = prepared[i];
                 const auto active = std::ranges::find_if(timeline.Cues(), [&](const auto &value) {
                     return value.cue.id == entry.measured.cue;
                 });
-                if (active == timeline.Cues().end() || !entry.catalog || entry.catalog != active->catalog)
-                    return false;
+                if (active == timeline.Cues().end() || !entry.catalog || entry.catalog != active->catalog ||
+                    entry.appearance != appearance || entry.localization != localization)
+                    return Result<void>::Failure(MakeError(UiErrors::CaptionInvalid));
                 for (std::size_t j = 0; j < i; ++j)
                     if (prepared[j].measured.cue == entry.measured.cue)
-                        return false;
+                        return Result<void>::Failure(MakeError(UiErrors::CaptionInvalid));
+                if (tree.Get(entry.element).HasError())
+                    return Result<void>::Failure(MakeError(UiErrors::RenderCommandInvalid));
+                if (entry.resources.size() > resourceLimit)
+                    return Result<void>::Failure(MakeError(UiErrors::CapacityExceeded));
+                for (const auto &font : entry.resources)
+                    if (font.role != UiRenderResourceRole::FontFace || !font.asset.IsValid() || !font.revision.IsValid())
+                        return Result<void>::Failure(MakeError(UiErrors::RenderResourceReferenceInvalid));
             }
-            return true;
+            return Result<void>::Success();
         }
     }  // namespace
 
@@ -70,6 +97,7 @@ namespace Horo::Runtime::Ui {
         commands_.reserve(limits.commands);
         runs_.reserve(limits.textRuns);
         glyphs_.reserve(limits.glyphs);
+        drawablePrefix_.resize(static_cast<std::size_t>(limits.glyphs) + 1);
         resources_.reserve(limits.resources);
     }
 
@@ -91,8 +119,6 @@ namespace Horo::Runtime::Ui {
     /** @copydoc CaptionRenderer::RegisterFonts */
     Result<void> CaptionRenderer::RegisterFonts(const std::span<const UiRenderResourceReference> fonts) {
         for (const auto &font : fonts) {
-            if (font.role != UiRenderResourceRole::FontFace)
-                return Result<void>::Failure(MakeError(UiErrors::RenderResourceReferenceInvalid));
             if (FindFont(resources_, font) < resources_.size())
                 continue;
             if (resources_.size() == limits_.resources)
@@ -106,15 +132,9 @@ namespace Horo::Runtime::Ui {
     Result<void> CaptionRenderer::AppendCue(const CaptionPaintCue &cue, const CaptionPlacement &placement, const UiLinearColor text,
                                             const UiLinearColor background) {
         if (cue.runs.size() >= limits_.commands - commands_.size() || cue.runs.size() > limits_.textRuns - runs_.size() ||
-            cue.glyphs.size() > limits_.glyphs - glyphs_.size() || cue.resources.size() > limits_.resources)
+            cue.glyphs.size() > limits_.glyphs - glyphs_.size())
             return Result<void>::Failure(MakeError(UiErrors::CapacityExceeded));
-        if (!std::ranges::all_of(cue.glyphs, [&placement](const UiPositionedGlyph &glyph) {
-            return GlyphFits(glyph, placement.bounds.extent);
-        }))
-            return Result<void>::Failure(MakeError(UiErrors::CaptionInvalid));
-        if (!std::ranges::all_of(cue.runs, [&cue](const UiTextRun &run) {
-            return RunFits(run, cue);
-        }))
+        if (!HasValidText(cue, placement.bounds.extent, drawablePrefix_))
             return Result<void>::Failure(MakeError(UiErrors::CaptionInvalid));
         if (auto registered = RegisterFonts(cue.resources); registered.HasError())
             return registered;
@@ -148,15 +168,16 @@ namespace Horo::Runtime::Ui {
         std::array<CaptionMeasuredCue, MaximumCaptionCues> measured{};
         std::size_t visibleCount = 0;
         if (appearance.enabled) {
-            if (!ValidPreparedSources(timeline, prepared))
-                return Output::Failure(MakeError(UiErrors::CaptionInvalid));
+            const auto sources = ValidatePreparedSources(tree, timeline, appearance, localization, prepared, limits_.resources);
+            if (sources.HasError())
+                return Output::Failure(sources.ErrorValue());
             for (const auto &active : timeline.Cues()) {
                 if (!Visible(active, timeline, appearance))
                     continue;
                 const auto text = std::ranges::find_if(prepared, [&](const auto &entry) {
                     return entry.measured.cue == active.cue.id;
                 });
-                if (text == prepared.end() || text->appearance != appearance || text->localization != localization)
+                if (text == prepared.end())
                     return Output::Failure(MakeError(UiErrors::CaptionInvalid));
                 measured[visibleCount++] = text->measured;
             }

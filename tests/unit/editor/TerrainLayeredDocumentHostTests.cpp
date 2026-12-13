@@ -251,6 +251,37 @@ TEST_CASE("Terrain conversion never overwrites an externally replaced source or 
     CHECK_FALSE(host->View().containerSource);
 }
 
+TEST_CASE("A clean terrain conflict revokes cook eligibility without advancing the document fence", "[terrain][layered-host]") {
+    LayeredProject project;
+    project.PublishLayerSet();
+    auto host = project.Open(project.assets.Snapshot());
+    REQUIRE(host->BorrowLayerSets().size() == 1);
+    const auto binding = host->BorrowLayerSets().front().binding;
+    project.Convert(*host);
+    const auto saved = host->View();
+    REQUIRE(saved.HasCookableSource());
+    REQUIRE(host->CaptureSavedSource(saved.fence).HasValue());
+
+    SECTION("external metadata change") {
+        project.metadata.importSettings["settings.terrain-spacing-x"] = "2";
+        project.WriteMetadata();
+    }
+    SECTION("external source change") {
+        const std::array bytes{std::byte{42}};
+        REQUIRE(project.files.WriteDurable(project.source, bytes).HasValue());
+    }
+    REQUIRE(host->Convert(saved.fence, binding, project.mutations, project.files).HasError());
+    const auto current = host->View();
+    REQUIRE(current.conflict);
+    CHECK_FALSE(current.HasCookableSource());
+    CHECK_FALSE(current.dirty);
+    CHECK(current.fence.session == saved.fence.session);
+    CHECK(current.fence.expectedRevision == saved.fence.expectedRevision);
+    const auto rejected = host->CaptureSavedSource(saved.fence);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == Assets::AssetSourceErrors::Conflict.code.Value());
+}
+
 TEST_CASE("Converted terrain rejects generic RAW reimport before historical upstream source access", "[terrain][layered-host]") {
     LayeredProject project;
     auto host = project.Open();

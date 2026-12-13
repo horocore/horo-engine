@@ -1,11 +1,17 @@
 #include "EditorPlaySceneHost.h"
 
 #include "EditorPlaySaveSession.h"
+#include "Horo/AI/AIErrors.h"
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "Horo/Runtime/Save/SaveErrors.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 
 namespace Horo::Editor {
+    /** @copydoc EditorPlaySceneHost::QueueDecisionReload */
+    Result<void> EditorPlaySceneHost::QueueDecisionReload(const EditorPlayDecisionReloadRequest &) {
+        return Result<void>::Failure(MakeError(AI::AIErrors::RuntimeUnavailable));
+    }
+
     /** @copydoc EditorPlaySceneHost::ConfigureDecisionProviders */
     Result<void> EditorPlaySceneHost::ConfigureDecisionProviders(const Runtime::RuntimeSceneDefinition &,
                                                                  const EditorPlayDecisionProviderSource &, const CancellationToken &) {

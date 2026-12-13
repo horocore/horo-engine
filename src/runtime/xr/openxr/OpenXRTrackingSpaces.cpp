@@ -44,9 +44,11 @@ namespace Horo::XR::OpenXRInternal {
         }
 
         /** @brief Only a complete creation on a live session may proceed to space publication.
-         * @details Loss-pending calls can write valid handles. Their original owner retains them for teardown.
+         * @details Failed calls leave undefined output. Loss-pending calls can write valid handles for teardown.
          */
-        Result<void> CheckSpaceCreation(const char *phase, const XrResult result, const XrSpace space) {
+        Result<void> CheckSpaceCreation(const char *phase, const XrResult result, XrSpace &space) {
+            if (XR_FAILED(result))
+                space = XR_NULL_HANDLE;
             if (result != XR_SUCCESS)
                 return Result<void>::Failure(SpaceFailure(phase, result));
             if (space == XR_NULL_HANDLE)
@@ -178,7 +180,7 @@ namespace Horo::XR::OpenXRInternal {
     Result<void> OpenXRActionBindings::Tracking::CloseSpaces(const TrackingContext &context) {
         if (gazeSpace != XR_NULL_HANDLE) {
             const auto result = context.DispatchTable().destroySpace(gazeSpace);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(SpaceFailure("destroy gaze space", result));
             gazeSpace = XR_NULL_HANDLE;
             gazeIdentity = {};
@@ -187,7 +189,7 @@ namespace Horo::XR::OpenXRInternal {
             if (action->space == XR_NULL_HANDLE)
                 continue;
             const auto result = context.DispatchTable().destroySpace(action->space);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(SpaceFailure("destroy action space", result));
             action->space = XR_NULL_HANDLE;
             action->identity = {};
@@ -196,7 +198,7 @@ namespace Horo::XR::OpenXRInternal {
             if (*space == XR_NULL_HANDLE)
                 continue;
             const auto result = context.DispatchTable().destroySpace(*space);
-            if (XR_FAILED(result))
+            if (result != XR_SUCCESS)
                 return Result<void>::Failure(SpaceFailure("destroy tracking reference space", result));
             *space = XR_NULL_HANDLE;
         }
@@ -236,6 +238,7 @@ namespace Horo::XR::OpenXRInternal {
             return Result<XRCoordinateSpace>::Failure(lane.ErrorValue());
         if (sampling_)
             return Result<XRCoordinateSpace>::Failure(MakeError(XRErrors::OperationIncompatible));
+        const Operation operation{sampling_};
         if (const auto current = Current(session); current.HasError())
             return Result<XRCoordinateSpace>::Failure(current.ErrorValue());
         if (tracking_.world == XR_NULL_HANDLE || !tracking_.worldIdentity.id.IsValid())
@@ -249,6 +252,7 @@ namespace Horo::XR::OpenXRInternal {
             return Result<XrSpace>::Failure(lane.ErrorValue());
         if (sampling_)
             return Result<XrSpace>::Failure(MakeError(XRErrors::OperationIncompatible));
+        const Operation operation{sampling_};
         if (const auto current = Current(space.id.session); current.HasError())
             return Result<XrSpace>::Failure(current.ErrorValue());
         if (tracking_.world == XR_NULL_HANDLE || space != tracking_.worldIdentity)
@@ -262,6 +266,7 @@ namespace Horo::XR::OpenXRInternal {
             return Result<XrSpace>::Failure(lane.ErrorValue());
         if (sampling_)
             return Result<XrSpace>::Failure(MakeError(XRErrors::OperationIncompatible));
+        const Operation operation{sampling_};
         if (const auto current = Current(space.id.session); current.HasError())
             return Result<XrSpace>::Failure(current.ErrorValue());
         if (tracking_.base == XR_NULL_HANDLE || space != tracking_.baseIdentity)

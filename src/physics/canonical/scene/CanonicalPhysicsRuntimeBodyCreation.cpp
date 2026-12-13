@@ -1,8 +1,12 @@
+#include "../../internal/PhysicsStaticTileExecution.h"
 #include "../../state/canonical/binding/CanonicalPhysicsStateBodyControl.h"
 #include "../../state/canonical/geometry/CanonicalPhysicsStateShapeCreation.h"
 #include "../../state/canonical/geometry/CanonicalPhysicsStateShapeRecipe.h"
 #include "../../state/construction/storage/PhysicsStateConstructionNative.h"
 #include "CanonicalSceneBodyBatchState.h"
+
+#include <Jolt/Jolt.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 
 namespace Horo::Physics::Detail {
     namespace {
@@ -173,12 +177,16 @@ namespace Horo::Physics::Detail {
 
         /** @brief Compound metadata must describe the exact admitted native
          * contributors, never a guessed first child. */
-        Result<void> ValidateColliderTopology(const PhysicsSceneCollisionBinding &binding, const JPH::Shape &shape) {
+        Result<void> ValidateColliderTopology(const PhysicsSceneCollisionBinding &binding, const CanonicalSceneShapeRecord &record) {
             if (binding.colliders.empty())
                 return Result<void>::Success();
-            if (const auto count =
-                    shape.GetType() == JPH::EShapeType::Compound ? static_cast<const JPH::CompoundShape &>(shape).GetNumSubShapes() : 1;
-                count != binding.colliders.size())
+            const auto &shape = *record.shape.GetPtr();
+            const std::size_t facesPerCollider = record.tile && record.tile->lease.HeightField() ? 2 : 1;
+            if (const auto count = shape.GetSubType() == JPH::EShapeSubType::Mesh ? shape.GetStats().mNumTriangles
+                                   : shape.GetType() == JPH::EShapeType::Compound
+                                       ? static_cast<const JPH::CompoundShape &>(shape).GetNumSubShapes()
+                                       : 1;
+                count != binding.colliders.size() * facesPerCollider)
                 return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
             return Result<void>::Success();
         }
@@ -222,7 +230,7 @@ namespace Horo::Physics::Detail {
                                                    const CanonicalSceneShapeRecord &shape) {
             if (auto physical = ValidateColliderEvidence(binding); physical.HasError())
                 return physical;
-            if (auto topology = ValidateColliderTopology(binding, *shape.shape.GetPtr()); topology.HasError())
+            if (auto topology = ValidateColliderTopology(binding, shape); topology.HasError())
                 return topology;
             if (auto authored = ValidateAuthoredCompoundMapping(binding, shape); authored.HasError())
                 return authored;
@@ -290,7 +298,10 @@ namespace Horo::Physics::Detail {
             settings.mAngularDamping = descriptor.body.motionSafety.angularDampingPerSecond;
             settings.mMaxLinearVelocity = descriptor.body.motionSafety.maximumLinearSpeed;
             settings.mMaxAngularVelocity = descriptor.body.motionSafety.maximumAngularSpeed;
-            settings.mAllowedDOFs = ToNativeAllowedDOFs(descriptor.body.motionSafety.lockedAxes);
+            // Static bodies can reserve motion storage, which still needs a nonzero native DOF mask.
+            // A later transition to moving applies the validated replacement locks at the safe point.
+            if (descriptor.body.motion != PhysicsMotionType::Static || descriptor.body.motionSafety.lockedAxes != PhysicsAxisLock::All)
+                settings.mAllowedDOFs = ToNativeAllowedDOFs(descriptor.body.motionSafety.lockedAxes);
             settings.mIsSensor = descriptor.sensor;
             settings.mMotionQuality = quality.Value();
             // Reserve native motion storage for future static -> moving safe-point
@@ -318,7 +329,7 @@ namespace Horo::Physics::Detail {
                 return std::to_address(staged);
             const auto &resident = batch.world->scene.shapes;
             const auto found = std::ranges::find(resident, handle, &CanonicalSceneShapeRecord::handle);
-            return found != resident.end() ? std::to_address(found) : nullptr;
+            return found != resident.end() && !found->tile ? std::to_address(found) : nullptr;
         }
 
         /** @brief Captures the actual admitted policy and retained shape witness once
@@ -370,7 +381,7 @@ namespace Horo::Physics::Detail {
             if (auto valid = ValidateSceneBodyRequest(world, owner, descriptor); valid.HasError())
                 return Outcome::Failure(valid.ErrorValue());
             const auto shape = std::ranges::find(world.scene.shapes, descriptor.body.shape, &CanonicalSceneShapeRecord::handle);
-            if (shape == world.scene.shapes.end())
+            if (shape == world.scene.shapes.end() || shape->tile)
                 return Outcome::Failure(MakeError(PhysicsErrors::HandleStale));
             const auto before = ReadCanonicalBodyControl();
             if (auto admitted = AdmitCanonicalBodyControl(world.owner.constructionRecipes, before); admitted.HasError())
@@ -555,6 +566,135 @@ namespace Horo::Physics::Detail {
             batch.broadphasePrepared = true;
         }
     }  // namespace
+
+    namespace {
+        /** @brief Native acceleration may reorder faces, but must preserve every triangle and its authored mapping. */
+        Result<JPH::Ref<JPH::Shape>> BuildTileMesh(JPH::VertexList vertices, JPH::IndexedTriangleList triangles) {
+            using Output = Result<JPH::Ref<JPH::Shape>>;
+            const auto count = triangles.size();
+            JPH::MeshShapeSettings settings(std::move(vertices), std::move(triangles));
+            settings.mPerTriangleUserData = true;
+            auto created = settings.Create();
+            if (created.HasError() || created.Get()->GetStats().mNumTriangles != count)
+                return Output::Failure(MakeError(PhysicsErrors::ShapeArtifactInvalid));
+            return Output::Success(created.Get());
+        }
+
+        /** @brief Build native acceleration only from the verified cooked vertex and triangle tables. */
+        Result<JPH::Ref<JPH::Shape>> BuildTileMesh(const LoadedPhysicsTriangleMesh &mesh) {
+            JPH::VertexList vertices;
+            vertices.reserve(mesh.vertices.size());
+            for (const auto vertex : mesh.vertices)
+                vertices.emplace_back(vertex.x, vertex.y, vertex.z);
+            JPH::IndexedTriangleList triangles;
+            triangles.reserve(mesh.triangles.size());
+            for (const auto &triangle : mesh.triangles) {
+                const auto &indices = triangle.vertexIndices;
+                const auto ordinal = static_cast<JPH::uint32>(triangles.size() + 1);
+                triangles.emplace_back(indices[0], indices[1], indices[2], 0, ordinal);
+            }
+            return BuildTileMesh(std::move(vertices), std::move(triangles));
+        }
+
+        /** @brief Split each solid cell along its minimum-to-maximum XZ diagonal. Both upward faces name the same collider. */
+        Result<JPH::Ref<JPH::Shape>> BuildTileMesh(const LoadedPhysicsHeightField &grid) {
+            JPH::VertexList vertices;
+            vertices.reserve(grid.samples.size());
+            for (std::size_t i = 0; i < grid.samples.size(); ++i) {
+                const auto vertex = StaticTileSample(grid, i);
+                vertices.emplace_back(vertex.x, vertex.y, vertex.z);
+            }
+            JPH::IndexedTriangleList triangles;
+            triangles.reserve(2 * grid.cellHoles.size());
+            JPH::uint32 ordinal{};
+            for (JPH::uint32 cell = 0; cell < grid.cellHoles.size(); ++cell) {
+                if (grid.cellHoles[cell])
+                    continue;
+                const auto nearCorner = cell + cell / (grid.width - 1);
+                const auto farCorner = nearCorner + grid.width + 1;
+                ++ordinal;
+                triangles.emplace_back(nearCorner, farCorner, nearCorner + 1, 0, ordinal);
+                triangles.emplace_back(nearCorner, nearCorner + grid.width, farCorner, 0, ordinal);
+            }
+            return BuildTileMesh(std::move(vertices), std::move(triangles));
+        }
+
+        /** @brief Resolve only the exact prior version, before reserving any new native storage. */
+        Result<std::optional<BodyHandle>> CurrentTile(const CanonicalWorld &world, const StaticTilePlan &plan) {
+            using Output = Result<std::optional<BodyHandle>>;
+            const auto prior = std::ranges::find_if(world.scene.shapes, [&](const auto &shape) {
+                return shape.tile && shape.tile->receipt.key == plan.receipt.key;
+            });
+            if (plan.update.operation == PhysicsStaticTileOperation::Submit) {
+                if (prior != world.scene.shapes.end())
+                    return Output::Failure(MakeError(PhysicsErrors::InvalidState));
+                return Output::Success(std::nullopt);
+            }
+            if (prior == world.scene.shapes.end() || prior->tile->receipt.producer != plan.receipt.producer ||
+                prior->tile->receipt.version != plan.update.expectedVersion)
+                return Output::Failure(MakeError(PhysicsErrors::HandleStale));
+            const auto body = std::ranges::find_if(world.scene.bodies, [&](const auto &record) {
+                return record.policy.shape == prior->handle;
+            });
+            if (body == world.scene.bodies.end())
+                return Output::Failure(MakeError(PhysicsErrors::HandleStale));
+            return Output::Success(body->handle);
+        }
+
+        /** @brief Pin the verified cache lease in the shape record for the entire published generation. */
+        Result<void> StageMesh(CanonicalSceneBodyBatchState &batch, const PhysicsStaticTileReceipt &receipt, StaticTilePayload &payload) {
+            auto created = ObserveCanonicalPhysicsShapeCreation([&payload] {
+                if (const auto *grid = payload.lease.HeightField())
+                    return BuildTileMesh(*grid);
+                return BuildTileMesh(*payload.lease.TriangleMesh());
+            });
+            if (created.HasError())
+                return Result<void>::Failure(created.ErrorValue());
+            auto retained = std::move(created).Value();
+            const ShapeHandle shape{batch.owner, {batch.world->nextResourceSlot++, 1}};
+            auto tile = std::make_shared<const StaticTileSource>(StaticTileSource{receipt, std::move(payload.lease)});
+            batch.shapes.push_back({.handle = shape,
+                                    .tile = std::move(tile),
+                                    .shape = std::move(retained.shape),
+                                    .nativeRequestedBytes = retained.nativeRequestedBytes});
+            batch.shapeHandles.push_back(shape);
+            PhysicsSceneBodyDescriptor descriptor;
+            descriptor.body.shape = shape;
+            descriptor.body.pose = payload.pose;
+            descriptor.collision = std::move(payload.collision);
+            return PrepareDetachedBodies(batch, std::span{&descriptor, 1});
+        }
+    }  // namespace
+
+    /** @copydoc PrepareCanonicalStaticTile */
+    Result<CanonicalSceneBodyBatch> PrepareCanonicalStaticTile(CanonicalWorldHandle world, StaticTilePlan &plan) {
+        using Output = Result<CanonicalSceneBodyBatch>;
+        if (!world.value)
+            return Output::Failure(MakeError(PhysicsErrors::WorldInvalid));
+        auto &canonical = *static_cast<CanonicalWorld *>(world.value);
+        if (canonical.owner.constructionRecipes)
+            return Output::Failure(MakeError(PhysicsErrors::ProfileUnsupported, "Streamed mesh restart recipes are unavailable."));
+        const auto current = CurrentTile(canonical, plan);
+        if (current.HasError())
+            return Output::Failure(current.ErrorValue());
+        const std::size_t count = plan.payload ? 1 : 0;
+        if (auto capacity = AdmitBodyBatch(canonical, count, count, false); capacity.HasError())
+            return Output::Failure(capacity.ErrorValue());
+        auto prepared = AllocateBodyBatch(canonical, plan.receipt.producer.world, count);
+        prepared->tileTransaction = true;
+        if (plan.payload) {
+            if (auto mesh = StageMesh(*prepared, plan.receipt, *plan.payload); mesh.HasError())
+                return Output::Failure(mesh.ErrorValue());
+        }
+        PrepareBatchBroadphase(*prepared);
+        CanonicalSceneBodyBatch batch{std::move(prepared)};
+        if (current.Value()) {
+            const std::array retiring{*current.Value()};
+            if (auto result = batch.PrepareRetirement(retiring, {}, {}); result.HasError())
+                return Output::Failure(result.ErrorValue());
+        }
+        return Output::Success(std::move(batch));
+    }
 
     /** @copydoc PrepareCanonicalSceneBodies */
     Result<CanonicalSceneBodyBatch> PrepareCanonicalSceneBodies(const CanonicalWorldHandle world, const PhysicsWorldId owner,

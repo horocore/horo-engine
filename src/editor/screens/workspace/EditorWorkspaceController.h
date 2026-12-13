@@ -65,6 +65,7 @@ namespace Horo::Extensions {
 }
 
 namespace Horo::AI {
+    struct DecisionDiagnosticTarget;
     class DecisionBlackboardProviderMetadata;
     struct DecisionGraphSource;
     class DecisionNodeGeneration;
@@ -148,6 +149,7 @@ namespace Horo::Editor::Language {
 }
 
 namespace Horo::Editor {
+    struct EditorPhysicsDebugFrame;
     struct AssetSceneDropRequest;
     class BlackboardSchemaDocument;
     class CollisionProjectSettingsSession;
@@ -222,7 +224,7 @@ namespace Horo::Editor {
     struct ContentBrowserAssetTransferRequest;
     enum class ContentBrowserClipboardMode : std::uint8_t;
     struct CreateGameplayBehaviorRequest;
-    struct DecisionDiagnosticKeyRequest;
+    struct DecisionDiagnosticFindingRequest;
     enum class DecisionExternalAction : std::uint8_t;
     struct DecisionExternalRequest;
     struct DecisionGraphDocumentFence;
@@ -287,6 +289,7 @@ namespace Horo::Editor {
     struct StateMachineCreationRequest;
     struct StateMachineEditRequest;
     struct TaskDecisionCreationRequest;
+    struct InitialTreeQueryReviewRequest;
     class UiCanvasDocument;
     struct UiCanvasDocumentStateId;
     struct UiCanvasWorkspaceAction;
@@ -454,6 +457,8 @@ namespace Horo::Editor {
 
         /** @brief Borrows the current presentation projection for the lifetime of this workspace. */
         [[nodiscard]] const EditorWorkspaceViewModel &ViewModel() const noexcept;
+        /** @brief Return detached evidence for the visible Physics dock, or absence outside active Play. */
+        [[nodiscard]] std::shared_ptr<const EditorPhysicsDebugFrame> ReadPhysicsDebugger() const;
 
         /** @brief Captures the ordinary Scene selection and its revocable lifetime on the owner lane.
          * @param purpose The immersive Play workflow may capture an empty selection in the active Play scene.
@@ -753,6 +758,10 @@ namespace Horo::Editor {
         void ProcessCommand(const EditorWorkspaceViewCommandData &cmd, const UiCanvasWorkspaceAction *canvasAction = nullptr,
                             const NavigationInspectorRequest *navigationRequest = nullptr);
 
+        /** @brief Adds an optional right-side panel to the activity bar without disturbing an existing placement.
+         * @param panelId Stable identity supplied by the registered panel.
+         */
+        void EnsureRightPanelActivity(std::string_view panelId);
         /** @brief Stages the existing activation command for a registered panel, honoring its saved dock placement. */
         void StagePanelActivation(std::string_view panelId, WorkspaceDockArea fallback, EditorWorkspaceViewCommandData &command) const;
         /** @brief Releases Play debugger control when the inspector was absent from the current draw. */
@@ -818,6 +827,8 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> SynchronizeRuntimeScenePreview(std::optional<EditorViewportCrossFadeCapacity> capacity);
         /** @brief Advances gameplay presentation callbacks without changing authoring state. */
         void UpdatePlayPresentation(float elapsedSeconds);
+        /** @brief Reconciles the selected XR owner with the exact presented authored Scene. */
+        void ReconcileEditorXrPreview();
 
         /** @brief Forwards the active Play session's authenticated structural cutoff. */
         void UpdatePlaySceneCutoff(const Runtime::FrameContext &context);
@@ -1156,6 +1167,8 @@ namespace Horo::Editor {
         std::unique_ptr<EditorWorkspaceViewModel> m_viewModel;
         std::unique_ptr<WorkspacePanelHost> m_workspacePanelHost;
         std::optional<CancellationSource> m_agentSceneSelectionLifetime;
+        std::uint64_t m_agentSelectionWorld{};
+        std::uint64_t m_agentSelectionTopology{};
         std::optional<CancellationSource> m_agentViewportLifetime;
         std::uint64_t m_agentViewportRevision{};
 
@@ -1216,6 +1229,8 @@ namespace Horo::Editor {
         const std::unique_ptr<EditorWorkspaceViewportPublication> m_viewportPublication;
         EditorViewportModel &m_viewport; /**< Borrowed from m_viewportPublication for this workspace. */
         IEditorPlayXrHost *m_selectedXrPlayHost{};
+        bool m_waitingForXrPreviewRetirement{};
+        std::optional<Error> m_xrPreviewHandoffError;
         bool m_mountedWorldPlaySelected{};
 
         struct CameraPreviewState;
@@ -1272,6 +1287,7 @@ namespace Horo::Editor {
         float m_gameplaySourceWatchElapsedSeconds{0.0F};
         bool m_sceneFileWatchErrorPresented{false};
         DocumentStateId m_lastAutosavedState{};
+        std::optional<SceneFileFingerprint> m_sceneAutosaveFingerprint; /**< Checkpoint written by this workspace. */
         std::optional<SceneApprovalRecoveryReceipt> m_requestedSceneRecovery; /**< Exact approval awaiting the next enabled autosave tick. */
         bool m_autosaveSuppressedForDiscard{false};
         DocumentRevision m_queuedRuntimeRevision{};
@@ -1367,7 +1383,7 @@ namespace Horo::Editor {
         /** @brief Revokes agent evidence before publishing a changed scene or selection projection. */
         void InvalidateAgentSceneSelection() noexcept;
         /** @brief Issues or reuses the current workspace evidence lifetime on the owner lane. */
-        [[nodiscard]] const CancellationSource &AgentSceneSelectionLifetime();
+        [[nodiscard]] const CancellationSource &AgentSceneSelectionLifetime(const Runtime::RuntimeSceneView *play);
         /** @brief Checks exact ownership and rejects expired evidence even after returning to an earlier source. */
         [[nodiscard]] bool AgentSceneSelectionLifetimeCurrent(const CancellationToken &token) const noexcept;
         /** @brief Revokes only viewport-specific reviews after camera or tool changes. */
@@ -1600,10 +1616,15 @@ namespace Horo::Editor {
         void DiscardSceneRecovery();
         /** @brief Attempts one recovery write when the active document has unsaved content. */
         void WriteAutosaveRecovery();
+
+        /** @brief Retires this session's checkpoint after returning to the saved Scene. */
+        void RetireCleanSceneAutosave();
         void QueueRuntimeScene(SceneDocumentSnapshot snapshot);
         [[nodiscard]] Result<Runtime::RuntimeSceneDefinition> BuildRuntimeSceneProjection(const SceneDocumentSnapshot &snapshot);
         void StartPlaySession();
         void BeginPlaySession();
+        /** @brief Withdraws immersive Edit and reports when Play may take exclusive ownership. */
+        [[nodiscard]] bool WaitForXrPreviewRetirement();
         /** @brief Captures the complete current native save inventory cold; errors disable save without silently dropping owners. */
         void BindPlaySaveSources();
         void StartGameplayBuild(bool playWhenReady);
@@ -1615,12 +1636,19 @@ namespace Horo::Editor {
         /** @brief Projects the latest exact runtime failure while its Play scene remains active. */
         void RefreshPlayDecisionProblem();
         /** @brief Resolves a reported entity to the unchanged authored clone source, when it exists. */
-        [[nodiscard]] std::optional<SceneObjectId> ResolvePlayDecisionProblemObject(const EditorPlayDecisionProblem &problem) const;
+        [[nodiscard]] std::optional<SceneObjectId> ResolvePlayDecisionProblemObject(AI::AgentId agent, Runtime::EntityRef entity) const;
+        /** @brief Reveals an authored object only while the exact reporting Play agent still owns it. */
+        [[nodiscard]] bool FocusPlayDecisionProblemObject(const PlayDecisionNavigationRequest &request);
         /** @brief Revalidates the visible problem and its entity before changing selection. */
         void NavigatePlayDecisionProblem(const PlayDecisionNavigationRequest &request);
+        /** @brief Revalidates the visible Game problem before opening its graph source. */
         void NavigatePlayDecisionGraphProblem(const PlayDecisionGraphNavigationRequest &request);
-        /** @brief Resolves the exact current Play problem behind a selected Build Output row. */
+        /** @brief Opens the current saved graph and focuses the exact node for an authorized Play report. */
+        [[nodiscard]] bool FocusPlayDecisionGraphSource(const PlayDecisionGraphNavigationRequest &request);
+        /** @brief Resolves the retained Play problem behind an exact Build Output row. */
         void NavigatePlayDecisionDiagnostic(std::uint64_t sequence);
+        /** @brief Discards navigation targets whose corresponding output rows have been evicted. */
+        std::optional<std::uint64_t> PrunePlayDecisionDiagnosticTargets();
         std::uint64_t m_playDecisionGraphFocusSequence{};
         [[nodiscard]] EditorViewportCamera ResolvePlayViewportCamera(const Runtime::RuntimeSceneView &runtimeView) const;
         void ExtractPlayViewportScene();
@@ -1895,8 +1923,11 @@ namespace Horo::Editor {
         void ReloadExternalDecisionGraph(DecisionGraphDocumentFence fence);
         /** @brief Resolves a focused dirty Decision draft against the reviewed registered disk version. */
         void ResolveExternalDecisionGraph(DecisionGraphDocumentFence fence, DecisionExternalAction action);
-        /** @brief Resolves a current finding to a registered Blackboard document and selects its exact key. */
-        void OpenDecisionDiagnosticKey(const DecisionDiagnosticKeyRequest &request);
+        /** @brief Opens the current registered source containing the verified graph node. @return Its clean document or null. */
+        [[nodiscard]] DecisionGraphWorkspaceDocument *OpenRegisteredDecisionSourceNode(const AI::DecisionDiagnosticTarget &target);
+        /** @brief Resolves a current finding to its registered Blackboard key or subtree node. */
+        void OpenDecisionDiagnosticFinding(const DecisionDiagnosticFindingRequest &request);
+        std::uint64_t m_decisionDiagnosticFocusSequence{};
         /** @brief Saves all dirty intrinsic decision documents through the registered source owner. */
         Result<void> SaveDecisionGraphDocuments();
         /** @brief Records an admitted AI source by its registered identity. */
@@ -1922,6 +1953,8 @@ namespace Horo::Editor {
         void RefreshDecisionTaskChoices();
         /** @brief Checks the authored filename and target folder for a native Task-based Decision source. */
         void CreateContentBrowserTaskDecision(const TaskDecisionCreationRequest &request);
+        /** @brief Projects saved query and Blackboard compatibility for a pending first Tree Task. */
+        void ReviewInitialTreeQuery(const InitialTreeQueryReviewRequest &request);
         /** @brief Publishes an initial Behavior Tree or Utility source with a real selected native Task. */
         void PublishInitialTaskDecision(const std::filesystem::path &destination, const TaskDecisionCreationRequest &request,
                                         Assets::AssetId newId);
@@ -1974,6 +2007,5 @@ namespace Horo::Editor {
         void ReconcileContentBrowserNavigation();
         IAudioComponentPreview *m_audioPreview{};
         Assets::AssetId m_audioPreviewWorkspace;
-        std::uint64_t m_playDecisionDiagnosticSequence{};
     };
 }  // namespace Horo::Editor

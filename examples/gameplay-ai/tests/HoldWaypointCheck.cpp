@@ -1,5 +1,6 @@
 #include "Horo/AI/DecisionGraphInstance.h"
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Gameplay/GameModule.h"
 
 #include <filesystem>
@@ -84,6 +85,36 @@ namespace {
         }
         return true;
     }
+
+    /** @brief Uses the shipped SDK descriptors to cook the patrol tree against its shipped Blackboard and EQS asset. */
+    bool CheckPatrolBinding(const std::filesystem::path &assets, const std::shared_ptr<const DecisionNodeGeneration> &providers) {
+        auto board =
+            BlackboardSchemaSourceCodec::Decode(ReadAsset(assets / "GuardPatrol.horo_bb", BlackboardSchemaSourceCodec::MaximumBytes));
+        const auto query =
+            EnvironmentQuerySourceCodec::Decode(ReadAsset(assets / "PatrolPoints.horo_eqs", EnvironmentQuerySourceCodec::MaximumBytes));
+        if (board.HasError() || query.HasError())
+            return false;
+        const auto schema = std::make_shared<const BlackboardSchema>(std::move(board).Value().schema);
+        const auto plan = LoadPlan(assets / "ChoosePatrolPoint.horo_bt", {.nodes = providers, .schemas = {schema}});
+        if (!plan || plan->Graphs().size() != 1)
+            return false;
+        const auto &result = query.Value().ResultSchema();
+        const auto key = BlackboardKeyId::Create(2).Value();
+        const auto &graph = plan->Graphs().front();
+        std::size_t outputs{};
+        for (const auto &node : graph.providerProperties) {
+            for (const auto &property : node.properties) {
+                const auto *output = std::get_if<BehaviorTreeQueryOutput>(&property.value);
+                if (!output)
+                    continue;
+                if (output->query != query.Value().Id() || output->result != result.id || output->resultVersion != result.version ||
+                    output->item != result.itemType || output->key != key)
+                    return false;
+                ++outputs;
+            }
+        }
+        return outputs == 1;
+    }
 }  // namespace
 
 int main(const int argc, const char *const *argv) {
@@ -98,6 +129,10 @@ int main(const int argc, const char *const *argv) {
         DecisionNodeGeneration::Capture({bundle->decisionNodes, bundle->decisionNodeCount}, std::make_shared<std::atomic_bool>(true));
     if (providers.HasError() || !CheckHold(argv[1], providers.Value())) {
         std::cerr << "The authored tree did not wait for exactly 30 fixed ticks.\n";
+        return 1;
+    }
+    if (!CheckPatrolBinding(argv[1], providers.Value())) {
+        std::cerr << "ChoosePatrolPoint.horo_bt did not cook with its shipped PatrolPoints query and GuardPatrol Blackboard binding.\n";
         return 1;
     }
     return 0;

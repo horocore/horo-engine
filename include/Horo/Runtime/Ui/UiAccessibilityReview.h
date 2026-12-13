@@ -26,6 +26,8 @@ namespace Horo::Runtime::Ui {
         std::array<char, 512> text{};
         std::uint16_t nameBytes{}, textBytes{};
         bool textOmitted{}; /**< Oversized text is omitted whole, never split at an arbitrary UTF-8 byte. */
+        UiAccessibilityAnnouncementId announcement; /**< Owner-issued occurrence ID for announcement diagnostics. */
+        UiAccessibilityAnnouncementPolicy policy{UiAccessibilityAnnouncementPolicy::Off}; /**< Requested announcement priority. */
 
         /** @brief Returns captured label text, empty unless explicitly enabled. @return Borrowed owned UTF-8. */
         [[nodiscard]] std::string_view Name() const noexcept;
@@ -52,6 +54,8 @@ namespace Horo::Runtime::Ui {
         /** @brief Scrubs retained data and counters without changing recording policy. */
         void Clear() noexcept;
         /** @brief Copies one adoption's changes while suppressing repeats still represented in the journal.
+         * @details On semantic resync, includes pending announcements accepted at this revision in FIFO order.
+         * Already acknowledged occurrences are unavailable when their delta previews were suppressed.
          * @param snapshot Exact semantic snapshot adopted by publisher.
          * @param publisher Event producer; speech previews are never treated as delivery acknowledgments.
          * @return Number observed, zero when disabled, or a typed stale-source failure before journal mutation.

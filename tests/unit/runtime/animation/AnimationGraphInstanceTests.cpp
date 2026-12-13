@@ -248,6 +248,37 @@ namespace Horo::Animation {
         CHECK(instance.Replace(fixture.Assets(), context).HasError());
     }
 
+    TEST_CASE("A fresh asset reload cannot revive a cancelled animation owner", "[animation][graph][instance][reload]") {
+        Prepared fixture;
+        CancellationSource owner;
+        fixture.context.cancellation = owner.Token();
+        auto instance = fixture.Create();
+        const auto tick = Id<AnimationTickId>(1);
+        REQUIRE(instance.Evaluate({tick, {20}}).HasValue());
+        const auto committed = instance.Commit(tick);
+        REQUIRE(committed.HasValue());
+        Prepared replacement(Test::Graph::Simple(), 7);
+        auto context = replacement.context;
+        context.instance.slot.generation = 2;
+        CancellationSource candidate;
+        context.cancellation = candidate.Token();
+        SECTION("owner retired while detached reload was queued") { owner.RequestCancellation(); }
+        SECTION("only the detached candidate was cancelled") { candidate.RequestCancellation(); }
+        const auto rejected = instance.Replace(replacement.Assets(), context);
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == DescribeGraphInstanceFailure({GraphInstanceFailure::Cancelled}).code.Value());
+        std::array<Math::Transform, 1> pose;
+        REQUIRE(instance.CopyPose(committed.publication.currentPose, pose).HasValue());
+        CHECK(pose[0].translation.x == 20.0F);
+        context.cancellation = {};
+        if (owner.Token().IsCancellationRequested()) {
+            CHECK(instance.Replace(replacement.Assets(), context).HasError());
+            CHECK(instance.Evaluate({Id<AnimationTickId>(2), {1}}).failure == GraphInstanceFailure::Cancelled);
+        } else {
+            CHECK(instance.Replace(replacement.Assets(), context).HasValue());
+        }
+    }
+
     TEST_CASE("Animation graph instance rejects wrong-thread execution and recycles exact pose generations",
               "[animation][graph][instance]") {
         Prepared fixture;

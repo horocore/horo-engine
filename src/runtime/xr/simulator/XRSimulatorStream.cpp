@@ -50,6 +50,17 @@ namespace Horo::XR {
             return found == devices.end() ? nullptr : std::to_address(found);
         }
 
+        /** @brief Assigns stable route slots before observation. Palm and joint samples share their hand's space. */
+        std::uint32_t SourceSlot(const XRTrackedDeviceRole role, const XRTrackedPoseKind kind) noexcept {
+            using enum XRTrackedDeviceRole;
+            if (role == Head)
+                return 1U;
+            if (role == LeftHand || role == RightHand)
+                return role == LeftHand ? 7U : 8U;
+            const auto first = role == RightController ? 5U : 3U;  // Local owns slot 2.
+            return first + (kind == XRTrackedPoseKind::Aim ? 1U : 0U);
+        }
+
         XRFakeActionKind FakeKind(const XRTrackedActionKind kind) noexcept {
             using enum Horo::XR::XRFakeActionKind;
             constexpr std::array values{Boolean, Float, Vector2};
@@ -60,6 +71,13 @@ namespace Horo::XR {
             if (source.role == XRTrackedDeviceRole::Head)
                 return source.pose.positionValid || source.pose.orientationValid;
             return source.state != XRTrackedDeviceState::Disconnected;
+        }
+
+        /** @brief Simulator scalar bindings always have an authored controller pose route. */
+        bool HasTrackedController(const XRSimulatorStep &step, const XRTrackedDeviceRole role) noexcept {
+            return std::ranges::any_of(std::span{step.sources}.first(step.sourceCount), [role](const XRSimulatorSource &source) {
+                return source.role == role && source.state == XRTrackedDeviceState::Tracked;
+            });
         }
 
         XRTrackingState State(const std::span<const XRTrackedDeviceRecord> devices) noexcept {
@@ -93,7 +111,7 @@ namespace Horo::XR {
         result.actionSampleTime = Value<XRRuntimeTime>(nextTime);
         result.viewCount = step.viewCount;
         for (std::size_t index = 0; index < step.viewCount; ++index) {
-            const auto sample = XRPoseSample::Create(Pose(step.views[index], session, nextTime, simulationTime, true, true), session,
+            const auto sample = XRPoseSample::Create(Pose(step.views[index], session, nextTime, {}, true, true), session,
                                                      Value<XRWorldOriginRevision>(1));
             if (sample.HasError())
                 return Result<XRFakeStep>::Failure(sample.ErrorValue());
@@ -102,7 +120,9 @@ namespace Horo::XR {
         result.actionCount = step.actionCount;
         for (std::size_t index = 0; index < step.actionCount; ++index) {
             const auto &action = step.actions[index];
-            result.actions[index] = {{session, {action.bindingIndex + 1, 1}}, FakeKind(action.kind), {action.x, action.y}, action.active};
+            const bool active = action.active && HasTrackedController(step, action.role);
+            const auto value = active ? std::array{action.x, action.y} : std::array<float, 2>{};
+            result.actions[index] = {{session, {action.bindingIndex + 1, 1}}, FakeKind(action.kind), value, active};
         }
         return Result<XRFakeStep>::Success(result);
     }
@@ -124,8 +144,10 @@ namespace Horo::XR {
 
     Result<void> XRSimulatorRuntime::Impl::Publish(const XRSimulatorStep &step, const XRFakeOutcome &outcome) {
         if (!outcome.session.admitsActions) {
+            // Retire disconnected devices while this sample is still admitted, without publishing unfocused input.
+            auto disconnected = Disconnect(step);
             host.RevokeTracking();
-            return Result<void>::Success();
+            return disconnected;
         }
         const auto session = outcome.session.session;
         std::array<RuntimeInternal::TrackingSourceEvidence, XRSimulatorHardLimits::MaximumSources> sources;
@@ -133,8 +155,11 @@ namespace Horo::XR {
             const auto &source = step.sources[index];
             sources[index] = {source.role, source.kind, SourceActive(source),
                               Pose(source.pose, session, time, simulationTime, false, source.role == XRTrackedDeviceRole::Head)};
+            sources[index].pose.source.id.slot.index = SourceSlot(source.role, source.kind);
         }
-        if (auto observed = host.ObserveSources(session, std::span{sources}.first(step.sourceCount)); observed.HasError())
+        if (auto observed = host.ObserveSources(session, {outcome.actionSampleTime, simulationTime, {}},
+                                                std::span{sources}.first(step.sourceCount));
+            observed.HasError())
             return observed;
         if (auto disconnected = Disconnect(step); disconnected.HasError())
             return disconnected;
@@ -151,8 +176,12 @@ namespace Horo::XR {
         for (std::size_t index = 0; index < step.sourceCount; ++index) {
             const auto &source = step.sources[index];
             const auto *device = Device(host.Devices(), source.role);
-            if (device && source.state == XRTrackedDeviceState::Tracked)
-                poses[count++] = {device->id, source.kind, sources[index].pose};
+            if (!device || source.state != XRTrackedDeviceState::Tracked)
+                continue;
+            auto pose = sources[index].pose;
+            if (source.role != XRTrackedDeviceRole::Head)
+                pose.source.id.slot.generation = device->id.slot.generation;
+            poses[count++] = {device->id, source.kind, pose};
         }
         std::array<XRTrackedActionRecord, XRFakeLimits::MaximumActions> actions{};
         const auto actionCount = ActionRecords(step, outcome, actions);
@@ -197,7 +226,9 @@ namespace Horo::XR {
             const auto *device = Device(host.Devices(), role);
             if (!device)
                 return Result<void>::Failure(MakeError(XRErrors::IdentityStale));
-            const auto sample = XRPoseSample::Create(Pose(joint.pose, session, time, simulationTime, false, false), session, origin);
+            auto pose = Pose(joint.pose, session, time, simulationTime, false, false);
+            pose.source.id.slot = {SourceSlot(role, XRTrackedPoseKind::Palm), device->id.slot.generation};
+            const auto sample = XRPoseSample::Create(pose, session, origin);
             if (sample.HasError())
                 return Result<void>::Failure(sample.ErrorValue());
             records[index] = {device->id, joint.hand, joint.joint, sample.Value(), joint.radiusMeters};
@@ -206,15 +237,12 @@ namespace Horo::XR {
     }
 
     Result<XRSimulatorAdvance> XRSimulatorRuntime::Impl::Advance(const XRSimulatorCutoff hostCutoff) {
-        if (hostCutoff.serial == 0 || hostCutoff.serial <= cutoff || !hostCutoff.simulation.IsValid())
+        if (hostCutoff.serial == 0 || hostCutoff.serial <= cutoff || !hostCutoff.simulation.IsValid() ||
+            hostCutoff.simulation < simulationTime)
             return Result<XRSimulatorAdvance>::Failure(MakeError(XRErrors::TimeDomainIncompatible));
-        if (auto bindings = CheckBindings(); bindings.HasError()) {
-            host.RevokeTracking();
-            playback = XRSimulatorPlayback::Failed;
-            EndCapture(XRSimulatorCaptureState::Partial);
+        if (auto bindings = CheckBindings(); bindings.HasError())
             return Result<XRSimulatorAdvance>::Failure(bindings.ErrorValue());
-        }
-        if (replay && (!scenario || cursor == scenario->Steps().size())) {
+        if (ReplayExhausted()) {
             playback = XRSimulatorPlayback::Paused;
             host.RevokeTracking();
             return Result<XRSimulatorAdvance>::Success({.cursor = cursor, .relativeNanoseconds = time});
@@ -233,7 +261,6 @@ namespace Horo::XR {
         if (constexpr auto maximum = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) - 1;
             step.deltaNanoseconds > maximum - time)
             return Result<XRSimulatorAdvance>::Failure(MakeError(XRErrors::CapacityExceeded));
-        simulationTime = hostCutoff.simulation;
         const auto nextTime = time + step.deltaNanoseconds;
         const auto compiled = Compile(step, nextTime);
         if (compiled.HasError())
@@ -255,12 +282,16 @@ namespace Horo::XR {
                                                                            const XRFakeOutcome &actual, const std::uint64_t nextTime) {
         time = nextTime;
         cutoff = hostCutoff.serial;
+        simulationTime = hostCutoff.simulation;
         ++cursor;
         Record(step);
         if (!replay) {
-            pendingEvent.reset();
-            controls.event.reset();
-            controls.failure = XRFakeFailure::None;
+            if (step.executeFrame) {
+                controls.event.reset();
+                controls.failure = XRFakeFailure::None;
+            } else {
+                pendingEvent.reset();
+            }
         }
         if (actual.status == XRFrameStatus::Ok && step.executeFrame)
             if (auto published = Publish(step, actual); published.HasError()) {
@@ -269,8 +300,12 @@ namespace Horo::XR {
                 host.RevokeTracking();
                 return Result<XRSimulatorAdvance>::Failure(published.ErrorValue());
             }
-        if (actual.session.state == XRSessionState::Lost) {
-            playback = XRSimulatorPlayback::Failed;
+        // A replay can finish exactly as recorded by consuming Idle or terminal loss.
+        if (replay && scenario && cursor == scenario->Steps().size())
+            EndCapture(scenario->Complete() ? XRSimulatorCaptureState::Complete : XRSimulatorCaptureState::Partial);
+        // Idle withdraws the published session, so only replacement can admit further simulator steps.
+        if (actual.session.state == XRSessionState::Inactive || actual.session.state == XRSessionState::Lost) {
+            playback = actual.session.state == XRSessionState::Inactive ? XRSimulatorPlayback::Stopped : XRSimulatorPlayback::Failed;
             EndCapture(XRSimulatorCaptureState::Partial);
         }
         return Result<XRSimulatorAdvance>::Success({actual, true, cursor, time});

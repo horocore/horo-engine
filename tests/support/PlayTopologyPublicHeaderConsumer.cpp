@@ -1,3 +1,5 @@
+#include "Horo/Application/PlayPreviewSession.h"
+#include "Horo/Application/PlayPreviewWorkspace.h"
 #include "Horo/Application/PlayTopology.h"
 
 int main() {

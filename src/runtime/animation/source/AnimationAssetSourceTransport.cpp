@@ -21,13 +21,17 @@ namespace Horo::Animation::AssetSourceInternal {
     }
 
     namespace {
-        struct ParseBudget final {
+        struct SourceBudget final {
             const AnimationCookedContext &context;
             const AnimationAssetSourceLimits &limits;
             std::vector<std::set<std::string>> keys;
             std::uint64_t values{};
 
-            void Charge(int depth, const Json &value) {
+            static std::size_t StringBytes(const Json &value) {
+                return value.is_string() ? value.get_ref<const std::string &>().size() : 0;
+            }
+
+            void Charge(int depth, std::size_t stringBytes = 0) {
                 if (context.cancellation.IsCancellationRequested())
                     Reject(AnimationAssetErrors::Cancelled);
                 if (depth < 0 || static_cast<std::size_t>(depth) > limits.depth)
@@ -35,12 +39,25 @@ namespace Horo::Animation::AssetSourceInternal {
                 ++values;
                 if (values > limits.values || values > context.limits.values || values > context.limits.ownedBytes / 128)
                     Reject(AnimationAssetErrors::Capacity);
-                if (value.is_string() && value.get_ref<const std::string &>().size() > context.limits.stringBytes)
+                if (stringBytes > context.limits.stringBytes)
                     Reject(AnimationAssetErrors::Capacity);
             }
 
+            // Mirror parser callbacks for the final envelope, including keys and both ends of each container.
+            void ChargeEnvelope(const Json &value, int depth = 0) {
+                Charge(depth, StringBytes(value));
+                if (!value.is_structured())
+                    return;
+                for (auto it = value.cbegin(); it != value.cend(); ++it) {
+                    if (value.is_object())
+                        Charge(depth + 1, it.key().size());
+                    ChargeEnvelope(*it, depth + 1);
+                }
+                Charge(depth);
+            }
+
             bool Event(int depth, Json::parse_event_t event, const Json &value) {
-                Charge(depth, value);
+                Charge(depth, StringBytes(value));
                 if (event == Json::parse_event_t::object_start)
                     keys.emplace_back();
                 if (event == Json::parse_event_t::key && !keys.back().insert(value.get<std::string>()).second)
@@ -91,13 +108,15 @@ namespace Horo::Animation::AssetSourceInternal {
             Reject(AnimationAssetErrors::Capacity);
         if (source.starts_with("\xEF\xBB\xBF") || source.find('\0') != std::string_view::npos)
             Reject(AnimationAssetErrors::Malformed);
-        ParseBudget budget{context, limits, {}, 0};
+        SourceBudget budget{context, limits, {}, 0};
         return Json::parse(source.begin(), source.end(), [&budget](int depth, Json::parse_event_t event, const Json &value) {
             return budget.Event(depth, event, value);
         });
     }
 
     std::string Emit(const Json &value, const AnimationCookedContext &context, const AnimationAssetSourceLimits &limits) {
+        SourceBudget budget{context, limits, {}, 0};
+        budget.ChargeEnvelope(value);
         BoundedOutput buffer(context, std::min<std::uint64_t>(limits.bytes, context.limits.ownedBytes / 2));
         std::ostream output(&buffer);
         output.exceptions(std::ios::badbit | std::ios::failbit);

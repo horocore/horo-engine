@@ -20,10 +20,18 @@ namespace Horo::Editor {
         void OnClose(ModalCloseReason) override;
 
     private:
+        /** @brief Draws immutable project comfort preferences and authored alternatives. */
+        void DrawComfortObservation(const EditorXrComfortObservation &comfort) const;
         /** @brief Shows measured rates and ordered view dimensions from the last admitted Setup test. */
         void DrawDisplayObservation(const EditorXrDisplayObservation &display, float width) const;
         /** @brief Draws the owned redacted inspection report. */
         void DrawInspection(const EditorXrInspectionSnapshot &report) const;
+        /** @brief Draws negotiated capabilities and session identity from the admitted plan. */
+        void DrawInspectionPlan(const EditorXrInspectionSnapshot &report, EditorXrInspectionStatus status) const;
+        /** @brief Draws the current tracking sample and its bounded space and device summaries. */
+        void DrawInspectionTracking(const EditorXrInspectionSnapshot &report) const;
+        /** @brief Draws the visible action bindings from the current tracking sample. */
+        void DrawInspectionActions(const EditorXrInspectionSnapshot &report) const;
         /** @brief Projects and submits one explicit preview request without invoking native output. */
         void DrawHapticPreview(IEditorXrHapticPreview &preview);
         /** @brief Shows consent controls and current redacted pointing evidence. */
@@ -37,13 +45,16 @@ namespace Horo::Editor {
         const EditorGuiContext &context_;
         IEditorXrSetup *setup_;
         EditorXrSetupTestId request_;
+        // Identity only. All calls use the live port returned by the setup host.
+        const IEditorXrHapticPreview *previewOwner_{};
+        const IEditorXrEyeGazePreview *gazeOwner_{};
         EditorXrHapticPreviewId previewRequest_;
-        bool previewRejected_{};
+        EditorXrSetupIssue previewRequestIssue_{EditorXrSetupIssue::None};
         bool planesRejected_{};
         bool spatialAnchorRejected_{};
         bool anchorStorageRejected_{};
         bool gazeRejected_{};
         bool passthroughRejected_{};
-        bool rejected_{};
+        EditorXrSetupIssue testRequestIssue_{EditorXrSetupIssue::None};
     };
 }  // namespace Horo::Editor

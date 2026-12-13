@@ -2,6 +2,7 @@
 #include "UiAccessibilityTestUtils.h"
 
 #include <catch2/catch_approx.hpp>
+#include <vector>
 
 namespace Horo::Runtime::Ui {
     namespace {
@@ -137,6 +138,80 @@ namespace Horo::Runtime::Ui {
         REQUIRE(disabled.Value().snapshot.Commands().empty());
     }
 
+    TEST_CASE("Re-enabled captions reject stale prepared sources even when the affected cue does not paint",
+              "[runtime_ui][captions][render]") {
+        CaptionPaintFixture fixture;
+        fixture.appearance.showSoundDescriptions = true;
+        fixture.Enqueue();
+        fixture.Enqueue({1, 2}, CaptionCueKind::Sound);
+        fixture.Enqueue({1, 3}, CaptionCueKind::Dialogue, 20);
+        fixture.timeline.BeginFrame(10);
+        REQUIRE(fixture.timeline.Drain(*fixture.queue) == 0);
+        auto renderer = CaptionRenderer::Create({fixture.view, fixture.limits, 2}).Value();
+        const UiLogicalRect viewport{{}, {1280 * 64, 720 * 64}};
+        const auto render = [&](const std::uint64_t revision, const std::span<const CaptionPaintCue> prepared) {
+            return renderer.Render(fixture.tree, fixture.RenderDescriptor(revision), viewport, fixture.timeline, fixture.appearance,
+                                   fixture.localization, prepared);
+        };
+        std::array prepared{fixture.Prepare(), fixture.Prepare({1, 2})};
+        REQUIRE(render(1, prepared).Value().layout.count == 2);
+        fixture.appearance.enabled = false;
+        const auto disabled = render(2, prepared);
+        REQUIRE(disabled.HasValue());
+        CHECK(disabled.Value().snapshot.Commands().empty());
+
+        fixture.appearance.enabled = true;
+        fixture.appearance.showSoundDescriptions = false;
+        std::vector<UiRenderResourceReference> fonts{fixture.resources.front()};
+        const auto *error = &UiErrors::CaptionInvalid;
+        SECTION("the filtered sound still has the old preferences") {
+            CHECK(prepared[1].appearance.showSoundDescriptions);
+        }
+        SECTION("a pending line was prepared for the old locale") {
+            prepared[1] = fixture.Prepare({1, 3});
+            fixture.localization.bytes[0] = 2;
+        }
+        SECTION("a pending line refers to a recycled element") {
+            prepared[1] = fixture.Prepare({1, 3});
+            ++prepared[1].element.generation;
+            error = &UiErrors::RenderCommandInvalid;
+        }
+        SECTION("a filtered sound refers to an invalid font generation") {
+            prepared[1] = fixture.Prepare({1, 2});
+            fonts[0].revision = {};
+            prepared[1].resources = fonts;
+            error = &UiErrors::RenderResourceReferenceInvalid;
+        }
+        SECTION("a pending line no longer has a valid font asset") {
+            prepared[1] = fixture.Prepare({1, 3});
+            fonts[0].asset = {};
+            prepared[1].resources = fonts;
+            error = &UiErrors::RenderResourceReferenceInvalid;
+        }
+        SECTION("a pending line exceeds the per-cue font table limit") {
+            prepared[1] = fixture.Prepare({1, 3});
+            fonts.resize(fixture.limits.resources + 1, fixture.resources.front());
+            prepared[1].resources = fonts;
+            error = &UiErrors::CapacityExceeded;
+        }
+        SECTION("a new playback session reused the same sequence numbers") {
+            REQUIRE(fixture.timeline.Reset(2).HasValue());
+            fixture.queue = CaptionCueQueue::Create(2, *fixture.queue->Catalog()).Value();
+            fixture.Enqueue({2, 1});
+            fixture.Enqueue({2, 2}, CaptionCueKind::Sound);
+            fixture.timeline.BeginFrame(10);
+            REQUIRE(fixture.timeline.Drain(*fixture.queue) == 0);
+            prepared[1] = fixture.Prepare({1, 2});
+        }
+        prepared[0] = fixture.Prepare(fixture.timeline.Cues().front().cue.id);
+        RequireError(render(3, prepared), *error);
+        const auto retried = render(3, std::span{prepared}.first(1));
+        REQUIRE(retried.HasValue());
+        CHECK(retried.Value().layout.count == 1);
+        CHECK(retried.Value().snapshot.Commands().size() == 2);
+        CHECK(disabled.Value().snapshot.Commands().empty());
+    }
+
     TEST_CASE("Caption presenter rejects foreign catalog leases duplicates and invalid glyphs", "[runtime_ui][captions][render]") {
         CaptionPaintFixture fixture;
         fixture.Enqueue();
@@ -216,6 +291,82 @@ namespace Horo::Runtime::Ui {
         CHECK(frame.snapshot.Resources()[0].revision == fixture.resources[0].revision);
     }
 
+    TEST_CASE("Speaker-following captions cannot publish a background without shaped text", "[runtime_ui][captions][render]") {
+        CaptionPaintFixture fixture;
+        fixture.appearance.position = CaptionPosition::FollowSpeaker;
+        fixture.appearance.showSoundDescriptions = true;
+        fixture.Enqueue();
+        fixture.Enqueue({1, 2}, CaptionCueKind::Sound);
+        fixture.timeline.BeginFrame(10);
+        REQUIRE(fixture.timeline.Drain(*fixture.queue) == 0);
+        auto renderer = CaptionRenderer::Create({fixture.view, fixture.limits, 2}).Value();
+        std::array prepared{fixture.Prepare(), fixture.Prepare({1, 2})};
+        for (auto &cue : prepared)
+            cue.measured.speaker = UiLogicalPoint{0, 0};
+        const auto render = [&] {
+            return renderer.Render(fixture.tree, fixture.RenderDescriptor(), {{0, 0}, {1280 * 64, 720 * 64}}, fixture.timeline,
+                                   fixture.appearance, fixture.localization, prepared);
+        };
+
+        auto emptyRuns = fixture.runs;
+        emptyRuns[0].glyphCount = 0;
+        SECTION("Missing text runs") {
+            prepared[1].runs = {};
+        }
+        SECTION("Runs omit all available glyphs") {
+            prepared[1].runs = emptyRuns;
+        }
+        const auto failed = render();
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().code.Value() == UiErrors::CaptionInvalid.code.Value());
+
+        prepared[1].runs = fixture.runs;
+        const auto retried = render();
+        REQUIRE(retried.HasValue());
+        const auto &frame = retried.Value();
+        REQUIRE(frame.layout.count == 2);
+        REQUIRE(frame.snapshot.TextRuns().size() == 2);
+        CHECK(frame.snapshot.TextRuns()[1].firstGlyph == 1);
+        CHECK(frame.snapshot.TextRuns()[1].glyphCount == 1);
+        const auto &first = frame.layout.placements[0].bounds;
+        CHECK(frame.layout.placements[1].bounds.origin.y >= first.origin.y + first.extent.height);
+    }
+
+    TEST_CASE("Caption runs must reference a drawable glyph alongside any empty glyphs", "[runtime_ui][captions][render]") {
+        CaptionPaintFixture fixture;
+        fixture.Enqueue();
+        fixture.timeline.BeginFrame(10);
+        REQUIRE(fixture.timeline.Drain(*fixture.queue) == 0);
+        auto renderer = CaptionRenderer::Create({fixture.view, fixture.limits, 2}).Value();
+        std::array glyphs{fixture.glyphs[0], fixture.glyphs[0], fixture.glyphs[0]};
+        glyphs[1].extent.width = 0;
+        glyphs[2].extent.height = 0;
+        std::array runs{fixture.runs[0], fixture.runs[0]};
+        runs[0].firstGlyph = 1;
+        runs[1].firstGlyph = 2;
+        std::array prepared{fixture.Prepare()};
+        prepared[0].glyphs = glyphs;
+        prepared[0].runs = runs;
+        const auto render = [&] {
+            return renderer.Render(fixture.tree, fixture.RenderDescriptor(), {{0, 0}, {1280 * 64, 720 * 64}}, fixture.timeline,
+                                   fixture.appearance, fixture.localization, prepared);
+        };
+
+        // The only drawable glyph lies outside both runs.
+        const auto failed = render();
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().code.Value() == UiErrors::CaptionInvalid.code.Value());
+
+        // Retry the same revision with a whitespace-only first run and a second run containing both ink and whitespace.
+        runs[1].firstGlyph = 0;
+        runs[1].glyphCount = 3;
+        const auto retried = render();
+        REQUIRE(retried.HasValue());
+        CHECK(retried.Value().layout.count == 1);
+        CHECK(retried.Value().snapshot.TextRuns().size() == 2);
+        CHECK(retried.Value().snapshot.Glyphs().size() == 3);
+    }
+
     TEST_CASE("Caption presenter rejects command capacity overflow without partial publication", "[runtime_ui][captions][render]") {
         CaptionPaintFixture fixture;
         fixture.Enqueue();
@@ -232,6 +383,37 @@ namespace Horo::Runtime::Ui {
         const std::array two{fixture.Prepare(), fixture.Prepare({1, 2})};
         REQUIRE(boundedRenderer.Render(fixture.tree, descriptor, viewport, fixture.timeline, fixture.appearance, fixture.localization, two)
                     .HasError());
+    }
+
+    TEST_CASE("Safe-area overflow cannot hide a stale caption element or consume the publication revision",
+              "[runtime_ui][captions][render][safe_area]") {
+        CaptionPaintFixture fixture;
+        fixture.appearance.safeAreaMarginPercent = 0;
+        fixture.Enqueue();
+        fixture.Enqueue({1, 2});
+        fixture.timeline.BeginFrame(10);
+        REQUIRE(fixture.timeline.Drain(*fixture.queue) == 0);
+        auto renderer = CaptionRenderer::Create({fixture.view, fixture.limits, 2}).Value();
+        std::array prepared{fixture.Prepare(), fixture.Prepare({1, 2})};
+        const UiLogicalRect viewport{{0, 0}, prepared[0].measured.extent};
+        const auto render = [&] {
+            return renderer.Render(fixture.tree, fixture.RenderDescriptor(), viewport, fixture.timeline, fixture.appearance,
+                                   fixture.localization, prepared);
+        };
+
+        // Only the first cue fits. The second still needs a current tree handle.
+        ++prepared[1].element.generation;
+        REQUIRE(fixture.tree.Get(prepared[1].element).HasError());
+        const auto failed = render();
+        REQUIRE(failed.HasError());
+        CHECK(failed.ErrorValue().code.Value() == UiErrors::RenderCommandInvalid.code.Value());
+
+        prepared[1] = fixture.Prepare({1, 2});
+        const auto retried = render();
+        REQUIRE(retried.HasValue());
+        CHECK(retried.Value().layout.count == 1);
+        CHECK(retried.Value().layout.unplaced == 1);
+        CHECK(retried.Value().snapshot.Commands().size() == 2);
     }
 
     TEST_CASE("Canonical caption paint remains within safe area across reference viewport aspect ratios",

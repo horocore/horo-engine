@@ -4,6 +4,7 @@
 #include "Horo/Physics/PhysicsErrors.h"
 #include "Horo/Scene/SceneSource.h"
 #include "editor/core/document/SceneDocumentInternal.h"
+#include "editor/core/document/SceneDocumentRecoveryValidation.h"
 #include "editor/core/project_model/EditorModelErrors.h"
 
 #include <algorithm>
@@ -25,6 +26,7 @@ namespace Horo::Editor {
         struct LoadedSceneMetadata final {
             std::unordered_set<std::uint64_t> objectIds;
             std::uint64_t maximumObjectId{};
+            std::uint64_t maximumPrefabInstanceId{};
             std::uint64_t maximumBehaviorId{};
             std::uint64_t nextNavigationSurfaceId{1};
             std::uint64_t nextNavigationRegionId{1};
@@ -166,29 +168,45 @@ namespace Horo::Editor {
                     MakeDocumentError(SceneDocumentErrors::InvalidSavedState, "Generated logical output ownership is duplicated."));
             return Result<void>::Success();
         }
+
+        /** @brief Validates the complete scene and collects allocation counters before publication. */
+        Result<void> ValidateLoad(const std::vector<SceneObjectSnapshot> &objects, const std::vector<ScenePrefabInstance> &prefabInstances,
+                                  const std::vector<SceneChildReference> &childScenes, LoadedSceneMetadata &loaded) {
+            if (const auto children = SceneSource::ValidateSceneChildReferences(childScenes); children.HasError())
+                return children;
+            if (auto generated = ValidateGeneratedOwners(objects); generated.HasError())
+                return generated;
+            auto metadata = CollectLoadedSceneMetadata(objects);
+            if (metadata.HasError())
+                return Result<void>::Failure(metadata.ErrorValue());
+            loaded = std::move(metadata).Value();
+
+            if (Result<void> validHierarchy = ValidateLoadedHierarchy(objects, loaded.objectIds); validHierarchy.HasError())
+                return validHierarchy;
+            if (Result<void> navigation = ValidateSceneNavigationComponents(objects); navigation.HasError())
+                return navigation;
+            if (Result<void> ai = ValidateSceneAiComponents(objects); ai.HasError())
+                return ai;
+            auto maximumPrefabInstanceId = ValidateLoadedPrefabInstances(prefabInstances, loaded.objectIds);
+            if (maximumPrefabInstanceId.HasError())
+                return Result<void>::Failure(maximumPrefabInstanceId.ErrorValue());
+            loaded.maximumPrefabInstanceId = maximumPrefabInstanceId.Value();
+            return Result<void>::Success();
+        }
     }  // namespace
+
+    /** @copydoc SceneDocumentDetail::ValidateRecoverySnapshot */
+    Result<void> SceneDocumentDetail::ValidateRecoverySnapshot(const SceneDocumentSnapshot &snapshot) {
+        LoadedSceneMetadata loaded;
+        return ValidateLoad(snapshot.objects, snapshot.prefabInstances, snapshot.childScenes, loaded);
+    }
 
     /** @copydoc SceneDocument::LoadSaved */
     Result<void> SceneDocument::LoadSaved(std::vector<SceneObjectSnapshot> objects, std::vector<ScenePrefabInstance> prefabInstances,
                                           std::vector<SceneChildReference> childScenes) {
-        if (const auto children = SceneSource::ValidateSceneChildReferences(childScenes); children.HasError())
-            return children;
-        if (auto generated = ValidateGeneratedOwners(objects); generated.HasError())
-            return generated;
-        auto metadata = CollectLoadedSceneMetadata(objects);
-        if (metadata.HasError())
-            return Result<void>::Failure(metadata.ErrorValue());
-        LoadedSceneMetadata loaded = std::move(metadata).Value();
-
-        if (Result<void> validHierarchy = ValidateLoadedHierarchy(objects, loaded.objectIds); validHierarchy.HasError())
-            return validHierarchy;
-        if (Result<void> navigation = ValidateSceneNavigationComponents(objects); navigation.HasError())
-            return navigation;
-        if (Result<void> ai = ValidateSceneAiComponents(objects); ai.HasError())
-            return ai;
-        auto maximumPrefabInstanceId = ValidateLoadedPrefabInstances(prefabInstances, loaded.objectIds);
-        if (maximumPrefabInstanceId.HasError())
-            return Result<void>::Failure(maximumPrefabInstanceId.ErrorValue());
+        LoadedSceneMetadata loaded;
+        if (auto valid = ValidateLoad(objects, prefabInstances, childScenes, loaded); valid.HasError())
+            return valid;
 
         if (m_replacementEpoch == std::numeric_limits<std::uint64_t>::max())
             return Result<void>::Failure(
@@ -209,7 +227,7 @@ namespace Horo::Editor {
         m_nextAiAgentId = loaded.maximumAiAgentId + 1;
         m_nextObjectId = loaded.maximumObjectId + 1;
         m_nextBehaviorInstanceId = loaded.maximumBehaviorId + 1;
-        m_nextPrefabInstanceId = maximumPrefabInstanceId.Value() + 1;
+        m_nextPrefabInstanceId = loaded.maximumPrefabInstanceId + 1;
         return Result<void>::Success();
     }
 

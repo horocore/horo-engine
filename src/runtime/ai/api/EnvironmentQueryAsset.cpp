@@ -120,6 +120,7 @@ namespace Horo::AI {
                                 .test = stage.test,
                                 .contexts = descriptor->contexts,
                                 .properties = stage.properties};
+            std::ranges::sort(plan.properties, {}, &QueryPropertyValue::id);
             if (const auto &choice = descriptor->contextChoice; choice.has_value()) {
                 const auto selected = SelectContext(stage, *choice);
                 if (selected.HasError())

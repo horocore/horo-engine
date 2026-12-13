@@ -327,7 +327,7 @@ namespace Horo::Runtime {
          */
         [[nodiscard]] Result<std::uint64_t> AcknowledgeCloudDelete(const SaveSlotLifecycleTarget &target,
                                                                    const SaveCloudMetadataScope &scope, SaveCloudMutationId confirmed);
-        /** @brief Reconciles outcome-unknown publication and cleans only journal-owned/retired artifacts.
+        /** @brief Revalidates all selected archives, reconciles unknown publication and cleans only journal-owned/retired artifacts.
          * @param access Exact binding to pin. @return True when cleanup remains deferred, or fail-closed malformed-evidence error. */
         [[nodiscard]] Result<bool> Reconcile(const SaveNamespaceAccessRequest &access);
 
@@ -341,12 +341,17 @@ namespace Horo::Runtime {
         [[nodiscard]] Result<SaveSlotIndex> ListSelected(const SaveNamespaceAccessRequest &access, bool deleted) const;
         /** @brief Publishes a complete detached selection manifest; no fallible allocation follows this gate. */
         [[nodiscard]] Result<void> Publish(const Operation &operation) const;
+        /** @brief Explicit startup reconciliation checks the full catalog even if no generations await retirement. */
+        enum class CleanupReason : std::uint8_t {
+            Mutation,
+            Reconciliation
+        };
         /** @brief Removes only unpublished journal-owned or retired generations after selecting durable evidence. */
-        [[nodiscard]] Result<bool> Cleanup(Operation &operation) const;
+        [[nodiscard]] Result<bool> Cleanup(Operation &operation, CleanupReason reason = CleanupReason::Mutation) const;
         /** @brief Defers typed cleanup/allocation failure without relabeling durable save success. */
         [[nodiscard]] bool CleanupAfterPublication(Operation &operation) const noexcept;
         /** @brief Validates selected evidence before retiring any last-known-good generation. */
-        [[nodiscard]] Result<void> VerifySelected(const Operation &operation) const;
+        [[nodiscard]] Result<void> VerifySelected(const Operation &operation, CleanupReason reason) const;
         /** @brief Reconciles only the namespace/generation/digest-bound unpublished candidate. */
         [[nodiscard]] Result<bool> CleanupJournal(const Operation &operation) const;
         /** @brief Verifies exact candidate ownership and preserves missing selected or retired evidence. */

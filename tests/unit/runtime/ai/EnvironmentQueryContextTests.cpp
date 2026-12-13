@@ -1,6 +1,7 @@
 #include "EnvironmentQueryTestSupport.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/EnvironmentQueryContexts.h"
+#include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/AI/EnvironmentQueryGameplay.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
@@ -11,6 +12,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -26,11 +28,14 @@ namespace Horo::AI {
             int calls{};
             QueryContextValue value{QueryCanonicalContext{}};
             Runtime::RuntimeScene *editDuringCapture{};
+            std::function<void()> onCapture;
         };
 
         [[nodiscard]] Result<QueryContextValue> CaptureCustom(void *state, const Runtime::RuntimeSceneView &) {
             auto &provider = *static_cast<ProviderState *>(state);
             ++provider.calls;
+            if (auto callback = std::exchange(provider.onCapture, {}))
+                callback();
             if (auto *scene = std::exchange(provider.editDuringCapture, nullptr)) {
                 Runtime::SceneCommandBuffer commands;
                 REQUIRE(commands.Create({}).IsValid());
@@ -335,6 +340,52 @@ namespace Horo::AI {
             CHECK(generated.Value().provenance.revision == 19);
             CHECK(items[0] == QueryGeneratedItem{points[0]});
             CHECK(items[1] == QueryGeneratedItem{points[1]});
+        }
+
+        TEST_CASE("EQS rechecks the authored surface cap when reusing a live point generator", "[unit][ai][eqs][generator]") {
+            struct Surface final : IBuiltinPointGenerator {
+                bool IsCurrent(const Runtime::RuntimeSceneView &) const noexcept override {
+                    return true;
+                }
+
+                Result<QueryGenerationResult> Generate(const Runtime::RuntimeSceneView &, const QueryExecutionInputs &,
+                                                       const QueryGeneratorOutput &output) const override {
+                    return Result<QueryGenerationResult>::Success({.provenance = output.provenance});
+                }
+            };
+
+            const auto registry = CaptureBuiltinQuerySchema().Value();
+            const auto stage = MakeIdentity<QueryStageId>(22);
+            const auto source = CreateBuiltinNavigationSurfaceQuery(MakeIdentity<QueryId>(21), stage, MakeIdentity<QueryResultSchemaId>(23),
+                                                                    "Surface", {2000, 4}, 2);
+            REQUIRE(source.HasValue());
+            const bool composed = GENERATE(false, true);
+            const auto asset = composed ? AddBuiltinPointNavigationTest(source.Value(), MakeIdentity<QueryStageId>(24)) : source;
+            REQUIRE(asset.HasValue());
+            const auto plan = EnvironmentQueryPlan::Compile(asset.Value(), registry);
+            REQUIRE(plan.HasValue());
+            const auto *descriptor = registry.Find(plan.Value().Stages().front().generator);
+            REQUIRE(descriptor);
+            const auto scene = MakeScene();
+            const auto view = scene->View();
+            QueryContextCapture capture;
+            const auto providers = QueryContextProviderRegistry::Capture({}, registry).Value();
+            const auto contexts = capture.Capture(plan.Value(), registry, providers, view, Source(view));
+            REQUIRE(contexts.HasValue());
+            LivePointQueryGenerator live{{stage, descriptor->id, descriptor->origin.provider, 1}, std::make_shared<Surface>(), 8, 8};
+            if (composed) {
+                ExpectError(CaptureBuiltinPointNavigation(plan.Value(), registry, *contexts.Value(), &live),
+                            AIErrors::EnvironmentQueryLimitExceeded);
+                live.maximumCandidates = 4;
+                CHECK(CaptureBuiltinPointNavigation(plan.Value(), registry, *contexts.Value(), &live).HasValue());
+            } else {
+                const QueryExecutionInputs inputs{{AiRuntimeIncarnation::Create(7).Value(), {1, 1}}, contexts.Value()};
+                const QueryExecutionSettings settings{0, 4, 8, 2, 8};
+                ExpectError(AdmitBoundBuiltinPointQuery(plan.Value(), registry, view, inputs, settings, live),
+                            AIErrors::EnvironmentQueryLimitExceeded);
+                live.maximumCandidates = 4;
+                CHECK(AdmitBoundBuiltinPointQuery(plan.Value(), registry, view, inputs, settings, live).HasValue());
+            }
         }
 
         TEST_CASE("EQS alternate point generators retain their bounds and stage identities through authoring edits",
@@ -662,6 +713,37 @@ namespace Horo::AI {
             ExpectError(capture.Capture(plan, schema, providers.Value(), view, Source(view)),
                         AIErrors::EnvironmentQueryVersionIncompatible);
             CHECK(state.calls == 0);
+        }
+
+        TEST_CASE("EQS context provider cannot reenter an in-flight capture", "[unit][ai][eqs][context]") {
+            QueryFixture fixture;
+            fixture.generator.contexts = {{fixture.custom.id, {1, 1}}};
+            const auto schema = fixture.Registry();
+            const auto plan = fixture.Plan(schema);
+            ProviderState state;
+            const std::array registrations{
+                QueryContextProviderRegistration{.id = fixture.custom.id, .state = &state, .capture = CaptureCustom}};
+            const auto providers = QueryContextProviderRegistry::Capture(registrations, schema);
+            REQUIRE(providers.HasValue());
+            const auto scene = MakeScene();
+            const auto view = scene->View();
+            const auto source = Source(view);
+            auto next = source;
+            next.executionRevision = source.executionRevision + 1;
+            QueryContextCapture capture;
+            state.onCapture = [&] {
+                ExpectError(capture.Capture(plan, schema, providers.Value(), view, next), AIErrors::EnvironmentQueryContextInvalid);
+            };
+
+            const auto current = capture.Capture(plan, schema, providers.Value(), view, source);
+            REQUIRE(current.HasValue());
+            CHECK(current.Value()->Revision() == source.executionRevision);
+            CHECK(state.calls == 1);
+            const auto advanced = capture.Capture(plan, schema, providers.Value(), view, next);
+            REQUIRE(advanced.HasValue());
+            CHECK(advanced.Value()->Revision() == next.executionRevision);
+            CHECK(state.calls == 2);
+            ExpectError(capture.Capture(plan, schema, providers.Value(), view, source), AIErrors::EnvironmentQueryContextStale);
         }
 
         TEST_CASE("EQS custom provider registration validates capability and canonical bounds", "[unit][ai][eqs][context]") {

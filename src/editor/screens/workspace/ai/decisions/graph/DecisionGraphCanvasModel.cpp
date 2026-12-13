@@ -58,12 +58,20 @@ namespace Horo::Editor {
                 }
             }
             out.links.reserve(tree.Edges().size());
+            AI::BehaviorTreeNodeId parent;
+            std::size_t childRank{};
             for (const auto &edge : tree.Edges()) {
                 const bool child = edge.kind == AI::BehaviorTreeEdgeKind::Child;
                 out.links.push_back({child ? GraphLinkRole::Child : GraphLinkRole::Service, edge.id.Value(), pins.at(edge.sourcePin),
                                      pins.at(edge.targetPin)});
-                if (child)
-                    out.nodes[nodes.at(edge.targetNode)].incomingOrder = edge.order;
+                if (!child)
+                    continue;
+                // Edges are canonical by source, kind and order. Authored order keys can have gaps after edits.
+                if (parent != edge.sourceNode) {
+                    parent = edge.sourceNode;
+                    childRank = 0;
+                }
+                out.nodes[nodes.at(edge.targetNode)].incomingOrder = childRank++;
             }
         }
 
@@ -189,14 +197,45 @@ namespace Horo::Editor {
         return {transition.priority, static_cast<std::size_t>(predecessors) + 1};
     }
 
+    namespace {
+        /** @brief Resolves a Tree connection as a move of the Child edge already bound to the input. */
+        std::optional<DecisionCanvasEdit> ResolveTreeReparent(const GraphViewSnapshot &snapshot, const GraphPinView &output,
+                                                              const GraphPinView &input) {
+            const auto parent = std::ranges::find(snapshot.nodes, output.node, &GraphNodeView::id);
+            if (output.node == input.node || parent == snapshot.nodes.end() ||
+                (parent->role != GraphNodeRole::Sequence && parent->role != GraphNodeRole::Selector))
+                return {};
+            const auto link = std::ranges::find_if(snapshot.links, [&](const auto &edge) {
+                return edge.role == GraphLinkRole::Child && edge.from < snapshot.pins.size() && edge.to < snapshot.pins.size() &&
+                       snapshot.pins[edge.to] == input;
+            });
+            if (link == snapshot.links.end() || snapshot.pins[link->from].node == output.node)
+                return {};
+            const auto edge = AI::BehaviorTreeEdgeId::Create(link->authoredId);
+            const auto inputPin = AI::BehaviorTreePinId::Create(input.authoredPin);
+            const auto parentNode = AI::BehaviorTreeNodeId::Create(output.node.Value());
+            const auto outputPin = AI::BehaviorTreePinId::Create(output.authoredPin);
+            if (edge.HasError() || inputPin.HasError() || parentNode.HasError() || outputPin.HasError())
+                return {};
+            return BehaviorTreeEditRequest{.instance = snapshot.instance,
+                                           .revision = snapshot.revision,
+                                           .operation = BehaviorTreeEditOperation::ReparentBranch,
+                                           .node = input.node,
+                                           .reparent =
+                                               BehaviorTreeReparent{edge.Value(), inputPin.Value(), parentNode.Value(), outputPin.Value()}};
+        }
+    }  // namespace
+
     /** @copydoc ResolveDecisionCanvasEdit */
-    std::optional<StateMachineEditRequest> ResolveDecisionCanvasEdit(const GraphViewSnapshot &snapshot, const GraphEditCommand &intent) {
-        if (!snapshot.editable || snapshot.family != AI::DecisionPlanKind::StateMachine || snapshot.instance != intent.fence.instance ||
-            snapshot.revision != intent.fence.revision)
+    std::optional<DecisionCanvasEdit> ResolveDecisionCanvasEdit(const GraphViewSnapshot &snapshot, const GraphEditCommand &intent) {
+        using enum AI::DecisionPlanKind;
+        if (!snapshot.editable || (snapshot.family != StateMachine && snapshot.family != BehaviorTree) ||
+            snapshot.instance != intent.fence.instance || snapshot.revision != intent.fence.revision)
             return {};
         StateMachineEditRequest request{.instance = snapshot.instance, .revision = snapshot.revision};
         if (const auto *link = std::get_if<GraphRemoveLinkIntent>(&intent.operation)) {
-            if (link->role != GraphLinkRole::Transition || std::ranges::none_of(snapshot.links, [&](const auto &edge) {
+            if (snapshot.family != StateMachine || link->role != GraphLinkRole::Transition ||
+                std::ranges::none_of(snapshot.links, [&](const auto &edge) {
                 return edge.role == link->role && edge.authoredId == link->id;
             }))
                 return {};
@@ -211,10 +250,16 @@ namespace Horo::Editor {
         if (first.output == second.output || std::ranges::find(snapshot.pins, first) == snapshot.pins.end() ||
             std::ranges::find(snapshot.pins, second) == snapshot.pins.end())
             return {};
+        const auto &output = first.output ? first : second;
+        const auto &input = first.output ? second : first;
+        if (snapshot.family == BehaviorTree)
+            return ResolveTreeReparent(snapshot, output, input);
         request.operation = StateMachineEditOperation::Connect;
-        request.node = first.output ? first.node : second.node;
-        request.target = first.output ? second.node : first.node;
+        request.node = output.node;
+        request.target = input.node;
         const auto source = std::ranges::find(snapshot.nodes, request.node, &GraphNodeView::id);
-        return source != snapshot.nodes.end() && source->role == GraphNodeRole::RunningState ? std::optional{request} : std::nullopt;
+        if (source == snapshot.nodes.end() || source->role != GraphNodeRole::RunningState)
+            return {};
+        return request;
     }
 }  // namespace Horo::Editor

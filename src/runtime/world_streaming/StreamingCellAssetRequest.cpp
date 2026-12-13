@@ -72,6 +72,25 @@ namespace Horo::WorldStreaming {
             return summary;
         }
 
+        /** @brief Releases all service-retained payloads, preserving the first failure ahead of sibling cancellations. */
+        [[nodiscard]] std::optional<Error> DrainChildren(std::vector<Assets::AssetLoadHandle> children,
+                                                         const StreamingCellAssetRequestState terminal, StreamingCellAssetBatch *batch) {
+            if (batch)
+                batch->assets.reserve(children.size());
+            std::optional<Error> error;
+            for (auto &child : children) {
+                auto loaded = child.TakeResult();
+                if (loaded.HasError()) {
+                    if (!error && (terminal != StreamingCellAssetRequestState::Failed || child.State() == Assets::AssetLoadState::Failed))
+                        error = std::move(loaded).ErrorValue();
+                } else if (batch) {
+                    auto value = std::move(loaded).Value();
+                    batch->assets.emplace_back(value.id, std::move(value.bytes));
+                }
+            }
+            return error;
+        }
+
         [[nodiscard]] Result<void> ValidateAdmissionContext(const CookedWorldIndexManifest &manifest,
                                                             const StreamingCellCandidate &candidate,
                                                             const StreamingCellAssetRequestContext &context) {
@@ -110,16 +129,20 @@ namespace Horo::WorldStreaming {
     struct StreamingCellAssetRequest::StateData final {
         StreamingCellAssetRequestId request;
         StreamingCellOperationHandle operation;
-        Assets::AssetRegistryRevision registryRevision;
+        Assets::AssetRegistrySnapshot registry;
         CancellationSource cancellation;
-        std::vector<Assets::AssetId> assets;
         std::vector<Assets::AssetLoadHandle> handles;
         mutable std::mutex mutex;
         bool cancellationRequested{};
-        bool consumed{};
+        std::optional<StreamingCellAssetRequestState> consumedState;
+
+        /** @brief Drains a terminal tree exactly once while the controller holds the request mutex. */
+        [[nodiscard]] Result<StreamingCellAssetBatch> Consume(bool current);
 
         [[nodiscard]] StreamingCellAssetRequestState RefreshState() {
             using enum StreamingCellAssetRequestState;
+            if (consumedState)
+                return *consumedState;
             const auto summary = SummarizeChildren(handles);
             if (summary.loading) {
                 if ((summary.failed || summary.cancelled) && !cancellationRequested)
@@ -177,7 +200,7 @@ namespace Horo::WorldStreaming {
         if (!state_)
             return Internal::Failure<void>(WorldStreamingErrors::CellAssetRequestLifecycleUnavailable);
         std::scoped_lock lock{state_->mutex};
-        if (state_->consumed)
+        if (state_->consumedState)
             return Internal::Failure<void>(WorldStreamingErrors::CellAssetRequestConsumed);
         state_->CancelChildren();
         return Result<void>::Success();
@@ -188,24 +211,46 @@ namespace Horo::WorldStreaming {
         if (!state_)
             return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestLifecycleUnavailable);
         std::scoped_lock lock{state_->mutex};
-        if (const auto state = state_->RefreshState();
-            state == StreamingCellAssetRequestState::Loading || state == StreamingCellAssetRequestState::Cancelling)
-            return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestNotReady);
-        if (state_->consumed)
-            return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestConsumed);
-        state_->consumed = true;
+        return state_->Consume(true);
+    }
 
-        StreamingCellAssetBatch batch{state_->request, state_->operation, state_->registryRevision, {}};
-        batch.assets.reserve(state_->handles.size());
-        for (std::size_t index{}; index < state_->handles.size(); ++index) {
-            auto loaded = state_->handles[index].TakeResult();
-            if (loaded.HasError())
-                return Result<StreamingCellAssetBatch>::Failure(loaded.ErrorValue());
-            auto value = std::move(loaded).Value();
-            batch.assets.emplace_back(state_->assets[index], std::move(value.bytes));
-        }
-        if (state_->cancellationRequested)
+    /** @copydoc StreamingCellAssetRequest::TakeCurrentResult */
+    Result<StreamingCellAssetBatch> StreamingCellAssetRequest::TakeCurrentResult(const StreamingCellAssetRequestId request,
+                                                                                const StreamingCellOperation &operation,
+                                                                                const Assets::AssetRegistrySnapshot &registry) {
+        if (!state_)
+            return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestLifecycleUnavailable);
+        if (!request.IsValid() || registry.Revision().value == 0)
+            return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestInvalid);
+        std::scoped_lock lock{state_->mutex};
+        // Revision counters restart for a replacement registry. Both snapshots pin their nonempty record storage during comparison.
+        const bool current = request == state_->request && operation.Handle() == state_->operation &&
+                             operation.Kind() == StreamingCellOperationKind::Load &&
+                             operation.State() == StreamingCellOperationState::Preparing &&
+                             registry.Revision() == state_->registry.Revision() &&
+                             registry.Records().data() == state_->registry.Records().data();
+        return state_->Consume(current);
+    }
+
+    /** @copydoc StreamingCellAssetRequest::StateData::Consume */
+    Result<StreamingCellAssetBatch> StreamingCellAssetRequest::StateData::Consume(const bool current) {
+        using enum StreamingCellAssetRequestState;
+        if (consumedState)
+            return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestConsumed);
+        const auto terminal = RefreshState();
+        if (terminal == Loading || terminal == Cancelling)
+            return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestNotReady);
+        consumedState = terminal;
+
+        StreamingCellAssetBatch batch{request, operation, registry.Revision(), {}};
+        registry = {};
+        const bool collect = current && terminal == Ready;
+        if (auto error = DrainChildren(std::move(handles), terminal, collect ? &batch : nullptr))
+            return Result<StreamingCellAssetBatch>::Failure(std::move(*error));
+        if (terminal == Cancelled)
             return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestCancelled);
+        if (!current)
+            return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestStale);
         return Result<StreamingCellAssetBatch>::Success(std::move(batch));
     }
 
@@ -224,12 +269,11 @@ namespace Horo::WorldStreaming {
         auto state = std::make_shared<StreamingCellAssetRequest::StateData>();
         state->request = context.request;
         state->operation = context.operation;
-        state->registryRevision = registry.Revision();
-        state->assets = std::move(resolvedAssets).Value();
-        state->handles.reserve(state->assets.size());
+        state->registry = registry;
+        state->handles.reserve(resolvedAssets.Value().size());
 
         const auto cancellation = state->cancellation.Token();
-        for (const auto &asset : state->assets) {
+        for (const auto &asset : resolvedAssets.Value()) {
             auto submitted = service.LoadAsync(registry, asset, cancellation);
             if (submitted.HasError()) {
                 state->CancelChildren();

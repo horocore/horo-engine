@@ -1,3 +1,4 @@
+#include "Horo/Foundation/JobHandle.h"
 #include "Horo/Gameplay/NativePerceptionSense.h"
 
 #include <algorithm>

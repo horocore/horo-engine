@@ -21,7 +21,8 @@ namespace Horo::Audio::Backend {
     public:
         OfflineMixerSession(const OfflineMixerSession &) = delete;
         OfflineMixerSession &operator=(const OfflineMixerSession &) = delete;
-        OfflineMixerSession(OfflineMixerSession &&) noexcept = default;
+        /** @brief Transfer the prepared owners and retire ports still referring to the moved-from adapter. */
+        OfflineMixerSession(OfflineMixerSession &&other) noexcept;
         OfflineMixerSession &operator=(OfflineMixerSession &&) = delete;
 
         /**
@@ -37,7 +38,9 @@ namespace Horo::Audio::Backend {
         [[nodiscard]] static Result<OfflineMixerSession> Prepare(const OfflineAudioRenderRequest &request,
                                                                  const OfflineMixerSource &source);
 
-        /** @brief Borrow the adapter for one matching synchronous driver call. @return Port valid while this adapter stays in place. */
+        /** @brief Borrow the adapter for one matching synchronous driver call, including the prepared cancellation token.
+         * @return Port valid while this adapter stays in place. Replayed or discontinuous blocks fault before consuming voices.
+         */
         [[nodiscard]] RenderPort Port() & noexcept;
 
     private:
@@ -45,11 +48,18 @@ namespace Horo::Audio::Backend {
         [[nodiscard]] static RenderResult Process(void *context, const RenderInvocation &invocation) noexcept;
         [[nodiscard]] RenderResult RenderBlock(const RenderInvocation &invocation) noexcept;
 
+        enum class State : std::uint8_t {
+            Prepared,
+            Rendering,
+            Retired
+        };
+
         OfflineMixerSource source_;
         std::vector<MixerVoiceInput> inputs_;
-        AudioDeviceEpoch epoch_;
-        std::uint64_t contentFrames_;
+        OfflineAudioRenderRequest request_;
+        std::uint64_t nextFrame_{};
         const AudioCommandRecord *pendingGraph_;
+        State state_{State::Prepared};
     };
 
     /** @brief Render prepared Audio owners to complete bounded float PCM. @param request Exact export plan.

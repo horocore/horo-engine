@@ -31,6 +31,9 @@ namespace Horo::Physics::Detail {
         if (!std::ranges::equal(snapshot.ConstructionBytes(), workspace->ConstructionBytes()))
             return Result<void>::Failure(MakeError(PhysicsErrors::ProfileUnsupported));
         const auto source = snapshot.World();
+        if (source.appliedCommands > world->settings.Values().budgets.maximumCommandsPerTick)
+            return Result<void>::Failure(
+                MakeError(PhysicsErrors::CapacityExceeded, "Snapshot command count exceeds the world's per-tick budget."));
         if (auto state = workspace->ValidateState(snapshot.Solver(), source.continuousCollision); state.HasError())
             return state;
         return PreparePhysicsStateEvents(*workspace, source, eventPairScratch, eventScratch, *stagedEvents);

@@ -19,18 +19,36 @@ namespace Horo::Network {
             std::size_t created{};
             std::size_t cancelled{};
             std::size_t shutdown{};
+            std::size_t destroyed{};
+            TransportBackendComposition *closeOnCancel{};
+            TransportBackendComposition *closeOnShutdown{};
+            bool prematureRelease{};
         };
 
         class CountingInstance final : public ITransportBackendInstance {
         public:
             explicit CountingInstance(Counters &counters) noexcept : counters_(counters) {}
 
+            ~CountingInstance() override {
+                ++counters_.destroyed;
+            }
+
             void RequestCancellation() noexcept override {
-                ++counters_.cancelled;
+                auto &events = counters_;
+                ++events.cancelled;
+                if (auto *owner = std::exchange(events.closeOnCancel, nullptr)) {
+                    owner->Shutdown();
+                    events.prematureRelease = events.shutdown != 0 || events.destroyed != 0;
+                }
             }
 
             void Shutdown() noexcept override {
-                ++counters_.shutdown;
+                auto &events = counters_;
+                ++events.shutdown;
+                if (auto *owner = std::exchange(events.closeOnShutdown, nullptr)) {
+                    owner->Shutdown();
+                    events.prematureRelease = events.destroyed != 0;
+                }
             }
 
         private:
@@ -214,6 +232,7 @@ namespace Horo::Network {
             RequireError(composition.Activate(), NetworkErrors::TransportBackendFactoryFailed);
             REQUIRE(composition.Status({"throwing"}).Value().selected);
             REQUIRE_FALSE(composition.Status({"throwing"}).Value().active);
+            RequireError(composition.Activate(), NetworkErrors::TransportBackendFactoryFailed);
             composition.Shutdown();
         }
 
@@ -236,6 +255,93 @@ namespace Horo::Network {
             RequireError(composition.Seal(), NetworkErrors::TransportBackendShuttingDown);
             RequireError(composition.Register(Descriptor("late", counters)), NetworkErrors::TransportBackendShuttingDown);
             REQUIRE(counters.created == 1);
+        }
+
+        TEST_CASE("A factory cannot publish a backend after cancellation or shutdown",
+                  "[unit][network][transport-composition][reentrant]") {
+            Counters events;
+            bool close{};
+            SECTION("cancellation preserves selection") {
+                close = false;
+            }
+            SECTION("shutdown clears selection") {
+                close = true;
+            }
+            TransportBackendComposition composition;
+            auto backend = Descriptor("late", events);
+            backend.factory = [&, create = std::move(backend.factory)] {
+                if (close)
+                    composition.Shutdown();
+                else
+                    composition.BeginCancellation();
+                return create();
+            };
+            REQUIRE(composition.Register(std::move(backend)).HasValue());
+            REQUIRE(composition.Seal().HasValue());
+            REQUIRE(composition.Select({"late"}).HasValue());
+            const auto &error = close ? NetworkErrors::TransportBackendShuttingDown : NetworkErrors::TransportBackendCancelled;
+            RequireError(composition.Activate(), error);
+            const auto status = composition.Status({"late"}).Value();
+            CHECK(status.selected == !close);
+            CHECK_FALSE(status.active);
+            CHECK(composition.Lifecycle() ==
+                  (close ? TransportBackendCompositionState::Closed : TransportBackendCompositionState::Cancelling));
+            RequireError(composition.Activate(), error);
+            CHECK(events.created == 1);
+            CHECK(events.cancelled == 1);
+            CHECK(events.shutdown == 1);
+            CHECK(events.destroyed == 1);
+        }
+
+        TEST_CASE("Recursive activation cannot invoke a second factory or replace its result",
+                  "[unit][network][transport-composition][reentrant]") {
+            Counters events;
+            TransportBackendComposition composition;
+            auto backend = Descriptor("nested", events);
+            auto nested = Result<void>::Success();
+            backend.factory = [&, create = std::move(backend.factory)] {
+                if (events.created == 0) {
+                    auto first = create();
+                    nested = composition.Activate();
+                    return first;
+                }
+                return create();
+            };
+            REQUIRE(composition.Register(std::move(backend)).HasValue());
+            REQUIRE(composition.Seal().HasValue());
+            REQUIRE(composition.Select({"nested"}).HasValue());
+            REQUIRE(composition.Activate().HasValue());
+            RequireError(nested, NetworkErrors::TransportBackendConflict);
+            REQUIRE(composition.Activate().HasValue());
+            CHECK(events.created == 1);
+            CHECK(events.destroyed == 0);
+            composition.Shutdown();
+            CHECK(events.cancelled == 1);
+            CHECK(events.shutdown == 1);
+            CHECK(events.destroyed == 1);
+        }
+
+        TEST_CASE("Nested shutdown cannot release a backend inside its own callback", "[unit][network][transport-composition][reentrant]") {
+            Counters events;
+            TransportBackendComposition composition;
+            REQUIRE(composition.Register(Descriptor("nested", events)).HasValue());
+            REQUIRE(composition.Seal().HasValue());
+            REQUIRE(composition.Select({"nested"}).HasValue());
+            REQUIRE(composition.Activate().HasValue());
+            SECTION("shutdown requested by cancellation") {
+                events.closeOnCancel = &composition;
+                composition.BeginCancellation();
+            }
+            SECTION("shutdown requested by shutdown") {
+                events.closeOnShutdown = &composition;
+                composition.Shutdown();
+            }
+            CHECK_FALSE(events.prematureRelease);
+            CHECK(composition.Lifecycle() == TransportBackendCompositionState::Closed);
+            composition.Shutdown();
+            CHECK(events.cancelled == 1);
+            CHECK(events.shutdown == 1);
+            CHECK(events.destroyed == 1);
         }
 
         TEST_CASE("Headless Null factory creates a real bounded deterministic transport lifetime",

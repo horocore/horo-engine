@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import UTC, date, datetime
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 
 
 REPLAY_FORMAT = "horo-ai-replay-evidence"
@@ -64,10 +66,12 @@ def read_bounded(path: Path, limit: int) -> bytes:
 
 
 def decode(data: bytes) -> object:
-    def reject_constant(_value: str) -> None:
-        raise _EvidenceError("Nonfinite JSON number")
+    def finite_number(token: str) -> float:
+        number = float(token)
+        require(math.isfinite(number), "Nonfinite JSON number")
+        return number
 
-    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_members, parse_constant=reject_constant)
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique_members, parse_float=finite_number, parse_constant=finite_number)
 
 
 def exact_fields(value: object, names: set[str], label: str) -> dict:
@@ -223,11 +227,16 @@ def validate_retained_manifest(value: object, approval: object, today: date | No
     return record
 
 
+def require_retained_inputs(path: Path, data: bytes, approval_path: Path, manifest: dict, *, operation: str) -> None:
+    """Recheck the approval and the exact retained bytes before reporting on the stored evidence."""
+    require_manifest_approval(approval_path, manifest, operation=operation)
+    require(read_bounded(path, MAX_MANIFEST_BYTES) == data, f"{operation} manifest changed after validation")
+
+
 def audit_retention(path: Path, approval: object, approval_path: Path) -> dict:
     data = read_bounded(path, MAX_MANIFEST_BYTES)
     manifest = validate_retained_manifest(decode(data), approval, None)
-    require_manifest_approval(approval_path, manifest, operation="Retention audit")
-    require(read_bounded(path, MAX_MANIFEST_BYTES) == data, "Retention audit manifest changed after validation")
+    require_retained_inputs(path, data, approval_path, manifest, operation="Retention audit")
     expiry = manifest["expiresOnUtc"]
     status = "expired" if datetime.now(UTC).date() >= date.fromisoformat(expiry) else "current"
     return {"schemaVersion": 1, "status": status, "expiresOnUtc": expiry}
@@ -329,7 +338,13 @@ def artifact_identity(info: os.stat_result, label: str) -> tuple[int, ...]:
     return file_identity(info)
 
 
-def hash_qualification_artifact(path: Path, label: str) -> str:
+class VerifiedArtifact(NamedTuple):
+    path: Path
+    label: str
+    identity: tuple[int, ...]
+
+
+def verify_artifact(path: Path, label: str, expected: str) -> VerifiedArtifact:
     try:
         before = path.lstat()
         identity = artifact_identity(before, label)
@@ -345,20 +360,35 @@ def hash_qualification_artifact(path: Path, label: str) -> str:
                 observed.update(chunk)
             require(artifact_identity(os.fstat(stream.fileno()), label) == identity, f"{label} changed while reading")
         require(size == before.st_size and artifact_identity(path.lstat(), label) == identity, f"{label} changed while reading")
-        return observed.hexdigest()
+        require(observed.hexdigest() == expected, f"{label} does not match its approved digest")
+        return VerifiedArtifact(path, label, identity)
     except OSError:
         raise _EvidenceError(f"{label} could not be read as a regular file") from None
 
 
-def verify_qualification_artifacts(qualification: dict, root: Path) -> None:
+def verify_qualification_artifacts(qualification: dict, root: Path | None) -> tuple[VerifiedArtifact, ...]:
     """Check the approved provider, optional model and workload bytes without exporting them."""
+    if root is None:
+        return ()
+    verified = []
     for name in ("provider", "model", "workload"):
         component = qualification[name]
         if component is None:
             continue
         expected = component["sha256"]
         label = f"Qualification {name} artifact"
-        require(hash_qualification_artifact(root / expected, label) == expected, f"{label} does not match its approved digest")
+        verified.append(verify_artifact(root / expected, label, expected))
+    return tuple(verified)
+
+
+def require_current_artifacts(artifacts: tuple[VerifiedArtifact, ...]) -> None:
+    """Revalidate the complete set at use without rereading large model files."""
+    for artifact in artifacts:
+        try:
+            current = artifact_identity(artifact.path.lstat(), artifact.label)
+        except OSError:
+            raise _EvidenceError(f"{artifact.label} is no longer available") from None
+        require(current == artifact.identity, f"{artifact.label} changed after verification")
 
 
 def json_line(value: dict) -> str:
@@ -431,12 +461,13 @@ def compare_approved_replays(args: argparse.Namespace, approval: object, today: 
     right, replayed = approved_replay_digest(inputs[1], comparison_approval, today)
     qualification = recorded["qualification"]
     require(qualification == replayed["qualification"], "Replay approvals use different qualification tuples")
-    if args.qualification_artifacts is not None:
-        verify_qualification_artifacts(qualification, args.qualification_artifacts)
+    artifacts = verify_qualification_artifacts(qualification, args.qualification_artifacts)
     expiry = min(recorded["expiresOnUtc"], replayed["expiresOnUtc"])
     approvals = ((args.approval, left, recorded), (args.comparison_approval, right, replayed))
+    require_current_artifacts(artifacts)
     require_current_comparison(approvals, expiry)
     result = native_replay_status(args.engine, inputs, (left, right))
+    require_current_artifacts(artifacts)
     require_current_comparison(approvals, expiry)
     emit_json({"format": REPLAY_COMPARISON_FORMAT, "schemaVersion": 1,
                "status": "matched" if result == 0 else "diverged", "expiresOnUtc": expiry,
@@ -445,7 +476,7 @@ def compare_approved_replays(args: argparse.Namespace, approval: object, today: 
     return result
 
 
-def publish_manifest(path: Path, manifest: dict, approval: Path) -> None:
+def publish_manifest(path: Path, manifest: dict, approval: Path, artifacts: tuple[VerifiedArtifact, ...]) -> None:
     """Publish a complete new manifest while its approval is current."""
     data = json_line(manifest).encode("utf-8")
     try:
@@ -455,6 +486,7 @@ def publish_manifest(path: Path, manifest: dict, approval: Path) -> None:
                 output.write(data)
                 output.flush()
                 os.fsync(output.fileno())
+            require_current_artifacts(artifacts)
             require_current_manifest_approval(approval, manifest)
             os.link(staged, path)
     except FileExistsError:
@@ -511,27 +543,29 @@ def main() -> int:
             emit_json(purge_expired_manifest(args.input, args.source_replay, approval, today, args.approval))
             return 0
         if args.verify_retained or args.read_retained:
-            record = validate_retained_manifest(decode(read_bounded(args.input, MAX_MANIFEST_BYTES)), approval, today)
+            retained_bytes = read_bounded(args.input, MAX_MANIFEST_BYTES)
+            record = validate_retained_manifest(decode(retained_bytes), approval, today)
             if args.source_replay is not None:
                 verify_source_evidence(record, args.source_replay)
-                if args.qualification_artifacts is not None:
-                    verify_qualification_artifacts(record["qualification"], args.qualification_artifacts)
-            require_current_manifest_approval(args.approval, record)
+                artifacts = verify_qualification_artifacts(record["qualification"], args.qualification_artifacts)
+                require_current_artifacts(artifacts)
+            require_retained_inputs(args.input, retained_bytes, args.approval, record, operation="Evaluation")
+            require_current_expiry(record["expiresOnUtc"])
             if args.read_retained:
                 emit_json(record)
             return 0
         data, replay_digest = read_replay(args.input)
         allowed = validate_approval(approval, replay_digest, today)
         evidence = summarize_source(data)
-        if args.qualification_artifacts is not None:
-            verify_qualification_artifacts(allowed["qualification"], args.qualification_artifacts)
+        artifacts = verify_qualification_artifacts(allowed["qualification"], args.qualification_artifacts)
         manifest = {"format": MANIFEST_FORMAT, "schemaVersion": 1, "purpose": APPROVAL_PURPOSE,
                     "qualificationSource": QUALIFICATION_SOURCE, "sourceReplaySha256": replay_digest, **allowed, "evidence": evidence}
         if args.output is None:
+            require_current_artifacts(artifacts)
             require_current_manifest_approval(args.approval, manifest)
             emit_json(manifest)
         else:
-            publish_manifest(args.output, manifest, args.approval)
+            publish_manifest(args.output, manifest, args.approval, artifacts)
     except _EvidenceError as error:
         print(error, file=sys.stderr)
         return 1

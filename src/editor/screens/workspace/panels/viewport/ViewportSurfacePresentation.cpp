@@ -31,11 +31,11 @@ namespace Horo::Editor {
     }
 
     /** @copydoc ViewportSurfaceScope::BeginContent */
-    ViewportSurfaceFrame ViewportSurfaceScope::BeginContent(const AgentSceneReviewView *review, const Theme::Fonts &fonts,
-                                                            const ILocalizationService &localization) const {
+    ViewportSurfaceFrame ViewportSurfaceScope::BeginContent(const AgentSceneReviewView *review, ViewportSceneReviewScrollState &scrollState,
+                                                            const Theme::Fonts &fonts, const ILocalizationService &localization) const {
         std::optional<AgentSceneReviewDecision> decision;
         if (review)
-            decision = DrawViewportSceneReview(*review, fonts, localization);
+            decision = DrawViewportSceneReview(*review, scrollState, fonts, localization);
         return {.layout = {.origin = ImGui::GetCursorScreenPos(),
                            .width = size_.x,
                            .height = review ? std::max(0.0F, ImGui::GetContentRegionAvail().y) : size_.y},

@@ -58,8 +58,7 @@ namespace Horo::Editor {
         std::uint64_t revision{};
         const AI::DecisionBlackboardProviderMetadata *providers{};
         const AI::BlackboardSchema *schema{};
-        bool allowQueryOutput{true};
-        std::optional<AI::DecisionPlanKind> initialFamily; /**< Initial asset creation has no authored query wiring. */
+        AI::DecisionPlanKind family{AI::DecisionPlanKind::BehaviorTree}; /**< Destination for both creation and graph edits. */
     };
 
     /** @brief Owns the search and selection for one Decision task picker. */
@@ -71,5 +70,7 @@ namespace Horo::Editor {
         std::optional<AI::DecisionDescriptorSourceKind> origin;
         std::optional<AI::DecisionNodeRole> role;
         bool verifiedCompatibleOnly{}; /**< Filters to choices verified for the exact family, provider and saved schema. */
+        std::vector<AI::DecisionNodeTypeId> visibleTasks; /**< Ordered projection retained up to the provider catalog limit. */
+        std::uint64_t visibleRevision{};                  /**< Changes when popup row ordinals change their meaning. */
     };
 }  // namespace Horo::Editor

@@ -8,6 +8,7 @@ add_executable(HoroNetworkApiTests
         unit/runtime/networking/NetworkLifecycleTests.cpp
         unit/runtime/networking/NetworkMetricsTests.cpp
         unit/runtime/networking/NetworkProjectSettingsTests.cpp
+        unit/runtime/networking/NetworkSchemaSerializerTests.cpp
         unit/runtime/networking/NetworkTargetCapabilitiesTests.cpp
         unit/runtime/networking/PacketQueueTests.cpp
         unit/runtime/networking/ProtocolIdentityTests.cpp
@@ -22,6 +23,10 @@ add_executable(HoroNetworkApiTests
         unit/runtime/networking/TransportCapabilitiesTests.cpp
         unit/runtime/networking/TransportBudgetTests.cpp
 )
+set(network_api_test_headers "${CMAKE_CURRENT_BINARY_DIR}/internal/network-api")
+horo_forward_build_header("${PROJECT_SOURCE_DIR}/src/runtime/networking/api/NetworkSchemaSerializers.h"
+    "${network_api_test_headers}/NetworkSchemaSerializers.h")
+target_include_directories(HoroNetworkApiTests PRIVATE "${network_api_test_headers}")
 target_compile_features(HoroNetworkApiTests PRIVATE cxx_std_20)
 target_link_libraries(HoroNetworkApiTests PRIVATE HoroEngine::NetworkApi)
 target_include_directories(HoroNetworkApiTests PRIVATE $<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>)

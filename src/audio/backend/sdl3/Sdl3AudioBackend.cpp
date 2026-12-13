@@ -43,19 +43,12 @@ namespace Horo::Audio::Backend {
         std::optional<AudioCaptureDeviceId> ResolveDefaultCapture(const Sdl3Detail::CaptureDefaultRoute &route,
                                                                   const std::span<const Sdl3Detail::CaptureDeviceBinding> bindings,
                                                                   const AudioCaptureDeviceSnapshot &candidate) {
-            const auto matches = [&route](const Sdl3Detail::CaptureDeviceBinding &binding, const AudioDiscoveredCaptureDevice &device) {
-                const auto *nativeName = SDL_GetAudioDeviceName(binding.native);
-                return nativeName && route.name == nativeName && device.preferredFormat == route.format;
-            };
-            std::optional<AudioCaptureDeviceId> selected;
+            Sdl3Detail::CaptureDefaultMatch selected;
             for (std::size_t i = 0; i < bindings.size(); ++i) {
-                if (!matches(bindings[i], candidate.devices[i]))
-                    continue;
-                if (selected)
+                if (!selected.Observe(route, SDL_GetAudioDeviceName(bindings[i].native), candidate.devices[i]))
                     return std::nullopt;
-                selected = bindings[i].horo;
             }
-            return selected;
+            return selected.Device();
         }
 
 #if defined(_WIN32)

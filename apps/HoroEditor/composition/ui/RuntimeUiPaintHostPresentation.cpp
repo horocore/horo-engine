@@ -168,14 +168,30 @@ namespace Horo::Application::Internal {
     Result<std::optional<RuntimeUiPaintPresentedWorldCanvas>> RuntimeUiPaintPort::ReadPresentedWorldCanvas(
         const Runtime::SceneRuntimeId scene) const {
         using Read = Result<std::optional<RuntimeUiPaintPresentedWorldCanvas>>;
+        auto route = ReadWorldPointerTarget(scene);
+        if (route.HasError())
+            return Read::Failure(std::move(route).ErrorValue());
+        if (auto *canvas = std::get_if<RuntimeUiPaintPresentedWorldCanvas>(&route.Value()))
+            return Read::Success(std::move(*canvas));
+        return Read::Success(std::nullopt);
+    }
+
+    /** @copydoc RuntimeUiPaintPort::ReadWorldPointerTarget */
+    Result<RuntimeUiPaintWorldPointerTarget> RuntimeUiPaintPort::ReadWorldPointerTarget(const Runtime::SceneRuntimeId scene) const {
+        using Read = Result<RuntimeUiPaintWorldPointerTarget>;
         if (!state_ || !state_->Available() || state_->dispatching)
             return Read::Failure(MakeError(UiErrors::AnimationLifecycleUnavailable));
         if (!scene.IsValid())
             return Read::Failure(MakeError(UiErrors::HandleMalformed));
-        for (const auto *source : state_->Sources())
-            if (source && source->scene == scene && WorldInputReady(*source))
-                return Read::Success(source->presentedWorld);
-        return Read::Success(std::nullopt);
+        const auto sources = state_->Sources();
+        const auto owner = std::ranges::find_if(sources, [scene](const auto *source) {
+            return source && source->scene == scene && source->worldCanvas.has_value();
+        });
+        if (owner == sources.end())
+            return Read::Success(std::monostate{});
+        if (!WorldInputReady(**owner))
+            return Read::Success(RuntimeUiPaintWorldCanvasPending{});
+        return Read::Success(*(*owner)->presentedWorld);
     }
 
     /** @copydoc RuntimeUiPaintPort::PumpWorldPointers */
@@ -380,7 +396,7 @@ namespace Horo::Application::Internal {
                                             UiPresentationReason::None,
                                             plane};
         source->frame.extractedFrame.reset();
-        return Outcome::Success(RuntimeUiPaintHeadsetCanvasReceipt{receipt, std::move(*source->frame.worldHit)});
+        return Outcome::Success(RuntimeUiPaintHeadsetCanvasReceipt{receipt, std::move(*source->frame.worldHit), frameNumber});
     }
 
     /** @copydoc RuntimeUiPaintPort::HeadsetCanvasPresented */
@@ -403,7 +419,7 @@ namespace Horo::Application::Internal {
         source->output.awaitingPresentation = !presented;
         source->presentedWorld.reset();
         if (presented)
-            source->presentedWorld.emplace(instance, receipt, std::move(pending.hit_));
+            source->presentedWorld.emplace(instance, receipt, std::move(pending.hit_), pending.frame_);
         else if (source->worldFeedback)
             source->worldFeedback->DiscardPending();
         return Result<void>::Success();

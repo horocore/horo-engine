@@ -37,10 +37,8 @@ namespace Horo::Editor {
             using enum EditorProviderAdmission;
             if (startInProgress_)
                 return NotStarted;
-            if (limits_.session && sessionOperations_ >= *limits_.session)
-                return SessionExhausted;
-            if (limits_.project && ProjectOperations(project) >= *limits_.project)
-                return ProjectExhausted;
+            if (const auto exhausted = Exhaustion(project))
+                return *exhausted;
             const auto projectOperations = limits_.project ? projectOperations_.try_emplace(project, 0).first : projectOperations_.end();
             const StartGuard guard{*this, projectOperations};
             if (!std::forward<Start>(start)())
@@ -52,14 +50,28 @@ namespace Horo::Editor {
             return Started;
         }
 
+        /** @brief Reads the exhausted ceiling without reserving or charging an operation.
+         * @param project Stable identity of the attached project.
+         * @return Exhausted scope in admission order, or no exhausted ceiling. */
+        [[nodiscard]] std::optional<EditorProviderAdmission> Exhaustion(const std::string &project) const {
+            using enum EditorProviderAdmission;
+            if (limits_.session && sessionOperations_ >= *limits_.session)
+                return SessionExhausted;
+            if (limits_.project && ProjectOperations(project) >= *limits_.project)
+                return ProjectExhausted;
+            return std::nullopt;
+        }
+
         /** @brief Returns the configured ceilings. */
         [[nodiscard]] const EditorProviderOperationLimits &Limits() const noexcept {
             return limits_;
         }
+
         /** @brief Returns the accepted operations counted against the session ceiling. */
         [[nodiscard]] std::uint32_t SessionOperations() const noexcept {
             return sessionOperations_;
         }
+
         /** @brief Returns the accepted operations counted against this project's ceiling. */
         [[nodiscard]] std::uint32_t ProjectOperations(const std::string &project) const {
             const auto used = projectOperations_.find(project);

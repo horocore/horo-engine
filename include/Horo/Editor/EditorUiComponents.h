@@ -484,6 +484,20 @@ namespace Horo::Editor::Ui {
     [[nodiscard]] bool ComboControl(const char *id, int *value, int itemCount, const ComboItemSource &source, const Theme::Fonts &fonts,
                                     ComboControlOptions options = {});
 
+    /** @brief Draws an array-backed dropdown named by the resolved row label, retaining the original control ID.
+     * @param label Visible localized text borrowed only during this call, including literal hashes.
+     * @return True only when the enabled selection changes.
+     */
+    [[nodiscard]] bool ComboControl(const char *label, const char *id, int *value, const char *const *items, int itemCount,
+                                    const Theme::Fonts &fonts, ComboControlOptions options = {});
+
+    /** @brief Draws a model-backed dropdown with a resolved row label independent of its stable ID.
+     * @param label Visible localized text borrowed only during this call, including literal hashes.
+     * @return True only when the enabled selection changes.
+     */
+    [[nodiscard]] bool ComboControl(const char *label, const char *id, int *value, int itemCount, const ComboItemSource &source,
+                                    const Theme::Fonts &fonts, ComboControlOptions options = {});
+
     /** @brief Semantic surface used by a shared text input. */
     enum class InputTextSurface {
         Default,
@@ -558,6 +572,20 @@ namespace Horo::Editor::Ui {
     [[nodiscard]] bool InputTextControl(const char *id, std::string &value, size_t maxSize, const Theme::Fonts &fonts,
                                         const InputTextOptions &options = {});
 
+    /** @brief Renders the shared buffer-backed text field with an independently drawn accessible label.
+     * @param label Resolved visible text, including literal hashes. Borrowed for this call and independent of the editable buffer.
+     * @return True on edit or, with submitOnEnter, on submission. The value is always redacted from metadata.
+     */
+    [[nodiscard]] bool InputTextControl(const char *label, const char *id, char *buffer, size_t bufferSize, const Theme::Fonts &fonts,
+                                        const InputTextOptions &options = {});
+
+    /** @brief Renders the shared string-backed text field with an independently drawn accessible label.
+     * @param label Resolved visible text, including literal hashes. Borrowed for this call and independent of the editable string.
+     * @return True on edit or, with submitOnEnter, on submission. The value is always redacted from metadata.
+     */
+    [[nodiscard]] bool InputTextControl(const char *label, const char *id, std::string &value, size_t maxSize, const Theme::Fonts &fonts,
+                                        const InputTextOptions &options = {});
+
     /**
      * @brief Presentation metadata for one line in a selectable text block.
      */
@@ -592,6 +620,14 @@ namespace Horo::Editor::Ui {
     [[nodiscard]] bool ColorHexControl(const char *id, char *buffer, size_t bufferSize, const Theme::Fonts &fonts);
     [[nodiscard]] bool ColorHexControl(const char *id, std::string &value, size_t maxSize, const Theme::Fonts &fonts);
 
+    /** @brief Uses the borrowed localized label for the swatch, picker and redacted text field.
+     * @details The separate stable ID preserves keyboard identity across locale changes. The label is already resolved text.
+     * @return True when typing or the picker commits a valid color.
+     */
+    [[nodiscard]] bool ColorHexControl(const char *label, const char *id, char *buffer, size_t bufferSize, const Theme::Fonts &fonts);
+    /** @brief String-backed variant of the labeled color control. @return Whether a valid color was committed. */
+    [[nodiscard]] bool ColorHexControl(const char *label, const char *id, std::string &value, size_t maxSize, const Theme::Fonts &fonts);
+
     enum class SliderValueFormat : std::uint8_t {
         Integer,
         Minutes,
@@ -608,8 +644,14 @@ namespace Horo::Editor::Ui {
      */
     void InputIntControl(const char *id, int *value, const Theme::Fonts &fonts, bool showSteppers = true);
 
+    /** @brief Uses the resolved row label as the accessible name without changing the integer field identity. */
+    void InputIntControl(const char *label, const char *id, int *value, const Theme::Fonts &fonts, bool showSteppers = true);
+
     /** @brief Float input with shared frame styling. */
     void InputFloatControl(const char *id, float *value, const Theme::Fonts &fonts);
+
+    /** @brief Uses the resolved row label as the accessible name without changing the float field identity. */
+    void InputFloatControl(const char *label, const char *id, float *value, const Theme::Fonts &fonts);
 
     /**
      * @brief Draws a single numeric field with compact in-field increment and decrement actions.
@@ -632,6 +674,16 @@ namespace Horo::Editor::Ui {
     void SliderIntControl(const char *id, int *value, int minValue, int maxValue, SliderValueFormat format, const Theme::Fonts &fonts,
                           int step = 1);
 
+    /** @brief Uses the visible localized row label as the slider name independently of its stable ID.
+     * @param label Resolved text borrowed for this call, including any literal hash characters.
+     * @param id Stable ImGui identity. @param value Edited integer.
+     * @param minValue Inclusive lower bound. @param maxValue Inclusive upper bound.
+     * @param format Value suffix. @param fonts Shared editor fonts.
+     * @param step Positive increment. Non-positive steps and non-increasing bounds disable editing.
+     */
+    void SliderIntControl(const char *label, const char *id, int *value, int minValue, int maxValue, SliderValueFormat format,
+                          const Theme::Fonts &fonts, int step = 1);
+
     /**
      * @brief iOS-style toggle switch.
      *
@@ -639,6 +691,12 @@ namespace Horo::Editor::Ui {
      * @return True when the toggle was clicked.
      */
     [[nodiscard]] bool ToggleControl(const char *id, bool *value, const Theme::Fonts &fonts, bool showLabel = true);
+
+    /** @brief Names a switch using the resolved row label while keeping its original control ID.
+     * @param label Visible localized text borrowed only during this call, including literal hashes.
+     * @return True when the toggle was clicked.
+     */
+    [[nodiscard]] bool ToggleControl(const char *label, const char *id, bool *value, const Theme::Fonts &fonts, bool showLabel = true);
 
     /**
      * @brief A standard styled checkbox.

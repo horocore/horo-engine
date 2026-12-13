@@ -1,3 +1,4 @@
+#include "../../support/NativePublicationFiles.h"
 #include "../../support/SourceDocumentTestProject.h"
 #include "Horo/Editor/ProposedChangeSet.h"
 #include "Horo/Foundation/Platform.h"
@@ -7,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <nlohmann/json.hpp>
 #include <span>
@@ -77,6 +79,78 @@ namespace {
     }
 }  // namespace
 
+TEST_CASE("Unified review preserves the matched mixed-ending source lines", "[editor][proposal][patch]") {
+    std::string_view original, patch, removed, replacement, expected;
+    SECTION("CRLF transport replaces an LF line after an initial CRLF line") {
+        original = "first\r\nsecond\nthird\r\n";
+        patch = "--- a/src/edit.cpp\r\n+++ b/src/edit.cpp\r\n@@ -2 +2 @@\r\n-second\r\n+changed\r\n";
+        removed = "second\n";
+        replacement = "changed\n";
+        expected = "first\r\nchanged\nthird\r\n";
+    }
+    SECTION("CRLF transport replaces a CRLF line after an initial LF line") {
+        original = "first\nsecond\r\nthird\n";
+        patch = "--- a/src/edit.cpp\r\n+++ b/src/edit.cpp\r\n@@ -2 +2 @@\r\n-second\r\n+changed\r\n";
+        removed = "second\r\n";
+        replacement = "changed\r\n";
+        expected = "first\nchanged\r\nthird\n";
+    }
+    SECTION("LF framing retains an explicitly proposed CRLF line") {
+        original = "first\r\nsecond\nthird\r\n";
+        patch = "--- a/src/edit.cpp\n+++ b/src/edit.cpp\n@@ -2 +2 @@\n-second\n+changed\r\n";
+        removed = "second\n";
+        replacement = "changed\r\n";
+        expected = "first\r\nchanged\r\nthird\r\n";
+    }
+    SECTION("CRLF transport pairs a mixed run and preserves fallback for an extra insertion") {
+        original = "first\r\nlow\nhigh\r\nlast\n";
+        patch = "--- a/src/edit.cpp\r\n+++ b/src/edit.cpp\r\n@@ -2,2 +2,3 @@\r\n-low\r\n-high\r\n+lower\r\n+higher\r\n+extra\r\n";
+        removed = "low\nhigh\r\n";
+        replacement = "lower\nhigher\r\nextra\r\n";
+        expected = "first\r\nlower\nhigher\r\nextra\r\nlast\n";
+    }
+    SECTION("CRLF transport pairs mixed replacements even when additions precede removals") {
+        original = "first\r\nlow\nhigh\r\nlast\n";
+        patch = "--- a/src/edit.cpp\r\n+++ b/src/edit.cpp\r\n@@ -2,2 +2,3 @@\r\n+lower\r\n-low\r\n+higher\r\n-high\r\n+extra\r\n";
+        removed = "low\nhigh\r\n";
+        replacement = "lower\nhigher\r\nextra\r\n";
+        expected = "first\r\nlower\nhigher\r\nextra\r\nlast\n";
+    }
+    SECTION("CRLF transport preserves an explicit missing final newline in an inverted run") {
+        original = "first\r\nsecond\n";
+        patch = "--- a/src/edit.cpp\r\n+++ b/src/edit.cpp\r\n@@ -2 +2 @@\r\n+changed\r\n\\ No newline at end of file\r\n-second\r\n";
+        removed = "second\n";
+        replacement = "changed";
+        expected = "first\r\nchanged";
+    }
+    Workspace workspace;
+    const auto source = workspace.Open("src/edit.cpp", original);
+    REQUIRE(source.Metadata().newlines == SourceNewlines::Mixed);
+    const std::array sources{source};
+    const auto decoded = DecodeUnifiedPatch(patch, workspace.policy, {"proposal", 1, {"provider", "model", "request"}}, sources);
+    REQUIRE(decoded.HasValue());
+    REQUIRE(decoded.Value().Files().size() == 1);
+    const auto *edit = std::get_if<EditFile>(&decoded.Value().Files().front());
+    REQUIRE(edit);
+    REQUIRE(edit->hunks.size() == 1);
+    CHECK(edit->hunks.front().before == removed);
+    CHECK(edit->hunks.front().after == replacement);
+
+    const std::array observations{SourcePathObservation{source.Identity().key.source, source}};
+    const auto plan = PlanWorkspaceEdits(decoded.Value(), workspace.policy, observations);
+    REQUIRE(plan.HasValue());
+    REQUIRE(plan.Value().entries.size() == 1);
+    const auto *preview = std::get_if<FilePreview>(&plan.Value().entries.front());
+    REQUIRE(preview);
+    REQUIRE(preview->after);
+    CHECK(*preview->after == expected);
+    CHECK(preview->before.SharesStateWith(source));
+    CHECK(workspace.documents.Snapshot(source.Identity().instance).Value().SharesStateWith(source));
+    std::ifstream disk(workspace.project.directory / "src/edit.cpp", std::ios::binary);
+    REQUIRE(disk.good());
+    CHECK((std::string{std::istreambuf_iterator<char>{disk}, {}} == original));
+}
+
 TEST_CASE("Review decisions target exact hunks and undo an entire decision batch", "[editor][proposal][review]") {
     Workspace workspace;
     const auto source = workspace.Open("src/edit.cpp", "one two\n");
@@ -102,6 +176,90 @@ TEST_CASE("Review decisions target exact hunks and undo an entire decision batch
     CHECK(source.DiskBase() == "one two\n");
     std::ifstream disk(workspace.project.directory / "src/edit.cpp", std::ios::binary);
     CHECK((std::string{std::istreambuf_iterator<char>{disk}, {}} == "one two\n"));
+}
+
+TEST_CASE("Partial review preserves the output bound when a deletion offsets growth", "[editor][proposal][review]") {
+    Workspace workspace;
+    const Limits limits{.maximumTextBytes = 8};
+    const auto source = workspace.Open("src/edit.cpp", "xxxxxxxx");
+    const auto base = FileBase::Capture(source).Value();
+    const auto proposal = workspace.Build({EditFile{base, {{0, "x", "yy"}, {3, "x", ""}}}});
+    const std::array observations{SourcePathObservation{base.path, source}};
+    const auto plan = PlanWorkspaceEdits(proposal, workspace.policy, observations, limits).Value();
+    ReviewDecisions decisions{proposal};
+
+    SECTION("a narrower plan rechecks both undo history and prepared text") {
+        const auto wider = PlanWorkspaceEdits(proposal, workspace.policy, observations).Value();
+        REQUIRE(decisions.Decide(wider, {0, 0}, ReviewChoice::Accept).HasValue());
+        REQUIRE(decisions.PrepareAccepted(workspace.policy, wider).HasValue());
+        REQUIRE(decisions.PrepareAccepted(workspace.policy, plan).HasError());
+        REQUIRE(decisions.Decide(wider, {0}, ReviewChoice::Accept).HasValue());
+        REQUIRE(decisions.Undo(plan).HasError());
+        CHECK(decisions.State().Value() == ReviewState::Accepted);
+        CHECK(decisions.Undo(wider).Value());
+    }
+    SECTION("the active plan bounds each partial decision") {
+        const auto isolated = decisions.Decide(plan, {0, 0}, ReviewChoice::Accept);
+        REQUIRE(isolated.HasError());
+        CHECK(isolated.ErrorValue().code.Value() == Errors::Bounds.code.Value());
+        CHECK(decisions.State().Value() == ReviewState::Pending);
+        CHECK_FALSE(decisions.Undo(plan).Value());
+
+        REQUIRE(decisions.Decide(plan, {0}, ReviewChoice::Accept).HasValue());
+        const auto unbalanced = decisions.Decide(plan, {0, 1}, ReviewChoice::Reject);
+        REQUIRE(unbalanced.HasError());
+        CHECK(unbalanced.ErrorValue().code.Value() == Errors::Bounds.code.Value());
+        CHECK(decisions.State().Value() == ReviewState::Accepted);
+
+        // Older builds could persist a correctly checksummed selection with the deletion rejected.
+        auto legacy = decisions.Encode();
+        const auto row = legacy.find("++\n");
+        REQUIRE(row != std::string::npos);
+        legacy[row + 1] = '-';
+        legacy.resize(row + 3);
+        legacy += FormatSha256(ComputeSha256(std::as_bytes(std::span{legacy})));
+        const auto restored = ReviewDecisions::Decode(proposal, plan, legacy);
+        REQUIRE(restored.HasError());
+        CHECK(restored.ErrorValue().code.Value() == Errors::Bounds.code.Value());
+        REQUIRE(decisions.Undo(plan).Value());
+        CHECK(decisions.State().Value() == ReviewState::Pending);
+        CHECK(source.IsCurrent());
+    }
+}
+
+TEST_CASE("Partial review counts structural changes against the combined output bound", "[editor][proposal][review]") {
+    Workspace workspace;
+    const auto source = workspace.Open("src/edit.cpp", "xxxx");
+    const auto base = FileBase::Capture(source).Value();
+    const auto created = Path("src/new.cpp");
+    const auto proposal = workspace.Build({EditFile{base, {{0, "x", "yy"}, {3, "x", ""}}}, CreateFile{created, "text"}});
+    const std::array observations{SourcePathObservation{base.path, source}, SourcePathObservation{created, SourcePathState::Absent}};
+    const auto plan = PlanWorkspaceEdits(proposal, workspace.policy, observations, {.maximumTotalTextBytes = 8}).Value();
+    ReviewDecisions decisions{proposal};
+    REQUIRE(decisions.Decide(plan, {1}, ReviewChoice::Accept).HasValue());
+    const auto overflow = decisions.Decide(plan, {0, 0}, ReviewChoice::Accept);
+    REQUIRE(overflow.HasError());
+    CHECK(overflow.ErrorValue().code.Value() == Errors::Bounds.code.Value());
+    REQUIRE(decisions.Decide(plan, {0}, ReviewChoice::Accept).HasValue());
+    CHECK(decisions.PrepareTransaction(workspace.policy, plan).HasValue());
+}
+
+TEST_CASE("A substituted source preview cannot authorize a different replacement", "[editor][proposal][review]") {
+    Workspace workspace;
+    const auto source = workspace.Open("src/edit.cpp", "one two\n");
+    const auto proposal = workspace.Build({EditFile{FileBase::Capture(source).Value(), {{4, "two", "second"}}}});
+    const std::array observations{SourcePathObservation{source.Identity().key.source, source}};
+    const auto canonical = PlanWorkspaceEdits(proposal, workspace.policy, observations).Value();
+    auto replaced = canonical;
+    std::get<FilePreview>(replaced.entries.front()).after = "one masked\n";
+
+    ReviewDecisions decisions{proposal};
+    REQUIRE(decisions.Decide(replaced, {0, 0}, ReviewChoice::Accept).HasError());
+    CHECK(decisions.State().Value() == ReviewState::Pending);
+    REQUIRE(decisions.Decide(canonical, {0, 0}, ReviewChoice::Accept).HasValue());
+    CHECK(decisions.PrepareAccepted(workspace.policy, replaced).HasError());
+    CHECK(ReviewDecisions::Decode(proposal, replaced, decisions.Encode()).HasError());
+    CHECK(workspace.documents.Snapshot(source.Identity().instance).Value().SharesStateWith(source));
 }
 
 TEST_CASE("Bulk acceptance fails atomically when any selected operation conflicts", "[editor][proposal][review]") {
@@ -256,6 +414,97 @@ TEST_CASE("Applying accepted proposal hunks stages one unsaved buffer transactio
     REQUIRE(undone.HasValue());
     CHECK(undone.Value()[0].Text() == a.Text());
     CHECK(undone.Value()[1].Text() == b.Text());
+}
+
+TEST_CASE("Workspace review rejects a split CRLF before admitting a multi-file apply", "[editor][proposal][review]") {
+    Workspace workspace;
+    const auto first = workspace.Open("src/a.cpp", "one\n");
+    const auto second = workspace.Open("src/b.cpp", "two\r\n", 2);
+    const auto firstBase = FileBase::Capture(first).Value();
+    const auto secondBase = FileBase::Capture(second).Value();
+    const std::array observations{SourcePathObservation{firstBase.path, first}, SourcePathObservation{secondBase.path, second}};
+    const auto build = [&](TextHunk ending) {
+        return workspace.Build({EditFile{firstBase, {{0, "one", "new"}}}, EditFile{secondBase, {std::move(ending)}}});
+    };
+    const auto invalid = build({3, "\r", ""});
+    const auto rejected = PlanWorkspaceEdits(invalid, workspace.policy, observations);
+    REQUIRE(rejected.HasError());
+    CHECK(rejected.ErrorValue().code.Value() == Errors::Invalid.code.Value());
+    CHECK(first.IsCurrent());
+    CHECK(second.IsCurrent());
+
+    const auto valid = build({3, "\r\n", "\n"});
+    const auto plan = PlanWorkspaceEdits(valid, workspace.policy, observations);
+    REQUIRE(plan.HasValue());
+    ReviewDecisions decisions{valid};
+    REQUIRE(decisions.Decide(plan.Value(), {}, ReviewChoice::Accept).HasValue());
+    const auto applied = decisions.ApplyAccepted(workspace.documents, workspace.policy, plan.Value());
+    REQUIRE(applied.HasValue());
+    const auto edits = applied.Value().Items();
+    REQUIRE(edits.size() == 2);
+    CHECK(edits[0].snapshot.Text() == "new\n");
+    CHECK(edits[1].snapshot.Text() == "two\n");
+    CHECK(edits[1].snapshot.DiskBase() == second.DiskBase());
+    const auto undone = workspace.documents.UndoBatch(applied.Value());
+    REQUIRE(undone.HasValue());
+    CHECK(undone.Value()[0].Text() == first.Text());
+    CHECK(undone.Value()[1].Text() == second.Text());
+}
+
+TEST_CASE("Accepted edits exclude nested buffer mutations until the entire batch settles", "[editor][proposal][apply]") {
+    struct Files final : TestSupport::NativePublicationFiles {
+        std::function<void(const std::filesystem::path &)> onInspect;
+
+        Result<std::optional<FileEntryInfo>> InspectEntry(const std::filesystem::path &path) const override {
+            if (onInspect)
+                onInspect(path);
+            return native.InspectEntry(path);
+        }
+    } files;
+
+    Workspace workspace;
+    const auto batch = OpenReviewBatch(workspace, {.maximumFiles = 2, .maximumHunksPerFile = 1});
+    const auto proposal = workspace.Build(batch.edits);
+    const auto plan = PlanWorkspaceEdits(proposal, workspace.policy, batch.observations).Value();
+    ReviewDecisions decisions{proposal};
+    REQUIRE(decisions.Decide(plan, {}, ReviewChoice::Accept).HasValue());
+    auto candidate = decisions.PrepareAccepted(workspace.policy, plan).Value();
+    REQUIRE(candidate.ObserveDisk(workspace.project.directory, files).HasValue());
+
+    CancellationSource cancellation;
+    bool cancel{};
+    SECTION("only the two reviewed edits publish") {}
+    SECTION("cancellation during the final callback leaves both buffers untouched") {
+        cancel = true;
+    }
+    const auto &first = batch.originals.front();
+    bool inspected{};
+    files.onInspect = [&](const std::filesystem::path &path) {
+        if (path.filename() != std::filesystem::path{batch.originals.back().Identity().key.source.Value()}.filename())
+            return;
+        inspected = true;
+        const auto nested = workspace.documents.Edit(first.Identity().instance, {first.Revision(), 0, 3, "manual"});
+        REQUIRE(nested.HasError());
+        CHECK(nested.ErrorValue().code.Value() == SourceDocumentErrors::Busy.code.Value());
+        if (cancel)
+            cancellation.RequestCancellation();
+    };
+    const auto applied = candidate.CommitObserved(workspace.documents, files, cancellation.Token());
+    REQUIRE(inspected);
+    if (cancel) {
+        REQUIRE(applied.HasError());
+        CHECK(applied.ErrorValue().code.Value() == SourceDocumentErrors::Cancelled.code.Value());
+    } else {
+        REQUIRE(applied.HasValue());
+        CHECK(applied.Value().batch.Items().size() == batch.originals.size());
+    }
+    for (const auto &original : batch.originals) {
+        const auto current = workspace.documents.Snapshot(original.Identity().instance).Value();
+        CHECK(current.Revision() == original.Revision() + (cancel ? 0U : 1U));
+        CHECK(current.Text() == (cancel ? batch.before : batch.after));
+        CHECK(current.Dirty() == !cancel);
+    }
+    CheckReviewDisk(workspace, batch);
 }
 
 TEST_CASE("Reviewed source batches stay atomic at the file and hunk limits", "[editor][proposal][scale]") {
@@ -521,7 +770,14 @@ TEST_CASE("Workspace plans reject ambiguous evidence and conflicting destination
         observations[1] = {Path("src/New.cpp"), SourcePathState::Occupied};
         const auto plan = PlanWorkspaceEdits(rename, workspace.policy, observations);
         REQUIRE(plan.HasValue());
-        CHECK(std::get<PlanConflict>(plan.Value().entries.front()).reason == PlanConflictReason::DestinationOccupied);
+        CHECK(std::get<PlanConflict>(plan.Value().entries.front()).reason == PlanConflictReason::DestinationAlias);
+    }
+    SECTION("an open document with an alternate spelling is also a portable alias") {
+        const auto alias = workspace.Open("src/New.cpp", "open", 2);
+        observations[1] = {alias.Identity().key.source, alias};
+        const auto plan = PlanWorkspaceEdits(rename, workspace.policy, observations);
+        REQUIRE(plan.HasValue());
+        CHECK(std::get<PlanConflict>(plan.Value().entries.front()).reason == PlanConflictReason::DestinationAlias);
     }
     SECTION("canonical aliases cannot supply competing observations") {
         observations[1] = {Path("src/Old.cpp"), SourcePathState::Occupied};
@@ -540,6 +796,85 @@ TEST_CASE("Workspace plans reject ambiguous evidence and conflicting destination
         const auto policy = ProjectPolicy::Capture("workspace", 2, {{Path("src"), true}}).Value();
         CHECK(PlanWorkspaceEdits(rename, policy, observations).ErrorValue().code.Value() == Errors::PolicyDenied.code.Value());
     }
+}
+
+TEST_CASE("Structural review uses the final destination inspection after listing", "[editor][proposal][plan]") {
+    struct ChangedDestination final : TestSupport::NativePublicationFiles {
+        std::filesystem::path changed;
+        std::optional<FileEntryInfo> replacement;
+        CancellationSource stop;
+        bool cancel{};
+
+        Result<std::optional<FileEntryInfo>> InspectEntry(const std::filesystem::path &path) const override {
+            if (path != changed)
+                return native.InspectEntry(path);
+            if (cancel)
+                stop.RequestCancellation();
+            return Result<std::optional<FileEntryInfo>>::Success(replacement);
+        }
+    } files;
+
+    Workspace workspace;
+    const auto &root = workspace.project.directory;
+    const auto target = Path("src/new.cpp");
+    files.changed = root / "src";
+    auto expected = PlanConflictReason::DestinationRedirect;
+    SECTION("a parent is replaced by a redirect") {
+        files.replacement = FileEntryInfo{.kind = FileEntryKind::Redirect};
+    }
+    SECTION("a parent disappears") {
+        expected = PlanConflictReason::DestinationParentMissing;
+    }
+    SECTION("a redirect appears at a previously absent leaf") {
+        files.changed /= "new.cpp";
+        files.replacement = FileEntryInfo{.kind = FileEntryKind::Redirect};
+    }
+    SECTION("cancellation during the final inspection cannot confirm absence") {
+        files.changed /= "new.cpp";
+        files.cancel = true;
+        expected = PlanConflictReason::DestinationUnavailable;
+    }
+    const auto observed = ObserveSourceDestination(target, root, files, files.stop.Token());
+    const std::array observations{SourcePathObservation{target, observed}};
+    const auto proposal = workspace.Build({CreateFile{target, "generated"}});
+    const auto plan = PlanWorkspaceEdits(proposal, workspace.policy, observations);
+    REQUIRE(plan.HasValue());
+    const auto &entry = plan.Value().entries.front();
+    REQUIRE(std::holds_alternative<PlanConflict>(entry));
+    CHECK(std::get<PlanConflict>(entry).reason == expected);
+    ReviewDecisions decisions{proposal};
+    CHECK(decisions.Decide(plan.Value(), {}, ReviewChoice::Accept).HasError());
+    CHECK_FALSE(std::filesystem::exists(root / "src/new.cpp"));
+}
+
+TEST_CASE("Workspace plans protect a removed directory needed by an open draft outside the proposal", "[editor][proposal][plan]") {
+    Workspace workspace;
+    const auto &root = workspace.project.directory;
+    const auto directory = root / "src/generated.cpp";
+    REQUIRE(std::filesystem::create_directory(directory));
+    const auto identity = workspace.project.Identity("src/generated.cpp/user.cpp", 2);
+    const auto draft = workspace.documents.StageNew(identity, directory / "user.cpp", "unsaved");
+    REQUIRE(draft.HasValue());
+    REQUIRE(std::filesystem::remove(directory));
+
+    const auto destination = Path("src/generated.cpp");
+    const auto sibling = Path("src/generated.cpp.bak");
+    const NativeDurableFileSystem files;
+    const auto absent = ObserveSourceDestination(destination, root, files);
+    REQUIRE(absent == SourcePathState::Absent);
+    const std::array observations{SourcePathObservation{identity.key.source, draft.Value()}, SourcePathObservation{destination, absent},
+                                  SourcePathObservation{sibling, ObserveSourceDestination(sibling, root, files)}};
+    const auto proposal = workspace.Build({CreateFile{destination, "replacement"}, CreateFile{sibling, "sibling"}});
+    for (const auto planner : {PlanWorkspaceEdits, PlanRecoveredWorkspaceEdits}) {
+        const auto plan = planner(proposal, workspace.policy, observations, {});
+        REQUIRE(plan.HasValue());
+        const auto &conflict = std::get<PlanConflict>(plan.Value().entries.at(0));
+        CHECK(conflict.reason == PlanConflictReason::OverlappingPaths);
+        CHECK(conflict.path == destination);
+        CHECK(std::get<FilePreview>(plan.Value().entries.at(1)).after == "sibling");
+    }
+    CHECK(workspace.documents.Snapshot(identity.instance).Value().SharesStateWith(draft.Value()));
+    CHECK_FALSE(std::filesystem::exists(directory));
 }
 
 TEST_CASE("Workspace plans enforce aggregate source and preview reservations", "[editor][proposal][plan]") {

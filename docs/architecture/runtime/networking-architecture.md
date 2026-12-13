@@ -16,6 +16,16 @@ through its public link. The `network-core` profile builds contracts and policy
 without the Scene runtime or a native transport. Its tests use the deterministic
 Null transport when they need a backend.
 
+Run `cmake --workflow --preset ci-network-core` to configure, build and test
+the isolated profile used by Linux network CI. It checks target manifests,
+wire schema compatibility, deterministic delivery and transport selection.
+CTest writes `build/ci-network-core/ctest.xml` and fails on an empty suite.
+The CLI module test and CI both select `HORO_NETWORK_CORE_ONLY`. The full
+application graph separately verifies release archives and provider packages
+in `HoroNetworkSchemaReleaseTests` and `HoroNetworkTransportPackageTests`.
+These tests require application libraries and the extension fixtures. Neither
+the portable profile nor the package tests require a live server.
+
 Future Character replication/rollback must consume
 [ADR-092](../../adr/092-character-controller-determinism-and-state-composition.md)'s
 canonical typed state/codec rather than defining another authoritative Character
@@ -243,9 +253,15 @@ Checkpoint mismatch terminates and discards the remaining run. Optional evidence
 contains only local ticks and aggregate action/fragment/disconnect/checkpoint
 counts; disabling this evidence does not disable expected-checkpoint validation.
 The immutable copied topology, seed and timeline remain available to the test
-owner for replay. No payload, endpoint, account or secret is captured. Editor
-preset storage, live command authorization and condition-simulator widgets remain
-the separate NET-008.6 workflow; this core does not implement or complete it.
+owner for replay. No payload, endpoint, account or secret is captured.
+
+Simulated links reserve bytes for each fragment and duplicate before propagation.
+Loopback ignores impairment. By default a single-link preview accepts one
+bounded preset change per tick after planned actions and checkpoints finish.
+The host can explicitly enable temporary overrides between planned conditions
+as described under NET-008.6 below. The owner must supply a fresh grant for the
+active scope and generation. Revision and tick checks precede mutation.
+The replay records effective impairments and omits the grant.
 
 ### 4. `HoroEngine::NetworkTransportGNS`
 
@@ -950,10 +966,22 @@ deliberately closes native peers; connectivity alone cannot register gameplay.
 an exact admitted `InboundMessageDispatcher` message binding. Its bounded payload
 format is little-endian `RpcId:u64, authorityEpoch:u64, objectSlot:u64,
 objectGeneration:u32, schemaMajor:u16, schemaMinor:u16, logicalSequence:u64,
-recipientPeer:u64, parameterCount:u16`, followed by ascending distinct
-`RpcParameterId:u32, byteLength:u32, canonicalBytes` records. Recipient is zero
-for client-to-authority calls and the exact host-bound local peer for
-authority-to-client calls. Framing, descriptor compatibility, canonical typed
+recipientPeer:u64, parameterCount:u16`. For role revision 1 the count is
+unchanged (0–64). For every later role publication set bit 15 of the count
+and append `roleRevision:u64` immediately after it, before the ascending,
+distinct `RpcParameterId:u32, byteLength:u32, canonicalBytes` records.
+The remaining 15 bits still encode 0–64 parameters. The extended encoding
+requires revision 2 or later. A revision is evidence of freshness only.
+Receipt and execution both check the server-issued binding.
+
+For NET-004.14, update senders and receivers together before enabling live
+transfers. Reserve eight extra bytes in the descriptor and transport budgets.
+A legacy receiver rejects the extended count. A legacy invocation remains
+valid only at revision 1, so a delayed packet can never inherit a later grant
+to the same peer. Keep reliable sequence numbers monotonic across transfers.
+
+Recipient is zero for client-to-authority calls and the exact host-bound
+local peer for authority-to-client calls. Framing, descriptor compatibility, canonical typed
 decoding, live object/role/session authority and reliable logical replay are
 checked before queuing. The transport delivery class comes from admitted context,
 and a reliable declaration cannot arrive through an unreliable lane. Each invocation
@@ -1231,7 +1259,7 @@ accounting are independent of reliable Control. Excess Snapshot packets are
 dropped for that tick without retiring the admitted session.
 
 The authority only sends full Update records after receiving the exact initial
-receipt for that session and world. Updates retain the initial recipient,
+receipt for that session and world. By default updates retain the initial recipient,
 descriptor generation and object ownership, and resolve the exact current
 object generation and schema before sending. The client prepares its
 incremental receiver before initial publication and retains it only if initial
@@ -1239,6 +1267,49 @@ application succeeds. Snapshot decoding only stages state. The structural
 commit phase applies it through the selected owner, and world retirement
 revokes the receiver before mapping teardown. This route does not grant a
 baseline or send state for occurrences absent from the confirmed initial cohort.
+
+### Reliable ownership changes on the full Update route
+
+A host can select a distinct required `ownershipFeature` in
+`NetworkStateUpdatePolicy`. Both peers must negotiate it in addition to the
+initial and Snapshot features. Rebuild consumers of the policy and batch
+structs together. A missing feature keeps the original fixed ownership
+contract. Never infer a transfer from an Update with a different revision.
+
+The public transform host reads the committed recipient grant and offers one
+advanced revision per committed simulation tick in stable roster order.
+`NetworkStateUpdateBatch::ownershipChange` carries a successor **instead of**
+field records. The recipient, descriptor generation and ordered live object
+occurrences must still match the acknowledged cohort. A changed roster needs
+a new initial synchronization to change grants. Existing unchanged grants can
+continue to receive full records after unrelated despawns.
+
+A 104-byte big-endian message uses the already protected, reliable ordered
+initial Control route. Its header contains two bytes `HO`, version 1 and
+kind 0 for proposal or 1 for receipt. The remaining fields in order are
+session, authority epoch, initial tick, previous ownership tick (zero for the
+first change), new committed tick, recipient, descriptor generation, object
+slot, object generation, previous revision and owner, successor revision and
+owner. Object generation occupies four bytes and every other numeric field
+after the header occupies eight. Zero denotes an absent owner.
+
+The authority pauses non-Control dispatch for this peer while the change is
+outstanding. The client validates the exact predecessor and requires a newer
+tick than any staged full record. At the structural safe point it builds a
+detached Update receiver and checks every codec against the replacement
+projection. The old receiver drops queued state during shutdown. No Spawn
+adapter runs again. The client echoes the proposal with only its kind changed
+after publication. Control retries retain the original deadline. The server
+resumes only after the exact echo and subsequent captures still have to match
+the live authority grant. A failed preparation or timeout retires that peer.
+The next Snapshot must be newer than the barrier, even for an unchanged row.
+
+`CurrentClientOwnership` returns the confirmed client projection of a live
+occurrence. `InitialClientOwnership` remains historical. Neither grants
+command authority. Keep RPC, prediction and interest attached to the live
+authority role at commit time, independently of recipient acknowledgement.
+This negotiated extension does not distribute command credentials, migrate
+prediction state, switch descriptors or cover a changing prefab roster.
 
 ### Per-connection acknowledgement and snapshot history
 
@@ -1287,13 +1358,114 @@ when bound, so callbacks from retired owners cannot relabel old data as current.
 Peer-session evidence additionally carries the actual admitted session generation;
 transport connectivity alone never means gameplay admission.
 
-The collector owns fixed histories of 32 connection, replication, RPC, timing and
-interest records plus 256 metadata-only capture entries. Histories evict the oldest
+The collector owns fixed histories of 32 connection, replication, RPC, timing,
+interest, divergence and scheduling records each plus 256 metadata-only capture entries. Histories evict the oldest
 entry with saturating eviction counts; capture overflow drops the incoming entry
 and increments a saturating dropped count. Recording allocates nothing and retains
 no payload, endpoint, credential, player name or native diagnostics. Explicit
 provider provenance distinguishes deterministic in-memory measurements from native
 transport evidence. The collector never discovers or constructs a backend.
+
+#### Authorized link previews
+
+`INetworkPreviewControl` is a separate, optional application capability. A
+read-only debugger and the standard capture controls cannot change transport
+conditions. The Net pane exposes preset actions only on a host-supplied endpoint.
+The console host must separately register `NetworkConsolePreviewDescriptor`
+and `BindNetworkConsolePreview` with the audited owner-thread executor. No
+default catalog or product launch path opts in.
+
+Use `net.debug_status` to obtain the exact process, session, scene, generation
+and revision. The command accepts those five positive Int64 arguments in that
+order, followed by `clear`, `congested`, `blackout` or `lag_spike`. For example,
+`net.preview_link 7 3 12 4 91 congested` requests congestion for that publication
+alone. Only Editor and Development registries with developer permission and
+audit admission accept it. Successful submission means queued. The owner
+revalidates the grant and the publication before applying the preset.
+
+The **Trigger lag spike** button and `lag_spike` command add four latency
+ticks for sends during three consecutive network ticks. The owner journals
+both transitions together, retaining jitter, loss, reordering, duplication,
+bandwidth and seed. The original policy resumes before sends at the fourth
+tick. Packets already in flight keep their scheduled times. The request
+requires an empty pending schedule, two free journal entries and two
+available impairment revisions. A run too short to resume rejects the
+request without advancing its tick. A single audited request covers both
+transitions. Rebuild consumers of the extended preview action and command.
+
+`HoroNetworkPreviewControlInternal` exists only in testing builds. A host pins
+one isolated simulated Preview link, maps its scope to the debugger's process
+and session, and constructs the control for that activation. Consume at most one
+request before the next network tick with `ApplyPending`. A successful call
+already advances the scenario. Otherwise handle the error without advancing a
+replacement link. Publish fresh evidence before submitting again. The owner
+retains only the last 16 audit outcomes. Revoke before unbinding or replacing
+any dependency. No replay seed, transport capacity, endpoint or credentials are
+accepted through the commands.
+
+#### Published evidence
+
+For object inspection, call `InspectReplicationObjects` before each debugger
+publication with one live world lease and the selected recipient's sorted,
+authorized routing evidence. Keep the optional capture and selected baseline
+alive through the call only. The projector checks the exact mapping and role
+publication. A page copies up to 32 occurrences and eight field IDs per matching
+schema. It reports both totals, retaining neither values nor mapping or capture
+pins. An absent or different schema version leaves the mapping visible as unknown.
+A publication without inspection clears the page. A changed world or recipient
+resets paging. The panel searches the displayed page. Row selection follows the
+exact epoch, slot and generation and is cleared on recipient or source changes.
+Optional navigation is an editor host capability. Re-resolve the exact selected
+object against the stamped revision before revealing an entity or authored source.
+
+An independent 64-event RPC log records registered peer receipts, gameplay
+execution and retirement. Global size, session and thread guards still run before
+instrumentation. The registered peer supplies sender identity and direction.
+A complete envelope supplies the RPC ID, object occurrence and invocation
+sequence. Rejected undecodable envelopes carry no such identity. Receipt ticks
+and execution ticks are distinct. Revocation and shutdown preserve the original
+receipt tick, since those operations have no simulation timestamp. Duplicate
+classification comes exclusively from the reliable replay check. The panel
+filters the redacted metadata and localized outcomes, including the exact
+connection generation. It retains neither parameter values nor error messages.
+Receipt does not establish a successful send on the remote peer. Existing
+aggregate terminal counters remain independent of this log. Rebuild consumers
+of the snapshot and dispatcher together.
+
+The Connections overview identifies its process, diagnostic session, Scene,
+activation and publication. A host may supply an ordered roster through
+`AttachSources`. It owns each query/control pair until detachment. Switching
+applies on the next frame and clears pinned event details. Filtering a client
+never reattributes session totals to a single connection. The negotiated family
+and version appear only on confirmed session events, independently of admission.
+Only session events report gameplay admission. Only a packet observation
+reports a byte count, including a measured zero.
+
+Transport rates use byte differences between two distinct unsaturated metric
+publications and their monotonic observation interval. Duplicate samples and
+capture actions cannot refresh metrics. Older revisions are rejected before
+processing queued actions. RTT is a window mean and loss a cumulative observed
+packet count. Queue and connection gauges distinguish observed zero from absent
+data. Rebuild consumers of the extended in-memory snapshots together. Existing
+single-source hosts keep `Attach`; no protocol or telemetry export format changes.
+
+Hosts may pass a borrowed `NetworkObjectProbe` to `ApplyInterestPolicy` and `Schedule` on the producer
+thread for one exact session, recipient and object occurrence. The probe observes
+the existing decision after admission. Only the first limiting resource is
+reported, and eligibility age saturates at the starvation deadline. No observer
+can consume tokens or request a new simulation sample. Rebuild consumers of the
+snapshot and scheduler together. Existing callers omit the optional probe.
+The Network pane reads only published records. Timing, budget and divergence
+remain unavailable without evidence. Clock continuity across pause or suspend
+does not count as a measured mapping. The first new sample in that clock epoch
+restores timing evidence. Until then the details show the committed local tick.
+A stale mapping still reports its sample age and hides the obsolete server
+estimate. A measured age of zero remains a valid observation.
+
+Divergence shows the localized state category, accepted input range, schema,
+field, ownership revision and absolute correction in millionths without retaining
+input values or exposing state hashes. A search can match the epoch, slot and
+generation together. A peer identifier is independent of the transport handle.
 
 `NetworkDebuggerService` in the dedicated `NetworkDebuggerApplication` target
 exposes narrow immutable query and typed capture-command capabilities. Only owner
@@ -1312,7 +1484,10 @@ narrow widths. A padded toolbar is followed by a separate filter row, a bounded
 record table, and selected-record details. Details move below the table in narrow
 panes. Selection copies one typed record with its exact source/revision and is
 revoked on source replacement, category change, detach or an accepted clear
-request. A record is an owner observation or aggregate report, not necessarily a
+request. Other readers observe the last clear revision even if the owner has
+already repopulated the history before their next frame. The marker is local to
+the diagnostic source and resets on replacement. Rebuild snapshot readers and
+producers together. A record is an owner observation or aggregate report, not necessarily a
 wire packet; the pane does not invent packet timestamps, durations or payloads.
 Drop/eviction counters remain visible. Standalone editor Play publishes the actual cloned Scene as disabled
 and revokes publication on stop, failure and reload. Real transport events,
@@ -1409,10 +1584,70 @@ The workspace opens a transient localized authoring modal through a typed
 command. Its application store publishes `config/play_topologies.json` under an
 exclusive writer lock and atomic durable replacement. Machine port overrides use
 an independent revision and `.horo/local/play_topology_overrides.json`; they never
-rewrite project defaults. Closed version-one codecs reject unknown/duplicate
+rewrite project defaults. The closed codecs reject unknown or duplicate
 fields, oversized documents, invalid counts, traversal and future versions, and
 sort identities for deterministic serialization. Reload failure retains the last
 committed projections; stale writers cannot overwrite another publication.
+
+Documents without custom presets retain the version-one format. The first
+custom preset selects version two and adds a nonempty `presets` array of at
+most 16 unique nonzero identities. Each entry contains only `id`,
+`latencyTicks`, `jitterTicks`, `lossPerTenThousand`, `duplicatePerTenThousand`,
+`reorderPerTenThousand` and `bandwidthBytesPerTick`. A zero bandwidth value
+removes shaping. The host retains the seed, revision, connection and storage
+limits. `SaveProjectPresets` and `SaveUserPresets` replace one list under the
+same document lease and revision as the profile or port override. Clearing
+the list returns that document to version one. Older readers reject version
+two and must be upgraded before editing custom conditions.
+
+An authored timeline selects version three for its entire document. Each
+preset then includes a `timeline` array with zero to 16 steps. Emptying
+all timelines writes version two again. Each step contains only `tick`
+(a positive, strictly increasing network tick) and `action`. Action IDs
+0–7 mean clear, congested, blackout, restore this preset's initial values,
+stall delivery, resume delivery, disconnect and restart respectively.
+The editor rejects repeated stalls, unmatched resumes, duplicate disconnects
+and lifecycle transitions during delivery stalls. Restart advances the
+current link generation. A user-local preset replaces its project counterpart
+as a whole, including all steps.
+
+The preview owner must separately enable `conditionTimeline` for the
+resolved actions. Rebuild consumers of the changed preset and capability
+types. The internal adapter refuses to combine a host timeline with an
+authored one and checks every tick against the host duration before opening
+the link. The preview owner advances the timeline using `Advance`. Reissue
+the exact active grant after restart. Authored documents never provide
+authority, endpoint handles, random seeds or transport revisions.
+
+After all checkpoints, a preview with no remaining actions can append a
+condition. To temporarily change conditions while an authored schedule is
+running, the host can explicitly set `allowPreviewOverrides` on its descriptor.
+This option defaults off and cannot be set by the project or user preset.
+`AdvancePreview` accepts an unoccupied next tick only when a planned condition
+will resume before disconnect or restart. The planned action times and values
+remain unchanged. The bounded journal moves pending actions by one entry and
+increments colliding impairment revisions until the first gap. Capacity or
+revision exhaustion rejects the edit before moving anything. The grant,
+checkpoint, connection and tick rules remain in force.
+
+Rebuild preview consumers of the extended descriptor. Its spans borrow the
+scenario's fixed storage. An executed prefix stays stable. To archive a prior
+version of an editable schedule, copy its pending actions before advancing it.
+Replaying the final descriptor needs no live commands.
+
+For a listed preset ID the local entry takes precedence over a portable
+entry. Without either entry the ID stays a host reference. Custom entries
+also require the owner's `customConditions` capability. The internal testing
+bridge in `HoroNetworkPreviewControlInternal` depends on
+`HoroPlayTopologyApplication` for preflight revalidation. The topology
+application has no dependency on the simulation provider.
+`CreateCustomPreviewLink` checks the pinned values and current plan,
+matches the preview generation to the grant's host, and creates a single
+simulated link. The initial conditions consume one transport revision.
+Subsequent timeline changes must advance from that revision. The topology
+modal edits the reference ID and opens separate project and local
+condition forms for a saved reference. Each save or removal targets that
+ID only. A stale project snapshot also blocks a machine-local preset write.
 
 Launch callers must supply current owner-issued preview capability evidence to
 `PreflightPlayTopology` before constructing any participant. It checks the entire
@@ -1427,6 +1662,44 @@ The modal/store run on the editor owner thread. The host retains its durable
 filesystem and shared GUI context until modal shutdown; the modal owns the store
 and draft and copies committed projections. Cancellation discards only the draft.
 Existing single-session Play behavior remains its own lifecycle authority.
+
+#### Multiplayer preview process ownership
+
+`PlayPreviewWorkspace::Acquire` validates the complete plan before claiming
+a unique generation and run under a private machine scratch root outside
+the project. The listener marker serializes cooperating previews using the
+same root and port. The operating system still arbitrates listener binding.
+Only the host can attest read-only access to project inputs and correct use
+of each child's settings, cache, save, working and diagnostic destinations.
+Closing a panel has no effect on a run.
+
+The application host retains a `PlayPreviewSession`, an `IPlayPreviewHost`
+and a concurrent `IExternalProcessRunner`. Start checks every argument list
+and revalidates the plan before dispatching the listening participant.
+Arguments remain individual UTF-8 strings. The process receives a replacement
+environment with its private writable roots. Diagnostics carry run identity,
+ordinal, role and stream counts. Neither command lines nor raw child output
+enter presentation. The host pumps the owner independently of panel lifetime,
+including while admission is pending. Only independent readiness evidence
+from the exact listener run permits client launch. Every participant must
+be admitted before the group becomes running. Recheck the plan and startup
+deadline before each dispatch and after the last readiness callback. A host
+refresh during admission must cancel the old run before publishing readiness.
+
+Any exit requests group cancellation. Owner stop, startup timeout, refusal,
+changed preflight evidence and destruction drain all dispatched process trees
+before releasing the listener. Empty temporary directories are pruned. Written
+content, diagnostics and the used run identity remain. If the runner throws
+without confirming termination, the listener marker stays quarantined.
+Recovery requires all owners stopped and independent confirmation of descendant
+exit as documented in `PlayPreviewWorkspace.h`.
+
+The headless native fixture exercises three real processes under the platform
+runner with a test-only readiness channel. The default executable lacks
+a multiplayer admission provider and a matching readiness channel. It
+remains unavailable to this coordinator. The topology editor does not launch
+a gameplay process or infer readiness from stdout.
+
 
 ### Admission provider containment and synchronous event observation
 
@@ -1455,3 +1728,104 @@ key. The key's constructor is inaccessible to callers, including braced
 `X{{}}` expressions. Public consumers compile negative construction probes;
 only the existing validated factory creates the key. This is a construction
 migration, not a second registration or admission authority.
+
+### Frozen schema evidence (NET-009.5)
+
+A network release host can build a `NetworkWireSchema` from one protocol family,
+its message codecs, required features, cook-admitted replication metadata, RPC
+descriptors and exactly the serializer declarations referenced by those snapshots.
+The canonical SHA-256 excludes contribution order and release identity. Each
+product sets the project, package and session schema fingerprint to its first
+eight bytes in network order. The existing handshake still negotiates protocol
+versions, transport and features. A matching 64-bit token alone cannot qualify
+the artifact pair for publication.
+
+After producing final artifact records and the other extensions, call
+`NetworkSchemaReleaseMetadata` for the selected client, listen or dedicated role.
+Supply independently frozen build, installed provider and cook evidence. Append
+the returned `horo.network.schema` version 1 extension before freezing the final
+release manifest. The candidate digest covers the canonical manifest with only
+this extension omitted, avoiding self-reference. One nonempty asset archive is
+required. Do not append additional extensions after collecting this evidence.
+
+Before promotion, authenticate the final manifests and verify the corresponding
+artifact trees. Call `CompareNetworkSchemaReleases` with the original immutable
+declarations and exact target expectations. Admit only a successful result with
+`NetworkSchemaMismatch::None`. This rechecks both providers against the opposite
+transport requirements and compares the full wire digests through their component
+identities. Each declared RPC needs an exact delivery mode common to the
+packaged and installed providers on both peers. Unreliable RPCs accept either
+sequenced or unordered delivery only when the same mode is available end to
+end. Diagnostics carry stable schema/field or RPC/parameter IDs. No rebuild,
+backend activation or execution of gameplay adapters is needed. The adapter is
+opt-in. Existing standalone release profiles do not acquire a network dependency.
+
+For a release job requiring paired compatibility, install one
+`NetworkReleaseCompatibilityProbe` in the release verifier's `Compatibility`
+slot. Supply both frozen inputs, the peer manifest and its independently
+verified candidate. Either product can be checked first. Keep both roots
+quiescent. The verifier checks the current tree around the smoke call and
+the probe rechecks the peer tree against the retained receipt. A stale peer
+fails with `NetworkTargetManifestInvalid` and incompatible declarations fail
+with `HandshakeIncompatible`. Use the pure comparison for component details.
+The existing release host owns signing requirements, progress, cancellation
+and publication. This check starts no processes and opens no network links.
+
+### Optional transport adapter package (NET-009.7)
+
+A product can inject `NetworkTransportPackageHost` as the sole BackendCapability
+owner in a dedicated module composition. Installation stores an inert archive.
+At startup or a quiescent boundary the existing package lifecycle verifies
+trust, engine and SDK compatibility, module selection, contribution-root
+membership and capability admission. The host then matches an independently
+approved package ID and version, archive SHA-256, descriptor, native artifact,
+module ID and version, target OS, architecture and SDK ABI. This adapter accepts
+desktop Linux, Windows and macOS package identities with x64 or arm64 architecture.
+
+The verified module declares the backend role, one required capability
+`network.transport` and one contribution of that type. Its ID is the host's
+stable backend ID. The module has no other roles or service dependencies.
+Legacy modules without the capability fail admission. The product binds its
+own adapter factory and numeric transport provider ID. Package bytes never
+select a factory, modify project settings or supply vendor options. This
+contract supports host-linked adapters and does not load a vendor library
+from an archive.
+
+Enabling publishes only a registration. Read `Facts()` for the current host
+revision and pass that exact revision with the selected target to `Start`.
+Both the packaged inventory and the project requirements must admit the
+provider. The factory runs under an activation-scoped use lease. A live role,
+build, protocol version or configuration change requires withdrawal and a new
+activation. Disable through an empty quiescent selection and drain retirements
+before replacing the registration. Revocation prevents new work, cancels and
+shuts down the instance, and retains the module through in-flight callbacks.
+A factory returning after cancellation cannot publish its late instance.
+The package removal owner still decides whether physical removal is admitted.
+
+### Dedicated server inventory (NET-009.6)
+
+For the desktop single-archive layout, pass the accepted release plan, a
+dedicated-only product and the exact approved outputs to
+`AssembleNetworkServerManifest`. Specify the launcher and selected runtime
+libraries under `bin/`, the server cook as `assets.horo`, any notices under
+`notices/` and the optional checksum inventory at `checksums.txt`. Keep
+symbols in their separate product. The only implicit runtime feature is
+`network`. The host must authorize every additional feature and binary from
+the target graph. A directory listing cannot establish the role of a library.
+
+The output includes the portable product declaration, launcher metadata and
+schema evidence. Scene and Gameplay owners supply distinct, independently
+validated public extension objects for this cook. The assembler checks their
+presence, identities and exact bytes. Their internal semantics belong to
+their respective owners. Provider records serialize by ascending ID. Legacy
+version-one declarations in registration order remain readable. Preserve
+already signed bytes and regenerate metadata only for new candidates.
+
+Use the final records after signing has finished changing the packaged
+files. The signing selection must match the frozen plan. Only the release
+verifier can authenticate a signature. After `VerifyReleaseCandidate`, pass
+its receipt and the same approved inputs to `VerifyNetworkServerArtifact`
+before promotion. It rechecks exact tree membership and content, including
+the verified envelope when present. This offline check requires no display,
+project source or running server. It cannot establish process readiness,
+headless launch support or runtime dependency closure on the target OS.

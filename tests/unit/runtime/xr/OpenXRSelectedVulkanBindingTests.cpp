@@ -1,5 +1,6 @@
 #include "OpenXRSelectedVulkanBinding.h"
 #include "OpenXRSelectedVulkanTestSupport.h"
+#include "support/OpenXRApplicationNativeTestSupport.h"
 
 #include <algorithm>
 #include <bit>
@@ -44,6 +45,31 @@ namespace {
         const auto failed = binding.AcceptPhysicalDevice(instance, script.selected);
         REQUIRE(failed.HasError());
         CHECK(failed.ErrorValue().message.find("xrGetVulkanGraphicsDeviceKHR") != std::string::npos);
+    }
+
+    TEST_CASE("XR Vulkan binding borrows the graphics incarnation without a window surface", "[xr][vulkan][host]") {
+        GraphicsScript script;
+        OpenXRSelectedVulkanBinding binding;
+        Horo::Tests::OpenXRApplication::PreparedGraphicsPort port;
+        Render::Detail::VulkanEditorGraphicsBridge graphics;
+        port.presentationAvailable = false;
+        const auto discovery = script.Borrow();
+        REQUIRE(binding.Preflight(discovery).HasValue());
+        REQUIRE(graphics.Attach(port));
+        REQUIRE(binding.Attach(port, graphics).HasValue());
+        CHECK(port.QueryDevice().HasError());
+        REQUIRE(binding.ValidatePreparation().HasValue());
+        REQUIRE(binding.Prepare(discovery.instance, discovery.system, {discovery.getProc}).HasValue());
+        REQUIRE(binding.BorrowPreparedBinding().HasValue());
+        REQUIRE(binding.CaptureCompatibilityDevice().HasValue());
+        CHECK(binding.ValidateCompatibilityDevice().HasValue());
+
+        ++port.deviceIncarnation;
+        CHECK(binding.BorrowPreparedBinding().HasError());
+        CHECK(binding.ValidateCompatibilityDevice().HasError());
+        binding.Release();
+        REQUIRE(binding.Prepare(discovery.instance, discovery.system, {discovery.getProc}).HasValue());
+        binding.Release();
     }
 
     TEST_CASE("XR Vulkan failed native preflight never admits empty replacement requirements", "[xr][vulkan][host]") {

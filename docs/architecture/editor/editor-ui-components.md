@@ -37,7 +37,8 @@ All components live in `Horo::Editor::Ui`.
 | `InputTextControl` | `void InputTextControl(id, buffer, size, fonts)` | Text input |
 | `InputIntControl` | `void InputIntControl(id, value, fonts)` | Integer input |
 | `InputFloatControl` | `void InputFloatControl(id, value, fonts)` | Float input |
-| `SliderIntControl` | `void SliderIntControl(id, value, min, max, suffix, fonts, step)` | Custom range slider |
+| `SliderIntControl` | `void SliderIntControl(id, value, min, max, format, fonts, step)` | Integer slider with pointer, Tab and arrow-key support |
+| `SliderIntControl` | `void SliderIntControl(label, id, value, min, max, format, fonts, step)` | Supplies a separate localized name when the ID is hidden or language-independent |
 | `ToggleControl` | `bool ToggleControl(id, value, fonts, showLabel)` | iOS-style toggle switch |
 
 ### Composite

@@ -154,6 +154,37 @@ namespace Horo::AI {
             ExpectError(policy->BeginUpdate(0, fixture.agent), AIErrors::TaskTransitionInvalid);
         }
 
+        TEST_CASE("Perception wakes coalesce within the matching listener group", "[unit][ai][wake]") {
+            WakeFixture fixture;
+            const auto first = MakeIdentity<PerceptionListenerTypeId>(40);
+            const auto middle = MakeIdentity<PerceptionListenerTypeId>(42);
+            const auto last = MakeIdentity<PerceptionListenerTypeId>(44);
+            const std::array dependencies{DecisionWakePerceptionDependency{Id(3), middle}, DecisionWakePerceptionDependency{Id(1), last},
+                                          DecisionWakePerceptionDependency{Id(2), first}, DecisionWakePerceptionDependency{Id(1), middle},
+                                          DecisionWakePerceptionDependency{Id(2), last}};
+            auto policy = fixture.Policy({}, dependencies);
+            fixture.Activate(*policy);
+            CHECK_FALSE(policy->NotifyPerception(fixture.agent, MakeIdentity<PerceptionListenerTypeId>(41)).Value());
+            CHECK(fixture.Begin(*policy, 2).empty());
+            REQUIRE(policy->NotifyPerception(fixture.agent, middle).Value());
+            REQUIRE(policy->NotifyPerception(fixture.agent, middle).Value());
+            const auto middleWakes = fixture.Begin(*policy, 2);
+            REQUIRE(middleWakes.size() == 2);
+            CHECK(middleWakes[0].node == Id(1));
+            CHECK(middleWakes[1].node == Id(3));
+            CHECK(middleWakes[0].reasons.perception);
+            CHECK(middleWakes[1].reasons.perception);
+            REQUIRE(policy->FinishUpdate().HasValue());
+
+            REQUIRE(policy->NotifyPerception(fixture.agent, last).Value());
+            REQUIRE(policy->NotifyPerception(fixture.agent, first).Value());
+            const auto edgeWakes = fixture.Begin(*policy, 3);
+            REQUIRE(edgeWakes.size() == 2);
+            CHECK(edgeWakes[0].node == Id(1));
+            CHECK(edgeWakes[1].node == Id(2));
+            REQUIRE(policy->FinishUpdate().HasValue());
+        }
+
         TEST_CASE("Polling budget rotates fairly and missed intervals do not burst catch-up work", "[unit][ai][wake]") {
             WakeFixture fixture;
             const std::array polls{DecisionWakePollingRule{Id(3), 1, 1}, DecisionWakePollingRule{Id(1), 1, 1},
@@ -282,6 +313,24 @@ namespace Horo::AI {
                     fixture.Write(10, true);
                 }
             }
+        }
+
+        TEST_CASE("Cancelled decision wake admission leaves Blackboard observer capacity available", "[unit][ai][wake]") {
+            WakeFixture fixture;
+            CancellationSource cancellation;
+            cancellation.RequestCancellation();
+            const auto rejected = DecisionWakePolicy::CreateAtBlackboardSync(fixture.plan, *fixture.blackboard, fixture.owner, {}, {}, {},
+                                                                             cancellation.Token());
+            ExpectError(rejected, AIErrors::DecisionAssetActivationInvalid);
+            CHECK(fixture.blackboard->CancelTaskObserversAtBlackboardSync(fixture.owner).Value() == 0);
+
+            auto replacement = fixture.Policy();
+            fixture.Activate(*replacement);
+            fixture.Write(10, true);
+            const auto wake = fixture.Begin(*replacement, 2);
+            REQUIRE(wake.size() == 2);
+            CHECK(wake.front().reasons.blackboard);
+            REQUIRE(replacement->FinishUpdate().HasValue());
         }
 
         TEST_CASE("Policy destruction and failed subscription roll back only owned observers", "[unit][ai][wake]") {

@@ -20,15 +20,19 @@ add_library(HoroPhysics STATIC
         physics/character/controller/CharacterCapability.cpp
         physics/character/controller/CharacterCapabilityInternal.h
         physics/character/runtime/CharacterWorld.cpp
+        physics/character/runtime/CharacterWorldCheckpoint.cpp
+        physics/character/runtime/CharacterWorldResimulation.cpp
         physics/character/runtime/CharacterWorldCommandPipeline.cpp
         physics/character/runtime/CharacterWorldCommandInternal.h
         physics/character/movement/CharacterWorldMovementInternal.h
+        physics/character/movement/CharacterSlopeInternal.h
         physics/character/movement/CharacterWorldSweepInternal.h
         physics/character/movement/CharacterWorldStepInternal.h
         physics/character/platform/CharacterWorldPlatformInternal.h
         physics/character/platform/CharacterWorldCarryInternal.h
         physics/character/query/CharacterSweepPlanesInternal.h
         physics/character/runtime/CharacterWorldInternal.h
+        physics/character/runtime/CharacterWorldPeersInternal.h
         physics/character/movement/CharacterWorldPlacementInternal.h
         physics/character/movement/CharacterWorldShapeInternal.h
         physics/character/controller/CharacterWorldSettings.cpp
@@ -36,6 +40,7 @@ add_library(HoroPhysics STATIC
         physics/model/body/PhysicsBodyDynamics.cpp
         physics/model/identity/PhysicsCapabilities.cpp
         physics/model/body/PhysicsConstraintDescriptor.cpp
+        physics/internal/PhysicsStaticTileExecution.h
         physics/scene/publication/PhysicsStaticTileAdmission.cpp
         physics/model/diagnostics/PhysicsDiagnostics.cpp
         physics/model/diagnostics/PhysicsDebugSnapshot.cpp
@@ -49,6 +54,8 @@ add_library(HoroPhysics STATIC
         physics/model/diagnostics/PhysicsSaturatingAdd.h
         physics/world/settings/PhysicsTransformAuthority.cpp
         physics/world/settings/PhysicsTransformContracts.cpp
+        physics/internal/CharacterBodyPush.h
+        physics/character/runtime/CharacterWorldPush.cpp
         physics/PhysicsWorld.cpp
         physics/world/query/PhysicsWorldQuery.cpp
         physics/world/query/PhysicsQueryEventCapability.cpp
@@ -78,10 +85,16 @@ if(HORO_BUILD_PHYSICS_NATIVE)
         physics/canonical/query/CanonicalPhysicsRuntimeQueryAuthority.cpp
         physics/canonical/query/CanonicalPhysicsRuntimeQueryBridge.cpp
         physics/canonical/diagnostics/CanonicalPhysicsRuntimeReadback.cpp
+        physics/canonical/scene/CanonicalPhysicsRuntimePush.cpp
         physics/canonical/scene/CanonicalPhysicsRuntimeScene.cpp
         physics/canonical/solver/CanonicalSolver.cpp
         physics/canonical/solver/CanonicalWorldSettings.cpp)
-    target_sources(HoroPhysics PRIVATE ${_horo_physics_native_runtime_sources})
+    # Horo's owner and table reservations need normal C++ unwinding on allocation failure.
+    # The solver and the remaining native adapter sources keep their no-exception policy.
+    set(_horo_physics_world_preparation physics/canonical/runtime/CanonicalWorldPreparation.cpp)
+    target_sources(HoroPhysics PRIVATE ${_horo_physics_native_runtime_sources} ${_horo_physics_world_preparation})
+    set_source_files_properties(${_horo_physics_world_preparation} PROPERTIES
+        COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/GR->;$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-fno-rtti>")
     target_link_libraries(HoroPhysics PRIVATE Jolt)
     set_source_files_properties(
         ${_horo_physics_native_runtime_sources}

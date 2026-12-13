@@ -19,13 +19,18 @@ namespace Horo::AI::Detail {
             return action;
         }
 
+        /** @brief Reserve zero for absent references so an invalid authored ID cannot disappear on reload. */
+        template <typename Identity> void WriteOptionalIdentity(DecisionWriter &writer, const std::optional<Identity> &identity) {
+            writer.IdentityValue(identity.value_or(Identity{}), !identity.has_value());
+        }
+
         void WriteState(DecisionWriter &writer, const StateMachineState &state) {
             writer.IdentityValue(state.id);
             writer.IdentityValue(state.parent, true);
             writer.IdentityValue(state.initialChild, true);
-            writer.IdentityValue(state.entry.value_or(TaskId{}), true);
-            writer.IdentityValue(state.update.value_or(TaskId{}), true);
-            writer.IdentityValue(state.exit.value_or(TaskId{}), true);
+            WriteOptionalIdentity(writer, state.entry);
+            WriteOptionalIdentity(writer, state.update);
+            WriteOptionalIdentity(writer, state.exit);
             WriteProvider(writer, state.entryProvider);
             WriteProvider(writer, state.updateProvider);
             WriteProvider(writer, state.exitProvider);
@@ -70,25 +75,33 @@ namespace Horo::AI::Detail {
             return guard;
         }
 
+        /** @brief Match the child states representable by the source transport in both directions. */
+        bool ValidOutcome(AiTaskState state) noexcept {
+            return state >= AiTaskState::Running && state <= AiTaskState::Cancelled;
+        }
+
         void WriteTransition(DecisionWriter &writer, const StateMachineTransition &transition) {
             writer.IdentityValue(transition.id);
             writer.IdentityValue(transition.source);
             writer.IdentityValue(transition.target);
             writer.Unsigned(std::bit_cast<std::uint32_t>(transition.priority), 4);
-            writer.IdentityValue(transition.event.value_or(StateMachineEventId{}), true);
+            WriteOptionalIdentity(writer, transition.event);
             WriteSequence<StateMachineGuard>(writer, transition.guards, StateMachineLimits::GuardsPerTransition, WriteGuard);
             writer.Unsigned(transition.childOutcome.has_value(), 1);
-            if (transition.childOutcome)
+            if (transition.childOutcome) {
+                if (!ValidOutcome(*transition.childOutcome))
+                    writer.Reject();
                 writer.Enumeration(*transition.childOutcome);
+            }
             WriteRequirements(writer, transition.requirements);
             WriteLocation(writer, transition.location);
         }
 
         AiTaskState ReadOutcome(DecisionReader &reader) {
-            const auto ordinal = reader.Unsigned(1);
-            if (ordinal == 0 || ordinal > static_cast<std::uint8_t>(AiTaskState::Cancelled))
+            const auto state = static_cast<AiTaskState>(reader.Unsigned(1));
+            if (!ValidOutcome(state))
                 reader.Reject();
-            return static_cast<AiTaskState>(ordinal);
+            return state;
         }
 
         StateMachineTransition ReadTransition(DecisionReader &reader) {

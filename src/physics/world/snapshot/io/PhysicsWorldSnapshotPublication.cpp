@@ -13,6 +13,9 @@ namespace Horo::Physics::Detail {
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (world->stepping || world->commandCount != 0 || world->queryBatch.pending)
             return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
+        // A retirement-only group still borrows this native owner even when the topology fingerprint is unchanged.
+        if (HasPendingCanonicalSceneBodies(world->native))
+            return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState, "Finish or abort the pending scene group first."));
         return Result<void>::Success();
     }
 
@@ -60,14 +63,14 @@ namespace Horo::Physics::Detail {
         if (!world || serial == 0 || serial != validatedRestoreSerial || serial != pendingRestoreSerial ||
             world->publication.Snapshot().publicationRevision != validatedPublicationRevision)
             std::terminate();
-        const auto restored = pendingSnapshot->World();
+        const auto &restored = pendingTick;
         workspace->AdoptRestoredOwner(world->native, pendingNative);
         world->native = pendingNative;
         world->InvalidateQueryEventCapabilities();
         world->queryEvents.events.SwapState(*stagedEvents);
         world->queryBatch.tick = 0;
         world->queryBatch.admissions = 0;
-        world->statistics.eventDepth = static_cast<std::uint32_t>(restored.publishedEvents.size());
+        world->statistics.eventDepth = restored.eventCount;
         world->statistics.maximumEventDepth = std::max(world->statistics.maximumEventDepth, world->statistics.eventDepth);
         ++world->statistics.completedTicks;
         world->publication.Commit(restored.completedTick, restored.appliedCommands,

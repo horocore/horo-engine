@@ -1,6 +1,8 @@
 #include "../../../../canonical/runtime/CanonicalPhysicsRuntimeInternal.h"
 #include "../CanonicalPhysicsStateConstructionExport.h"
 
+#include <type_traits>
+
 namespace Horo::Physics::Detail {
     namespace {
         Result<void> Endpoints(const CanonicalSceneConstraintRecord &record, const CanonicalPhysicsStateBindings &bindings,
@@ -29,13 +31,21 @@ namespace Horo::Physics::Detail {
             if (record.handle != binding.constraint || !record.constraint || rows.joints >= rows.storage.joints.size())
                 return Result<void>::Failure(MakeError(PhysicsErrors::CapabilityStale));
             PhysicsStateConstructionJoint out{.id = binding.id,
-                                              .parameters = record.descriptor.parameters,
                                               .collisionPolicy = record.collisionPolicy,
                                               .firstConstructorFrame = record.creation.firstFrame,
                                               .secondConstructorFrame = record.creation.secondFrame,
                                               .firstCom = {record.creation.first.centerOfMass, record.creation.first.rotation},
                                               .secondCom = {record.creation.second.centerOfMass, record.creation.second.rotation},
                                               .floatingPoint = record.creation.floatingPoint};
+            const bool supported = std::visit([&](const auto &parameters) {
+                if constexpr (std::is_assignable_v<decltype(out.parameters) &, decltype(parameters)>) {
+                    out.parameters = parameters;
+                    return true;
+                }
+                return false;
+            }, record.descriptor.parameters);
+            if (!supported)
+                return Result<void>::Failure(MakeError(PhysicsErrors::OperationUnsupported, "Joint is outside the snapshot grammar."));
             if (auto endpoints = Endpoints(record, bindings, out); endpoints.HasError())
                 return endpoints;
             rows.storage.joints[rows.joints++] = out;

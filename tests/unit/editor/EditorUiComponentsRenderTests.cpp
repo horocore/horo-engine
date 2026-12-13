@@ -19,6 +19,7 @@
 #include <fstream>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -289,6 +290,38 @@ TEST_CASE("Shared tooltip applies theme chrome and restores caller style", "[uni
     REQUIRE(snapshot.restoredBorderSize == Catch::Approx(snapshot.originalBorderSize));
 }
 
+TEST_CASE("Tooltips resolve label size inside a scaled heading with or without a font override",
+          "[unit][editor][gui][design-system][accessibility]") {
+    using namespace Horo::Editor;
+    ImGuiTestContext imgui{{640.0F, 480.0F}};
+    imgui.io->FontDefault = imgui.fonts.sans;
+    Theme::Apply(ImGui::GetStyle());
+    Theme::ApplyUiScale(GENERATE(75, 150), 1.0F);
+    const Theme::Fonts emptyFonts{};
+    const Theme::Fonts *fonts = nullptr;
+    SECTION("Implicit current font") {}
+    SECTION("No available font override") {
+        fonts = &emptyFonts;
+    }
+    SECTION("Explicit font override") {
+        imgui.fonts.sansCompact = imgui.io->Fonts->AddFontDefault();
+        REQUIRE(imgui.io->Fonts->Build());
+        fonts = &imgui.fonts;
+    }
+    RenderMetadataFrame([&] {
+        const Theme::ScopedTextStyle heading{imgui.fonts.sans, Theme::TextPx::Heading(), Theme::FontPx::Sans};
+        auto *const callerFont = ImGui::GetFont();
+        {
+            Ui::ScopedTooltip tooltip{fonts};
+            CHECK(ImGui::GetFont() == (fonts && fonts->sansCompact ? fonts->sansCompact : callerFont));
+            CHECK(ImGui::GetFontSize() == Catch::Approx(Theme::TextPx::Label()));
+            ImGui::TextUnformatted("Details");
+        }
+        CHECK(ImGui::GetFont() == callerFont);
+        CHECK(ImGui::GetFontSize() == Catch::Approx(Theme::TextPx::Heading()));
+    });
+}
+
 TEST_CASE("Generic card title actions invoke caller-owned callbacks", "[unit][editor][gui][design-system]") {
     using namespace Horo::Editor;
     using namespace Horo::Editor::Ui;
@@ -399,6 +432,56 @@ TEST_CASE("Side dock tabs preserve reference padding height and interaction", "[
 
     ClickImGuiItem(*imgui.io, sceneTabCenter, drawFrame);
     REQUIRE(activeTab == 1);
+}
+
+TEST_CASE("Side dock tabs expose localized selection and support keyboard activation", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    const std::array tabs{"Özellikler", "Sahne##2"};
+    int active = 0;
+    bool disabled = false;
+    bool sceneFocused = false;
+    const auto draw = [&] {
+        ImGui::SetNextWindowPos({0, 0}, ImGuiCond_Always);
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Keyboard dock");
+        ImGui::BeginDisabled(disabled);
+        active = Ui::DrawSideDockTabs(tabs, active, gui.fonts);
+        sceneFocused = ImGui::IsItemFocused();
+        ImGui::EndDisabled();
+        ImGui::End();
+    };
+    for (int frame = 0; frame < 3; ++frame)
+        RenderImGuiFrame(draw);
+    for (int attempt = 0; attempt < 2 && !sceneFocused; ++attempt)
+        PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    CHECK(sceneFocused);
+    const auto before = capture.Frame();
+    REQUIRE(before.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(before.controls.size() == tabs.size());
+    CHECK(before.controls[0].item != before.controls[1].item);
+    for (std::size_t i = 0; i < tabs.size(); ++i) {
+        CHECK(before.controls[i].role == UiAccessibilityRole::TabItem);
+        CHECK(before.Text(before.controls[i].name) == tabs[i]);
+        CHECK(before.controls[i].state.Has(UiAccessibilityStateFlag::Focusable));
+        CHECK(before.controls[i].state.Has(UiAccessibilityStateFlag::Selected) == (i == 0));
+        CHECK(before.controls[i].state.Has(UiAccessibilityStateFlag::Focused) == (i == 1));
+    }
+    REQUIRE(active == 0);
+    PressImGuiKey(*gui.io, ImGuiKey_Enter, draw);
+    REQUIRE(active == 1);
+    disabled = true;
+    RenderImGuiFrame(draw);
+    const auto after = capture.Frame();
+    REQUIRE(after.controls.size() == tabs.size());
+    CHECK_FALSE(after.controls[0].state.Has(UiAccessibilityStateFlag::Selected));
+    CHECK(after.controls[1].state.Has(UiAccessibilityStateFlag::Selected));
+    CHECK(after.controls[1].state.Has(UiAccessibilityStateFlag::Disabled));
+    CHECK_FALSE(after.controls[1].state.Has(UiAccessibilityStateFlag::Focusable));
 }
 
 TEST_CASE("Workspace popup rows keep the design-system menu geometry", "[unit][editor][gui][design-system]") {
@@ -923,6 +1006,93 @@ TEST_CASE("Document tabs reserve trailing close padding and distinguish focus fr
     CHECK(action == Ui::DocumentTabAction::Focus);
 }
 
+TEST_CASE("Document tab metadata separates resolved captions from the close action and private identities",
+          "[unit][editor][gui][source-tab][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    std::string rendered;
+    RenderMetadataFrame([&] {
+        ImGui::LogToBuffer();
+        static_cast<void>(Ui::DocumentTabButton("##pinned", "Viewport", "Unused", false, gui.fonts, false));
+        ImGui::SameLine();
+        ImGui::BeginDisabled();
+        const std::string title = "A##B.ui *";
+        const std::string close = "Kapat###sekme";
+        static_cast<void>(Ui::DocumentTabButton("private/root/document", title.c_str(), close.c_str(), true, gui.fonts));
+        ImGui::EndDisabled();
+        rendered = ImGui::GetCurrentContext()->LogBuffer.c_str();
+        ImGui::LogFinish();
+    });
+    CHECK(rendered.find("A##B.ui *") != std::string::npos);
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == 3);
+    CHECK(frame.missingNames == 0);
+    const auto &pinned = frame.controls[0];
+    const auto &body = frame.controls[1];
+    const auto &close = frame.controls[2];
+    CHECK(pinned.role == UiAccessibilityRole::TabItem);
+    CHECK(frame.Text(pinned.name) == "Viewport");
+    CHECK_FALSE(pinned.state.Has(UiAccessibilityStateFlag::Selected));
+    CHECK(body.role == UiAccessibilityRole::TabItem);
+    CHECK(frame.Text(body.name) == "A##B.ui *");
+    CHECK(body.state.Has(UiAccessibilityStateFlag::Selected));
+    CHECK(close.role == UiAccessibilityRole::Button);
+    CHECK(frame.Text(close.name) == "Kapat###sekme");
+    CHECK_FALSE(close.state.Has(UiAccessibilityStateFlag::Selected));
+    CHECK(body.item != close.item);
+    CHECK(body.bounds[2] <= close.bounds[0]);
+    CHECK(body.state.Has(UiAccessibilityStateFlag::Disabled));
+    CHECK(close.state.Has(UiAccessibilityStateFlag::Disabled));
+    CHECK(std::string_view(frame.text.data(), frame.text.size()).find("private/root") == std::string_view::npos);
+}
+
+TEST_CASE("Document tab metadata follows actual keyboard focus across caption changes",
+          "[unit][editor][gui][source-tab][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    bool selected = false;
+    auto action = Ui::DocumentTabAction::None;
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Document tab");
+        const auto result = Ui::DocumentTabButton("stable", selected ? "Main.ui *" : "Main.ui", "Close", selected, gui.fonts);
+        if (result != Ui::DocumentTabAction::None)
+            action = result;
+        ImGui::End();
+    };
+    for (int frame = 0; frame < 3; ++frame)
+        RenderImGuiFrame(draw);
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    const auto before = capture.Frame();
+    REQUIRE(before.controls.size() == 2);
+    const auto bodyId = before.controls[0].item;
+    const auto closeId = before.controls[1].item;
+    CHECK(before.controls[0].state.Has(UiAccessibilityStateFlag::Focused));
+    CHECK_FALSE(before.controls[1].state.Has(UiAccessibilityStateFlag::Focused));
+    PressImGuiKey(*gui.io, ImGuiKey_Enter, draw);
+    CHECK(action == Ui::DocumentTabAction::Focus);
+    selected = true;
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    const auto after = capture.Frame();
+    REQUIRE(after.controls.size() == 2);
+    CHECK(after.controls[0].item == bodyId);
+    CHECK(after.controls[1].item == closeId);
+    CHECK(after.Text(after.controls[0].name) == "Main.ui *");
+    CHECK(after.controls[0].state.Has(UiAccessibilityStateFlag::Selected));
+    CHECK_FALSE(after.controls[0].state.Has(UiAccessibilityStateFlag::Focused));
+    CHECK(after.controls[1].state.Has(UiAccessibilityStateFlag::Focused));
+    PressImGuiKey(*gui.io, ImGuiKey_Enter, draw);
+    CHECK(action == Ui::DocumentTabAction::Close);
+}
+
 TEST_CASE("Pinned Viewport and closable source tabs share height typography and active chrome",
           "[unit][editor][gui][design-system][source-tab]") {
     using namespace Horo::Editor;
@@ -1380,6 +1550,163 @@ TEST_CASE("Shared controls produce owned versioned observations without retainin
     CHECK(Metadata::EditorControlMetadataFrame{}.Text({.offset = 0, .size = 0}).empty());
 }
 
+TEST_CASE("Settings rows name dropdowns and toggles without changing their identities",
+          "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    const auto layout = GENERATE(Ui::SettingRowLayout::Columns, Ui::SettingRowLayout::Stacked);
+    const std::array items{"First", "Second"};
+    const Ui::ComboItemSource source{.label = [&items](const int index) { return items[index]; }};
+    int selected = 1;
+    bool enabled = true;
+    const auto draw = [&](const bool resolved) {
+        RenderMetadataFrame([&] {
+            std::string choice{"Dil##seçimi"}, model{"Yazı tipi###adı"}, toggle{"Izgara##görünümü"};
+            Ui::SettingRow(choice.c_str(), "Details", gui.fonts, [&] {
+                if (resolved)
+                    static_cast<void>(Ui::ComboControl(choice.c_str(), "##choice", &selected, items.data(), 2, gui.fonts));
+                else
+                    static_cast<void>(Ui::ComboControl("##choice", &selected, items.data(), 2, gui.fonts));
+            }, "language-row", layout);
+            Ui::SettingRow(model.c_str(), "", gui.fonts, [&] {
+                if (resolved)
+                    static_cast<void>(Ui::ComboControl(model.c_str(), "Font##id", &selected, 2, source, gui.fonts));
+                else
+                    static_cast<void>(Ui::ComboControl("Font##id", &selected, 2, source, gui.fonts));
+            }, "font-row", layout);
+            Ui::SettingRow(toggle.c_str(), nullptr, gui.fonts, [&] {
+                if (resolved)
+                    static_cast<void>(Ui::ToggleControl(toggle.c_str(), "Grid###id", &enabled, gui.fonts, false));
+                else
+                    static_cast<void>(Ui::ToggleControl("Grid###id", &enabled, gui.fonts, false));
+            }, "grid-row", layout);
+        });
+    };
+    draw(false);
+    const auto raw = capture.Frame();
+    REQUIRE(raw.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(raw.controls.size() == 3);
+    CHECK(raw.missingNames == 1);
+    CHECK(raw.Text(raw.controls[1].name) == "Font");
+    CHECK(raw.Text(raw.controls[2].name) == "Grid");
+    const auto ids = std::array{raw.controls[0].item, raw.controls[1].item, raw.controls[2].item};
+    draw(true);
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == ids.size());
+    CHECK(frame.missingNames == 0);
+    for (std::size_t i = 0; i < ids.size(); ++i)
+        CHECK(frame.controls[i].item == ids[i]);
+    CHECK(frame.Text(frame.controls[0].name) == "Dil##seçimi");
+    CHECK(frame.Text(frame.controls[1].name) == "Yazı tipi###adı");
+    CHECK(frame.Text(frame.controls[2].name) == "Izgara##görünümü");
+    CHECK(frame.controls[0].role == UiAccessibilityRole::List);
+    CHECK(frame.controls[1].value.integer == selected);
+    CHECK(frame.controls[2].role == UiAccessibilityRole::Toggle);
+    CHECK(frame.controls[2].state.Has(UiAccessibilityStateFlag::Checked));
+    CHECK(frame.controls[2].value.boolean == enabled);
+}
+
+TEST_CASE("Settings text fields copy visible names while keeping hidden identities and private values",
+          "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    const auto layout = GENERATE(Ui::SettingRowLayout::Columns, Ui::SettingRowLayout::Stacked);
+    std::string path{"private/theme.json"};
+    char scene[64]{"private/main.scene"};
+    const auto draw = [&](const bool resolved) {
+        RenderMetadataFrame([&] {
+            const std::string themeLabel{"Özel##tema"}, sceneLabel{"Sahne###adı"};
+            Ui::SettingRow(themeLabel.c_str(), "", gui.fonts, [&] {
+                const Ui::InputTextOptions options{.error = true, .hint = "placeholder"};
+                if (resolved)
+                    static_cast<void>(Ui::InputTextControl(themeLabel.c_str(), "##custom-theme", path, 128, gui.fonts, options));
+                else
+                    static_cast<void>(Ui::InputTextControl("##custom-theme", path, 128, gui.fonts, options));
+            }, "theme-row", layout);
+            Ui::SettingRow(sceneLabel.c_str(), "", gui.fonts, [&] {
+                if (resolved)
+                    static_cast<void>(Ui::InputTextControl(sceneLabel.c_str(), "##default-scene", scene, sizeof(scene), gui.fonts));
+                else
+                    static_cast<void>(Ui::InputTextControl("##default-scene", scene, sizeof(scene), gui.fonts));
+            }, "scene-row", layout);
+        });
+    };
+    draw(false);
+    const auto raw = capture.Frame();
+    REQUIRE(raw.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(raw.controls.size() == 2);
+    CHECK(raw.missingNames == 2);
+    const std::array ids{raw.controls[0].item, raw.controls[1].item};
+    draw(true);
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == ids.size());
+    CHECK(frame.missingNames == 0);
+    CHECK(frame.Text(frame.controls[0].name) == "Özel##tema");
+    CHECK(frame.Text(frame.controls[1].name) == "Sahne###adı");
+    CHECK(frame.controls[0].state.Has(UiAccessibilityStateFlag::Invalid));
+    CHECK_FALSE(frame.controls[1].state.Has(UiAccessibilityStateFlag::Invalid));
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        const auto &field = frame.controls[i];
+        CHECK(field.item == ids[i]);
+        CHECK(field.role == UiAccessibilityRole::TextField);
+        CHECK(field.state.Has(UiAccessibilityStateFlag::Editable));
+        CHECK(field.valueRedacted);
+        CHECK(field.value.kind == UiAccessibilityValueKind::None);
+    }
+    const std::string_view text{frame.text.data(), frame.text.size()};
+    CHECK(text.find("private/") == std::string_view::npos);
+    CHECK(text.find("placeholder") == std::string_view::npos);
+}
+
+TEST_CASE("Shared controls require meaningful accessible names after framework suffix removal",
+          "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    RenderMetadataFrame([] {
+        static_cast<void>(Ui::Button({.label = "  ##first"}));
+        static_cast<void>(Ui::Button({.label = "\u00A0\u3000###second"}));
+        static_cast<void>(Ui::IconButton({.id = "blank", .tooltip = "\u2068\u200B\u2069"}));
+        static_cast<void>(Ui::Button({.label = "\u2068Aç\u2069##valid"}));
+    });
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == 4);
+    CHECK(frame.missingNames == 3);
+    for (std::size_t index = 0; index < 3; ++index)
+        CHECK(frame.Text(frame.controls[index].name).empty());
+    CHECK(frame.Text(frame.controls[3].name) == "\u2068Aç\u2069");
+}
+
+TEST_CASE("Invalid control metadata text rejects the frame without inspecting redacted fields",
+          "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    const bool malformedLabel = GENERATE(false, true);
+    RenderMetadataFrame([&] {
+        static_cast<void>(Ui::Button({.label = "First"}));
+        static_cast<void>(ImGui::Button("Second"));
+        Metadata::ObserveEditorControl(UiAccessibilityRole::TextField, malformedLabel ? "A\xFF" : "Valid", {},
+                                       {.kind = UiAccessibilityValueKind::Text, .text = {"\xFF", UiAccessibilityTextSource::UserContent}},
+                                       malformedLabel);
+    });
+    CHECK(capture.Frame().status == Metadata::EditorControlMetadataStatus::InvalidInput);
+    CHECK(capture.Frame().controls.empty());
+    CHECK(capture.Frame().text.empty());
+}
+
 TEST_CASE("Metadata redaction and focus observation cannot be overridden by caller supplied facts and allocate no storage",
           "[unit][editor][gui][accessibility][metadata][allocation]") {
     using namespace Horo::Editor;
@@ -1543,6 +1870,177 @@ TEST_CASE("Shared text links expose their rendered names and activate through ac
     CHECK(activations == 1);
 }
 
+TEST_CASE("Shared toggles publish their checked value on keyboard and pointer activation",
+          "[unit][editor][gui][input][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    bool enabled = false;
+    bool disabled = false;
+    int activations = 0;
+    ImVec2 position;
+    const auto draw = [&] {
+        ImGui::SetNextWindowPos({0, 0}, ImGuiCond_Always);
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Keyboard toggle");
+        ImGui::BeginDisabled(disabled);
+        position = ImGui::GetCursorScreenPos();
+        activations += Ui::ToggleControl("Grid###grid", &enabled, gui.fonts, true);
+        ImGui::EndDisabled();
+        ImGui::Button("Neighbor");
+        ImGui::End();
+    };
+    const auto check = [&](const bool expected, const int count) {
+        const auto frame = capture.Frame();
+        REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+        REQUIRE(frame.controls.size() == 1);
+        const auto &toggle = frame.controls.front();
+        CHECK(toggle.role == UiAccessibilityRole::Toggle);
+        CHECK(toggle.state.Has(UiAccessibilityStateFlag::Checked) == expected);
+        CHECK(toggle.value.kind == UiAccessibilityValueKind::Boolean);
+        CHECK(toggle.value.boolean == expected);
+        CHECK(enabled == expected);
+        CHECK(activations == count);
+    };
+    for (int frame = 0; frame < 3; ++frame)
+        RenderImGuiFrame(draw);
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    check(false, 0);
+    CHECK(capture.Frame().controls.front().state.Has(UiAccessibilityStateFlag::Focusable));
+    CHECK(capture.Frame().controls.front().state.Has(UiAccessibilityStateFlag::Focused));
+    gui.io->AddKeyEvent(ImGuiKey_Space, true);
+    RenderImGuiFrame(draw);
+    check(true, 1);
+    gui.io->AddKeyEvent(ImGuiKey_Space, false);
+    RenderImGuiFrame(draw);
+    check(true, 1);
+    PressImGuiKey(*gui.io, ImGuiKey_Enter, draw);
+    check(false, 2);
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    CHECK_FALSE(capture.Frame().controls.front().state.Has(UiAccessibilityStateFlag::Focused));
+
+    const ImVec2 target{position.x + 8, position.y + 8};
+    gui.io->AddMousePosEvent(target.x, target.y);
+    RenderImGuiFrame(draw);
+    gui.io->AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    RenderImGuiFrame(draw);
+    check(true, 3);
+    gui.io->AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    RenderImGuiFrame(draw);
+    check(true, 3);
+    disabled = true;
+    ClickImGuiItem(*gui.io, target, draw);
+    check(true, 3);
+}
+
+TEST_CASE("Integer sliders expose the focused localized name and the current keyboard value",
+          "[unit][editor][gui][input][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    int value = 75;
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Keyboard slider");
+        const std::string label = "Ölçek##literal";
+        Ui::SliderIntControl(label.c_str(), "##scale", &value, 75, 135, Ui::SliderValueFormat::Percent, gui.fonts, 25);
+        ImGui::SameLine();
+        ImGui::Button("Neighbor");
+        ImGui::End();
+    };
+    for (int frame = 0; frame < 3; ++frame)
+        RenderImGuiFrame(draw);
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    const auto check = [&](const int expected) {
+        const auto frame = capture.Frame();
+        REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+        REQUIRE(frame.controls.size() == 1);
+        const auto &slider = frame.controls.front();
+        CHECK(frame.Text(slider.name) == "Ölçek##literal");
+        CHECK(slider.role == UiAccessibilityRole::Slider);
+        CHECK(slider.state.Has(UiAccessibilityStateFlag::Focused));
+        CHECK(slider.state.Has(UiAccessibilityStateFlag::Focusable));
+        CHECK(slider.value.kind == UiAccessibilityValueKind::Integer);
+        CHECK(slider.value.integer == expected);
+        CHECK(value == expected);
+    };
+    check(75);
+    PressImGuiKey(*gui.io, ImGuiKey_RightArrow, draw);
+    check(100);
+    PressImGuiKey(*gui.io, ImGuiKey_Enter, draw);
+    check(100);
+    PressImGuiKey(*gui.io, ImGuiKey_RightArrow, draw);
+    PressImGuiKey(*gui.io, ImGuiKey_RightArrow, draw);
+    check(135);
+    PressImGuiKey(*gui.io, ImGuiKey_LeftArrow, draw);
+    check(125);
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    CHECK_FALSE(capture.Frame().controls.front().state.Has(UiAccessibilityStateFlag::Focused));
+}
+
+TEST_CASE("Integer sliders bound pointer steps and respect disabled or malformed ranges",
+          "[unit][editor][gui][input][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    int value = 7;
+    int minimum = std::numeric_limits<int>::min();
+    int maximum = std::numeric_limits<int>::max();
+    int step = 1;
+    bool disabled = false;
+    SECTION("Full signed domain") {}
+    SECTION("Inherited disablement") {
+        disabled = true;
+    }
+    SECTION("Invalid increments") {
+        step = GENERATE(0, -1);
+    }
+    SECTION("Empty or inverted bounds") {
+        minimum = 7;
+        maximum = GENERATE(7, 5);
+    }
+    const auto draw = [&] {
+        ImGui::SetNextWindowPos({0, 0}, ImGuiCond_Always);
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Pointer slider");
+        ImGui::BeginDisabled(disabled);
+        Ui::SliderIntControl("Offset###id", &value, minimum, maximum, Ui::SliderValueFormat::Integer, gui.fonts, step);
+        ImGui::EndDisabled();
+        ImGui::End();
+    };
+    RenderImGuiFrame(draw);
+    auto frame = capture.Frame();
+    REQUIRE(frame.controls.size() == 1);
+    const auto &slider = frame.controls.front();
+    const bool enabled = !disabled && step > 0 && minimum < maximum;
+    CHECK(frame.Text(slider.name) == "Offset");
+    CHECK(slider.state.Has(UiAccessibilityStateFlag::Disabled) == !enabled);
+    CHECK(slider.state.Has(UiAccessibilityStateFlag::Focusable) == enabled);
+    const auto bounds = slider.bounds;
+    ClickImGuiItem(*gui.io, {bounds[0], (bounds[1] + bounds[3]) * 0.5F}, draw);
+    CHECK(value == (enabled ? minimum : 7));
+    if (enabled) {
+        PressImGuiKey(*gui.io, ImGuiKey_LeftArrow, draw);
+        CHECK(value == minimum);
+        value = maximum;
+        PressImGuiKey(*gui.io, ImGuiKey_RightArrow, draw);
+        CHECK(value == maximum);
+        PressImGuiKey(*gui.io, ImGuiKey_LeftArrow, draw);
+        CHECK(value == maximum - 1);
+    }
+    REQUIRE(capture.Frame().controls.size() == 1);
+    CHECK(capture.Frame().controls.front().value.integer == value);
+}
+
 TEST_CASE("Inspector property metadata uses visible names and typed values", "[unit][editor][gui][accessibility][metadata]") {
     using namespace Horo::Editor;
     using namespace Horo::Runtime::Ui;
@@ -1571,6 +2069,92 @@ TEST_CASE("Inspector property metadata uses visible names and typed values", "[u
     CHECK(field.state.Has(UiAccessibilityStateFlag::Invalid));
     CHECK(field.value.kind == UiAccessibilityValueKind::Number);
     CHECK(field.value.number == 0.5);
+}
+
+TEST_CASE("Vector inspector metadata distinguishes axes and omits mixed numbers", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    std::array values{1.25F, 2.0F, -3.0F};
+    RenderMetadataFrame([&] {
+        static_cast<void>(Ui::DrawFloat3PropRow("Position##literal", "##position", values, gui.fonts, 0.1F, {false, true, false}));
+        static_cast<void>(Ui::DrawFloat3PropRow("", "##rotation", values, gui.fonts));
+    });
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == 6);
+    const auto fields = frame.controls;
+    CHECK(frame.Text(fields[0].name) == "Position##literal X");
+    CHECK(frame.Text(fields[1].name) == "Position##literal Y");
+    CHECK(frame.Text(fields[2].name) == "Position##literal Z");
+    CHECK(fields[0].value.kind == UiAccessibilityValueKind::Number);
+    CHECK(fields[0].value.number == 1.25);
+    CHECK(fields[1].value.kind == UiAccessibilityValueKind::None);
+    CHECK(fields[2].value.number == -3.0);
+    CHECK(frame.Text(fields[3].name) == "X");
+    CHECK(frame.Text(fields[4].name) == "Y");
+    CHECK(fields[4].value.number == 2.0);
+    CHECK(frame.Text(fields[5].name) == "Z");
+    for (const auto &field : fields) {
+        CHECK(field.role == UiAccessibilityRole::TextField);
+        CHECK(field.state.Has(UiAccessibilityStateFlag::Editable));
+    }
+
+    const std::string fullLabel(Metadata::EditorControlMetadataCapture::MaximumFieldBytes, 'x');
+    RenderMetadataFrame([&] {
+        static_cast<void>(Ui::DrawFloat3PropRow(fullLabel.c_str(), "##oversized", values, gui.fonts));
+    });
+    CHECK(capture.Frame().status == Metadata::EditorControlMetadataStatus::CapacityExceeded);
+    CHECK(capture.Frame().controls.empty());
+}
+
+TEST_CASE("Integer property metadata preserves exact signed and unsigned boundaries", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    auto density = std::numeric_limits<std::int32_t>::min();
+    std::uint64_t limit = std::numeric_limits<std::int64_t>::max();
+    auto maximum = std::numeric_limits<std::uint64_t>::max();
+    RenderMetadataFrame([&] {
+        static_cast<void>(Ui::DrawIntegerPropRow("Density##literal", "##density", density, gui.fonts));
+        static_cast<void>(Ui::DrawUnsignedPropRow("Limit", "##limit", limit, gui.fonts));
+        ImGui::BeginDisabled();
+        static_cast<void>(Ui::DrawUnsignedPropRow("Maximum", "##maximum", maximum, gui.fonts, true));
+        ImGui::EndDisabled();
+    });
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == 3);
+    const auto &field = frame.controls[0];
+    CHECK(frame.Text(field.name) == "Density##literal");
+    CHECK(field.role == UiAccessibilityRole::TextField);
+    CHECK(field.state.Has(UiAccessibilityStateFlag::Editable));
+    CHECK_FALSE(field.state.Has(UiAccessibilityStateFlag::Invalid));
+    CHECK(field.value.kind == UiAccessibilityValueKind::Integer);
+    CHECK(field.value.integer == density);
+    CHECK(frame.controls[1].value.kind == UiAccessibilityValueKind::Integer);
+    CHECK(frame.controls[1].value.integer == std::numeric_limits<std::int64_t>::max());
+    const auto &wide = frame.controls[2];
+    CHECK(frame.Text(wide.name) == "Maximum");
+    CHECK(wide.state.Has(UiAccessibilityStateFlag::Disabled));
+    CHECK(wide.state.Has(UiAccessibilityStateFlag::Invalid));
+    CHECK(wide.value.kind == UiAccessibilityValueKind::Text);
+    CHECK(wide.value.text.source == UiAccessibilityTextSource::UserContent);
+    CHECK(frame.Text(wide.value.text) == "18446744073709551615");
+
+    maximum = 42;
+    RenderMetadataFrame([&] {
+        static_cast<void>(Ui::DrawUnsignedPropRow("Maximum", "##maximum", maximum, gui.fonts));
+    });
+    const auto updated = capture.Frame();
+    REQUIRE(updated.controls.size() == 1);
+    CHECK(updated.controls.front().value.kind == UiAccessibilityValueKind::Integer);
+    CHECK(updated.controls.front().value.integer == 42);
+    CHECK_FALSE(updated.controls.front().state.Has(UiAccessibilityStateFlag::Invalid));
 }
 
 TEST_CASE("Disabled shared links and selected theme chips retain actual metadata without enabling activation",
@@ -1605,4 +2189,298 @@ TEST_CASE("Disabled shared links and selected theme chips retain actual metadata
     CHECK(frame.Text(frame.controls[1].name) == "Selected");
     CHECK(frame.controls[1].role == UiAccessibilityRole::Button);
     CHECK(frame.controls[1].state.Has(UiAccessibilityStateFlag::Selected));
+}
+
+TEST_CASE("Color swatches open by keyboard with localized names and redacted drafts", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    std::string draft{"#DA11A5"};
+    bool opened = false;
+    bool changed = false;
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({540, 420});
+        ImGui::Begin("Color test");
+        changed |= Ui::ColorHexControl("Renk##1", "##hidden-color", draft, 16, gui.fonts);
+        ImGui::PushID("##hidden-color");
+        opened = ImGui::IsPopupOpen("picker");
+        ImGui::PopID();
+        ImGui::End();
+    };
+    for (int frame = 0; frame < 3; ++frame)
+        RenderImGuiFrame(draw);
+    const auto observed = capture.Frame();
+    REQUIRE(observed.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(observed.controls.size() == 2);
+    const auto &button = observed.controls.front();
+    const auto &field = observed.controls.back();
+    CHECK(button.item != field.item);
+    CHECK(button.role == UiAccessibilityRole::Button);
+    CHECK(button.state.Has(UiAccessibilityStateFlag::Focusable));
+    CHECK(observed.Text(button.name) == "Renk##1");
+    CHECK(field.role == UiAccessibilityRole::TextField);
+    CHECK(observed.Text(field.name) == "Renk##1");
+    CHECK(field.valueRedacted);
+    CHECK(field.value.kind == UiAccessibilityValueKind::None);
+    CHECK_FALSE(opened);
+    const auto swatch = button.item;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+        if (gui.context->NavId == swatch)
+            break;
+    }
+    REQUIRE(gui.context->NavId == swatch);
+    PressImGuiKey(*gui.io, ImGuiKey_Enter, draw);
+    CHECK(opened);
+    CHECK_FALSE(changed);
+    CHECK(draft == "#DA11A5");
+}
+
+TEST_CASE("Integer controls expose the editable field and real step buttons", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    int value = -8;
+    const bool steps = GENERATE(true, false);
+    std::array<ImGuiID, 3> ids{};
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Integer controls");
+        ids[0] = ImGui::GetID("##clients");
+        ImGui::PushID("##clients");
+        ids[1] = ImGui::GetID("-");
+        ids[2] = ImGui::GetID("+");
+        ImGui::PopID();
+        Ui::InputIntControl("##clients", &value, gui.fonts, steps);
+        ImGui::End();
+    };
+    RenderImGuiFrame(draw);
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == (steps ? 3 : 1));
+    CHECK(frame.missingNames == 1);
+    const auto &field = frame.controls.front();
+    CHECK(field.item == ids[0]);
+    CHECK(field.role == UiAccessibilityRole::TextField);
+    CHECK(field.state.Has(UiAccessibilityStateFlag::Editable));
+    CHECK(field.value.kind == UiAccessibilityValueKind::Integer);
+    CHECK(field.value.integer == value);
+    if (steps) {
+        for (std::size_t i = 1; i < ids.size(); ++i) {
+            CHECK(frame.controls[i].item == ids[i]);
+            CHECK(frame.controls[i].role == UiAccessibilityRole::Button);
+            CHECK(frame.Text(frame.controls[i].name) == (i == 1 ? "-" : "+"));
+            CHECK(frame.controls[i - 1].bounds[2] <= frame.controls[i].bounds[0]);
+        }
+        const auto bounds = frame.controls.back().bounds;
+        ClickImGuiItem(*gui.io, {(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2}, draw);
+        CHECK(value == -7);
+        REQUIRE(capture.Frame().controls.size() == 3);
+        CHECK(capture.Frame().controls.front().value.integer == value);
+    }
+    RenderMetadataFrame([&] {
+        const std::string label{"İstemci##sayısı"};
+        Ui::SettingRow(label.c_str(), "", gui.fonts, [&] {
+            ImGui::BeginDisabled();
+            Ui::InputIntControl(label.c_str(), "##clients", &value, gui.fonts, steps);
+            ImGui::EndDisabled();
+        });
+    });
+    const auto resolved = capture.Frame();
+    REQUIRE(resolved.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(resolved.controls.size() == (steps ? 3 : 1));
+    CHECK(resolved.missingNames == 0);
+    CHECK(resolved.Text(resolved.controls.front().name) == "İstemci##sayısı");
+    for (const auto &control : resolved.controls)
+        CHECK(control.state.Has(UiAccessibilityStateFlag::Disabled));
+}
+
+TEST_CASE("Float settings capture exact model values and both native step sizes", "[unit][editor][gui][accessibility][metadata]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    float value = 3.125F;
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Float controls");
+        Ui::InputFloatControl("Distance##field", &value, gui.fonts);
+        ImGui::End();
+    };
+    RenderImGuiFrame(draw);
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == 3);
+    const auto &field = frame.controls.front();
+    CHECK(frame.Text(field.name) == "Distance");
+    CHECK(field.role == UiAccessibilityRole::TextField);
+    CHECK(field.state.Has(UiAccessibilityStateFlag::Editable));
+    CHECK(field.value.kind == UiAccessibilityValueKind::Number);
+    CHECK(field.value.number == value);
+    const auto click = [&](const std::size_t index, const float expected) {
+        const auto button = capture.Frame().controls[index];
+        CHECK(button.role == UiAccessibilityRole::Button);
+        const auto &bounds = button.bounds;
+        ClickImGuiItem(*gui.io, {(bounds[0] + bounds[2]) / 2, (bounds[1] + bounds[3]) / 2}, draw);
+        CHECK(value == expected);
+        REQUIRE(capture.Frame().controls.size() == 3);
+        CHECK(capture.Frame().controls.front().value.number == value);
+    };
+    click(2, value + 0.1F);
+    gui.io->AddKeyEvent(ImGuiMod_Ctrl, true);
+    click(1, value - 1.0F);
+
+    value = std::numeric_limits<float>::quiet_NaN();
+    RenderMetadataFrame([&] {
+        const std::string label{"Eşik##ms"};
+        Ui::SettingRow(label.c_str(), "", gui.fonts, [&] {
+            Ui::InputFloatControl(label.c_str(), "##stutter", &value, gui.fonts);
+        });
+    });
+    const auto resolved = capture.Frame();
+    REQUIRE(resolved.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(resolved.controls.size() == 3);
+    CHECK(resolved.Text(resolved.controls.front().name) == "Eşik##ms");
+    CHECK(resolved.controls.front().value.kind == UiAccessibilityValueKind::None);
+}
+
+TEST_CASE("Completed control metadata reports only the final focus after a pointer transfer",
+          "[unit][editor][gui][accessibility][metadata][focus]") {
+    using namespace Horo::Editor;
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    gui.io->ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    const bool observedTarget = GENERATE(true, false);
+    ImVec2 target{};
+    const auto draw = [&] {
+        ImGui::SetNextWindowSize({600, 450}, ImGuiCond_Always);
+        ImGui::Begin("Focus transfer");
+        static_cast<void>(Ui::Button({.label = "First"}));
+        if (observedTarget)
+            static_cast<void>(Ui::Button({.label = "Next"}));
+        else
+            static_cast<void>(ImGui::Button("Next"));
+        target = GImGui->LastItemData.Rect.GetCenter();
+        ImGui::End();
+    };
+    for (int frame = 0; frame < 3; ++frame)
+        RenderImGuiFrame(draw);
+    PressImGuiKey(*gui.io, ImGuiKey_Tab, draw);
+    REQUIRE(capture.Frame().controls.size() == (observedTarget ? 2 : 1));
+    REQUIRE(capture.Frame().controls.front().state.Has(UiAccessibilityStateFlag::Focused));
+
+    gui.io->AddMousePosEvent(target.x, target.y);
+    RenderImGuiFrame(draw);
+    gui.io->AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    RenderImGuiFrame(draw);
+    const auto frame = capture.Frame();
+    REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+    REQUIRE(frame.controls.size() == (observedTarget ? 2 : 1));
+    REQUIRE(gui.context->NavId != frame.controls.front().item);
+    CHECK_FALSE(frame.controls.front().state.Has(UiAccessibilityStateFlag::Focused));
+    if (observedTarget) {
+        REQUIRE(gui.context->NavId == frame.controls.back().item);
+        CHECK(frame.controls.back().state.Has(UiAccessibilityStateFlag::Focused));
+    }
+}
+
+TEST_CASE("Focused value changes compare the active scalar or copied text across consecutive captures",
+          "[unit][editor][gui][accessibility][metadata][focus]") {
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    const auto kind = GENERATE(UiAccessibilityValueKind::Boolean, UiAccessibilityValueKind::Integer, UiAccessibilityValueKind::Number,
+                               UiAccessibilityValueKind::Text);
+    const auto draw = [&](const char *prefix, const bool changed, const int inactive) {
+        RenderMetadataFrame([&] {
+            static_cast<void>(ImGui::Button("Before"));
+            Metadata::ObserveEditorControl(UiAccessibilityRole::Button, prefix);
+            static_cast<void>(ImGui::Button("Field"));
+            ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+            const std::string text = changed ? "blue" : "grey";
+            Metadata::ObserveEditorControl(UiAccessibilityRole::TextField, "Field", {},
+                                           {.kind = kind,
+                                            .boolean = kind == UiAccessibilityValueKind::Boolean ? changed : inactive != 0,
+                                            .integer = kind == UiAccessibilityValueKind::Integer ? INT64_MAX - changed : inactive,
+                                            .number = kind == UiAccessibilityValueKind::Number ? 0.125 + changed : inactive * 1.0,
+                                            .text = {text, UiAccessibilityTextSource::UserContent}});
+        });
+        const auto frame = capture.Frame();
+        REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::Complete);
+        REQUIRE(frame.controls.size() == 2);
+        REQUIRE(frame.controls.back().state.Has(UiAccessibilityStateFlag::Focused));
+        return frame.focusedValueChanged;
+    };
+    CHECK_FALSE(draw("Short", false, 0));
+    CHECK_FALSE(draw("A longer label moves the text offset", false, 1));
+    CHECK(draw("A longer label moves the text offset", true, 1));
+    CHECK_FALSE(draw("Short", true, 0));
+    CHECK(draw("Short", false, 0));
+}
+
+TEST_CASE("Focused value changes do not cross privacy, visibility, identity or capture boundaries",
+          "[unit][editor][gui][accessibility][metadata][focus]") {
+    using namespace Horo::Runtime::Ui;
+    ImGuiTestContext gui{{800, 500}};
+    Metadata::EditorControlMetadataCapture capture;
+    REQUIRE(capture.Bind(gui.context));
+    int value{};
+    bool hidden{}, redacted{}, duplicate{};
+    const char *id = "Field";
+    auto role = UiAccessibilityRole::TextField;
+    const auto draw = [&] {
+        RenderMetadataFrame([&] {
+            if (hidden)
+                ImGui::PushClipRect({0, 0}, {1, 1}, true);
+            static_cast<void>(ImGui::Button(id));
+            ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+            Metadata::ObserveEditorControl(role, "Field", {}, {.kind = UiAccessibilityValueKind::Integer, .integer = ++value}, redacted);
+            if (duplicate)
+                Metadata::ObserveEditorControl(role, "Field");
+            if (hidden)
+                ImGui::PopClipRect();
+        });
+        const auto frame = capture.Frame();
+        if (duplicate)
+            REQUIRE(frame.status == Metadata::EditorControlMetadataStatus::InvalidInput);
+        else {
+            REQUIRE(frame.controls.size() == 1);
+            REQUIRE(frame.controls.front().clipped == hidden);
+        }
+        return frame.focusedValueChanged;
+    };
+    CHECK_FALSE(draw());
+    CHECK(draw());
+    redacted = true;
+    CHECK_FALSE(draw());
+    CHECK_FALSE(draw());
+    redacted = false;
+    CHECK_FALSE(draw());
+    hidden = true;
+    CHECK_FALSE(draw());
+    hidden = false;
+    CHECK_FALSE(draw());
+    role = UiAccessibilityRole::Slider;
+    CHECK_FALSE(draw());
+    id = "Other";
+    CHECK_FALSE(draw());
+    CHECK(draw());
+    duplicate = true;
+    CHECK_FALSE(draw());
+    duplicate = false;
+    CHECK_FALSE(draw());
+    CHECK(draw());
+    capture.Unbind();
+    REQUIRE(capture.Bind(gui.context));
+    CHECK_FALSE(draw());
+    CHECK(draw());
 }

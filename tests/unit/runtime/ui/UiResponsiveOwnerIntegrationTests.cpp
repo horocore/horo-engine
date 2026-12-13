@@ -92,6 +92,50 @@ namespace {
     }
 }  // namespace
 
+TEST_CASE("Coalesced viewport updates cannot roll back accessible control target authority",
+          "[runtime_ui][responsive][integration][accessibility]") {
+    HostFixture fixture;
+    auto &participant = *fixture.participant;
+    auto viewport = Config().viewport;
+    viewport.content.extent = viewport.constraints.maximum = {4096, 4096};
+    viewport.policy = Revision<UiLayoutPolicyRevision>(3);
+    viewport.minimumControlTargetDips = 24;
+    REQUIRE(participant.SetViewport(viewport).HasValue());
+    const auto secondary = participant.Attach({ReloadTests::Owner(), 21, 1}, viewport);
+    REQUIRE(secondary.HasValue());
+    const auto reject = [&](const UiAnimationViewport &replacement) {
+        const auto primary = participant.SetViewport(replacement);
+        const auto attachment = participant.UpdateAttachment(secondary.Value(), replacement);
+        CHECK(primary.HasError());
+        CHECK(attachment.HasError());
+        if (primary.HasError())
+            CHECK(primary.ErrorValue().code.Value() == UiErrors::PresentationProfileSourceStale.code.Value());
+        if (attachment.HasError())
+            CHECK(attachment.ErrorValue().code.Value() == UiErrors::PresentationProfileSourceStale.code.Value());
+    };
+    auto older = viewport;
+    older.policy = Revision<UiLayoutPolicyRevision>(2);
+    reject(older);
+    auto reset = viewport;
+    reset.minimumControlTargetDips = 0;
+    reject(reset);
+
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    const auto frame = Frame(participant);
+    const auto control = frame.Controls().front().source.element;
+    const auto minimum = 24 * UiScalarUnitsPerDip;
+    REQUIRE(frame.Attachments().size() == 1);
+    CHECK(frame.Layout().Get(control).Value().measurement.desired.width >= minimum);
+    CHECK(frame.Attachments().front().layout->Get(control).Value().measurement.desired.width >= minimum);
+    reset.policy = Revision<UiLayoutPolicyRevision>(4);
+    CHECK(participant.SetViewport(reset).HasValue());
+    CHECK(participant.UpdateAttachment(secondary.Value(), reset).HasValue());
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    const auto restored = Frame(participant);
+    CHECK(restored.Layout().Get(control).Value().measurement.desired.width < minimum);
+    CHECK(restored.Attachments().front().layout->Get(control).Value().measurement.desired.width < minimum);
+}
+
 TEST_CASE("Actual owner selects durable alternatives per attachment before computed bound dimensions",
           "[runtime_ui][responsive][integration]") {
     HostOptions options;

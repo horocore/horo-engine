@@ -55,8 +55,9 @@ namespace Horo::Extensions {
         CHECK(state.selected == 2);
         CHECK_FALSE(UpdateEditorUiPlot(plot, state, EditorUiPlotInput::Activate, 0, false, theme, 0.1F));
         CHECK(UpdateEditorUiPlot(plot, state, EditorUiPlotInput::Activate, 0, true, theme, 0.1F));
+        theme.motion.instantSeconds = 0.05F;
         theme.accessibility.reduceMotion = true;
-        CHECK_FALSE(UpdateEditorUiPlot(plot, state, EditorUiPlotInput::None, 0, false, theme, 0.1F));
+        CHECK_FALSE(UpdateEditorUiPlot(plot, state, EditorUiPlotInput::None, 0, false, theme, 0.0F));
         CHECK(state.emphasis == 0);
         plot.base.enabled = false;
         CHECK_FALSE(UpdateEditorUiPlot(plot, state, EditorUiPlotInput::Activate, 0, true, theme, 0.1F));
@@ -116,6 +117,7 @@ namespace Horo::Extensions {
         REQUIRE(proposed);
         CHECK(*proposed == 75.0);
         CHECK(std::get<double>(number.value) == 25.0);
+        theme.motion.instantSeconds = 0.05F;
         theme.accessibility.reduceMotion = true;
         CHECK_FALSE(UpdateEditorUiScalar(number, state, EditorUiScalarInput::Begin, .5, true, theme, .001F));
         CHECK(state.emphasis == 1.0F);

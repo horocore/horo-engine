@@ -31,9 +31,10 @@ namespace Horo::Render::Detail {
             return true;
         }
 
-        [[nodiscard]] bool IsEligible(const VulkanAdapterCandidate &candidate, const bool requirePresentation) {
+        [[nodiscard]] bool IsEligible(const VulkanAdapterCandidate &candidate, const bool requirePresentation, VulkanExecutionRoute route) {
             return candidate.standardApiVariant && !candidate.portabilitySubset && candidate.driverAllowed && candidate.hostAllowed &&
-                   VulkanSupportsVersion(candidate.apiVersion) && candidate.requiredFeatures.AreAvailable() &&
+                   VulkanSupportsVersion(candidate.apiVersion, route) && candidate.requiredFeatures.AreAvailable() &&
+                   (route != VulkanExecutionRoute::ShaderFree12Khr || HasShaderFreeVulkanExtensions(candidate.deviceExtensions)) &&
                    HasGraphicsQueue(candidate) &&
                    (!requirePresentation ||
                     (VulkanContains(candidate.deviceExtensions, SwapchainExtension) && candidate.swapchainMaintenance &&
@@ -42,13 +43,15 @@ namespace Horo::Render::Detail {
         }
 
         [[nodiscard]] const ErrorCodeDescriptor &RejectionDescriptor(const VulkanAdapterCandidate &candidate,
-                                                                     const bool requirePresentation) {
+                                                                     const bool requirePresentation, VulkanExecutionRoute route) {
             if (!candidate.standardApiVariant || candidate.portabilitySubset) {
                 return VulkanBackendErrors::ApiVariantUnsupported;
             }
-            if (!VulkanSupportsVersion(candidate.apiVersion)) {
+            if (!VulkanSupportsVersion(candidate.apiVersion, route)) {
                 return VulkanBackendErrors::DeviceVersionUnsupported;
             }
+            if (route == VulkanExecutionRoute::ShaderFree12Khr && !HasShaderFreeVulkanExtensions(candidate.deviceExtensions))
+                return VulkanBackendErrors::DeviceExtensionMissing;
             if (!candidate.requiredFeatures.AreAvailable()) {
                 return VulkanBackendErrors::RequiredFeaturesUnavailable;
             }
@@ -106,7 +109,8 @@ namespace Horo::Render::Detail {
     }
 
     [[nodiscard]] Result<const VulkanAdapterCandidate *> SelectExplicitCandidate(const RenderBackendConfig &config,
-                                                                                 const VulkanAdapterEnumeration &enumeration) {
+                                                                                 const VulkanAdapterEnumeration &enumeration,
+                                                                                 VulkanExecutionRoute route) {
         if (config.adapterDiscoveryRevision != enumeration.revision) {
             return Result<const VulkanAdapterCandidate *>::Failure(
                 MakeError(VulkanBackendErrors::AdapterRevisionStale, "Explicit adapter discovery revision is stale."));
@@ -118,19 +122,20 @@ namespace Horo::Render::Detail {
             return Result<const VulkanAdapterCandidate *>::Failure(
                 MakeError(VulkanBackendErrors::AdapterNotFound, "Requested Vulkan adapter was not enumerated."));
         }
-        if (!IsEligible(*match, config.requirePresentation)) {
+        if (!IsEligible(*match, config.requirePresentation, route)) {
             return Result<const VulkanAdapterCandidate *>::Failure(
-                MakeError(RejectionDescriptor(*match, config.requirePresentation),
-                          "Requested Vulkan adapter does not satisfy the Vulkan 1.3 device contract."));
+                MakeError(RejectionDescriptor(*match, config.requirePresentation, route),
+                          "Requested Vulkan adapter does not satisfy the selected device contract."));
         }
         return Result<const VulkanAdapterCandidate *>::Success(std::to_address(match));
     }
 
     [[nodiscard]] const VulkanAdapterCandidate *SelectAutomaticCandidate(const RenderBackendConfig &config,
-                                                                         const VulkanAdapterEnumeration &enumeration) {
+                                                                         const VulkanAdapterEnumeration &enumeration,
+                                                                         VulkanExecutionRoute route) {
         const VulkanAdapterCandidate *best = nullptr;
         for (const VulkanAdapterCandidate &candidate : enumeration.adapters) {
-            if (!IsEligible(candidate, config.requirePresentation)) {
+            if (!IsEligible(candidate, config.requirePresentation, route)) {
                 continue;
             }
             if (best == nullptr || candidate.id.Value() < best->id.Value()) {

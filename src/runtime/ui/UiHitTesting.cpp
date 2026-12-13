@@ -369,26 +369,31 @@ namespace Horo::Runtime::Ui {
         const auto &ray = query.ray;
         const auto &projection = *placed;
         const float directionLength = Math::LengthSquared(ray.direction);
-        const Math::Vec3 normal = Math::Cross(projection.horizontalExtent, projection.verticalExtent);
         if (!Math::IsFinite(ray.origin) || !Math::IsFinite(ray.direction) || !std::isfinite(ray.minimumDistance) ||
             !std::isfinite(ray.maximumDistance) || ray.minimumDistance < 0.0F || ray.maximumDistance < ray.minimumDistance ||
             !std::isfinite(directionLength) || std::abs(directionLength - 1.0F) > 0.001F)
             return Failure<UiWorldPointerResolution>(UiErrors::HitTestInvalid);
 
+        const Math::Vec3 normal = Math::Cross(projection.horizontalExtent, projection.verticalExtent);
         const float denominator = Math::Dot(normal, ray.direction);
-        if (std::abs(denominator) <= Math::DefaultEpsilon)
+        if (std::abs(denominator) <= Math::DefaultEpsilon * Math::Length(normal))
             return Outcome::Success({});
-        const float distance = Math::Dot(normal, projection.origin - ray.origin) / denominator;
+        const auto relativeOrigin = ray.origin - projection.origin;
+        const float distance = -Math::Dot(normal, relativeOrigin) / denominator;
         if (!std::isfinite(distance) || distance < ray.minimumDistance || distance > ray.maximumDistance)
             return Outcome::Success({});
 
-        const Math::Vec3 offset = ray.origin + ray.direction * distance - projection.origin;
-        const double xx = Math::Dot(projection.horizontalExtent, projection.horizontalExtent);
-        const double xy = Math::Dot(projection.horizontalExtent, projection.verticalExtent);
-        const double yy = Math::Dot(projection.verticalExtent, projection.verticalExtent);
+        const auto offset = relativeOrigin + ray.direction * distance;
+        // A skewed canvas can lose an entire logical axis if dot products round to float before subtraction.
+        const auto dot = [](const Math::Vec3 &a, const Math::Vec3 &b) noexcept {
+            return static_cast<double>(a.x) * b.x + static_cast<double>(a.y) * b.y + static_cast<double>(a.z) * b.z;
+        };
+        const double xx = dot(projection.horizontalExtent, projection.horizontalExtent);
+        const double xy = dot(projection.horizontalExtent, projection.verticalExtent);
+        const double yy = dot(projection.verticalExtent, projection.verticalExtent);
         const double determinant = xx * yy - xy * xy;
-        const double px = Math::Dot(offset, projection.horizontalExtent);
-        const double py = Math::Dot(offset, projection.verticalExtent);
+        const double px = dot(offset, projection.horizontalExtent);
+        const double py = dot(offset, projection.verticalExtent);
         const double horizontal = (px * yy - py * xy) / determinant;
         const double vertical = (py * xx - px * xy) / determinant;
         const double logicalX = horizontal * storage_->descriptor.logicalExtent.width;

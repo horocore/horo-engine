@@ -8,7 +8,11 @@
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/SixDOFConstraint.h>
 #include <Jolt/Physics/Constraints/SliderConstraint.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
+#include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
+#include <cmath>
 #include <limits>
 
 namespace Horo::Physics::Detail {
@@ -24,7 +28,7 @@ namespace Horo::Physics::Detail {
             const auto found = std::ranges::find_if(world.scene.shapes, [handle](const auto &shape) {
                 return shape.handle == handle;
             });
-            return found == world.scene.shapes.end() ? nullptr : std::to_address(found);
+            return found == world.scene.shapes.end() || found->tile ? nullptr : std::to_address(found);
         }
 
         [[nodiscard]] const CanonicalSceneBodyRecord *FindSceneBody(const CanonicalWorld &world, const BodyHandle handle) {
@@ -70,9 +74,10 @@ namespace Horo::Physics::Detail {
             return Result<CanonicalConstraintBodies>::Success(CanonicalConstraintBodies{first, second});
         }
 
-        [[nodiscard]] bool HasCanonicalConstraintCapacity(const CanonicalWorld &world) noexcept {
+        /** @brief Retirement refunds resident capacity, never an issued handle identity. */
+        [[nodiscard]] bool HasCanonicalConstraintCapacity(const CanonicalWorld &world, const std::size_t retiredCount) noexcept {
             return world.scene.nextConstraintSlot != std::numeric_limits<std::uint32_t>::max() &&
-                   world.scene.constraints.size() < world.scene.maximumConstraints;
+                   world.scene.constraints.size() - retiredCount < world.scene.maximumConstraints;
         }
 
         [[nodiscard]] Result<void> ValidateCanonicalConstraintLocks(const JPH::BodyLockWrite &firstLock,
@@ -143,6 +148,62 @@ namespace Horo::Physics::Detail {
             settings.mLimitsMin = slider.minimumMeters;
             settings.mLimitsMax = slider.maximumMeters;
             return settings.Create(body1, body2);
+        }
+
+        /** @brief Aligns the twist and plane axes with local X and Y in both anchor frames. */
+        [[nodiscard]] JPH::Ref<JPH::Constraint> CreateNativeConeTwist(JPH::Body &first, JPH::Body &second, const PhysicsPose &a,
+                                                                      const PhysicsPose &b, const PhysicsConeTwistConstraint &cone) {
+            JPH::SwingTwistConstraintSettings settings;
+            settings.mSpace = JPH::EConstraintSpace::WorldSpace;
+            settings.mPosition1 = ToNativePoint(a.translation);
+            settings.mPosition2 = ToNativePoint(b.translation);
+            settings.mTwistAxis1 = ToNative(a.rotation.Rotate({1, 0, 0}));
+            settings.mTwistAxis2 = ToNative(b.rotation.Rotate({1, 0, 0}));
+            settings.mPlaneAxis1 = ToNative(a.rotation.Rotate({0, 1, 0}));
+            settings.mPlaneAxis2 = ToNative(b.rotation.Rotate({0, 1, 0}));
+            settings.mPlaneHalfConeAngle = cone.swingYHalfAngleRadians;
+            settings.mNormalHalfConeAngle = cone.swingZHalfAngleRadians;
+            settings.mTwistMinAngle = cone.minimumTwistRadians;
+            settings.mTwistMaxAngle = cone.maximumTwistRadians;
+            return settings.Create(first, second);
+        }
+
+        /** @brief Maps validated mobility without exposing native sentinels in the runtime descriptor. */
+        void SetJointAxis(JPH::SixDOFConstraintSettings &settings, JPH::SixDOFConstraintSettings::EAxis axis,
+                          const PhysicsJointAxis &policy) {
+            switch (policy.motion) {
+                case PhysicsAxisMotion::Locked:
+                    settings.MakeFixedAxis(axis);
+                    break;
+                case PhysicsAxisMotion::Free:
+                    settings.MakeFreeAxis(axis);
+                    break;
+                case PhysicsAxisMotion::Limited:
+                    settings.SetLimitedAxis(axis, policy.minimum, policy.maximum);
+                    break;
+            }
+        }
+
+        /** @brief Uses a pyramid for independent, possibly asymmetric swing limits. */
+        [[nodiscard]] JPH::Ref<JPH::Constraint> CreateNativeSixDof(JPH::Body &first, JPH::Body &second, const PhysicsPose &a,
+                                                                   const PhysicsPose &b, const PhysicsSixDofConstraint &joint) {
+            JPH::SixDOFConstraintSettings settings;
+            settings.mSpace = JPH::EConstraintSpace::WorldSpace;
+            settings.mSwingType = JPH::ESwingType::Pyramid;
+            settings.mPosition1 = ToNativePoint(a.translation);
+            settings.mPosition2 = ToNativePoint(b.translation);
+            settings.mAxisX1 = ToNative(a.rotation.Rotate({1, 0, 0}));
+            settings.mAxisX2 = ToNative(b.rotation.Rotate({1, 0, 0}));
+            settings.mAxisY1 = ToNative(a.rotation.Rotate({0, 1, 0}));
+            settings.mAxisY2 = ToNative(b.rotation.Rotate({0, 1, 0}));
+            using Axis = JPH::SixDOFConstraintSettings::EAxis;
+            constexpr std::array linear{Axis::TranslationX, Axis::TranslationY, Axis::TranslationZ};
+            constexpr std::array angular{Axis::RotationX, Axis::RotationY, Axis::RotationZ};
+            for (std::size_t i = 0; i < linear.size(); ++i) {
+                SetJointAxis(settings, linear[i], joint.translationMeters[i]);
+                SetJointAxis(settings, angular[i], joint.rotationRadians[i]);
+            }
+            return settings.Create(first, second);
         }
 
         /** @brief Resolves a live unconstrained mutation target before deriving
@@ -291,9 +352,6 @@ namespace Horo::Physics::Detail {
             if (desired.motionSafety.maximumDepenetrationSpeed != body.policy.motionSafety.maximumDepenetrationSpeed)
                 return Result<void>::Failure(
                     MakeError(PhysicsErrors::OperationUnsupported, "Per-body depenetration speed cannot be changed by this solver."));
-            if (desired.motion != PhysicsMotionType::Static && desired.motionSafety.lockedAxes == PhysicsAxisLock::All)
-                return Result<void>::Failure(
-                    MakeError(PhysicsErrors::DescriptorInvalid, "A moving body cannot lock all translation and rotation axes."));
             if (const auto mass = PrepareMutationMass(body, *shape, desired); mass.HasError())
                 return Result<void>::Failure(mass.ErrorValue());
             return Result<void>::Success();
@@ -383,8 +441,12 @@ namespace Horo::Physics::Detail {
                 return CreateNativeDistanceConstraint(body1, body2, firstFrame, secondFrame, value);
             else if constexpr (std::is_same_v<ParameterType, PhysicsHingeConstraint>)
                 return CreateNativeHingeConstraint(body1, body2, firstFrame, secondFrame, value);
-            else
+            else if constexpr (std::is_same_v<ParameterType, PhysicsSliderConstraint>)
                 return CreateNativeSliderConstraint(body1, body2, firstFrame, secondFrame, value);
+            else if constexpr (std::is_same_v<ParameterType, PhysicsConeTwistConstraint>)
+                return CreateNativeConeTwist(body1, body2, firstFrame, secondFrame, value);
+            else
+                return CreateNativeSixDof(body1, body2, firstFrame, secondFrame, value);
         }, parameters);
         if (nativeConstraint == nullptr)
             return Result<JPH::Ref<JPH::Constraint>>::Failure(
@@ -519,6 +581,8 @@ namespace Horo::Physics::Detail {
         const auto target = ValidateMutationTarget(canonical, owner, mutation);
         if (target.HasError())
             return Result<PhysicsBodyDescriptor>::Failure(target.ErrorValue());
+        if (!FindSceneShape(canonical, target.Value()->policy.shape))
+            return Result<PhysicsBodyDescriptor>::Failure(MakeError(PhysicsErrors::HandleStale));
         PhysicsBodyDescriptor desired = MergeBodyMutation(target.Value()->policy, mutation);
         if (const auto valid = ValidateMutationPolicy(canonical, owner, *target.Value(), mutation, desired); valid.HasError())
             return Result<PhysicsBodyDescriptor>::Failure(valid.ErrorValue());
@@ -599,8 +663,17 @@ namespace Horo::Physics::Detail {
     }
 
     namespace {
-        Result<CanonicalConstraintCreation> ConstraintCreation(const CanonicalConstraintBodies &bodies,
-                                                               const PhysicsConstraintDescriptor &descriptor, const JPH::Body &first,
+        /** @brief Resolve local anchors from the locked body's current origin, independent of its original pose and COM offset. */
+        [[nodiscard]] PhysicsPose CurrentAnchorFrame(const JPH::Body &body, const PhysicsPose &local) noexcept {
+            const auto position = body.GetPosition();
+            const auto rotation = body.GetRotation();
+            const PhysicsPose pose{{position.GetX(), position.GetY(), position.GetZ()},
+                                   {rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW()}};
+            return ComposePhysicsPose(pose, local);
+        }
+
+        /** @brief Preserve exact replay witnesses or capture both live frames at the joint creation fence. */
+        Result<CanonicalConstraintCreation> ConstraintCreation(const PhysicsConstraintDescriptor &descriptor, const JPH::Body &first,
                                                                const JPH::Body &second, const CanonicalConstraintCreation *recorded) {
             if (recorded) {
                 auto current = ReadCanonicalPhysicsStateFpControl();
@@ -610,10 +683,14 @@ namespace Horo::Physics::Detail {
                     return Result<CanonicalConstraintCreation>::Failure(MakeError(PhysicsErrors::ProfileUnsupported));
                 return Result<CanonicalConstraintCreation>::Success(*recorded);
             }
-            const auto firstFrame = ComposePhysicsPose(bodies.first->pose, descriptor.first.localFrame);
+            const auto firstFrame = CurrentAnchorFrame(first, descriptor.first.localFrame);
+            const auto *anchor = std::get_if<PhysicsBodyAnchor>(&descriptor.second);
             const auto secondFrame =
-                bodies.second ? ComposePhysicsPose(bodies.second->pose, std::get<PhysicsBodyAnchor>(descriptor.second).localFrame)
-                              : std::get<PhysicsWorldAnchor>(descriptor.second).frame;
+                anchor ? CurrentAnchorFrame(second, anchor->localFrame) : std::get<PhysicsWorldAnchor>(descriptor.second).frame;
+            if (auto valid = ValidatePhysicsPose(firstFrame); valid.HasError())
+                return Result<CanonicalConstraintCreation>::Failure(valid.ErrorValue());
+            if (auto valid = ValidatePhysicsPose(secondFrame); valid.HasError())
+                return Result<CanonicalConstraintCreation>::Failure(valid.ErrorValue());
             return CaptureCanonicalConstraintCreation(first, second, firstFrame, secondFrame);
         }
 
@@ -644,7 +721,7 @@ namespace Horo::Physics::Detail {
                 return Prepared::Failure(locks.ErrorValue());
 
             auto &secondNative = second ? secondLock.GetBody() : JPH::Body::sFixedToWorld;
-            auto creation = ConstraintCreation(bodies, descriptor, firstLock.GetBody(), secondNative, recorded);
+            auto creation = ConstraintCreation(descriptor, firstLock.GetBody(), secondNative, recorded);
             if (creation.HasError())
                 return Prepared::Failure(creation.ErrorValue());
             auto nativeConstraint =
@@ -669,12 +746,19 @@ namespace Horo::Physics::Detail {
     namespace {
         Result<CanonicalConstraintBodies> AdmitConstraintRecord(const CanonicalWorldHandle world, const PhysicsWorldId owner,
                                                                 const PhysicsConstraintDescriptor &descriptor,
-                                                                const std::span<const CanonicalSceneBodyRecord> staged) {
+                                                                const std::span<const CanonicalSceneBodyRecord> staged,
+                                                                const std::size_t retiredCount) {
             using Prepared = Result<CanonicalConstraintBodies>;
             if (world.value == nullptr || !owner.IsValid())
                 return Prepared::Failure(MakeError(PhysicsErrors::WorldInvalid));
             const auto &canonical = *static_cast<CanonicalWorld *>(world.value);
-            if (!HasCanonicalConstraintCapacity(canonical))
+            const auto *recipes = canonical.owner.constructionRecipes;
+            if (recipes && recipes->Tracking() == PhysicsStateConstructionTracking::Required &&
+                (std::holds_alternative<PhysicsConeTwistConstraint>(descriptor.parameters) ||
+                 std::holds_alternative<PhysicsSixDofConstraint>(descriptor.parameters)))
+                return Prepared::Failure(MakeError(PhysicsErrors::OperationUnsupported,
+                                                   "The current snapshot format cannot resume cone-twist or six-DOF joints."));
+            if (!HasCanonicalConstraintCapacity(canonical, retiredCount))
                 return Prepared::Failure(MakeError(PhysicsErrors::CapacityExceeded));
             if (std::holds_alternative<PhysicsBodyAnchor>(descriptor.second) &&
                 descriptor.collisionPolicy == PhysicsJointCollisionPolicy::AllowBetweenBodies)
@@ -689,8 +773,9 @@ namespace Horo::Physics::Detail {
     /** @copydoc PrepareCanonicalConstraintRecord */
     Result<CanonicalSceneConstraintRecord> PrepareCanonicalConstraintRecord(const CanonicalWorldHandle world, const PhysicsWorldId owner,
                                                                             const PhysicsConstraintDescriptor &descriptor,
-                                                                            const std::span<const CanonicalSceneBodyRecord> staged) {
-        auto bodies = AdmitConstraintRecord(world, owner, descriptor, staged);
+                                                                            const std::span<const CanonicalSceneBodyRecord> staged,
+                                                                            const std::size_t retiredCount) {
+        auto bodies = AdmitConstraintRecord(world, owner, descriptor, staged, retiredCount);
         if (bodies.HasError())
             return Result<CanonicalSceneConstraintRecord>::Failure(bodies.ErrorValue());
         return PrepareLockedConstraint(*static_cast<CanonicalWorld *>(world.value), owner, descriptor, bodies.Value());
@@ -699,10 +784,27 @@ namespace Horo::Physics::Detail {
     /** @copydoc CreateCanonicalSceneConstraint */
     Result<ConstraintHandle> CreateCanonicalSceneConstraint(const CanonicalWorldHandle world, const PhysicsWorldId owner,
                                                             const PhysicsConstraintDescriptor &descriptor) {
-        auto prepared = PrepareCanonicalConstraintRecord(world, owner, descriptor, {});
+        auto prepared = PrepareCanonicalConstraintRecord(world, owner, descriptor, {}, 0);
         if (prepared.HasError())
             return Result<ConstraintHandle>::Failure(prepared.ErrorValue());
         return PublishCanonicalConstraintRecord(*static_cast<CanonicalWorld *>(world.value), std::move(prepared).Value());
+    }
+
+    /** @copydoc CanonicalJointFilter::Bind */
+    void CanonicalJointFilter::Bind(const CanonicalSceneConstraintRecord &record) const noexcept {
+        if (record.secondBody.IsInvalid() || record.collisionPolicy != PhysicsJointCollisionPolicy::DisableBetweenBodies)
+            return;
+        const auto &joint = static_cast<const JPH::TwoBodyConstraint &>(*record.constraint.GetPtr());
+        for (auto *body : {joint.GetBody1(), joint.GetBody2()})
+            body->SetCollisionGroup({this, body->GetID().GetIndexAndSequenceNumber(), JPH::CollisionGroup::cInvalidSubGroup});
+    }
+
+    /** @copydoc CanonicalJointFilter::CanCollide */
+    bool CanonicalJointFilter::CanCollide(const JPH::CollisionGroup &first, const JPH::CollisionGroup &second) const noexcept {
+        if (first.GetGroupFilter() != this || second.GetGroupFilter() != this)
+            return true;
+        const auto key = CollisionPairKey(JPH::BodyID{first.GetGroupID()}, JPH::BodyID{second.GetGroupID()});
+        return !std::ranges::binary_search(pairs_, key);
     }
 
     /** @copydoc PublishCanonicalConstraintRecord */
@@ -714,6 +816,7 @@ namespace Horo::Physics::Detail {
             if (insertion == canonical.scene.disabledJointCollisionPairs.end() || *insertion != key)
                 canonical.scene.disabledJointCollisionPairs.insert(insertion, key);
         }
+        canonical.jointFilter.Bind(record);
         canonical.native.system->AddConstraint(record.constraint.GetPtr());
         const auto identity = record.handle;
         canonical.scene.constraints.push_back(record);
@@ -724,10 +827,140 @@ namespace Horo::Physics::Detail {
     Result<CanonicalSceneConstraintRecord> PrepareCanonicalRestartConstraintRecord(CanonicalWorldHandle world, PhysicsWorldId owner,
                                                                                    const PhysicsConstraintDescriptor &descriptor,
                                                                                    const CanonicalConstraintCreation &creation) {
-        auto bodies = AdmitConstraintRecord(world, owner, descriptor, {});
+        auto bodies = AdmitConstraintRecord(world, owner, descriptor, {}, 0);
         if (bodies.HasError())
             return Result<CanonicalSceneConstraintRecord>::Failure(bodies.ErrorValue());
         return PrepareLockedConstraint(*static_cast<CanonicalWorld *>(world.value), owner, descriptor, bodies.Value(), &creation);
+    }
+
+    namespace {
+        /** @brief Reset cached impulses only when the requested motor policy actually changes. */
+        [[nodiscard]] bool SetVelocityDrive(JPH::HingeConstraint &hinge, const PhysicsHingeVelocityDrive *drive) noexcept {
+            auto &settings = hinge.GetMotorSettings();
+            const auto mode = drive ? JPH::EMotorState::Velocity : JPH::EMotorState::Off;
+            if (hinge.GetMotorState() == mode && (!drive || (hinge.GetTargetAngularVelocity() == drive->targetRadiansPerSecond &&
+                                                             settings.mMaxTorqueLimit == drive->maximumTorqueNewtonMeters)))
+                return false;
+            if (drive)
+                settings.SetTorqueLimit(drive->maximumTorqueNewtonMeters);
+            hinge.SetTargetAngularVelocity(drive ? drive->targetRadiansPerSecond : 0.0F);
+            hinge.SetMotorState(mode);
+            return true;
+        }
+
+        /** @brief Apply a symmetric force cap and signed relative linear speed. */
+        [[nodiscard]] bool SetVelocityDrive(JPH::SliderConstraint &slider, const PhysicsSliderVelocityDrive *drive) noexcept {
+            auto &settings = slider.GetMotorSettings();
+            const auto mode = drive ? JPH::EMotorState::Velocity : JPH::EMotorState::Off;
+            if (slider.GetMotorState() == mode && (!drive || (slider.GetTargetVelocity() == drive->targetMetersPerSecond &&
+                                                              settings.mMaxForceLimit == drive->maximumForceNewtons)))
+                return false;
+            if (drive)
+                settings.SetForceLimit(drive->maximumForceNewtons);
+            slider.SetTargetVelocity(drive ? drive->targetMetersPerSecond : 0.0F);
+            slider.SetMotorState(mode);
+            return true;
+        }
+    }  // namespace
+
+    /** @copydoc ConfigureCanonicalJointVelocityDrive */
+    Result<void> ConfigureCanonicalJointVelocityDrive(CanonicalWorldHandle world, ConstraintHandle joint,
+                                                      std::optional<PhysicsJointVelocityDrive> drive) {
+        if (!world.value)
+            return Result<void>::Failure(MakeError(PhysicsErrors::WorldInvalid));
+        auto &canonical = *static_cast<CanonicalWorld *>(world.value);
+        auto &records = canonical.scene.constraints;
+        const auto found = std::ranges::find(records, joint, &CanonicalSceneConstraintRecord::handle);
+        if (found == records.end())
+            return Result<void>::Failure(MakeError(PhysicsErrors::HandleStale));
+        auto &native = static_cast<JPH::TwoBodyConstraint &>(*found->constraint.GetPtr());
+        if (drive && !native.GetBody1()->IsDynamic() && !native.GetBody2()->IsDynamic())
+            return Result<void>::Failure(MakeError(PhysicsErrors::OperationUnsupported, "A velocity drive needs a dynamic endpoint."));
+
+        bool changed{};
+        if (native.GetSubType() == JPH::EConstraintSubType::Hinge) {
+            const auto *target = drive ? std::get_if<PhysicsHingeVelocityDrive>(&*drive) : nullptr;
+            if (drive && !target)
+                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "A hinge requires an angular velocity drive."));
+            changed = SetVelocityDrive(static_cast<JPH::HingeConstraint &>(native), target);
+        } else if (native.GetSubType() == JPH::EConstraintSubType::Slider) {
+            const auto *target = drive ? std::get_if<PhysicsSliderVelocityDrive>(&*drive) : nullptr;
+            if (drive && !target)
+                return Result<void>::Failure(MakeError(PhysicsErrors::DescriptorInvalid, "A slider requires a linear velocity drive."));
+            changed = SetVelocityDrive(static_cast<JPH::SliderConstraint &>(native), target);
+        } else {
+            return Result<void>::Failure(MakeError(PhysicsErrors::OperationUnsupported, "Velocity drives require a hinge or slider."));
+        }
+        if (changed) {
+            native.ResetWarmStart();
+            auto &interface = canonical.native.system->GetBodyInterface();
+            for (const auto *body : {native.GetBody1(), native.GetBody2()})
+                if (body->IsDynamic())
+                    interface.ActivateBody(body->GetID());
+        }
+        return Result<void>::Success();
+    }
+
+    /** @copydoc ConfigureCanonicalJointBreak */
+    Result<void> ConfigureCanonicalJointBreak(CanonicalWorldHandle world, ConstraintHandle joint,
+                                              std::optional<PhysicsJointBreakLimits> limits) {
+        if (!world.value)
+            return Result<void>::Failure(MakeError(PhysicsErrors::WorldInvalid));
+        auto &records = static_cast<CanonicalWorld *>(world.value)->scene.constraints;
+        const auto found = std::ranges::find(records, joint, &CanonicalSceneConstraintRecord::handle);
+        if (found == records.end())
+            return Result<void>::Failure(MakeError(PhysicsErrors::HandleStale));
+        if (found->constraint->GetSubType() != JPH::EConstraintSubType::Fixed)
+            return Result<void>::Failure(MakeError(PhysicsErrors::OperationUnsupported));
+        if (limits && !found->breakLimits) {
+            const auto armed = std::ranges::count_if(records, [](const auto &record) {
+                return record.breakLimits.has_value();
+            });
+            if (static_cast<std::size_t>(armed) >= PhysicsWorld::MaximumBreakableJoints)
+                return Result<void>::Failure(MakeError(PhysicsErrors::CapacityExceeded));
+        }
+        found->breakLimits = limits;
+        return Result<void>::Success();
+    }
+
+    /** @copydoc CompleteCanonicalJointBreaks */
+    Result<void> CompleteCanonicalJointBreaks(CanonicalWorldHandle world, const PhysicsFixedTickInput &input, float seconds,
+                                              std::vector<PhysicsJointBreakEvent> &events, const CanonicalRetirementSink &sink) {
+        if (!world.value || !std::isfinite(seconds) || seconds <= 0)
+            return Result<void>::Failure(MakeError(PhysicsErrors::InvalidState));
+        events.clear();
+        // One solver substep. Each accumulated lambda is the reaction impulse for that fixed quantum.
+        const auto reaction = [seconds](JPH::Vec3Arg impulse) {
+            return std::hypot(static_cast<double>(impulse.GetX()), static_cast<double>(impulse.GetY()),
+                              static_cast<double>(impulse.GetZ())) /
+                   seconds;
+        };
+        for (const auto &record : static_cast<CanonicalWorld *>(world.value)->scene.constraints) {
+            const auto &limits = record.breakLimits;
+            // Do not sample a sleeping joint's warm-start cache as a fresh reaction.
+            if (!limits || !record.constraint->IsActive())
+                continue;
+            const auto &fixed = static_cast<const JPH::FixedConstraint &>(*record.constraint);
+            const double force = reaction(fixed.GetTotalLambdaPosition());
+            const double torque = reaction(fixed.GetTotalLambdaRotation());
+            if (!std::isfinite(force) || !std::isfinite(torque))
+                return Result<void>::Failure(MakeError(PhysicsErrors::SolverFatalCondition, "Non-finite fixed-joint reaction."));
+            const bool linear = limits->forceNewtons && force > *limits->forceNewtons;
+            const bool angular = limits->torqueNewtonMeters && torque > *limits->torqueNewtonMeters;
+            if (!linear && !angular)
+                continue;
+            if (events.size() == events.capacity())
+                return Result<void>::Failure(MakeError(PhysicsErrors::CapacityExceeded));
+            events.push_back({input.simulationTick, input.sceneGeneration, record.handle, record.first,
+                              record.second.IsValid() ? std::optional{record.second} : std::nullopt, force, torque, linear, angular});
+        }
+        std::ranges::sort(events, {}, &PhysicsJointBreakEvent::constraint);
+        for (const auto &event : events) {
+            if (auto removed = DestroyCanonicalSceneConstraint(world, event.constraint); removed.HasError())
+                return removed;
+            sink.Retire(event.constraint);
+        }
+        return Result<void>::Success();
     }
 
     /** @copydoc DestroyCanonicalSceneConstraint */

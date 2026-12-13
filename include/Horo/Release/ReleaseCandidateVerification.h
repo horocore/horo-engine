@@ -55,7 +55,8 @@ namespace Horo::Release {
         ArchiveReadable,
         RuntimeAssets,
         InstallAndLaunch,
-        Compatibility
+        Compatibility,
+        SaveCompatibility /**< Required for runtime-save candidates with a frozen compatibility declaration. */
     };
 
     /** @brief Verifies a declared final signature using a host-owned platform trust boundary. */

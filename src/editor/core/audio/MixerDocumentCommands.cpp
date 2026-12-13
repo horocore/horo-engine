@@ -137,6 +137,8 @@ namespace Horo::Editor::MixerDocumentInternal {
     /** @copydoc Apply */
     Result<void> Apply(Audio::MixerAssetSchema &candidate, const MixerDocumentCommand &command,
                        const Audio::MixerAssetSchemaLimits &limits) {
+        if (command.valueless_by_exception())
+            return Invalid();
         return std::visit([&candidate, &limits](const auto &operation) {
             return ApplyCommand(candidate, operation, limits);
         }, command);

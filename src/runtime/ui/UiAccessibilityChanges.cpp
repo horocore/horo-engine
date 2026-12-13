@@ -2,6 +2,7 @@
 
 #include "Horo/Foundation/Utf8.h"
 #include "Horo/Runtime/Ui/UiErrors.h"
+#include "Horo/Runtime/Ui/UiPresentationReceipt.h"
 #include "UiAccessibilityAnnouncementQueue.h"
 
 #include <algorithm>
@@ -25,6 +26,7 @@ namespace Horo::Runtime::Ui {
             std::size_t position{};
             UiAccessibilityNodeId previousSibling;
             UiAccessibilityNodeId lastChild;
+            std::uint32_t focusRank{NoUiAccessibilityIndex};
         };
 
         /** @brief Finds an exact generation identity in a sorted, preallocated index. */
@@ -39,6 +41,9 @@ namespace Horo::Runtime::Ui {
             for (std::size_t position = 0; position < nodes.size(); ++position)
                 index.push_back({nodes[position].id, position, {}, {}});
             std::ranges::sort(index, {}, &NodeIndex::id);
+            std::uint32_t rank{};
+            for (const auto id : snapshot.FocusOrder())
+                Find(index, id)->focusRank = rank++;
             UiAccessibilityNodeId rootSibling;
             for (const auto &node : nodes) {
                 auto &entry = *Find(index, node.id);
@@ -316,13 +321,16 @@ namespace Horo::Runtime::Ui {
                             .node = node.id,
                             .previous = next.previousSibling,
                             .parent = node.parent});
-                const auto properties = Properties(*baseline, old, snapshot, node);
+                auto properties = Properties(*baseline, old, snapshot, node);
+                if (next.focusRank != found->focusRank)
+                    properties |= static_cast<std::uint32_t>(UiAccessibilityProperty::FocusOrder);
                 if (properties != 0)
                     Append({.kind = UiAccessibilityChangeKind::Properties, .node = node.id, .properties = properties});
             }
             const auto before = baseline ? Focus(*baseline) : UiAccessibilityNodeId{};
             const auto after = Focus(snapshot);
-            if (before != after)
+            // The new audience or reopened modal needs focus even if it reuses the same element.
+            if (before != after || (after.IsValid() && delivery.OwnerChanged(snapshot)))
                 Append({.kind = UiAccessibilityChangeKind::Focus, .node = after, .previous = before});
         }
 
@@ -447,6 +455,17 @@ namespace Horo::Runtime::Ui {
     bool UiAccessibilityChangePublisher::IsCurrentSnapshot(const UiAccessibilitySnapshot &snapshot) const noexcept {
         return storage_ && !storage_->retired && storage_->baseline && snapshot.IsValid() &&
                storage_->baseline->storage_ == snapshot.storage_;
+    }
+
+    /** @copydoc UiAccessibilityChangePublisher::MatchesPresentation */
+    bool UiAccessibilityChangePublisher::MatchesPresentation(const UiAccessibilitySnapshot &snapshot, const UiPresentationReceipt &receipt,
+                                                             const UiPresentedInteractionState &presented) const noexcept {
+        if (!IsCurrentSnapshot(snapshot) || !receipt.IsValid() || receipt.outcome != UiPresentationOutcome::Presented)
+            return false;
+        const auto &source = snapshot.Descriptor();
+        return receipt.view == presented.View() && receipt.canvas == presented.Canvas() && receipt.canvas == source.canvas &&
+               receipt.snapshotRevision == presented.LastObservedSnapshot() &&
+               receipt.interactionRevision == presented.LastPresentedInteraction() && receipt.interactionRevision == source.interactionRevision;
     }
 
     /** @copydoc UiAccessibilityChangePublisher::ReviewIdentity */

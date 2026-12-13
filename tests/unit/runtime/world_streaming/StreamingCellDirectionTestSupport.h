@@ -7,6 +7,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -63,7 +64,7 @@ namespace Horo::WorldStreaming::DirectionTestSupport {
         }
 
         StreamingCellActivationRequirement Requirement() const noexcept override {
-            return requirement_;
+            return rebound.value_or(requirement_);
         }
 
         StreamingCellOperationHandle Operation() const noexcept override {
@@ -103,6 +104,7 @@ namespace Horo::WorldStreaming::DirectionTestSupport {
 
         bool ready{};
         bool failPoll{};
+        std::optional<StreamingCellActivationRequirement> rebound;
         bool staleRevision{};
         bool staleFence{};
 

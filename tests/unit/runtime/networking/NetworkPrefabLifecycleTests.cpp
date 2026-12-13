@@ -1,4 +1,5 @@
 #include "Horo/Network/NetworkPrefabLifecycle.h"
+#include "Horo/Runtime/Scene/SceneStructuralParticipant.h"
 #include "NetworkTestUtils.h"
 
 namespace Horo::Network {
@@ -111,5 +112,113 @@ namespace Horo::Network {
             bytes[1] = std::byte{2};
         }
         RequireError(DecodeNetworkPrefabLifecycle(bytes), NetworkErrors::MessageEnvelopeInvalid);
+    }
+
+    namespace {
+        struct PrefabWorld {
+            const NetworkPrefabLifecycleRecord spawn = SparseSpawn();
+            const Runtime::SceneRuntimeId scene{7};
+            const std::array<Runtime::EntityRef, 3> members{Runtime::EntityRef{scene, {1, 1}}, Runtime::EntityRef{scene, {2, 1}},
+                                                            Runtime::EntityRef{scene, {3, 1}}};
+            ReplicationWorldLifecycle lifecycle = ReplicationWorldLifecycle::Create({.maximumObjects = 4}).Value();
+            ReplicationWorldWorkRequest work{scene, spawn.session, Runtime::RuntimePhase::CommitDeferredLifecycleChanges, 1, {}};
+
+            void Activate(ReplicationExecutionRole role) {
+                REQUIRE(lifecycle.Stage({scene, spawn.session, spawn.occurrence.Epoch(), role}).HasValue());
+                REQUIRE(lifecycle.CommitAtSafePoint(scene, spawn.session).HasValue());
+            }
+
+            void Publish(Result<std::unique_ptr<Runtime::SceneStructuralCandidate>> candidate) const {
+                REQUIRE(candidate.HasValue());
+                REQUIRE(candidate.Value()->ValidatePublication().HasValue());
+                candidate.Value()->Publish();
+                REQUIRE(candidate.Value()->AfterPublication().HasValue());
+            }
+
+            ReplicationWorldReadLease Snapshot() const {
+                return lifecycle.Acquire({scene, spawn.session, Runtime::RuntimePhase::FixedUpdate, 1, {}}).Value();
+            }
+        };
+    }  // namespace
+
+    TEST_CASE_METHOD(PrefabWorld, "Replica Prefab retirement requires every replicated member of a sparse occurrence",
+                     "[unit][network][replication][prefab]") {
+        Activate(ReplicationExecutionRole::SimulatedClient);
+        Publish(lifecycle.PrepareReplicaPrefab(work, spawn, members, true));
+        const auto revision = lifecycle.ObjectMappingRevision();
+        SECTION("omitted member would leave an orphan even when the cooked entity count agrees") {
+            auto incomplete = spawn;
+            incomplete.spawn->members.pop_back();
+            REQUIRE(ValidateNetworkPrefabLifecycle(incomplete).HasValue());
+            RequireError(lifecycle.PrepareReplicaPrefab(work, incomplete, members, false), NetworkErrors::NetworkObjectMappingInvalid);
+        }
+        SECTION("duplicate occurrence cannot overwrite the published group") {
+            RequireError(lifecycle.PrepareReplicaPrefab(work, spawn, members, true), NetworkErrors::NetworkObjectMappingConflict);
+        }
+        SECTION("cancellation prevents a complete prepared retirement") {
+            CancellationSource cancel;
+            auto cancelled = work;
+            cancelled.cancellation = cancel.Token();
+            auto candidate = lifecycle.PrepareReplicaPrefab(cancelled, spawn, members, false).Value();
+            cancel.RequestCancellation();
+            RequireError(candidate->ValidatePublication(), NetworkErrors::ReplicationWorldCancelled);
+        }
+        CHECK(lifecycle.ObjectMappingRevision() == revision);
+        REQUIRE(Snapshot().Mapping().Entries().size() == 2);
+        Publish(lifecycle.PrepareReplicaPrefab(work, spawn, members, false));
+        CHECK(Snapshot().Mapping().Entries().empty());
+        auto replacement = spawn;
+        for (auto &row : replacement.spawn->members)
+            row.object = row.object.NextGeneration().Value().NextGeneration().Value();
+        replacement.occurrence = replacement.spawn->members.front().object;
+        Publish(lifecycle.PrepareReplicaPrefab(work, replacement, members, true));
+        RequireError(lifecycle.PrepareReplicaPrefab(work, spawn, members, false), NetworkErrors::NetworkObjectMappingUnknown);
+        CHECK(Snapshot().Mapping().Entries().size() == 2);
+        auto pending = lifecycle.PrepareReplicaPrefab(work, replacement, members, false).Value();
+        lifecycle.BeginShutdown();
+        RequireError(pending->ValidatePublication(), NetworkErrors::ReplicationWorldStale);
+    }
+
+    TEST_CASE_METHOD(PrefabWorld, "Authority Prefab retirement cannot publish a partially mapped occurrence",
+                     "[unit][network][replication][prefab]") {
+        Activate(ReplicationExecutionRole::AuthorityServer);
+        const auto &recipe = spawn.spawn->recipe;
+        const auto schema = spawn.spawn->members.front().schema;
+        const std::array rows{ReplicationDynamicSceneObject{members[0], schema, {1, 0}, NetworkPrefabMemberSource{recipe, 0}, {}},
+                              ReplicationDynamicSceneObject{members[2], schema, {1, 0}, NetworkPrefabMemberSource{recipe, 2}, {}}};
+        Publish(lifecycle.PrepareDynamicObjectBatch(work, rows, {}));
+        const auto revision = lifecycle.ObjectMappingRevision();
+        const auto before = CaptureNetworkPrefabSpawns(Snapshot()).Value();
+        REQUIRE(before.size() == 1);
+        for (const auto &row : before.front().spawn->members) {
+            RequireError(lifecycle.PrepareDynamicObjectBatch(work, {}, std::array{members[row.entitySlot]}),
+                         NetworkErrors::NetworkObjectMappingInvalid);
+            RequireError(lifecycle.PrepareObjectBatch(work, {}, std::array{row.object}), NetworkErrors::NetworkObjectMappingInvalid);
+            RequireError(lifecycle.RetireObject(scene, spawn.session, row.object), NetworkErrors::NetworkObjectMappingInvalid);
+        }
+        CHECK(lifecycle.ObjectMappingRevision() == revision);
+        CHECK(CaptureNetworkPrefabSpawns(Snapshot()).Value() == before);
+        const std::array retired{members[2], members[0]};
+        Publish(lifecycle.PrepareDynamicObjectBatch(work, rows, retired));
+        const auto after = CaptureNetworkPrefabSpawns(Snapshot()).Value();
+        REQUIRE(after.size() == 1);
+        CHECK(after.front().occurrence == before.front().occurrence.NextGeneration().Value());
+        Publish(lifecycle.PrepareDynamicObjectBatch(work, {}, retired));
+        CHECK(Snapshot().Mapping().Entries().empty());
+    }
+
+    TEST_CASE_METHOD(PrefabWorld, "A Prefab with local-only siblings can retire its sole mapped occurrence",
+                     "[unit][network][replication][prefab]") {
+        Activate(ReplicationExecutionRole::AuthorityServer);
+        const auto &source = *spawn.spawn;
+        const std::array rows{ReplicationDynamicSceneObject{members[2],
+                                                            source.members.front().schema,
+                                                            {1, 0},
+                                                            NetworkPrefabMemberSource{source.recipe, 2},
+                                                            {}}};
+        Publish(lifecycle.PrepareDynamicObjectBatch(work, rows, {}));
+        const auto occurrence = CaptureNetworkPrefabSpawns(Snapshot()).Value().front().occurrence;
+        REQUIRE(lifecycle.RetireObject(scene, spawn.session, occurrence).HasValue());
+        CHECK(Snapshot().Mapping().Entries().empty());
     }
 }  // namespace Horo::Network

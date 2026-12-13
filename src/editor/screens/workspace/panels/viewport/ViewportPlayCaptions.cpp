@@ -148,15 +148,20 @@ namespace Horo::Editor {
         if (settings.HasError() || !settings.Value().Appearance().enabled)
             return;
         const auto &appearance = settings.Value().Appearance();
+        // Measure against the same inward-rounded margins that will admit the wrapped captions.
+        const UiLogicalRect viewport{{}, LogicalExtent(extent)};
+        const auto emptyLayout = ArrangeCaptions(viewport, appearance, {});
+        if (emptyLayout.HasError())
+            return;
         const auto padding = ImGui::GetStyle().FramePadding;
-        const float wrap = extent.x * (1.0F - 2.0F * appearance.safeAreaMarginPercent / 100.0F) - 2.0F * padding.x;
+        const float wrap = emptyLayout.Value().safeArea.extent.width / LogicalUnits - 2.0F * padding.x;
         if (wrap <= 0)
             return;
         const LabelStyle style{*(fonts.sans ? fonts.sans : ImGui::GetFont()),
                                std::max(Theme::TextPx::Caption(), Theme::TextPx::Body() * appearance.fontScale), wrap, padding};
         const auto locale = preview.localization.Snapshot();
         const auto labels = Measure(preview.timeline, locale, style, appearance);
-        const auto arranged = ArrangeCaptions({{}, LogicalExtent(extent)}, appearance, std::span{labels.cues}.first(labels.count));
+        const auto arranged = ArrangeCaptions(viewport, appearance, std::span{labels.cues}.first(labels.count));
         if (arranged.HasValue())
             Paint(draw, origin, style, appearance, arranged.Value(), labels);
     }

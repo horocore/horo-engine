@@ -207,6 +207,52 @@ namespace {
         }
     }
 
+    TEST_CASE("An inspection widget's exclusive mouse capture fences pending gameplay rebinding", "[unit][runtime][input][rebinding]") {
+        InputService input;
+        auto &router = input.Router();
+        const InputContextId play{"play"};
+        const ActionId jump{"jump"};
+        const InputBinding key{.kind = BindingControlKind::Key, .key = Key::K};
+        REQUIRE(router.SetActionMap({{jump, ActionValueType::Digital, play, true, {key}}}).HasValue());
+        auto gameplay = router.PushContext(play, InputContextKind::Gameplay);
+        input.BeginFrame(1);
+        const auto device = input.Collector().ConnectGamepad("canonical");
+        static_cast<void>(input.CommitFrame());
+        auto rebind = InputBindingCapture::Create(router, gameplay, jump);
+        REQUIRE(rebind.HasValue());
+        auto binding = std::move(rebind).Value();
+        auto inspection =
+            router.PushContext(InputContextId{"ui"}, InputContextKind::FocusedGuiWidget, InputContextPropagation::GameplayPassThrough);
+        CaptureOwner owner;
+        auto capture = router.CapturePointer(inspection, PointerButton::Primary, owner);
+        REQUIRE(capture.HasValue());
+        REQUIRE(router.IsContextActive(gameplay));
+        input.BeginFrame(2);
+        SECTION("Button") {
+            input.Collector().SetPointerButton(PointerButton::Primary, true);
+        }
+        SECTION("Horizontal wheel") {
+            input.Collector().AddPointerWheel(1, 0);
+        }
+        SECTION("Vertical wheel") {
+            input.Collector().AddPointerWheel(0, 1);
+        }
+        static_cast<void>(input.CommitFrame());
+        const auto pending = binding.Poll(router, gameplay);
+        REQUIRE(pending.status == BindingCaptureStatus::Pending);
+        CHECK_FALSE(pending.binding);
+        CHECK(router.IsContextActive(inspection));
+        CHECK(capture.Value().IsActive());
+        input.BeginFrame(3);
+        input.Collector().AddPointerWheel(0, 1);
+        REQUIRE(input.Collector().SetGamepadButton(device, GamepadButton::East, true));
+        static_cast<void>(input.CommitFrame());
+        const auto result = binding.Poll(router, gameplay);
+        REQUIRE(result.status == BindingCaptureStatus::Captured);
+        REQUIRE(result.binding);
+        CHECK(result.binding->kind == BindingControlKind::GamepadButton);
+    }
+
     TEST_CASE("Passing inspection respects exclusive mouse capture for raw consumption and mapped controls", "[unit][runtime][input]") {
         const bool gameplayOwnsCapture = GENERATE(false, true);
         InputService input;

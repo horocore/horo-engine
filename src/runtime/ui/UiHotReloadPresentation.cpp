@@ -3,6 +3,15 @@
 #include <algorithm>
 
 namespace Horo::Runtime::Ui {
+    namespace {
+        /** @brief Uses the active cooked canvas mode to interpret renderer-neutral receipts. */
+        bool RequiresWorldProjection(const UiReloadGeneration &generation, const UiCanvasId canvas) noexcept {
+            const auto authored = generation.Instance().Canvases();
+            const auto descriptor = std::ranges::find(authored, canvas, &UiCanvasDescriptor::id);
+            return descriptor != authored.end() && descriptor->renderMode == UiRenderMode::WorldSpace;
+        }
+    }  // namespace
+
     /** @copydoc UiHotReload::ApplyPresentation */
     Result<bool> UiHotReload::ApplyPresentation(const UiCanvasId canvasId, const UiPresentationReceipt &receipt) {
         if (!storage_ || storage_->stopped || storage_->collecting)
@@ -16,6 +25,9 @@ namespace Horo::Runtime::Ui {
         const auto tracker = std::ranges::find(canvas->presentations, receipt.view, &UiPresentedInteractionState::View);
         if (tracker == canvas->presentations.end())
             return Result<bool>::Failure(MakeError(UiErrors::HandleStale));
+        if (receipt.outcome == UiPresentationOutcome::Presented &&
+            receipt.worldProjection.has_value() != RequiresWorldProjection(*publisher->current, canvasId))
+            return Result<bool>::Failure(MakeError(UiErrors::RenderPresentationInvalid));
         if (!canvas->captures || !tracker->WorldProjection() || receipt.worldProjection)
             return tracker->Apply(receipt);
 
@@ -40,6 +52,7 @@ namespace Horo::Runtime::Ui {
         if (canvas == generation.Canvases().end() || !canvas->layout)
             return false;
         const auto tracker = std::ranges::find(canvas->presentations, view, &UiPresentedInteractionState::View);
-        return tracker != canvas->presentations.end() && tracker->LastPresentedInteraction() == canvas->layout->Descriptor().interaction;
+        return tracker != canvas->presentations.end() && tracker->LastPresentedInteraction() == canvas->layout->Descriptor().interaction &&
+               (tracker->WorldProjection() || !RequiresWorldProjection(generation, canvasId));
     }
 }  // namespace Horo::Runtime::Ui

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../model/body/PhysicsVectorLimitsInternal.h"
 #include "../runtime/CharacterWorldInternal.h"
 
 #include <cmath>
@@ -46,10 +47,11 @@ namespace Horo::Character::Detail {
             return fromValid;
         if (const auto toValid = ValidatePlacementPosition(to); toValid.HasError())
             return toValid;
-        const auto displacement = to - from;
-        const auto squared = static_cast<double>(Math::LengthSquared(displacement));
-        if (const auto maximumSquared = static_cast<double>(maximumDisplacement) * maximumDisplacement;
-            !std::isfinite(squared) || squared > maximumSquared)
+        // Widen before squaring so both sides use the same precision even for very small configured limits.
+        const double dx = static_cast<double>(to.x) - from.x;
+        const double dy = static_cast<double>(to.y) - from.y;
+        const double dz = static_cast<double>(to.z) - from.z;
+        if (!Physics::Detail::WithinMagnitudeLimit(dx, dy, dz, maximumDisplacement))
             return Result<void>::Failure(
                 MakeError(CharacterErrors::PlacementInvalid, "Character placement exceeds its qualified displacement bound."));
         return Result<void>::Success();

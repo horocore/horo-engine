@@ -1,6 +1,7 @@
 #include "Horo/Runtime/Ui/UiTextEditing.h"
 
 #include "Horo/Runtime/Ui/UiErrors.h"
+#include "UiTextBreaks.h"
 
 #include <algorithm>
 #include <utf8proc.h>
@@ -43,7 +44,7 @@ namespace Horo::Runtime::Ui {
                 case Any:
                     return true;
                 case SingleLine:
-                    return scalar != '\r' && scalar != '\n' && scalar != 0x85 && scalar != 0x2028 && scalar != 0x2029;
+                    return !TextDetail::IsMandatoryBreak(static_cast<char32_t>(scalar));
                 case AsciiDigits:
                     return scalar >= '0' && scalar <= '9';
                 case Count:

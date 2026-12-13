@@ -30,6 +30,11 @@ namespace Horo::AI {
                 return std::isfinite(component);
             });
         }
+
+        /** @brief Rounds linear decay once so compiler contraction cannot change the inclusive forget tick. */
+        [[nodiscard]] double DecayedConfidence(const double decayPerSecond, const double ageSeconds) noexcept {
+            return std::max(0.0, std::fma(-decayPerSecond, ageSeconds, 1.0));
+        }
     }  // namespace
 
     AIPerceptionMemory::AIPerceptionMemory(const std::uint64_t sceneIncarnation, const AgentHandle agent,
@@ -69,16 +74,24 @@ namespace Horo::AI {
         if (simulationTick == simulationTick_)
             return Result<void>::Success();
         simulationTick_ = simulationTick;
-        for (std::size_t index = 0; index < count_;) {
-            auto &entry = entries_[index];
+        const auto active = std::span{entries_}.first(count_);
+        std::size_t kept = 0;
+        for (std::size_t index = 0; index < active.size(); ++index) {
+            auto &entry = active[index];
             entry.ageSeconds = AgeSeconds(entry.lastSensedTick);
+            // A sound is a single committed delivery. Only a fresh delivery can keep hearing active on the next tick.
+            if (entry.key.sense == SenseTypeIds::Hearing)
+                entry.isCurrentlySensed = false;
             if (!entry.isCurrentlySensed)
-                entry.confidence = std::max(0.0, 1.0 - policy_.decayPerSecond * entry.ageSeconds);
+                entry.confidence = DecayedConfidence(policy_.decayPerSecond, entry.ageSeconds);
             if (entry.ageSeconds >= policy_.memoryDurationSeconds || entry.confidence <= policy_.forgetThreshold)
-                Erase(index);
-            else
-                ++index;
+                continue;
+            if (kept != index)
+                active[kept] = std::move(entry);
+            ++kept;
         }
+        std::ranges::fill(active.subspan(kept), PerceivedStimulus{});
+        count_ = kept;
         return Result<void>::Success();
     }
 
@@ -159,7 +172,7 @@ namespace Horo::AI {
         for (std::size_t index = 0; index < count_; ++index) {
             if (entries_[index].key == key) {
                 entries_[index].isCurrentlySensed = false;
-                entries_[index].confidence = std::max(0.0, 1.0 - policy_.decayPerSecond * entries_[index].ageSeconds);
+                entries_[index].confidence = DecayedConfidence(policy_.decayPerSecond, entries_[index].ageSeconds);
                 if (entries_[index].confidence <= policy_.forgetThreshold)
                     Erase(index);
                 break;
@@ -237,6 +250,13 @@ namespace Horo::AI {
         snapshot.count = count_;
         std::ranges::copy_n(entries_.begin(), count_, snapshot.entries.begin());
         return Result<PerceptionMemorySnapshot>::Success(std::move(snapshot));
+    }
+
+    /** @copydoc AIPerceptionMemory::Inspect */
+    Result<PerceptionMemorySnapshot> AIPerceptionMemory::Inspect(const std::uint64_t simulationTick,
+                                                                 const PerceptionSourceLiveness liveness) const {
+        auto detached = *this;
+        return detached.Snapshot(simulationTick, liveness);
     }
 
     /** @copydoc AIPerceptionMemory::ResetAt */

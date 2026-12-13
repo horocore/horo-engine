@@ -19,6 +19,9 @@ namespace Horo::Runtime::Ui {
     namespace {
         constexpr std::array<std::uint8_t, 8> CookedMagic{'H', 'O', 'R', 'O', 'U', 'I', 'C', '\0'};
 
+        // One canonical record includes at most 64 variants, each with a 63-byte locale and a stable asset ID.
+        constexpr std::size_t MaximumLocalizedAssetRecordBytes = 16U * 1024U;
+
         template <typename T = void> [[nodiscard]] Result<T> Failure(const ErrorCodeDescriptor &descriptor) {
             return Result<T>::Failure(MakeError(descriptor));
         }
@@ -146,7 +149,9 @@ namespace Horo::Runtime::Ui {
         }
 
         [[nodiscard]] bool WriteDocumentHeader(CookedWriter &writer, const UiDocument &document) {
-            return writer.Bytes(CookedMagic) && writer.U32(CurrentCookedUiDocumentFormatVersion) &&
+            const auto version =
+                document.LocalizedAssets().empty() ? BaseCookedUiDocumentFormatVersion : CurrentCookedUiDocumentFormatVersion;
+            return writer.Bytes(CookedMagic) && writer.U32(version) &&
                    writer.U16(document.SchemaVersion().major) && writer.U16(document.SchemaVersion().minor) &&
                    WriteId(writer, document.Id()) && writer.U64(document.Revision().Value()) &&
                    writer.U32(static_cast<std::uint32_t>(document.Canvases().size())) &&
@@ -201,6 +206,13 @@ namespace Horo::Runtime::Ui {
             if (const auto profiles = ProfileCodec::Encode(document.PresentationProfiles()).dump();
                 !writer.Text(profiles, UiDocumentSerializationLimits::MaximumSourceBytes))
                 return Failure<std::vector<std::uint8_t>>(UiErrors::CapacityExceeded);
+            if (const auto bindings = document.LocalizedAssets(); !bindings.empty()) {
+                if (!writer.U32(static_cast<std::uint32_t>(bindings.size())))
+                    return Failure<std::vector<std::uint8_t>>(UiErrors::CapacityExceeded);
+                for (const auto &binding : bindings)
+                    if (!writer.Text(SerializationInternal::EncodeLocalizedAsset(binding).dump(), MaximumLocalizedAssetRecordBytes))
+                        return Failure<std::vector<std::uint8_t>>(UiErrors::CapacityExceeded);
+            }
             return Result<std::vector<std::uint8_t>>::Success(std::move(writer).Take());
         }
 
@@ -546,6 +558,39 @@ namespace Horo::Runtime::Ui {
             return Result<void>::Success();
         }
 
+        /** @brief Admits one bounded canonical record at a time using the authored locale and fallback rules. */
+        [[nodiscard]] Result<void> DecodeLocalizedAssets(CookedReader &reader, UiDocumentBuilder &builder) {
+            std::uint32_t count{};
+            if (!reader.U32(count) || count == 0 || count > MaximumUiDocumentLocalizedAssets)
+                return Failure(UiErrors::CookedPayloadMalformed);
+            for (std::uint32_t index = 0; index < count; ++index) {
+                const auto text = reader.Text(MaximumLocalizedAssetRecordBytes);
+                if (text.HasError())
+                    return Failure(UiErrors::CookedPayloadMalformed);
+                const auto json = SerializationInternal::ParseJson(text.Value(), {});
+                if (json.HasError())
+                    return Failure(UiErrors::CookedPayloadMalformed);
+                auto binding = SerializationInternal::DecodeLocalizedAsset(json.Value(), {});
+                if (binding.HasError() || SerializationInternal::EncodeLocalizedAsset(binding.Value()).dump() != text.Value() ||
+                    builder.AddLocalizedAsset(std::move(binding).Value()).HasError())
+                    return Failure(UiErrors::CookedPayloadMalformed);
+            }
+            return Result<void>::Success();
+        }
+
+        /** @brief Rejects bindings that silently extend or strengthen the serialized dependency manifest. */
+        [[nodiscard]] bool MatchesManifest(CookedReader manifest, const UiDocument &document, const std::uint32_t count,
+                                           const UiDocumentCookLimits &limits) {
+            if (document.Dependencies().size() != count)
+                return false;
+            for (const auto &dependency : document.Dependencies()) {
+                const auto declared = ReadDependency(manifest, limits);
+                if (declared.HasError() || declared.Value() != dependency)
+                    return false;
+            }
+            return true;
+        }
+
         [[nodiscard]] Result<UiDocument> DecodeDocument(const std::span<const std::uint8_t> payload, const UiDocumentCookLimits &limits) {
             CookedReader reader{payload};
             const auto header = ReadDocumentHeader(reader, payload, limits);
@@ -557,6 +602,7 @@ namespace Horo::Runtime::Ui {
                 return Result<UiDocument>::Failure(canvases.ErrorValue());
             if (const auto elements = DecodeElements(reader, headerValue, limits, builder); elements.HasError())
                 return Result<UiDocument>::Failure(elements.ErrorValue());
+            const auto manifest = reader;
             if (const auto dependencies = DecodeDependencies(reader, headerValue, limits, builder); dependencies.HasError())
                 return Result<UiDocument>::Failure(dependencies.ErrorValue());
             if (const auto routes = DecodeRoutes(reader, headerValue, builder); routes.HasError())
@@ -565,9 +611,15 @@ namespace Horo::Runtime::Ui {
                 if (auto profiles = DecodePresentationProfiles(reader, builder); profiles.HasError())
                     return Result<UiDocument>::Failure(std::move(profiles).ErrorValue());
             }
+            const bool hasBindings = headerValue.formatVersion >= 5;
+            if (hasBindings && DecodeLocalizedAssets(reader, builder).HasError())
+                return Failure<UiDocument>(UiErrors::CookedPayloadMalformed);
             if (!reader.AtEnd())
                 return Failure<UiDocument>(UiErrors::CookedPayloadMalformed);
-            return std::move(builder).Build();
+            auto document = std::move(builder).Build();
+            if (hasBindings && document.HasValue() && !MatchesManifest(manifest, document.Value(), headerValue.dependencyCount, limits))
+                return Failure<UiDocument>(UiErrors::CookedPayloadMalformed);
+            return document;
         }
     }  // namespace
 

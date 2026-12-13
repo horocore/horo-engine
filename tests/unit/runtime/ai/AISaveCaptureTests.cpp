@@ -1,5 +1,7 @@
 #include "AiSceneTestSupport.h"
+#include "DecisionGraphCompilerTestSupport.h"
 #include "Horo/AI/AISaveCapture.h"
+#include "Horo/Runtime/Save/SaveErrors.h"
 
 namespace Horo::AI {
     namespace {
@@ -7,14 +9,15 @@ namespace Horo::AI {
 
         /** @brief Registers the adapter with an actual Save registry and freezes the binding for the test operation. */
         SaveParticipantRegistrySnapshot BindParticipant(const std::shared_ptr<TestSupport::RestoreHarness> &harness,
-                                                        const SaveParticipantId &participant, const SaveRecordId &record) {
+                                                        const SaveParticipantId &participant, const SaveRecordId &record,
+                                                        AiSaveIdentitySource identities = {}) {
             const std::weak_ptr<TestSupport::RestoreHarness> source = harness;
             const auto binding =
                 BindAiSaveCapture(participant, record, 4096, std::shared_ptr<const AiSceneRuntime>{harness, &harness->runtime},
                                   [source]() -> std::optional<RuntimeSceneView> {
                 const auto owner = source.lock();
                 return owner ? std::optional{owner->scene->View()} : std::nullopt;
-            });
+            }, std::move(identities));
             REQUIRE(binding.HasValue());
             CanonicalStateParticipantRegistry registry;
             REQUIRE(registry.Register(binding.Value().descriptor, binding.Value().adapter).HasValue());
@@ -75,6 +78,97 @@ namespace Horo::AI {
         const auto decoded = DecodeAiCanonicalStateRecord({reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size()}, 4096);
         REQUIRE(decoded.HasValue());
         CHECK(decoded.Value() == original);
+    }
+
+    TEST_CASE("AI Save rejects owner retirement during persistent identity lookup", "[unit][ai][save]") {
+        auto harness = std::make_shared<TestSupport::RestoreHarness>(true);
+        const auto participant = SaveParticipantId::Parse("horo.ai.scene").Value();
+        const auto record = SaveRecordId::FromBytes({1}).Value();
+        bool retireScene{};
+        SECTION("the Scene loses a referenced entity") {
+            retireScene = true;
+        }
+        SECTION("the AI owner shuts down") {}
+        const auto participants = BindParticipant(harness, participant, record, [&](const RuntimeSceneView &view) {
+            const auto identity = PersistentEntityId::FromBytes({5}).Value();
+            const std::array records{
+                PersistentEntityRecord{identity, {1}, AuthoredPersistentEntityProvenance{{7}, {2}}, PersistentEntityDisposition::Live}};
+            const std::array bindings{PersistentEntityRuntimeBinding{identity, {1}, harness->fixtures.back().owner}};
+            auto map = PersistentEntityIdentityMap::Create(view.RuntimeId(), records, bindings);
+            if (retireScene) {
+                SceneCommandBuffer commands;
+                commands.Destroy(harness->fixtures.back().owner);
+                CHECK(harness->scene->Commit(commands).HasValue());
+            } else {
+                harness->runtime.BeginShutdown();
+            }
+            return map;
+        });
+        const auto scene = harness->scene->View();
+        const RuntimeSaveCaptureProvenance provenance{CapturedStateId::FromBytes({2}).Value(),
+                                                      {5},
+                                                      scene.RuntimeId().value,
+                                                      scene.StructuralRevision(),
+                                                      participants.Generation()};
+        auto prepared = RuntimeSaveCaptureBuilder::Create(provenance, participants, {});
+        REQUIRE(prepared.HasValue());
+        auto builder = std::move(prepared).Value();
+        TestSupport::ExpectError(builder.CaptureParticipants(), SaveErrors::CaptureContextInvalid);
+        CHECK(builder.Seal().HasError());
+    }
+
+    TEST_CASE("AI Save rejects retired behavior providers before restoring active agents", "[unit][ai][save][restore]") {
+        DecisionGraphTestSupport::Fixture graph;
+        const std::array sources{DecisionGraphTestSupport::TaskTree(11)};
+        const auto plan = graph.Compile(sources, 11);
+        auto fixture = TestSupport::MakeFixture(1, 11, 7, 0);
+        fixture.descriptor.cookedPlan = plan;
+        fixture.descriptor.decisionPlan = plan->Graphs()[plan->Occurrences().front().plan].bindings;
+        fixture.descriptor.decisionAsset = plan->Root();
+        fixture.agent.controller->decisionAsset = plan->Root();
+        fixture.descriptor.blackboardSchema = graph.schema;
+        fixture.agent.controller->blackboardSchema = graph.schema->Identity();
+        SceneDefinitionBuilder builder{{7}, {1}};
+        builder.Add({.object = {1}, .components = {.aiAgent = fixture.agent.agent, .aiController = fixture.agent.controller}});
+        const auto definition = std::move(builder).Build();
+        REQUIRE(definition.HasValue());
+        auto scene = RuntimeScene::Create(definition.Value(), fixture.binding.scene);
+        REQUIRE(scene.HasValue());
+        const auto view = scene.Value()->View();
+        auto runtime = AiSceneRuntime::Create().Value();
+        auto publication = TestSupport::Publish(runtime, fixture);
+        const auto handle = runtime.Snapshot().Value().Agents().front().handle;
+        const auto bytes = EncodeAiCanonicalStateRecord(runtime.CaptureCanonicalState(view).Value(), 4096);
+        REQUIRE(bytes.HasValue());
+        const auto saved = DecodeAiCanonicalStateRecord(bytes.Value(), 4096);
+        REQUIRE(saved.HasValue());
+        REQUIRE(runtime.StartTaskAtSafePoint(handle, TestSupport::MakeIdentity<TaskId>(42)).HasValue());
+
+        SECTION("disabled agents do not need an executable provider") {
+            auto inactive = saved.Value();
+            inactive.agents.front().state = AiCanonicalAgentState::Disabled;
+            inactive.agents.front().controller->blackboard.reset();
+            graph.admission->store(false);
+            auto staged = runtime.PrepareRestoreAtSafePoint(view, fixture.binding, inactive);
+            REQUIRE(staged.HasValue());
+            REQUIRE(runtime.CommitRestoreAtSafePoint(std::move(staged).Value()).HasValue());
+            CHECK(runtime.CaptureCanonicalState(view).Value() == inactive);
+            return;
+        }
+        SECTION("retirement before preparation") {
+            graph.admission->store(false);
+            TestSupport::ExpectError(runtime.PrepareRestoreAtSafePoint(view, fixture.binding, saved.Value()),
+                                     AIErrors::ControllerDescriptorIncompatible);
+        }
+        SECTION("retirement between staging and publication") {
+            auto staged = runtime.PrepareRestoreAtSafePoint(view, fixture.binding, saved.Value());
+            REQUIRE(staged.HasValue());
+            graph.admission->store(false);
+            TestSupport::ExpectError(runtime.CommitRestoreAtSafePoint(std::move(staged).Value()),
+                                     AIErrors::ControllerDescriptorIncompatible);
+        }
+        CHECK(runtime.Find(handle).Value().hasRunningTask);
+        CHECK(runtime.CaptureCanonicalState(view).Value() == saved.Value());
     }
 
     TEST_CASE("Scene owner publishes decoded AI together with its reconstructed Scene", "[unit][ai][save][restore]") {

@@ -1,9 +1,20 @@
 #include "BehaviorRuntimeRestoreInternal.h"
+#include "Horo/Accessibility/VisualAccessibility.h"
 
 #include <map>
 #include <tuple>
 
 namespace Horo::Gameplay {
+    namespace {
+        /** @brief Keeps invalid optional host preferences out of both native and Lua callbacks without blocking dispatch. */
+        const Accessibility::IColorAccessibilityQuery *AdmittedColorQuery(const Accessibility::IColorAccessibilityQuery *query) noexcept {
+            if (!query || query->GetActiveColorblindMode() > Accessibility::ColorblindMode::CustomMatrix)
+                return nullptr;
+            const auto severity = query->GetColorblindSeverity();
+            return severity >= 0.0F && severity <= 1.0F ? query : nullptr;
+        }
+    }  // namespace
+
     BehaviorRuntime::BehaviorRuntime(std::shared_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
 
     /** @copydoc BehaviorRuntime::Create */
@@ -84,6 +95,21 @@ namespace Horo::Gameplay {
     Result<void> BehaviorRuntime::FixedUpdate(const std::span<const GameplayInputAction> input, const FixedDeltaTime delta,
                                               BehaviorFixedEvidence *evidence, const GameplayAssistPreferences *assists,
                                               const Accessibility::IColorAccessibilityQuery *colorAccessibility) const {
+        if (impl_->fixedDispatchActive)
+            return Result<void>::Failure(MakeError(GameplayErrors::InvalidBehaviorComponent, "A fixed dispatch is already active."));
+        // A nested tick would rotate the current events and admit a newer preference snapshot before this tick commits.
+        struct FixedDispatch final {
+            explicit FixedDispatch(bool &flag) noexcept : active(flag) {
+                active = true;
+            }
+            ~FixedDispatch() {
+                active = false;
+            }
+            FixedDispatch(const FixedDispatch &) = delete;
+            FixedDispatch &operator=(const FixedDispatch &) = delete;
+            bool &active;
+        };
+        const FixedDispatch dispatch{impl_->fixedDispatchActive};
         impl_->vfxStructuralReceipt.reset();
         if (impl_->SceneView().RuntimeId() != impl_->sceneIdentity) {
             impl_->ShutdownNow();
@@ -95,9 +121,13 @@ namespace Horo::Gameplay {
         // Preserve event retirement without constructing an unused command buffer on the fixed path.
         if (impl_->instances.empty())
             return Result<void>::Success();
+        // A callback can change the host's storage. Every behavior must observe the same tick-start values.
+        const auto preferences = assists ? *assists : GameplayAssistPreferences{};
+        const auto *const tickView = assists && preferences.IsValid() ? &preferences : nullptr;
+        const auto *const colorView = AdmittedColorQuery(colorAccessibility);
         Runtime::SceneCommandBuffer commands;
         for (std::size_t index = 0; index < impl_->instances.size(); ++index)
-            if (auto updated = RunFixedInstance(index, input, delta, commands, evidence, assists, colorAccessibility); updated.HasError())
+            if (auto updated = RunFixedInstance(index, input, delta, commands, evidence, tickView, colorView); updated.HasError())
                 return updated;
         return impl_->CommitFixedCommands(std::move(commands), evidence);
     }
@@ -145,12 +175,13 @@ namespace Horo::Gameplay {
         }
         if (impl_->inactive || impl_->shutdown || impl_->structuralPending)
             return;
+        const auto *const colorView = AdmittedColorQuery(colorAccessibility);
         Runtime::SceneCommandBuffer rejectedCommands;
         for (Impl::Instance &instance : impl_->instances) {
             if (!instance.component.enabled)
                 continue;
             Impl::ContextBackend backend{*impl_, instance, {}, rejectedCommands, false};
-            backend.colorAccessibility = colorAccessibility;
+            backend.colorAccessibility = colorView;
             BehaviorContext context{backend};
             instance.implementation->OnPresentationUpdate(context, delta);
         }

@@ -147,6 +147,16 @@ namespace Horo::Editor {
              .validation = SettingStringRules{.maximumBytes = 1024},
              .label = SettingLabelKey{.namespaceId = "editor", .key = "settings.configuration.theme_override"}});
         contribution.environmentBindings.push_back({.key = SettingKey{"editor.theme.override_path"}, .variable = "HORO_THEME_OVERRIDE"});
+        contribution.settings.push_back(
+            {.key = SettingKey{"editor.agent.history.archive_days"},
+             .type = SettingValueType::Integer,
+             .defaultValue = std::int64_t{30},
+             .scope = SettingScope::User,
+             .reloadPolicy = ReloadPolicy::ProcessRestart,
+             .sensitivity = SettingSensitivity::Public,
+             .sourcePolicy = ConfigurationSourcePolicy{.allowedSources = ConfigurationSourceMask::User},
+             .validation = SettingIntegerRange{0, static_cast<std::int64_t>((std::numeric_limits<std::uint32_t>::max)())},
+             .label = SettingLabelKey{.namespaceId = "editor", .key = "settings.configuration.agent_history_archive_days"}});
         return contribution;
     }
 

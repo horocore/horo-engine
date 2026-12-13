@@ -7,10 +7,13 @@
 #include "EditorSourceMcpTools.h"
 #include "EditorTestMcpTools.h"
 #include "Horo/Mcp/McpController.h"
+#include "Horo/Mcp/McpErrors.h"
 #include "Horo/Mcp/McpInProcessAdapter.h"
 #include "Horo/Mcp/McpLocalTransport.h"
 
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
+#include <limits>
 #include <numeric>
 #include <thread>
 
@@ -54,6 +57,8 @@ namespace {
     }
 
     TEST_CASE("MCP transform proposal stages only an approved review for a live client", "[unit][editor][mcp][scene-review]") {
+        std::function<void()> duringStaging;
+        bool stagingFailed{};
         std::function<bool()> retained;
         std::vector<AgentSceneObjectRename> names;
         std::vector<AgentSceneLightUpdate> lights;
@@ -78,6 +83,10 @@ namespace {
             removed.assign(removals.begin(), removals.end());
             created.assign(creations.begin(), creations.end());
             retained = std::move(active);
+            if (duringStaging)
+                duringStaging();
+            if (stagingFailed)
+                return Result<std::uint64_t>::Failure(MakeError(McpErrors::OperationUnavailable));
             return Result<std::uint64_t>::Success(71);
         }});
         auto opened = EditorCommandMcpSession::Create({.inspection = endpoint},
@@ -91,6 +100,39 @@ namespace {
         CHECK(effect.Value() == McpToolEffect::PresentationSideEffect);
         const Json transform{{"object", 42}, {"translation", {1, -2, 3}}, {"rotationXYZW", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}};
         const Json arguments{{"scene", {{"epoch", 6}, {"revision", 19}}}, {"transforms", Json::array({transform})}};
+        enum class Staging {
+            Success,
+            Expired,
+            Failed
+        };
+        const auto staging = GENERATE(Staging::Success, Staging::Expired, Staging::Failed);
+        if (staging != Staging::Success) {
+            auto tools = MakeEditorInspectionMcpTools(endpoint);
+            REQUIRE(tools.HasValue());
+            const auto tool = std::ranges::find_if(tools.Value(), [](const auto &entry) {
+                return entry.descriptor.id.value == "scene.propose_transforms";
+            });
+            REQUIRE(tool != tools.Value().end());
+            auto context = Test::Context({.clientIdentity = "preview-client",
+                                          .capabilities = {std::string{EditorSceneProposalGrant}},
+                                          .projectIdentity = "project-one",
+                                          .authorizationRevision = 3});
+            if (staging == Staging::Expired) {
+                duringStaging = [&] {
+                    REQUIRE(retained());
+                    context.deadline = std::chrono::steady_clock::time_point::min();
+                };
+            } else {
+                stagingFailed = true;
+            }
+            const auto result = tool->adapter->Invoke(arguments, context);
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() ==
+                  (stagingFailed ? McpErrors::OperationUnavailable.code.Value() : McpErrors::RequestCancelled.code.Value()));
+            REQUIRE(retained);
+            CHECK_FALSE(retained());
+            return;
+        }
         const auto request = Command("proposal", "scene.propose_transforms", arguments);
         CHECK(session.Client()->Call(request).HasError());
         CHECK_FALSE(retained);
@@ -140,6 +182,9 @@ namespace {
         const InspectionSceneRevision revision{6, 19};
         std::function<bool()> live;
         std::vector<AgentSceneLightUpdate> updates;
+        std::function<void(TransformInspectionPage &)> replaceObservation;
+        CancellationSource workspaceLifetime;
+        std::function<void()> duringStaging;
         auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
             EditorInspectionCommandEndpoint{.project = "project-one",
                                             .authorizationRevision = 3,
@@ -150,6 +195,8 @@ namespace {
             TransformInspectionPage page{.scene = revision};
             for (const auto object : request.objects)
                 page.records.push_back({.local = {.object = object}, .worldPivot = {object == 42 ? 1.0F : 3.0F, 0, 0}});
+            if (replaceObservation)
+                replaceObservation(page);
             return Result<TransformInspectionPage>::Success(std::move(page));
         },
                                             .proposeEdits =
@@ -165,8 +212,11 @@ namespace {
             CHECK(renames.empty());
             updates.assign(lights.begin(), lights.end());
             live = std::move(authorized);
+            if (duringStaging)
+                duringStaging();
             return Result<std::uint64_t>::Success(71);
-        }});
+        },
+                                            .lifetime = workspaceLifetime.Token()});
         const std::vector<std::string> grants{std::string{EditorSceneProposalGrant}, std::string{EditorSceneInspectionGrant}};
         auto authorized =
             EditorCommandMcpSession::Create({.inspection = endpoint}, {"viewport-client", "project-one", 3, grants}, Test::Authorization());
@@ -200,10 +250,106 @@ namespace {
         CHECK(Execute(session, exceedLength).at("status") == "failed");
         CHECK_FALSE(live);
 
-        SECTION("a pivot on the brush boundary is included") {
-            arguments["objects"] = {42};
+        arguments["objects"] = {42};
+        SECTION("a stale or truncated observation cannot open a review") {
+            const auto stale = GENERATE(false, true);
+            replaceObservation = [stale](TransformInspectionPage &page) {
+                if (stale)
+                    page.scene = InspectionSceneRevision{6, 20};
+                else
+                    page.nextOffset = 1;
+            };
+            arguments.erase("brush");
+            const auto command = Command("inexact-scope", "viewport.propose_light_state", arguments);
+            Approve(session, command);
+            CHECK(Execute(session, command).at("status") == "failed");
+            CHECK(updates.empty());
+            CHECK_FALSE(live);
+            replaceObservation = {};
         }
+
+        SECTION("a narrow brush keeps its center at large coordinates") {
+            replaceObservation = [](TransformInspectionPage &page) {
+                page.records.front().worldPivot = {16'777'216.0F, 0, 0};
+            };
+            auto precise = arguments;
+            precise["objects"] = {42};
+            precise["brush"] = {{"pointsMeters", {{16'777'217.0, 0, 0}}}, {"radiusMeters", 0.25}};
+            const auto command = Command("narrow-brush", "viewport.propose_light_state", precise);
+            Approve(session, command);
+            CHECK(Execute(session, command).at("status") == "failed");
+            CHECK(updates.empty());
+            CHECK_FALSE(live);
+            replaceObservation = {};
+        }
+
+        SECTION("retirement during inspection prevents staging on a retained endpoint") {
+            replaceObservation = [&](TransformInspectionPage &) {
+                workspaceLifetime.RequestCancellation();
+            };
+            arguments.erase("brush");
+            const auto command = Command("retired-brush", "viewport.propose_light_state", arguments);
+            Approve(session, command);
+            CHECK(Execute(session, command).at("status") == "failed");
+            CHECK(updates.empty());
+            CHECK_FALSE(live);
+            return;
+        }
+
+        SECTION("a request deadline reached during staging revokes the retained review") {
+            std::vector<McpToolRegistration> tools;
+            AppendEditorViewportTools(endpoint, tools);
+            REQUIRE(tools.size() == 1);
+            auto context = Test::Context({.clientIdentity = "viewport-client",
+                                          .capabilities = grants,
+                                          .projectIdentity = "project-one",
+                                          .authorizationRevision = 3});
+            duringStaging = [&] {
+                REQUIRE(live());
+                context.deadline = std::chrono::steady_clock::time_point::min();
+            };
+            const auto result = tools.front().adapter->Invoke(arguments, context);
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == McpErrors::RequestCancelled.code.Value());
+            CHECK_FALSE(context.cancellation.IsCancellationRequested());
+            CHECK_FALSE(live());
+            return;
+        }
+
+        SECTION("retirement during staging withholds the review and prevents registration on the retained endpoint") {
+            duringStaging = [&] {
+                workspaceLifetime.RequestCancellation();
+            };
+            const auto command = Command("retired-during-staging", "viewport.propose_light_state", arguments);
+            Approve(session, command);
+            const auto result = Execute(session, command);
+            CHECK(result.at("status") == "failed");
+            CHECK(result.at("result").is_null());
+            REQUIRE(live);
+            CHECK_FALSE(live());
+
+            std::vector<McpToolRegistration> tools;
+            AppendEditorViewportTools(endpoint, tools);
+            CHECK(tools.empty());
+            return;
+        }
+
+        SECTION("a long stroke preserves the exact radius at its final dab") {
+            replaceObservation = [](TransformInspectionPage &page) {
+                page.records.front().worldPivot = {0, 0, 0};
+            };
+            arguments["brush"] = {{"pointsMeters", {{128, 0, 0}, {0.100000000000001, 0, 0}}}, {"radiusMeters", 0.1}};
+            const auto beyond = Command("past-endpoint", "viewport.propose_light_state", arguments);
+            Approve(session, beyond);
+            CHECK(Execute(session, beyond).at("status") == "failed");
+            CHECK(updates.empty());
+            CHECK_FALSE(live);
+
+            arguments["brush"]["pointsMeters"] = {{64, 0, 0}, {0.1, 0, 0}};
+        }
+        SECTION("a pivot on the brush boundary is included") {}
         SECTION("an explicit selection does not need a brush") {
+            arguments["objects"] = {42, 43};
             arguments.erase("brush");
         }
         const auto inside = Command("light-review", "viewport.propose_light_state", arguments);
@@ -216,6 +362,8 @@ namespace {
         CHECK_FALSE(updates.front().enabled);
         REQUIRE(live);
         CHECK(live());
+        workspaceLifetime.RequestCancellation();
+        CHECK_FALSE(live());
         endpoint.reset();
         CHECK_FALSE(live());
     }
@@ -226,6 +374,7 @@ namespace {
         CancellationSource lifetime;
         unsigned starts{};
         std::function<bool()> authorized;
+        std::function<void(EditorDebugCaptureArtifact &)> replaceEvidence;
         const auto endpoint = std::make_shared<const EditorDebugCaptureEndpoint>(
             EditorDebugCaptureEndpoint{.project = "project-one",
                                        .authorizationRevision = 3,
@@ -240,7 +389,10 @@ namespace {
         },
                                        .read =
                                            [&](std::uint64_t id) {
-            return store.Read(id, now + 100ms);
+            auto snapshot = store.Read(id, now + 100ms);
+            if (snapshot && replaceEvidence)
+                replaceEvidence(snapshot->artifact);
+            return snapshot;
         },
                                        .cancel =
                                            [&](std::uint64_t id) {
@@ -264,6 +416,63 @@ namespace {
         REQUIRE(read["status"] == "succeeded");
         CHECK(read["result"]["phase"] == "sampling");
         CHECK(read["result"]["samples"][0]["worldPosition"] == Json::array({1, 2, 3}));
+        SECTION("rejects inconsistent evidence without publishing samples") {
+            SECTION("a different capture") {
+                replaceEvidence = [](auto &artifact) {
+                    ++artifact.id;
+                };
+            }
+            SECTION("a different target or interval") {
+                const auto target = GENERATE(false, true);
+                replaceEvidence = [target](auto &artifact) {
+                    if (target)
+                        ++artifact.request.target;
+                    else
+                        ++artifact.request.intervalMs;
+                };
+            }
+            SECTION("a count beyond the approved budget") {
+                replaceEvidence = [](auto &artifact) {
+                    artifact.count = artifact.request.samples + 1;
+                };
+            }
+            SECTION("a count beyond detached storage") {
+                replaceEvidence = [](auto &artifact) {
+                    artifact.count = EditorDebugCaptureRequest::MaximumSamples + 1;
+                };
+            }
+            SECTION("a nonfinite position") {
+                replaceEvidence = [](auto &artifact) {
+                    artifact.samples.front().worldPosition.front() = std::numeric_limits<float>::quiet_NaN();
+                };
+            }
+            SECTION("a sample at the expiry deadline") {
+                replaceEvidence = [](auto &artifact) {
+                    constexpr auto lifetimeMs = std::chrono::duration_cast<std::chrono::milliseconds>(EditorDebugCaptureStorage::Lifetime);
+                    artifact.samples.front().elapsedMs = static_cast<std::uint32_t>(lifetimeMs.count());
+                };
+            }
+            SECTION("a second sample is too early or the clock rewinds") {
+                const auto secondElapsed = GENERATE(199U, 99U);
+                replaceEvidence = [secondElapsed](auto &artifact) {
+                    artifact.phase = EditorDebugCapturePhase::Ready;
+                    artifact.count = 2;
+                    artifact.samples[0].elapsedMs = 100;
+                    artifact.samples[1].elapsedMs = secondElapsed;
+                };
+            }
+            SECTION("a retired trace with retained samples") {
+                replaceEvidence = [](auto &artifact) {
+                    artifact.phase = EditorDebugCapturePhase::SceneChanged;
+                };
+            }
+            const auto rejected = Execute(session, Command("invalid-evidence", "debug.get_capture", args));
+            CHECK(rejected["status"] == "failed");
+            CHECK(rejected["result"].is_null());
+            replaceEvidence = {};
+            const auto retry = Execute(session, Command("valid-evidence", "debug.get_capture", args));
+            CHECK(retry["result"] == read["result"]);
+        }
         SECTION("cancelling the capture revokes queued samples") {
             SECTION("sampling is still in progress") {
                 REQUIRE(store.Due(now + 100ms));
@@ -302,6 +511,8 @@ namespace {
         auto publication = std::make_shared<const bool>(true);
         auto expiresAt = std::chrono::steady_clock::now() + 30s;
         std::function<bool()> authorized;
+        std::function<void()> duringSourceRead;
+        std::function<void()> duringStart;
         EditorDebugImageSource source{6, 19, 2, 3, 640, 480};
         const auto endpoint = std::make_shared<const EditorDebugCaptureEndpoint>(EditorDebugCaptureEndpoint{
             .project = "project-one",
@@ -321,6 +532,8 @@ namespace {
         },
             .readImageSource =
                 [&] {
+            if (duringSourceRead)
+                duringSourceRead();
             return std::optional{source};
         },
             .startImage =
@@ -328,6 +541,8 @@ namespace {
             CHECK(expected == source);
             CHECK(requested == region);
             authorized = std::move(active);
+            if (duringStart)
+                duringStart();
             return Result<std::uint64_t>::Success(12);
         },
             .readImage = [&](std::uint64_t id) -> std::optional<EditorViewportImageSnapshot> {
@@ -352,6 +567,45 @@ namespace {
             return result["result"];
         };
         Json crop{{"source", readSource()}, {"x", 1}, {"y", 2}, {"width", 256}, {"height", 3}};
+        enum class Expiry {
+            None,
+            SourceRead,
+            Start
+        };
+        const auto expiry = GENERATE(Expiry::None, Expiry::SourceRead, Expiry::Start);
+        if (expiry != Expiry::None) {
+            auto registrations = MakeEditorDebugCaptureMcpTools(endpoint);
+            REQUIRE(registrations.HasValue());
+            const auto tool = std::ranges::find_if(registrations.Value(), [](const auto &entry) {
+                return entry.descriptor.id.value == "viewport.capture_image";
+            });
+            REQUIRE(tool != registrations.Value().end());
+            auto context = Test::Context({.clientIdentity = "capture-client",
+                                          .capabilities = {std::string{EditorDebugCaptureGrant}},
+                                          .projectIdentity = "project-one",
+                                          .authorizationRevision = 3});
+            const auto expire = [&] {
+                context.deadline = std::chrono::steady_clock::time_point::min();
+            };
+            if (expiry == Expiry::SourceRead) {
+                duringSourceRead = expire;
+            } else {
+                duringStart = expire;
+            }
+            const auto result = tool->adapter->Invoke(crop, context);
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == McpErrors::RequestCancelled.code.Value());
+            if (duringStart) {
+                REQUIRE(authorized);
+                CHECK_FALSE(authorized());
+                CHECK(phase == EditorViewportImagePhase::Cancelled);
+                CHECK_FALSE(publication);
+            } else {
+                CHECK_FALSE(authorized);
+                CHECK(phase == EditorViewportImagePhase::Pending);
+            }
+            return;
+        }
         const auto stale = Command("stale-image", "viewport.capture_image", crop);
         Approve(session, stale);
         ++source.viewportRevision;

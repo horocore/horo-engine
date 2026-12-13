@@ -18,8 +18,8 @@ namespace Horo::AI {
         std::shared_ptr<const DecisionAssetPlan> plan, BlackboardInstance &blackboard, const TaskHandle observerOwner,
         const std::span<const DecisionWakePollingRule> polling, const std::span<const DecisionWakePerceptionDependency> perception,
         const DecisionWakeBudget &budget, CancellationToken cancellation) {
-        if (!plan || plan->Nodes().empty() || !blackboard.IsActive() || !observerOwner.IsValid() ||
-            observerOwner.incarnation != blackboard.Binding().agent.incarnation ||
+        if (cancellation.IsCancellationRequested() || !plan || plan->Nodes().empty() || !blackboard.IsActive() ||
+            !observerOwner.IsValid() || observerOwner.incarnation != blackboard.Binding().agent.incarnation ||
             plan->BlackboardSchema()->Identity() != blackboard.Binding().schema ||
             plan->BlackboardSchema()->Version() != blackboard.Binding().schemaVersion)
             return Result<std::unique_ptr<DecisionWakePolicy>>::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
@@ -48,6 +48,8 @@ namespace Horo::AI {
                     return Result<std::unique_ptr<DecisionWakePolicy>>::Failure(registered.ErrorValue());
                 watch.token = std::move(registered).Value();
             }
+            if (!policy->Current())
+                return Result<std::unique_ptr<DecisionWakePolicy>>::Failure(MakeError(AIErrors::DecisionAssetActivationInvalid));
             return Result<std::unique_ptr<DecisionWakePolicy>>::Success(std::move(policy));
         } catch (const std::bad_alloc &) {
             return Result<std::unique_ptr<DecisionWakePolicy>>::Failure(MakeError(AIErrors::DecisionAssetStorageUnavailable));
@@ -100,10 +102,13 @@ namespace Horo::AI {
 
     /** @copydoc DecisionWakePolicy::PreparePerception */
     Result<void> DecisionWakePolicy::PreparePerception(const std::span<const DecisionWakePerceptionDependency> perception) {
-        perception_.assign(perception.begin(), perception.end());
-        for (const auto &dependency : perception_)
-            if (!dependency.listener.IsValid() || Find(dependency.node) == nodes_.size())
+        perception_.reserve(perception.size());
+        for (const auto &dependency : perception) {
+            const auto node = Find(dependency.node);
+            if (!dependency.listener.IsValid() || node == nodes_.size())
                 return Result<void>::Failure(MakeError(AIErrors::DecisionAssetSchemaInvalid));
+            perception_.emplace_back(dependency.listener, node);
+        }
         std::ranges::sort(perception_, [](const auto &left, const auto &right) {
             return left.listener == right.listener ? left.node < right.node : left.listener < right.listener;
         });
@@ -243,15 +248,13 @@ namespace Horo::AI {
     Result<bool> DecisionWakePolicy::NotifyPerception(const AgentHandle agent, const PerceptionListenerTypeId listener) {
         if (!Current() || agent != binding_.agent || !listener.IsValid())
             return Result<bool>::Failure(MakeError(AIErrors::PerceptionEventStale));
-        bool matched{};
-        for (const auto &dependency : perception_) {
-            if (dependency.listener != listener)
-                continue;
-            nodes_[Find(dependency.node)].pending.perception = true;
-            matched = true;
-        }
-        pending_ = pending_ || matched;
-        return Result<bool>::Success(matched);
+        const auto watches = std::ranges::equal_range(perception_, listener, {}, &PerceptionWatch::listener);
+        if (watches.empty())
+            return Result<bool>::Success(false);
+        for (const auto &watch : watches)
+            nodes_[watch.node].pending.perception = true;
+        pending_ = true;
+        return Result<bool>::Success(true);
     }
 
     /** @copydoc DecisionWakePolicy::BindTask */

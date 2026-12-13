@@ -1,4 +1,5 @@
 #include "CharacterReferenceSceneCorpusTestHelpers.h"
+#include "CharacterReplayTestHelpers.h"
 #include "CharacterWorldTestHelpers.h"
 #include "Horo/Physics/PhysicsErrors.h"
 #include "Horo/Physics/PhysicsWorld.h"
@@ -6,6 +7,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <cmath>
+#include <limits>
 
 namespace Horo::Character {
     namespace {
@@ -29,6 +31,80 @@ namespace Horo::Character {
                          Physics::PhysicsErrors::CapabilityUnavailable);
             REQUIRE(character->PublishedTick().completedTick == 0);
             REQUIRE(character->ControllerTransform(controller).HasError());
+        }
+
+        TEST_CASE("Character replay digest pins the little-endian fixture layout and canonical basis",
+                  "[physics][character][movement-qualification][character-replay]") {
+            using namespace ReplayTest;
+            const auto basis = CanonicalBasis({0, 1, 0}, {});
+            CHECK(basis == CanonicalBasis({0, 1, 0}, {0, 0, 0, -1}));
+            const Evidence sample{1, 17, 1, 2, 3, CharacterStance::Standing, {1, -2, 3}, basis, {1, 2, 3, 4, 5, 6}};
+            // Independent SHA-256 vector over the zero-terminated domain, five uint64s, one stance byte and sixteen binary32s.
+            CHECK(FormatSha256(Digest(sample)) == "sha256:5d229720260472b581256162e32858e1e0718d68b9c481ad5bf12f166b6e650c");
+        }
+
+        TEST_CASE("Character movement evidence replays in authored order across empty ticks and different live slots",
+                  "[physics][character][movement-qualification][character-replay]") {
+            using namespace ReplayTest;
+            const auto reference = Run(Commands, Source::Live);
+            const auto replay = Run(Commands, Source::Journal);
+            if (const auto drift = FirstDivergence(reference, replay)) {
+                INFO("tick=" << drift->tick << " controller=" << drift->controller << " sourceTick=" << drift->sourceTick
+                             << " sequence=" << drift->sequence << " withinTolerance=" << drift->withinTolerance);
+                FAIL("expected " << FormatSha256(drift->expected) << " actual " << FormatSha256(drift->actual));
+            }
+            CHECK(replay[2].tick == 2);
+            CHECK(replay[2].sourceTick == 1);
+            CHECK(replay[2].sequence == 1);
+            auto copy = replay.front();
+            copy.position[2] = -0.F;
+            CHECK(Digest(copy) == Digest(replay.front()));
+            ++copy.sequence;
+            CHECK(Digest(copy) != Digest(replay.front()));
+            CHECK_FALSE(WithinTolerance(copy, replay.front()));
+        }
+
+        TEST_CASE("Character replay reports the first exact divergence even inside the diagnostic drift bound",
+                  "[physics][character][movement-qualification][character-replay]") {
+            using namespace ReplayTest;
+            const bool small = GENERATE(true, false);
+            auto changed = Commands;
+            (*changed[2])[1] += small ? 0.000005F : 1.F;
+            (*changed[3])[0] = 9.F;
+            const auto mismatch = FirstDivergence(Run(Commands, Source::Live), Run(changed, Source::Journal));
+            REQUIRE(mismatch);
+            CHECK(mismatch->tick == 3);
+            CHECK(mismatch->controller == Controllers[1]);
+            CHECK(mismatch->sourceTick == 3);
+            CHECK(mismatch->sequence == 2);
+            CHECK(mismatch->expected != mismatch->actual);
+            CHECK(mismatch->withinTolerance == small);
+        }
+
+        TEST_CASE("Character replay rejects an invalid second controller without staging a partial tick",
+                  "[physics][character][movement-qualification][character-replay]") {
+            using Access = Detail::CharacterSceneFixedAccess;
+            auto active = ActiveWorldWithControllers(2);
+            auto &world = *active.world;
+            OverlapProbe placement;
+            for (const auto handle : active.controllers)
+                REQUIRE(world.SpawnController(handle, placement.Context(world.Descriptor())).HasValue());
+            const auto delta = FixedTick(1).fixedDelta;
+            auto history = Access::PrepareJournal(world, 1, 2).Value();
+            std::array frame{Movement(active.controllers[0], 1, 1), Movement(active.controllers[1], 1, 1)};
+            frame[0].desiredVelocityMetersPerSecond = Math::Vec3{3, 0, 0};
+            frame[1].desiredVelocityMetersPerSecond = Math::Vec3{std::numeric_limits<float>::quiet_NaN(), 0, 0};
+            RequireError(Access::Record(world, *history, 1, delta, frame), CharacterErrors::RequestInvalid);
+            REQUIRE(history->Size() == 0);
+            const Detail::CharacterSceneFixedInput input{.delta = delta, .history = history.get()};
+            CHECK(Access::Stage(world, {1, 1}, input).HasError());
+            CHECK(world.PublishedTick().completedTick == 0);
+            CHECK(world.ControllerTransform(active.controllers[0]).Value().position == Math::Vec3{});
+            frame[1].desiredVelocityMetersPerSecond = Math::Vec3{-6, 0, 0};
+            REQUIRE(Access::Record(world, *history, 1, delta, frame).HasValue());
+            REQUIRE(Access::Stage(world, {1, 2}, input).HasValue());
+            Access::Commit(world, {1, 2});
+            CHECK(world.PublishedTick().appliedCommands == 2);
         }
 
 #if HORO_TEST_PHYSICS_NATIVE

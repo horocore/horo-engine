@@ -4,6 +4,7 @@
 #include "Horo/AI/AITaskScheduler.h"
 #include "Horo/Foundation/JobSystem.h"
 
+#include <functional>
 #include <thread>
 
 namespace Horo::AI::SchedulerTestSupport {
@@ -20,6 +21,10 @@ namespace Horo::AI::SchedulerTestSupport {
         std::optional<AiTaskContinuation> continuation;
         std::optional<AiWorkerSliceLease> worker;
         std::optional<Error> rejection;
+        std::function<void()> onCancel;
+        std::function<void()> onDeadline;
+        std::function<void()> onTaskWake;
+        mutable std::size_t deadlineReads{}, taskWakeReads{};
         std::size_t attempts{1};
         DecisionWakeReasons reasons;
         std::thread::id owner{std::this_thread::get_id()};
@@ -78,6 +83,22 @@ namespace Horo::AI::SchedulerTestSupport {
         void Cancel() noexcept override {
             ++cancelled;
             intents = 0;
+            if (onCancel)
+                onCancel();
+        }
+
+        std::optional<std::uint64_t> NextFixedWakeTick() const noexcept override {
+            ++deadlineReads;
+            if (onDeadline)
+                onDeadline();
+            return std::nullopt;
+        }
+
+        bool HasPendingTaskWake() const noexcept override {
+            ++taskWakeReads;
+            if (onTaskWake)
+                onTaskWake();
+            return false;
         }
     };
 

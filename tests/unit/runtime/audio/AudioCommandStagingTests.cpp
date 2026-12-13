@@ -1,5 +1,6 @@
 #include "AudioCommandTestProbe.h"
 #include "Horo/Audio/AudioCommandStaging.h"
+#include "Horo/Audio/ScheduledAudioCommandBatch.h"
 
 #include <algorithm>
 #include <array>
@@ -62,9 +63,12 @@ namespace Horo::Audio {
         struct JoinWorkers {
             std::span<std::thread> workers;
             std::atomic<bool> &stop;
+            std::atomic<std::uint32_t> &progress;
 
             ~JoinWorkers() {
                 stop.store(true);
+                ++progress;
+                progress.notify_all();
                 std::ranges::for_each(workers, [](std::thread &worker) {
                     if (worker.joinable()) {
                         worker.join();
@@ -79,6 +83,8 @@ namespace Horo::Audio {
             AudioCommandStaging &staging;
             std::atomic<bool> stop{};
             std::atomic<bool> consumerDone{};
+            std::atomic<std::uint32_t> progress{};
+            std::array<AudioCommandStagingStatus, ProducerCount> failures{};
             std::atomic<std::uint32_t> producersDone{};
             std::array<std::uint32_t, ProducerCount> sent{};
             std::array<std::uint32_t, ProducerCount> received{};
@@ -93,8 +99,20 @@ namespace Horo::Audio {
                 while (
                     std::ranges::all_of(std::array{!stop.load(), sent[producer] < PerProducer, std::chrono::steady_clock::now() < deadline},
                                         std::identity{})) {
-                    sent[producer] += static_cast<std::uint32_t>(staging.Submit(command).status == AudioCommandStagingStatus::Ok);
-                    std::this_thread::yield();
+                    const auto before = progress.load();
+                    const auto status = staging.Submit(command).status;
+                    if (status == AudioCommandStagingStatus::Ok) {
+                        ++sent[producer];
+                    } else if (status == AudioCommandStagingStatus::OrdinaryFull) {
+                        // Only the control pump can free ingress capacity. Avoid competing for its mutex while full.
+                        if (!stop.load())
+                            progress.wait(before);
+                    } else if (status == AudioCommandStagingStatus::Busy) {
+                        std::this_thread::yield();
+                    } else {
+                        failures[producer] = status;
+                        break;
+                    }
                 }
                 producersDone.fetch_add(1);
             }
@@ -131,7 +149,10 @@ namespace Horo::Audio {
             void Pump() {
                 while (
                     std::ranges::all_of(std::array{!consumerDone.load(), std::chrono::steady_clock::now() < deadline}, std::identity{})) {
-                    static_cast<void>(staging.Pump(8));
+                    if (staging.Pump(8).published != 0) {
+                        ++progress;
+                        progress.notify_all();
+                    }
                     const std::array readyToClose{!closed, producersDone.load() == ProducerCount};
                     if (std::ranges::all_of(readyToClose, std::identity{})) {
                         closed = staging.Close() == AudioCommandStagingStatus::Ok;
@@ -142,7 +163,7 @@ namespace Horo::Audio {
 
             void Run() {
                 std::array<std::thread, ProducerCount + 1> workers;
-                const JoinWorkers join{workers, stop};
+                const JoinWorkers join{workers, stop, progress};
                 std::ranges::for_each(std::views::iota(std::size_t{0}, ProducerCount), [&](const std::size_t producer) {
                     workers[producer] = std::thread([this, producer] {
                         Produce(producer);
@@ -347,6 +368,52 @@ namespace Horo::Audio {
             REQUIRE(staging.IsDrained());
         }
 
+        TEST_CASE("Critical reservation cannot carry ordinary children across a closing gate", "[unit][audio][commands][batch]") {
+            auto staging = Staging();
+            REQUIRE(staging.RegisterScene(Scene()) == AudioCommandStagingStatus::Ok);
+            const AudioMemoryHandle storage{Owner(), AudioMemoryPoolId::Create(23).Value(), 1, 1};
+            ScheduledAudioCommandBatch batch{.commandCount = 2};
+            batch.commands[0] = Start();
+            batch.commands[1] = Stop();
+            AudioCommand mixed;
+            REQUIRE(MakeScheduledAudioBatchCommand(batch, storage, mixed) == ScheduledAudioCommandBatchStatus::Ok);
+            REQUIRE(staging.Submit(Start()).sequence == 1);
+            REQUIRE(staging.Submit(Start()).sequence == 2);
+            REQUIRE(staging.Submit(mixed).sequence == 3);
+            REQUIRE(staging.Submit(Stop()).sequence == 4);
+
+            bool resetting = false;
+            SECTION("scene unload is waiting for reserved capacity") {
+                REQUIRE(staging.StageSceneUnload(Scene()).status == AudioCommandStagingStatus::CriticalRetry);
+            }
+            SECTION("epoch reset is waiting for reserved capacity") {
+                resetting = true;
+                REQUIRE(staging.StageReset().status == AudioCommandStagingStatus::CriticalRetry);
+            }
+            REQUIRE(staging.Pump(2).published == 2);
+            const auto blocked = resetting ? AudioCommandStagingStatus::Closed : AudioCommandStagingStatus::InvalidScene;
+            REQUIRE(staging.Submit(mixed).status == blocked);
+
+            auto critical = batch;
+            critical.commands[0] = Stop();
+            critical.commands[1].payload = AudioReleaseResourceCommand{storage};
+            auto releaseStorage = storage;
+            releaseStorage.slot = 2;
+            AudioCommand release;
+            REQUIRE(MakeScheduledAudioBatchCommand(critical, releaseStorage, release) == ScheduledAudioCommandBatchStatus::Ok);
+            REQUIRE(staging.Submit(release).sequence == 5);
+            const auto barrier = resetting ? staging.StageReset() : staging.StageSceneUnload(Scene());
+            REQUIRE(barrier.sequence == 6);
+            REQUIRE(staging.Close() == AudioCommandStagingStatus::Ok);
+            AudioCommandRecord record;
+            for (std::uint64_t sequence = 1; sequence <= 6; ++sequence) {
+                static_cast<void>(staging.Pump(1));
+                REQUIRE(staging.TryConsume(record));
+                REQUIRE(record.sequence == sequence);
+            }
+            CHECK(staging.IsDrained());
+        }
+
         TEST_CASE("Audio staging close drains accepted records and moves leave inert owners", "[unit][audio][commands]") {
             auto staging = Staging();
             REQUIRE(staging.RegisterScene(Scene()) == AudioCommandStagingStatus::Ok);
@@ -413,6 +480,7 @@ namespace Horo::Audio {
             ConcurrentRun run{.staging = staging};
             run.Run();
             std::ranges::for_each(std::views::iota(std::size_t{0}, ConcurrentRun::ProducerCount), [&](const std::size_t producer) {
+                REQUIRE(run.failures[producer] == AudioCommandStagingStatus::Ok);
                 REQUIRE(run.sent[producer] == ConcurrentRun::PerProducer);
                 REQUIRE(run.received[producer] == ConcurrentRun::PerProducer);
             });

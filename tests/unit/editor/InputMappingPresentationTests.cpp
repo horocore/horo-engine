@@ -117,6 +117,17 @@ namespace {
             return nullptr;
         }
 
+        /** @brief Routes a secondary press to the same content surface in both ImGui and the raw snapshot. */
+        void PressPointerOverContent() {
+            const auto center = ContentWindow()->InnerClipRect.GetCenter();
+            ImGui::GetIO().AddMousePosEvent(center.x, center.y);
+            Draw(900);
+            REQUIRE(ImGui::GetCurrentContext()->HoveredWindow == ContentWindow());
+            collector.SetPointerPosition(center.x, center.y);
+            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+            collector.SetPointerButton(Input::PointerButton::Secondary, true);
+        }
+
         void ActivateButton(std::string_view labelKey, const std::optional<int> binding = {}) {
             const auto &label = kInputMappingTextScope.Text(gui.localization, labelKey);
             auto *window = ContentWindow();
@@ -204,18 +215,16 @@ namespace {
     TEST_CASE("Input Mapping reports required actions missing from a saved profile without applying it", "[editor][input][gui]") {
         MappingFixture fixture;
         fixture.Locale(GENERATE("en-US", "tr-TR"));
-        const Input::ActionId jump{"test.jump"};
-        REQUIRE(fixture.gui.input
-                    .SetActionMap({{jump,
-                                    Input::ActionValueType::Digital,
-                                    Input::InputContextId{"workspace"},
-                                    true,
-                                    {{.kind = Input::BindingControlKind::Key, .key = Input::Key::Space}}}})
-                    .HasValue());
+        const auto type = GENERATE(Input::ActionValueType::Digital, Input::ActionValueType::Axis1D, Input::ActionValueType::Axis2D);
+        const Input::ActionId action{"test.required"};
+        const Input::InputBinding key{.kind = Input::BindingControlKind::Key, .key = Input::Key::Space};
+        REQUIRE(fixture.gui.input.SetActionMap({{action, type, Input::InputContextId{"workspace"}, true, {key}}}).HasValue());
         const auto active = fixture.gui.input.Profile();
         const auto paths = fixture.resolvePaths({});
         REQUIRE(paths.HasValue());
-        const Input::InputBindingProfile saved{.overrides = {{jump, {}}}};
+        Input::InputBindingProfile saved{.overrides = {{action, {}}}};
+        if (type != Input::ActionValueType::Digital)
+            saved.overrides.front().bindings.push_back({.kind = Input::BindingControlKind::Key, .key = Input::Key::A, .scale = 0.0F});
         REQUIRE(Input::SaveBindingProfileAtomically(paths.Value().editorUser, saved).HasValue());
 
         constexpr float Width = 260.0F;
@@ -225,9 +234,46 @@ namespace {
         std::string rendered;
         fixture.Draw(Width, false, &rendered);
         CHECK(rendered.find(kInputMappingTextScope.Text(fixture.gui.localization, "unbound_required_action")) != std::string::npos);
-        CHECK(rendered.find(jump.Value()) != std::string::npos);
+        CHECK(rendered.find(action.Value()) != std::string::npos);
+        CHECK(fixture.gui.input.Profile() == active);
+        CHECK(fixture.gui.input.ReloadProfile(paths.Value()).HasError());
         CHECK(fixture.gui.input.Profile() == active);
         CHECK(Input::LoadBindingProfile(paths.Value().editorUser).Value() == saved);
+    }
+
+    TEST_CASE("Input Mapping withdraws a saved profile verdict when required actions change", "[editor][input][gui]") {
+        MappingFixture fixture;
+        const Input::ActionId action{"test.interact"};
+        const Input::InputBinding key{.kind = Input::BindingControlKind::Key, .key = Input::Key::Space};
+        Input::ActionDescriptor descriptor{action, Input::ActionValueType::Digital, Input::InputContextId{"workspace"}, false, {key}};
+        REQUIRE(fixture.gui.input.SetActionMap({descriptor}).HasValue());
+        const auto paths = fixture.resolvePaths({});
+        REQUIRE(paths.HasValue());
+        const Input::InputBindingProfile saved{.overrides = {{action, {}}}};
+        REQUIRE(Input::SaveBindingProfileAtomically(paths.Value().editorUser, saved).HasValue());
+
+        constexpr float Width = 260.0F;
+        fixture.SelectPage(2, Width);
+        fixture.Draw(Width);
+        fixture.ActivateButton("check_saved_profile");
+        std::string rendered;
+        fixture.Draw(Width, false, &rendered);
+        const auto &valid = kInputMappingTextScope.Text(fixture.gui.localization, "saved_profile_valid");
+        REQUIRE(rendered.find(valid) != std::string::npos);
+        fixture.Draw(Width, false, &rendered);
+        CHECK(rendered.find(valid) != std::string::npos);
+
+        descriptor.required = true;
+        REQUIRE(fixture.gui.input.SetActionMap({descriptor}).HasValue());
+        const auto report = fixture.gui.input.ValidateSavedProfile(paths.Value());
+        REQUIRE(report.HasValue());
+        REQUIRE_FALSE(report.Value().IsValid());
+        fixture.Draw(Width, false, &rendered);
+        CHECK(rendered.find(valid) == std::string::npos);
+        fixture.ActivateButton("check_saved_profile");
+        fixture.Draw(Width, false, &rendered);
+        CHECK(rendered.find(action.Value()) != std::string::npos);
+        CHECK(fixture.gui.input.Profile().overrides.empty());
     }
 
     TEST_CASE("Input Mapping replaces one composite binding and persists the other controls", "[editor][input][gui]") {
@@ -355,6 +401,10 @@ namespace {
         REQUIRE(paths.HasValue());
         Input::InputBindingProfile global;
         global.overrides.push_back({action, {{.kind = Input::BindingControlKind::Key, .key = Input::Key::B}}});
+        const bool assisted = GENERATE(false, true);
+        auto &policy = global.overrides.front().bindings.front().accessibility;
+        if (assisted)
+            policy = {{.toggle = true, .holdMicroseconds = 250125}, true};
         REQUIRE(Input::SaveBindingProfileAtomically(paths.Value().editorUser, global).HasValue());
         REQUIRE(fixture.gui.input.ReloadProfile(paths.Value()).HasValue());
 
@@ -373,13 +423,7 @@ namespace {
             captured = {.kind = Input::BindingControlKind::GamepadButton, .gamepadButton = Input::GamepadButton::South};
         }
         SECTION("Pointer button") {
-            const auto center = fixture.ContentWindow()->InnerClipRect.GetCenter();
-            ImGui::GetIO().AddMousePosEvent(center.x, center.y);
-            fixture.Draw(900);
-            REQUIRE(ImGui::GetCurrentContext()->HoveredWindow == fixture.ContentWindow());
-            fixture.collector.SetPointerPosition(center.x, center.y);
-            ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
-            fixture.collector.SetPointerButton(Input::PointerButton::Secondary, true);
+            fixture.PressPointerOverContent();
             captured = {.kind = Input::BindingControlKind::PointerButton, .pointerButton = Input::PointerButton::Secondary};
         }
         fixture.gui.input.BeginFrame(fixture.collector.Commit());
@@ -388,6 +432,7 @@ namespace {
         INFO((saved.HasError() ? saved.ErrorValue().message : ""));
         REQUIRE(saved.HasValue());
         REQUIRE(saved.Value().overrides.size() == 1);
+        captured.accessibility = policy;
         CHECK(saved.Value().overrides.front().bindings == std::vector{captured});
         const auto savedGlobal = Input::LoadBindingProfile(paths.Value().editorUser);
         REQUIRE(savedGlobal.HasValue());
@@ -397,6 +442,38 @@ namespace {
         REQUIRE(reopened.SetActionMap(actions).HasValue());
         REQUIRE(reopened.ReloadProfile(paths.Value()).HasValue());
         CHECK(reopened.Profile().overrides == saved.Value().overrides);
+    }
+
+    TEST_CASE("Disabled Input Mapping withdraws a pending rebind without saving or resuming it", "[editor][input][gui]") {
+        MappingFixture fixture;
+        fixture.Draw(900);
+        fixture.ActivateRebind(0);
+        fixture.Draw(900);
+        REQUIRE_FALSE(fixture.gui.input.IsContextActive(fixture.workspace));
+        const auto profile = fixture.gui.input.Profile();
+        fixture.collector.BeginFrame(2);
+        SECTION("Keyboard") {
+            fixture.collector.SetKey(Input::Key::D, true);
+        }
+        SECTION("Gamepad") {
+            REQUIRE(fixture.collector.SetGamepadButton(fixture.pad, Input::GamepadButton::South, true));
+        }
+        SECTION("Pointer over the panel") {
+            fixture.PressPointerOverContent();
+        }
+        SECTION("No input while disabled") {}
+        fixture.gui.input.BeginFrame(fixture.collector.Commit());
+        fixture.Draw(900, true);
+        CHECK(fixture.gui.input.Profile() == profile);
+        fixture.collector.BeginFrame(3);
+        fixture.collector.SetKey(Input::Key::B, true);
+        fixture.gui.input.BeginFrame(fixture.collector.Commit());
+        fixture.Draw(900);
+        CHECK(fixture.gui.input.IsContextActive(fixture.workspace));
+        CHECK(fixture.gui.input.Profile() == profile);
+        const auto paths = fixture.resolvePaths({});
+        REQUIRE(paths.HasValue());
+        CHECK_FALSE(std::filesystem::exists(paths.Value().editorUser));
     }
 
     TEST_CASE("Hidden Input Mapping releases its capture without retiring another modal owner", "[editor][input][gui]") {

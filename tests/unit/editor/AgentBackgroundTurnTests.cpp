@@ -8,6 +8,7 @@
 #include <mutex>
 #include <semaphore>
 #include <stdexcept>
+#include <stop_token>
 #include <variant>
 
 namespace Horo::Agent {
@@ -98,6 +99,35 @@ namespace Horo::Agent {
         CHECK(std::get<ProviderDiscovery>(*fresh->reply).id == "fresh provider");
     }
 
+    TEST_CASE("Drained turns cannot receive cancellation from a later workspace or shutdown", "[unit][editor][agent][background]") {
+        std::stop_token previous;
+        {
+            BackgroundTurn owner;
+            bool fail = false;
+            SECTION("the provider completed normally before a new turn") {}
+            SECTION("the provider disconnected before shutdown") {
+                fail = true;
+            }
+            REQUIRE(owner.Start(BackgroundTurn::Operation{[&previous, fail](std::stop_token stop) -> BackgroundTurn::Reply {
+                previous = stop;
+                if (fail)
+                    throw std::runtime_error{"disconnected"};
+                return ProviderDiscovery{};
+            }}));
+            const auto result = Await(owner);
+            REQUIRE(result);
+            REQUIRE(result->state == (fail ? State::Failed : State::Ready));
+            CHECK_FALSE(previous.stop_possible());
+            if (!fail) {
+                REQUIRE(owner.Start(BackgroundTurn::Operation{[](std::stop_token) -> BackgroundTurn::Reply {
+                    return ProviderDiscovery{};
+                }}));
+                REQUIRE(Await(owner));
+            }
+        }
+        CHECK_FALSE(previous.stop_requested());
+    }
+
     TEST_CASE("Agent completion waits for provider captures to retire on the worker", "[unit][editor][agent][background]") {
         struct Capture final {
             std::thread::id &retirementThread;
@@ -117,12 +147,26 @@ namespace Horo::Agent {
             }
         };
 
+        struct ProviderFailure final : std::runtime_error {
+            explicit ProviderFailure(std::unique_ptr<Capture> provider)
+                : std::runtime_error{"provider disconnected"}, retained(std::move(provider)) {}
+
+            std::shared_ptr<Capture> retained;
+        };
+
+        auto expected = State::Ready;
+        SECTION("the operation owns the last provider reference") {}
+        SECTION("a provider exception retains the last reference") {
+            expected = State::Failed;
+        }
         std::thread::id retirementThread;
         std::binary_semaphore retiring{0};
         std::binary_semaphore release{0};
         BackgroundTurn owner;
-        REQUIRE(owner.Start(BackgroundTurn::Operation{
-            [capture = std::make_unique<Capture>(retirementThread, retiring, release)](std::stop_token) -> BackgroundTurn::Reply {
+        REQUIRE(owner.Start(BackgroundTurn::Operation{[capture = std::make_unique<Capture>(retirementThread, retiring, release),
+                                                       expected](std::stop_token) mutable -> BackgroundTurn::Reply {
+            if (expected == State::Failed)
+                throw ProviderFailure{std::move(capture)};
             return ProviderDiscovery{.id = "retiring"};
         }}));
 
@@ -133,7 +177,8 @@ namespace Horo::Agent {
         release.release();
         const auto completed = Await(owner);
         REQUIRE(completed);
-        CHECK(completed->state == State::Ready);
+        CHECK(completed->state == expected);
+        CHECK(completed->reply.has_value() == (expected == State::Ready));
         CHECK_FALSE(owner.Busy());
     }
 

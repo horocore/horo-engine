@@ -70,31 +70,26 @@ namespace Horo::Editor {
                                                                    std::span<const SceneObjectTransformPreview> previews,
                                                                    EditorViewportSceneSnapshot &snapshot);
 
-    /** @brief Appends an identity-free, non-pickable copy of the geometry affected by a reviewed transform.
-     * @param scene Exact immutable authored preview scene.
-     * @param previews Validated local transforms for one Scene review.
-     * @param snapshot Canonical viewport snapshot with no active transient draws.
-     * @return True if the separate geometry fits and was published, false for text-only review, or a validation failure.
-     */
-    [[nodiscard]] Result<bool> AppendEditorViewportSceneReviewGhosts(const Runtime::RuntimeSceneView &scene,
-                                                                    std::span<const SceneObjectTransformPreview> previews,
-                                                                    EditorViewportSceneSnapshot &snapshot);
-
     /** @brief Transient mesh and placement for a reviewed root creation. */
     struct SceneReviewPrimitiveGhost final {
         Runtime::PrimitiveMeshDescriptor mesh;
         Math::Transform transform;
     };
 
-    /** @brief Stages non-pickable creation ghosts without creating runtime entities.
-     * @param ghosts Validated catalog meshes and root placements.
+    /** @brief Stages a complete set of non-pickable ghosts for one Scene review.
+     * @param scene Exact immutable authored preview scene.
+     * @param transforms Validated local transforms for the review.
+     * @param creations Validated catalog meshes and root placements.
      * @param meshCache Owner of the retained preview mesh leases.
-     * @param snapshot Canonical viewport snapshot, optionally with transform review ghosts.
-     * @return Whether any ghosts were appended, or failure without adding partial draws.
+     * @param snapshot Canonical viewport snapshot with no active transient draws.
+     * @return True when ghosts were published, false for text-only review, or a validation failure.
+     * @post A text-only result or error leaves the published draws and resources intact.
      */
-    [[nodiscard]] Result<bool> AppendEditorViewportCreationGhosts(std::span<const SceneReviewPrimitiveGhost> ghosts,
-                                                                 Runtime::PrimitiveMeshCache &meshCache,
-                                                                 EditorViewportSceneSnapshot &snapshot);
+    [[nodiscard]] Result<bool> StageEditorViewportSceneReviewGhosts(const Runtime::RuntimeSceneView &scene,
+                                                                   std::span<const SceneObjectTransformPreview> transforms,
+                                                                   std::span<const SceneReviewPrimitiveGhost> creations,
+                                                                   Runtime::PrimitiveMeshCache &meshCache,
+                                                                   EditorViewportSceneSnapshot &snapshot);
 
     /** @brief Removes review ghosts while preserving canonical geometry and other transient draws.
      * @return Whether any ghosts were removed. */

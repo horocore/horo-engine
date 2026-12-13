@@ -1,6 +1,6 @@
+#include "Horo/Foundation/OperationStore.h"
 #include "NetworkConsoleInspection.h"
 #include "NetworkConsoleOverlay.h"
-#include "Horo/Foundation/OperationStore.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -262,4 +262,71 @@ TEST_CASE("Network overlay admission and owner fences do not query or activate a
     CHECK(query->queries == 0);
     CHECK_FALSE(query->service->Query().snapshot.attached);
     CHECK_FALSE(overlay.Snapshot());
+}
+
+TEST_CASE("Network preview console enforces audit and preserves the submitted activation across owner drain",
+          "[console][network][preview]") {
+    struct Preview final : INetworkPreviewControl {
+        NetworkPreviewStatus status;
+        std::size_t attempts{}, accepted{};
+
+        NetworkPreviewStatus Status() const override {
+            return status;
+        }
+
+        bool Submit(Network::NetworkDiagnosticSource source, std::uint64_t revision, NetworkPreviewAction action) override {
+            ++attempts;
+            if (source != status.source || revision != 5 ||
+                (action != NetworkPreviewAction::Congested && action != NetworkPreviewAction::LagSpike))
+                return false;
+            ++accepted;
+            return true;
+        }
+    };
+
+    auto preview = std::make_shared<Preview>();
+    preview->status.source = {1, 2, 3, 4};
+    const std::array descriptors{NetworkConsolePreviewDescriptor()};
+    RegistryPolicy policy;
+    for (const auto profile : {ProductProfile::Shipping, ProductProfile::Server, ProductProfile::Profile, ProductProfile::Diagnostics}) {
+        policy.profile = profile;
+        auto excluded = std::make_shared<CommandRegistry>(std::move(CommandRegistry::Create(descriptors, policy)).Value());
+        REQUIRE(BindNetworkConsolePreview(excluded, preview).Value().empty());
+    }
+    policy.profile = ProductProfile::Editor;
+    auto registry = std::make_shared<CommandRegistry>(std::move(CommandRegistry::Create(descriptors, policy)).Value());
+    REQUIRE(BindNetworkConsolePreview(registry, {}).HasError());
+    const auto bindings = BindNetworkConsolePreview(registry, preview);
+    REQUIRE(bindings.HasValue());
+    REQUIRE(bindings.Value().size() == 1);
+    JobSystem jobs(JobSystemConfig{.workerCount = 0});
+    auto operations = std::make_shared<OperationStore>(32, 32);
+    auto audit = std::make_shared<ObservedAudit>();
+    auto made = CommandExecutor::Create(registry, bindings.Value(), jobs, operations, std::this_thread::get_id(),
+                                        std::this_thread::get_id(), 128, audit);
+    REQUIRE(made.HasValue());
+    auto executor = std::move(made).Value();
+    constexpr auto command = "net.preview_link 1 2 3 4 5 congested";
+    CHECK(executor->Submit(command, {}).HasError());
+    CHECK(executor->Submit("net.preview_link 1 2 3 4 5 arbitrary", {3}).HasError());
+    CHECK(executor->Submit("net.preview_link 1 2 3 0 5 congested", {3}).HasError());
+    CHECK(executor->Submit(command, {3}).HasError());
+    CHECK(preview->attempts == 0);
+    CHECK(audit->records == 1);
+    audit->accepts = true;
+    REQUIRE(executor->Submit(command, {3}).HasValue());
+    CHECK(preview->attempts == 0);
+    REQUIRE(executor->DrainOwner(1).HasValue());
+    CHECK(preview->accepted == 1);
+    REQUIRE(executor->Submit(command, {3}).HasValue());
+    ++preview->status.source.session;
+    REQUIRE(executor->DrainOwner(1).HasValue());
+    CHECK(preview->accepted == 1);
+    CHECK(preview->attempts == 2);
+    CHECK(audit->records == 3);
+    REQUIRE(executor->Submit("net.preview_link 1 3 3 4 5 lag_spike", {3}).HasValue());
+    CHECK(preview->attempts == 2);
+    REQUIRE(executor->DrainOwner(1).HasValue());
+    CHECK(preview->accepted == 2);
+    CHECK(audit->records == 4);
 }

@@ -43,14 +43,15 @@ namespace Horo::App {
                                                                          std::span<const AI::NpcDialogueFact> projection,
                                                                          CancellationToken approvalLifetime)
         : route(grant.route), generation(grant.providerGeneration), fields{}, count(projection.size()),
-          approval(std::move(approvalLifetime)) {
+          approval(std::move(approvalLifetime)), grantLifetime(grant.lifetime) {
         std::ranges::transform(projection, fields.begin(), &AI::NpcDialogueFact::field);
     }
 
     /** @copydoc NpcDialogueScenePresentation::ProviderDisclosure::IsCurrent */
     bool NpcDialogueScenePresentation::ProviderDisclosure::IsCurrent(const AI::NpcDialogueGrant &grant) const noexcept {
-        return !approval.IsCancellationRequested() && route == grant.route && generation == grant.providerGeneration &&
-               grant.HasCanonicalFields() && std::ranges::includes(grant.fields, std::span{fields}.first(count));
+        return !approval.IsCancellationRequested() && grant.HasLiveLifetime(grantLifetime) && route == grant.route &&
+               generation == grant.providerGeneration && grant.HasCanonicalFields() &&
+               std::ranges::includes(grant.fields, std::span{fields}.first(count));
     }
 
     /** @brief Binds the Scene scheduler and caption owner without touching gameplay state. */

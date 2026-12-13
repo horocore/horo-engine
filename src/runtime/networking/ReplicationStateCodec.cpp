@@ -50,6 +50,14 @@ namespace Horo::Network {
         }
     }  // namespace
 
+    /** @copydoc ReplicationStateCodec::MaximumFullRecordBytes */
+    std::uint64_t ReplicationStateCodec::MaximumFullRecordBytes(const ReplicationSchemaDescriptor &schema) noexcept {
+        std::uint64_t bytes = HeaderBytes;
+        for (const auto &field : schema.fields)
+            bytes += static_cast<std::uint64_t>(FieldHeaderBytes) + field.limits.maximumEncodedBytes;
+        return bytes;
+    }
+
     /** @copydoc ReplicationStateCodec::Create */
     Result<std::unique_ptr<ReplicationStateCodec>> ReplicationStateCodec::Create(
         std::shared_ptr<const ReplicationSerializerRegistry> serializers, const ReplicationRoleBinding &recipient,

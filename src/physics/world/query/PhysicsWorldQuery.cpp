@@ -8,7 +8,7 @@ namespace Horo::Physics {
             return Result<PhysicsQueryResult>::Failure(MakeError(PhysicsErrors::ThreadAffinityViolation));
         if (impl_->state == PhysicsWorldState::ActiveNull)
             return Result<PhysicsQueryResult>::Failure(MakeError(PhysicsErrors::CapabilityUnavailable));
-        if (impl_->state != PhysicsWorldState::ActiveSolver || impl_->stepping)
+        if (!impl_->HasIdleSolver())
             return Result<PhysicsQueryResult>::Failure(MakeError(PhysicsErrors::InvalidState));
         if (const Result<void> valid = ValidatePhysicsQueryDescriptor(descriptor, impl_->identity, impl_->querySceneGeneration);
             valid.HasError())
@@ -38,8 +38,8 @@ namespace Horo::Character::Detail {
             character.Descriptor().physicsWorld != physics.Identity())
             return Result<void>::Failure(
                 MakeError(Physics::PhysicsErrors::QuerySnapshotStale, "Initial query owners do not name the same candidate Scene."));
-        if (owner.state != Physics::PhysicsWorldState::ActiveSolver || owner.stepping || owner.publication.Snapshot().completedTick != 0 ||
-            owner.querySceneGeneration != 0 || character.State() != CharacterWorldState::Prepared)
+        if (!owner.HasIdleSolver() || owner.publication.Snapshot().completedTick != 0 || owner.querySceneGeneration != 0 ||
+            character.State() != CharacterWorldState::Prepared)
             return Result<void>::Failure(
                 MakeError(Physics::PhysicsErrors::InvalidState, "Initial queries require unbound, unticked prepared Scene owners."));
         owner.querySceneGeneration = scene.value;

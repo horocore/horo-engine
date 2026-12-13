@@ -23,7 +23,7 @@ namespace Horo::Physics::StateDetail {
             b = v.maximumMeters;
         }
 
-        bool Parameters(Wire &wire, decltype(PhysicsConstraintDescriptor::parameters) &v, bool reading) noexcept {
+        bool Parameters(Wire &wire, decltype(PhysicsStateConstructionJoint::parameters) &v, bool reading) noexcept {
             auto kind = static_cast<std::uint8_t>(v.index());
             float first{};
             float second{};

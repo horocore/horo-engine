@@ -6,6 +6,7 @@
 #include <cmath>
 #include <limits>
 #include <new>
+#include <numbers>
 #include <utility>
 
 namespace Horo::Application::Internal {
@@ -15,7 +16,7 @@ namespace Horo::Application::Internal {
         using namespace XR;
         if (const auto lane = Lane(); lane.HasError())
             return lane;
-        if (!scene_ || !scene_->published || scene_->retiring || frames_.Snapshot().phase != XRFramePhase::Idle)
+        if (!scene_ || OwnsEditorPreview() || !scene_->published || scene_->retiring || frames_.Snapshot().phase != XRFramePhase::Idle)
             return Result<void>::Failure(MakeError(XRErrors::OperationUnavailable));
         if (composition_.lighting || !Editor::EditorVulkanXrViewportAccess::SupportsEnvironmentLighting(composition_.viewport))
             return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported));
@@ -86,7 +87,7 @@ namespace Horo::Application::Internal {
                                                             : XR::XRTrackedDeviceRole::RightController;
         }
 
-        /** @brief Projects stable XR error identities without exposing native diagnostic text to a presentation caller. */
+        /** @brief Projects stable setup error identities without exposing native diagnostic text to a presentation caller. */
         Editor::EditorXrSetupIssue SetupIssue(const Error &error) noexcept {
             using enum Editor::EditorXrSetupIssue;
             using namespace XR;
@@ -95,8 +96,7 @@ namespace Horo::Application::Internal {
                 return Cleanup;
             if (code == XRErrors::PermissionDenied.code.Value())
                 return Permission;
-            if (code == XRErrors::IdentityStale.code.Value() || code == XRErrors::CapabilityStale.code.Value() ||
-                code == XRErrors::LoaderPreflightStale.code.Value())
+            if (IsOpenXRPackagedEvidenceStale(error))
                 return Stale;
             if (code == XRErrors::OperationIncompatible.code.Value())
                 return Renderer;
@@ -193,11 +193,47 @@ namespace Horo::Application::Internal {
                input_.play == Editor::EditorPlayState::Idle;
     }
 
+    namespace {
+        /** @brief Projects the signed movement route independently of live tracking or player admission. */
+        Editor::EditorXrLocomotionMode DescribeLocomotionMode(const OpenXRTranslationBinding &translation) noexcept {
+            using enum Editor::EditorXrLocomotionMode;
+            if (std::holds_alternative<OpenXRStickMoveBinding>(translation))
+                return Stick;
+            if (std::holds_alternative<OpenXRArmSwingBinding>(translation))
+                return ArmSwing;
+            if (std::holds_alternative<OpenXRRoomScaleBinding>(translation))
+                return RoomScale;
+            return Teleport;
+        }
+
+        /** @brief Copies project preferences and the authored alternatives visible in the setup report. */
+        Editor::EditorXrComfortObservation DescribeComfort(const XR::XRLocomotionComfortSettings &settings,
+                                                           const OpenXRLocomotionBinding *binding) noexcept {
+            Editor::EditorXrComfortObservation comfort{.reducedMotion = settings.reducedMotion,
+                                                       .maximumVignetteOpacity = settings.maximumVignetteOpacity};
+            if (settings.artificialSpeedCapMetersPerSecond > 0.0F)
+                comfort.artificialSpeedCapMetersPerSecond = settings.artificialSpeedCapMetersPerSecond;
+            if (!binding)
+                return comfort;
+            comfort.locomotion = DescribeLocomotionMode(binding->translation);
+            if (binding->reducedMotionTeleport && binding->AllowsReducedMotionTeleport()) {
+                using enum Editor::EditorXrTeleportAlternative;
+                comfort.teleportAlternative = binding->SelectedTeleport(settings) ? Selected : Available;
+            }
+            if (const auto &turn = binding->turn) {
+                const float angle = settings.snapTurnAngleRadians > 0.0F ? settings.snapTurnAngleRadians : turn->angleRadians;
+                comfort.snapTurnAngleDegrees = angle * (180.0F / std::numbers::pi_v<float>);
+            }
+            return comfort;
+        }
+    }  // namespace
+
     /** @copydoc Editor::IEditorXrSetup::ReadSetup */
     Editor::EditorXrSetupReport OpenXRPlayHost::ReadSetup() const noexcept {
         if (std::this_thread::get_id() != lane_ || closing_)
             return {};
         auto report = setup_;
+        report.comfort = DescribeComfort(locomotionComfort_, AuthoredLocomotion());
         if (instanceLost_) {
             report.rendererReady = false;
             if (report.test == Editor::EditorXrSetupTestState::Passed)

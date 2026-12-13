@@ -543,6 +543,8 @@ namespace Horo::Network {
             return active;
         if (active_->mappingRevision.load() == std::numeric_limits<std::uint64_t>::max())
             return Failure<void>(NetworkErrors::ReplicationWorldCapacityExceeded);
+        if (active_->mapping.SplitsPrefab(object))
+            return Failure<void>(NetworkErrors::NetworkObjectMappingInvalid);
         auto result = active_->mapping.Retire(object);
         if (result.HasValue())
             active_->mappingRevision.fetch_add(1);
@@ -584,6 +586,8 @@ namespace Horo::Network {
     /** @copydoc ReplicationWorldLifecycle::FinishObjectBatch */
     Result<std::unique_ptr<Runtime::SceneStructuralCandidate>> ReplicationWorldLifecycle::FinishObjectBatch(
         NetworkObjectMapping mapping, const CancellationToken &cancellation, std::size_t added, std::size_t retired) const {
+        if (retired != 0 && active_->mapping.SplitsPrefab(mapping))
+            return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>(NetworkErrors::NetworkObjectMappingInvalid);
         return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Success(
             std::make_unique<ObjectBatchCandidate>(active_, std::move(mapping), cancellation, added, retired, metrics_));
     }

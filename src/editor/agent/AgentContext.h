@@ -7,9 +7,16 @@
 #include "Horo/Security/AgentPolicy.h"
 
 #include <span>
+#include <string_view>
 #include <variant>
 
 namespace Horo::Agent {
+    /** @brief Checks a project identity before an editor request captures it for dispatch.
+     * @param identity Host-issued project label.
+     * @return True for a nonempty single line of valid UTF-8 within the context metadata limit.
+     */
+    [[nodiscard]] bool IsValidAgentProjectIdentity(std::string_view identity) noexcept;
+
     /** @brief Explicit selection of one file, byte range, or read-only editor observation. */
     enum class AgentContextKind : std::uint8_t {
         File,
@@ -120,9 +127,9 @@ namespace Horo::Agent {
          * @param policy Active trust policy on this owner lane.
          * @param context Current project authority.
          * @param isCurrent Owner-lane revision observer with no read or mutation capability.
-         * @return Whether the preview's entire provenance remains current. */
+         * @return True only when every authority check succeeds and confirms current provenance. */
         [[nodiscard]] bool IsCurrent(const Security::AgentPolicy &policy, const Platform::ProjectReadContext &context,
-                                     const std::function<bool(const AgentContextProvenance &)> &isCurrent) const;
+                                     const std::function<bool(const AgentContextProvenance &)> &isCurrent) const noexcept;
 
         /** @brief Consumes that consent and inserts the exact preview bytes into one outgoing request before dispatch.
          * @param policy Active host trust and consent policy.

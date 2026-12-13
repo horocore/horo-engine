@@ -1,6 +1,7 @@
 #include "Horo/Runtime/Ui/UiAccessibilityReview.h"
 
 #include "Horo/Runtime/Ui/UiErrors.h"
+#include "UiAccessibilityPolicy.h"
 
 #include <algorithm>
 #include <limits>
@@ -18,31 +19,57 @@ namespace Horo::Runtime::Ui {
             bytes = static_cast<std::uint16_t>(source.size());
         }
 
+        /** @brief Controls may publish range, selection or check state without duplicating it in the optional typed value. */
+        UiAccessibilityValue ReviewValue(const UiAccessibilityNode &node) noexcept {
+            if (node.value.kind != UiAccessibilityValueKind::None)
+                return node.value;
+            if (node.hasRange)
+                return {.kind = UiAccessibilityValueKind::Number, .number = node.range.current};
+            const bool selectable = node.hasSelection && node.selection.mode != UiAccessibilitySelectionMode::None;
+            if (selectable || AccessibilityInternal::AllowsChecked(node.role))
+                return {.kind = UiAccessibilityValueKind::Boolean,
+                        .boolean = node.state.Has(UiAccessibilityStateFlag::Checked) || (selectable && node.selection.selected)};
+            return {};
+        }
+
         /** @brief Copies one validated event under the journal's text disclosure policy. */
         UiAccessibilityReviewEntry BuildEntry(const UiAccessibilitySnapshot &snapshot, const UiAccessibilityChangePublisher &publisher,
-                                              const UiAccessibilityChange &change, const bool captureText) {
+                                              const UiAccessibilityChange &change, const bool captureText,
+                                              const UiAccessibilityAnnouncement *retained = nullptr) {
             UiAccessibilityReviewEntry entry{.instance = snapshot.Descriptor().instance,
                                              .canvas = snapshot.Descriptor().canvas,
                                              .revision = publisher.Revision(),
                                              .kind = change.kind,
                                              .node = change.node,
-                                             .properties = change.properties};
+                                             .properties = change.properties,
+                                             .announcement = change.announcement,
+                                             .policy = change.policy};
             std::string_view text;
-            if (change.kind != UiAccessibilityChangeKind::Removed && change.node.IsValid()) {
-                const auto node = snapshot.Get(change.node).Value();
+            if (change.kind == UiAccessibilityChangeKind::Resynchronize) {
+                // Overflow discarded the delta. Record current focus on the marker without inventing a transition.
+                const auto nodes = snapshot.Nodes();
+                const auto focused = std::ranges::find_if(nodes, [](const UiAccessibilityNode &node) {
+                    return node.state.Has(UiAccessibilityStateFlag::Focused);
+                });
+                if (focused != nodes.end())
+                    entry.node = focused->id;
+            }
+            if (change.kind != UiAccessibilityChangeKind::Removed && entry.node.IsValid()) {
+                const auto node = snapshot.Get(entry.node).Value();
                 entry.role = node.role;
-                entry.valueKind = node.value.kind;
+                const auto value = ReviewValue(node);
+                entry.valueKind = value.kind;
                 if (captureText) {
-                    entry.boolean = node.value.boolean;
-                    entry.integer = node.value.integer;
-                    entry.number = node.value.number;
+                    entry.boolean = value.boolean;
+                    entry.integer = value.integer;
+                    entry.number = value.number;
                     CopyText(snapshot.Text(node.name), entry.name, entry.nameBytes, entry.textOmitted);
-                    text = snapshot.Text(node.value.text);
+                    text = snapshot.Text(value.text);
                 }
             }
             if (captureText) {
                 if (change.kind == UiAccessibilityChangeKind::Announcement)
-                    text = publisher.Text(change.text);
+                    text = retained ? publisher.AnnouncementText(retained->cursor) : publisher.Text(change.text);
                 CopyText(text, entry.text, entry.textBytes, entry.textOmitted);
             }
             return entry;
@@ -108,7 +135,21 @@ namespace Horo::Runtime::Ui {
         }
         for (const auto &change : changes)
             Append(BuildEntry(snapshot, publisher, change, captureText_), current);
-        return Result<std::size_t>::Success(changes.size());
+        auto observed = changes.size();
+        if (publisher.Status() == UiAccessibilityChangeStatus::Resynchronize) {
+            // Overflow suppresses previews. Older queued occurrences belong to earlier publications.
+            for (const auto &event : publisher.Announcements()) {
+                if (event.revision != current.revision || event.state != UiAccessibilityAnnouncementState::Pending)
+                    continue;
+                const UiAccessibilityChange preview{.kind = UiAccessibilityChangeKind::Announcement,
+                                                     .node = event.node,
+                                                     .announcement = event.id,
+                                                     .policy = event.policy};
+                Append(BuildEntry(snapshot, publisher, preview, captureText_, &event), current);
+                ++observed;
+            }
+        }
+        return Result<std::size_t>::Success(observed);
     }
 
     /** @copydoc UiAccessibilityReviewLog::Size */

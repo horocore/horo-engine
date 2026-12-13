@@ -35,6 +35,8 @@ namespace Horo::Gameplay {
 }
 
 namespace Horo::Editor {
+    struct ReplicationInspectorProjection;
+
     /** @brief One gameplay source diagnostic that blocks starting a play session. */
     struct ProjectGameplayDiagnostic {
         std::filesystem::path source;
@@ -201,6 +203,9 @@ namespace Horo::Editor {
         /** @brief Returns nonadmitting inspection evidence, including opaque unavailable declarations.
          * @return Capture-owned assessment or null when structural capture failed. */
         [[nodiscard]] const Network::ReplicationDeclarationAssessment *ReplicationInspection() const noexcept;
+        /** @brief Queries lease-free editor evidence on the registry owner thread.
+         * @return Immutable publication. Stale source evidence never exposes old rows as current. */
+        [[nodiscard]] std::shared_ptr<const ReplicationInspectorProjection> ReplicationProjection() const noexcept;
         /** @brief Returns the current source/candidate capture error without discarding last-good inspection metadata.
          * @return Borrowed typed failure while Cook must fail closed, otherwise null. */
         [[nodiscard]] const Error *ReplicationMetadataError() const noexcept;
@@ -228,9 +233,10 @@ namespace Horo::Editor {
         void ReloadChangedDecisionSources(std::vector<ProjectGameplayDiagnostic> &diagnostics);
         void CaptureReplicationMetadata(const std::filesystem::path &projectRoot);
         [[nodiscard]] Result<Network::ReplicationMetadataCapturePtr> BuildReplicationMetadata(
-            const std::filesystem::path &projectRoot, const Gameplay::LuaBehaviorProgram *replacement = nullptr,
-            std::size_t replacementIndex = 0) const;
-        [[nodiscard]] Result<void> ReplaceLuaGeneration(std::size_t index, std::unique_ptr<Gameplay::LuaBehaviorProgram> candidate);
+            ReplicationInspectorProjection &projection, const Gameplay::LuaBehaviorProgram *replacement,
+            std::size_t replacementIndex) const;
+        [[nodiscard]] Result<void> PublishReplicationMetadata(bool initial, std::unique_ptr<Gameplay::LuaBehaviorProgram> replacement = {},
+                                                              std::size_t replacementIndex = 0);
         [[nodiscard]] Result<void> RefreshReplicationSource();
 
         std::shared_ptr<Gameplay::GameModuleRetirementQueue> moduleRetirements_;
@@ -254,6 +260,10 @@ namespace Horo::Editor {
         std::vector<ProjectGameplayDiagnostic> diagnostics_;
         std::filesystem::path projectRoot_;
         Network::ReplicationMetadataCapturePtr replicationMetadata_;
+        std::shared_ptr<const ReplicationInspectorProjection> replicationProjection_;
+        std::shared_ptr<const ReplicationInspectorProjection> unavailableProjection_;
+        std::vector<bool> rejectedLuaReplication_;
+        bool replicationSourceUnavailable_{};
         std::optional<Network::ReplicationDeclarationAssessment> replicationInspection_;
         std::optional<Error> replicationError_;
         std::optional<std::pair<std::filesystem::file_time_type, std::uintmax_t>> replicationSourceStamp_;

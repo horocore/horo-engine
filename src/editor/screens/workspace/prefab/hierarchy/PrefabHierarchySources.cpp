@@ -4,7 +4,9 @@
 #include "Horo/Prefab/PrefabErrors.h"
 
 #include <algorithm>
+#include <format>
 #include <new>
+#include <optional>
 
 namespace Horo::Editor {
     namespace {
@@ -22,8 +24,28 @@ namespace Horo::Editor {
             return Result<void>::Success();
         }
 
+        /** @brief Checks composition edges against the pinned registry before scheduling another source read. */
+        Result<void> IncludeDependency(std::vector<Assets::AssetId> &selection, const Assets::AssetRegistrySnapshot &registry,
+                                       const Assets::AssetRecord &owner, Assets::AssetId target,
+                                       std::optional<Prefab::LocalObjectId> placement = {}) {
+            const auto *record = registry.Find(target);
+            if (record && record->type.Value() == "core.prefab")
+                return Include(selection, target);
+            const auto &reason = record ? Prefab::PrefabErrors::DependencyTypeMismatch : Prefab::PrefabErrors::DependencyUnavailable;
+            auto message = std::format("{} Target={} owner={}", reason.summary, target.ToString(), owner.id.ToString());
+            if (placement)
+                message += std::format(" placement={}", placement->value);
+            auto error = MakeError(reason, message);
+            error.diagnostics.push_back({.code = DiagnosticCode{reason.code.Value()},
+                                         .message = std::move(message),
+                                         .location = {.source = std::string{owner.sourcePath.String()}},
+                                         .path = placement ? "/composition/nestedPlacements" : "/composition/variantParent"});
+            return Result<void>::Failure(std::move(error));
+        }
+
         /** @brief Parses a captured canonical source pair and discovers only typed nesting/inheritance edges. */
         Result<Prefab::PrefabDependencySource> ParseSource(const Assets::AssetCookPinnedSource &source,
+                                                           const Assets::AssetRegistrySnapshot &registry,
                                                            const Prefab::PrefabLimitProfile &limits,
                                                            const Application::HoroVersion &version, std::vector<Assets::AssetId> &selection,
                                                            const Prefab::PrefabMetricHandles &metrics) {
@@ -37,11 +59,14 @@ namespace Horo::Editor {
                 return Result<Prefab::PrefabDependencySource>::Failure(MakeError(Prefab::PrefabErrors::ReferenceInvalid));
             if (const auto &composition = document.Value().Data().composition; composition) {
                 if (composition->variantParent) {
-                    if (auto added = Include(selection, composition->variantParent->Asset()); added.HasError())
+                    if (auto added = IncludeDependency(selection, registry, source.record, composition->variantParent->Asset());
+                        added.HasError())
                         return Result<Prefab::PrefabDependencySource>::Failure(added.ErrorValue());
                 }
                 for (const auto &nested : composition->nestedPlacements) {
-                    if (auto added = Include(selection, nested.sourcePrefab.Asset()); added.HasError())
+                    if (auto added = IncludeDependency(selection, registry, source.record, nested.sourcePrefab.Asset(),
+                                                       nested.placementLocalId);
+                        added.HasError())
                         return Result<Prefab::PrefabDependencySource>::Failure(added.ErrorValue());
                 }
             }
@@ -85,7 +110,7 @@ namespace Horo::Editor {
                 sources.reserve(selection.size());
                 const auto capturedCount = selection.size();
                 for (const auto &source : inputs.Value().Sources()) {
-                    auto parsed = ParseSource(source, limits, version, selection, metrics);
+                    auto parsed = ParseSource(source, registry, limits, version, selection, metrics);
                     if (parsed.HasError())
                         return Result<PrefabHierarchySources>::Failure(parsed.ErrorValue());
                     sources.push_back(std::move(parsed).Value());

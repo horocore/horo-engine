@@ -122,6 +122,7 @@ namespace Horo::AI {
          * @param scene Current owner-thread view of the scene.
          * @param source Borrowed submission values and non-zero execution revision.
          * @return Shared immutable snapshot or typed missing, stale, capability, or invalid failure.
+         * @details A provider cannot start a second capture on this owner while its callback is active.
          */
         [[nodiscard]] Result<std::shared_ptr<const QueryContextSnapshot>> Capture(const EnvironmentQueryPlan &plan,
                                                                                   const QuerySchemaRegistry &schema,
@@ -133,5 +134,6 @@ namespace Horo::AI {
         QueryId plan_;
         std::uint64_t latestRevision_{};
         std::shared_ptr<const QueryContextSnapshot> latest_;
+        bool capturing_{};
     };
 }  // namespace Horo::AI

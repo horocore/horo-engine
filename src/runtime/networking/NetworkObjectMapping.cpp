@@ -184,18 +184,54 @@ namespace Horo::Network {
         return Retire(object.Value());
     }
 
+    /** @copydoc NetworkObjectMapping::LiveEntry */
+    const NetworkObjectMappingEntry *NetworkObjectMapping::LiveEntry(const NetworkObjectId object) const noexcept {
+        const auto found = LowerBound(object.Slot());
+        if (found == slots_.end() || !found->live || found->live->object != object)
+            return nullptr;
+        return &*found->live;
+    }
+
+    /** @copydoc NetworkObjectMapping::SplitsPrefab */
+    bool NetworkObjectMapping::SplitsPrefab(const NetworkObjectId object) const noexcept {
+        const auto *entry = LiveEntry(object);
+        if (!entry || !entry->provenance.prefab)
+            return false;
+        if (entry->provenance.prefab->occurrence != object)
+            return true;
+        return std::ranges::any_of(slots_, [object](const SlotRecord &slot) {
+            return slot.live && slot.live->object != object && slot.live->provenance.prefab &&
+                   slot.live->provenance.prefab->occurrence == object;
+        });
+    }
+
+    /** @copydoc NetworkObjectMapping::SplitsPrefab */
+    bool NetworkObjectMapping::SplitsPrefab(const NetworkObjectMapping &replacement) const noexcept {
+        // Sparse recipes include local-only entities. Compare each mapped member's survival with its exact anchor.
+        for (const auto &slot : slots_) {
+            if (!slot.live || !slot.live->provenance.prefab)
+                continue;
+            const auto anchor = slot.live->provenance.prefab->occurrence;
+            if (anchor == slot.live->object)
+                continue;
+            const bool memberSurvives = replacement.LiveEntry(slot.live->object) != nullptr;
+            const bool anchorSurvives = replacement.LiveEntry(anchor) != nullptr;
+            if (memberSurvives != anchorSurvives)
+                return true;
+        }
+        return false;
+    }
+
     /** @copydoc NetworkObjectMapping::Resolve */
     Result<Runtime::EntityRef> NetworkObjectMapping::Resolve(const NetworkObjectId object) const {
         if (const auto active = RequireActive(); active.HasError())
             return Fail<Runtime::EntityRef>(NetworkErrors::NetworkObjectMappingTerminal);
         if (!object.IsValid())
             return Fail<Runtime::EntityRef>(NetworkErrors::NetworkObjectIdentityInvalid);
-        if (object.Epoch() != epoch_)
+        const auto *entry = LiveEntry(object);
+        if (!entry)
             return Fail<Runtime::EntityRef>(NetworkErrors::NetworkObjectMappingUnknown);
-        const auto found = LowerBound(object.Slot());
-        if (found == slots_.end() || found->slot != object.Slot() || !found->live.has_value() || found->generation != object.Generation())
-            return Fail<Runtime::EntityRef>(NetworkErrors::NetworkObjectMappingUnknown);
-        return Result<Runtime::EntityRef>::Success(found->live->entity);
+        return Result<Runtime::EntityRef>::Success(entry->entity);
     }
 
     /** @copydoc NetworkObjectMapping::ResolveEntry */
