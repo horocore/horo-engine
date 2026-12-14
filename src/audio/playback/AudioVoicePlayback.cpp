@@ -543,11 +543,12 @@ namespace Horo::Audio {
             return {.error = &AudioErrors::RuntimeInactive};
         if (!ValidOutput(output, state_->plan.Descriptor()))
             return {.error = &AudioErrors::ResamplerInvalid};
+        // A stale generation must not replay samples left in a valid destination by its previous user.
+        for (const auto plane : output.planes)
+            std::ranges::fill(plane.first(output.capacity), 0.0F);
         AudioVoiceState current{};
         if (const auto *error = state_->Check(state_->voice, current))
             return {.error = error};
-        for (const auto plane : output.planes)
-            std::ranges::fill(plane.first(output.capacity), 0.0F);
         AudioVoiceRenderResult result;
         for (std::uint32_t frame = 0; frame < output.capacity; ++frame) {
             if (!state_->RenderFrame(output, frame, result, current))
