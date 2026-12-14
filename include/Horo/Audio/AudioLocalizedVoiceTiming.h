@@ -82,6 +82,7 @@ namespace Horo::Audio {
         std::array<AudioLocalizedCueMarker, Accessibility::MaximumCaptionCues> markers_{};
         std::size_t count_{};
         std::size_t next_{};
+        AudioMonotonicTimestamp lastObservation_{}; /**< The first accepted boundary pins the clock domain. */
         std::uint64_t lastFrame_{};
         std::uint64_t lastTick_{};
         std::uint32_t lastPhoneme_{};

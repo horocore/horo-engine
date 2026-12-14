@@ -26,7 +26,11 @@ namespace Horo::Audio {
         }
 
         /** @brief Clock changes require a newly resolved generation. A paused voice may still be cancelled. */
-        bool MatchesClock(const AudioDialogueContext &context, const AudioSampleClock &clock) noexcept {
+        bool MatchesClock(const AudioDialogueContext &context, const AudioSampleClock &clock,
+                          const AudioMonotonicTimestamp previous) noexcept {
+            if (previous.clockDomain &&
+                (clock.observedAt.clockDomain != previous.clockDomain || clock.observedAt.nanoseconds < previous.nanoseconds))
+                return false;
             return clock.owner == context.scope.owner && clock.epoch == context.scope.epoch &&
                    clock.generation == context.clockGeneration && clock.discontinuityRevision == context.discontinuityRevision &&
                    clock.sampleRate == context.sampleRate && clock.observedAt.clockDomain != 0 &&
@@ -77,8 +81,8 @@ namespace Horo::Audio {
             return {.status = state_};
         if (!ValidEvent(event))
             return {};
-        if (event.cue != line_.cue || event.clip != line_.clip || event.voice != line_.voice || !MatchesClock(context_, event.clock) ||
-            event.clock.sampleFrame < lastFrame_ || observedTick < lastTick_)
+        if (event.cue != line_.cue || event.clip != line_.clip || event.voice != line_.voice ||
+            !MatchesClock(context_, event.clock, lastObservation_) || event.clock.sampleFrame < lastFrame_ || observedTick < lastTick_)
             return {.status = Status::Stale};
         if (event.terminal) {
             state_ = Status::Closed;
@@ -90,6 +94,7 @@ namespace Horo::Audio {
         if (!firstStart && !nextPhoneme)
             return {.status = Status::Stale};
         state_ = Status::Observed;
+        lastObservation_ = event.clock.observedAt;
         lastFrame_ = event.clock.sampleFrame;
         lastTick_ = observedTick;
         lastPhoneme_ = trigger;
