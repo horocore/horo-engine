@@ -57,15 +57,21 @@ namespace Horo::Audio {
 
         /** @brief One sample of a finite ramp. A new target always starts at the last emitted value. */
         struct Scalar final {
-            float value{}, target{};
-            std::uint32_t remaining{};
+            float target{}, start{};
+            std::uint32_t duration{}, elapsed{};
+
+            /** @brief Evaluate from the fixed anchor so rounding one output cannot stall subsequent steps. */
+            float Current() const noexcept {
+                if (elapsed == duration)
+                    return target;
+                const auto fraction = static_cast<double>(elapsed) / duration;
+                return static_cast<float>(std::lerp(static_cast<double>(start), static_cast<double>(target), fraction));
+            }
 
             float Next() noexcept {
-                if (remaining) {
-                    const auto count = remaining--;
-                    value = static_cast<float>(std::lerp(static_cast<double>(value), static_cast<double>(target), 1.0 / count));
-                }
-                return value;
+                if (elapsed < duration)
+                    ++elapsed;
+                return Current();
             }
         };
 
@@ -82,10 +88,7 @@ namespace Horo::Audio {
         void Apply(Slot &slot, const GeneratorInstruction &step, const GeneratorEvent &event) noexcept {
             if (std::holds_alternative<GeneratorParameter>(step.node.payload)) {
                 auto &scalar = *slot.At<Scalar>(step);
-                scalar.target = event.value;
-                scalar.remaining = event.rampFrames;
-                if (!scalar.remaining)
-                    scalar.value = event.value;
+                scalar = {.target = event.value, .start = scalar.Current(), .duration = event.rampFrames};
             } else {
                 slot.At<Gate>(step)->high = event.value != 0;
             }

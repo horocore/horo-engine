@@ -169,6 +169,30 @@ TEST_CASE("Generator events apply before their exact sample and preserve ramps a
     REQUIRE(pool.RenderScheduled(b, 1, false, events) == Status::InvalidBlock);
 }
 
+TEST_CASE("Generator ramps accumulate sub-ULP steps across virtual blocks before retargeting", "[generator][schedule]") {
+    auto pool = GeneratorVoicePool::Prepare(ScheduledProgram(), {}, Limits()).Value();
+    auto plan = Plan(Asset());
+    Block block;
+    auto input = Voice(*plan, block, 2, 1);
+    REQUIRE(pool.Start(input.voice, 1) == Status::Ready);
+    constexpr float start = 0.5F;
+    constexpr float delta = 0x1p-20F;  // 16 binary32 steps over 64 frames.
+    const std::array events{GeneratorEvent{input.voice, 0, 0, GateId, 1}, GeneratorEvent{input.voice, 0, 1, GainId, start},
+                            GeneratorEvent{input.voice, 1, 1, GainId, start + delta, 64}};
+    input.samples.validFrames = 16;
+    REQUIRE(pool.RenderScheduled(input, 1, true, events) == Status::Virtual);
+    REQUIRE(pool.Render(input, 1, false) == Status::Rendered);
+    CHECK(block.left[0] == start + delta / 4);
+    input.samples.validFrames = 1;
+    REQUIRE(pool.Render(input, 1, false) == Status::Rendered);
+    CHECK(block.left[0] == start + delta / 2);
+    const std::array retarget{GeneratorEvent{input.voice, 33, 1, GainId, 0, 2}};
+    input.samples.validFrames = 2;
+    REQUIRE(pool.RenderScheduled(input, 1, false, retarget) == Status::Rendered);
+    CHECK(block.left[0] == (start + delta / 2) / 2);
+    CHECK(block.left[1] == 0.0F);
+}
+
 TEST_CASE("Generator rejects a whole invalid event block before mutating state or output", "[generator][schedule]") {
     auto pool = GeneratorVoicePool::Prepare(ScheduledProgram(), {}, Limits()).Value();
     Block block;
