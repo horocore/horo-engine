@@ -91,7 +91,7 @@ namespace Horo::Audio {
                 if (opened.HasError())
                     return Result<void>::Failure(std::move(opened).ErrorValue());
                 auto candidate = std::make_unique<AudioStreamDecoder>(std::move(opened).Value());
-                if (!MatchesSpec(candidate->Spec(), state.request.decoder))
+                if (candidate->CursorFrame() != 0 || !MatchesSpec(candidate->Spec(), state.request.decoder))
                     return Result<void>::Failure(MakeError(AudioErrors::StreamReadFailed));
                 state.decoder = std::move(candidate);
                 state.publishedDecoder.store(state.decoder.get(), std::memory_order_seq_cst);

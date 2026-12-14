@@ -5,6 +5,7 @@
 
 #include <array>
 #include <memory>
+#include <utility>
 
 namespace Horo::Audio::StreamingTests {
     namespace {
@@ -192,6 +193,40 @@ namespace Horo::Audio::StreamingTests {
         CHECK(service->Snapshot(handle).Value().failed);
         CHECK(service->Retire(handle).HasValue());
         CHECK(fixture.lifetime->TryUnload(7) == AudioExtensionUnload::Retired);
+    }
+
+    TEST_CASE("Codec worker rejects a matching decoder already advanced by the provider", "[unit][audio][codec]") {
+        JobSystem jobs({.workerCount = 1});
+        CodecFixture fixture;
+        fixture.runtime.open = [](const BorrowedCallbackContext &context, Assets::AssetId asset, const AudioStreamDecoderSpec &spec,
+                                  std::size_t bytes, const CancellationToken &cancellation) {
+            auto opened = Open(context, asset, spec, bytes, cancellation);
+            if (opened.HasValue()) {
+                auto decoder = std::move(opened).Value();
+                std::array<AudioSample, 2> samples{};
+                std::array<std::byte, 16> scratch{};
+                if (auto preview = decoder.Decode(samples, scratch, 1); preview.HasError())
+                    return Result<AudioStreamDecoder>::Failure(preview.ErrorValue());
+                return Result<AudioStreamDecoder>::Success(std::move(decoder));
+            }
+            return opened;
+        };
+        auto service = AudioStreamingService::CreateLive(jobs).Value();
+        const auto provider = AudioCodecProvider::Create(Formats(), {.runtime = fixture.runtime}).Value();
+        const auto handle = provider.Admit(*service, Cooked, Request()).Value();
+        REQUIRE(Until([&] {
+            service->Pump();
+            const auto snapshot = service->Snapshot(handle).Value();
+            return snapshot.failed || snapshot.bufferedFrames != 0;
+        }));
+        const auto snapshot = service->Snapshot(handle).Value();
+        CHECK(snapshot.bufferedFrames == 0);
+        CHECK(snapshot.failed);
+        REQUIRE(service->Retire(handle).HasValue());
+        CHECK(fixture.package->decodes.load() == 1);
+        CHECK(fixture.package->releases.load() == 1);
+        REQUIRE(snapshot.failure);
+        CHECK(snapshot.failure->code.Value() == AudioErrors::StreamReadFailed.code.Value());
     }
 
     TEST_CASE("Codec worker must honour cancellation and the negotiated decoder spec", "[unit][audio][codec]") {

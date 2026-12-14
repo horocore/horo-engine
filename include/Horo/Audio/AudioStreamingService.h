@@ -25,6 +25,7 @@ namespace Horo::Audio {
     /**
      * @brief Package-backed source opened only by a host worker job.
      * @details Open resolves its private state with context.Get<T>() and returns a typed error on mismatch before I/O.
+     * A successful open must return a decoder at frame zero. The worker applies any requested seek after validation.
      * The host retains the object and provider code until shutdown completes; context itself grants no ownership.
      */
     struct AudioStreamPackageSource final {
