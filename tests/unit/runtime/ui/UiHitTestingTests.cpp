@@ -267,8 +267,7 @@ namespace Horo::Runtime::Ui {
             const auto &snapshot = publication.Value();
             constexpr UiWorldCanvasProjection smallPlane{{}, {0.015625F, 0, 0}, {0, -0.015625F, 0}};
             const auto small = Presented(layout.Descriptor().canvas, layout.Descriptor().interaction, 1, smallPlane);
-            const UiWorldRayQuery query{
-                View(), layout.Descriptor().canvas, {{0.00390625F, -0.00390625F, 0.1F}, {0, 0, -1}, 0, 1}};
+            const UiWorldRayQuery query{View(), layout.Descriptor().canvas, {{0.00390625F, -0.00390625F, 0.1F}, {0, 0, -1}, 0, 1}};
             const auto hit = snapshot.HitTestWorld(query, small);
             REQUIRE(hit.HasValue());
             REQUIRE(hit.Value());
@@ -277,8 +276,7 @@ namespace Horo::Runtime::Ui {
 
             constexpr UiWorldCanvasProjection largePlane{{}, {4, 0, 0}, {0, -4, 0}};
             const auto large = Presented(layout.Descriptor().canvas, layout.Descriptor().interaction, 1, largePlane);
-            const UiWorldRayQuery grazing{
-                View(), layout.Descriptor().canvas, {{0, -1, 0.0000005F}, {1, 0, -0.0000005F}, 0, 2}};
+            const UiWorldRayQuery grazing{View(), layout.Descriptor().canvas, {{0, -1, 0.0000005F}, {1, 0, -0.0000005F}, 0, 2}};
             const auto miss = snapshot.HitTestWorld(grazing, large);
             REQUIRE(miss.HasValue());
             CHECK_FALSE(miss.Value());

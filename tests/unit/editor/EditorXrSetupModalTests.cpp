@@ -444,7 +444,9 @@ namespace {
         REQUIRE(fixture.gui.localization.Prepare(LocaleTag{"en-US"}));
         REQUIRE(fixture.gui.localization.ActivatePrepared());
         static_cast<void>(fixture.Draw());
-        const auto press = [&] { fixture.PressControl("##XrSetupBody", "haptic_right"); };
+        const auto press = [&] {
+            fixture.PressControl("##XrSetupBody", "haptic_right");
+        };
         press();
         REQUIRE(preview.requests == 1);
         REQUIRE(fixture.Draw().find(fixture.Label("haptic_queued")) != std::string::npos);
@@ -594,8 +596,7 @@ namespace {
         CHECK(withdrawn.find("Near the play-area edge") == std::string::npos);
     }
 
-    TEST_CASE("XR Setup refuses oversized tracking summaries and accepts a fresh bounded sample",
-              "[editor][xr][setup][inspection]") {
+    TEST_CASE("XR Setup refuses oversized tracking summaries and accepts a fresh bounded sample", "[editor][xr][setup][inspection]") {
         using Limits = XR::XRTrackingSnapshotHardLimits;
         SetupFixture fixture;
         auto &inspection = fixture.setup.inspection;
@@ -928,8 +929,8 @@ namespace {
     TEST_CASE("XR Setup recovers a complete quad measurement without a refresh inventory", "[editor][xr][setup]") {
         SetupFixture fixture;
         fixture.setup.report.test = EditorXrSetupTestState::Passed;
-        fixture.setup.report.display = EditorXrDisplayObservation{.viewExtents = {{{1024, 768}, {1100, 800}, {512, 512}, {640, 0}}},
-                                                                  .viewCount = 4};
+        fixture.setup.report.display =
+            EditorXrDisplayObservation{.viewExtents = {{{1024, 768}, {1100, 800}, {512, 512}, {640, 0}}}, .viewCount = 4};
         CHECK(fixture.Draw().find("1024×768") == std::string::npos);
         fixture.setup.report.display->viewExtents[3].height = 65'536;
         const auto recovered = fixture.Draw();

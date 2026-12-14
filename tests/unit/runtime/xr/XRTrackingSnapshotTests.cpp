@@ -163,7 +163,7 @@ namespace Horo::XR {
         const auto snapshot = fixture.Snapshot();
         const auto cutoff = DescribeXRInteractionCutoff(snapshot);
         XRReferenceSpaceSnapshot references{fixture.session, head.Source(), TrackingSpace(fixture.session, XRSpaceKind::Local, 13),
-                                             head.Target(), XRStageBounds{4, 6}};
+                                            head.Target(), XRStageBounds{4, 6}};
         const auto reject = [&](const ErrorCodeDescriptor &error) {
             CHECK(HasErrorIdentity(QueryXRStageBoundary(snapshot, cutoff, references, 0.25F), error));
             CHECK(HasErrorIdentity(ClassifyXRStageBoundary(head, references, fixture.sampledAt, 0.25F), error));
