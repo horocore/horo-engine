@@ -47,7 +47,7 @@ namespace Horo::Audio {
      * the fader. Reserve headroom for downstream gain. No inter-sample true-peak guarantee
      * is made. Both use instantaneous attack, a 50 ms exponential gain release toward unity
      * and zero latency. They emit no tail.
-     * Other operations preserve internal headroom. Subnormal outputs/state become positive-zero silence.
+     * Other operations preserve internal headroom. Subnormal inputs, outputs and state become positive-zero silence.
      *
      * Prepare borrows state storage until reprepare/destruction; the host keeps it alive.
      * Process must supply that exact storage base and obey the prepared frame limit. Exact

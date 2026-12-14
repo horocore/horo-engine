@@ -182,6 +182,35 @@ namespace Horo::Audio {
             }
         }
 
+        TEST_CASE("Core processing keeps subnormal inputs out of limiter meters and filter tails", "[audio][dsp][core]") {
+            constexpr float quiet = std::numeric_limits<float>::min();
+            const float subnormal = std::nextafter(quiet, 0.0F);
+            Fixture gain(CoreAudioDSPKind::Gain);
+            gain.Value(4.0F);
+            gain.process.frames = 3;
+            gain.input[0] = subnormal;
+            gain.input[1] = -subnormal;
+            gain.input[2] = quiet;
+            gain.Run();
+            CHECK(gain.output[2] == quiet * 4.0F);
+
+            Fixture limiter(CoreAudioDSPKind::Limiter);
+            limiter.inputPlanes[0] = gain.output.data();
+            limiter.process.frames = 2;
+            limiter.Run();
+            CHECK(std::fpclassify(limiter.node.DynamicsMeters().inputPeak) == FP_ZERO);
+            CHECK(std::fpclassify(limiter.node.DynamicsMeters().outputPeak) == FP_ZERO);
+            CHECK_FALSE(std::signbit(limiter.output[1]));
+
+            Fixture filter(CoreAudioDSPKind::LowPass);
+            filter.process.frames = 1;
+            filter.input[0] = quiet;
+            const auto tail = filter.node.Process(filter.process).remainingTailFrames;
+            REQUIRE(tail == filter.node.Descriptor().tailFrames);
+            filter.input[0] = -subnormal;
+            CHECK(filter.node.Process(filter.process).remainingTailFrames == tail - 1);
+        }
+
         TEST_CASE("Core gain preserves headroom and explicit sample-boundary smoothing", "[audio][dsp][core]") {
             Fixture fixture(CoreAudioDSPKind::Gain);
             std::fill(fixture.input.begin(), fixture.input.end(), 1.0F);
