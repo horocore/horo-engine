@@ -11,6 +11,29 @@ namespace Horo::Tests::VoiceRenderFixture {
             return std::move(document).Value();
         }
 
+        TEST_CASE("Delayed mixer selections cannot roll back the audition revision", "[audio][editor][mixer]") {
+            auto document = MixerDocument(1, Asset());
+            const auto original = document.Snapshot().Value();
+            const auto &music = original.Asset().buses[1];
+            const auto effects = original.Asset().buses[2].id;
+            const std::array<Editor::MixerDocumentCommand, 1> change{
+                Editor::EditMixerBus{music.id, music.displayName, music.layout, {.gainDb = -3.0F}}};
+            REQUIRE(document.Execute(original.Revision(), change).HasValue());
+            const auto current = document.Snapshot().Value();
+            Editor::MixerPanelSession reopened(current);
+            CHECK_FALSE(reopened.Select(original, {effects, effects, false}));
+
+            Editor::MixerPanelSession panel(original);
+            REQUIRE(panel.Select(current, {music.id, music.id, true}));
+            CHECK_FALSE(panel.Select(original, {effects, effects, false}));
+            CHECK_FALSE(panel.Selection(original));
+            REQUIRE(panel.Selection(current));
+            CHECK(panel.Selection(current)->metersVisible);
+            CHECK(panel.Audition(current, music.id));
+            CHECK_FALSE(panel.Audition(current, effects));
+            CHECK(panel.Select(current, {effects, effects, false}));
+        }
+
         TEST_CASE("Mixer panel never displays a hidden, foreign or stale meter", "[audio][editor][mixer][meter]") {
             auto document = MixerDocument(1, Asset());
             const auto source = document.Snapshot().Value();

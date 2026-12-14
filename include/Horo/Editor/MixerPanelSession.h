@@ -19,9 +19,9 @@ namespace Horo::Editor {
     class MixerPanelSession final {
     public:
         /** @brief Pin this panel to a specific document instance, including its reopen generation. */
-        explicit MixerPanelSession(const MixerDocumentSnapshot &source) : document_(source.Identity()) {}
+        explicit MixerPanelSession(const MixerDocumentSnapshot &source) : document_(source.Identity()), revision_(source.Revision()) {}
 
-        /** @brief Resolve enabled upstream routes once per selection. Invalid choices preserve the prior view. */
+        /** @brief Resolve enabled upstream routes once per selection. Older revisions and invalid choices preserve the prior view. */
         [[nodiscard]] bool Select(const MixerDocumentSnapshot &source, MixerPanelSelection selection);
         /** @brief Return no presentation data after a revision or session change. */
         [[nodiscard]] const MixerPanelSelection *Selection(const MixerDocumentSnapshot &source) const noexcept;
