@@ -89,10 +89,12 @@ namespace Horo::Audio::Backend {
             }
             bool succeeded = true;
             std::uint64_t frame{};
-            for (; frame < frames && succeeded && !request.cancellation.stop_requested();) {
+            while (frame < frames && !request.cancellation.stop_requested()) {
                 block.validFrames = request.FramesAt(frame);
                 succeeded = Process(request, render, RenderPhase::Rendering, frame, block);
-                for (std::uint32_t index = 0; index < block.validFrames && succeeded; ++index)
+                if (!succeeded)
+                    break;  // Quiesce at the last accepted cursor, including faults in a partial tail block.
+                for (std::uint32_t index = 0; index < block.validFrames; ++index)
                     for (std::size_t channel = 0; channel < channels; ++channel)
                         output.interleaved[(static_cast<std::size_t>(frame) + index) * channels + channel] = planes[channel][index];
                 frame += block.validFrames;
