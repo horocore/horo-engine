@@ -137,7 +137,10 @@ object contains `ray`, `directTouch`, `worldSpaceUi`, `locomotion`,
 `reducedMotion`, `trackingLoss`, `captureCancellation`, `invalidTeleport`,
 `sessionRestart`, `unsupportedInteraction`, and `shutdown`. Each scenario
 has a `status` and an `artifactSha256` for the redacted test output stored
-in the evidence directory. A scenario passes when its expected behavior is
+in the evidence directory. JSON scenario outputs follow the same 64 KiB limit
+and private field checks as device observations. Embedded `sourceRevision` and
+`evidenceLevel` claims must match the review, including inside arrays. Review
+opaque logs manually for private information. A scenario passes when its expected behavior is
 observed, including rejection or cancellation where expected. If a scenario
 is blocked or unrun, keep the interaction review open and record the gap with
 its owner. Convert older interaction reviews using their original test

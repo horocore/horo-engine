@@ -18,7 +18,7 @@ from qualify_xr_device import (
     desktop_receipt_digest, fields, in_set, is_digest, is_json_integer, is_source_revision, is_standalone_android, is_token, load_record,
     physical_check_evidence, reported_mixed_reality, require,
     validate_declaration, validate_record,
-    validate_timing_limits, verify_artifact, verify_physical_observations,
+    validate_timing_limits, verified_observation_records, verify_artifact, verify_physical_observations,
 )
 
 
@@ -217,7 +217,13 @@ def verify_interaction_report(review: dict, evidence: Evidence, artifacts: Revie
         require(is_digest(artifact), f"Invalid artifact digest for interaction scenario {name}")
         require(artifact != digest and artifact not in artifacts.reserved and artifact not in artifacts.physical,
                 f"Interaction scenario {name} must reference its own qualification evidence")
-        evidence.verify(artifact)
+        if artifact in observations:
+            continue
+        for capture in verified_observation_records(evidence.root, artifact):
+            require(capture.get("sourceRevision", review["sourceRevision"]) == review["sourceRevision"],
+                    f"Interaction scenario {name} is from another source revision")
+            require(capture.get("evidenceLevel", review["evidenceLevel"]) == review["evidenceLevel"],
+                    f"Interaction scenario {name} evidence level differs from its review")
         observations.add(artifact)
     return observations
 

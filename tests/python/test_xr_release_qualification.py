@@ -2151,3 +2151,25 @@ def test_unsupported_pcvr_route_cannot_pass_without_desktop_evidence(release, ho
     result = run_matrix(release)
     assert result.returncode == 1
     assert "Tethered (xr-platform): Unsupported PCVR host or renderer" in result.stderr
+
+
+@pytest.mark.parametrize(("capture", "error"), [
+    ({"eyeGaze": {"samples": ["private-scenario-value"]}}, "private XR field"),
+    ([{"tracking": {"xr.hand_joints": "private-scenario-value"}}], "private XR field"),
+    ({"sourceRevision": "b" * 40}, "another source revision"),
+    ({"evidenceLevel": "StaticContract"}, "evidence level"),
+    ({"eyeGaze": {"sampleCount": 4}}, None),
+])
+def test_interaction_scenario_checks_embedded_evidence(release, capture, error):
+    matrix, evidence = release
+    report = store_interaction_report(matrix, evidence)
+    artifact = store(evidence, b"\xef\xbb\xbf  " + json.dumps(capture).encode())
+    report["scenarios"]["trackingLoss"]["artifactSha256"] = artifact
+    store_interaction_report(matrix, evidence, report)
+    result = run_matrix(release)
+    assert "private-scenario-value" not in result.stderr + result.stdout
+    if error is None:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode == 1
+        assert error in result.stderr
