@@ -296,6 +296,8 @@ namespace Horo::Audio {
             CHECK(cursor.Advance(graph, 1, Targets).status == Step::InvalidGraph);
             graph = score.definition;
             graph.rules.front().weight = 0;
+            CHECK(ValidateAdaptiveMusicDefinition(graph) == Status::InvalidRule);
+            CHECK(SelectAdaptiveMusicRule(graph, score.request).status == Status::InvalidRule);
             CHECK(cursor.Advance(graph, 1, Targets).status == Step::InvalidGraph);
             graph = score.definition;
             const auto isolated = Stable<AdaptiveMusicStateId>(90);

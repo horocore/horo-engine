@@ -28,10 +28,7 @@ namespace Horo::Audio {
         /** @brief Validate the full graph and current host snapshot before looking up candidates. */
         Status Validate(const AdaptiveMusicDefinition &definition, const AdaptiveMusicStateId current,
                         const std::span<const AudioMusicTarget> compatible, const std::span<const AdaptiveMusicValue> values) noexcept {
-            if (ValidateAdaptiveMusicDefinition(definition) != AdaptiveMusicStatus::Valid ||
-                std::ranges::any_of(definition.rules, [](const auto &rule) {
-                return !rule.weight;
-            }))
+            if (ValidateAdaptiveMusicDefinition(definition) != AdaptiveMusicStatus::Valid)
                 return Status::InvalidGraph;
             if (!Reachable(definition, current))
                 return Status::Unreachable;
