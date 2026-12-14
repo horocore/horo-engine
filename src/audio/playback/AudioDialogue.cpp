@@ -90,6 +90,7 @@ namespace Horo::Audio {
             return Decision::Failure(MakeError(AudioErrors::VoiceInvalidTransition));
         if (active_ && line.policy == AudioDialoguePolicy::Queue) {
             queued_ = line;
+            lastFrame_ = admission.time.sampleFrame;
             lastSequence_ = line.cue.sequence;
             return Decision::Success({Action::Queued});
         }
