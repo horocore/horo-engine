@@ -457,6 +457,8 @@ def test_one_physical_observation_can_support_multiple_checks_in_the_same_run(re
 
 @pytest.mark.parametrize("private", [
     {"XR.Camera_Frame": "private-device-capture"},
+    {"eye_gaze": {"sample": "private-device-capture"}},
+    {"XR.Gaze.Poses": ["private-device-capture"]},
     {"XR": {"eye_gaze": [{"direction": "private-device-capture"}]}},
 ])
 def test_release_rejects_private_mixed_reality_data_without_echoing_it(release, private):

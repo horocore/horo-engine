@@ -66,7 +66,8 @@ OBSERVATION_IDENTITY_FIELDS = {"schemaVersion", "tuple", "provenance"}
 OBSERVATION_KEY_SEPARATORS = str.maketrans("", "", "_-.")
 PRIVATE_XR_OBSERVATION_FIELDS = frozenset({
     "anchortoken", "anchortokens", "cameraframe", "cameraframes", "deviceserial",
-    "environmentgeometry", "gazedirection", "gazehistory", "gazeorigin", "gazepose", "gazesamples",
+    "environmentgeometry", "gazedirection", "gazedirections", "gazehistory", "gazeorigin", "gazeorigins",
+    "gazepose", "gazeposes", "gazesample", "gazesamples",
     "handjoints", "headsetserial", "microphonepcm", "planeboundary", "posehistory",
     "rawaudio", "rawcameraframe", "rawcameraframes", "rawpose", "rawposes", "rawposesamples",
     "roomgeometry", "serialnumber", "speechtranscript",
