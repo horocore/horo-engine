@@ -223,11 +223,15 @@ namespace Horo::Audio {
         if (!state_ || timeline != state_->timeline)
             return Status::Stale;
         auto &playback = state_->playback;
-        if (playback >= Playback::Finished || (operation != AudioMusicOperation::Seek && target != AudioMusicCursor{}))
-            return Status::Invalid;
         using enum AudioMusicOperation;
+        if (playback >= Playback::Finished || operation > Stop || (operation != Seek && target != AudioMusicCursor{}))
+            return Status::Invalid;
         if (operation == Seek)
             return state_->Seek(target);
+        if (state_->HasStoppedStream()) {
+            state_->End(Playback::Cancelled);
+            return Status::Cancelled;
+        }
         if (operation == Stop)
             state_->End(Playback::Stopped);
         else if ((operation == Start && playback == Playback::Ready) || (operation == Resume && playback == Playback::Paused))

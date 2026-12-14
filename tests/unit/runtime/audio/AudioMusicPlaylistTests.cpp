@@ -215,6 +215,17 @@ namespace Horo::Audio {
                 expected = {1, 3};
                 REQUIRE(playlist.Apply(rig.timeline, Pause) == Status::Ok);
                 REQUIRE(rig.service->Stop(outro).HasValue());
+                SECTION("resume cannot reactivate a cancelled overlap") {
+                    CHECK(playlist.Apply(rig.timeline, Resume) == Status::Cancelled);
+                }
+                SECTION("a competing stop cannot overwrite the cancellation") {
+                    CHECK(playlist.Apply(rig.timeline, Stop) == Status::Cancelled);
+                }
+                SECTION("a stale stop leaves cancellation for the next render") {
+                    auto stale = rig.timeline;
+                    ++stale.clockGeneration;
+                    CHECK(playlist.Apply(stale, Stop) == Status::Stale);
+                }
             }
             SECTION("a prepared intro cannot advance after cancellation") {
                 rig.Fill();
