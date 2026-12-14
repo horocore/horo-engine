@@ -112,6 +112,34 @@ TEST_CASE("Mixer aligns routes and direct master voices through dry bypass and f
     ShutDown(*runtime, output);
 }
 
+TEST_CASE("An unrequested insert bypass cannot leak an early impulse ahead of compensated voices", "[mixer][latency]") {
+    auto profile = Profile();
+    profile.maximumLatencyFrames = 3;
+    Probe probe;
+    probe.status = AudioDSPProcessStatus::Bypassed;
+    Factory factory(probe);
+    factory.latency = 3;
+    auto asset = Asset(true);
+    std::get<MixerGainEffectParameters>(asset.buses[1].effects.front().parameters).gainDb = 0;
+    auto plan = Plan(asset, 1, &factory, profile);
+    Block impulse, output;
+    impulse.left[0] = 1;
+    const std::array voices{Voice(*plan, impulse, 2, 1), Voice(*plan, impulse, 1, 2)};
+    auto runtime = Runtime(profile);
+    auto staging = Staging();
+    auto record = Publish(*runtime, staging, plan);
+    const auto result = runtime->Render(Scope, &record, voices, output.View(1));
+    CHECK(result.status == MixerRenderStatus::DSPFault);
+    CHECK(result.drainFrames == 0);
+    CHECK(output.left[0] == 0);
+
+    probe.status = AudioDSPProcessStatus::Processed;
+    REQUIRE(runtime->Render(Scope, nullptr, {}, output.View()).status == MixerRenderStatus::Rendered);
+    for (const auto sample : output.left)
+        CHECK(sample == 0);
+    ShutDown(*runtime, output);
+}
+
 TEST_CASE("Mixer rejects cumulative delay above profile and sums serial tails", "[mixer][latency]") {
     auto profile = Profile();
     auto asset = Asset(true);
