@@ -148,6 +148,25 @@ namespace Horo::Audio {
         CHECK(f.snapshot.sources[0].arrivals.paths[1].delaySeconds == f.report.quality.maximumDelaySeconds);
     }
 
+    TEST_CASE("Acoustic diagnostic ages cannot predate the control clock origin", "[audio][acoustic][debug]") {
+        AcousticDebugFixture f;
+        f.Settle();
+        auto &control = f.report.control;
+        const auto elapsed = f.report.elapsedMilliseconds;
+        control.oldestValueAgeMilliseconds = elapsed;
+        control.deadlineAgeMilliseconds = elapsed;
+        REQUIRE(CaptureAudioAcousticDebug(f.geometry, f.input, f.snapshot) == AudioAcousticDebugStatus::Ok);
+        SECTION("Oldest value comes from before the clock origin") {
+            ++control.oldestValueAgeMilliseconds;
+        }
+        SECTION("Deadline comes from before the clock origin") {
+            ++control.deadlineAgeMilliseconds;
+        }
+        CHECK(CaptureAudioAcousticDebug(f.geometry, f.input, f.snapshot) == AudioAcousticDebugStatus::InvalidReport);
+        CHECK(f.snapshot.oldestValueAgeMilliseconds == elapsed);
+        CHECK(f.snapshot.deadlineAgeMilliseconds == elapsed);
+    }
+
     TEST_CASE("Stale acoustic evidence cannot overwrite the last captured frame", "[audio][acoustic][debug]") {
         AcousticDebugFixture f;
         f.Settle();

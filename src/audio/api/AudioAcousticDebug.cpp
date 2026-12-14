@@ -10,7 +10,8 @@ namespace Horo::Audio {
             const auto &report = input.paths;
             return report.controlUpdate != 0 && report.listener.IsValid() && report.listener.owner == input.stamp.scene.owner &&
                    report.resultCount <= report.results.size() && report.control.fallbackCount <= report.control.fallbacks.size() &&
-                   report.quality.IsValid();
+                   report.control.oldestValueAgeMilliseconds <= report.elapsedMilliseconds &&
+                   report.control.deadlineAgeMilliseconds <= report.elapsedMilliseconds && report.quality.IsValid();
         }
 
         /** @brief Publish only accepted occlusion values and the matching provider's admitted path prefix. */
