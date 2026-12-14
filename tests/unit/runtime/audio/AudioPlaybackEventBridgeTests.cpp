@@ -195,6 +195,25 @@ namespace Horo::Audio {
             CHECK(rig.slots[2].target.sampleFrame == 112'000);
         }
 
+        TEST_CASE("A retired event bridge cannot unload the same scene handle in a new staging epoch", "[audio][event-bridge]") {
+            EventRig rig;
+            auto retired = rig.source;
+            auto oldClock = rig.expected;
+            --retired.scope.epoch;
+            --oldClock.epoch;
+            AudioPlaybackEventBridge stale{retired, oldClock, rig.staging};
+            AudioPlaybackEventBridge current{rig.source, rig.expected, rig.staging};
+            const auto rejected = stale.Unload(retired.scope);
+            CHECK(rejected.status == AudioCommandStagingStatus::InvalidScene);
+            CHECK(rejected.sequence == 0);
+            REQUIRE(rig.Submit(current).status == Status::Scheduled);
+            CHECK(rig.Read().sequence == 1);
+            const auto barrier = current.Unload(rig.scope);
+            REQUIRE(barrier.status == AudioCommandStagingStatus::Ok);
+            CHECK(barrier.sequence == 2);
+            CHECK(rig.Read().command.scope == rig.scope);
+        }
+
         TEST_CASE("Queue pressure leaves notify retryable and unload closes only the bound generation", "[audio][event-bridge]") {
             EventRig rig;
             AudioPlaybackEventBridge bridge{rig.source, rig.expected, rig.staging};

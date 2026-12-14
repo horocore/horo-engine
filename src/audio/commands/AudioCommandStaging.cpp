@@ -243,6 +243,16 @@ namespace Horo::Audio {
         });
     }
 
+    /** @copydoc AudioCommandStaging::StageScopedSceneUnload */
+    AudioCommandAdmission AudioCommandStaging::StageScopedSceneUnload(const AudioCommandScope &scope) noexcept {
+        if (!state_)
+            return {};
+        const auto &callback = state_->descriptor.callback;
+        if (scope.owner != callback.owner || scope.epoch != callback.epoch)
+            return {AudioCommandStagingStatus::InvalidScene};
+        return StageSceneUnload(scope.scene);
+    }
+
     /** @copydoc AudioCommandStaging::StageSceneUnload */
     AudioCommandAdmission AudioCommandStaging::StageSceneUnload(const AudioSceneContextHandle scene) noexcept {  // NOSONAR
         using enum AudioCommandStagingStatus;

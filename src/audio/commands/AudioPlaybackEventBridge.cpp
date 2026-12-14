@@ -138,7 +138,7 @@ namespace Horo::Audio {
     AudioCommandAdmission AudioPlaybackEventBridge::Unload(const AudioCommandScope &scope) noexcept {
         if (scope != source_.scope || scope.owner != clock_.owner || scope.epoch != clock_.epoch)
             return {AudioCommandStagingStatus::InvalidScene};
-        const auto admission = staging_.StageSceneUnload(scope.scene);
+        const auto admission = staging_.StageScopedSceneUnload(scope);
         using enum AudioCommandStagingStatus;
         if (admission.status == Ok || admission.status == AlreadyStaged || admission.status == CriticalRetry)
             closed_ = true;
