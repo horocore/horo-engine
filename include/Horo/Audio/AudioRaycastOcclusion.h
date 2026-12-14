@@ -85,9 +85,9 @@ namespace Horo::Audio {
          */
         [[nodiscard]] AudioAcousticStatus Advance(const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept;
 
-        /** @brief Dispatch once after Advance on the same thread, only during the approved physics query phase.
+        /** @brief Dispatch once after Advance on the same thread. Only nonempty segment batches enter the approved query phase.
          * @param phase Synchronous host adapter. It must not reenter this owner.
-         * @return ModeMismatch off-owner, QueryStale after dispatch, ProviderUnavailable outside the phase, or Ok.
+         * @return ModeMismatch off-owner, QueryStale after dispatch, ProviderUnavailable for segments outside the phase, or Ok.
          */
         [[nodiscard]] AudioAcousticStatus QueryPhysics(IAudioOcclusionQueryPhase &phase) noexcept;
 

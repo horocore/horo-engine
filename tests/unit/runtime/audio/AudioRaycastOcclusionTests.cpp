@@ -201,6 +201,20 @@ namespace Horo::Audio {
             }
         }
 
+        TEST_CASE("Local clear paths need no query phase after the final nonzero segment retires", "[audio][acoustic][raycast]") {
+            Room room;
+            std::array candidates{room.Source(1, 0), room.Source(2, 4)};
+            room.Tick(1, candidates);
+            REQUIRE(room.control.RetireSource({owner, 2, 1}) == Status::Ok);
+            room.wall.open = false;
+            CHECK(room.control.QueryPhysics(room.wall) == Status::Ok);
+            CHECK(room.control.QueryPhysics(room.wall) == Status::QueryStale);
+            CHECK(room.wall.calls == 0);
+            room.Tick(2);
+            CHECK(room.Read().gain == 1);
+            CHECK(room.report.deadlineMisses == 0);
+        }
+
         TEST_CASE("Coincident endpoints, retired sources and replaced listeners cannot leak occlusion across generations",
                   "[audio][acoustic][raycast]") {
             Room room;

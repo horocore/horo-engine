@@ -194,19 +194,22 @@ namespace Horo::Audio {
             return ModeMismatch;
         if (dispatched_)
             return QueryStale;
-        querying_ = true;
-        if (!phase.IsCurrent(provider_.provider, provider_.generation, update_)) {
-            querying_ = false;
-            return ProviderUnavailable;
-        }
         std::array<AudioAcousticQuery, MaximumAudioAcousticSources> segments{};
         std::array<AudioRaycastHit, MaximumAudioAcousticSources> responses{};
         std::size_t size{};
         for (std::size_t i = 0; i < count_; ++i)
             if (!Coincident(rays_[i].input))
                 segments[size++] = rays_[i];
-        if (size)
-            phase.Trace(std::span(segments).first(size), std::span(responses).first(size));
+        if (size == 0) {
+            dispatched_ = true;
+            return Ok;
+        }
+        querying_ = true;
+        if (!phase.IsCurrent(provider_.provider, provider_.generation, update_)) {
+            querying_ = false;
+            return ProviderUnavailable;
+        }
+        phase.Trace(std::span(segments).first(size), std::span(responses).first(size));
         std::size_t index{};
         for (std::size_t i = 0; i < count_; ++i)
             if (!Coincident(rays_[i].input))
