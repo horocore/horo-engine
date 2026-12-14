@@ -193,6 +193,27 @@ namespace Horo::Audio {
         }
     }
 
+    TEST_CASE("A replaced preview route requires a matching independent clock before dispatch or drift estimation", "[audio][outputs]") {
+        OutputFixture game(1, 48'000), preview(2, 48'000);
+        auto plan = PlanAudioOutputs(Pair, game.candidate, &preview.candidate);
+        REQUIRE(plan.status == AudioOutputStatus::Accepted);
+        const auto primary = game.Window(0, 48'000);
+        auto secondary = preview.Window(0, 48'000);
+        SECTION("device reopened before its clock was replaced") {
+            ++plan.preview->epoch.callbackEpoch;
+        }
+        SECTION("preview destination inherited a foreign runtime") {
+            plan.preview->epoch.device.owner = AudioRuntimeId::Create(3).Value();
+        }
+        SECTION("preview accidentally aliases the game route") {
+            plan.preview = plan.game;
+            secondary = primary;
+        }
+        CHECK_FALSE(plan.RoutesTo(AudioOutputRole::Preview, plan.preview->epoch));
+        CHECK_FALSE(EstimateAudioOutputDriftPpm(plan, primary, secondary));
+        CHECK(plan.RoutesTo(AudioOutputRole::Game, game.candidate.epoch));
+    }
+
     TEST_CASE("Incomparable output clock observations leave drift unknown", "[audio][outputs]") {
         OutputFixture game(1, 48'000), preview(2, 44'100);
         const auto plan = PlanAudioOutputs(Pair, game.candidate, &preview.candidate);

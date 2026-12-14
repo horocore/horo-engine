@@ -2,6 +2,12 @@
 
 namespace Horo::Audio {
     namespace {
+        /** @brief Require a complete clock identity tied to the destination's callback lifetime. */
+        bool BoundClock(const AudioClockExpectation &clock, const AudioDeviceEpoch &epoch) noexcept {
+            return clock.owner == epoch.device.owner && clock.epoch == epoch.callbackEpoch && clock.clockGeneration &&
+                   clock.discontinuityRevision && clock.producerClockDomain && clock.producerGeneration;
+        }
+
         /** @brief Bind negotiation, backend and clock to the same runtime and current callback generation. */
         bool ValidOutput(const AudioOutputCandidate &output) noexcept {
             const auto &clock = output.clock;
@@ -10,9 +16,8 @@ namespace Horo::Audio {
                    output.probe.availability == AudioBackendAvailability::Available &&
                    ValidateAudioDeviceNegotiation(output.request, output.discovery, output.format).status ==
                        AudioDeviceNegotiationStatus::Accepted &&
-                   MatchesAudioDeviceEpoch({output.format.device, output.format.formatRevision, clock.epoch}, epoch) &&
-                   clock.owner == epoch.device.owner && clock.clockGeneration && clock.discontinuityRevision && clock.producerClockDomain &&
-                   clock.producerGeneration;
+                   MatchesAudioDeviceEpoch({output.format.device, output.format.formatRevision, epoch.callbackEpoch}, epoch) &&
+                   BoundClock(clock, epoch);
         }
 
         /** @brief Negotiation bounds channels, rate and period. At most two validated products are added. */
@@ -55,11 +60,13 @@ namespace Horo::Audio {
 
     /** @copydoc AudioOutputPlan::RoutesTo */
     bool AudioOutputPlan::RoutesTo(const AudioOutputRole role, const AudioDeviceEpoch &current) const noexcept {
-        if (status != AudioOutputStatus::Accepted && status != AudioOutputStatus::PreviewDisabled)
+        if (!game || !BoundClock(game->clock, game->epoch) ||
+            (status != AudioOutputStatus::Accepted && status != AudioOutputStatus::PreviewDisabled))
             return false;
         if (role == AudioOutputRole::Game)
-            return game && MatchesAudioDeviceEpoch(game->epoch, current);
+            return MatchesAudioDeviceEpoch(game->epoch, current);
         return status == AudioOutputStatus::Accepted && role == AudioOutputRole::Preview && preview &&
+               game->clock.owner != preview->clock.owner && BoundClock(preview->clock, preview->epoch) &&
                MatchesAudioDeviceEpoch(preview->epoch, current);
     }
 
@@ -100,7 +107,8 @@ namespace Horo::Audio {
     /** @copydoc EstimateAudioOutputDriftPpm */
     std::optional<double> EstimateAudioOutputDriftPpm(const AudioOutputPlan &plan, const AudioOutputClockWindow &game,
                                                       const AudioOutputClockWindow &preview) noexcept {
-        if (plan.status != AudioOutputStatus::Accepted || !plan.game || !plan.preview || !ValidWindow(*plan.game, game) ||
+        if (!plan.game || !plan.preview || !plan.RoutesTo(AudioOutputRole::Game, plan.game->epoch) ||
+            !plan.RoutesTo(AudioOutputRole::Preview, plan.preview->epoch) || !ValidWindow(*plan.game, game) ||
             !ValidWindow(*plan.preview, preview) || game.first.producerClockDomain != preview.first.producerClockDomain ||
             game.first.producerGeneration != preview.first.producerGeneration ||
             game.first.producerNanoseconds != preview.first.producerNanoseconds ||
