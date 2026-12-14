@@ -177,3 +177,26 @@ TEST_CASE("Environment compilation rejects disabled sends, bypass and duplicate 
     }
     REQUIRE(CompileEnvironmentReverb(asset, MF::Identity(), MF::Profile(), send).HasError());
 }
+
+TEST_CASE("Only the automated send may feed its source into the environment return", "[audio][mixer][environment]") {
+    auto asset = Asset();
+    auto parallel = asset.routes.back();
+    parallel.id = MF::IdOf<AudioRouteId>(81);
+    parallel.gainDb = 0;
+    bool supported{};
+    SECTION("Parallel post-fader send bypasses outdoor silence") {}
+    SECTION("Parallel pre-fader send also bypasses the source fader") {
+        parallel.tap = MixerSendTap::PostInsertPreFader;
+    }
+    SECTION("Disabled routes carry no audio") {
+        parallel.enabled = false;
+        supported = true;
+    }
+    SECTION("A different source may share the return") {
+        parallel.source = asset.buses[3].id;
+        supported = true;
+    }
+    asset.routes.push_back(parallel);
+    REQUIRE(ValidateMixerAssetSchema(asset, MF::Profile().schema).HasValue());
+    CHECK(CompileEnvironmentReverb(asset, MF::Identity(), MF::Profile(), send).HasValue() == supported);
+}

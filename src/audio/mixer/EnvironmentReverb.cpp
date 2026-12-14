@@ -129,6 +129,11 @@ namespace Horo::Audio {
         if (filter.kind != MixerEffectKind::LowPass || filter.bypassed || std::get<MixerFilterEffectParameters>(filter.parameters).q != 1 ||
             reverb.kind != MixerEffectKind::Reverb || reverb.bypassed || std::get<MixerReverbEffectParameters>(reverb.parameters).mix != 1)
             return Output::Failure(MakeError(AudioErrors::GraphBuildFailed, "Expected active low pass and wet-only reverb."));
+        // A second enabled path would still excite the wet return when automation reaches zero outdoors.
+        if (std::ranges::any_of(asset.routes, [&route](const MixerRouteDescriptor &other) {
+            return other.enabled && other.id != route->id && other.source == route->source && other.destination == route->destination;
+        }))
+            return Output::Failure(MakeError(AudioErrors::GraphBuildFailed, "Parallel sends bypass the environment gain."));
         EnvironmentFactory factory(filter.id, reverb.id, profile.maximumFrames, otherEffects);
         auto plan = CompileMixerGraph(asset, identity, profile, &factory);
         if (plan.HasError())
