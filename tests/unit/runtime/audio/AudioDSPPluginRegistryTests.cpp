@@ -19,7 +19,9 @@ namespace {
         ExcessTail,
         ExcessWork,
         NonFinite,
-        OverwritePadding
+        OverwritePadding,
+        OverwriteFullBlock,
+        OverwritePaddingWithNaN
     };
 
     /** @brief The fake module's counters belong to the synchronous test thread, never the host registry. */
@@ -68,6 +70,10 @@ namespace {
             block->output[0][0] = std::numeric_limits<float>::quiet_NaN();
         if (observed.behavior == Behavior::OverwritePadding && block->frames == 1)
             block->output[0][1] = 0;
+        if (observed.behavior == Behavior::OverwriteFullBlock && block->frames == 16)
+            block->output[1][block->frames] = 0;
+        if (observed.behavior == Behavior::OverwritePaddingWithNaN && block->frames == 1)
+            block->output[0][1] = std::numeric_limits<float>::quiet_NaN();
         result->processedFrames = block->frames - (observed.behavior == Behavior::Short);
         result->remainingTailFrames = observed.behavior == Behavior::ExcessTail ? 17 : 0;
         result->operations = block->frames * (observed.behavior == Behavior::ExcessWork ? 5 : 4);
@@ -309,7 +315,7 @@ namespace {
     TEST_CASE("Control probes reject invalid output and release the provisional instance", "[audio][mixer][plugin]") {
         Candidate candidate;
         observed.behavior = GENERATE(Behavior::Failed, Behavior::Short, Behavior::ExcessWork, Behavior::ExcessTail, Behavior::NonFinite,
-                                     Behavior::OverwritePadding);
+                                     Behavior::OverwritePadding, Behavior::OverwriteFullBlock, Behavior::OverwritePaddingWithNaN);
         REQUIRE(candidate.Register().HasError());
         CHECK_FALSE(candidate.registry.Find(candidate.entries[0].effect));
         CHECK(observed.prepares == 1);

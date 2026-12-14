@@ -51,7 +51,9 @@ namespace Horo::Audio {
         /** @brief Detached probe planes provide aligned nonaliasing storage before graph publication. */
         struct alignas(AudioDSPMemoryAlignment) ProbePlanes final {
             std::array<std::array<float, MaximumAudioCallbackFrames>, 2> inputs{};
-            std::array<std::array<float, MaximumAudioCallbackFrames>, 2> outputs{};
+            // Reserve a full alignment unit after the largest block without misaligning the next channel.
+            static constexpr std::size_t GuardFrames = AudioDSPMemoryAlignment / sizeof(float);
+            std::array<std::array<float, MaximumAudioCallbackFrames + GuardFrames>, 2> outputs{};
         };
     }  // namespace
 
@@ -171,15 +173,17 @@ namespace Horo::Audio {
                 block.input[channel] = planes->inputs[channel].data();
                 block.output[channel] = planes->outputs[channel].data();
             }
+            constexpr float unwritten = std::numeric_limits<float>::infinity();
+            const auto checkedFrames = maximumFrames_ + ProbePlanes::GuardFrames;
             for (const auto frames : {maximumFrames_, 1U}) {
                 block.frames = frames;
                 for (std::uint32_t channel = 0; channel < block.channels; ++channel)
-                    std::fill_n(block.output[channel], maximumFrames_, std::numeric_limits<float>::quiet_NaN());
+                    std::fill_n(block.output[channel], checkedFrames, unwritten);
                 if (Dispatch(block).fault != AudioDSPFault::None)
                     return false;
                 for (std::uint32_t channel = 0; channel < block.channels; ++channel)
-                    for (std::uint32_t frame = frames; frame < maximumFrames_; ++frame)
-                        if (!std::isnan(block.output[channel][frame]))
+                    for (std::size_t frame = frames; frame < checkedFrames; ++frame)
+                        if (block.output[channel][frame] != unwritten)
                             return false;
             }
             Reset();
