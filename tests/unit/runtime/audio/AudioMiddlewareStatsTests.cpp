@@ -91,6 +91,23 @@ namespace Horo::Audio {
         REQUIRE(f.report.snapshot.memoryBytes.value == 1);
     }
 
+    TEST_CASE("Incomplete middleware clock identities leave the same revision retryable", "[audio][middleware][stats]") {
+        using Clock = AudioClockExpectation;
+        for (const auto field : {&Clock::epoch, &Clock::clockGeneration, &Clock::discontinuityRevision, &Clock::producerClockDomain,
+                                 &Clock::producerGeneration}) {
+            StatsFixture f;
+            auto incomplete = f.observation;
+            incomplete.timestamp->expected.*field = 0;
+            CHECK(f.bridge.Publish(incomplete) == Status::Invalid);
+            CHECK(f.bridge.Consume(f.clock, f.report) == Status::Empty);
+            CHECK(f.bridge.Publish(f.observation) == Status::Published);
+            CHECK(f.bridge.Consume(f.clock, f.report) == Status::Consumed);
+            REQUIRE(f.report.correlation);
+            CHECK(f.report.correlation->status == AudioClockMappingStatus::Mapped);
+            CHECK(f.report.transportDrops == 0);
+        }
+    }
+
     TEST_CASE("Telemetry pressure drops only new measurements and never blocks the callback owner", "[audio][middleware][stats]") {
         StatsFixture f;
         Status first{}, second{}, wrong{};

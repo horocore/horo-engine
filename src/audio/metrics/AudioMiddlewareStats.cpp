@@ -15,8 +15,13 @@ namespace Horo::Audio {
                 !scope.device.formatRevision || !scope.device.callbackEpoch || !scope.contentGeneration || !scope.adapterGeneration ||
                 !s.revision || s.provenance > MiddlewareProvenance::Simulation)
                 return false;
-            if (s.timestamp && s.timestamp->expected.owner != scope.device.device.owner)
-                return false;
+            if (s.timestamp) {
+                // Incomplete identities cannot map. Leave freshness of complete identities to the control reader.
+                const auto &clock = s.timestamp->expected;
+                if (clock.owner != scope.device.device.owner || !clock.epoch || !clock.clockGeneration || !clock.discontinuityRevision ||
+                    !clock.producerClockDomain || !clock.producerGeneration)
+                    return false;
+            }
             for (const auto &measurement : {s.admitted, s.active, s.physical, s.virtualVoices, s.instances, s.queueDepth, s.lagNanoseconds,
                                             s.renderLoadPpm, s.callbackLoadPpm, s.underruns, s.overruns, s.residentBankBytes, s.memoryBytes,
                                             s.streamPressurePpm, s.decodePressurePpm, s.dropped, s.faults, s.sampleFrame}) {
