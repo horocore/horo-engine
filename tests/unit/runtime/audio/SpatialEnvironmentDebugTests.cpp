@@ -212,6 +212,12 @@ namespace Horo::Audio {
         SECTION("foreign lane") {
             zones.targets[0].address.owner = AudioRuntimeId::Create(99).Value();
         }
+        SECTION("missing send identity") {
+            zones.targets[0].address.send = {};
+        }
+        SECTION("missing parameter identity") {
+            zones.targets[0].address.parameter = {};
+        }
         SECTION("old binding") {
             --zones.targets[0].address.bindingGeneration;
         }

@@ -31,7 +31,8 @@ namespace Horo::Audio {
                     layer.subject > AudioZoneSubject::Listener || !(layer.coverage >= 0 && layer.coverage <= 1))
                     return false;
             for (const auto &[address, value] : std::span(zones.targets).first(zones.targetCount))
-                if (address.owner != update.scene.owner || address.bindingGeneration != update.graphGeneration ||
+                if (!IsValidAudioParameterAddress(address) || address.owner != update.scene.owner ||
+                    address.bindingGeneration != update.graphGeneration ||
                     (address.kind != AudioParameterTargetKind::Send && address.kind != AudioParameterTargetKind::DSP) ||
                     !std::isfinite(value))
                     return false;
