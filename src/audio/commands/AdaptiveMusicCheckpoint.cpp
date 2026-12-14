@@ -137,11 +137,16 @@ namespace Horo::Audio {
         if ((binding.definitionRevision == definition.revision && checkpoint.valueCount != definition.parameters.size()) ||
             !Snapshot(definition, std::span{checkpoint.values}.first(checkpoint.valueCount), progress))
             return Status::InvalidParameters;
-        // A content-only migration still has the original authored section available. Check it
-        // before a new marker or a restart can replace malformed source progress.
-        if (context.migration && binding.definitionRevision == definition.revision &&
-            !ValidPosition(checkpoint.loopOrdinal, checkpoint.frame, Duration(definition, binding)))
-            return Status::InvalidPosition;
+        if (context.migration) {
+            // With a replaced definition the old trim is unknown, but even its shortest possible
+            // duration must fit the exclusive end and reconstruct a representable source cursor.
+            if (checkpoint.frame == std::numeric_limits<std::uint32_t>::max())
+                return Status::InvalidPosition;
+            const auto sourceDuration =
+                binding.definitionRevision == definition.revision ? Duration(definition, binding) : checkpoint.frame + 1;
+            if (!ValidPosition(checkpoint.loopOrdinal, checkpoint.frame, sourceDuration))
+                return Status::InvalidPosition;
+        }
         auto status = Position(checkpoint, context, duration, progress);
         if (status != Status::Restored && status != Status::Migrated) {
             if (checkpoint.policy != AdaptiveMusicResumePolicy::AllowSegmentRestart ||
