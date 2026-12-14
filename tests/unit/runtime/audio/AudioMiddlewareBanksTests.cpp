@@ -206,6 +206,59 @@ namespace Horo::Audio::Internal {
             CHECK(rig.adapter.token == 17);
         }
 
+        TEST_CASE("Only a previously loaded generation can acknowledge bank retirement", "[audio][middleware][bank]") {
+            Rig rig;
+            CHECK(rig.banks.Unload(0) == Status::Stale);
+            Package p{1};
+            rig.adapter.ready = false;
+            REQUIRE(rig.banks.Load(p.load) == Status::NotReady);
+            CHECK(rig.banks.Unload(0) == Status::Stale);
+            CHECK(rig.banks.Unload(1) == Status::Stale);
+            rig.adapter.ready = true;
+            REQUIRE(rig.banks.Load(p.load) == Status::Loaded);
+            REQUIRE(rig.banks.Unload(1) == Status::Unloaded);
+            CHECK(rig.banks.Unload(1) == Status::Unloaded);
+        }
+
+        TEST_CASE("Event bank disposal cannot recursively release its dependencies or a newly published generation",
+                  "[audio][middleware][bank]") {
+            Status nested{};
+            bool pinnedDuringRelease{};
+            MiddlewareEventOutcome duringRelease;
+            std::weak_ptr<const void> media;
+            std::uint64_t retiring = 1;
+            Rig rig;
+            {
+                Package p{1};
+                media = p.leases[1].resident;
+                // Simulate a host release notification while the event bank still needs its streamed media.
+                p.leases[2].resident = std::shared_ptr<const void>{new int(1), [&](const int *bank) {
+                    nested = rig.banks.Unload(retiring);
+                    duringRelease = rig.banks.Submit(rig.frame, 90, &rig.request);
+                    pinnedDuringRelease = !media.expired();
+                    delete bank;
+                }};
+                REQUIRE(rig.banks.Load(p.load) == Status::Loaded);
+            }
+            SECTION("explicit retirement") {
+                REQUIRE(rig.banks.Unload(1) == Status::Unloaded);
+                CHECK(rig.banks.Unload(1) == Status::Unloaded);
+            }
+            SECTION("replacement cleanup") {
+                Package next{2};
+                retiring = 2;
+                REQUIRE(rig.banks.Load(next.load) == Status::Loaded);
+                CHECK(rig.banks.ResidentBytes() == 256);
+                rig.frame.contentGeneration = 2;
+                CHECK(rig.Post() == Event::Queued);
+            }
+            CHECK(nested == Status::Busy);
+            CHECK(duringRelease.status == Event::Busy);
+            CHECK(duringRelease.requestId == rig.frame.requestId);
+            CHECK(pinnedDuringRelease);
+            CHECK(media.expired());
+        }
+
         TEST_CASE("Closing admission keeps banks pinned across stops, tails and external readers", "[audio][middleware][bank]") {
             Rig rig;
             Package replacement{2};

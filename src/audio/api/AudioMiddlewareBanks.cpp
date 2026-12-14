@@ -10,6 +10,19 @@ namespace Horo::Audio::Internal {
         using Order = std::array<MiddlewareBankId, MaximumMiddlewareBanks>;
         using Pins = std::array<std::shared_ptr<const void>, MaximumMiddlewareBanks>;
 
+        /** @brief Hold the control transaction through adapter calls and destruction of temporary lease pins. */
+        struct BankCall final {
+            bool &busy;
+
+            explicit BankCall(bool &flag) noexcept : busy(flag) {
+                busy = true;
+            }
+
+            ~BankCall() {
+                busy = false;
+            }
+        };
+
         /** @brief Require an explicit adapter and target. No vendor or host defaults are inferred. */
         bool ValidProfile(const MiddlewareBankProfile &profile) noexcept {
             return profile.adapter.IsValid() && profile.adapterVersion && profile.sdkVersion && profile.bankFormat && profile.platform &&
@@ -155,7 +168,7 @@ namespace Horo::Audio::Internal {
 
     /** @copydoc AudioMiddlewareBanks::~AudioMiddlewareBanks */
     AudioMiddlewareBanks::~AudioMiddlewareBanks() {
-        if (!Idle())
+        if (calling_ || (residentBytes_ && Unload(generation_) != Status::Unloaded))
             std::terminate();  // A live adapter may still reference pinned code or media.
     }
 
@@ -166,6 +179,9 @@ namespace Horo::Audio::Internal {
 
     /** @copydoc AudioMiddlewareBanks::Load */
     MiddlewareBankStatus AudioMiddlewareBanks::Load(const MiddlewareBankLoad &candidate) noexcept {
+        if (calling_)
+            return Status::Busy;
+        const BankCall call{calling_};
         if (!candidate.registry.contentGeneration)
             return Status::Invalid;
         Order order{};
@@ -198,6 +214,9 @@ namespace Horo::Audio::Internal {
 
     /** @copydoc AudioMiddlewareBanks::Rebind */
     MiddlewareBankStatus AudioMiddlewareBanks::Rebind(const MiddlewareBridgeConfig &registry) noexcept {
+        if (calling_)
+            return Status::Busy;
+        const BankCall call{calling_};
         if (!residentBytes_ || registry.contentGeneration != generation_)
             return Status::Stale;
         if (draining_ || !Idle())
@@ -207,7 +226,10 @@ namespace Horo::Audio::Internal {
 
     /** @copydoc AudioMiddlewareBanks::Unload */
     MiddlewareBankStatus AudioMiddlewareBanks::Unload(const std::uint64_t generation) noexcept {
-        if (generation != generation_)
+        if (calling_)
+            return Status::Busy;
+        const BankCall call{calling_};
+        if (!generation || generation != generation_)
             return Status::Stale;
         if (!residentBytes_)
             return Status::Unloaded;
@@ -224,6 +246,9 @@ namespace Horo::Audio::Internal {
     /** @copydoc AudioMiddlewareBanks::Submit */
     MiddlewareEventOutcome AudioMiddlewareBanks::Submit(const AudioFrontendFrame &frame, const std::uint64_t now,
                                                         const AudioVoiceAdmissionRequest *admission) {
+        if (calling_)
+            return {.status = MiddlewareEventStatus::Busy, .requestId = frame.requestId};
+        const BankCall call{calling_};
         const bool retirement = frame.operation == AudioFrontendOperation::Stop || frame.operation == AudioFrontendOperation::Cancel;
         if (!residentBytes_ || (draining_ && !retirement))
             return {.status = MiddlewareEventStatus::NotReady, .requestId = frame.requestId};
@@ -233,6 +258,9 @@ namespace Horo::Audio::Internal {
     /** @copydoc AudioMiddlewareBanks::Observe */
     MiddlewareEventOutcome AudioMiddlewareBanks::Observe(const AudioMiddlewareVoiceReport &report, const std::uint64_t sampleFrame,
                                                          const bool failed) noexcept {
+        if (calling_)
+            return {.status = MiddlewareEventStatus::Busy};
+        const BankCall call{calling_};
         return bridge_.Observe(report, sampleFrame, failed);
     }
 }  // namespace Horo::Audio::Internal
