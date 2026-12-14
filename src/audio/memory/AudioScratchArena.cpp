@@ -35,7 +35,9 @@ namespace Horo::Audio {
             return Result<AudioScratchArena>::Failure(MakeError(AudioErrors::MemoryInvalid));
         }
         if (capacityBytes > MaximumAudioMemoryBytes) {
-            return Result<AudioScratchArena>::Failure(MakeError(AudioErrors::MemoryBudgetExceeded));
+            return Result<AudioScratchArena>::Failure(AudioErrors::BudgetFailure(AudioErrors::MemoryBudgetExceeded,
+                                                                                 DiagnosticCode{"audio.budget.scratch_bytes"},
+                                                                                 capacityBytes, MaximumAudioMemoryBytes));
         }
         Safety::OnAudioAllocationAttempt();
         try {
