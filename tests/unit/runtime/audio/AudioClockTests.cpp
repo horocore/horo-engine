@@ -48,6 +48,17 @@ namespace Horo::Audio {
             REQUIRE(fractional.sampleFrame == 96'000);
         }
 
+        TEST_CASE("Audio clock maps both supported processing rate limits", "[unit][audio][clock]") {
+            auto snapshot = Correlation();
+            for (const auto rate : {MinimumAudioSampleRate, MaximumAudioSampleRate}) {
+                snapshot.clock.sampleRate = rate;
+                const auto mapped =
+                    MapAudioProducerTimeToSampleFrame(snapshot, Expectation(), snapshot.producerNanoseconds + 1'000'000'000);
+                REQUIRE(mapped.status == AudioClockMappingStatus::Mapped);
+                CHECK(mapped.sampleFrame == snapshot.clock.sampleFrame + rate);
+            }
+        }
+
         TEST_CASE("Audio clock rejects stale paused and out-of-window mappings", "[unit][audio][clock]") {
             auto snapshot = Correlation();
             auto expectation = Expectation();
@@ -67,6 +78,12 @@ namespace Horo::Audio {
             const auto expectation = Expectation();
             SECTION("zero rate") {
                 snapshot.clock.sampleRate = 0;
+            }
+            SECTION("below the supported sample rate") {
+                snapshot.clock.sampleRate = MinimumAudioSampleRate - 1;
+            }
+            SECTION("unknown clock state") {
+                snapshot.clock.state = static_cast<AudioSampleClockState>(255);
             }
             SECTION("rate bound") {
                 snapshot.clock.sampleRate = MaximumAudioSampleRate + 1;
