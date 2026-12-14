@@ -33,14 +33,21 @@ namespace Horo::XR {
                 return Reject<XRStageBounds>(XRErrors::OperationUnsupported);
             const auto &stage = *referenceSpaces.stage;
             const auto &view = referenceSpaces.view;
-            if (!view.id.IsValid() || view.id.session != cutoff.session || !stage.id.IsValid() || stage.id.session != cutoff.session ||
-                view.kind != XRSpaceKind::View || stage.kind != XRSpaceKind::Stage || view.id.slot.index == stage.id.slot.index)
+            const auto &local = referenceSpaces.local;
+            const auto matches = [&](const XRCoordinateSpace &space, XRSpaceKind kind) {
+                return space.id.IsValid() && space.id.session == cutoff.session && space.kind == kind &&
+                       space.convention == XRCoordinateConvention::RightHandedYUpNegativeZForward;
+            };
+            // A Stage-based provider can omit its alternate Local reference entirely.
+            const bool hasLocal = local != XRCoordinateSpace{};
+            if (!matches(view, XRSpaceKind::View) || !matches(stage, XRSpaceKind::Stage) ||
+                (hasLocal && !matches(local, XRSpaceKind::Local)))
                 return Reject<XRStageBounds>(XRErrors::CoordinateSpaceIncompatible);
-            const auto &local = referenceSpaces.local.id;
-            if (local.IsValid() && local.session == cutoff.session &&
-                (local.slot.index == view.id.slot.index || local.slot.index == stage.id.slot.index))
+            if (view.id.slot.index == stage.id.slot.index ||
+                (hasLocal && (local.id.slot.index == view.id.slot.index || local.id.slot.index == stage.id.slot.index)))
                 return Reject<XRStageBounds>(XRErrors::CoordinateSpaceIncompatible);
-            if (view.worldOriginRevision != cutoff.origin || stage.worldOriginRevision != cutoff.origin)
+            if (view.worldOriginRevision != cutoff.origin || stage.worldOriginRevision != cutoff.origin ||
+                (hasLocal && local.worldOriginRevision != cutoff.origin))
                 return Reject<XRStageBounds>(XRErrors::OriginRevisionStale);
             if (!referenceSpaces.stageBounds)
                 return Reject<XRStageBounds>(XRErrors::OperationUnavailable);
