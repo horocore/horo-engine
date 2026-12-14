@@ -1612,6 +1612,9 @@ def write_case_regex(path, cases):
 
 # Pin the behaviors in the qualification matrix, while including newly discovered tests in each suite.
 XR_INPUT_EVIDENCE = {
+    "atomic action cutoff": "HoroXRActionBindingTests::An out-of-plan XR action cannot publish an earlier valid action in the same cutoff",
+    "player isolation": "HoroXRActionBindingTests::Assigned XR actions remain with the exact host player and context through replacement",
+    "cancelled binding": "HoroXRActionBindingTests::XR cancelled preparation releases exactly one registration after a real neutral commit",
     "binding conflicts": "HoroXRActionBindingTests::XR duplicate overrides and shared controls within one context are conflicts",
     "independent disconnect": "HoroXRActionBindingTests::XR loss withdraws only unavailable presses in a shared projection",
     "hand loss": "HoroXRRuntimeTests::Fake tracking focus loss cutoff errors and session loss revoke stale hand evidence",

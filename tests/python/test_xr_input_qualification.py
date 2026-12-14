@@ -55,6 +55,9 @@ def test_missing_scenario_rejected_even_when_discovery_and_results_agree(evidenc
 
 
 @pytest.mark.parametrize("required", [
+    "HoroXRActionBindingTests::An out-of-plan XR action cannot publish an earlier valid action in the same cutoff",
+    "HoroXRActionBindingTests::Assigned XR actions remain with the exact host player and context through replacement",
+    "HoroXRActionBindingTests::XR cancelled preparation releases exactly one registration after a real neutral commit",
     "HoroXRActionBindingTests::XR duplicate overrides and shared controls within one context are conflicts",
     "HoroXRActionBindingTests::XR loss withdraws only unavailable presses in a shared projection",
     "HoroXRRuntimeTests::Fake tracking focus loss cutoff errors and session loss revoke stale hand evidence",
