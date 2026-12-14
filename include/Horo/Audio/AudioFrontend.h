@@ -148,7 +148,8 @@ namespace Horo::Audio {
                                                                                std::uint32_t sourceRate);
         /** @brief Schedule one stable-ordered key through ordinary frontend staging and receipts.
          * @param request Resolved lane intent. A Seek or Scrub advances the producer generation and holds at the next boundary.
-         * @param correlation Exact current epoch. Regular events require a callback boundary within this horizon.
+         * @param correlation Exact current epoch with a nondecreasing device frame across seeks. Regular events require a callback boundary
+         * within this horizon.
          * @return Admission only. A validated hold invalidates the old generation even on saturation. Retry it before
          * continuing. Drain an applied hold, then an applied preroll, before Play. Late regular commands never run.
          */

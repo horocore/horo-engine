@@ -98,6 +98,7 @@ namespace Horo::Audio {
             AudioClockExpectation clock;
             std::atomic<std::uint64_t> generation{};
             std::uint64_t occurrence{};
+            std::uint64_t observedFrame{}; /**< Device clock remains monotonic across producer seeks. */
             std::uint64_t target{};
             std::uint64_t barrier{}; /**< Pending hold or preroll receipt. */
             bool needsHold{};        /**< Generation advanced but the hold has not been admitted or applied. */

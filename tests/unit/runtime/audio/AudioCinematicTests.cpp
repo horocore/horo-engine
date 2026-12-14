@@ -134,6 +134,28 @@ namespace Horo::Tests::VoiceRenderFixture {
             CHECK(c.rig.output->left[8] > 0);
         }
 
+        TEST_CASE("A newer cinematic generation cannot rewind the device clock to cancel pending work", "[audio][frontend][cinematic]") {
+            Cinema c;
+            c.Render();
+            const auto play = c.Stage({dialogue, 1, 1, 1, Intent::Play, 1'000'000});
+            const AudioCinematicRequest hold{dialogue, 2, 2, 1, Intent::Seek};
+            CHECK(c.rig.frontend->ScheduleCinematic(hold, Clock(2, 0)).HasError());
+
+            SECTION("the original future start survives a stale hold") {
+                for (int i = 0; i < 4; ++i)
+                    c.Render();
+                c.Expect(play);
+                CHECK(c.rig.output->left[8] > 0);
+            }
+            SECTION("the same hold at the current boundary supersedes the future target") {
+                const auto seek = c.Stage(hold);
+                c.Render();
+                c.Expect(play, Disposition::Cancelled);
+                c.Expect(seek);
+                CHECK(c.rig.output->left[8] == 0);
+            }
+        }
+
         TEST_CASE("Cinematic scrub fences obsolete work even when ingress is full and requires hold retry",
                   "[audio][frontend][cinematic]") {
             Cinema c;

@@ -100,7 +100,8 @@ namespace Horo::Audio {
             return Output::Failure(MakeError(AudioErrors::RuntimeInactive));
         const bool sameGeneration = request.generation == c.clock.producerGeneration;
         const bool retry = sameGeneration && c.needsHold && !c.barrier;
-        if (c.lane != request.lane || correlation.clock.sampleRate != state_->outputTiming->processingSampleRate ||
+        if (c.lane != request.lane || correlation.clock.sampleFrame < c.observedFrame ||
+            correlation.clock.sampleRate != state_->outputTiming->processingSampleRate ||
             (hold ? request.generation <= c.clock.producerGeneration && !retry : !sameGeneration || request.occurrence <= c.occurrence))
             return Output::Failure(MakeError(AudioErrors::ConcurrencyTimelineStale));
         if (!hold && (c.needsHold || c.barrier || (c.needsPreroll && request.intent != Intent::Preroll && request.intent != Intent::Cut)))
@@ -115,6 +116,7 @@ namespace Horo::Audio {
             return Output::Failure(MakeError(AudioErrors::ConcurrencyTimelineStale));
         if (frame % state_->outputTiming->processingCallbackFrames != 0)
             return Output::Failure(MakeError(AudioErrors::OperationUnsupported));
+        c.observedFrame = correlation.clock.sampleFrame;
         if (hold) {
             // Invalidate the previous generation even if the FIFO is full. Only a hold retry can open this generation.
             c.clock = clock;
