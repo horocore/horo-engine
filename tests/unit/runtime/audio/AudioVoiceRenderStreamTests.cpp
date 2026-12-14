@@ -295,6 +295,40 @@ namespace Horo::Tests::VoiceRenderFixture {
         rig.Finish(*runtime, logical ? 0 : 1);
     }
 
+    TEST_CASE("Realizing halfway through a streamed loop wrap preserves interpolation phase", "[audio][stream][stream-rate][loop]") {
+        auto request = Audio::StreamingTests::Request();
+        request.decoder.outputFormat.sampleRate = 24'000;
+        StreamRig rig{true, request};
+        auto plan = Plan(Asset());
+        auto staging = Staging();
+        auto conversion = StreamRig::Conversion();
+        conversion.inputRate = request.decoder.outputFormat.sampleRate;
+        auto runtime =
+            AudioVoiceRenderRuntime::CreateStream(Registry(), rig.service, rig.stream, conversion, CoefficientBytes, Descriptor()).Value();
+        StreamRig::Publish(*runtime, *plan, staging);
+        StreamRig::Control(*runtime, staging, AudioVoiceControl::StartVirtual);
+        const AudioVoiceControlRequest loop{.voice = runtime->Voice(), .control = AudioVoiceControl::SetLoop, .loop = {true, 1, 3}};
+        REQUIRE(staging.Submit({Scope, loop}).status == AudioCommandStagingStatus::Ok);
+        REQUIRE(runtime->Apply(ConsumePublished(staging)) == nullptr);
+        const auto preparing = GENERATE(false, true);
+        REQUIRE(runtime->Render(preparing ? 4 : 5).error == nullptr);
+        StreamRig::Control(*runtime, staging, AudioVoiceControl::Realize);
+        if (preparing)
+            REQUIRE(runtime->Render(1).error == nullptr);
+        REQUIRE(runtime->Cursor().frame == 2);
+        REQUIRE(runtime->Cursor().fraction == 0.5);
+        REQUIRE(Audio::StreamingTests::PumpUntil(*rig.service, rig.stream, 4));
+        const auto first = runtime->Render(1);
+        REQUIRE(first.error == nullptr);
+        CHECK(first.input.samples.planes[0][0] == 2.5F);
+        CHECK(runtime->Cursor().frame == 1);
+        CHECK(runtime->Cursor().fraction == 0.0);
+        const auto second = runtime->Render(1);
+        REQUIRE(second.error == nullptr);
+        CHECK(second.input.samples.planes[0][0] == 2.0F);
+        rig.Finish(*runtime);
+    }
+
     TEST_CASE("Stream voices agree on the ten millisecond boundary through virtual and physical execution",
               "[audio][virtualization][stream][stream-rate]") {
         const auto rate = GENERATE(32'000U, 44'100U, 48'000U);

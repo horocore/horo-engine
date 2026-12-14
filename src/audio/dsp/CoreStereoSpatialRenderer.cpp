@@ -312,6 +312,12 @@ namespace Horo::Audio {
         return true;
     }
 
+    /** @copydoc CoreStereoSpatialRenderer::RestoreStreamPhase */
+    void CoreStereoSpatialRenderer::RestoreStreamPhase(const Detail::AudioRatePhase &phase, const double fraction,
+                                                       const bool exactRate) noexcept {
+        converter_.RestoreLinearPhase(phase, fraction, exactRate);
+    }
+
     /** @copydoc CoreStereoSpatialRenderer::Reset */
     void CoreStereoSpatialRenderer::Reset() noexcept {
         converter_.Reset();

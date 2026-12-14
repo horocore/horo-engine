@@ -154,6 +154,9 @@ namespace Horo::Audio {
         if (const auto *error = registry->TryTransition(voice, AudioVoiceState::Playing))
             return {.error = error};
         callback.streamState = AudioVoiceState::Playing;
+        // Worker seeks and discarded ring frames cover only whole source frames. Virtual time can
+        // advance during preparation, so restore the current subframe only at the physical handoff.
+        spatial->RestoreStreamPhase(streamPlayback.ratePhase, streamPlayback.cursor.fraction, streamPlayback.exactRate);
         streamPlayback.virtualMode = false;
         streamPlayback.realizing = false;
         return RenderStream(frames);

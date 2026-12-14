@@ -142,6 +142,13 @@ namespace Horo::Audio {
 
     private:
         friend class SpatialVoicePlan;
+        friend class AudioVoiceRenderRuntime;
+        /** @brief Resume the logical stream clock after worker catch-up and before the first physical sample.
+         * @param phase Neutral pitch clock from the same voice.
+         * @param fraction Current logical source frame fraction.
+         * @param exactRate Whether the stream still uses its neutral pitch clock.
+         */
+        void RestoreStreamPhase(const Detail::AudioRatePhase &phase, double fraction, bool exactRate) noexcept;
         /** @brief Bind a control-prepared converter to its exact descriptor. */
         explicit CoreStereoSpatialRenderer(AudioResampler converter, const AudioResamplerDescriptor &descriptor) noexcept;
         /** @brief Advance one gain ramp and write one already resampled stereo frame.
