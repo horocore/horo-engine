@@ -87,6 +87,23 @@ namespace Horo::Audio {
         CHECK_FALSE(ValidateAudioAcousticPathSet(paths));
     }
 
+    TEST_CASE("Direction tolerance keeps valid paths on both sides of unit length", "[audio][acoustic][paths]") {
+        PathFixture f;
+        auto response = f.Issue();
+        auto &direction = response.arrivals.paths[1].direction;
+        SECTION("Just inside the upper bound") {
+            direction = {1.0F, 0.009999F, 0.0F};
+        }
+        SECTION("Just inside the lower bound") {
+            direction = {0.6F, 0.7999375F, 0.0F};
+        }
+        f.Tick({&response, 1});
+        REQUIRE(f.report.control.results[0].status == Ok);
+        REQUIRE(f.report.results[0].status == Ok);
+        CHECK(f.report.results[0].arrivals.count == 2);
+        CHECK(f.report.results[0].arrivals.paths[1].direction == direction);
+    }
+
     TEST_CASE("Paths share the AUD-006 cadence, smoothing and value deadline", "[audio][acoustic][paths]") {
         PathFixture f;
         const auto response = f.Issue();
@@ -132,6 +149,12 @@ namespace Horo::Audio {
         }
         SECTION("Invalid second arrival") {
             response.arrivals.paths[1].gains[2] = NotFinite;
+        }
+        SECTION("Direction just outside the upper bound") {
+            response.arrivals.paths[1].direction = {1.0F, 0.010001F, 0.0F};
+        }
+        SECTION("Direction just outside the lower bound") {
+            response.arrivals.paths[1].direction = {0.6F, 0.7999374F, 0.0F};
         }
         SECTION("Disabled") {
             f.update.quality.maximumPaths = 0;
