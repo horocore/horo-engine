@@ -63,6 +63,55 @@ namespace Horo::Audio::StreamingTests {
         CHECK(next->releases.load() == 1);
     }
 
+    TEST_CASE("A failed predecessor cannot strand replacement work on the last decoder lane", "[unit][audio][streaming][reload]") {
+        JobSystem jobs({.workerCount = 1});
+        PackageFixture fixture;
+        fixture.decodeFailure = true;
+        auto service = Service(jobs, fixture, {3, 1, 1U << 20U});
+        const auto previous = service->Admit(Request()).Value();
+        auto next = std::make_shared<PackageFixture>();
+        next->holdOpen.store(true);
+        const auto candidate = service->StageReplacement(previous, {BorrowedCallbackContext{next.get()}, &Open, next}, Request()).Value();
+        REQUIRE(PumpUntilFailure(*service, previous));
+        CHECK(service->CommitReplacement(previous, candidate).HasError());
+        REQUIRE(service->Snapshot(candidate).Value().stopped);
+        CHECK_FALSE(next->opening.load());
+        CHECK(service->Snapshot().activeStreams == 2);
+        fixture.decodeFailure = false;
+        const auto independent = service->Admit(Request(2)).Value();
+        REQUIRE(PumpUntil(*service, independent, 4));
+        REQUIRE(service->Retire(independent).HasValue());
+        REQUIRE(service->Retire(candidate).HasValue());
+        REQUIRE(service->Retire(previous).HasValue());
+    }
+
+    TEST_CASE("Worker failure interrupts an active replacement but retains its lease until retirement",
+              "[unit][audio][streaming][reload]") {
+        JobSystem jobs({.workerCount = 2});
+        PackageFixture fixture;
+        fixture.holdOpen.store(true);
+        fixture.decodeFailure = true;
+        auto service = Service(jobs, fixture, {2, 2, 1U << 20U});
+        const auto previous = service->Admit(Request()).Value();
+        auto next = std::make_shared<PackageFixture>();
+        next->holdFirstDecode.store(true);
+        const auto candidate = service->StageReplacement(previous, {BorrowedCallbackContext{next.get()}, &Open, next}, Request()).Value();
+        service->Pump();
+        REQUIRE(Until([&] {
+            return next->firstDecodeEntered.load();
+        }));
+        fixture.holdOpen.store(false);
+        REQUIRE(PumpUntilFailure(*service, previous));
+        REQUIRE(service->Snapshot(candidate).Value().stopped);
+        REQUIRE(Until([&] {
+            return next->privateCancellationObserved.load();
+        }));
+        CHECK(next->releases.load() == 0);
+        REQUIRE(service->Retire(candidate).HasValue());
+        CHECK(next->releases.load() == 1);
+        REQUIRE(service->Retire(previous).HasValue());
+    }
+
     TEST_CASE("Package cancellation preserves the published successor and its own staged update", "[unit][audio][streaming][reload]") {
         JobSystem jobs({.workerCount = 1});
         PackageFixture fixture;

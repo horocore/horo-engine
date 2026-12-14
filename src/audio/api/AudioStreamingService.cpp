@@ -481,6 +481,7 @@ namespace Horo::Audio {
         if (closed_)
             return;
         std::uint32_t active = 0;
+        bool orphanedCandidates{};
         for (std::uint32_t index = 0; index < limits_.maximumStreams; ++index) {
             auto &slot = slots_[index];
             if (slot.state && slot.state->stopped.load(std::memory_order_seq_cst) &&
@@ -488,6 +489,22 @@ namespace Horo::Audio {
                 (void)Stop({index + 1, slot.generation});
             if (slot.Reap())
                 ++active;
+            if (slot.mayHaveCandidates && slot.state && (slot.state->failed || slot.state->cancelled)) {
+                slot.mayHaveCandidates = false;
+                orphanedCandidates = true;
+            }
+        }
+        // Reap all predecessors first. One bounded sweep handles concurrent failures regardless of slot order.
+        if (orphanedCandidates) {
+            for (auto &slot : slots_) {
+                if (!slot.state || !slot.state->staged || !slot.state->replacementOf.IsValid())
+                    continue;
+                const auto *previous = Find(slot.state->replacementOf);
+                if (!previous || previous->failed || previous->cancelled) {
+                    slot.state->replacementOf = {};
+                    slot.Cancel();
+                }
+            }
         }
         while (active < limits_.maximumConcurrentFills) {
             Slot *selected = Slot::Select(slots_);

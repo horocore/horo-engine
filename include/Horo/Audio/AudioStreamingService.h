@@ -301,6 +301,7 @@ namespace Horo::Audio {
          * @param request Same asset and processing format; new duration/codec and buffering are validated independently.
          * @return Candidate identity or typed compatibility/capacity failure. Pump prepares it under ordinary budgets.
          * @details Candidate ports are unavailable until CommitReplacement. Retire cancels an abandoned candidate.
+         * Pump cancels unpublished candidates on predecessor worker failure or cancellation. Retire each candidate explicitly.
          * Old voices retain their old port and payload; voice control owns fade/restart and eventual detached retirement.
          */
         [[nodiscard]] Result<AudioStreamHandle> StageReplacement(AudioStreamHandle previous, AudioStreamPackageSource source,
