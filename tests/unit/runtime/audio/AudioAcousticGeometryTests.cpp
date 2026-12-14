@@ -209,6 +209,36 @@ namespace Horo::Audio {
         REQUIRE(f.report.results[0].arrivals.count == 1);
     }
 
+    TEST_CASE("Geometry invalidation cannot revive an earlier provider generation", "[audio][geometry]") {
+        GeometryFixture f;
+        const auto lease = f.Install();
+        SECTION("Room edit before reconciliation") {
+            ++f.stamp.topologyRevision;
+            REQUIRE(f.topology.Update({f.scene, f.stamp.topologyRevision, {&f.room, 1}, {}}) == AudioRoomStatus::Ok);
+        }
+        SECTION("Explicit retirement") {
+            REQUIRE(f.geometry.Retire(f.stamp));
+        }
+        SECTION("Invalid geometry edit") {
+            ++f.stamp.geometryRevision;
+            const std::array duplicate{f.regions.front(), f.regions.front()};
+            REQUIRE(f.geometry.Reconcile(f.stamp, duplicate) == AudioGeometryStatus::InvalidRegion);
+        }
+
+        ++f.stamp.geometryRevision;
+        auto stale = f.stamp;
+        --stale.providerGeneration;
+        CHECK(f.geometry.Reconcile(stale, f.regions) == AudioGeometryStatus::Stale);
+        CHECK(lease.expired());
+        CHECK_FALSE(f.geometry.Pending(f.first));
+        CHECK_FALSE(f.geometry.IsCurrent(stale));
+
+        // Rejected provider data must not consume the valid replacement's geometry revision.
+        REQUIRE(f.geometry.Reconcile(f.stamp, f.regions) == AudioGeometryStatus::Ok);
+        REQUIRE(f.geometry.Pending(f.first));
+        CHECK_FALSE(f.Install().expired());
+    }
+
     TEST_CASE("Invalid acoustic edits close admission and stale revisions cannot evict current work", "[audio][geometry]") {
         GeometryFixture f;
         const auto lease = f.Install();

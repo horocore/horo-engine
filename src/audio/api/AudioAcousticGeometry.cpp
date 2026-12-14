@@ -39,7 +39,10 @@ namespace Horo::Audio {
 
     /** @brief Close admission before releasing the registry's resource leases. Preserve the high-water mark. */
     void AudioAcousticGeometry::Clear() noexcept {
-        current_ = {};
+        // Retiring geometry does not reset the last admitted generation of the selected provider.
+        current_.scene = {};
+        current_.topologyRevision = 0;
+        current_.geometryRevision = 0;
         const auto oldCount = std::exchange(count_, 0);
         for (std::size_t i = 0; i < oldCount; ++i)
             entries_[i] = {};
@@ -79,7 +82,7 @@ namespace Horo::Audio {
         using enum AudioGeometryStatus;
         const bool active = Active();
         if (!topology_.IsCurrent(stamp.scene, stamp.topologyRevision) || stamp.geometryRevision <= lastRevision_ ||
-            (active && stamp.provider == current_.provider && stamp.providerGeneration < current_.providerGeneration))
+            (stamp.provider == current_.provider && stamp.providerGeneration < current_.providerGeneration))
             return Stale;
 
         // A current world edit cannot leave the old model active even when its replacement is malformed.
