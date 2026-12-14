@@ -142,6 +142,44 @@ namespace {
         }
     }
 
+    TEST_CASE("Alternating virtual samples reproduce the pinned schedule across a generator restart", "[generator][qualification]") {
+        const auto plan = Compile(0);
+        auto pool = GeneratorVoicePool::Prepare(plan, Resources(), Limits(plan)).Value();
+        Block scratch, reconstructed;
+        MixerVoiceInput input{{Owner, 1, 1}, 1, 0, scratch.View()};
+        input.samples.validFrames = 1;
+        const auto events = Schedule(input.voice);
+        // Replay complementary masks so every audible sample has a reference, including gate and ramp boundaries.
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            REQUIRE(Checked([&] {
+                return pass == 0 ? pool.Start(input.voice, Seed) : pool.Restart(input.voice);
+            }) == Status::Ready);
+            auto first = events.begin();
+            for (unsigned frame = 0; frame < 16; ++frame) {
+                CAPTURE(pass, frame);
+                const auto last = std::ranges::upper_bound(first, events.end(), frame, {}, &GeneratorEvent::frame);
+                const bool silent = frame % 2 == pass;
+                scratch.Fill(7);
+                const auto status = Checked([&] {
+                    return pool.RenderScheduled(input, 1, silent, {first, last});
+                });
+                REQUIRE(status == (silent ? Status::Virtual : Status::Rendered));
+                CHECK(scratch.left[1] == 7);
+                CHECK(scratch.right[1] == 7);
+                if (silent) {
+                    CHECK(scratch.left[0] == 0);
+                    CHECK(scratch.right[0] == 0);
+                } else {
+                    reconstructed.left[frame] = scratch.left[0];
+                    reconstructed.right[frame] = scratch.right[0];
+                }
+                first = last;
+            }
+            REQUIRE(first == events.end());
+        }
+        CheckReference(reconstructed, 0);
+    }
+
     /** @brief Resolve the two frame-zero controls to a retained batch for the exact generation and content revision. */
     ScheduledAudioCommandBatch Opening(const AudioVoiceHandle voice, const std::uint64_t revision) {
         const AudioGeneratorRequest request{voice, Key, revision, 1};
