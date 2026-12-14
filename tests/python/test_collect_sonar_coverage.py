@@ -302,6 +302,9 @@ def test_shared_host_test_sources_are_collected(test_target: str, library: str, 
     """Coverage follows the shared production libraries linked by the headless tests."""
     repository = SCRIPTS.parent
     tests_cmake = (repository / "tests/CMakeLists.txt").read_text()
+    fragment = f"cmake/{test_target}.cmake"
+    if f"include({fragment})" in tests_cmake:
+        tests_cmake += (repository / "tests" / fragment).read_text()
     links = re.findall(rf"target_link_libraries\({test_target}\s+PRIVATE\s+([^)]*)\)", tests_cmake)
     assert any(library in group.split() for group in links)
 

@@ -12,16 +12,20 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 
 
 def test_scripts_tree_has_only_declared_clis_and_offline_renderer_producers():
-    declared = [
-        "analyze.py", "dev.py", "project.py", "qualify_ai_evaluation.py", "qualify_console_artifact.py",
-        "qualify_xr_android.py", "qualify_xr_device.py", "qualify_xr_release.py",
+    helpers = {
+        "ninja_compile_products.py", "qualify_xr_android.py", "release_notes.py",
+        "source_revision_dependencies.py", "verify_gcc_dependencies.py",
+    }
+    declared = sorted(helpers | {
+        "analyze.py", "capture_header_dependencies.py", "dev.py", "project.py", "qualify_ai_evaluation.py", "qualify_console_artifact.py",
+        "qualify_save_update.py", "qualify_xr_device.py", "qualify_xr_release.py",
         "renderer/color_look_cook.py", "renderer/color_pipeline_cook.py",
         "stage_macos_editor.py",
-    ]
+    })
     assert sorted(p.relative_to(SCRIPTS).as_posix() for p in SCRIPTS.rglob("*.py")) == declared
     for name in declared:
         tree = ast.parse((SCRIPTS / name).read_text(encoding="utf-8"))
-        if name != "qualify_xr_android.py":  # Shared by the two XR qualification CLIs.
+        if name not in helpers:
             assert any(isinstance(n, ast.FunctionDef) and n.name == "main" for n in tree.body)
         assert not any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
                        and n.func.id == "exec" for n in ast.walk(tree))
