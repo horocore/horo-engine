@@ -1651,6 +1651,23 @@ XR_FOUNDATION_EVIDENCE = {
 }
 
 
+XR_MIXED_REALITY_EVIDENCE = {
+    "plane scope": "HoroXRCoreTests::XR plane snapshot enforces cadence age and exact World scope",
+    "plane revocation": "HoroXRCoreTests::XR plane publication rejects entire invalid batches and revoked grants",
+    "hit bounds": "HoroXRCoreTests::XR environment queries preserve finite plane bounds and deterministic source provenance",
+    "anchor localization": "HoroXRRuntimeTests::XR spatial anchor publication exposes only fresh current localization",
+    "anchor capacity": "HoroXRRuntimeTests::XR spatial anchors reject unsupported, malformed, full and stale operations atomically",
+    "anchor replacement": "HoroXRRuntimeTests::XR spatial anchor replacement and revocation reject delayed scope and observation work",
+    "anchor shutdown": "HoroXRRuntimeTests::XR canonical focus, idle, runtime replacement and shutdown fence live anchors",
+    "light conversion": "HoroXRApiTests::XR light projection converts explicit working RGB and smooths only fresh retained channels",
+    "light revocation": "HoroXRApiTests::XR light projection withdraws stale observations and fences replaced grants",
+    "passthrough refusal": "HoroXRRuntimeTests::XR malformed, excessive and post-one requests publish no plan",
+    "anchor persistence": "HoroXRAnchorPersistenceTests::XR durable anchor records restore through canonical Save with only an opaque protected lookup",
+    "persistence revocation": "HoroXRAnchorPersistenceTests::XR anchor restore fails closed for absent providers, revocation and shutdown",
+    "provider replacement": "HoroXRAnchorPersistenceTests::XR anchor persistence cannot follow a provider slot replaced during lookup",
+}
+
+
 def require_xr_labels(name, labels):
     """Match complete labels in CTest discovery and any label metadata recorded during execution."""
     if not isinstance(labels, list) or "headless" not in labels or "xr" not in labels:
@@ -5554,6 +5571,7 @@ TOOL_COMMANDS = {
     "pr-annotations": pr_main,
     "qualify-xr-input": partial(xr_headless_main, "input", XR_INPUT_EVIDENCE),
     "qualify-xr-foundation": partial(xr_headless_main, "foundation", XR_FOUNDATION_EVIDENCE),
+    "qualify-xr-mixed-reality": partial(xr_headless_main, "mixed-reality", XR_MIXED_REALITY_EVIDENCE),
     "qualify-scene": scene_main,
     "qualify-character": character_main,
     "qualify-extension": extension_main,

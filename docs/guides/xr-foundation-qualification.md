@@ -138,6 +138,28 @@ These cases qualify individual contracts only. An unavailable feature or a rejec
 request provides no evidence of successful device output. The release gate below
 still applies.
 
+## Mixed reality without a device
+
+[XRA-006.9](https://github.com/horocore/horo-engine/issues/2165) exercises
+plane grants, bounded hit tests, anchor localization, protected Save lookup,
+revocation, replacement and shutdown. Lighting tests cover conversion and
+stale data. The passthrough test proves rejection of an unsupported feature
+at negotiation. It does not exercise camera access or compositor output.
+The MR runtime owner must still verify permission changes, tracking recovery
+and persistence across restarts on each declared device.
+
+Use the XR-disabled build configured above. Keep the two reports together.
+
+```sh
+set -e
+build=build/xr-foundation-off
+cmake --build "$build" --target HoroXRCoreTests HoroXRApiTests HoroXRRuntimeTests HoroXRAnchorPersistenceTests
+selection='^HoroXR(Core|Api|Runtime|AnchorPersistence)Tests::'
+ctest --test-dir "$build" -R "$selection" --show-only=json-v1 > "$build/xr-mixed-reality-cases.json"
+ctest --test-dir "$build" -R "$selection" --no-tests=error --timeout 60 --output-on-failure --output-junit xr-mixed-reality-results.xml
+python3 scripts/dev.py qualify-xr-mixed-reality --discovery "$build/xr-mixed-reality-cases.json" --output-junit "$build/xr-mixed-reality-results.xml"
+```
+
 ## Open release evidence
 
 These rows record evidence outside this foundation run. The release qualification owner

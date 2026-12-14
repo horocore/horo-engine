@@ -207,3 +207,19 @@ def test_headless_evidence_requires_a_successful_process_exit(evidence, prop):
     discovery, suite = evidence
     discovery["tests"][0]["properties"].append(prop)
     assert verify(discovery, suite) == 1
+
+
+@pytest.mark.parametrize("command,required", [
+    ("qualify-xr-mixed-reality", dev.XR_MIXED_REALITY_EVIDENCE),
+])
+def test_specialized_matrix_requires_every_scenario_and_successful_execution(command, required, capsys):
+    assert verify(*reports(required), command) == 0
+    assert "Physical device evidence not evaluated" in capsys.readouterr().out
+    for area in required:
+        remaining = required.copy()
+        del remaining[area]
+        assert verify(*reports(remaining), command) == 1
+        assert area in capsys.readouterr().err
+    discovery, suite = reports(required)
+    suite[0].set("status", "notrun")
+    assert verify(discovery, suite, command) == 1
