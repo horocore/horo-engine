@@ -185,14 +185,13 @@ namespace Horo::Runtime {
                   "[unit][save][manager-projection]") {
             for (const auto kind : {SaveOperationKind::Load, SaveOperationKind::Save}) {
                 ProjectionFixture source;
-                source.operations.push_back({.snapshot = {.operation = 7, .kind = kind},
-                                             .slot = Id<SaveGameSlotId>(1),
-                                             .generation = Id<SlotGenerationId>(10)});
+                source.operations.push_back(
+                    {.snapshot = {.operation = 7, .kind = kind}, .slot = Id<SaveGameSlotId>(1), .generation = Id<SlotGenerationId>(10)});
                 SaveManagerCompletionObserver observer(SaveManagerProjection::Create(source.Input()).Value(), 7);
                 auto &operation = source.operations.front();
                 operation.snapshot.state = SaveOperationState::Completed;
-                operation.snapshot.stage = kind == SaveOperationKind::Save ? SaveOperationStage::CommitStarted
-                                                                           : SaveOperationStage::ApplyingState;
+                operation.snapshot.stage =
+                    kind == SaveOperationKind::Save ? SaveOperationStage::CommitStarted : SaveOperationStage::ApplyingState;
                 operation.snapshot.commit = SaveOperationCommitOutcome::Committed;
                 ++operation.snapshot.revision;
                 operation.generation = Id<SlotGenerationId>(11);
@@ -209,8 +208,7 @@ namespace Horo::Runtime {
             }
         }
 
-        TEST_CASE("Manager failure feedback uses only closed actionable localization identities",
-                  "[unit][save][manager-projection]") {
+        TEST_CASE("Manager failure feedback uses only closed actionable localization identities", "[unit][save][manager-projection]") {
             using Diagnostic = SaveManagerDiagnosticKind;
             using enum SaveManagerFeedbackMessage;
             constexpr std::array actions{std::pair{Diagnostic::Storage, CheckStorage},
@@ -354,8 +352,7 @@ namespace Horo::Runtime {
             CHECK(view.Page(query).HasError());
         }
 
-        TEST_CASE("Manager pages a full catalog of equal sort keys without losing slot identities",
-                  "[unit][save][manager-projection]") {
+        TEST_CASE("Manager pages a full catalog of equal sort keys without losing slot identities", "[unit][save][manager-projection]") {
             ProjectionFixture source;
             source.catalog.entries.clear();
             source.assessments.clear();

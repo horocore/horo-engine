@@ -1,8 +1,8 @@
 #include "../component_fields/definitions/physics/BoxColliderFields.h"
-#include "Horo/Editor/EditorUiComponents.h"
 #include "../component_fields/definitions/physics/CapsuleColliderFields.h"
 #include "../component_fields/definitions/physics/PlaneColliderFields.h"
 #include "../component_fields/definitions/physics/SphereColliderFields.h"
+#include "Horo/Editor/EditorUiComponents.h"
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorWidgets.h"
 
 #include <algorithm>

@@ -94,10 +94,11 @@ namespace Horo::Audio::Backend {
 #if !defined(NDEBUG)
             REQUIRE(drained.count == 2);
             const auto owner = epoch.device.owner;
-            const AudioProfilerAnchor anchor{epoch, {owner, 1, 2, 1, 13, 9},
-                                             {{owner, 1, 2, 1, 48'000, 48'000, {11, 1'000'000'000}},
-                                              13, 9, 2'000'000'000, 1'900'000'000, 2'100'000'000},
-                                             125'000};
+            const AudioProfilerAnchor
+                anchor{epoch,
+                       {owner, 1, 2, 1, 13, 9},
+                       {{owner, 1, 2, 1, 48'000, 48'000, {11, 1'000'000'000}}, 13, 9, 2'000'000'000, 1'900'000'000, 2'100'000'000},
+                       125'000};
             const auto event = records.front().DeadlineObservation();
             REQUIRE(event);
             CHECK_FALSE(records.back().DeadlineObservation());

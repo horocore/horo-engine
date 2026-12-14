@@ -65,8 +65,7 @@ namespace Horo::Application::Internal {
 
     /** @copydoc OpenXRPlayHost::ProgressNativeLighting */
     void OpenXRPlayHost::ProgressNativeLighting() {
-        if (scene_ && scene_->nativeLighting && !scene_->nativeLighting->active &&
-            frames_.Snapshot().phase == XR::XRFramePhase::Idle)
+        if (scene_ && scene_->nativeLighting && !scene_->nativeLighting->active && frames_.Snapshot().phase == XR::XRFramePhase::Idle)
             (void)RetireNativeLighting();
     }
 

@@ -8,7 +8,7 @@ namespace Horo::Runtime {
     struct AudioListenerComponent;
     struct AudioSourceComponent;
     struct CameraComponent;
-}
+}  // namespace Horo::Runtime
 
 namespace Horo::Editor {
     inline constexpr std::size_t MaximumSceneObjectNameBytes = 128;

@@ -39,11 +39,17 @@ namespace Horo::Audio {
                                                source,
                                                {{source, opening}, {destination, loop}},
                                                {{opening, {{melody, Asset<AudioClipId>(2), 0, 60}}},
-                                                {loop, {{melody, Asset<AudioClipId>(3), 10, 110},
-                                                        {rhythm, Asset<AudioClipId>(4), 30, 130}}}},
+                                                {loop,
+                                                 {{melody, Asset<AudioClipId>(3), 10, 110}, {rhythm, Asset<AudioClipId>(4), 30, 130}}}},
                                                {{intensity, 0, 1, 0.25F}, {tension, -1, 1, 0}},
                                                {{basic, source, destination, Bar, AudioMusicFallback::Reject, 0, 0, {}},
-                                                {alternate, source, destination, Marker, AudioMusicFallback::NextBoundary, 15, 5,
+                                                {alternate,
+                                                 source,
+                                                 destination,
+                                                 Marker,
+                                                 AudioMusicFallback::NextBoundary,
+                                                 15,
+                                                 5,
                                                  {{intensity, 0.5F, 1}, {tension, -1, 0}}}}};
             AdaptiveMusicRequest request{definition.id, definition.revision, source, destination};
         };
@@ -315,8 +321,15 @@ namespace Horo::Audio {
             for (std::size_t i = 0; i < MaximumAdaptiveMusicStates; ++i) {
                 const auto state = Stable<AdaptiveMusicStateId>(score.source.Value() + i);
                 graph.states.push_back({state, score.loop});
-                graph.rules.push_back({Stable<AdaptiveMusicRuleId>(i + 1), score.source, state, Bar,
-                                       AudioMusicFallback::Reject, 0, 0, {}, std::numeric_limits<std::uint16_t>::max()});
+                graph.rules.push_back({Stable<AdaptiveMusicRuleId>(i + 1),
+                                       score.source,
+                                       state,
+                                       Bar,
+                                       AudioMusicFallback::Reject,
+                                       0,
+                                       0,
+                                       {},
+                                       std::numeric_limits<std::uint16_t>::max()});
             }
             AdaptiveMusicSequence cursor{graph, 5489};
             const auto selected = cursor.Advance(graph, 1, Targets);

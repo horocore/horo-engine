@@ -9,8 +9,7 @@ namespace Horo::Editor::Ui {
     }
 
     /** @copydoc ScopedContentRegion::ScopedContentRegion */
-    ScopedContentRegion::ScopedContentRegion(const ContentRegionProps &props)
-        : customBackground_(props.background.has_value()) {
+    ScopedContentRegion::ScopedContentRegion(const ContentRegionProps &props) : customBackground_(props.background.has_value()) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, props.padding);
         if (customBackground_)
             ImGui::PushStyleColor(ImGuiCol_ChildBg, *props.background);

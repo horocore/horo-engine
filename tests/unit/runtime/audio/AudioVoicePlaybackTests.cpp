@@ -60,7 +60,9 @@ namespace Horo::Audio {
             const auto stopped = voice.Render(samples.Destination(4));
             REQUIRE(stopped.terminal);
             CHECK(stopped.sanitizedSamples == 0);
-            CHECK(std::ranges::all_of(std::span(samples.output).first(4), [](float value) { return value == 0.0F; }));
+            CHECK(std::ranges::all_of(std::span(samples.output).first(4), [](float value) {
+                return value == 0.0F;
+            }));
             CHECK_FALSE(voice.Render(samples.Destination(1)).terminal);
         }
 

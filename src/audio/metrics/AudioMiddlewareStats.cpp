@@ -11,16 +11,15 @@ namespace Horo::Audio {
         /** @brief Validate only the bounded common vocabulary. No private vendor data crosses this boundary. */
         bool Valid(const AudioMiddlewareStatsSnapshot &s) noexcept {
             const auto &scope = s.scope;
-            if (!scope.adapter.IsValid() || scope.model > AudioMiddlewareModel::BackendReplacement ||
-                !scope.device.device.IsValid() || !scope.device.formatRevision || !scope.device.callbackEpoch ||
-                !scope.contentGeneration || !scope.adapterGeneration || !s.revision || s.provenance > MiddlewareProvenance::Simulation)
+            if (!scope.adapter.IsValid() || scope.model > AudioMiddlewareModel::BackendReplacement || !scope.device.device.IsValid() ||
+                !scope.device.formatRevision || !scope.device.callbackEpoch || !scope.contentGeneration || !scope.adapterGeneration ||
+                !s.revision || s.provenance > MiddlewareProvenance::Simulation)
                 return false;
             if (s.timestamp && s.timestamp->expected.owner != scope.device.device.owner)
                 return false;
-            for (const auto &measurement : {s.admitted, s.active, s.physical, s.virtualVoices, s.instances, s.queueDepth,
-                                            s.lagNanoseconds, s.renderLoadPpm, s.callbackLoadPpm, s.underruns, s.overruns,
-                                            s.residentBankBytes, s.memoryBytes, s.streamPressurePpm, s.decodePressurePpm,
-                                            s.dropped, s.faults, s.sampleFrame}) {
+            for (const auto &measurement : {s.admitted, s.active, s.physical, s.virtualVoices, s.instances, s.queueDepth, s.lagNanoseconds,
+                                            s.renderLoadPpm, s.callbackLoadPpm, s.underruns, s.overruns, s.residentBankBytes, s.memoryBytes,
+                                            s.streamPressurePpm, s.decodePressurePpm, s.dropped, s.faults, s.sampleFrame}) {
                 if (measurement.availability > MiddlewareAvailability::Measured ||
                     (measurement.availability != MiddlewareAvailability::Measured && measurement.value))
                     return false;
@@ -54,7 +53,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioMiddlewareStatsBridge::Consume */
     MiddlewareStatsStatus AudioMiddlewareStatsBridge::Consume(const AudioClockCorrelationSnapshot &correlation,
-                                                               AudioMiddlewareStatsReport &report) noexcept {
+                                                              AudioMiddlewareStatsReport &report) noexcept {
         using enum MiddlewareStatsStatus;
         if (std::this_thread::get_id() != control_)
             return WrongThread;

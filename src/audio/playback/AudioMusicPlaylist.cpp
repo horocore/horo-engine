@@ -51,6 +51,7 @@ namespace Horo::Audio {
             AudioMusicSection section;
             AudioStreamRenderPort port;
         };
+
         std::shared_ptr<AudioStreamingService> service;
         std::vector<Entry> entries;
         AudioMusicTimeline timeline;
@@ -210,6 +211,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioMusicPlaylist::AudioMusicPlaylist */
     AudioMusicPlaylist::AudioMusicPlaylist(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {}
+
     /** @copydoc AudioMusicPlaylist::AudioMusicPlaylist */
     AudioMusicPlaylist::AudioMusicPlaylist(AudioMusicPlaylist &&other) noexcept = default;
     /** @copydoc AudioMusicPlaylist::~AudioMusicPlaylist */
@@ -217,7 +219,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioMusicPlaylist::Apply */
     AudioMusicPlaybackStatus AudioMusicPlaylist::Apply(const AudioMusicTimeline &timeline, const AudioMusicOperation operation,
-                                                      const AudioMusicCursor target) noexcept {
+                                                       const AudioMusicCursor target) noexcept {
         if (!state_ || timeline != state_->timeline)
             return Status::Stale;
         auto &playback = state_->playback;
@@ -255,6 +257,10 @@ namespace Horo::Audio {
         const bool terminal = state.playback >= Playback::Finished && !state.reported;
         state.reported = state.reported || terminal;
         return {{ViewAudioChannelLayout(state.stereo), state.timeline.sampleRate, state.planes, frames, frames},
-                status, state.playback, state.cursor, produced, terminal};
+                status,
+                state.playback,
+                state.cursor,
+                produced,
+                terminal};
     }
 }  // namespace Horo::Audio

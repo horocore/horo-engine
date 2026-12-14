@@ -28,7 +28,7 @@
 namespace Horo::Assets {
     class AssetLoadService;
     class AssetRegistry;
-}
+}  // namespace Horo::Assets
 
 namespace Horo::Vfx {
     class ISceneVfxWorld;

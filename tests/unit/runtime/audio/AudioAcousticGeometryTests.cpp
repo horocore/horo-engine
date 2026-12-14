@@ -63,9 +63,10 @@ namespace Horo::Audio {
         };
 
         AudioAcousticPathResult Reply(const AudioAcousticQuery &query) {
-            AudioAcousticPathResult result{{query.id, query.provider, query.providerGeneration, query.input.source,
-                                             query.input.listener, query.input.feature, AudioAcousticResultState::Value, 0.5F},
-                                           AudioAcousticPathState::Ready, {}};
+            AudioAcousticPathResult result{{query.id, query.provider, query.providerGeneration, query.input.source, query.input.listener,
+                                            query.input.feature, AudioAcousticResultState::Value, 0.5F},
+                                           AudioAcousticPathState::Ready,
+                                           {}};
             result.arrivals.count = 1;
             result.arrivals.paths[0] = {0.01F, {0.5F, 0.5F, 0.5F}, {0, 0, -1}};
             return result;
@@ -99,8 +100,12 @@ namespace Horo::Audio {
         SECTION("door topology changed before reconciliation") {
             REQUIRE(f.topology.Update({f.scene, 2, {&f.room, 1}, {}}) == AudioRoomStatus::Ok);
         }
-        SECTION("scene unload") { REQUIRE(f.topology.Retire(f.scene)); }
-        SECTION("explicit retirement") { REQUIRE(f.geometry.Retire(job->Stamp())); }
+        SECTION("scene unload") {
+            REQUIRE(f.topology.Retire(f.scene));
+        }
+        SECTION("explicit retirement") {
+            REQUIRE(f.geometry.Retire(job->Stamp()));
+        }
         REQUIRE_FALSE(f.geometry.IsCurrent(job->Stamp()));
         const auto stale = f.geometry.Project(*job, Reply(query));
         REQUIRE(stale.arrivals.count == 0);
@@ -213,9 +218,15 @@ namespace Horo::Audio {
         auto bindings = std::span<const AudioAcousticRegionBinding>(f.regions);
         auto expected = AudioGeometryStatus::InvalidRegion;
         std::array<AudioAcousticRegionBinding, MaximumAudioAcousticRegions + 1> tooMany{};
-        SECTION("duplicate dependency") { f.regions[1].id = f.first; }
-        SECTION("invalid artifact") { f.regions[0].bake.digest = {}; }
-        SECTION("incompatible platform") { ++f.regions[0].bake.platformProfile; }
+        SECTION("duplicate dependency") {
+            f.regions[1].id = f.first;
+        }
+        SECTION("invalid artifact") {
+            f.regions[0].bake.digest = {};
+        }
+        SECTION("incompatible platform") {
+            ++f.regions[0].bake.platformProfile;
+        }
         SECTION("over capacity") {
             bindings = tooMany;
             expected = AudioGeometryStatus::Capacity;

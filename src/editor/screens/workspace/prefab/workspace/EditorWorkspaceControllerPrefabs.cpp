@@ -7,19 +7,19 @@
 #include "Horo/Scene/ScenePrefabProjection.h"
 #include "editor/core/document/ScenePersistenceValues.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
-#include "editor/gameplay/ProjectGameplayRegistry.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/project_model/EditorViewportModel.h"
-#include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
-#include "editor/gameplay/EditorPlaySessionController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
-#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
+#include "editor/gameplay/ProjectGameplayRegistry.h"
+#include "editor/project_model/EditorViewportModel.h"
+#include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
+#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 #include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
+#include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 
 #include <algorithm>
 #include <array>
@@ -301,8 +301,8 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::RefreshPrefabHierarchy */
     void EditorWorkspaceController::RefreshPrefabHierarchy(const SceneDocumentSnapshot &document) {
         m_viewModel->prefabApplyAvailable = m_defaultScenePath && m_sceneFingerprint && m_sceneFingerprint->exists && m_mutations &&
-                                           m_durableFiles && m_collisionSceneOwner.IsValid() && !m_prefabApplyRecoveryPendingOnDisk &&
-                                           std::ranges::none_of(m_prefabHierarchy->applyRecovery, [](const auto &item) {
+                                            m_durableFiles && m_collisionSceneOwner.IsValid() && !m_prefabApplyRecoveryPendingOnDisk &&
+                                            std::ranges::none_of(m_prefabHierarchy->applyRecovery, [](const auto &item) {
             return item.has_value();
         });
         if (m_viewModel->prefabHierarchy && m_prefabObservedDocumentEpoch != SceneState().document.ReplacementEpoch())
@@ -576,8 +576,8 @@ namespace Horo::Editor {
         if (request.action == PrefabHierarchyAction::Select || request.action == PrefabHierarchyAction::LocateInstance) {
             m_selection.Clear();
             m_viewModel->PrefabSelection() = request.action == PrefabHierarchyAction::LocateInstance
-                                              ? PrefabHierarchyTarget{request.target.instance, std::nullopt}
-                                              : request.target;
+                                                 ? PrefabHierarchyTarget{request.target.instance, std::nullopt}
+                                                 : request.target;
             RefreshSelectionProjection();
             return true;
         }

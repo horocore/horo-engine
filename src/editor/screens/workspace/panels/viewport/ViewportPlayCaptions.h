@@ -15,6 +15,7 @@ namespace Horo::Runtime::Ui {
 
 namespace Horo::Editor {
     class LocalizationService;
+
     namespace Theme {
         struct Fonts;
     }

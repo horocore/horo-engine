@@ -37,13 +37,14 @@ namespace Horo::Audio::StreamingTests {
         REQUIRE(PumpUntil(*service, previous, 4));
         auto next = std::make_shared<PackageFixture>();
         next->holdFirstDecode.store(true);
-        const auto candidate =
-            service->StageReplacement(previous, {BorrowedCallbackContext{next.get()}, &Open, next}, Request()).Value();
+        const auto candidate = service->StageReplacement(previous, {BorrowedCallbackContext{next.get()}, &Open, next}, Request()).Value();
         REQUIRE(Until([&] {
             service->Pump();
             return next->firstDecodeEntered.load();
         }));
-        SECTION("Stop during decode") { REQUIRE(service->Stop(previous).HasValue()); }
+        SECTION("Stop during decode") {
+            REQUIRE(service->Stop(previous).HasValue());
+        }
         SECTION("Detached retirement and reuse") {
             REQUIRE(service->Retire(previous).HasValue());
             const auto reused = service->Admit(Request()).Value();
@@ -52,7 +53,9 @@ namespace Horo::Audio::StreamingTests {
             CHECK_FALSE(service->Snapshot(reused).Value().stopped);
         }
         REQUIRE(service->Snapshot(candidate).Value().stopped);
-        REQUIRE(Until([&] { return next->privateCancellationObserved.load(); }));
+        REQUIRE(Until([&] {
+            return next->privateCancellationObserved.load();
+        }));
         CHECK_FALSE(next->privateCancellationTimedOut.load());
         CHECK(service->CommitReplacement(previous, candidate).HasError());
         CHECK(next->releases.load() == 0);
@@ -178,8 +181,8 @@ namespace Horo::Audio::StreamingTests {
         fixture.holdOpen.store(true);
         fixture.ignoreCancellation.store(true);
         auto lifetime = AudioExtensionLifetime::Create(9, std::make_shared<int>(17)).Value();
-        auto created = AudioStreamingService::Create(jobs, {BorrowedCallbackContext{&fixture}, &Open, lifetime.Pin(9).Value()},
-                                                     {2, 1, 1U << 20U, 1});
+        auto created =
+            AudioStreamingService::Create(jobs, {BorrowedCallbackContext{&fixture}, &Open, lifetime.Pin(9).Value()}, {2, 1, 1U << 20U, 1});
         REQUIRE(created.HasValue());
         auto service = std::move(created).Value();
         const auto handle = service->Admit(Request()).Value();

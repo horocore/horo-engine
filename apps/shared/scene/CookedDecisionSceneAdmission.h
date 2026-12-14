@@ -20,7 +20,7 @@ namespace Horo::AI {
 namespace Horo::Runtime {
     struct RuntimeEntityDefinition;
     class RuntimeSceneDefinition;
-}
+}  // namespace Horo::Runtime
 
 namespace Horo::Application {
     struct ProjectLocalPolicySettings;
@@ -105,8 +105,8 @@ namespace Horo::Application::Internal {
     [[nodiscard]] Result<std::vector<AI::AiControllerDescriptor>> AdmitCookedSceneControllers(
         std::span<const AI::AiControllerDescriptor> catalog, const Runtime::RuntimeSceneDefinition &scene,
         const CookedDecisionSceneAdmissionInput &input, const Prefab::PrefabLimitProfile &prefabLimits,
-        const CancellationToken &cancellation, CookedSceneQueryPlanCatalog *queryPlans,
-        CookedSceneLocalPolicyCatalog *localPolicies, std::span<const Runtime::RuntimeEntityDefinition> reducedPopulation);
+        const CancellationToken &cancellation, CookedSceneQueryPlanCatalog *queryPlans, CookedSceneLocalPolicyCatalog *localPolicies,
+        std::span<const Runtime::RuntimeEntityDefinition> reducedPopulation);
 }  // namespace Horo::Application::Internal
 
 #endif

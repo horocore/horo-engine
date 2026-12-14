@@ -269,8 +269,7 @@ TEST_CASE("Style registry rejects required dependency cycles independent of inhe
     CHECK(rejected.ErrorValue().code.Value() == UiErrors::StyleCycle.code.Value());
 }
 
-TEST_CASE("Style dependency admission supports the full namespace limit without following optional edges",
-          "[runtime_ui][style][asset]") {
+TEST_CASE("Style dependency admission supports the full namespace limit without following optional edges", "[runtime_ui][style][asset]") {
     const auto schema = CreateCoreUiStyleSchema({}).Value();
     const auto generation = RuntimeStyleGeneration::Create(1).Value();
     const auto type = Assets::AssetTypeId::Parse(UiStyleAssetTypeName).Value();

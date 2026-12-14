@@ -2,12 +2,12 @@
 /** @file OpenXRApplicationSession.h
  * @brief Non-installed application owner of the verified selected runtime and same-device startup transaction.
  */
+#include "EditorPlayXrHost.h"
 #include "Horo/Runtime/Save/SaveParticipantRegistry.h"
 #include "Horo/Runtime/Save/SaveRestoreTransaction.h"
 #include "Horo/XR/XRInputProjection.h"
 #include "Horo/XR/XRInteraction.h"
 #include "Horo/XR/XRProjectSettings.h"
-#include "EditorPlayXrHost.h"
 #include "OpenXRApplicationBindings.h"
 #include "OpenXRHandTracking.h"
 #include "OpenXRInputClock.h"

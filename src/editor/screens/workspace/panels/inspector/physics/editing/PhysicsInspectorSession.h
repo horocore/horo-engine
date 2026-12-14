@@ -3,13 +3,14 @@
 /** @file PhysicsInspectorSession.h
  * @brief Bounded Inspector-owned draft and text buffers; document/history remain host-owned.
  */
-#include "PhysicsInspectorDraft.h"
 #include "Horo/Editor/PhysicsInspectorTypes.h"
 #include "Horo/Editor/SceneTransactionContext.h"
+#include "PhysicsInspectorDraft.h"
 #include "editor/core/workspace/PhysicsInspectorCommand.h"
 
 namespace Horo::Editor {
     struct SceneObject;
+
     /** @brief One transient exact-owner draft, invalidated by actual selection/document replacement or detach. */
     class PhysicsInspectorSession final {
     public:
@@ -32,6 +33,7 @@ namespace Horo::Editor {
         static PhysicsInspectorColliderDraft CaptureCollider(const Runtime::ColliderComponent &value);
         /** @brief Capture all text for a typed constraint once. */
         static PhysicsInspectorConstraintDraft CaptureConstraint(const Runtime::PhysicsConstraintComponent &value);
+
         /** @brief Access editable draft data; no document/history mutation occurs. @return The session-owned mutable draft. */
         [[nodiscard]] PhysicsInspectorDraft &Draft() noexcept {
             return draft_;

@@ -86,7 +86,7 @@ namespace Horo::Runtime {
 
         /** @brief Compare one primary key without subtracting unsigned timestamps or consulting a system locale. */
         [[nodiscard]] std::strong_ordering CompareRows(const SaveManagerSlotRow &left, const SaveManagerSlotRow &right,
-                                                        SaveManagerSlotSort sort) noexcept {
+                                                       SaveManagerSlotSort sort) noexcept {
             switch (sort) {
                 case SaveManagerSlotSort::SavedAt:
                     return left.savedAtUnixMilliseconds <=> right.savedAtUnixMilliseconds;
@@ -100,8 +100,8 @@ namespace Horo::Runtime {
         }
 
         /** @brief Stream default ordering directly. Other orders sort only bounded references, never slot payloads. */
-        void CollectPage(std::span<const SaveManagerSlotRow> rows, const SaveManagerPageRequest &request,
-                         std::size_t nextMatch, SaveManagerPage &page) {
+        void CollectPage(std::span<const SaveManagerSlotRow> rows, const SaveManagerPageRequest &request, std::size_t nextMatch,
+                         SaveManagerPage &page) {
             const auto append = [&](const SaveManagerSlotRow &row) {
                 if (page.totalMatches >= nextMatch && page.rows.size() < request.maximumRows)
                     page.rows.push_back(row);
@@ -384,8 +384,8 @@ namespace Horo::Runtime {
         using Return = Result<SaveManagerSelectionResult>;
         const auto &before = previous.snapshot;
         const auto &current = Id();
-        if (!previous.slot.IsValid() || !previous.generation.IsValid() || !before.namespaceId.IsValid() ||
-            before.bindingRevision == 0 || before.publicationRevision == 0)
+        if (!previous.slot.IsValid() || !previous.generation.IsValid() || !before.namespaceId.IsValid() || before.bindingRevision == 0 ||
+            before.publicationRevision == 0)
             return Return::Failure(MakeError(SaveErrors::ManagerProjectionInvalid));
         if (before.namespaceId != current.namespaceId || before.bindingRevision != current.bindingRevision ||
             before.catalogRevision > current.catalogRevision || before.publicationRevision > current.publicationRevision ||

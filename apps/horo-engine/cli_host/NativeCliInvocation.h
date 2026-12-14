@@ -25,8 +25,8 @@ namespace Horo::Application::Internal {
          * @param protocol Whether stdio owns interrupts and output for a protocol session.
          * @param terminal Whether human output uses terminal cadence.
          */
-        NativeCliInvocation(const Cli::CliCommandRequest &request, const Cli::CliCommandDescriptor &descriptor,
-                            bool protocol, bool terminal);
+        NativeCliInvocation(const Cli::CliCommandRequest &request, const Cli::CliCommandDescriptor &descriptor, bool protocol,
+                            bool terminal);
 
         /** @brief Installs native interruption for ordinary CLI calls. @return Success or typed startup failure. */
         [[nodiscard]] Result<void> Start();

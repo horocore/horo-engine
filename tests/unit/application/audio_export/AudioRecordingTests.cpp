@@ -1,9 +1,9 @@
 #include "../../../../apps/HoroEditor/app/EditorMicrophoneRecording.h"
-#include "Horo/Assets/AssetRegistry.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/Internal/AudioRecording.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Audio/AudioErrors.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/ImmutableFileStorage.h"
 #include "Horo/Foundation/Paths.h"
 #include "NativePublicationFiles.h"
@@ -146,7 +146,9 @@ namespace Horo::Application::Internal {
             Editor::EditorRecordingPublication publication{fixture.mutations, fixture.files, fixture.registry};
             fixture.StartEditorSave(publication);
 
-            REQUIRE(WaitFor([&] { return std::filesystem::exists(fixture.root / ProjectLayout::AssetIndexPath); }));
+            REQUIRE(WaitFor([&] {
+                return std::filesystem::exists(fixture.root / ProjectLayout::AssetIndexPath);
+            }));
             SECTION("a late cancel retains the completed save") {
                 publication.Cancel();
                 const auto result = WaitForSave(publication);

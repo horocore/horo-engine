@@ -27,7 +27,8 @@ namespace Horo::Editor {
                 return {};
             }
 
-            Agent::ModelOutcome Stream(const Agent::ModelRequest &request, const Agent::ModelEventSink &sink, std::stop_token stop) override {
+            Agent::ModelOutcome Stream(const Agent::ModelRequest &request, const Agent::ModelEventSink &sink,
+                                       std::stop_token stop) override {
                 ++calls;
                 advertised = request.tools;
                 if (duringInference)
@@ -537,8 +538,8 @@ namespace Horo::Editor {
                 expected = ContextDenied;
             }
             const auto result = pending->Plan(model, 1, {}, [&](const Agent::ModelToolIntent &) {
-                return Agent::AgentPlanToolInspection{
-                    Completed, Agent::AgentPlannedTool{Agent::AgentPlannedEffect::Mutation, hasScope ? std::optional{scope} : std::nullopt}};
+                return Agent::AgentPlanToolInspection{Completed, Agent::AgentPlannedTool{Agent::AgentPlannedEffect::Mutation,
+                                                                                         hasScope ? std::optional{scope} : std::nullopt}};
             });
             CHECK(result.Status() == expected);
             CHECK_FALSE(result.Read(*context));
@@ -551,7 +552,8 @@ namespace Horo::Editor {
             }) != nullptr) == (expected == Completed));
         }
 
-        TEST_CASE("Immersive review stops inspecting targets when the first inspection revokes authority", "[agent][immersive][turn][plan]") {
+        TEST_CASE("Immersive review stops inspecting targets when the first inspection revokes authority",
+                  "[agent][immersive][turn][plan]") {
             using enum Agent::AgentTurnStatus;
             ImmersiveAuthoringContext owner;
             const auto context = owner.Publish(Opening(), {});
@@ -565,8 +567,9 @@ namespace Horo::Editor {
             model.tools = {{"first", "scene.change", "{}"}, {"second", "scene.change", "{}"}};
             const auto &identity = context->Identity();
             const auto review = pending->Plan(model, 1, {}, [&](const Agent::ModelToolIntent &intent) {
-                const Agent::AgentPlanObjectScope scope{identity.documentOpening, identity.documentRevision,
-                                                       {intent.callId == "first" ? 42U : 43U}};
+                const Agent::AgentPlanObjectScope scope{identity.documentOpening,
+                                                        identity.documentRevision,
+                                                        {intent.callId == "first" ? 42U : 43U}};
                 return Agent::AgentPlanToolInspection{Completed, Agent::AgentPlannedTool{Agent::AgentPlannedEffect::Presentation, scope}};
             });
             REQUIRE(review.Status() == Completed);
@@ -1124,8 +1127,12 @@ namespace Horo::Editor {
             }
             SECTION("the same registry cannot carry an old catalog into another authoring generation") {
                 auto changed = Opening();
-                SECTION("project is replaced") { ++changed.projectOpening; }
-                SECTION("scene document is edited") { ++changed.documentRevision; }
+                SECTION("project is replaced") {
+                    ++changed.projectOpening;
+                }
+                SECTION("scene document is edited") {
+                    ++changed.documentRevision;
+                }
                 SECTION("editor enters Simulate") {
                     changed.mode = ImmersiveAuthoringMode::Simulate;
                     changed.worldGeneration = 1;
@@ -1162,23 +1169,33 @@ namespace Horo::Editor {
             PlanningModel model;
             model.tools = {{"inspect", approved.front(), "{}"}};
             SECTION("editor XR generation retires") {
-                model.duringInference = [&] { owner.Revoke(); };
+                model.duringInference = [&] {
+                    owner.Revoke();
+                };
             }
             SECTION("document lifetime is withdrawn") {
-                model.duringInference = [&] { document.RequestCancellation(); };
+                model.duringInference = [&] {
+                    document.RequestCancellation();
+                };
             }
             SECTION("MCP registry is replaced") {
-                model.duringInference = [&] { REQUIRE(tools.registry->Publish({}).HasValue()); };
+                model.duringInference = [&] {
+                    REQUIRE(tools.registry->Publish({}).HasValue());
+                };
             }
             SECTION("MCP tool approval is withdrawn without replacing the registry") {
-                model.duringInference = [&] { approval.RequestCancellation(); };
+                model.duringInference = [&] {
+                    approval.RequestCancellation();
+                };
             }
             bool observedStop{};
             model.quietInference = [&](const std::stop_token stop) {
                 std::mutex mutex;
                 std::condition_variable_any wake;
                 std::unique_lock lock{mutex};
-                wake.wait_for(lock, stop, std::chrono::seconds{2}, [] { return false; });
+                wake.wait_for(lock, stop, std::chrono::seconds{2}, [] {
+                    return false;
+                });
                 observedStop = stop.stop_requested();
             };
             const auto review = request->Plan(model, 3, Agent::AgentTurnLimits{.timeout = std::chrono::seconds{5}});
@@ -1199,7 +1216,9 @@ namespace Horo::Editor {
             REQUIRE(request);
             PlanningModel model;
             SECTION("The document lifetime ends") {
-                model.duringInference = [&] { document.RequestCancellation(); };
+                model.duringInference = [&] {
+                    document.RequestCancellation();
+                };
             }
             SECTION("The project is replaced") {
                 model.duringInference = [&] {
@@ -1212,7 +1231,9 @@ namespace Horo::Editor {
                 std::mutex mutex;
                 std::condition_variable_any wake;
                 std::unique_lock lock{mutex};
-                wake.wait_for(lock, stop, std::chrono::seconds{2}, [] { return false; });
+                wake.wait_for(lock, stop, std::chrono::seconds{2}, [] {
+                    return false;
+                });
                 observedStop = stop.stop_requested();
             };
             const auto result = request->Run(model, 1);

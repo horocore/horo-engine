@@ -14,10 +14,19 @@
 
 namespace Horo::Application {
     /** @brief Source contexts in synchronous dependency order. */
-    enum class EffectGraphContext : std::uint8_t { Spawn, Update, Output };
+    enum class EffectGraphContext : std::uint8_t {
+        Spawn,
+        Update,
+        Output
+    };
 
     /** @brief Exact V1 wire semantics. No implicit conversions or delayed events. */
-    enum class EffectPortType : std::uint8_t { Particles, Scalar, Vector, Color };
+    enum class EffectPortType : std::uint8_t {
+        Particles,
+        Scalar,
+        Vector,
+        Color
+    };
 
     /** @brief A stable input or output slot declared by the selected provider. */
     struct EffectPortSchema final {
@@ -70,5 +79,6 @@ namespace Horo::Application {
      * @return Stable node IDs in dependency order or a typed rejection with source evidence when available.
      */
     [[nodiscard]] Result<std::vector<std::uint32_t>> PlanEffectGraph(const EffectGraphSource &graph,
-        std::span<const EffectNodeSchema> catalog, const CancellationToken &cancellation = {});
+                                                                     std::span<const EffectNodeSchema> catalog,
+                                                                     const CancellationToken &cancellation = {});
 }  // namespace Horo::Application

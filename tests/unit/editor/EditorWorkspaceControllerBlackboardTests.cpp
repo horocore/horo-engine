@@ -1,5 +1,4 @@
 #include "DecisionGraphCompilerTestSupport.h"
-#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "GameplayModuleTestSupport.h"
 #include "Horo/AI/BlackboardUsageInspection.h"
 #include "Horo/AI/DecisionPlanCodec.h"
@@ -13,32 +12,33 @@
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/ProjectMutation.h"
-#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
+#include "Horo/Editor/WorkspaceLayout.h"
 #include "Horo/Foundation/BuildOutputStore.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Gameplay/GameModule.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "NativeCacheFiles.h"
 #include "NativePublicationFiles.h"
 #include "ProjectReplicationTestSupport.h"
-#include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayoutStorage.h"
 #include "assets/AssetCookPublicationFixture.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
-#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
-#include "Horo/Editor/WorkspaceDocumentTab.h"
-#include "Horo/Editor/WorkspaceLayout.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/AiAssetPresentation.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/ai/blackboard/BlackboardScalarInput.h"
 #include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
 #include "editor/screens/workspace/ai/decisions/DecisionSaveJournal.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphCanvas.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphCanvasModel.h"
+#include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayoutStorage.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
+#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <algorithm>
@@ -652,18 +652,19 @@ TEST_CASE("Fresh workspace Decision authoring cooks the exact saved schema and g
     REQUIRE(target.HasValue());
     REQUIRE(providers.HasValue());
 
-    Application::DecisionAssetCookRequest request{
-        .assets = {.sourceRoot = project.root,
-                   .cacheFiles = TestSupport::NativeCacheFiles(project.root / ".horo/decision-qualification-cache"),
-                   .cookedRoot = project.root / ".horo/decision-qualification-cooked",
-                   .registry = registry,
-                   .target = target.Value(),
-                   .validateHostInputs = [&] {
-                       return project.registry.Snapshot().Revision() == registry.Revision()
-                                  ? Result<void>::Success()
-                                  : Result<void>::Failure(MakeError(Application::DecisionCookErrors::Stale));
-                   }},
-        .environment = {.nodes = providers.Value()}};
+    Application::DecisionAssetCookRequest request{.assets = {.sourceRoot = project.root,
+                                                             .cacheFiles = TestSupport::NativeCacheFiles(
+                                                                 project.root / ".horo/decision-qualification-cache"),
+                                                             .cookedRoot = project.root / ".horo/decision-qualification-cooked",
+                                                             .registry = registry,
+                                                             .target = target.Value(),
+                                                             .validateHostInputs =
+                                                                 [&] {
+        return project.registry.Snapshot().Revision() == registry.Revision()
+                   ? Result<void>::Success()
+                   : Result<void>::Failure(MakeError(Application::DecisionCookErrors::Stale));
+    }},
+                                                  .environment = {.nodes = providers.Value()}};
     Assets::CookPublicationTestSupport::ConfigureNativeCookPublication(request.assets);
     const auto captureInputs = [&] {
         auto captured = Assets::AssetCookInputSnapshot::Capture(request.assets.sourceRoot, registry, request.assets.limits, 1024U * 1024U);

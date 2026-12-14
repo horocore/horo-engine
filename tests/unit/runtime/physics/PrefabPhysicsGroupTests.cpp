@@ -10,7 +10,7 @@ namespace Horo::Physics {
     namespace {
         /** @brief Binds the joints on both sides of the middle body, then copies their identities before releasing the group. */
         std::array<ConstraintHandle, 2> PublishChain(PhysicsSceneBodyPreparation &group, const BodyHandle left, const BodyHandle middle,
-                                                      const BodyHandle right) {
+                                                     const BodyHandle right) {
             std::array<PhysicsConstraintDescriptor, 2> joints{};
             joints[0].first = {left, {{1, 0, 0}, {}}};
             joints[0].second = PhysicsBodyAnchor{middle, {{-1, 0, 0}, {}}};
@@ -27,8 +27,7 @@ namespace Horo::Physics {
         }
     }  // namespace
 
-    TEST_CASE("Replacing a chain link retires both joints and fences the entire dynamic pose batch",
-              "[physics][native][prefab][handoff]") {
+    TEST_CASE("Replacing a chain link retires both joints and fences the entire dynamic pose batch", "[physics][native][prefab][handoff]") {
         auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
         auto settings = Test::SmallWorldSettings().Values();
         settings.world.capacity.maximumConstraints = 2;
@@ -50,10 +49,9 @@ namespace Horo::Physics {
         const auto original = PublishChain(*group, left, middle, right);
         group.reset();
         const auto step = [&](const std::uint64_t tick) {
-            REQUIRE(world
-                        ->AdvanceFixedTick(
-                            {.simulationTick = tick, .sceneGeneration = 7, .fixedDelta = Duration::FromNanoseconds(16'666'667)})
-                        .HasValue());
+            REQUIRE(
+                world->AdvanceFixedTick({.simulationTick = tick, .sceneGeneration = 7, .fixedDelta = Duration::FromNanoseconds(16'666'667)})
+                    .HasValue());
             return world->PublishedTick();
         };
         const auto first = step(1);

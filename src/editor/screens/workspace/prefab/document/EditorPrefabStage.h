@@ -12,7 +12,7 @@
 namespace Horo::Runtime {
     class RuntimeSceneDefinition;
     class RuntimeSceneView;
-}
+}  // namespace Horo::Runtime
 
 namespace Horo::Editor {
     /** @brief Owns one prepared authoring stage and retires it on destruction.
@@ -35,6 +35,7 @@ namespace Horo::Editor {
     /** @brief Application-injected authoring capability scoped to the requested project. */
     struct EditorProjectPrefabStageFactory final {
         std::function<Result<std::unique_ptr<EditorPrefabStage>>(const std::filesystem::path &, Runtime::SceneRuntimeId,
-                                                                const Runtime::RuntimeSceneDefinition &)> create;
+                                                                 const Runtime::RuntimeSceneDefinition &)>
+            create;
     };
 }  // namespace Horo::Editor

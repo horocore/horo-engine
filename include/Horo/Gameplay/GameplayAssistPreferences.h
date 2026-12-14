@@ -23,9 +23,9 @@ namespace Horo::Gameplay {
          */
         [[nodiscard]] constexpr bool IsValid() const noexcept {
             return aimAssist >= 0 && aimAssist <= 1 && aggressionReduction >= 0 && aggressionReduction <= 1 &&
-                   reactionTimeMultiplier >= 1 && reactionTimeMultiplier <= MaximumMultiplier &&
-                   postHitInvulnerabilitySeconds >= 0 && postHitInvulnerabilitySeconds <= MaximumInvulnerabilitySeconds &&
-                   damageMultiplier >= 0 && damageMultiplier <= MaximumMultiplier;
+                   reactionTimeMultiplier >= 1 && reactionTimeMultiplier <= MaximumMultiplier && postHitInvulnerabilitySeconds >= 0 &&
+                   postHitInvulnerabilitySeconds <= MaximumInvulnerabilitySeconds && damageMultiplier >= 0 &&
+                   damageMultiplier <= MaximumMultiplier;
         }
     };
 }  // namespace Horo::Gameplay

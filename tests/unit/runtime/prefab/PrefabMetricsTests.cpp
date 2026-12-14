@@ -292,10 +292,9 @@ namespace Horo::Prefab::MetricTest {
     TEST_CASE("Oversized prefab graph inventories fail before allocating source ordering storage",
               "[prefab][prefab-metrics][qualification][dependency]") {
         Sources sources{PrefabMetricHandles{}};
-        const auto limits = PrefabLimitProfile::Create({.maximumObjectCount = 2,
-                                                        .maximumOverrideRecords = 1,
-                                                        .maximumConflictAndOrphanRecords = 1})
-                                .Value();
+        const auto limits =
+            PrefabLimitProfile::Create({.maximumObjectCount = 2, .maximumOverrideRecords = 1, .maximumConflictAndOrphanRecords = 1})
+                .Value();
         const auto registry = sources.registry.Snapshot();
         const auto retained = BuildPrefabDependencyGraph(registry, sources.documents, limits);
         REQUIRE(retained.HasValue());

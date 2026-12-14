@@ -10,7 +10,7 @@
 namespace Horo::Runtime {
     class PrimitiveMeshCache;
     class RuntimeSceneView;
-}
+}  // namespace Horo::Runtime
 
 namespace Horo::Editor {
     class EditorAssetMeshCache;

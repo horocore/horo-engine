@@ -61,9 +61,8 @@ namespace Horo::Editor {
         ImGui::EndChild();
         const float padding = DesignSystem::SpacingFor(Theme::GetActiveTokens(), DesignSystem::SpacingSize::Small);
         shell.BeginFooter({padding, padding});
-        const bool confirm = Ui::Button({.label = controlLabel("confirm_cancel").c_str(),
-                                         .font = fonts.sans,
-                                         .style = {.width = Ui::StyleWidth::FillAvailable}});
+        const bool confirm = Ui::Button(
+            {.label = controlLabel("confirm_cancel").c_str(), .font = fonts.sans, .style = {.width = Ui::StyleWidth::FillAvailable}});
         shell.EndFooter();
         if (confirm) {
             const auto result = decision_.Confirm();

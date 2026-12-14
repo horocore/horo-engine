@@ -16,10 +16,9 @@ TEST_CASE("Source close forwards only save and discard for the live workspace", 
     auto lifetime = std::make_shared<int>(0);
     std::vector<SourceCloseDecision> choices;
     SourceDocumentCloseModal modal{gui.context, lifetime, [&](const SourceCloseDecision decision) {
-                                      choices.push_back(decision);
-                                      return Result<bool>::Success(decision == SourceCloseDecision::Discard);
-                                  },
-                                  "script.lua"};
+        choices.push_back(decision);
+        return Result<bool>::Success(decision == SourceCloseDecision::Discard);
+    }, "script.lua"};
     CHECK(modal.Resolve(SourceCloseDecision::Cancel).Value());
     CHECK_FALSE(modal.Resolve(SourceCloseDecision::Save).Value());
     CHECK(modal.Resolve(SourceCloseDecision::Discard).Value());

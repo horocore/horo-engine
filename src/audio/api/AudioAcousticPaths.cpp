@@ -87,8 +87,12 @@ namespace Horo::Audio {
             if (direct[index].feature != AudioAcousticFeature::Occlusion)
                 return InvalidResult;
         }
-        const AudioAcousticUpdate batch{update.controlUpdate, update.elapsedMilliseconds, update.listener, update.budget,
-                                        std::span{direct}.first(update.results.size()), update.candidates};
+        const AudioAcousticUpdate batch{update.controlUpdate,
+                                        update.elapsedMilliseconds,
+                                        update.listener,
+                                        update.budget,
+                                        std::span{direct}.first(update.results.size()),
+                                        update.candidates};
         if (const auto status = ledger.Advance(batch, report.control); status != Ok)
             return status;
         report.results = {};

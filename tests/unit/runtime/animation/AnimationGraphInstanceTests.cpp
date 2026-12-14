@@ -262,8 +262,12 @@ namespace Horo::Animation {
         context.instance.slot.generation = 2;
         CancellationSource candidate;
         context.cancellation = candidate.Token();
-        SECTION("owner retired while detached reload was queued") { owner.RequestCancellation(); }
-        SECTION("only the detached candidate was cancelled") { candidate.RequestCancellation(); }
+        SECTION("owner retired while detached reload was queued") {
+            owner.RequestCancellation();
+        }
+        SECTION("only the detached candidate was cancelled") {
+            candidate.RequestCancellation();
+        }
         const auto rejected = instance.Replace(replacement.Assets(), context);
         REQUIRE(rejected.HasError());
         CHECK(rejected.ErrorValue().code.Value() == DescribeGraphInstanceFailure({GraphInstanceFailure::Cancelled}).code.Value());

@@ -1,9 +1,9 @@
-#include "src/application/project/ProjectErrors.h"
 #include "Horo/Application/ProjectMigration.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Paths.h"
 #include "Horo/Security/SecureMemory.h"
 #include "Horo/Security/SecurityErrors.h"
+#include "src/application/project/ProjectErrors.h"
 
 #include <algorithm>
 #include <array>

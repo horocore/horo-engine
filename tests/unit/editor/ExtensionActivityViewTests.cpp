@@ -1,5 +1,4 @@
 #include "AllocationProbe.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "EditorActivityPackageSupport.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorGuiContext.h"
@@ -10,14 +9,15 @@
 #include "Horo/Extensions/ExtensionManager.h"
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "SecurityTestSupport.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/design_system/components/EditorUiCustomResources.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/renderer/EditorGuiRenderer.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/core/workspace/WorkspaceDockLayoutState.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/extensions/activity/ExtensionActivityView.h"
 
 #include <algorithm>

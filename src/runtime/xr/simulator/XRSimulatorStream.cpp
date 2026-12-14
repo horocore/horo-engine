@@ -111,8 +111,8 @@ namespace Horo::XR {
         result.actionSampleTime = Value<XRRuntimeTime>(nextTime);
         result.viewCount = step.viewCount;
         for (std::size_t index = 0; index < step.viewCount; ++index) {
-            const auto sample = XRPoseSample::Create(Pose(step.views[index], session, nextTime, {}, true, true), session,
-                                                     Value<XRWorldOriginRevision>(1));
+            const auto sample =
+                XRPoseSample::Create(Pose(step.views[index], session, nextTime, {}, true, true), session, Value<XRWorldOriginRevision>(1));
             if (sample.HasError())
                 return Result<XRFakeStep>::Failure(sample.ErrorValue());
             result.views[index] = sample.Value();
@@ -157,8 +157,8 @@ namespace Horo::XR {
                               Pose(source.pose, session, time, simulationTime, false, source.role == XRTrackedDeviceRole::Head)};
             sources[index].pose.source.id.slot.index = SourceSlot(source.role, source.kind);
         }
-        if (auto observed = host.ObserveSources(session, {outcome.actionSampleTime, simulationTime, {}},
-                                                std::span{sources}.first(step.sourceCount));
+        if (auto observed =
+                host.ObserveSources(session, {outcome.actionSampleTime, simulationTime, {}}, std::span{sources}.first(step.sourceCount));
             observed.HasError())
             return observed;
         if (auto disconnected = Disconnect(step); disconnected.HasError())

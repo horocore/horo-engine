@@ -37,8 +37,18 @@ namespace Horo::Audio {
         bool operator==(const AudioAcousticRebake &) const noexcept = default;
     };
 
-    enum class AudioGeometryStatus : std::uint8_t { Ok, Capacity, Stale, InvalidRegion, InvalidResource };
-    enum class AudioGeometryMode : std::uint8_t { Baked, PendingBake, DynamicBlocker };
+    enum class AudioGeometryStatus : std::uint8_t {
+        Ok,
+        Capacity,
+        Stale,
+        InvalidRegion,
+        InvalidResource
+    };
+    enum class AudioGeometryMode : std::uint8_t {
+        Baked,
+        PendingBake,
+        DynamicBlocker
+    };
 
     /** @brief Immutable dispatch pin. Control retains this object until worker cancellation or completion has joined.
      * @details A borrowed resource stays alive for the in-flight job only. It never enters a callback or a path result.
@@ -46,12 +56,21 @@ namespace Horo::Audio {
     class AudioGeometryJob final {
     public:
         AudioGeometryJob(AudioGeometryJob &&) noexcept = default;
+
         /** @brief Inspect selected computation. @return Baked paths or an explicit direct-only reason. */
-        [[nodiscard]] AudioGeometryMode Mode() const noexcept { return mode_; }
+        [[nodiscard]] AudioGeometryMode Mode() const noexcept {
+            return mode_;
+        }
+
         /** @brief Borrow the host-prepared provider resource during worker execution. @return Null for direct-only work. */
-        [[nodiscard]] const void *Resource() const noexcept { return resource_.get(); }
+        [[nodiscard]] const void *Resource() const noexcept {
+            return resource_.get();
+        }
+
         /** @brief Identify deferred output. @return Geometry revision and exact scene and provider identity. */
-        [[nodiscard]] AudioAcousticGeometryStamp Stamp() const noexcept { return stamp_; }
+        [[nodiscard]] AudioAcousticGeometryStamp Stamp() const noexcept {
+            return stamp_;
+        }
 
     private:
         friend class AudioAcousticGeometry;
@@ -113,6 +132,7 @@ namespace Horo::Audio {
             bool blocked{};
             std::shared_ptr<const void> resource;
         };
+
         [[nodiscard]] bool Active() noexcept;
         [[nodiscard]] std::size_t Index(AudioAcousticRegionId id) const noexcept;
         void Clear() noexcept;

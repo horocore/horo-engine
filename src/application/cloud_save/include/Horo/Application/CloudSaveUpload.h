@@ -28,8 +28,7 @@ namespace Horo::Application {
      * @return Detached bytes and durable intent proof, or a typed failure with no local slot change.
      */
     [[nodiscard]] Result<StagedCloudSaveUpload> StageCloudSaveUpload(
-        Runtime::SaveSlotLifecycle &lifecycle, const CloudSaveMutationJournal &journal,
-        const Runtime::SaveSlotLifecycleTarget &target, Runtime::SaveCloudMutationId mutation,
-        std::optional<PlatformServices::ProviderObjectRevision> expectedRevision, std::size_t maximumBytes,
-        const CancellationToken &cancellation = {});
-}
+        Runtime::SaveSlotLifecycle &lifecycle, const CloudSaveMutationJournal &journal, const Runtime::SaveSlotLifecycleTarget &target,
+        Runtime::SaveCloudMutationId mutation, std::optional<PlatformServices::ProviderObjectRevision> expectedRevision,
+        std::size_t maximumBytes, const CancellationToken &cancellation = {});
+}  // namespace Horo::Application

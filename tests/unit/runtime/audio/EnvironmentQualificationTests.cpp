@@ -55,11 +55,11 @@ namespace {
     /** @brief Independent scene with a dedicated occludable source, filter, send and wet-only return. */
     EnvironmentReverb BuildPath() {
         auto asset = MF::Asset();
-        asset.buses[1].effects.push_back({MF::IdOf<AudioEffectId>(22), MixerEffectKind::LowPass, false,
-                                         MixerFilterEffectParameters{18000}});
+        asset.buses[1].effects.push_back(
+            {MF::IdOf<AudioEffectId>(22), MixerEffectKind::LowPass, false, MixerFilterEffectParameters{18000}});
         asset.buses[2].role = MixerBusRole::Return;
-        asset.buses[2].effects.push_back({MF::IdOf<AudioEffectId>(23), MixerEffectKind::Reverb, false,
-                                         MixerReverbEffectParameters{0.5F, 0.1F, 1}});
+        asset.buses[2].effects.push_back(
+            {MF::IdOf<AudioEffectId>(23), MixerEffectKind::Reverb, false, MixerReverbEffectParameters{0.5F, 0.1F, 1}});
         const auto route = MF::IdOf<AudioRouteId>(99);
         asset.routes.push_back({route, asset.buses[1].id, asset.buses[2].id, MixerRouteKind::Send, MixerSendTap::PostFader, -20});
         auto result = CompileEnvironmentReverb(asset, MF::Identity(), MF::Profile(), route);
@@ -124,8 +124,11 @@ namespace {
                                      Region(2, AudioZoneSubject::Listener, EnvironmentPreset::Underwater, update, 1)};
             const auto current = rays.Current(source, listener);
             REQUIRE(current.has_value());
-            const EnvironmentTransition transition{clock, MF::Scope.scene, emitter, ears, update, std::span(regions).first(activeRegions),
-                                                   {}, request, 32, AudioAutomationCurve::Linear};
+            const EnvironmentTransition transition{clock,   MF::Scope.scene,
+                                                   emitter, ears,
+                                                   update,  std::span(regions).first(activeRegions),
+                                                   {},      request,
+                                                   32,      AudioAutomationCurve::Linear};
             ScheduledAudioCommandBatch batch;
             REQUIRE(path.Prepare(transition, batch, &overlay) == AudioZoneStatus::Ok);
             REQUIRE(batch.commandCount == 2);
@@ -138,8 +141,8 @@ namespace {
                 CHECK(overlay.targets[i].value == ramp.targetValue);
             }
             request += batch.commandCount;
-            const AudioParameterAutomationRequest gain{lanes[2].address, request++, clock.generation, clock.discontinuityRevision,
-                                                       clock.sampleFrame, 32, current->gain, AudioAutomationCurve::Linear};
+            const AudioParameterAutomationRequest gain{lanes[2].address,  request++, clock.generation, clock.discontinuityRevision,
+                                                       clock.sampleFrame, 32,        current->gain,    AudioAutomationCurve::Linear};
             batch.commands[batch.commandCount++] = {MF::Scope, AudioAutomateParameterCommand{gain}};
             REQUIRE(engine.ApplyBatch(batch) == Automation::Ok);
             return batch;
@@ -149,8 +152,8 @@ namespace {
         void Render() {
             const auto allocations = Horo::Tests::AllocationProbe::Count();
             const auto frees = Horo::Tests::AllocationProbe::FreeCount();
-            const auto result = mixer->RenderAutomated(MF::Scope, clock.sampleFrame ? nullptr : &swap, voices, output.View(),
-                                                       {engine, clock});
+            const auto result =
+                mixer->RenderAutomated(MF::Scope, clock.sampleFrame ? nullptr : &swap, voices, output.View(), {engine, clock});
             const auto after = Horo::Tests::AllocationProbe::Count();
             const auto freed = Horo::Tests::AllocationProbe::FreeCount();
             REQUIRE(result.status == MixerRenderStatus::Rendered);
@@ -260,8 +263,12 @@ TEST_CASE("Skipped acoustic ticks cannot deepen a stale ramp or leak pending env
     scene.output.Fill(1);
     const auto outcome = scene.mixer->RenderAutomated(MF::Scope, nullptr, scene.voices, scene.output.View(), {scene.engine, scene.clock});
     CHECK(outcome.status == MixerRenderStatus::InvalidEpoch);
-    CHECK(std::ranges::all_of(scene.output.left, [](const float value) { return value == 0; }));
-    CHECK(std::ranges::all_of(scene.output.right, [](const float value) { return value == 0; }));
+    CHECK(std::ranges::all_of(scene.output.left, [](const float value) {
+        return value == 0;
+    }));
+    CHECK(std::ranges::all_of(scene.output.right, [](const float value) {
+        return value == 0;
+    }));
     auto replacement = MF::Scope.scene;
     ++replacement.generation;
     auto clock = scene.clock;

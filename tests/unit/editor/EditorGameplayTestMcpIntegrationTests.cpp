@@ -92,4 +92,4 @@ namespace {
         const auto terminal = Execute(host, Command("terminal", "editor.test.status", {{"testId", id}}));
         CHECK(terminal.at("result").at("state") == "cancelled");
     }
-}
+}  // namespace

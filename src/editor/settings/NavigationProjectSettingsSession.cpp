@@ -1,7 +1,6 @@
-#include "Horo/Scene/SceneSource.h"
 #include "Horo/Assets/AssetSourcePublication.h"
-
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Scene/SceneSource.h"
 #include "NavigationProjectSettingsSessionState.h"
 
 #include <algorithm>

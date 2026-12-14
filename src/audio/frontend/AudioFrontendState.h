@@ -36,20 +36,23 @@ namespace Horo::Audio {
         std::optional<AudioVoiceSnapshot> terminalVoice;
         std::optional<AudioOpenedOutputTiming> outputTiming; /**< Control-owned admitted Open facts for this epoch. */
         AudioTimingFrames mixerDspLatency;
-        std::uint64_t voiceGraph{}; /**< Immutable routing generation pinned during voice preparation. */
+        std::uint64_t voiceGraph{};      /**< Immutable routing generation pinned during voice preparation. */
         MixerPlanIdentity renderedGraph; /**< Callback-owned after startup. */
         std::uint64_t reconciledGraph{}; /**< Control-owned completed generation. */
+
         // Written before staging.Pump publishes the swap. Reconcile fences reuse until the callback has consumed it.
         struct PendingGraph final {
             std::uint64_t sequence{};
             MixerPlanIdentity identity;
         } pendingGraph;
+
         /** @brief Single callback writer and serialized owner reader exchange complete meter windows. */
         struct MeterMailbox final {
             struct Page final {
                 MixerPlanIdentity identity;
                 std::optional<MixerMeterReading> reading;
             };
+
             static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
             static constexpr std::uint32_t Published = 4;
             std::array<Page, 3> pages{};
@@ -71,6 +74,7 @@ namespace Horo::Audio {
                 return pages[reader];
             }
         } meter;
+
         AudioTimingFrames resamplerLookAhead;
         std::atomic<const ErrorCodeDescriptor *> callbackFailure{};
         enum class OperationStatus : std::uint8_t {
@@ -96,7 +100,7 @@ namespace Horo::Audio {
             std::uint64_t occurrence{};
             std::uint64_t target{};
             std::uint64_t barrier{}; /**< Pending hold or preroll receipt. */
-            bool needsHold{}; /**< Generation advanced but the hold has not been admitted or applied. */
+            bool needsHold{};        /**< Generation advanced but the hold has not been admitted or applied. */
             bool needsPreroll{};
             bool cut{};
         } cinematic;

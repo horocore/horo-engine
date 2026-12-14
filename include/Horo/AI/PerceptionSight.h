@@ -80,7 +80,7 @@ namespace Horo::AI {
         std::uint64_t spatialRevision{};
         bool pending{};
         bool candidatesTruncated{};
-        Runtime::EntityRef listener; /**< Exact listener that produced this result. */
+        Runtime::EntityRef listener;                                              /**< Exact listener that produced this result. */
         std::shared_ptr<const BlackboardValueAuthorization> spatialAuthorization; /**< Exact read lease captured by Begin. */
     };
 

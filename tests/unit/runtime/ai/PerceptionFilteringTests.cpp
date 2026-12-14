@@ -498,16 +498,18 @@ namespace Horo::AI {
             auto other = BlackboardInstance::Create(fixture.blackboard->Binding(), fixture.schema);
             REQUIRE(other.HasValue());
             const auto initialRevision = other.Value()->RevisionAtSafePoint();
+
             struct Probe final {
                 PublicationFixture &fixture;
                 BlackboardInstance &other;
                 bool rejected{};
             } probe{fixture, *other.Value()};
+
             const auto notify = [](void *context, const BlackboardNotificationBatch &) noexcept {
                 auto &state = *static_cast<Probe *>(context);
                 auto &owner = state.fixture;
-                const auto nested = owner.Publication().PublishAtBlackboardSync(*owner.scene, owner.broadphase, owner.memory,
-                                                                               state.other, 1000);
+                const auto nested =
+                    owner.Publication().PublishAtBlackboardSync(*owner.scene, owner.broadphase, owner.memory, state.other, 1000);
                 state.rejected = nested.HasError() && nested.ErrorValue().code.Value() == AIErrors::PerceptionSpatialStale.code.Value();
             };
             const auto observer = fixture.blackboard->RegisterObserverAtBlackboardSync(

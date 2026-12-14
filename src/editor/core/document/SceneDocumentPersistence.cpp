@@ -99,7 +99,7 @@ namespace Horo::Editor {
 
         /** @brief Reads informational evidence independently of the recoverable scene payload. */
         [[nodiscard]] std::optional<SceneApprovalRecoveryReceipt> ReadApprovalReceipt(const Json &record,
-                                                                                     const ProjectSceneRecoveryRecord &scene) {
+                                                                                      const ProjectSceneRecoveryRecord &scene) {
             const auto receipt = record.find("approval");
             if (receipt == record.end() || !receipt->is_object() || receipt->size() != 6)
                 return std::nullopt;
@@ -298,10 +298,9 @@ namespace Horo::Editor {
             return Result<LoadedProjectScene>::Failure(scene.ErrorValue());
         }
         ParsedScene parsed = std::move(scene).Value();
-        return Result<LoadedProjectScene>::Success(LoadedProjectScene{absoluteScenePath, std::move(parsed.objects),
-                                                                      std::move(parsed.prefabInstances), true,
-                                                                      FingerprintSceneBytes(sceneBytes.Value()),
-                                                                      std::move(parsed.childScenes)});
+        return Result<LoadedProjectScene>::Success(
+            LoadedProjectScene{absoluteScenePath, std::move(parsed.objects), std::move(parsed.prefabInstances), true,
+                               FingerprintSceneBytes(sceneBytes.Value()), std::move(parsed.childScenes)});
     }
 
     /** @copydoc SaveProjectScene */
@@ -441,10 +440,11 @@ namespace Horo::Editor {
 
     /** @copydoc WriteProjectSceneRecovery */
     Result<SceneFileFingerprint> WriteProjectSceneRecovery(const std::filesystem::path &absoluteProjectRoot,
-                                                          const std::filesystem::path &absoluteScenePath,
-                                                          const SceneDocumentSnapshot &snapshot, const DocumentRevision savedRevision,
-                                                          const DocumentStateId savedState, const ProjectMutationCoordinator &mutations,
-                                                          DurableFileSystem &files, const std::optional<SceneApprovalRecoveryReceipt> &approval) {
+                                                           const std::filesystem::path &absoluteScenePath,
+                                                           const SceneDocumentSnapshot &snapshot, const DocumentRevision savedRevision,
+                                                           const DocumentStateId savedState, const ProjectMutationCoordinator &mutations,
+                                                           DurableFileSystem &files,
+                                                           const std::optional<SceneApprovalRecoveryReceipt> &approval) {
         if (!absoluteProjectRoot.is_absolute() || !absoluteScenePath.is_absolute() ||
             !IsContainedBy(absoluteProjectRoot, absoluteScenePath) || !savedState.IsValid()) {
             return Result<SceneFileFingerprint>::Failure(
@@ -465,13 +465,15 @@ namespace Horo::Editor {
         const auto heldLease = std::move(lease).Value();
 
         if (approval && !ValidApprovalReceipt(*approval, snapshot.revision, snapshot.state))
-            return Result<SceneFileFingerprint>::Failure(PersistenceError(SceneInvalid, "Recovery approval does not match the captured scene."));
+            return Result<SceneFileFingerprint>::Failure(
+                PersistenceError(SceneInvalid, "Recovery approval does not match the captured scene."));
         // A serializable hierarchy can still fail restoration. Keep the last checkpoint until the replacement passes the same checks.
         if (const auto valid = SceneDocumentDetail::ValidateRecoverySnapshot(snapshot); valid.HasError())
             return Result<SceneFileFingerprint>::Failure(valid.ErrorValue());
         const std::string serialized = SerializeRecoveryRecord(absoluteScenePath, snapshot, savedRevision, savedState, approval);
         if (serialized.size() > kMaximumRecoveryBytes) {
-            return Result<SceneFileFingerprint>::Failure(PersistenceError(SceneInvalid, "Recovery record exceeds the supported size limit."));
+            return Result<SceneFileFingerprint>::Failure(
+                PersistenceError(SceneInvalid, "Recovery record exceeds the supported size limit."));
         }
         if (const auto written = WriteRecoveryPayload(absoluteProjectRoot, serialized, files); written.HasError())
             return Result<SceneFileFingerprint>::Failure(written.ErrorValue());

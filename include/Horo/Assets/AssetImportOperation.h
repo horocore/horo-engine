@@ -79,12 +79,12 @@ namespace Horo::Assets {
         std::string progressMessage;                  /**< Last bounded provider progress detail. */
 
         // Destination tab fields
-        int namingConvention{0};            /**< 0=Preserve source name, 1=Lowercase+underscore, 2=AssetId prefix. */
-        int subfolderByType{0};             /**< 0=Meshes/Textures/Audio, 1=Mirror source structure, 2=Flat. */
-        int assetIdStrategy{0};             /**< 0=New GUID, 1=Stable hash. */
-        bool createMetaSidecar{true};       /**< Create .meta sidecar alongside asset. */
-        bool overwriteWithoutPrompt{false}; /**< Skip conflict check, overwrite existing. */
-        std::uint64_t preparationRevision{}; /**< Admission identity of the current attempt, zero before the first import. */
+        int namingConvention{0};                       /**< 0=Preserve source name, 1=Lowercase+underscore, 2=AssetId prefix. */
+        int subfolderByType{0};                        /**< 0=Meshes/Textures/Audio, 1=Mirror source structure, 2=Flat. */
+        int assetIdStrategy{0};                        /**< 0=New GUID, 1=Stable hash. */
+        bool createMetaSidecar{true};                  /**< Create .meta sidecar alongside asset. */
+        bool overwriteWithoutPrompt{false};            /**< Skip conflict check, overwrite existing. */
+        std::uint64_t preparationRevision{};           /**< Admission identity of the current attempt, zero before the first import. */
         std::shared_ptr<const Error> preparationError; /**< Original typed failure shared by snapshots of this attempt. */
 
         /** @brief Discards a failed attempt and its presentation diagnostics when settings change or preparation restarts. */

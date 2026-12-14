@@ -618,9 +618,9 @@ namespace {
 
     void RequireSettingsCatalogKeys(const Horo::Editor::LocalizationService &service) {
         constexpr std::array focusHistoryKeys{"workspace.accessibility_contrast.controls_focus_history",
-                                               "workspace.accessibility_contrast.controls_history_no_focus",
-                                               "workspace.accessibility_contrast.controls_history_named",
-                                               "workspace.accessibility_contrast.controls_history_value_changed"};
+                                              "workspace.accessibility_contrast.controls_history_no_focus",
+                                              "workspace.accessibility_contrast.controls_history_named",
+                                              "workspace.accessibility_contrast.controls_history_value_changed"};
         RequireCatalogKeys(service, focusHistoryKeys);
         REQUIRE_FALSE(service.Get("editor", "settings.configuration.agent_history_archive_days").starts_with("[missing:"));
         REQUIRE_FALSE(service.Get("editor", "settings.nav.packages").starts_with("[missing:"));
@@ -979,7 +979,8 @@ namespace {
 
     TEST_CASE("Recording failure reasons resolve in both editor locales", "[unit][editor][audio][localization]") {
         const auto root = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor";
-        constexpr std::array keys{"settings.audio.microphone.recording.permission_denied", "settings.audio.microphone.recording.device_lost",
+        constexpr std::array keys{"settings.audio.microphone.recording.permission_denied",
+                                  "settings.audio.microphone.recording.device_lost",
                                   "settings.audio.microphone.recording.insufficient_space"};
         for (const auto locale : {"en-US", "tr-TR"}) {
             Horo::Editor::LocalizationService service{Horo::Editor::LocaleTag{locale}};

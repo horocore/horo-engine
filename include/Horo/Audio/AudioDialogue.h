@@ -92,6 +92,7 @@ namespace Horo::Audio {
     public:
         /** @brief Bind immutable session facts. @param context Admitted dialogue context. */
         explicit AudioDialogueLane(const AudioDialogueContext &context) noexcept : context_(context) {}
+
         AudioDialogueLane(const AudioDialogueLane &) = delete;
         AudioDialogueLane &operator=(const AudioDialogueLane &) = delete;
 
@@ -101,13 +102,13 @@ namespace Horo::Audio {
          * @return Explicit decision or typed validation error. Rejection never consumes the cue sequence.
          */
         [[nodiscard]] Result<AudioDialogueDecision> Submit(const AudioDialogueLine &line, const AudioVoiceStateMachine &registry,
-                                                          const AudioVoiceAdmissionRequest &admission);
+                                                           const AudioVoiceAdmissionRequest &admission);
         /** @brief Revalidate the queued voice after the prior terminal observation and reservation retirement.
          * @param registry Exclusive voice authority. @param admission Fresh physical and concurrency projections.
          * @return Start or typed failure/rejection. Rejection retains the queued line for retry or cancellation.
          */
         [[nodiscard]] Result<AudioDialogueDecision> Promote(const AudioVoiceStateMachine &registry,
-                                                           const AudioVoiceAdmissionRequest &admission);
+                                                            const AudioVoiceAdmissionRequest &admission);
         /** @brief Cancel the exact queued occurrence. @param cue Session and sequence to retire.
          * @return A host-owned cancellation command for the reserved Ready voice or empty for a stale cue.
          */

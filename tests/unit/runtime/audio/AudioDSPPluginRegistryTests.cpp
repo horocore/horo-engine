@@ -33,6 +33,7 @@ namespace {
         bool releasedEarly{};
         std::weak_ptr<const void> module;
     };
+
     thread_local Evidence observed;
 
     extern "C" uint32_t HORO_AUDIO_DSP_CALL PrepareTestDSP(void *state, const uint32_t bytes, const uint32_t frames) noexcept {
@@ -55,7 +56,7 @@ namespace {
     }
 
     extern "C" uint32_t HORO_AUDIO_DSP_CALL ProcessTestDSP(void *state, const HoroAudioDSPBlockV1 *block,
-                                                          HoroAudioDSPResultV1 *result) noexcept {
+                                                           HoroAudioDSPResultV1 *result) noexcept {
         ++observed.calls;
         if (*static_cast<const std::byte *>(state) != std::byte{1} || !block->scratch || block->scratchBytes != 64 ||
             reinterpret_cast<std::uintptr_t>(block->scratch) % AudioDSPMemoryAlignment != 0 || observed.behavior == Behavior::Failed)
@@ -77,8 +78,23 @@ namespace {
     struct Candidate final {
         AudioDSPModuleIdentity module{11, 12, 2, {3}, {4}};
         AudioDSPApproval approval{module, true, std::make_shared<int>(17)};
-        HoroAudioDSPTableV1 table{sizeof(HoroAudioDSPTableV1), 1, 0, HORO_AUDIO_DSP_RT_V1, 0, 48'000, 2, 16, 64, 64, 0, 16, 4,
-                                  PrepareTestDSP, ProcessTestDSP, ResetTestDSP, DestroyTestDSP};
+        HoroAudioDSPTableV1 table{sizeof(HoroAudioDSPTableV1),
+                                  1,
+                                  0,
+                                  HORO_AUDIO_DSP_RT_V1,
+                                  0,
+                                  48'000,
+                                  2,
+                                  16,
+                                  64,
+                                  64,
+                                  0,
+                                  16,
+                                  4,
+                                  PrepareTestDSP,
+                                  ProcessTestDSP,
+                                  ResetTestDSP,
+                                  DestroyTestDSP};
         std::vector<AudioDSPContribution> entries{{71, MF::IdOf<AudioEffectId>(20), table}};
         MixerAssetSchema asset = MF::Asset(true);
         MixerCompileProfile profile = MF::Profile();
@@ -275,8 +291,8 @@ namespace {
 
     TEST_CASE("Control probes reject invalid output and release the provisional instance", "[audio][mixer][plugin]") {
         Candidate candidate;
-        observed.behavior = GENERATE(Behavior::Failed, Behavior::Short, Behavior::ExcessWork, Behavior::ExcessTail,
-                                     Behavior::NonFinite, Behavior::OverwritePadding);
+        observed.behavior = GENERATE(Behavior::Failed, Behavior::Short, Behavior::ExcessWork, Behavior::ExcessTail, Behavior::NonFinite,
+                                     Behavior::OverwritePadding);
         REQUIRE(candidate.Register().HasError());
         CHECK_FALSE(candidate.registry.Find(candidate.entries[0].effect));
         CHECK(observed.prepares == 1);
@@ -427,7 +443,12 @@ namespace {
         }
     };
 
-    enum class LastOwner { Mixer, Decoder, Spatial, Acoustic };
+    enum class LastOwner {
+        Mixer,
+        Decoder,
+        Spatial,
+        Acoustic
+    };
 
     TEST_CASE("One activation stays pinned until its last audio owner retires", "[audio][plugin][qualification]") {
         const auto last = GENERATE(LastOwner::Mixer, LastOwner::Decoder, LastOwner::Spatial, LastOwner::Acoustic);
@@ -532,8 +553,12 @@ namespace {
             SECTION("A spatial or acoustic mismatch blocks publication after a decoder was prepared") {
                 const auto pending = next.Codec().Value().Admit(*service, next.Binding, next.Request()).Value();
                 REQUIRE(Streams::PumpUntil(*service, pending, 4));
-                SECTION("Acoustic quota") { --staged.offer.acoustics->maximumOutstandingQueries; }
-                SECTION("Spatial bank revision") { ++staged.profile.bankRevision; }
+                SECTION("Acoustic quota") {
+                    --staged.offer.acoustics->maximumOutstandingQueries;
+                }
+                SECTION("Spatial bank revision") {
+                    ++staged.profile.bankRevision;
+                }
                 REQUIRE(staged.registry.Register(staged.offer, staged.profile).HasError());
                 REQUIRE(staged.registry.Prepare(1).HasError());
                 REQUIRE(service->Retire(pending).HasValue());

@@ -4,10 +4,10 @@
  * @brief Build-tree-only SDL3 portability/reference audio backend.
  */
 
+#include "Horo/Audio/AudioStreamingService.h"
 #include "Horo/Audio/Internal/AudioBackend.h"
 #include "Horo/Audio/Internal/AudioCallbackWatchdog.h"
 #include "Horo/Audio/Internal/AudioCaptureMonitor.h"
-#include "Horo/Audio/AudioStreamingService.h"
 
 #include <cstdint>
 #include <memory>
@@ -199,8 +199,8 @@ namespace Horo::Audio::Backend {
          * @details The consumer owns encoding and transport. Recording and speech generations cannot be read through this endpoint.
          */
         [[nodiscard]] Result<Sdl3CaptureReadout> ReadNetworkVoiceCapture(std::uint64_t generation,
-                                                                        const std::optional<Sdl3CaptureGrant> &grant,
-                                                                        AudioCapturedBlock &block, std::span<AudioSample> pcm);
+                                                                         const std::optional<Sdl3CaptureGrant> &grant,
+                                                                         AudioCapturedBlock &block, std::span<AudioSample> pcm);
 
         /** @brief Reads gain-limited local monitor PCM under the current exact consent and output route.
          * @param generation Exact active capture generation. @param grant Refreshed host admission for this route.
@@ -219,7 +219,7 @@ namespace Horo::Audio::Backend {
          * @details Capture retirement stops this source. The host retires its storage after detaching the voice.
          */
         [[nodiscard]] Result<void> BindMonitoringSource(const Sdl3CaptureGrant &grant,
-                                                         const std::shared_ptr<AudioStreamingService> &service, AudioStreamHandle stream);
+                                                        const std::shared_ptr<AudioStreamingService> &service, AudioStreamHandle stream);
 
         /** @brief Pumps one current, gain-limited microphone block to the bound live mixer source on control.
          * @param grant Exact refreshed monitor admission.

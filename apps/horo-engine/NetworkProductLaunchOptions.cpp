@@ -403,8 +403,8 @@ namespace Horo::Application::Internal {
                 return Result<void>::Failure(MakeError(Net::NetworkErrors::NetworkModeInvalid,
                                                        "AI replay requires standalone mode and explicit cooked controllers."));
             if (launch.aiSimulationAnchor.IsValid() && (launch.cookedDecisionBindings.empty() || launch.decisionReplay))
-                return Result<void>::Failure(MakeError(Net::NetworkErrors::NetworkModeInvalid,
-                                                       "An AI simulation anchor requires live cooked controllers."));
+                return Result<void>::Failure(
+                    MakeError(Net::NetworkErrors::NetworkModeInvalid, "An AI simulation anchor requires live cooked controllers."));
             if (launch.reducedPopulation.IsValid() && !launch.aiSimulationAnchor.IsValid())
                 return Result<void>::Failure(
                     MakeError(Net::NetworkErrors::NetworkModeInvalid, "A reduced population requires --ai-simulation-anchor."));
@@ -440,8 +440,8 @@ namespace Horo::Application::Internal {
             constexpr auto usage = "Use --ai-reduced-population <cooked-scene-uuid> <promotions per frame, 1..256> once.";
             constexpr auto maximum = Runtime::SceneRestoreStructuralLimits{}.maximumEntities;
             std::uint64_t count{};
-            if (launch.reducedPopulation.IsValid() || arguments.size() - index < 3 ||
-                !ReadPositiveNumber(arguments[index + 2], count) || count > maximum)
+            if (launch.reducedPopulation.IsValid() || arguments.size() - index < 3 || !ReadPositiveNumber(arguments[index + 2], count) ||
+                count > maximum)
                 return Result<void>::Failure(MakeError(Net::NetworkErrors::NetworkModeInvalid, usage));
             const auto asset = Assets::AssetId::Parse(arguments[index + 1]);
             if (asset.HasError())
@@ -617,9 +617,8 @@ namespace Horo::Application::Internal {
             }
             if (liveCell) {
                 if (!launch.sceneInput.world || initialCell)
-                    return Result<void>::Failure(
-                        MakeError(Net::NetworkErrors::NetworkModeInvalid,
-                                  "Live World demand requires a standalone mount without a startup cell."));
+                    return Result<void>::Failure(MakeError(Net::NetworkErrors::NetworkModeInvalid,
+                                                           "Live World demand requires a standalone mount without a startup cell."));
                 if (launch.gameplay && launch.gameplay->nativeArtifact.empty())
                     return Result<void>::Failure(
                         MakeError(Net::NetworkErrors::NetworkModeInvalid, "Live World demand supports only native gameplay modules."));

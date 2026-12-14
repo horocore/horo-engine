@@ -356,8 +356,7 @@ namespace {
         REQUIRE_FALSE(captured.Value().Complete());
     }
 
-    TEST_CASE("Simulator recording finalizes at the last replayed step without losing source completeness",
-              "[xr][simulator][capture]") {
+    TEST_CASE("Simulator recording finalizes at the last replayed step without losing source completeness", "[xr][simulator][capture]") {
         const bool complete = GENERATE(false, true);
         const bool endsWithLoss = GENERATE(false, true);
         auto runtime = Runtime();

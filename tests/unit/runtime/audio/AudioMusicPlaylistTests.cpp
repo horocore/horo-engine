@@ -226,12 +226,13 @@ namespace Horo::Audio {
             CHECK(result.cursor == expected);
             CHECK(result.produced == 0);
             for (const auto *plane : result.output.planes)
-                CHECK(std::ranges::all_of(std::span{plane, 3}, [](const auto value) { return value == 0.0F; }));
+                CHECK(std::ranges::all_of(std::span{plane, 3}, [](const auto value) {
+                    return value == 0.0F;
+                }));
             CHECK_FALSE(playlist.Render(1).terminal);
         }
 
-        TEST_CASE("A reanchored score marker locates the first outro sample after a paused loop seek",
-                  "[audio][transport-integration]") {
+        TEST_CASE("A reanchored score marker locates the first outro sample after a paused loop seek", "[audio][transport-integration]") {
             PlaylistRig rig;
             auto playlist = rig.Prepare();
             REQUIRE(playlist.Apply(rig.timeline, Start) == Status::Ok);

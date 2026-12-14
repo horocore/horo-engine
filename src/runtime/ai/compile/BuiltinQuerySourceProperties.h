@@ -16,7 +16,7 @@
 namespace Horo::AI::Detail::PointQuery {
     /** @brief Captures a detached asset with a native point result and the supplied generator. */
     [[nodiscard]] Result<EnvironmentQueryAsset> CapturePointQueryAsset(QueryId query, QueryResultSchemaId result, std::string displayName,
-                                                                      QueryAssetStage generator, std::uint32_t maximumResults);
+                                                                       QueryAssetStage generator, std::uint32_t maximumResults);
 
     /** @brief Omits the default location so its authored wire representation remains canonical. */
     void EncodePointCenter(std::vector<QueryPropertyValue> &properties, QueryContextId center);

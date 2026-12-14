@@ -38,18 +38,19 @@ namespace {
         const auto scene = ExtractEditorViewportScene(runtimeScene->View(), document.Revision(), {}, meshCache);
         REQUIRE((scene.HasValue()));
 
-        const auto openGlPick = PickEditorViewportScene(scene.Value().PickingView(), EditorViewportPickQuery{
-                                                                           .normalizedX = 0.5F,
-                                                                           .normalizedY = 0.5F,
-                                                                           .aspect = 1.0F,
-                                                                           .depthRange = Math::ClipDepthRange::NegativeOneToOne,
-                                                                       });
+        const auto openGlPick =
+            PickEditorViewportScene(scene.Value().PickingView(), EditorViewportPickQuery{
+                                                                     .normalizedX = 0.5F,
+                                                                     .normalizedY = 0.5F,
+                                                                     .aspect = 1.0F,
+                                                                     .depthRange = Math::ClipDepthRange::NegativeOneToOne,
+                                                                 });
         const auto zeroToOnePick = PickEditorViewportScene(scene.Value().PickingView(), EditorViewportPickQuery{
-                                                                              .normalizedX = 0.5F,
-                                                                              .normalizedY = 0.5F,
-                                                                              .aspect = 1.0F,
-                                                                              .depthRange = Math::ClipDepthRange::ZeroToOne,
-                                                                          });
+                                                                                            .normalizedX = 0.5F,
+                                                                                            .normalizedY = 0.5F,
+                                                                                            .aspect = 1.0F,
+                                                                                            .depthRange = Math::ClipDepthRange::ZeroToOne,
+                                                                                        });
         REQUIRE((openGlPick.HasValue() && zeroToOnePick.HasValue()));
         REQUIRE((openGlPick.Value().runtimeScene == Runtime::SceneRuntimeId{1}));
         REQUIRE((openGlPick.Value().object == nearObject.Value().object));
@@ -71,13 +72,13 @@ namespace {
         const auto scene = ExtractEditorViewportScene(runtimeScene->View(), document.Revision(), {}, meshCache);
         REQUIRE((scene.HasValue()));
 
-        const auto missed =
-            PickEditorViewportScene(scene.Value().PickingView(), EditorViewportPickQuery{.normalizedX = 0.0F, .normalizedY = 0.0F, .aspect = 1.0F});
+        const auto missed = PickEditorViewportScene(scene.Value().PickingView(),
+                                                    EditorViewportPickQuery{.normalizedX = 0.0F, .normalizedY = 0.0F, .aspect = 1.0F});
         REQUIRE((missed.HasValue()));
         REQUIRE((!missed.Value().object.has_value()));
 
-        const auto invalid =
-            PickEditorViewportScene(scene.Value().PickingView(), EditorViewportPickQuery{.normalizedX = -0.1F, .normalizedY = 0.5F, .aspect = 1.0F});
+        const auto invalid = PickEditorViewportScene(scene.Value().PickingView(),
+                                                     EditorViewportPickQuery{.normalizedX = -0.1F, .normalizedY = 0.5F, .aspect = 1.0F});
         REQUIRE((invalid.HasError()));
         REQUIRE((invalid.ErrorValue().code.Value() == "viewport_picking.invalid_query"));
     }
@@ -120,10 +121,10 @@ namespace {
         REQUIRE((extracted.Value().instancePickable == std::vector<std::uint8_t>{1U, 0U}));
 
         const auto picked = PickEditorViewportScene(extracted.Value().PickingView(), EditorViewportPickQuery{
-                                                                           .normalizedX = 0.5F,
-                                                                           .normalizedY = 0.5F,
-                                                                           .aspect = 1.0F,
-                                                                       });
+                                                                                         .normalizedX = 0.5F,
+                                                                                         .normalizedY = 0.5F,
+                                                                                         .aspect = 1.0F,
+                                                                                     });
         REQUIRE((picked.HasValue()));
         REQUIRE((picked.Value().object == farObject.Value().object));
     }
@@ -150,8 +151,8 @@ namespace {
         const auto runtimeScene = MakeRuntimeScene(document);
         const auto scene = ExtractEditorViewportScene(runtimeScene->View(), document.Revision(), camera, meshCache);
         REQUIRE((scene.HasValue()));
-        const auto picked =
-            PickEditorViewportScene(scene.Value().PickingView(), EditorViewportPickQuery{.normalizedX = 0.75F, .normalizedY = 0.5F, .aspect = 1.0F});
+        const auto picked = PickEditorViewportScene(scene.Value().PickingView(),
+                                                    EditorViewportPickQuery{.normalizedX = 0.75F, .normalizedY = 0.5F, .aspect = 1.0F});
         REQUIRE((picked.HasValue() && picked.Value().object == object.Value().object));
     }
 }  // namespace

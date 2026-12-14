@@ -12,8 +12,8 @@ namespace Horo::Audio::Internal {
 
         /** @brief Require an explicit adapter and target. No vendor or host defaults are inferred. */
         bool ValidProfile(const MiddlewareBankProfile &profile) noexcept {
-            return profile.adapter.IsValid() && profile.adapterVersion && profile.sdkVersion && profile.bankFormat &&
-                   profile.platform && profile.architecture && profile.licenseClass;
+            return profile.adapter.IsValid() && profile.adapterVersion && profile.sdkVersion && profile.bankFormat && profile.platform &&
+                   profile.architecture && profile.licenseClass;
         }
 
         /** @brief Bound all tables before traversing borrowed manifest records. */
@@ -29,15 +29,17 @@ namespace Horo::Audio::Internal {
 
         /** @brief Stable ID lookup on the bounded control path. */
         const CookedMiddlewareBank *Find(const MiddlewareBankLoad &load, const MiddlewareBankId id) noexcept {
-            const auto found = std::ranges::find_if(load.banks, [&](const auto &bank) { return bank.identity.id == id; });
+            const auto found = std::ranges::find_if(load.banks, [&](const auto &bank) {
+                return bank.identity.id == id;
+            });
             return found == load.banks.end() ? nullptr : &*found;
         }
 
         /** @brief Check one exact cooked artifact without requiring a live host. */
         Status CheckBank(const MiddlewareBankLoad &load, const MiddlewareBankProfile &profile, const CookedMiddlewareBank &bank) noexcept {
             const auto &id = bank.identity;
-            if (!id.id.IsValid() || Find(load, id.id) != &bank || id.role > Role::StreamedMedia ||
-                id.content == MiddlewareDigest{} || !id.residentBytes)
+            if (!id.id.IsValid() || Find(load, id.id) != &bank || id.role > Role::StreamedMedia || id.content == MiddlewareDigest{} ||
+                !id.residentBytes)
                 return Status::Invalid;
             if (id.profile != profile || id.projectRevision != load.projectRevision || id.manifest != load.manifest ||
                 (id.language.IsValid() && (id.role == Role::Initialization || id.language != load.language)))
@@ -47,7 +49,9 @@ namespace Horo::Audio::Internal {
 
         /** @brief Check the independently approved runtime lease against its cooked artifact. */
         Status PinLease(const MiddlewareBankLoad &load, const MiddlewareBankIdentity &id, std::shared_ptr<const void> &pin) noexcept {
-            const auto receipt = std::ranges::find_if(load.leases, [&](const auto &lease) { return lease.identity.id == id.id; });
+            const auto receipt = std::ranges::find_if(load.leases, [&](const auto &lease) {
+                return lease.identity.id == id.id;
+            });
             if (receipt == load.leases.end() || !receipt->resident || !receipt->resident.use_count())
                 return Status::NotReady;
             if (!receipt->approved || receipt->identity != id || receipt->contentGeneration != load.registry.contentGeneration)
@@ -81,7 +85,9 @@ namespace Horo::Audio::Internal {
                 const auto before = count;
                 for (const auto &bank : load.banks) {
                     const auto available = std::span{ready}.first(count);
-                    const auto loaded = [&](const auto id) { return std::ranges::find(available, id) != available.end(); };
+                    const auto loaded = [&](const auto id) {
+                        return std::ranges::find(available, id) != available.end();
+                    };
                     if (loaded(bank.identity.id) || !std::ranges::all_of(bank.dependencies, loaded))
                         continue;
                     ready[count++] = bank.identity.id;
@@ -217,7 +223,7 @@ namespace Horo::Audio::Internal {
 
     /** @copydoc AudioMiddlewareBanks::Submit */
     MiddlewareEventOutcome AudioMiddlewareBanks::Submit(const AudioFrontendFrame &frame, const std::uint64_t now,
-                                                         const AudioVoiceAdmissionRequest *admission) {
+                                                        const AudioVoiceAdmissionRequest *admission) {
         const bool retirement = frame.operation == AudioFrontendOperation::Stop || frame.operation == AudioFrontendOperation::Cancel;
         if (!residentBytes_ || (draining_ && !retirement))
             return {.status = MiddlewareEventStatus::NotReady, .requestId = frame.requestId};

@@ -26,10 +26,10 @@ namespace Horo::Render::OpenGLResourceTests {
 }  // namespace Horo::Render::OpenGLResourceTests
 
 namespace Horo::Render::OpenGLMaterialTests {
-namespace {
+    namespace {
 #include "OpenGLMaterialDispatchFixture.inl"
-}  // namespace
+    }  // namespace
 
-#include "OpenGLVfxMaterialFixture.inl"
 #include "OpenGLVfxDrawPreparationTests.inl"
+#include "OpenGLVfxMaterialFixture.inl"
 }  // namespace Horo::Render::OpenGLMaterialTests

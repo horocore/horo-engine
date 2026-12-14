@@ -4,9 +4,9 @@
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "Horo/Foundation/DataBus.h"
 #include "Horo/Navigation/NavigationErrors.h"
-#include "Horo/Editor/WorkspacePanelContext.h"
 #include "editor/navigation/NavigationBakeCancelModal.h"
 #include "editor/navigation/NavigationTab.h"
 

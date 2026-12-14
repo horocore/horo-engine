@@ -143,6 +143,7 @@ namespace Horo::Application::Internal {
         [[nodiscard]] Result<void> UpdateGazeProfile();
         /** @brief Checks whether this frame still presents its exact live review, or carries only committed draws. */
         [[nodiscard]] bool EditorReviewCurrent() const noexcept;
+
         /** @brief Exact Scene and coordinate basis retaining the submitted draw resources. */
         struct CanvasOcclusionOwner final {
             std::weak_ptr<SceneState> scene;

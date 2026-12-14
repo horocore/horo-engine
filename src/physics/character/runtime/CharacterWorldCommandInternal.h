@@ -500,8 +500,7 @@ namespace Horo::Character::Detail {
         if (!command.detachPlatformRequested && !movement.platformCarryRejected && !(stale && !movement.platformAttached))
             return;
         ClearGroundEvidence(movement, up);
-        movement.platformAttachmentChange =
-            stale ? CharacterPlatformAttachmentChange::Stale : CharacterPlatformAttachmentChange::Detached;
+        movement.platformAttachmentChange = stale ? CharacterPlatformAttachmentChange::Stale : CharacterPlatformAttachmentChange::Detached;
         // Non-jump detach transfers only into next tick, preserving the solver's actual airborne continuation.
         if (command.detachPlatformRequested && !movement.jumpApplied && carry.predicted)
             ApplyPlatformTransfer(movement, carry.startLeaveVelocity);

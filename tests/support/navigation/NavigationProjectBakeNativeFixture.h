@@ -5,9 +5,9 @@
 /** @file NavigationProjectBakeNativeFixture.h
  * @brief Explicit native service composition shared by project-input and final-adoption regressions.
  */
+#include "Horo/Foundation/OperationStore.h"
 #include "navigation/NavigationBakeServiceFixture.h"
 #include "navigation/NavigationProjectBakeInputFixture.h"
-#include "Horo/Foundation/OperationStore.h"
 
 namespace Horo::Application::NavigationInputNativeTestSupport {
     namespace Nav = Navigation;

@@ -24,7 +24,7 @@ namespace Horo::AI {
 namespace Horo::Runtime {
     class RuntimeSceneDefinition;
     class RuntimeSceneView;
-}
+}  // namespace Horo::Runtime
 
 namespace Horo::Editor {
     struct EnvironmentQueryPreviewNavigationRequest final {

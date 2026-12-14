@@ -62,7 +62,7 @@ namespace Horo::Audio {
 
     /** @copydoc CaptureAudioAcousticDebug */
     AudioAcousticDebugStatus CaptureAudioAcousticDebug(const AudioAcousticGeometry &geometry, const AudioAcousticDebugInput &input,
-                                                      AudioAcousticDebugSnapshot &output) noexcept {
+                                                       AudioAcousticDebugSnapshot &output) noexcept {
         using enum AudioAcousticDebugStatus;
         const auto &rooms = input.topology;
         if (!geometry.IsCurrent(input.stamp) || rooms.scene != input.stamp.scene || rooms.revision != input.stamp.topologyRevision)

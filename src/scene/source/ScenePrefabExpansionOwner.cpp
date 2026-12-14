@@ -1,9 +1,9 @@
 #include "Horo/Scene/ScenePrefabExpansionOwner.h"
 
 #include "Horo/Prefab/PrefabOverrideOperations.h"
-#include <ScenePrefabProjectionContext.h>
 #include "SceneSourceInternal.h"
 
+#include <ScenePrefabProjectionContext.h>
 #include <algorithm>
 #include <new>
 #include <nlohmann/json.hpp>

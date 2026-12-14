@@ -3,8 +3,8 @@
 #include "Horo/Editor/GuiScreen.h"
 #include "Horo/Editor/GuiScreenHost.h"
 #include "Horo/Editor/ProjectCreationService.h"
-#include "editor/status_bar/EditorStatusBar.h"
 #include "editor/project_model/RendererAvailability.h"
+#include "editor/status_bar/EditorStatusBar.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <catch2/catch_test_macros.hpp>

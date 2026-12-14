@@ -132,8 +132,10 @@ namespace Horo::Audio {
         if (!Select(rooms, observation.sourceRooms, source) || !Select(rooms, observation.listenerRooms, listener))
             return {InvalidRoom, {}, {}, {}};
         if (source == count_ || listener == count_)
-            return {Outside, source < count_ ? rooms[source].id : AudioRoomId{},
-                    listener < count_ ? rooms[listener].id : AudioRoomId{}, {}};
+            return {Outside,
+                    source < count_ ? rooms[source].id : AudioRoomId{},
+                    listener < count_ ? rooms[listener].id : AudioRoomId{},
+                    {}};
         return {Ok, rooms[source].id, rooms[listener].id, energy_[source][listener]};
     }
 }  // namespace Horo::Audio

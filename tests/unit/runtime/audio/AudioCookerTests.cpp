@@ -1,7 +1,7 @@
 #include "AudioFrontendTestFixture.h"
 #include "Horo/Assets/AssetArchive.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetCookService.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Audio/AudioCooker.h"
 #include "Horo/Audio/AudioErrors.h"
 #include "Horo/Audio/AudioMetrics.h"
@@ -285,14 +285,21 @@ namespace Horo::Audio {
         const auto stream = admitted.Value();
         auto conversion = Voice::Playback().plan.Descriptor();
         conversion.channels = 2;
-        auto voice = AudioVoiceRenderRuntime::CreateStream(Voice::Registry(), service, stream, conversion,
-                                                          Voice::CoefficientBytes, Voice::Descriptor());
+        auto voice = AudioVoiceRenderRuntime::CreateStream(Voice::Registry(), service, stream, conversion, Voice::CoefficientBytes,
+                                                           Voice::Descriptor());
         REQUIRE(voice.HasValue());
         auto backend = std::make_unique<Voice::CapturingOutput>();
         auto *output = backend.get();
         auto candidate = Voice::Output(std::move(backend));
-        Internal::AudioFrontendResources resources{Voice::Scope, Voice::Staging(), std::move(voice).Value(),
-                                                   Voice::Runtime(), Voice::Plan(Voice::Asset()), Voice::Request(), service, stream, jobs};
+        Internal::AudioFrontendResources resources{Voice::Scope,
+                                                   Voice::Staging(),
+                                                   std::move(voice).Value(),
+                                                   Voice::Runtime(),
+                                                   Voice::Plan(Voice::Asset()),
+                                                   Voice::Request(),
+                                                   service,
+                                                   stream,
+                                                   jobs};
         auto frontend = Internal::AudioFrontendComposition::Create(resources, candidate);
         REQUIRE(frontend.HasValue());
         auto &owner = *frontend.Value();

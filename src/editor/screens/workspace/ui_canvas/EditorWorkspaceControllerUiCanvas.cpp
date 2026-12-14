@@ -1,17 +1,17 @@
-#include "Horo/Foundation/JobSystem.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
-#include "Horo/Foundation/Platform.h"
-#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
-#include "UiCanvasWorkspaceAction.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Editor/UiInspectorResources.h"
-#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/Platform.h"
 #include "UiCanvasPreview.h"
+#include "UiCanvasWorkspaceAction.h"
 #include "UiInspectorCommand.h"
 #include "UiInspectorDraft.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 
 #include <algorithm>
 #include <array>
@@ -46,8 +46,7 @@ namespace Horo::Editor {
         }
 
         /** @brief Routes detached hierarchy/search gestures to the canonical owner after its session fence is checked. */
-        Result<void> ApplyHierarchy(UiCanvasDocument &owner, UiCanvasWorkspaceDocument &projection,
-                                    const UiCanvasWorkspaceAction &action) {
+        Result<void> ApplyHierarchy(UiCanvasDocument &owner, UiCanvasWorkspaceDocument &projection, const UiCanvasWorkspaceAction &action) {
             using enum UiCanvasActionKind;
             switch (action.kind) {
                 case Select:
@@ -56,12 +55,11 @@ namespace Horo::Editor {
                     auto id = NewElementId(owner);
                     if (id.HasError())
                         return Result<void>::Failure(id.ErrorValue());
-                    return owner.Execute(action.state,
-                                         UiCanvasCreateElement{id.Value(), action.element, {}, action.elementKind});
+                    return owner.Execute(action.state, UiCanvasCreateElement{id.Value(), action.element, {}, action.elementKind});
                 }
                 case Move:
                     return action.move ? owner.Execute(action.state, *action.move)
-                                                : Result<void>::Failure(MakeError(UiCanvasDocumentErrors::InvalidDocument));
+                                       : Result<void>::Failure(MakeError(UiCanvasDocumentErrors::InvalidDocument));
                 case Search: {
                     auto rows = owner.Hierarchy(action.search.value_or(""));
                     if (rows.HasError())

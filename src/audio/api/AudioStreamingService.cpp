@@ -346,12 +346,13 @@ namespace Horo::Audio {
 
     /** @copydoc AudioStreamingService::Reserve */
     Result<AudioStreamHandle> AudioStreamingService::Reserve(const AudioStreamRequest &request, AudioStreamPackageSource source,
-                                                            const std::size_t bytes) {
+                                                             const std::size_t bytes) {
         const auto available = limits_.maximumBytes - reservedBytes_;
         if (bytes > available) {
             budgetRejections_ = SaturatingAdd(budgetRejections_);
-            return Result<AudioStreamHandle>::Failure(AudioErrors::BudgetFailure(
-                AudioErrors::StreamCapacityExceeded, DiagnosticCode{"audio.budget.stream_bytes"}, bytes, available));
+            return Result<AudioStreamHandle>::Failure(AudioErrors::BudgetFailure(AudioErrors::StreamCapacityExceeded,
+                                                                                 DiagnosticCode{"audio.budget.stream_bytes"}, bytes,
+                                                                                 available));
         }
         for (std::uint32_t index = 0; index < limits_.maximumStreams; ++index) {
             auto &slot = slots_[index];

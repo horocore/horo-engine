@@ -151,10 +151,9 @@ namespace Horo::Runtime::Ui {
         [[nodiscard]] bool WriteDocumentHeader(CookedWriter &writer, const UiDocument &document) {
             const auto version =
                 document.LocalizedAssets().empty() ? BaseCookedUiDocumentFormatVersion : CurrentCookedUiDocumentFormatVersion;
-            return writer.Bytes(CookedMagic) && writer.U32(version) &&
-                   writer.U16(document.SchemaVersion().major) && writer.U16(document.SchemaVersion().minor) &&
-                   WriteId(writer, document.Id()) && writer.U64(document.Revision().Value()) &&
-                   writer.U32(static_cast<std::uint32_t>(document.Canvases().size())) &&
+            return writer.Bytes(CookedMagic) && writer.U32(version) && writer.U16(document.SchemaVersion().major) &&
+                   writer.U16(document.SchemaVersion().minor) && WriteId(writer, document.Id()) &&
+                   writer.U64(document.Revision().Value()) && writer.U32(static_cast<std::uint32_t>(document.Canvases().size())) &&
                    writer.U32(static_cast<std::uint32_t>(document.Elements().size())) &&
                    writer.U32(static_cast<std::uint32_t>(document.Dependencies().size())) &&
                    writer.U32(static_cast<std::uint32_t>(document.Routes().size()));

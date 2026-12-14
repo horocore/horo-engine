@@ -13,6 +13,7 @@
 namespace Horo::Editor {
     namespace {
         constexpr Render::RenderInstancePresentation SceneReviewTint{{1.0F, 0.64F, 0.18F}, 0.8F};
+
         Result<void> InvalidPreview() {
             return Result<void>::Failure(MakeError(ViewportSceneErrors::InvalidResult));
         }
@@ -222,7 +223,11 @@ namespace Horo::Editor {
         }
 
         /** @brief Distinguishes an empty projection from a full draw budget. */
-        enum class ReviewGhosts { Empty, Published, CapacityExceeded };
+        enum class ReviewGhosts {
+            Empty,
+            Published,
+            CapacityExceeded
+        };
     }  // namespace
 
     Result<void> ApplyEditorViewportTransformPreview(const Runtime::RuntimeSceneView &scene,
@@ -250,8 +255,8 @@ namespace Horo::Editor {
 
     /** @brief Appends the complete transform ghost set within the budget reserved for it. */
     static Result<ReviewGhosts> AppendTransformGhosts(const Runtime::RuntimeSceneView &scene,
-                                                     const std::span<const SceneObjectTransformPreview> previews,
-                                                     const std::size_t capacity, EditorViewportSceneSnapshot &snapshot) {
+                                                      const std::span<const SceneObjectTransformPreview> previews,
+                                                      const std::size_t capacity, EditorViewportSceneSnapshot &snapshot) {
         using Output = Result<ReviewGhosts>;
         if (previews.empty())
             return Output::Success(ReviewGhosts::Empty);
@@ -342,8 +347,7 @@ namespace Horo::Editor {
     Result<bool> StageEditorViewportSceneReviewGhosts(const Runtime::RuntimeSceneView &scene,
                                                       const std::span<const SceneObjectTransformPreview> transforms,
                                                       const std::span<const SceneReviewPrimitiveGhost> creations,
-                                                      Runtime::PrimitiveMeshCache &meshCache,
-                                                      EditorViewportSceneSnapshot &snapshot) {
+                                                      Runtime::PrimitiveMeshCache &meshCache, EditorViewportSceneSnapshot &snapshot) {
         using Output = Result<bool>;
         constexpr auto MaximumDraws = Render::MaximumMaterialRasterDraws;
         const auto existing = snapshot.instances.size();
@@ -389,8 +393,12 @@ namespace Horo::Editor {
             // A later prefab placement can reuse a primitive first acquired for this review.
             if (std::ranges::find(snapshot.instances, handle, &EditorViewportInstance::mesh) != snapshot.instances.end())
                 continue;
-            std::erase_if(snapshot.meshResources, [handle](const auto &resource) { return resource.handle == handle; });
-            std::erase_if(snapshot.meshLeases, [handle](const auto &lease) { return lease.Id() == handle.id; });
+            std::erase_if(snapshot.meshResources, [handle](const auto &resource) {
+                return resource.handle == handle;
+            });
+            std::erase_if(snapshot.meshLeases, [handle](const auto &lease) {
+                return lease.Id() == handle.id;
+            });
         }
         snapshot.creationGhostMeshes.clear();
         return true;

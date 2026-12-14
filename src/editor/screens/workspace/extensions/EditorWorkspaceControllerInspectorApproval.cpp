@@ -1,11 +1,11 @@
 #include "Horo/Editor/InspectorBehaviorBinding.h"
 #include "Horo/Extensions/EditorInspectorHost.h"
-#include "editor/gameplay/ProjectGameplayRegistry.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "InspectorExtensionEdit.h"
 #include "InspectorProviderApproval.h"
+#include "editor/gameplay/ProjectGameplayRegistry.h"
+#include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 
 #include <algorithm>
 #include <limits>

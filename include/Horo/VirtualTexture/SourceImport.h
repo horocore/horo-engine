@@ -17,15 +17,32 @@ namespace Horo::VirtualTexture {
     inline constexpr std::uint32_t ImportSchemaVersion = 1;
 
     /** @brief Tightly packed, unsigned normalized source channels in row-major order. */
-    enum class PixelFormat : std::uint8_t { R8, Rgba8 };
+    enum class PixelFormat : std::uint8_t {
+        R8,
+        Rgba8
+    };
     /** @brief Filtering intent, with straight linear alpha for color and XYZ stored in RGB for normals. */
-    enum class Semantic : std::uint8_t { Mask = 0, LinearColor = 1, SrgbColor = 2, TangentNormal = 3 };
+    enum class Semantic : std::uint8_t {
+        Mask = 0,
+        LinearColor = 1,
+        SrgbColor = 2,
+        TangentNormal = 3
+    };
     /** @brief Sampling rule for out-of-image texels, including partial pages. */
-    enum class AddressMode : std::uint8_t { Clamp = 0, Repeat = 1 };
+    enum class AddressMode : std::uint8_t {
+        Clamp = 0,
+        Repeat = 1
+    };
     /** @brief Either retain just level zero or halve each dimension down to one texel. */
-    enum class MipPolicy : std::uint8_t { BaseOnly = 0, FullChain = 1 };
+    enum class MipPolicy : std::uint8_t {
+        BaseOnly = 0,
+        FullChain = 1
+    };
     /** @brief Explicit page encoding request, never substituted by the importer. */
-    enum class Compression : std::uint8_t { Raw, Lossless };
+    enum class Compression : std::uint8_t {
+        Raw,
+        Lossless
+    };
 
     /** @brief Authored settings independent of the host and the selected platform. */
     struct ImportSettings final {

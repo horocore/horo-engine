@@ -74,11 +74,14 @@ namespace Horo::Tests::VoiceRenderFixture {
             const auto segment = IdOf<AdaptiveMusicSegmentId>(7);
             const auto stem = IdOf<AdaptiveMusicStemId>(6);
             const auto clip = AudioClipId::Create(SavedAsset(9)).Value();
-            AdaptiveMusicDefinition definition{AdaptiveMusicDefinitionId::Create(SavedAsset(8)).Value(), 2, entry,
-                                               {{entry, segment}}, {{segment, {{stem, clip, 0, 100}}}}};
+            AdaptiveMusicDefinition definition{AdaptiveMusicDefinitionId::Create(SavedAsset(8)).Value(),
+                                               2,
+                                               entry,
+                                               {{entry, segment}},
+                                               {{segment, {{stem, clip, 0, 100}}}}};
             AdaptiveMusicMedia media{segment, 10, AdaptiveMusicMarker{9, 20}};
-            REQUIRE(CaptureAdaptiveMusic(definition, entry, media, 120, {}, AdaptiveMusicResumePolicy::Exact,
-                                         state.music.emplace()) == AdaptiveMusicCheckpointStatus::Captured);
+            REQUIRE(CaptureAdaptiveMusic(definition, entry, media, 120, {}, AdaptiveMusicResumePolicy::Exact, state.music.emplace()) ==
+                    AdaptiveMusicCheckpointStatus::Captured);
             AudioRestoreSession session;
             REQUIRE(session.Prepare(state) == Status::Waiting);
             ++definition.revision;
@@ -123,7 +126,9 @@ namespace Horo::Tests::VoiceRenderFixture {
             const auto live = rig.frontend->Snapshot();
             AudioAmbienceBinding binding{state.ambience[0], rig.registry->Snapshot(live.voice).Value()};
             AudioRestoreReadiness evidence{std::span{state.snapshots}.first(2), {}, live.device};
-            const auto start = [&] { return session.SubmitAmbience(*rig.frontend, binding, evidence); };
+            const auto start = [&] {
+                return session.SubmitAmbience(*rig.frontend, binding, evidence);
+            };
             CHECK(start().status == Status::Waiting);
             rig.Activate();
             evidence.applied = evidence.applied.first(1);

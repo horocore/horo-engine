@@ -1,28 +1,28 @@
 #include "../../support/OwnedTestDirectory.h"
+#include "EditorPlayState.h"
 #include "Horo/AI/EnvironmentQuerySchema.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/GuiScreen.h"
 #include "Horo/Editor/SourceDocumentService.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/language/LanguageResult.h"
-#include "editor/widgets/accessibility/EditorControlMetadata.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayout.h"
-#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
-#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
-#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
-#include "EditorPlayState.h"
-#include "Horo/Editor/WorkspaceDocumentTab.h"
-#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryChannelChoice.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
+#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
+#include "editor/widgets/accessibility/EditorControlMetadata.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "support/DecisionGraphCompilerTestSupport.h"
 
@@ -270,9 +270,13 @@ TEST_CASE("Workspace document strip retains long source identities and exposes n
     const auto source = documents.Open(preview.Value().identity, directory.Path() / "preview.horo_script");
     REQUIRE(source.HasValue());
     model.Source().documents.push_back(source.Value());
-    model.Source().diagnostics.emplace(preview.Value().identity.instance, std::make_shared<const Language::LanguageResult>(
-        Language::LanguageResult{.context = {.source = source.Value()}, .payload = Language::LanguageDiagnostics{
-            {{.span = {0, 1}, .severity = Language::LanguageSeverity::Error, .message = "Example script diagnostic"}}}}));
+    model.Source().diagnostics.emplace(preview.Value().identity.instance,
+                                       std::make_shared<const Language::LanguageResult>(
+                                           Language::LanguageResult{.context = {.source = source.Value()},
+                                                                    .payload = Language::LanguageDiagnostics{
+                                                                        {{.span = {0, 1},
+                                                                          .severity = Language::LanguageSeverity::Error,
+                                                                          .message = "Example script diagnostic"}}}}));
     for (int index = 0; index < 8; ++index) {
         const auto path = "source/" + std::to_string(index) + "/LongLocalizedSourceDocumentName.cpp";
         REQUIRE(host.OpenDocument({DocumentKind::Source, SourceDocumentId::Parse(path).Value()}).HasValue());
@@ -301,7 +305,9 @@ TEST_CASE("Workspace document strip retains long source identities and exposes n
     REQUIRE(metadata.status == Detail::EditorControlMetadataStatus::Complete);
     const auto bounds = [&](const char *key) {
         const auto &label = fixture.localization.Get("editor", key);
-        const auto control = std::ranges::find_if(metadata.controls, [&](const auto &entry) { return metadata.Text(entry.name) == label; });
+        const auto control = std::ranges::find_if(metadata.controls, [&](const auto &entry) {
+            return metadata.Text(entry.name) == label;
+        });
         REQUIRE(control != metadata.controls.end());
         return control->bounds;
     };
@@ -346,21 +352,18 @@ TEST_CASE("Environment Query channel picker exposes its name and preserves a ret
     model.physicsQueryChannels.emplace_back(available, "Line of sight");
     const AI::QueryPointLattice lattice{.stepMillimeters = 750, .outerSteps = 2};
     const auto visibility = AI::QueryStageId::Create(12).Value();
-    const auto query = AI::EnvironmentQueryAsset::Capture({.id = AI::QueryId::Create(9).Value(),
-                                                           .displayName = "Local points",
-                                                           .result = {.id = AI::QueryResultSchemaId::Create(11).Value(),
-                                                                      .itemType = AI::QueryItemTypeId::Create(4).Value()},
-                                                           .stages = {{.id = visibility,
-                                                                       .kind = AI::QueryStageKind::Unknown,
-                                                                       .displayName = "Visibility",
-                                                                       .unknownTypeId = 13}}});
+    const auto query = AI::EnvironmentQueryAsset::Capture(
+        {.id = AI::QueryId::Create(9).Value(),
+         .displayName = "Local points",
+         .result = {.id = AI::QueryResultSchemaId::Create(11).Value(), .itemType = AI::QueryItemTypeId::Create(4).Value()},
+         .stages = {{.id = visibility, .kind = AI::QueryStageKind::Unknown, .displayName = "Visibility", .unknownTypeId = 13}}});
     REQUIRE(query.HasValue());
     AI::BuiltinPointQuerySettings settings{.lattice = lattice, .maximumResults = 25};
     settings.visibility.emplace(visibility, retired.Bytes());
     model.Ai().environmentQueryDocuments.push_back({.identity = opened.Value().identity,
-                                               .asset = asset,
-                                               .query = std::make_shared<const AI::EnvironmentQueryAsset>(query.Value()),
-                                               .settings = settings});
+                                                    .asset = asset,
+                                                    .query = std::make_shared<const AI::EnvironmentQueryAsset>(query.Value()),
+                                                    .settings = settings});
     Horo::Editor::Detail::EditorControlMetadataCapture capture;
     REQUIRE(capture.Bind(ImGui::GetCurrentContext()));
     const auto draw = [&] {
@@ -373,7 +376,9 @@ TEST_CASE("Environment Query channel picker exposes its name and preserves a ret
     const auto control = [&](const std::string_view name) {
         const auto frame = capture.Frame();
         REQUIRE(frame.status == Horo::Editor::Detail::EditorControlMetadataStatus::Complete);
-        const auto item = std::ranges::find_if(frame.controls, [&](const auto &entry) { return frame.Text(entry.name) == name; });
+        const auto item = std::ranges::find_if(frame.controls, [&](const auto &entry) {
+            return frame.Text(entry.name) == name;
+        });
         REQUIRE(item != frame.controls.end());
         return *item;
     };

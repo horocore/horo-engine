@@ -27,8 +27,8 @@ namespace Horo::Audio {
         /** @brief Check the shared timeline contract. @return True for a coherent scope, clock and transport generation. */
         [[nodiscard]] bool IsValid() const noexcept {
             return transport.IsValid() && transport.owner == scope.owner && scope.scene.IsValid() && scope.scene.owner == scope.owner &&
-                   definitionRevision != 0 && scope.epoch != 0 && clockGeneration != 0 && discontinuityRevision != 0 &&
-                   sampleRate != 0 && sampleRate <= MaximumAudioSampleRate;
+                   definitionRevision != 0 && scope.epoch != 0 && clockGeneration != 0 && discontinuityRevision != 0 && sampleRate != 0 &&
+                   sampleRate <= MaximumAudioSampleRate;
         }
     };
 
@@ -112,6 +112,7 @@ namespace Horo::Audio {
     public:
         /** @brief Bind one immutable transport epoch. @param timeline Admitted definition and sample identity. */
         explicit AudioMusicTransitionScheduler(const AudioMusicTimeline &timeline) noexcept : timeline_(timeline) {}
+
         AudioMusicTransitionScheduler(const AudioMusicTransitionScheduler &) = delete;
         AudioMusicTransitionScheduler &operator=(const AudioMusicTransitionScheduler &) = delete;
 

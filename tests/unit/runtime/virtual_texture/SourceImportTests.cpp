@@ -57,36 +57,76 @@ namespace Horo::VirtualTexture {
 
     TEST_CASE("Virtual texture import refuses incompatible profiles and encodings", "[vtx][import]") {
         Source source;
-        SECTION("another target") { source.request.target = AssetCookTargetId::Parse("windows-x64").Value(); }
-        SECTION("unconfigured profile") { source.profile.maxSourceBytes = 0; }
-        SECTION("unknown schema") { ++source.request.settings.version; }
-        SECTION("non power of two") { source.request.settings.pageSize = 127; }
-        SECTION("zero edge") { source.request.settings.pageSize = 0; }
-        SECTION("oversized border") { source.request.settings.border = 65; }
-        SECTION("unknown mip policy") { source.request.settings.mips = static_cast<MipPolicy>(255); }
-        SECTION("unknown addressing") { source.request.settings.address = static_cast<AddressMode>(255); }
-        SECTION("unknown encoding") { source.request.settings.compression = static_cast<Compression>(255); }
-        SECTION("no implicit fallback") { source.request.settings.compression = Compression::Lossless; }
+        SECTION("another target") {
+            source.request.target = AssetCookTargetId::Parse("windows-x64").Value();
+        }
+        SECTION("unconfigured profile") {
+            source.profile.maxSourceBytes = 0;
+        }
+        SECTION("unknown schema") {
+            ++source.request.settings.version;
+        }
+        SECTION("non power of two") {
+            source.request.settings.pageSize = 127;
+        }
+        SECTION("zero edge") {
+            source.request.settings.pageSize = 0;
+        }
+        SECTION("oversized border") {
+            source.request.settings.border = 65;
+        }
+        SECTION("unknown mip policy") {
+            source.request.settings.mips = static_cast<MipPolicy>(255);
+        }
+        SECTION("unknown addressing") {
+            source.request.settings.address = static_cast<AddressMode>(255);
+        }
+        SECTION("unknown encoding") {
+            source.request.settings.compression = static_cast<Compression>(255);
+        }
+        SECTION("no implicit fallback") {
+            source.request.settings.compression = Compression::Lossless;
+        }
         source.Reject(ImportErrors::Unsupported);
     }
 
     TEST_CASE("Virtual texture import rejects malformed or ambiguous decoded source", "[vtx][import]") {
         Source source;
-        SECTION("invalid asset") { source.request.asset = {}; }
-        SECTION("missing revision") { source.request.sourceRevision = 0; }
-        SECTION("empty image") { source.request.height = 0; }
-        SECTION("missing bytes") { source.request.pixels = source.request.pixels.subspan(1); }
-        SECTION("trailing bytes") { --source.request.width; }
-        SECTION("unknown format") { source.request.format = static_cast<PixelFormat>(255); }
-        SECTION("unknown semantic") { source.request.settings.semantic = static_cast<Semantic>(255); }
-        SECTION("mask in color image") { source.request.settings.semantic = Semantic::Mask; }
+        SECTION("invalid asset") {
+            source.request.asset = {};
+        }
+        SECTION("missing revision") {
+            source.request.sourceRevision = 0;
+        }
+        SECTION("empty image") {
+            source.request.height = 0;
+        }
+        SECTION("missing bytes") {
+            source.request.pixels = source.request.pixels.subspan(1);
+        }
+        SECTION("trailing bytes") {
+            --source.request.width;
+        }
+        SECTION("unknown format") {
+            source.request.format = static_cast<PixelFormat>(255);
+        }
+        SECTION("unknown semantic") {
+            source.request.settings.semantic = static_cast<Semantic>(255);
+        }
+        SECTION("mask in color image") {
+            source.request.settings.semantic = Semantic::Mask;
+        }
         source.Reject(ImportErrors::InvalidSource);
     }
 
     TEST_CASE("Virtual texture import checks dimensions and byte products before accessing pixels", "[vtx][import]") {
         Source source;
-        SECTION("maximum extent") { --source.profile.maxDimension; }
-        SECTION("byte ceiling") { --source.profile.maxSourceBytes; }
+        SECTION("maximum extent") {
+            --source.profile.maxDimension;
+        }
+        SECTION("byte ceiling") {
+            --source.profile.maxSourceBytes;
+        }
         SECTION("channel multiplication would wrap") {
             source.profile.maxDimension = std::numeric_limits<std::uint32_t>::max();
             source.profile.maxSourceBytes = std::numeric_limits<std::uint64_t>::max();
@@ -115,8 +155,7 @@ namespace Horo::VirtualTexture {
                                     TextureTier::Atlas};
         const auto bytes = SerializeTextureReference(slot);
         REQUIRE(bytes.HasValue());
-        constexpr SerializedTextureReference expected{'V', 'T', 'R', '1', 1, 0, 0, 0, 0, 0, 0, 0,
-                                                       0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1};
+        constexpr SerializedTextureReference expected{'V', 'T', 'R', '1', 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1};
         CHECK(bytes.Value() == expected);
         const auto decoded = DeserializeTextureReference(expected);
         REQUIRE(decoded.HasValue());
@@ -157,21 +196,42 @@ namespace Horo::VirtualTexture {
     TEST_CASE("Virtual texture references require the exact authoring source and independent tier", "[vtx][reference]") {
         Source source;
         const ImportRequest *resolved = &source.request;
-        TextureReference slot{source.request.asset, Semantic::LinearColor, AddressMode::Clamp, MipPolicy::FullChain,
-                              TextureTier::Sparse};
+        TextureReference slot{source.request.asset, Semantic::LinearColor, AddressMode::Clamp, MipPolicy::FullChain, TextureTier::Sparse};
         auto tier = TextureTier::Sparse;
         REQUIRE(ResolveTextureReference(slot, resolved, 3, source.profile, tier).HasValue());
-        SECTION("missing") { resolved = nullptr; }
-        SECTION("wrong identity") { source.request.asset = Assets::AssetId::FromBytes({9}); }
-        SECTION("different addressing") { slot.address = AddressMode::Repeat; }
-        SECTION("different mip chain") { slot.mips = MipPolicy::BaseOnly; }
-        SECTION("incompatible color space") { slot.semantic = Semantic::SrgbColor; }
-        SECTION("unavailable") { tier = TextureTier::Unavailable; }
-        SECTION("atlas cannot authorize sparse") { tier = TextureTier::Atlas; }
-        SECTION("sparse cannot authorize atlas") { slot.required = TextureTier::Atlas; }
-        SECTION("source superseded") { ++source.request.sourceRevision; }
-        SECTION("profile superseded") { ++source.profile.revision; }
-        SECTION("profile capacity") { --source.profile.maxPages; }
+        SECTION("missing") {
+            resolved = nullptr;
+        }
+        SECTION("wrong identity") {
+            source.request.asset = Assets::AssetId::FromBytes({9});
+        }
+        SECTION("different addressing") {
+            slot.address = AddressMode::Repeat;
+        }
+        SECTION("different mip chain") {
+            slot.mips = MipPolicy::BaseOnly;
+        }
+        SECTION("incompatible color space") {
+            slot.semantic = Semantic::SrgbColor;
+        }
+        SECTION("unavailable") {
+            tier = TextureTier::Unavailable;
+        }
+        SECTION("atlas cannot authorize sparse") {
+            tier = TextureTier::Atlas;
+        }
+        SECTION("sparse cannot authorize atlas") {
+            slot.required = TextureTier::Atlas;
+        }
+        SECTION("source superseded") {
+            ++source.request.sourceRevision;
+        }
+        SECTION("profile superseded") {
+            ++source.profile.revision;
+        }
+        SECTION("profile capacity") {
+            --source.profile.maxPages;
+        }
         const auto result = ResolveTextureReference(slot, resolved, 3, source.profile, tier);
         REQUIRE(result.HasError());
         CHECK(result.ErrorValue().message.find(slot.asset.ToString()) != std::string::npos);

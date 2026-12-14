@@ -111,7 +111,7 @@ namespace Horo::XR::RuntimeInternal {
         XRFakeRuntimeHostComposition host{&children};
         auto evidence = Capabilities();
         const auto admitted = NegotiateXRFeatures(evidence, evidence.System(), evidence.Revision(),
-                                                   {.profile = XRFeatureProfile::Projection1_0, .requestedLimits = {2, 8, 1, 5}});
+                                                  {.profile = XRFeatureProfile::Projection1_0, .requestedLimits = {2, 8, 1, 5}});
         REQUIRE(admitted.plan);
         auto plan = *admitted.plan;
         const auto wider = Plan(evidence, false);
@@ -122,8 +122,8 @@ namespace Horo::XR::RuntimeInternal {
         }
         SECTION("the caller stages a new capability generation") {
             XRCapabilityDescriptor descriptor{.system = evidence.System(),
-                                               .revision = Value<XRCapabilityRevision>(2),
-                                               .limits = evidence.Limits()};
+                                              .revision = Value<XRCapabilityRevision>(2),
+                                              .limits = evidence.Limits()};
             descriptor.states.fill(XRCapabilityState::Available);
             children.callback = [&, next = XRCapabilitySnapshot::Create(descriptor).Value()](const XRSessionId &) {
                 evidence = next;
@@ -266,8 +266,8 @@ namespace Horo::XR::RuntimeInternal {
         auto changed = prior.capabilities;
         changed.values[static_cast<std::size_t>(XRTrackedDeviceCapability::PalmPose)] = false;
         CHECK(ErrorIs(host.ObserveDevice(session, prior.role, XRTrackedDeviceState::Disconnected, changed), XRErrors::IdentityStale));
-        const auto unknown = host.ObserveDevice(session, XRTrackedDeviceRole::RightHand, XRTrackedDeviceState::Disconnected,
-                                                prior.capabilities);
+        const auto unknown =
+            host.ObserveDevice(session, XRTrackedDeviceRole::RightHand, XRTrackedDeviceState::Disconnected, prior.capabilities);
         CHECK(ErrorIs(unknown, XRErrors::IdentityStale));
         REQUIRE(host.Devices().size() == 1);
         CHECK(host.Devices().front().id == prior.id);

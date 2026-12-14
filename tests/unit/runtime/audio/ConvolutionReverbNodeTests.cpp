@@ -28,8 +28,7 @@ namespace Horo::Audio {
             std::array<AudioDSPParameterValue, 1> parameters{{{AudioParameterId::Create(1).Value(), 1, 1, 0}}};
             AudioDSPProcessContext context{inputs, outputs, parameters, state, scratch, Frames};
 
-            explicit Fixture(const std::span<const float> response = Impulse)
-                : node(format, {48'000, response}, Frames, 1'000'000) {
+            explicit Fixture(const std::span<const float> response = Impulse) : node(format, {48'000, response}, Frames, 1'000'000) {
                 REQUIRE(node.Prepare({Frames, state, scratch}).HasValue());
             }
 
@@ -87,7 +86,9 @@ namespace Horo::Audio {
             CHECK(f.output[Frames] == 0.25F);
             CHECK(f.output[Frames + 1] == -0.125F);
             REQUIRE(f.Run(Frames).status == Status::Processed);
-            CHECK(std::ranges::all_of(f.output, [](float value) { return value == 0 && !std::signbit(value); }));
+            CHECK(std::ranges::all_of(f.output, [](float value) {
+                return value == 0 && !std::signbit(value);
+            }));
         }
 
         TEST_CASE("Maximum FIR matches direct convolution under irregular block partitions", "[audio][dsp][fir]") {
@@ -155,13 +156,27 @@ namespace Horo::Audio {
             f.input.fill(0);
             f.output.fill(7);
             const auto previous = f.context;
-            SECTION("same signal plane") { f.destinations[0] = f.sources[1]; }
-            SECTION("state in input") { f.sources[0] = reinterpret_cast<float *>(f.state.data()); }
-            SECTION("scratch in output") { f.destinations[0] = reinterpret_cast<float *>(f.scratch.data()); }
-            SECTION("overlapping history and scratch") { f.context.scratchStorage = f.state; }
-            SECTION("foreign prepared history") { f.context.stateStorage = std::span{f.state}.subspan(64); }
-            SECTION("short scratch") { f.context.scratchStorage = std::span{f.scratch}.first(f.node.Descriptor().memory.scratchBytes - 1); }
-            SECTION("missing input port") { f.context.inputs = {}; }
+            SECTION("same signal plane") {
+                f.destinations[0] = f.sources[1];
+            }
+            SECTION("state in input") {
+                f.sources[0] = reinterpret_cast<float *>(f.state.data());
+            }
+            SECTION("scratch in output") {
+                f.destinations[0] = reinterpret_cast<float *>(f.scratch.data());
+            }
+            SECTION("overlapping history and scratch") {
+                f.context.scratchStorage = f.state;
+            }
+            SECTION("foreign prepared history") {
+                f.context.stateStorage = std::span{f.state}.subspan(64);
+            }
+            SECTION("short scratch") {
+                f.context.scratchStorage = std::span{f.scratch}.first(f.node.Descriptor().memory.scratchBytes - 1);
+            }
+            SECTION("missing input port") {
+                f.context.inputs = {};
+            }
             CHECK(f.Run(1).status == Status::Rejected);
             CHECK(f.output[0] == 7);
             f.context = previous;

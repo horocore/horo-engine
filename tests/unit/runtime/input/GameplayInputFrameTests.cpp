@@ -381,8 +381,7 @@ namespace {
         REQUIRE(builder.Consume(8) == GameplayInputFrame{.tick = 8});
     }
 
-    TEST_CASE("Reversed input time withdraws queued repeats while admitting new gameplay edges",
-              "[unit][runtime][input][accessibility]") {
+    TEST_CASE("Reversed input time withdraws queued repeats while admitting new gameplay edges", "[unit][runtime][input][accessibility]") {
         InputService input;
         const InputContextId play{"play"};
         auto jump = KeyBinding(Key::Space);
@@ -578,9 +577,10 @@ namespace {
         const InputContextId play{"play"};
         auto interact = KeyBinding(Key::K);
         interact.accessibility.digital = {.repeat = true, .repeatDelayMicroseconds = 10};
-        REQUIRE(router.SetActionMap({{ActionId{"move"}, ActionValueType::Axis2D, play, true, {KeyBinding(Key::W, 1.0F, 1)}},
-                                     {ActionId{"jump"}, ActionValueType::Digital, play, true, {KeyBinding(Key::Space)}},
-                                     {ActionId{"interact"}, ActionValueType::Digital, play, true, {interact}}})
+        REQUIRE(router
+                    .SetActionMap({{ActionId{"move"}, ActionValueType::Axis2D, play, true, {KeyBinding(Key::W, 1.0F, 1)}},
+                                   {ActionId{"jump"}, ActionValueType::Digital, play, true, {KeyBinding(Key::Space)}},
+                                   {ActionId{"interact"}, ActionValueType::Digital, play, true, {interact}}})
                     .HasValue());
         auto gameplay = router.PushContext(play, InputContextKind::Gameplay);
         GameplayInputFrameBuilder builder{ActionId{"move"}, {}, ActionId{"jump"}, ActionId{"interact"}};

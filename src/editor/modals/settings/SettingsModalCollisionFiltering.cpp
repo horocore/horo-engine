@@ -1,5 +1,5 @@
-#include "SettingsModalCollisionInternal.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "SettingsModalCollisionInternal.h"
 
 #include <algorithm>
 #include <array>

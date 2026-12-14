@@ -10,8 +10,7 @@
 
 namespace Horo::Editor {
     /** @copydoc GlobalDockPanel::GlobalDockPanel(std::string_view) */
-    GlobalDockPanel::GlobalDockPanel(const std::string_view initialPaneId)
-        : IWorkspacePanel(kTextScope), activePaneId_{initialPaneId} {}
+    GlobalDockPanel::GlobalDockPanel(const std::string_view initialPaneId) : IWorkspacePanel(kTextScope), activePaneId_{initialPaneId} {}
 
     bool GlobalDockPanel::RegisterPane(std::unique_ptr<IGlobalDockPane> pane) {
         if (attached_ || pane == nullptr || pane->Id().empty())
@@ -32,7 +31,9 @@ namespace Horo::Editor {
 
     /** @copydoc GlobalDockPanel::FindPane */
     IGlobalDockPane *GlobalDockPanel::FindPane(const std::string_view paneId) {
-        const auto match = std::ranges::find_if(panes_, [paneId](const auto &pane) { return pane->Id() == paneId; });
+        const auto match = std::ranges::find_if(panes_, [paneId](const auto &pane) {
+            return pane->Id() == paneId;
+        });
         return match == panes_.end() ? nullptr : match->get();
     }
 

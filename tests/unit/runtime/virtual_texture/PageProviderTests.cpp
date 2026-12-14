@@ -13,28 +13,42 @@
 
 namespace Horo::VirtualTexture {
     using Tests::ProviderFixture;
+
     TEST_CASE("An unconfigured texture profile fails before any publication access or replacement reservation",
               "[vtx][qualification][admission]") {
         struct EmptyPublication final : Assets::IAssetProvider {
             mutable unsigned accesses{};
+
             Result<bool> Exists(Assets::AssetId, const CancellationToken &) const override {
                 ++accesses;
                 return Result<bool>::Success(false);
             }
+
             Result<std::vector<std::uint8_t>> Load(Assets::AssetId, const CancellationToken &) const override {
                 ++accesses;
                 return Result<std::vector<std::uint8_t>>::Failure(MakeError(PageReadErrors::Missing));
             }
         } empty;
+
         ProviderFixture fixture;
         auto request = fixture.Selection();
         auto limits = fixture.limits;
         const ErrorCodeDescriptor *expected = &ImportErrors::Unsupported;
-        SECTION("no target") { request.profile.target = {}; }
-        SECTION("no revision") { request.profile.revision = 0; }
-        SECTION("missing dimension") { request.profile.maxDimension = 0; }
-        SECTION("missing source budget") { request.profile.maxSourceBytes = 0; }
-        SECTION("missing page budget") { request.profile.maxPages = 0; }
+        SECTION("no target") {
+            request.profile.target = {};
+        }
+        SECTION("no revision") {
+            request.profile.revision = 0;
+        }
+        SECTION("missing dimension") {
+            request.profile.maxDimension = 0;
+        }
+        SECTION("missing source budget") {
+            request.profile.maxSourceBytes = 0;
+        }
+        SECTION("missing page budget") {
+            request.profile.maxPages = 0;
+        }
         SECTION("no pack capacity") {
             request.limits.maximumAssets = 1;
             expected = &ImportErrors::Capacity;
@@ -60,7 +74,6 @@ namespace Horo::VirtualTexture {
         slot.Shutdown();
         CHECK(slot.Drained());
     }
-
 
     TEST_CASE("An owned page read decodes the exact range and echoes the worker identity", "[vtx][provider]") {
         ProviderFixture fixture;
@@ -110,11 +123,21 @@ namespace Horo::VirtualTexture {
         ProviderFixture fixture;
         const auto provider = fixture.Create();
         auto request = fixture.request;
-        SECTION("other generation") { request.generation = {}; }
-        SECTION("zero operation") { request.operation = 0; }
-        SECTION("no such column") { ++request.page.x; }
-        SECTION("no such level") { request.page.mip = 8; }
-        SECTION("result one byte too large") { --request.maximumResultBytes; }
+        SECTION("other generation") {
+            request.generation = {};
+        }
+        SECTION("zero operation") {
+            request.operation = 0;
+        }
+        SECTION("no such column") {
+            ++request.page.x;
+        }
+        SECTION("no such level") {
+            request.page.mip = 8;
+        }
+        SECTION("result one byte too large") {
+            --request.maximumResultBytes;
+        }
         REQUIRE(provider->BeginRead(request).HasError());
         CHECK(provider->BeginRead(fixture.request).HasValue());
     }
@@ -171,6 +194,7 @@ namespace Horo::VirtualTexture {
 
     TEST_CASE("Cold and warm admission preserve publication failures and late cancellation", "[vtx][provider][publication-error]") {
         ProviderFixture fixture;
+
         struct FailingPublication final : Assets::IAssetProvider {
             Assets::MemoryAssetProvider source;
             mutable CancellationSource stop;
@@ -195,6 +219,7 @@ namespace Horo::VirtualTexture {
                 return loaded;
             }
         } publication;
+
         fixture.Publish(publication.source);
         const auto missing = fixture.generation->packs.back().id;
         publication.source.Remove(missing);
@@ -204,8 +229,12 @@ namespace Horo::VirtualTexture {
                         : PageProvider::Create(publication, fixture.generation, fixture.limits, publication.stop.Token());
         };
         bool cold{};
-        SECTION("cold open") { cold = true; }
-        SECTION("warm comparison") { cold = false; }
+        SECTION("cold open") {
+            cold = true;
+        }
+        SECTION("warm comparison") {
+            cold = false;
+        }
         const auto unavailable = open(cold);
         REQUIRE(unavailable.HasError());
         CHECK(unavailable.ErrorValue().code.Value() == PageReadErrors::Unavailable.code.Value());
@@ -357,16 +386,36 @@ namespace Horo::VirtualTexture {
         auto request = fixture.Selection();
         auto &limits = fixture.limits;
         REQUIRE(PageProvider::Open(published, request, limits).HasValue());
-        SECTION("one byte over total") { --request.maximumGenerationBytes; }
-        SECTION("root too large") { request.limits.maximumArtifactBytes = fixture.generation->manifest.envelope.size() - 1; }
-        SECTION("missing asset slot") { --request.limits.maximumAssets; }
-        SECTION("page result too large") { --limits.maximumPageBytes; }
-        SECTION("different generation") { request.generation.bytes.back() ^= 1; }
-        SECTION("different dependency closure") { request.dependencyFingerprint.bytes.front() ^= 1; }
-        SECTION("profile replacement") { ++request.profile.revision; }
-        SECTION("same revision with changed limits") { ++request.profile.maxPages; }
-        SECTION("different target") { request.profile.target = AssetCookTargetId::Parse("headless-null").Value(); }
-        SECTION("missing last pack") { published.Remove(fixture.generation->packs.back().id); }
+        SECTION("one byte over total") {
+            --request.maximumGenerationBytes;
+        }
+        SECTION("root too large") {
+            request.limits.maximumArtifactBytes = fixture.generation->manifest.envelope.size() - 1;
+        }
+        SECTION("missing asset slot") {
+            --request.limits.maximumAssets;
+        }
+        SECTION("page result too large") {
+            --limits.maximumPageBytes;
+        }
+        SECTION("different generation") {
+            request.generation.bytes.back() ^= 1;
+        }
+        SECTION("different dependency closure") {
+            request.dependencyFingerprint.bytes.front() ^= 1;
+        }
+        SECTION("profile replacement") {
+            ++request.profile.revision;
+        }
+        SECTION("same revision with changed limits") {
+            ++request.profile.maxPages;
+        }
+        SECTION("different target") {
+            request.profile.target = AssetCookTargetId::Parse("headless-null").Value();
+        }
+        SECTION("missing last pack") {
+            published.Remove(fixture.generation->packs.back().id);
+        }
         SECTION("late replacement") {
             const auto &pack = fixture.generation->packs.back();
             auto bytes = pack.envelope;
@@ -390,28 +439,72 @@ namespace Horo::VirtualTexture {
         constexpr std::size_t range = 100;
         const auto first = header + pack * fixture.generation->packs.size();
         REQUIRE(payload.size() == first + range * fixture.generation->pages.size());
-        SECTION("truncated prefix") { payload.resize(header - 1); }
-        SECTION("trailing data") { payload.push_back(1); }
-        SECTION("wrong magic") { payload[0] ^= 1; }
-        SECTION("future version") { ++payload[8]; }
-        SECTION("semantic with valid low byte") { payload[29] = 1; }
-        SECTION("unsupported codec") { payload[40] = 0; }
-        SECTION("zero pack grouping") { payload[44] = 0; }
-        SECTION("wrong page size") { ++payload[64]; }
-        SECTION("oversized pack count") { payload[79] = 255; }
-        SECTION("oversized page count") { payload[87] = 255; }
-        SECTION("changed recipe") { payload[88] ^= 1; }
-        SECTION("unexpected pack identity") { payload[header] ^= 1; }
-        SECTION("wrong pack key") { payload[header + 16] ^= 1; }
-        SECTION("wrong pack digest") { payload[header + 48] ^= 1; }
-        SECTION("wrong pack length") { ++payload[header + 80]; }
-        SECTION("duplicate page") { payload[first + range + 4] = 0; }
-        SECTION("wrong ordinal") { ++payload[first + 12]; }
-        SECTION("gap") { ++payload[first + 20]; }
-        SECTION("overflowing stored range") { payload[first + 35] = 255; }
-        SECTION("incorrect stored digest") { payload[first + 36] ^= 1; }
-        SECTION("incorrect last decoded digest") { payload.back() ^= 1; }
-        SECTION("incorrect root key") { root.cacheKeyDigest.bytes.front() ^= 1; }
+        SECTION("truncated prefix") {
+            payload.resize(header - 1);
+        }
+        SECTION("trailing data") {
+            payload.push_back(1);
+        }
+        SECTION("wrong magic") {
+            payload[0] ^= 1;
+        }
+        SECTION("future version") {
+            ++payload[8];
+        }
+        SECTION("semantic with valid low byte") {
+            payload[29] = 1;
+        }
+        SECTION("unsupported codec") {
+            payload[40] = 0;
+        }
+        SECTION("zero pack grouping") {
+            payload[44] = 0;
+        }
+        SECTION("wrong page size") {
+            ++payload[64];
+        }
+        SECTION("oversized pack count") {
+            payload[79] = 255;
+        }
+        SECTION("oversized page count") {
+            payload[87] = 255;
+        }
+        SECTION("changed recipe") {
+            payload[88] ^= 1;
+        }
+        SECTION("unexpected pack identity") {
+            payload[header] ^= 1;
+        }
+        SECTION("wrong pack key") {
+            payload[header + 16] ^= 1;
+        }
+        SECTION("wrong pack digest") {
+            payload[header + 48] ^= 1;
+        }
+        SECTION("wrong pack length") {
+            ++payload[header + 80];
+        }
+        SECTION("duplicate page") {
+            payload[first + range + 4] = 0;
+        }
+        SECTION("wrong ordinal") {
+            ++payload[first + 12];
+        }
+        SECTION("gap") {
+            ++payload[first + 20];
+        }
+        SECTION("overflowing stored range") {
+            payload[first + 35] = 255;
+        }
+        SECTION("incorrect stored digest") {
+            payload[first + 36] ^= 1;
+        }
+        SECTION("incorrect last decoded digest") {
+            payload.back() ^= 1;
+        }
+        SECTION("incorrect root key") {
+            root.cacheKeyDigest.bytes.front() ^= 1;
+        }
         root.payloadDigest = ComputeSha256(std::as_bytes(std::span{payload}));
         auto envelope = Assets::EncodeCookedArtifact(root);
         REQUIRE(envelope.HasValue());
@@ -427,9 +520,11 @@ namespace Horo::VirtualTexture {
             Assets::MemoryAssetProvider published;
             mutable CancellationSource stop;
             mutable std::size_t loads{};
+
             Result<bool> Exists(Assets::AssetId id, const CancellationToken &token) const override {
                 return published.Exists(id, token);
             }
+
             Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &token) const override {
                 auto bytes = published.Load(id, token);
                 if (++loads == 2)
@@ -437,6 +532,7 @@ namespace Horo::VirtualTexture {
                 return bytes;
             }
         } delayed;
+
         ProviderFixture fixture;
         fixture.Publish(delayed.published);
         const auto cancelled = PageProvider::Open(delayed, fixture.Selection(), fixture.limits, delayed.stop.Token());
@@ -462,7 +558,9 @@ namespace Horo::VirtualTexture {
         fixture.generation = CookPageGeneration(source, 3, fixture.profile, fixture.options, fixture.cache).Value();
         std::weak_ptr<const PageGeneration> owner = fixture.generation;
         std::shared_ptr<PageProvider> provider;
-        SECTION("sealed source") { provider = fixture.Create(); }
+        SECTION("sealed source") {
+            provider = fixture.Create();
+        }
         SECTION("reopened publication") {
             Assets::MemoryAssetProvider selection;
             fixture.Publish(selection);
@@ -504,13 +602,27 @@ namespace Horo::VirtualTexture {
         const auto provider = fixture.Create();
         TextureReference slot{fixture.source.asset, Semantic::Mask, AddressMode::Clamp, MipPolicy::FullChain, TextureTier::Sparse};
         auto tier = TextureTier::Sparse;
-        SECTION("unknown asset") { slot.asset = Assets::AssetId::FromBytes({99}); }
-        SECTION("wrong semantic") { slot.semantic = Semantic::LinearColor; }
-        SECTION("different addressing") { slot.address = AddressMode::Repeat; }
-        SECTION("different mips") { slot.mips = MipPolicy::BaseOnly; }
-        SECTION("unavailable") { tier = TextureTier::Unavailable; }
-        SECTION("unqualified sparse binding") { tier = TextureTier::Atlas; }
-        SECTION("matching unknown tier") { slot.required = tier = static_cast<TextureTier>(99); }
+        SECTION("unknown asset") {
+            slot.asset = Assets::AssetId::FromBytes({99});
+        }
+        SECTION("wrong semantic") {
+            slot.semantic = Semantic::LinearColor;
+        }
+        SECTION("different addressing") {
+            slot.address = AddressMode::Repeat;
+        }
+        SECTION("different mips") {
+            slot.mips = MipPolicy::BaseOnly;
+        }
+        SECTION("unavailable") {
+            tier = TextureTier::Unavailable;
+        }
+        SECTION("unqualified sparse binding") {
+            tier = TextureTier::Atlas;
+        }
+        SECTION("matching unknown tier") {
+            slot.required = tier = static_cast<TextureTier>(99);
+        }
         REQUIRE(provider->Describe(slot, tier).HasError());
         CHECK(provider->BeginRead(fixture.request).HasValue());
     }
@@ -553,13 +665,27 @@ namespace Horo::VirtualTexture {
         auto expected = fixture.request;
         auto result = provider->BeginRead(expected).Value().Complete().Value();
         REQUIRE(provider->Matches(expected, result));
-        SECTION("operation replaced") { ++expected.operation; }
-        SECTION("page replaced") { --expected.page.x; }
-        SECTION("limit changed") { ++expected.maximumResultBytes; }
-        SECTION("missing identity") { expected.generation = {}; }
-        SECTION("short result") { result.bytes.pop_back(); }
-        SECTION("oversized result") { result.bytes.push_back(std::byte{}); }
-        SECTION("retired") { provider->Shutdown(); }
+        SECTION("operation replaced") {
+            ++expected.operation;
+        }
+        SECTION("page replaced") {
+            --expected.page.x;
+        }
+        SECTION("limit changed") {
+            ++expected.maximumResultBytes;
+        }
+        SECTION("missing identity") {
+            expected.generation = {};
+        }
+        SECTION("short result") {
+            result.bytes.pop_back();
+        }
+        SECTION("oversized result") {
+            result.bytes.push_back(std::byte{});
+        }
+        SECTION("retired") {
+            provider->Shutdown();
+        }
         CHECK_FALSE(provider->Matches(expected, result));
     }
 
@@ -639,7 +765,9 @@ namespace Horo::VirtualTexture {
         const auto charge = request.maximumGenerationBytes;
         bool shortBudget{};
         SECTION("exact peak") {}
-        SECTION("one byte short") { shortBudget = true; }
+        SECTION("one byte short") {
+            shortBudget = true;
+        }
         PageProviderSlot slot{request.asset, fixture.limits, 2 * charge - static_cast<std::size_t>(shortBudget)};
         auto first = slot.Begin(request).Value();
         REQUIRE(first.Prepare(selected).HasValue());
@@ -683,7 +811,9 @@ namespace Horo::VirtualTexture {
         auto invalid = request;
         invalid.asset = Assets::AssetId::FromBytes({99});
         CHECK(slot.Begin(invalid).HasError());
-        { auto abandoned = slot.Begin(request).Value(); }
+        {
+            auto abandoned = slot.Begin(request).Value();
+        }
         auto update = slot.Begin(request).Value();
         SECTION("shutdown before preparation") {
             slot.Shutdown();
@@ -700,16 +830,17 @@ namespace Horo::VirtualTexture {
         CHECK_FALSE(slot.Current());
     }
 
-    TEST_CASE("Shutdown cancels an in-flight provider update even when the underlying load returns success",
-              "[vtx][provider][slot]") {
+    TEST_CASE("Shutdown cancels an in-flight provider update even when the underlying load returns success", "[vtx][provider][slot]") {
         struct Paused final : Assets::IAssetProvider {
             Assets::MemoryAssetProvider source;
             mutable std::barrier<> entered{2};
             mutable std::barrier<> release{2};
             mutable std::size_t reads{};
+
             Result<bool> Exists(Assets::AssetId id, const CancellationToken &stop) const override {
                 return source.Exists(id, stop);
             }
+
             Result<std::vector<std::uint8_t>> Load(Assets::AssetId id, const CancellationToken &) const override {
                 auto bytes = source.Load(id, {});
                 if (++reads == 1) {
@@ -719,6 +850,7 @@ namespace Horo::VirtualTexture {
                 return bytes;
             }
         } publication;
+
         ProviderFixture fixture;
         fixture.Publish(publication.source);
         PageProviderSlot slot{fixture.source.asset, fixture.limits, 65536};

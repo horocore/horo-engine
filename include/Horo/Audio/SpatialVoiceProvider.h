@@ -38,8 +38,8 @@ namespace Horo::Audio {
         SpatialVoiceCapability required{SpatialVoiceCapability::StereoPanning};
         AudioSpeakerPreset input{AudioSpeakerPreset::Mono};
         AudioSpeakerPreset output{AudioSpeakerPreset::Stereo};
-        AudioResamplerDescriptor conversion; /**< ClipToMix, Linear, unity initial pitch and speed. */
-        std::uint32_t requiredObjects{};      /**< Required native metadata slots. Core accepts zero. */
+        AudioResamplerDescriptor conversion;     /**< ClipToMix, Linear, unity initial pitch and speed. */
+        std::uint32_t requiredObjects{};         /**< Required native metadata slots. Core accepts zero. */
         std::uint32_t maximumLookAheadFrames{1}; /**< Latency limit in input frames. */
         std::uint64_t maximumStateBytes{std::numeric_limits<std::uint64_t>::max()};
     };
@@ -51,9 +51,9 @@ namespace Horo::Audio {
         bool fallback{}; /**< The requested optional provider was unavailable. Keep this evidence with the output generation. */
         AudioSpeakerPreset input{};
         AudioResamplerDescriptor conversion; /**< Admitted rates, channel count, quality and output frame limit. */
-        std::uint64_t stateBytes{};           /**< Processor and prepared payload, excluding allocator bookkeeping. */
-        std::uint32_t lookAheadFrames{};      /**< Input frames of latency. */
-        std::uint32_t tailPaddingFrames{};    /**< Upper bound on silent input frames during drain. */
+        std::uint64_t stateBytes{};          /**< Processor and prepared payload, excluding allocator bookkeeping. */
+        std::uint32_t lookAheadFrames{};     /**< Input frames of latency. */
+        std::uint32_t tailPaddingFrames{};   /**< Upper bound on silent input frames during drain. */
         static constexpr std::uint32_t Version = 1;
         static constexpr auto Capability = SpatialVoiceCapability::StereoPanning;
         static constexpr auto Output = AudioSpeakerPreset::Stereo;

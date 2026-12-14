@@ -1,6 +1,5 @@
 #include "Horo/Application/PrefabProjectSettings.h"
 #include "Horo/Assets/AssetRegistry.h"
-
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/ImmutableFileStorage.h"
 #include "PrefabSceneCookState.h"
@@ -176,9 +175,9 @@ namespace Horo::Application {
 
     /** @copydoc PrefabSceneCookHost::CookWithProjectLease */
     Result<Assets::AssetCookReport> PrefabSceneCookHost::CookWithProjectLease(
-        const PrefabSceneCookRequest &request, const Prefab::PrefabLimitProfile &limits, const Assets::AssetSourceIdentity &settingsIdentity,
-        const CancellationToken &cancellation, const Release::ReleaseExecutionPlan *releasePlan, PreparationDiagnostics &diagnostics,
-        Editor::ProjectMutationLease) {
+        const PrefabSceneCookRequest &request, const Prefab::PrefabLimitProfile &limits,
+        const Assets::AssetSourceIdentity &settingsIdentity, const CancellationToken &cancellation,
+        const Release::ReleaseExecutionPlan *releasePlan, PreparationDiagnostics &diagnostics, Editor::ProjectMutationLease) {
         if (const auto recovery = migrations_.InspectPendingRecovery(request.assets.sourceRoot);
             recovery.action != Editor::MigrationRecoveryAction::None)
             return Result<Assets::AssetCookReport>::Failure(recovery.diagnostic.value_or(MakeError(PrefabSceneCookErrors::Invalid)));

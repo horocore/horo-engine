@@ -11,10 +11,17 @@ namespace Horo::Audio {
 
         struct StatsFixture final {
             AudioRuntimeId owner{AudioRuntimeId::Create(29).Value()};
-            AudioMiddlewareStatsScope scope{AudioContributionId::Create(9).Value(), AudioMiddlewareModel::EventBridge,
-                                            {{owner, 3, 5}, 1, 7}, 12, 14};
+            AudioMiddlewareStatsScope scope{AudioContributionId::Create(9).Value(),
+                                            AudioMiddlewareModel::EventBridge,
+                                            {{owner, 3, 5}, 1, 7},
+                                            12,
+                                            14};
             AudioClockCorrelationSnapshot clock{{owner, 6, 2, 1, 96'000, 48'000, {11, 2'000'000'000}},
-                                                 13, 9, 3'000'000'000, 2'000'000'000, 4'000'000'000};
+                                                13,
+                                                9,
+                                                3'000'000'000,
+                                                2'000'000'000,
+                                                4'000'000'000};
             AudioMiddlewareStatsBridge bridge{scope};
             AudioMiddlewareStatsSnapshot observation{};
             AudioMiddlewareStatsReport report{};
@@ -58,11 +65,12 @@ namespace Horo::Audio {
         REQUIRE_FALSE(f.report.correlation);
     }
 
-    TEST_CASE("Middleware rejects foreign generations and malformed measurements without consuming a revision", "[audio][middleware][stats]") {
+    TEST_CASE("Middleware rejects foreign generations and malformed measurements without consuming a revision",
+              "[audio][middleware][stats]") {
         StatsFixture f;
         auto &s = f.observation;
-        for (auto *generation : {&s.scope.contentGeneration, &s.scope.adapterGeneration, &s.scope.device.callbackEpoch,
-                                 &s.scope.device.formatRevision}) {
+        for (auto *generation :
+             {&s.scope.contentGeneration, &s.scope.adapterGeneration, &s.scope.device.callbackEpoch, &s.scope.device.formatRevision}) {
             ++*generation;
             REQUIRE(f.bridge.Publish(s) == Status::Stale);
             --*generation;

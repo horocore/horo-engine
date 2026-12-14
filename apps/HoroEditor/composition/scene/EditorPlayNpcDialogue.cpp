@@ -56,7 +56,8 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
     Result<void> ProjectPlaySceneHost::PrepareNpcDialogue(const std::filesystem::path &root, JobSystem &jobs,
                                                           const EditorProjectScenePolicy &policy) {
         if (!policy.npcDialogue)
-            return policy.authoredNpcDialogue ? PrepareAuthoredNpcDialogue(root, jobs, *policy.authoredNpcDialogue) : Result<void>::Success();
+            return policy.authoredNpcDialogue ? PrepareAuthoredNpcDialogue(root, jobs, *policy.authoredNpcDialogue)
+                                              : Result<void>::Success();
         const auto &selection = *policy.npcDialogue;
         if (!ValidDialogueSelection(selection))
             return Result<void>::Failure(MakeError(InvalidProjectScene, "Play dialogue requires an explicit input, HUD and deadline."));
@@ -83,14 +84,16 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
 
         const auto &authored = *activation->Presentation();
         EditorPlayNpcDialogueSelection selection{.action = port.action,
-                                                  .trigger = authored.trigger,
-                                                  .fallback = authored.fallback,
-                                                  .timeline = port.timeline,
-                                                  .workerBudget = Duration::FromMilliseconds(authored.workerMilliseconds),
-                                                  .tickBudget = authored.deadlineTicks};
+                                                 .trigger = authored.trigger,
+                                                 .fallback = authored.fallback,
+                                                 .timeline = port.timeline,
+                                                 .workerBudget = Duration::FromMilliseconds(authored.workerMilliseconds),
+                                                 .tickBudget = authored.deadlineTicks};
         if (!ValidDialogueSelection(selection))
             return Result<void>::Failure(MakeError(InvalidProjectScene, "The authored Play dialogue has no available input or HUD."));
-        const auto speakers = std::ranges::count_if(authored.captions, [](const auto &caption) { return caption.speaker.has_value(); });
+        const auto speakers = std::ranges::count_if(authored.captions, [](const auto &caption) {
+            return caption.speaker.has_value();
+        });
         selection.messages.reserve(authored.captions.size() + static_cast<std::size_t>(speakers));
         selection.captions.reserve(authored.captions.size());
         for (const auto &caption : authored.captions) {
@@ -124,9 +127,9 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         auto queue = Runtime::Ui::CaptionCueQueue::Create(sessionId, state.selection.messages);
         if (queue.HasError())
             return Result<void>::Failure(queue.ErrorValue());
-        auto channel = App::NpcDialogueScenePresentation::Create(*state.jobs, *ai_, std::move(queue).Value(), state.selection.captions,
-                                                                 state.selection.fallback, state.activation.Triggers(),
-                                                                 state.activation.Binding());
+        auto channel =
+            App::NpcDialogueScenePresentation::Create(*state.jobs, *ai_, std::move(queue).Value(), state.selection.captions,
+                                                      state.selection.fallback, state.activation.Triggers(), state.activation.Binding());
         if (channel.HasError())
             return Result<void>::Failure(channel.ErrorValue());
         auto session = state.selection.timeline->Reset(sessionId);
@@ -172,7 +175,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
             return;
         const auto deadline = tick + std::min(maxWait, state.selection.tickBudget);
         static_cast<void>(state.channel->StartAuthored(state.selection.trigger, state.activation.Grant(), tick, deadline,
-                                                      WorkerDeadline(state.selection.workerBudget), frame.cancellation));
+                                                       WorkerDeadline(state.selection.workerBudget), frame.cancellation));
     }
 
     /** @copydoc ProjectPlaySceneHost::RetireNpcDialogueScene */

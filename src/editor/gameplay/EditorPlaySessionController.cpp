@@ -159,7 +159,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorPlaySessionController::EditorPlaySessionController */
     EditorPlaySessionController::EditorPlaySessionController(Application::NetworkDebuggerService *debugger,
-                                                           const ConfigurationService *assistConfiguration) noexcept
+                                                             const ConfigurationService *assistConfiguration) noexcept
         : debugger_(debugger), assistConfiguration_(assistConfiguration) {}
 
     /** @brief Requires the containing workspace to transfer genuine pending ownership before destroying borrowed registry state. */

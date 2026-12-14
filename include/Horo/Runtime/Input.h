@@ -325,6 +325,7 @@ namespace Horo::Input {
         Axis1D,
         Axis2D
     };
+
     /** @brief Registered semantic action contract and its engine defaults. */
     struct ActionDescriptor {
         ActionId id;
@@ -781,12 +782,14 @@ namespace Horo::Input {
         void CommitRawFrame(const RawInputSnapshot &snapshot);
         /** @brief Neutralizes terminal rebinding delivery before the capture owner releases its context. */
         void FinishBindingCapture() noexcept;
+
         /** @brief Preserves the origins of a routed edge before actions are coalesced for fixed ticks. */
         struct ActivationEdges {
             bool pressed{}, repeated{};
             bool pointerPressed{}, pointerRepeated{};
             std::bitset<MaximumCollectedInputSources> present, activated;
         };
+
         /** @brief Resolves once through the consumption ledger, optionally exposing per-source activation evidence. */
         [[nodiscard]] ActionEvidence ResolveAction(const InputContextToken &context, const ActionId &actionId,
                                                    std::optional<PlayerId> player, ActivationEdges *edges);
@@ -865,11 +868,13 @@ namespace Horo::Input {
         RawAxisCaptureRange rawAxisRange_{RawAxisCaptureRange::Centered};
         FrameNumber frame_{};
         bool terminal_{};
+
         /** @brief Captured together so moving a pending operation preserves the original interruption boundary. */
         struct Baseline final {
             std::vector<GamepadState> gamepads;
             std::uint64_t continuity{};
         };
+
         std::unique_ptr<Baseline> baseline_;
     };
 
@@ -975,6 +980,7 @@ namespace Horo::Input {
         float moveY_{0.0F};
         float lookX_{0.0F};
         float lookY_{0.0F};
+
         /** @brief Retains unconsumed presses independently for sources with different lifetimes. */
         struct PendingActivation {
             bool physical{}, pointer{};
@@ -984,6 +990,7 @@ namespace Horo::Input {
             /** @brief Transfers the combined edge to exactly one gameplay tick. */
             [[nodiscard]] bool Consume() noexcept;
         };
+
         PendingActivation pendingMove_, pendingJump_, pendingInteract_;
         bool moveDown_{false};
         bool pendingMoveReleased_{false};

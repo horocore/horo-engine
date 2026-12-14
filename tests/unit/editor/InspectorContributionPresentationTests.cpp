@@ -43,7 +43,10 @@ namespace {
             .theme = theme,
             .fonts = gui.Fonts(),
             .localization = localization,
-            .text = [](const EditorUiText &text) { return text.value.c_str(); },
+            .text =
+                [](const EditorUiText &text) {
+            return text.value.c_str();
+        },
             .provider = provider,
             .surface = surface,
             .behavior = behavior,
@@ -141,9 +144,8 @@ TEST_CASE("Inspector contribution proposals preserve exact integer text and repo
         InspectorContributionResult result{InspectorContributionResult::Accepted};
     };
     using enum InspectorContributionResult;
-    const auto input = GENERATE(Input{"-9223372036854775808", std::numeric_limits<std::int64_t>::min()},
-                                Input{"9223372036854775808", {}}, Input{"000000000000000000001", {}},
-                                Input{"99", std::int64_t{99}, InvalidValue});
+    const auto input = GENERATE(Input{"-9223372036854775808", std::numeric_limits<std::int64_t>::min()}, Input{"9223372036854775808", {}},
+                                Input{"000000000000000000001", {}}, Input{"99", std::int64_t{99}, InvalidValue});
     CAPTURE(input.text);
     Presenter ui;
     auto draft = NumberDraft({.base = {.id = {"fixture.count"}, .label = {EditorUiTextKind::LocalizationKey, "fixture.label"}},
@@ -170,15 +172,14 @@ TEST_CASE("Inspector contribution proposals preserve exact integer text and repo
     CHECK(std::get<std::int64_t>(std::get<EditorUiNumberNode>(draft.form.nodes.front().payload).value) == 9007199254740993);
 }
 
-TEST_CASE("Inspector contribution drops scalar preview and geometry when theme admission is lost",
-          "[editor][inspector][contribution]") {
+TEST_CASE("Inspector contribution drops scalar preview and geometry when theme admission is lost", "[editor][inspector][contribution]") {
     Presenter ui;
     auto draft = NumberDraft({.base = {.id = {"fixture.count"},
-                                      .label = {EditorUiTextKind::LocalizationKey, "fixture.label"},
-                                      .accessibleLabel = {EditorUiTextKind::LocalizationKey, "fixture.accessible"},
-                                      .custom = EditorUiCustomPresentation{.widget = EditorUiCustomWidget::ScalarDial,
-                                                                           .font = EditorThemeFontRole::SansEmphasis,
-                                                                           .icon = EditorThemeIconRole::Info}},
+                                       .label = {EditorUiTextKind::LocalizationKey, "fixture.label"},
+                                       .accessibleLabel = {EditorUiTextKind::LocalizationKey, "fixture.accessible"},
+                                       .custom = EditorUiCustomPresentation{.widget = EditorUiCustomWidget::ScalarDial,
+                                                                            .font = EditorThemeFontRole::SansEmphasis,
+                                                                            .icon = EditorThemeIconRole::Info}},
                               .binding = {"count"},
                               .value = 25.0,
                               .minimum = 0.0,

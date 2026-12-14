@@ -307,8 +307,7 @@ namespace Horo::Physics {
         }
 
         void RegisterHostPhysics(Application::Internal::ScenePhysicsHost &host, AssetSceneFixture &assets, PhysicsRuntime &runtime,
-                                 PhysicsSceneActivationAuthority &authority,
-                                 const PhysicsSceneActivationSettings &settings = Settings()) {
+                                 PhysicsSceneActivationAuthority &authority, const PhysicsSceneActivationSettings &settings = Settings()) {
             CHECK(host.MakeStructuralParticipant().HasError());
             auto participant = host.MakeParticipant(runtime, authority, settings);
             REQUIRE(participant.HasValue());
@@ -451,8 +450,10 @@ namespace Horo::Physics {
             const auto owner = host.Borrow().Value().character.Descriptor();
             CancellationSource lifetime;
             const auto retiring = host.Borrow().Value().character.IssueCapability(lifetime.Token()).Value();
-            Character::CharacterMovementRequest command{
-                .controller = controller, .tick = 2, .sequence = 1, .desiredVelocityMetersPerSecond = Math::Vec3{-2, 0, 0}};
+            Character::CharacterMovementRequest command{.controller = controller,
+                                                        .tick = 2,
+                                                        .sequence = 1,
+                                                        .desiredVelocityMetersPerSecond = Math::Vec3{-2, 0, 0}};
             using enum Character::CharacterCommandAdmissionStatus;
             REQUIRE(retiring.QueueMovementCommand(command).Value().status == Deferred);
             std::thread cancel([&] {
@@ -466,7 +467,7 @@ namespace Horo::Physics {
             RequireHostTick(host, "Replacement input at the cancelled command's tick");
             REQUIRE(host.ReadCharacterVelocity(first.RuntimeId(), {1}, {7}).Value().x > 0);
             const Character::CharacterDebugCaptureRequest request{controller, owner.physicsWorld, owner.collisionFilterGeneration,
-                                                                   owner.originGeneration};
+                                                                  owner.originGeneration};
             const auto capture = host.Borrow().Value().character.CaptureDebugSnapshot(request);
             REQUIRE(capture.status == Character::CharacterDebugCaptureStatus::Captured);
             REQUIRE(capture.snapshot.has_value());

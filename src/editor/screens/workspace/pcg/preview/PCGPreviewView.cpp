@@ -57,9 +57,7 @@ namespace Horo::Editor {
         auto action = PCGPreviewAction::None;
         Ui::ScopedCard card("##pcg_preview", {ImGui::GetContentRegionAvail().x, 220.0F * Theme::GetActiveTokens().sizes.uiScale});
         const auto refresh = localization.Get("editor", "workspace.pcg.preview.refresh") + "###pcg_preview_refresh";
-        if (Ui::Button({.label = refresh.c_str(),
-                        .enabled = preview.phase != PCGPreviewPhase::Closed,
-                        .font = fonts.sans}))
+        if (Ui::Button({.label = refresh.c_str(), .enabled = preview.phase != PCGPreviewPhase::Closed, .font = fonts.sans}))
             action = PCGPreviewAction::Refresh;
         if (ImGui::GetContentRegionAvail().x > 240.0F * Theme::GetActiveTokens().sizes.uiScale)
             ImGui::SameLine();

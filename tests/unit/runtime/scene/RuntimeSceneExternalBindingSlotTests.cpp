@@ -1,6 +1,6 @@
 #include "GameplayStructuralUnitObserver.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 

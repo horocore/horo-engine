@@ -56,10 +56,10 @@ namespace Horo::Audio {
          * @return Prepared graph for ordinary mixer publication, or a typed failure preserving the current catalog.
          */
         [[nodiscard]] Result<std::unique_ptr<MixerRenderPlan>> Register(const AudioDSPApproval &approval,
-                                                                         const AudioDSPModuleIdentity &candidate,
-                                                                         std::span<const AudioDSPContribution> effects,
-                                                                         const MixerAssetSchema &asset, const MixerPlanIdentity &identity,
-                                                                         const MixerCompileProfile &profile);
+                                                                        const AudioDSPModuleIdentity &candidate,
+                                                                        std::span<const AudioDSPContribution> effects,
+                                                                        const MixerAssetSchema &asset, const MixerPlanIdentity &identity,
+                                                                        const MixerCompileProfile &profile);
 
         /** @brief Build another detached graph against the same immutable activation.
          * @param asset New source revision using the committed gain insert IDs.
@@ -68,7 +68,7 @@ namespace Horo::Audio {
          * @return Prepared graph or a typed rejection. Publication remains the host's responsibility.
          */
         [[nodiscard]] Result<std::unique_ptr<MixerRenderPlan>> Compile(const MixerAssetSchema &asset, const MixerPlanIdentity &identity,
-                                                                        const MixerCompileProfile &profile) const;
+                                                                       const MixerCompileProfile &profile) const;
 
         /** @brief Inspect a committed binding without exposing native function pointers.
          * @param effect Stable insert identity. @return Contribution ID, absent for unregistered or faulted generations.

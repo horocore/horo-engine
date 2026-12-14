@@ -22,7 +22,8 @@ namespace Horo::Audio {
     }  // namespace
 
     /** @copydoc CaptureAudioProfilerPoint */
-    std::optional<AudioProfilerPoint> CaptureAudioProfilerPoint(const AudioProfilerAnchor &anchor, const AudioCallbackEvent &event) noexcept {
+    std::optional<AudioProfilerPoint> CaptureAudioProfilerPoint(const AudioProfilerAnchor &anchor,
+                                                                const AudioCallbackEvent &event) noexcept {
         const auto &snapshot = anchor.correlation;
         if (anchor.device.device.owner != anchor.expected.owner || snapshot.clock.state != AudioSampleClockState::Running ||
             !ValidateAudioCallbackEvent(event, anchor.device, snapshot.clock.observedAt.clockDomain))
@@ -35,7 +36,7 @@ namespace Horo::Audio {
         const auto last = MapAudioProducerTimeToSampleFrame(snapshot, anchor.expected, *engine + uncertainty);
         if (first.status != AudioClockMappingStatus::Mapped || last.status != AudioClockMappingStatus::Mapped)
             return std::nullopt;
-        return AudioProfilerPoint{event, anchor.expected, {snapshot.producerClockDomain, *engine}, uncertainty,
-                                  first.sampleFrame, last.sampleFrame};
+        return AudioProfilerPoint{event,       anchor.expected,   {snapshot.producerClockDomain, *engine},
+                                  uncertainty, first.sampleFrame, last.sampleFrame};
     }
 }  // namespace Horo::Audio

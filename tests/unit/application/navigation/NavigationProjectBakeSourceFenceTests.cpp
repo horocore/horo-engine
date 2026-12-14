@@ -1,6 +1,6 @@
+#include "Horo/Foundation/OperationStore.h"
 #include "navigation/NavigationProjectBakeNativeFixture.h"
 #include "navigation/NavigationPublicationFixture.h"
-#include "Horo/Foundation/OperationStore.h"
 
 namespace Horo::Application {
     namespace {

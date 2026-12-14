@@ -19,12 +19,12 @@ namespace Horo::Audio {
 
     /** @brief Sample peaks and gain reduction for one admitted dynamics block, before any device conversion. */
     struct CoreAudioDynamicsMeters final {
-        float inputPeak{};                /**< Maximum absolute input sample across all channels. */
-        float outputPeak{};               /**< Maximum absolute output sample across all channels. */
-        double minimumGain{1.0};          /**< Smallest linked dynamics gain applied, excluding bypass. */
-        std::uint32_t reducedFrames{};    /**< Frames attenuated by attack or release. */
-        std::uint32_t inputOverloads{};   /**< Input samples beyond nominal full scale. */
-        std::uint32_t outputOverloads{};  /**< Output samples that would clip at a device clamp. */
+        float inputPeak{};               /**< Maximum absolute input sample across all channels. */
+        float outputPeak{};              /**< Maximum absolute output sample across all channels. */
+        double minimumGain{1.0};         /**< Smallest linked dynamics gain applied, excluding bypass. */
+        std::uint32_t reducedFrames{};   /**< Frames attenuated by attack or release. */
+        std::uint32_t inputOverloads{};  /**< Input samples beyond nominal full scale. */
+        std::uint32_t outputOverloads{}; /**< Output samples that would clip at a device clamp. */
     };
 
     /**

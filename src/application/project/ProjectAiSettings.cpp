@@ -303,8 +303,12 @@ namespace Horo::Application {
 
         /** @brief Decodes one local-only caption and its optional localized speaker label. */
         bool ReadDialogueCaption(const Json &entry, ProjectNpcDialogueCaption &caption) {
-            constexpr std::array<std::string_view, 6> keys{
-                "id", DialogueTextKeys[0], DialogueTextKeys[1], DialogueTextKeys[2], "durationTicks", "speaker"};
+            constexpr std::array<std::string_view, 6> keys{"id",
+                                                           DialogueTextKeys[0],
+                                                           DialogueTextKeys[1],
+                                                           DialogueTextKeys[2],
+                                                           "durationTicks",
+                                                           "speaker"};
             if (!HasOnly(entry, keys) || !entry.contains("id"))
                 return false;
             caption.cue = ReadIdentity<AI::NpcDialogueCueId>(entry["id"]);
@@ -315,7 +319,8 @@ namespace Horo::Application {
             if (speaker == entry.end())
                 return true;
             auto &label = caption.speaker.emplace();
-            return HasOnly(*speaker, DialogueTextKeys) && ReadDialogueText(*speaker, label.messageNamespace, label.messageKey, label.fallbackText);
+            return HasOnly(*speaker, DialogueTextKeys) &&
+                   ReadDialogueText(*speaker, label.messageNamespace, label.messageKey, label.fallbackText);
         }
 
         /** @brief Bounds the catalog and proves the offline fallback resolves to exactly one authored caption. */
@@ -367,8 +372,8 @@ namespace Horo::Application {
             if (object == root.end())
                 return true;
             constexpr std::array<std::string_view, 6> keys{"provider", "destination", "version", "fields", "triggers", "presentation"};
-            const std::size_t expectedKeys = 4 + static_cast<std::size_t>(object->contains("triggers")) +
-                                             static_cast<std::size_t>(object->contains("presentation"));
+            const std::size_t expectedKeys =
+                4 + static_cast<std::size_t>(object->contains("triggers")) + static_cast<std::size_t>(object->contains("presentation"));
             if (!HasOnly(*object, keys) || object->size() != expectedKeys)
                 return false;
             auto &dialogue = output.emplace();
@@ -411,14 +416,15 @@ namespace Horo::Application {
         if (!source.aiSettingsSource)
             return Settings::Success(std::nullopt);
         const auto root = Json::parse(*source.aiSettingsSource, nullptr, false);
-        constexpr std::array<std::string_view, 7> keys{"schemaVersion", "scheduler", "perception", "query", "development", "localPolicy",
-                                                       "npcDialogue"};
+        constexpr std::array<std::string_view, 7> keys{"schemaVersion", "scheduler",   "perception", "query",
+                                                       "development",   "localPolicy", "npcDialogue"};
         std::uint32_t version{};
         if (!HasOnly(root, keys) || !ReadUnsigned(root, "schemaVersion", version) || version != 1)
             return Settings::Failure(MakeError(AI::AIErrors::SchedulerPolicyInvalid, "Invalid project AI settings schema."));
         ProjectAiSettings settings;
         if (auto budgets = ReadBudgets(root, settings.scheduler_, settings.perceptionWorkUnitsLimit_, settings.queryWorkUnitsLimit_,
-                                       settings.queryCacheLimits_); budgets.HasError())
+                                       settings.queryCacheLimits_);
+            budgets.HasError())
             return Settings::Failure(std::move(budgets).ErrorValue());
         const auto policy = root.find("scheduler");
         settings.authoredSchedulerMode_ = policy != root.end() && policy->contains("mode");

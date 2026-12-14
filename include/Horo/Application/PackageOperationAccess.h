@@ -31,7 +31,7 @@ namespace Horo::Application {
          * @param enabled Exact installed package descriptor identities. @param cancellation Parent cancellation.
          * @return New operation or typed validation/admission failure. */
         [[nodiscard]] virtual Result<PackageOperationId> Activate(std::span<const Packages::EnabledPackageExtension> enabled,
-                                                          const CancellationToken &cancellation = {}) = 0;
+                                                                  const CancellationToken &cancellation = {}) = 0;
 
         /** @brief Queues an explicit role-aware selection through the same restore/install and activation operation.
          * @param enabled Exact package/descriptor/module/role identities with required or optional policy.
@@ -39,7 +39,7 @@ namespace Horo::Application {
          * @return New operation or typed admission failure. Lifecycle selects the owning hosts and enforces trust at the safe point.
          */
         [[nodiscard]] virtual Result<PackageOperationId> ActivateModules(std::span<const Packages::EnabledPackageModule> enabled,
-                                                                 const CancellationToken &cancellation = {}) = 0;
+                                                                         const CancellationToken &cancellation = {}) = 0;
 
         /** @brief Queues withdrawal of the current composition without uninstalling content or changing trust.
          * @param cancellation Parent cancellation. @return New operation or typed admission failure. */
@@ -60,7 +60,8 @@ namespace Horo::Application {
         /** @brief Previews withdrawal from the locked graph and reports native owners observed on the composition lane.
          * @param package Package from the displayed lock.
          * @return Read-only graph and lifetime evidence or a stale/missing evidence failure.
-         * @details The preview is a point-in-time observation. A mutation must independently recheck native owners and project references. */
+         * @details The preview is a point-in-time observation. A mutation must independently recheck native owners and project references.
+         */
         [[nodiscard]] virtual Result<PackageRemovalPreview> InspectRemoval(const Packages::HoroPackageId &package) const = 0;
 
         /** @brief Submits explicitly confirmed package removal against a currently displayed plan.
@@ -70,8 +71,8 @@ namespace Horo::Application {
          * @return Operation ID or typed admission error. Success revokes further mutations on the old plan.
          */
         [[nodiscard]] virtual Result<PackageOperationId> Remove(const Packages::HoroPackageId &package,
-                                                        const std::shared_ptr<const PackagePlanSnapshot> &reviewed,
-                                                        const CancellationToken &cancellation = {}) = 0;
+                                                                const std::shared_ptr<const PackagePlanSnapshot> &reviewed,
+                                                                const CancellationToken &cancellation = {}) = 0;
 
         /** @brief Requests cooperative cancellation of one exact current operation.
          * @param operation Expected operation identity. @return Success or typed stale/owner failure. */

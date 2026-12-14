@@ -510,7 +510,11 @@ namespace Horo::AI {
             REQUIRE(current->candidates.size() == 1);
             REQUIRE(current->candidates.front().point);
 
-            enum class Boundary { BeforeRead, DuringRead, AbortDuringRead };
+            enum class Boundary {
+                BeforeRead,
+                DuringRead,
+                AbortDuringRead
+            };
             const auto boundary = GENERATE(Boundary::BeforeRead, Boundary::DuringRead, Boundary::AbortDuringRead);
             if (boundary == Boundary::BeforeRead)
                 grant.RequestCancellation();
@@ -2286,10 +2290,14 @@ namespace Horo::AI {
             CHECK(probe.polls == 0);
 
             probe.onCurrent = {};
-            probe.onTestStart = [&] { CHECK_FALSE(query->ReadDebugSnapshot(view)); };
+            probe.onTestStart = [&] {
+                CHECK_FALSE(query->ReadDebugSnapshot(view));
+            };
             query->Advance(5, {budget, budget, budget});
             REQUIRE(probe.attempts == 1);
-            probe.onCurrent = [&] { query->Cancel(); };
+            probe.onCurrent = [&] {
+                query->Cancel();
+            };
             const auto cancelled = query->ReadDebugSnapshot(view);
             REQUIRE(cancelled);
             CHECK(cancelled->stale);

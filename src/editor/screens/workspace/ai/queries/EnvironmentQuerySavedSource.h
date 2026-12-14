@@ -10,7 +10,7 @@
 namespace Horo::Assets {
     class AssetCookInputSnapshot;
     class AssetRegistrySnapshot;
-}
+}  // namespace Horo::Assets
 
 namespace Horo::Editor::EnvironmentQueryWorkspaceSource {
     /** @brief Captures a registered saved Query and its validated identity sidecar.

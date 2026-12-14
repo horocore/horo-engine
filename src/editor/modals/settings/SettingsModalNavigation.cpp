@@ -150,8 +150,8 @@ namespace Horo::Editor::SettingsModalInternal {
         const std::string defaultSceneLabel = SettingsModal::kTextScope.Text(ctx.localization, "general.default_scene");
         const std::string defaultSceneDescription = SettingsModal::kTextScope.Text(ctx.localization, "general.default_scene.description");
         SettingRow(startupLabel.c_str(), startupDescription.c_str(), ctx.theme.fonts, [&st, &ctx, kStartup, &startupLabel]() {
-            (void)ComboControl(startupLabel.c_str(), "##startup", &st.general.startupAction, kStartup.data(),
-                               kStartup.size(), ctx.theme.fonts);
+            (void)ComboControl(startupLabel.c_str(), "##startup", &st.general.startupAction, kStartup.data(), kStartup.size(),
+                               ctx.theme.fonts);
         });
         SettingRow(autosaveLabel.c_str(), autosaveDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &autosaveLabel]() {
             SliderIntControl(autosaveLabel.c_str(), "##autosave", &st.general.autoSaveInterval, 0, 30, SliderValueFormat::Minutes,
@@ -240,8 +240,8 @@ namespace Horo::Editor::SettingsModalInternal {
             const ComboItemSource source{.label = [&families](int index) {
                 return families[static_cast<std::size_t>(index)].name.c_str();
             }};
-            if (!families.empty() && ComboControl(familyLabel.c_str(), "##code-family", &selected,
-                                                  static_cast<int>(families.size()), source, ctx.theme.fonts))
+            if (!families.empty() &&
+                ComboControl(familyLabel.c_str(), "##code-family", &selected, static_cast<int>(families.size()), source, ctx.theme.fonts))
                 st.appearance.codeFontFamily = families[static_cast<std::size_t>(selected)].name;
         });
         SettingRow(fontSizeLabel.c_str(), fontSizeDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &fontSizeLabel]() {
@@ -395,8 +395,8 @@ namespace Horo::Editor::SettingsModalInternal {
         const std::string budgetLabel = SettingsModal::kTextScope.Text(ctx.localization, "rendering.texture_budget");
         const std::string budgetDescription = SettingsModal::kTextScope.Text(ctx.localization, "rendering.texture_budget.description");
         SettingRow(viewportLabel.c_str(), viewportDescription.c_str(), ctx.theme.fonts, [&st, &ctx, kViewport, &viewportLabel]() {
-            (void)ComboControl(viewportLabel.c_str(), "##viewport", &st.rendering.viewportMode, kViewport.data(),
-                               kViewport.size(), ctx.theme.fonts);
+            (void)ComboControl(viewportLabel.c_str(), "##viewport", &st.rendering.viewportMode, kViewport.data(), kViewport.size(),
+                               ctx.theme.fonts);
         });
         SettingRow(gridLabel.c_str(), gridDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &gridLabel]() {
             (void)ToggleControl(gridLabel.c_str(), "grid", &st.rendering.gridOverlay, ctx.theme.fonts);
@@ -458,8 +458,8 @@ namespace Horo::Editor::SettingsModalInternal {
                 return inputs[static_cast<std::size_t>(index)].c_str();
             }};
             SettingRow(label.c_str(), "", ctx.theme.fonts, [&audio, &ctx, inputs, &source, &label] {
-                (void)ComboControl(label.c_str(), "##microphone-input", &audio.microphoneInput,
-                                   static_cast<int>(inputs.size()), source, ctx.theme.fonts);
+                (void)ComboControl(label.c_str(), "##microphone-input", &audio.microphoneInput, static_cast<int>(inputs.size()), source,
+                                   ctx.theme.fonts);
             }, "microphone-input", SettingRowLayout::Stacked);
         }
 
@@ -645,8 +645,8 @@ namespace Horo::Editor::SettingsModalInternal {
             SliderIntControl(volumeLabel.c_str(), "##volume", &st.audio.masterVolume, 0, 100, SliderValueFormat::Integer, ctx.theme.fonts);
         });
         SettingRow(deviceLabel.c_str(), deviceDescription.c_str(), ctx.theme.fonts, [&st, &ctx, kDevices, &deviceLabel]() {
-            (void)ComboControl(deviceLabel.c_str(), "##audio-device", &st.audio.audioOutputDevice, kDevices.data(),
-                               kDevices.size(), ctx.theme.fonts);
+            (void)ComboControl(deviceLabel.c_str(), "##audio-device", &st.audio.audioOutputDevice, kDevices.data(), kDevices.size(),
+                               ctx.theme.fonts);
         });
         SettingRow(enabledLabel.c_str(), enabledDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &enabledLabel]() {
             (void)ToggleControl(enabledLabel.c_str(), "audio-enabled", &st.audio.audioEnabled, ctx.theme.fonts);
@@ -710,8 +710,8 @@ namespace Horo::Editor::SettingsModalInternal {
         const std::string thresholdDescription =
             SettingsModal::kTextScope.Text(ctx.localization, "diagnostics.stutter_threshold.description");
         SettingRow(logLevelLabel.c_str(), logLevelDescription.c_str(), ctx.theme.fonts, [&st, &ctx, kLogLevels, &logLevelLabel]() {
-            (void)ComboControl(logLevelLabel.c_str(), "##log-level", &st.diagnostics.consoleLogLevel, kLogLevels.data(),
-                               kLogLevels.size(), ctx.theme.fonts);
+            (void)ComboControl(logLevelLabel.c_str(), "##log-level", &st.diagnostics.consoleLogLevel, kLogLevels.data(), kLogLevels.size(),
+                               ctx.theme.fonts);
         });
         SettingRow(writeLogLabel.c_str(), writeLogDescription.c_str(), ctx.theme.fonts, [&st, &ctx, &writeLogLabel]() {
             (void)ToggleControl(writeLogLabel.c_str(), "write-log", &st.diagnostics.writeLogToFile, ctx.theme.fonts);

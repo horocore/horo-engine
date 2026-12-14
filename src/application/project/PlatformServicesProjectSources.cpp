@@ -1,6 +1,6 @@
 #include "Horo/Application/PlatformServicesProjectSources.h"
-#include "Horo/Assets/AssetSourcePublication.h"
 
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "PlatformServicesPublicationFiles.h"
 
 #include <type_traits>

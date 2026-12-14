@@ -13,35 +13,35 @@
 namespace Horo::VirtualTexture {
     namespace PageReadErrors {
         const ErrorCodeDescriptor Closed{.domain = ErrorDomainId{"horo.vtx.provider"},
-                                          .code = ErrorCode{"vtx.provider.closed"},
-                                          .defaultSeverity = ErrorSeverity::Info,
-                                          .summary = "The virtual texture provider or reservation is closed.",
-                                          .remediationHint = "Request a page from a live generation.",
-                                          .deprecatedBy = std::nullopt};
+                                         .code = ErrorCode{"vtx.provider.closed"},
+                                         .defaultSeverity = ErrorSeverity::Info,
+                                         .summary = "The virtual texture provider or reservation is closed.",
+                                         .remediationHint = "Request a page from a live generation.",
+                                         .deprecatedBy = std::nullopt};
         const ErrorCodeDescriptor Missing{.domain = ErrorDomainId{"horo.vtx.provider"},
-                                           .code = ErrorCode{"vtx.provider.missing"},
-                                           .defaultSeverity = ErrorSeverity::Error,
-                                           .summary = "The page or artifact is absent from the pinned generation.",
-                                           .remediationHint = "Check the selected manifest and page coordinates.",
-                                           .deprecatedBy = std::nullopt};
+                                          .code = ErrorCode{"vtx.provider.missing"},
+                                          .defaultSeverity = ErrorSeverity::Error,
+                                          .summary = "The page or artifact is absent from the pinned generation.",
+                                          .remediationHint = "Check the selected manifest and page coordinates.",
+                                          .deprecatedBy = std::nullopt};
         const ErrorCodeDescriptor Unavailable{.domain = ErrorDomainId{"horo.vtx.provider"},
-                                               .code = ErrorCode{"vtx.provider.unavailable"},
-                                               .defaultSeverity = ErrorSeverity::Error,
-                                               .summary = "The selected publication could not supply a texture artifact.",
-                                               .remediationHint = "Check the provider failure and the installed package inventory.",
-                                               .deprecatedBy = std::nullopt};
+                                              .code = ErrorCode{"vtx.provider.unavailable"},
+                                              .defaultSeverity = ErrorSeverity::Error,
+                                              .summary = "The selected publication could not supply a texture artifact.",
+                                              .remediationHint = "Check the provider failure and the installed package inventory.",
+                                              .deprecatedBy = std::nullopt};
         const ErrorCodeDescriptor Busy{.domain = ErrorDomainId{"horo.vtx.provider"},
-                                        .code = ErrorCode{"vtx.provider.busy"},
-                                        .defaultSeverity = ErrorSeverity::Info,
-                                        .summary = "All virtual texture read slots are reserved.",
-                                        .remediationHint = "Retry after a reservation is released.",
-                                        .retryable = true,
-                                        .deprecatedBy = std::nullopt};
+                                       .code = ErrorCode{"vtx.provider.busy"},
+                                       .defaultSeverity = ErrorSeverity::Info,
+                                       .summary = "All virtual texture read slots are reserved.",
+                                       .remediationHint = "Retry after a reservation is released.",
+                                       .retryable = true,
+                                       .deprecatedBy = std::nullopt};
     }  // namespace PageReadErrors
 
     /** @copydoc Detail::ReadPublication */
     Result<std::vector<std::uint8_t>> Detail::ReadPublication(const Assets::IAssetProvider &provider, const Assets::AssetId id,
-                                                               const CancellationToken &stop) {
+                                                              const CancellationToken &stop) {
         using Return = Result<std::vector<std::uint8_t>>;
         if (stop.IsCancellationRequested())
             return Return::Failure(MakeError(ExtractionCancelled));
@@ -87,6 +87,7 @@ namespace Horo::VirtualTexture {
         const PageRange *range{};
 
         explicit Reservation(std::shared_ptr<PageProvider::State> state = {}) noexcept : owner(std::move(state)) {}
+
         Reservation(const Reservation &) = delete;
         Reservation &operator=(const Reservation &) = delete;
 
@@ -98,6 +99,7 @@ namespace Horo::VirtualTexture {
 
     /** @copydoc PageReadHandle::PageReadHandle */
     PageReadHandle::PageReadHandle(std::unique_ptr<Reservation> reservation) noexcept : reservation_(std::move(reservation)) {}
+
     /** @copydoc PageReadHandle::PageReadHandle */
     PageReadHandle::PageReadHandle(PageReadHandle &&) noexcept = default;
     /** @copydoc PageReadHandle::operator= */
@@ -229,7 +231,9 @@ namespace Horo::VirtualTexture {
     PageProvider::PageProvider(std::shared_ptr<State> state) noexcept : state_(std::move(state)) {}
 
     /** @copydoc PageProvider::~PageProvider */
-    PageProvider::~PageProvider() { Shutdown(); }
+    PageProvider::~PageProvider() {
+        Shutdown();
+    }
 
     /** @copydoc PageProvider::Create */
     Result<std::shared_ptr<PageProvider>> PageProvider::Create(const Assets::IAssetProvider &published, PageGenerationLease generation,
@@ -259,7 +263,8 @@ namespace Horo::VirtualTexture {
                     if (selected.HasError())
                         return Return::Failure(selected.ErrorValue());
                     if (selected.Value() != artifact.envelope)
-                        return Return::Failure(MakeError(ImportErrors::Stale, "The selected publication differs from the requested texture."));
+                        return Return::Failure(
+                            MakeError(ImportErrors::Stale, "The selected publication differs from the requested texture."));
                 }
                 if (artifact.envelope.size() > std::numeric_limits<std::size_t>::max() - state->envelopeBytes)
                     return Return::Failure(MakeError(ImportErrors::Capacity));
@@ -309,8 +314,8 @@ namespace Horo::VirtualTexture {
             if (auto match = Detail::MatchTextureReference(reference, generation.image, admitted); match.HasError())
                 return Return::Failure(match.ErrorValue());
             const PageGenerationId id{generation.manifest.id, generation.manifest.digest, state};
-            TextureDescriptor descriptor{generation.image, id, generation.encoding.Codec(),
-                                         generation.encoding.PageBytes(), admitted, state->limits};
+            TextureDescriptor descriptor{generation.image, id,           generation.encoding.Codec(), generation.encoding.PageBytes(),
+                                         admitted,         state->limits};
             if (state->closed.load())
                 return Return::Failure(MakeError(PageReadErrors::Closed));
             return Return::Success(std::move(descriptor));
@@ -332,7 +337,9 @@ namespace Horo::VirtualTexture {
             return Return::Failure(MakeError(ImportErrors::Stale, "Check the operation ID and live provider identity."));
         if (generation.encoding.PageBytes() > request.maximumResultBytes)
             return Return::Failure(MakeError(ImportErrors::Capacity));
-        const auto order = [](PageCoordinate page) { return std::tuple{page.mip, page.y, page.x}; };
+        const auto order = [](PageCoordinate page) {
+            return std::tuple{page.mip, page.y, page.x};
+        };
         const auto found = std::ranges::lower_bound(generation.pages, order(request.page), {}, [&](const PageRange &range) {
             return order(range.coordinate);
         });

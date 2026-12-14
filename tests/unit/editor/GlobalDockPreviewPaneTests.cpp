@@ -12,8 +12,8 @@ using Horo::Editor::GlobalDockPerformancePane;
 using Horo::Editor::GlobalDockPhysicsPane;
 using Horo::Editor::Tests::EditorGuiContextFixture;
 
-TEMPLATE_TEST_CASE("Diagnostic preview panes render without a runtime backend", "[unit][editor][gui]",
-                   GlobalDockAudioPane, GlobalDockPerformancePane, GlobalDockPhysicsPane) {
+TEMPLATE_TEST_CASE("Diagnostic preview panes render without a runtime backend", "[unit][editor][gui]", GlobalDockAudioPane,
+                   GlobalDockPerformancePane, GlobalDockPhysicsPane) {
     EditorGuiContextFixture gui;
     TestType pane;
     for (const float width : std::array{900.0F, 260.0F}) {

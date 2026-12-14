@@ -10,8 +10,8 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
-#include <span>
 #include <optional>
+#include <span>
 #include <thread>
 #include <type_traits>
 #include <utility>

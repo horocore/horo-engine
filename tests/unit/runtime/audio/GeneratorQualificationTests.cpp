@@ -43,8 +43,7 @@ namespace {
         const std::array outputs{NodeId(9), NodeId(4)};
         GeneratorProfile profile{1, AudioSpeakerPreset::Stereo, 48'000, 16};
         profile.maximumEvents = 6;
-        auto result = CompiledSoundGenerator::Compile({GeneratorAssetId::Create(Key).Value(), revision, 1, nodes, links, outputs},
-                                                       profile);
+        auto result = CompiledSoundGenerator::Compile({GeneratorAssetId::Create(Key).Value(), revision, 1, nodes, links, outputs}, profile);
         REQUIRE(result.HasValue());
         return std::move(result).Value();
     }
@@ -82,16 +81,16 @@ namespace {
     /** @brief Voice-local sample offsets. Equal-frame control precedes gate in compiled instruction order. */
     auto Schedule(const AudioVoiceHandle voice) {
         return std::array{GeneratorEvent{voice, 0, 1, Parameter, 0.5F, 4}, GeneratorEvent{voice, 0, 4, Gate, 1},
-                          GeneratorEvent{voice, 5, 1, Parameter, 0, 2}, GeneratorEvent{voice, 6, 4, Gate, 0},
-                          GeneratorEvent{voice, 10, 1, Parameter, 0.25F}, GeneratorEvent{voice, 10, 4, Gate, 1}};
+                          GeneratorEvent{voice, 5, 1, Parameter, 0, 2},    GeneratorEvent{voice, 6, 4, Gate, 0},
+                          GeneratorEvent{voice, 10, 1, Parameter, 0.25F},  GeneratorEvent{voice, 10, 4, Gate, 1}};
     }
 
     /** @brief Dyadic quarter-period square times ramp plus ADSR times three-frame PCM. Right is node 4's signed Q23 stream. */
     void CheckReference(const Block &block, const std::size_t offset) {
-        constexpr std::array signal{0.25F, 0.0F, -0.25F, -0.25F, 0.25F, 0.375F, 0.125F, 0.0F,
-                                    0.0F, 0.0F, -0.375F, -0.125F, 0.5F, 0.0F, -0.125F, 0.0F};
-        constexpr std::array noise{1340741, 378312, 4858454, -600677, -5256031, -4158249, 2315195, 3540718,
-                                   4195458, 4650168, 3837173, -7632626, -35532, -8310454, -4311577, 6672149};
+        constexpr std::array signal{0.25F, 0.0F, -0.25F,  -0.25F,  0.25F, 0.375F, 0.125F,  0.0F,
+                                    0.0F,  0.0F, -0.375F, -0.125F, 0.5F,  0.0F,   -0.125F, 0.0F};
+        constexpr std::array noise{1340741, 378312,  4858454, -600677,  -5256031, -4158249, 2315195,  3540718,
+                                   4195458, 4650168, 3837173, -7632626, -35532,   -8310454, -4311577, 6672149};
         for (std::size_t frame = offset; frame < signal.size(); ++frame) {
             CHECK(block.left[frame - offset] == signal[frame]);
             CHECK(block.right[frame - offset] == static_cast<float>(noise[frame]) * 0x1p-23F);
@@ -111,21 +110,29 @@ namespace {
             MixerVoiceInput input{{Owner, 1, 1}, 1, 0, block.View()};
             const auto events = Schedule(input.voice);
             const auto first = std::ranges::lower_bound(events, split, {}, &GeneratorEvent::frame);
-            const auto ready = Checked([&] { return pool.Start(input.voice, Seed); });
+            const auto ready = Checked([&] {
+                return pool.Start(input.voice, Seed);
+            });
             REQUIRE(ready == Status::Ready);
             if (split) {
                 block.Fill(7);
                 input.samples.validFrames = split;
-                const auto silent = Checked([&] { return pool.RenderScheduled(input, 1, true, {events.begin(), first}); });
+                const auto silent = Checked([&] {
+                    return pool.RenderScheduled(input, 1, true, {events.begin(), first});
+                });
                 REQUIRE(silent == Status::Virtual);
                 for (const auto *plane : input.samples.planes) {
-                    REQUIRE(std::ranges::all_of(std::span(plane, split), [](float value) { return value == 0; }));
+                    REQUIRE(std::ranges::all_of(std::span(plane, split), [](float value) {
+                        return value == 0;
+                    }));
                     REQUIRE(plane[split] == 7);
                 }
             }
             block.Fill(9);
             input.samples.validFrames = 16 - split;
-            const auto audible = Checked([&] { return pool.RenderScheduled(input, 1, false, {first, events.end()}); });
+            const auto audible = Checked([&] {
+                return pool.RenderScheduled(input, 1, false, {first, events.end()});
+            });
             REQUIRE(audible == Status::Rendered);
             CheckReference(block, split);
             if (split) {
@@ -178,9 +185,12 @@ namespace {
         const auto staleVoice = Opening(old.voice, 2);
         const auto current = Opening(next.voice, 2);
         const auto actions = Checked([&] {
-            return std::array{replacement.Start(next.voice, Seed), replacement.ApplyBatch(Scope, clock, staleRevision).status,
-                              replacement.ApplyBatch(Scope, clock, staleVoice).status, replacement.ApplyBatch(Scope, clock, current).status,
-                              replacement.ApplyBatch(Scope, clock, current).status, replacement.Render(next, 1, false)};
+            return std::array{replacement.Start(next.voice, Seed),
+                              replacement.ApplyBatch(Scope, clock, staleRevision).status,
+                              replacement.ApplyBatch(Scope, clock, staleVoice).status,
+                              replacement.ApplyBatch(Scope, clock, current).status,
+                              replacement.ApplyBatch(Scope, clock, current).status,
+                              replacement.Render(next, 1, false)};
         });
         REQUIRE(actions == std::array{Status::Ready, Status::Stale, Status::Stale, Status::Ready, Status::Stale, Status::Rendered});
         CHECK(nextBlock.left[3] == -1.0F);
@@ -191,7 +201,9 @@ namespace {
         });
         REQUIRE(replay == std::array{Status::Ready, Status::Stale, Status::Rendered});
         CHECK(nextBlock.right == oldBlock.right);
-        CHECK(std::ranges::all_of(nextBlock.left, [](float value) { return value == 0; }));
+        CHECK(std::ranges::all_of(nextBlock.left, [](float value) {
+            return value == 0;
+        }));
     }
 
     /** @brief Locate the first accepted pool byte budget without depending on the private platform ABI of a slot. */
@@ -230,8 +242,8 @@ namespace {
         const auto fullA = Schedule(a.voice);
         const auto fullB = Schedule(b.voice);
         const auto actions = Checked([&] {
-            return std::array{pool.Start(a.voice, Seed), pool.Start(b.voice, Seed ^ (1ULL << 63)),
-                              pool.RenderScheduled(a, 1, false, fullA), pool.RenderScheduled(b, 1, false, fullB)};
+            return std::array{pool.Start(a.voice, Seed), pool.Start(b.voice, Seed ^ (1ULL << 63)), pool.RenderScheduled(a, 1, false, fullA),
+                              pool.RenderScheduled(b, 1, false, fullB)};
         });
         REQUIRE(actions == std::array{Status::Ready, Status::Ready, Status::Rendered, Status::Rendered});
         CHECK(one.left == two.left);
@@ -256,13 +268,19 @@ namespace {
         auto batch = Opening(input.voice, 1);
         for (auto &item : std::span{batch.commands}.first(batch.commandCount))
             item.scope = foreign;
-        CHECK(Checked([&] { return pool.ApplyBatch(foreign, clock, batch).status; }) == Status::InvalidBlock);
+        CHECK(Checked([&] {
+            return pool.ApplyBatch(foreign, clock, batch).status;
+        }) == Status::InvalidBlock);
         REQUIRE(pool.Render(input, 1, false) == Status::Rendered);
-        CHECK(std::ranges::all_of(block.left, [](float value) { return value == 0; }));
+        CHECK(std::ranges::all_of(block.left, [](float value) {
+            return value == 0;
+        }));
 
         const AudioSampleClock local{Owner, Scope.epoch, 2, 1, 144, 48'000, {1, 1}};
         batch = Opening(input.voice, 1);
         batch.target.sampleFrame = local.sampleFrame;
-        CHECK(Checked([&] { return pool.ApplyBatch(Scope, local, batch).status; }) == Status::Ready);
+        CHECK(Checked([&] {
+            return pool.ApplyBatch(Scope, local, batch).status;
+        }) == Status::Ready);
     }
 }  // namespace

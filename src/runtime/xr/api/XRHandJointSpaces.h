@@ -14,8 +14,7 @@ namespace Horo::XR::HandTrackingInternal {
      * @param palm Optional tracked pose for the same hand device.
      * @return True when every source is compatible with the common target and all preceding sources.
      */
-    [[nodiscard]] inline bool ConsistentHandSpaces(std::span<const XRHandJointRecord> joints,
-                                                   const XRPoseSample *palm = nullptr) noexcept {
+    [[nodiscard]] inline bool ConsistentHandSpaces(std::span<const XRHandJointRecord> joints, const XRPoseSample *palm = nullptr) noexcept {
         if (joints.empty() || joints.size() > XRHandTrackingHardLimits::JointsPerHand || !joints.front().sample)
             return false;
         const auto &target = joints.front().sample->Target();

@@ -47,8 +47,8 @@ namespace Horo::Editor::Detail {
                 if (bytes <= 0)
                     return false;
                 label.remove_prefix(static_cast<std::size_t>(bytes));
-                if (scalar <= 0x20 || (scalar >= 0x7F && scalar <= 0xA0) || scalar == 0xAD || scalar == 0x61C ||
-                    scalar == 0x1680 || (scalar >= 0x2000 && scalar <= 0x200F) || (scalar >= 0x2028 && scalar <= 0x202F) ||
+                if (scalar <= 0x20 || (scalar >= 0x7F && scalar <= 0xA0) || scalar == 0xAD || scalar == 0x61C || scalar == 0x1680 ||
+                    (scalar >= 0x2000 && scalar <= 0x200F) || (scalar >= 0x2028 && scalar <= 0x202F) ||
                     (scalar >= 0x205F && scalar <= 0x206F) || scalar == 0x3000 || (scalar >= 0xFE00 && scalar <= 0xFE0F) ||
                     scalar == 0xFEFF || (scalar >= 0xE0100 && scalar <= 0xE01EF))
                     continue;
@@ -240,8 +240,8 @@ namespace Horo::Editor::Detail {
         UiAccessibilityValue owned{effective.kind, effective.boolean, effective.integer, effective.number, provisional};
         if (!ValidFacts(*context, role, extra, owned) || !IsValidUtf8ScalarSequence(*name) ||
             (effective.kind == UiAccessibilityValueKind::Text && !IsValidUtf8ScalarSequence(effective.text.text)) ||
-            effective.text.source > UiAccessibilityTextSource::UserContent ||
-            labelKind > EditorControlLabelKind::ResolvedText || !buffer.AdmitIdentity(window->ID, item.ID)) {
+            effective.text.source > UiAccessibilityTextSource::UserContent || labelKind > EditorControlLabelKind::ResolvedText ||
+            !buffer.AdmitIdentity(window->ID, item.ID)) {
             buffer.status = EditorControlMetadataStatus::InvalidInput;
             return;
         }

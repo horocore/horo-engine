@@ -96,10 +96,12 @@ namespace Horo::Editor {
         }
 
         [[nodiscard]] std::span<const SceneSource::SceneObjectId> Selection() const && = delete;
+
         /** @brief Returns the upstream workspace lifetime captured with the selection. */
         [[nodiscard]] CancellationToken SourceLifetime() const noexcept {
             return sourceLifetime_;
         }
+
         [[nodiscard]] bool IsCurrent() const noexcept;
 
         /** @brief Checks whether two snapshots were issued for the exact same owner and generation. */
@@ -370,10 +372,11 @@ namespace Horo::Editor {
          * @param approvalLifetime Lifetime of those grants and tool approvals.
          * @return An owned catalog bound to the captured scope or empty on rejection.
          */
-        [[nodiscard]] std::optional<ImmersiveMcpCatalog> CaptureMcpCatalog(
-            const ImmersivePlanningContext &context, std::shared_ptr<const Mcp::McpToolRegistry> registry,
-            std::span<const std::string> capabilities, std::span<const std::string> approvedTools,
-            const CancellationToken &approvalLifetime) const;
+        [[nodiscard]] std::optional<ImmersiveMcpCatalog> CaptureMcpCatalog(const ImmersivePlanningContext &context,
+                                                                           std::shared_ptr<const Mcp::McpToolRegistry> registry,
+                                                                           std::span<const std::string> capabilities,
+                                                                           std::span<const std::string> approvedTools,
+                                                                           const CancellationToken &approvalLifetime) const;
         /** @brief Admits review tools from the exact live editor MCP session for the current project.
          * @param context Current Edit or Simulate generation. @param session Existing host-admitted command session.
          * @param project Exact editor-owned project identity. @param approvedTools Tools separately approved for this plan.

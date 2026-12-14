@@ -334,6 +334,7 @@ namespace Horo::Physics {
         PhysicsSceneActivationParticipant participant_;
         std::unique_ptr<Runtime::SceneActivationCandidate> pending_;
         std::unique_ptr<Runtime::SceneActivationCandidate> active_;
+
         /** @brief Detached publication evidence with no Scene storage borrow or lifetime extension. */
         struct PendingSource final {
             Runtime::SceneRuntimeId scene;
@@ -343,6 +344,7 @@ namespace Horo::Physics {
             Runtime::RuntimeSceneView::IncarnationIdentity owner;
             std::uint64_t structuralRevision{};
         };
+
         PendingSource pendingSource_;
         Runtime::SceneRuntimeId activeScene_;
     };

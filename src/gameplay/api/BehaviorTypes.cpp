@@ -1,5 +1,4 @@
 #include "Horo/Gameplay/BehaviorComponent.h"
-
 #include "Horo/Gameplay/GameplayErrors.h"
 
 #include <unordered_set>

@@ -206,7 +206,9 @@ namespace {
             call.sampleFrame = 32;
             call.startedAt.nanoseconds = 666'666;
         }
-        SECTION("Clock disagrees with cursor") { call.sampleFrame = 16; }
+        SECTION("Clock disagrees with cursor") {
+            call.sampleFrame = 16;
+        }
         SECTION("Wrapped clock") {
             call.sampleFrame = std::numeric_limits<std::uint64_t>::max();
             call.startedAt.nanoseconds = 0;
@@ -249,6 +251,7 @@ namespace {
                 return result;
             }
         };
+
         OfflineMixer offline;
         CancelTail driver{};
         auto request = offline.Request(7);

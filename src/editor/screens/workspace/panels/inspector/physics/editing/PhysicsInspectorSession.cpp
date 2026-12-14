@@ -1,4 +1,5 @@
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.h"
+
 #include "Horo/Editor/SceneTransactionPolicy.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/core/workspace/PhysicsInspectorRequest.h"
@@ -101,7 +102,8 @@ namespace Horo::Editor {
             values.constraints.push_back(draft.value);
         }
         return Return::Success(PhysicsInspectorCommand{{context_, selectionRevision_, std::move(values)}});
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc &) {  // Preserve the scene transaction error contract.
+
         return Result<PhysicsInspectorCommand>::Failure(MakeError(SceneTransactionError(SceneTransactionFailure::Capacity)));
     }
 

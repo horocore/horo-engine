@@ -1,4 +1,5 @@
 #include "EditorUiFormRows.h"
+
 #include "Horo/Editor/EditorUiLayout.h"
 
 #include <algorithm>
@@ -31,15 +32,15 @@ namespace Horo::Editor::Ui {
         }
 
         /** @brief Draws a text cell at its normal height and expands it for wrapped text. */
-        void DrawTextCell(const char *id, const std::string_view text, const ImVec2 textSize, const ImVec2 size,
-                          const float padding, const ImVec4 color, const Theme::Fonts &fonts) {
+        void DrawTextCell(const char *id, const std::string_view text, const ImVec2 textSize, const ImVec2 size, const float padding,
+                          const ImVec4 color, const Theme::Fonts &fonts) {
             const float border = ImGui::GetStyle().ChildBorderSize;
             const float textAllowance = std::min(textSize.x, size.x * 0.5F);
             const float maxPadding = std::max(0.0F, (size.x - textAllowance) * 0.5F - border);
             const float horizontalPadding = std::min(padding, maxPadding);
             const bool wrap = std::ceil(textSize.x) + 2.0F * (horizontalPadding + border) > size.x;
-            const ScopedCard card(id, {size.x, wrap ? 0.0F : size.y}, horizontalPadding,
-                                  std::max(0.0F, (size.y - textSize.y) * 0.5F), Theme::Bg3(), wrap);
+            const ScopedCard card(id, {size.x, wrap ? 0.0F : size.y}, horizontalPadding, std::max(0.0F, (size.y - textSize.y) * 0.5F),
+                                  Theme::Bg3(), wrap);
             if (!text.empty())
                 WrappedText(ImGui::GetContentRegionAvail().x, text, color, fonts);
         }
@@ -104,8 +105,8 @@ namespace Horo::Editor::Ui {
         const auto textSize = MeasureBodyText(props.text, fonts);
 
         ImGui::BeginGroup();
-        DrawTextCell(props.id, props.text, textSize, {row.primaryWidth, metrics.minimumHeight}, ScaledLayoutValue(std::max(0.0F, props.padding)),
-                     Theme::Text(), fonts);
+        DrawTextCell(props.id, props.text, textSize, {row.primaryWidth, metrics.minimumHeight},
+                     ScaledLayoutValue(std::max(0.0F, props.padding)), Theme::Text(), fonts);
         if (row.sameLine) {
             const float textHeight = ImGui::GetItemRectSize().y;
             ImGui::SameLine(0.0F, gap);

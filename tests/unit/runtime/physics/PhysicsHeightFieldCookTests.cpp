@@ -190,8 +190,12 @@ namespace Horo::Physics {
         const auto source = ComputeSha256(bytes.subspan(192));
         std::ranges::copy(source.bytes, cooked.payload.begin() + 40);
         constexpr std::array magic{'P', 'H', 'H', 'K'};
-        const std::array fragments{std::as_bytes(std::span<const char>{magic}), bytes.subspan(4, 4), bytes.subspan(16, 56),
-                                   bytes.subspan(8, 8), bytes.subspan(136, 24), bytes.subspan(104, 32)};
+        const std::array fragments{std::as_bytes(std::span<const char>{magic}),
+                                   bytes.subspan(4, 4),
+                                   bytes.subspan(16, 56),
+                                   bytes.subspan(8, 8),
+                                   bytes.subspan(136, 24),
+                                   bytes.subspan(104, 32)};
         const auto key = ComputeSha256Fragments(fragments);
         cooked.descriptor.cacheKeyDigest = key;
         std::ranges::copy(key.bytes, cooked.payload.begin() + 72);

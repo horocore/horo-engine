@@ -17,8 +17,7 @@ namespace Horo::VirtualTexture::Detail {
     inline constexpr std::size_t RangeBytes = 3 * 4 + 3 * 8 + 2 * 32;
 
     /** @brief Visits every coordinate in canonical order after inventory size validation. */
-    template <class Visitor>
-    Result<void> VisitPages(const ImportRequest &source, const std::uint32_t mipCount, Visitor visit) {
+    template <class Visitor> Result<void> VisitPages(const ImportRequest &source, const std::uint32_t mipCount, Visitor visit) {
         const auto edge = source.settings.pageSize;
         auto width = source.width;
         auto height = source.height;
@@ -57,7 +56,7 @@ namespace Horo::VirtualTexture::Detail {
 
     /** @brief Derives the exact cache identity for an envelope on both sides of publication. */
     [[nodiscard]] Result<Assets::AssetCookCacheKey> ArtifactKey(const ManifestInputs &inputs, Assets::AssetId id,
-                                                               const Assets::AssetTypeId &type);
+                                                                const Assets::AssetTypeId &type);
 
     /** @brief Classifies a differing root without interpreting untrusted pack counts or page ranges. */
     [[nodiscard]] PageCacheCondition ClassifyManifest(std::span<const std::uint8_t> envelope, const PageArtifact &expected);
@@ -69,10 +68,9 @@ namespace Horo::VirtualTexture::Detail {
     [[nodiscard]] Assets::AssetId PackId(Assets::AssetId source, std::uint64_t ordinal) noexcept;
 
     /** @brief Builds a complete, verified generic envelope for the root or one derived pack. */
-    [[nodiscard]] Result<PageArtifact> SealArtifact(const ManifestInputs &inputs, Assets::AssetId id,
-                                                   std::vector<std::uint8_t> payload, std::size_t remaining);
+    [[nodiscard]] Result<PageArtifact> SealArtifact(const ManifestInputs &inputs, Assets::AssetId id, std::vector<std::uint8_t> payload,
+                                                    std::size_t remaining);
 
     /** @brief Serializes a complete page inventory with explicit little-endian lengths and no padding. */
-    [[nodiscard]] Result<PageArtifact> SealManifest(const ManifestInputs &inputs, const PageGeneration &generation,
-                                                   std::size_t remaining);
+    [[nodiscard]] Result<PageArtifact> SealManifest(const ManifestInputs &inputs, const PageGeneration &generation, std::size_t remaining);
 }  // namespace Horo::VirtualTexture::Detail

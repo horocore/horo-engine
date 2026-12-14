@@ -137,26 +137,44 @@ namespace Horo::PlatformServices {
                              MakeError(category == Descriptors.end() ? PlatformServiceErrors::Unknown : **category));
         }
 
-        constexpr std::array publicFailures{
-            &CloudObjectErrors::InvalidRequest,           &CloudObjectErrors::InvalidOpaqueValue,
-            &CloudObjectErrors::InvalidLimits,            &CloudObjectErrors::InvalidPage,
-            &CloudObjectErrors::PayloadTooLarge,          &CloudObjectErrors::StaleSession,
-            &CloudObjectErrors::IntegrityMismatch,        &CloudObjectErrors::UnsupportedCapability,
-            &CloudObjectErrors::AlreadyExists,            &CloudObjectErrors::PreconditionFailed,
-            &CloudObjectErrors::QuotaExceeded,            &CloudObjectErrors::IdempotencyConflict,
-            &CloudObjectErrors::InvalidProviderResponse,  &CloudObjectErrors::NotFound,
-            &CloudObjectErrors::RevisionChanged,          &CloudObjectErrors::PartialTransfer,
-            &CloudObjectErrors::CleanupPending,           &BackendErrors::NullProvider,
-            &BackendErrors::ServiceUnavailable,           &BackendErrors::UnsupportedOperation,
-            &RequestErrors::CapacityExceeded,             &RequestErrors::FrontendUnavailable,
-            &RequestErrors::Cancelled,                    &RequestErrors::TimedOut,
-            &PlatformSessionErrors::NoSubject,            &PlatformSessionErrors::Authenticating,
-            &PlatformSessionErrors::Closing,              &PlatformSessionErrors::Failed,
-            &PlatformSessionErrors::StaleSession,         &PlatformSessionErrors::StaleAccessPolicy,
-            &PlatformSessionErrors::ConsentRequired,      &PlatformSessionErrors::AccessDenied,
-            &PlatformSessionErrors::AccessRestricted,     &PlatformSessionErrors::AccessRevoked,
-            &PlatformSessionErrors::AccessUnavailable};
-        const auto known = [&error](const auto *descriptor) { return Matches(error, *descriptor); };
+        constexpr std::array publicFailures{&CloudObjectErrors::InvalidRequest,
+                                            &CloudObjectErrors::InvalidOpaqueValue,
+                                            &CloudObjectErrors::InvalidLimits,
+                                            &CloudObjectErrors::InvalidPage,
+                                            &CloudObjectErrors::PayloadTooLarge,
+                                            &CloudObjectErrors::StaleSession,
+                                            &CloudObjectErrors::IntegrityMismatch,
+                                            &CloudObjectErrors::UnsupportedCapability,
+                                            &CloudObjectErrors::AlreadyExists,
+                                            &CloudObjectErrors::PreconditionFailed,
+                                            &CloudObjectErrors::QuotaExceeded,
+                                            &CloudObjectErrors::IdempotencyConflict,
+                                            &CloudObjectErrors::InvalidProviderResponse,
+                                            &CloudObjectErrors::NotFound,
+                                            &CloudObjectErrors::RevisionChanged,
+                                            &CloudObjectErrors::PartialTransfer,
+                                            &CloudObjectErrors::CleanupPending,
+                                            &BackendErrors::NullProvider,
+                                            &BackendErrors::ServiceUnavailable,
+                                            &BackendErrors::UnsupportedOperation,
+                                            &RequestErrors::CapacityExceeded,
+                                            &RequestErrors::FrontendUnavailable,
+                                            &RequestErrors::Cancelled,
+                                            &RequestErrors::TimedOut,
+                                            &PlatformSessionErrors::NoSubject,
+                                            &PlatformSessionErrors::Authenticating,
+                                            &PlatformSessionErrors::Closing,
+                                            &PlatformSessionErrors::Failed,
+                                            &PlatformSessionErrors::StaleSession,
+                                            &PlatformSessionErrors::StaleAccessPolicy,
+                                            &PlatformSessionErrors::ConsentRequired,
+                                            &PlatformSessionErrors::AccessDenied,
+                                            &PlatformSessionErrors::AccessRestricted,
+                                            &PlatformSessionErrors::AccessRevoked,
+                                            &PlatformSessionErrors::AccessUnavailable};
+        const auto known = [&error](const auto *descriptor) {
+            return Matches(error, *descriptor);
+        };
         if (const auto found = std::ranges::find_if(publicFailures, known); found != publicFailures.end())
             return MakeError(**found);
         if (const auto found = std::ranges::find_if(Descriptors, known); found != Descriptors.end())

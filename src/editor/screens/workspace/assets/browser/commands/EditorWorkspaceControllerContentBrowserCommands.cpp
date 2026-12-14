@@ -1,9 +1,9 @@
 #include "../../../docking/WorkspacePathText.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 
 namespace Horo::Editor {

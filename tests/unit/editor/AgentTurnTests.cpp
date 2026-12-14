@@ -50,8 +50,8 @@ namespace Horo::Agent {
                 return true;
             }
 
-            AgentTurnStatus Run(std::uint64_t, std::size_t, const ModelToolIntent &, std::chrono::steady_clock::time_point,
-                                std::stop_token, std::string &) const override {
+            AgentTurnStatus Run(std::uint64_t, std::size_t, const ModelToolIntent &, std::chrono::steady_clock::time_point, std::stop_token,
+                                std::string &) const override {
                 ++calls;
                 return AgentTurnStatus::Completed;
             }
@@ -125,8 +125,9 @@ namespace Horo::Agent {
         std::chrono::steady_clock::duration inspection{};
         model.action = [&](std::size_t, const ModelEventSink &sink, std::stop_token) {
             const auto start = std::chrono::steady_clock::now();
-            const auto outcome = Emit(sink, {Intent("first"), sibling, {.kind = ModelEventKind::Usage, .usage = {8, 2}},
-                                            {.kind = ModelEventKind::Completed}});
+            const auto outcome =
+                Emit(sink,
+                     {Intent("first"), sibling, {.kind = ModelEventKind::Usage, .usage = {8, 2}}, {.kind = ModelEventKind::Completed}});
             inference = std::chrono::steady_clock::now() - start;
             return outcome;
         };
@@ -215,18 +216,20 @@ namespace Horo::Agent {
             rejected = std::string{"visible\0hidden", 14};
         }
         Model model;
-        const std::string validText{"T\xc3\xbcrk\xc3\xa7" "e"};
+        const std::string validText{"T\xc3\xbcrk\xc3\xa7"
+                                    "e"};
         model.action = [&](std::size_t call, const ModelEventSink &sink, std::stop_token) {
             if (call == 1)
                 return Emit(sink, {{.kind = ModelEventKind::TextDelta, .text = "Approved prefix\n"},
                                    {.kind = ModelEventKind::TextDelta, .text = rejected},
                                    {.kind = ModelEventKind::Completed}});
-            return Emit(sink, {{.kind = ModelEventKind::TextDelta, .text = validText},
-                               {.kind = ModelEventKind::Completed}});
+            return Emit(sink, {{.kind = ModelEventKind::TextDelta, .text = validText}, {.kind = ModelEventKind::Completed}});
         };
         AgentTurnRuntime runtime;
         std::vector<std::string> deltas;
-        const AgentTurnTextObserver observe = [&](std::string_view delta) { deltas.emplace_back(delta); };
+        const AgentTurnTextObserver observe = [&](std::string_view delta) {
+            deltas.emplace_back(delta);
+        };
         const auto failed = runtime.Run(model, nullptr, 1, Request(), {}, {}, nullptr, observe);
         CHECK(failed.status == AgentTurnStatus::InvalidModelResponse);
         CHECK(failed.messages.empty());
@@ -276,11 +279,11 @@ namespace Horo::Agent {
             return true;
         }};
         std::vector<AgentToolActivity> activity;
-        const auto result = runtime.Run(model, &tools, 1, Request(true), {}, stop.get_token(), nullptr, {},
-                                        [&](const AgentToolActivity &event) {
-                                            dispatchPending = !event.outcome;
-                                            activity.push_back(event);
-                                        });
+        const auto result =
+            runtime.Run(model, &tools, 1, Request(true), {}, stop.get_token(), nullptr, {}, [&](const AgentToolActivity &event) {
+            dispatchPending = !event.outcome;
+            activity.push_back(event);
+        });
         CHECK(result.status == AgentTurnStatus::Cancelled);
         CHECK(result.messages.empty());
         CHECK(tools.calls == 0);
@@ -443,7 +446,9 @@ namespace Horo::Agent {
         const auto owner = std::this_thread::get_id();
         bool current{true};
         // Keep the timer's observation stale to exercise the owner-lane boundary independently of its polling interval.
-        const AgentTurnFreshness authority = [&] { return std::this_thread::get_id() != owner || current; };
+        const AgentTurnFreshness authority = [&] {
+            return std::this_thread::get_id() != owner || current;
+        };
         AgentTurnRuntime runtime;
         Model model;
         unsigned inspections{};
@@ -584,8 +589,7 @@ namespace Horo::Agent {
         auto expected = AgentTurnStatus::BudgetExceeded;
         std::optional<ModelErrorCode> providerError;
         model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
-            return Emit(sink, {Intent("inspect-1"), {.kind = ModelEventKind::Usage, .usage = {8, 3}},
-                               {.kind = ModelEventKind::Completed}});
+            return Emit(sink, {Intent("inspect-1"), {.kind = ModelEventKind::Usage, .usage = {8, 3}}, {.kind = ModelEventKind::Completed}});
         };
         SECTION("provider reports output above the reserved allowance") {}
         SECTION("rate limit after a streamed intent") {
@@ -915,21 +919,24 @@ namespace Horo::Agent {
                 return true;
             }
 
-            AgentTurnStatus Run(std::uint64_t, std::size_t, const ModelToolIntent &, std::chrono::steady_clock::time_point,
-                                std::stop_token, std::string &result) const override {
+            AgentTurnStatus Run(std::uint64_t, std::size_t, const ModelToolIntent &, std::chrono::steady_clock::time_point, std::stop_token,
+                                std::string &result) const override {
                 ++calls;
                 result = "{}";
                 current = false;
                 return AgentTurnStatus::Completed;
             }
         };
+
         bool current = true;
         Bridge bridge{current};
         Model model;
         model.action = [](std::size_t, const ModelEventSink &sink, std::stop_token) {
             return Emit(sink, {Intent("first"), Intent("second"), {.kind = ModelEventKind::Completed}});
         };
-        AgentTurnRuntime runtime{[&] { return current; }};
+        AgentTurnRuntime runtime{[&] {
+            return current;
+        }};
         std::vector<AgentToolActivity> events;
         const auto result = runtime.Run(model, &bridge, 59, Request(true), {}, {}, nullptr, {}, [&](AgentToolActivity activity) {
             events.push_back(activity);

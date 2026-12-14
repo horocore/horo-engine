@@ -34,11 +34,21 @@ namespace Horo::Audio {
     };
 
     /** @brief Selection evidence retained across preparations of the same generation. */
-    enum class SpatialFallbackReason : std::uint8_t { None, Unavailable, BankMismatch, PreparationFailed };
+    enum class SpatialFallbackReason : std::uint8_t {
+        None,
+        Unavailable,
+        BankMismatch,
+        PreparationFailed
+    };
     /** @brief Pending indicates closed admission with live pins. Retry after detachment and join. */
-    enum class SpatialRemoval : std::uint8_t { Stale, Pending, Removed };
+    enum class SpatialRemoval : std::uint8_t {
+        Stale,
+        Pending,
+        Removed
+    };
 
     struct SpatialProviderSnapshot;
+
     /** @brief Pin on control before dispatch. Release on control after joining all work using this lease. */
     class AcousticProviderLease final {
     public:

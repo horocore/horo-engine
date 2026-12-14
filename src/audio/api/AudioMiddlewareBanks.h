@@ -29,7 +29,11 @@ namespace Horo::Audio::Internal {
     };
 
     /** @brief StreamedMedia names a package asset whose lease pins the prepared stream provider and resident buffers. */
-    enum class MiddlewareBankRole : std::uint8_t { Initialization, Events, StreamedMedia };
+    enum class MiddlewareBankRole : std::uint8_t {
+        Initialization,
+        Events,
+        StreamedMedia
+    };
 
     /** @brief Artifact identity shared by the cooked manifest and independently verified host receipt. */
     struct MiddlewareBankIdentity final {
@@ -114,8 +118,8 @@ namespace Horo::Audio::Internal {
          * @param profile Required target. @param maximumBytes Peak resident capacity including reload overlap.
          * @pre Budget and adapter outlive this owner, all posts, and all retirement acknowledgements.
          */
-        AudioMiddlewareBanks(AudioMiddlewareVoiceBudget &budget, MiddlewareBankAdapter &adapter,
-                             MiddlewareBankProfile profile, std::uint64_t maximumBytes) noexcept;
+        AudioMiddlewareBanks(AudioMiddlewareVoiceBudget &budget, MiddlewareBankAdapter &adapter, MiddlewareBankProfile profile,
+                             std::uint64_t maximumBytes) noexcept;
         /** @brief Destroy only on detached control. @pre A busy generation must remain owned until Unload succeeds. */
         ~AudioMiddlewareBanks();
         AudioMiddlewareBanks(const AudioMiddlewareBanks &) = delete;
@@ -145,8 +149,11 @@ namespace Horo::Audio::Internal {
          */
         [[nodiscard]] MiddlewareEventOutcome Observe(const AudioMiddlewareVoiceReport &report, std::uint64_t sampleFrame,
                                                      bool failed = false) noexcept;
+
         /** @brief Inspect the pinned generation's charge. @return Resident bytes, including streamed buffers. */
-        [[nodiscard]] std::uint64_t ResidentBytes() const noexcept { return residentBytes_; }
+        [[nodiscard]] std::uint64_t ResidentBytes() const noexcept {
+            return residentBytes_;
+        }
 
     private:
         /** @brief Query the complete retirement barrier for the active generation. */

@@ -9,12 +9,17 @@ namespace Horo::Editor {
     /** @brief Transient progress for one current utterance. */
     struct ImmersiveSpeechProgress final {
         /** @brief The latest speech phase entered for this utterance. */
-        enum class Phase { Listening, SealingInput, Recognizing, ClosingProvider };
+        enum class Phase {
+            Listening,
+            SealingInput,
+            Recognizing,
+            ClosingProvider
+        };
 
-        std::chrono::nanoseconds admittedAudio; /**< PCM duration after the provider has accepted the samples. */
-        std::optional<std::chrono::milliseconds> closingInput; /**< From microphone detachment through provider input sealing. */
+        std::chrono::nanoseconds admittedAudio;                    /**< PCM duration after the provider has accepted the samples. */
+        std::optional<std::chrono::milliseconds> closingInput;     /**< From microphone detachment through provider input sealing. */
         std::optional<std::chrono::milliseconds> finalRecognition; /**< From sealing input to validation of the final hypothesis. */
-        std::optional<std::chrono::milliseconds> closingProvider; /**< From validating final text to retiring its recognition stream. */
+        std::optional<std::chrono::milliseconds> closingProvider;  /**< From validating final text to retiring its recognition stream. */
 
         /** @brief Returns the latest started phase, including phases whose elapsed time rounds to zero. */
         [[nodiscard]] Phase CurrentPhase() const noexcept {

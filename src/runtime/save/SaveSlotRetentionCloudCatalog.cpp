@@ -104,7 +104,7 @@ namespace Horo::Runtime::SaveSlotLifecycleDetail {
 
     /** @copydoc DecodeCatalogCloud */
     SaveCloudRevisionMetadata DecodeCatalogCloud(const nlohmann::json &value, const SaveNamespaceId &name,
-                                                  const std::size_t maximumRecords) {
+                                                 const std::size_t maximumRecords) {
         if (!value.is_array() || value.size() != 6 || !value.at(0).is_number_unsigned() ||
             value.at(0) != SaveCloudRevisionMetadataSchemaVersion || !value.at(1).is_number_unsigned() ||
             !value.at(2).is_number_unsigned() || !value.at(5).is_array() || value.at(5).size() > maximumRecords)
@@ -118,6 +118,7 @@ namespace Horo::Runtime::SaveSlotLifecycleDetail {
             cloud.records.push_back(DecodeGeneration(item, 0));
         return cloud;
     }
+
     /** @copydoc ValidRetentionCloud */
     bool ValidRetentionCloud(const Retired &record, const SaveNamespaceId &name) {
         if (!record.cloud)

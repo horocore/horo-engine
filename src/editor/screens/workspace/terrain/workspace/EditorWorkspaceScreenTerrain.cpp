@@ -1,13 +1,13 @@
 #include "../../EditorWorkspaceController.h"
-#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../../EditorWorkspaceScreen.h"
 #include "../document/TerrainDocumentHost.h"
-#include "editor/screens/workspace/terrain/assets/TerrainAssetCreationModal.h"
 #include "Horo/Application/TerrainAuthoringAssets.h"
 #include "Horo/Editor/EditorModalHost.h"
-#include "Horo/Terrain/TerrainSourceImport.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Terrain/TerrainSourceImport.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
+#include "editor/screens/workspace/terrain/assets/TerrainAssetCreationModal.h"
 
 #include <algorithm>
 #include <memory>
@@ -42,8 +42,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             using Return = Result<TerrainAssetCreationResult>;
             if (lifetime.expired())
                 return Return::Failure(MakeError(TerrainEditErrors::Closed));
-            auto created = controller->CreateTerrainAsset(
-                captured, {root, std::move(draft.destination), kind, std::move(draft.materials), std::move(draft.foliage)});
+            auto created = controller->CreateTerrainAsset(captured, {root, std::move(draft.destination), kind, std::move(draft.materials),
+                                                                     std::move(draft.foliage)});
             if (created.HasError())
                 return Return::Failure(created.ErrorValue());
             const auto &outcome = *created.Value();

@@ -1,7 +1,6 @@
 #include "Horo/Assets/AssetRegistry.h"
-
-#include "Horo/Foundation/Platform.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Packages/PackageLifecycle.h"
 #include "Horo/Packages/PackageRequest.h"
 #include "Horo/Packages/PackageRestoreErrors.h"
@@ -423,8 +422,7 @@ namespace Horo::Application::Internal {
         /** @brief The durable request precedes the lock, whose native replacement is the commit point. */
         Result<PackageMetadataPublication> CommitDocuments(const std::filesystem::path &metadata, const MetadataDocuments &previous,
                                                            const MetadataDocuments &next, const Packages::PackageLockfileLimits &limits,
-                                                           DurableFileSystem &files,
-                                                           const Platform::ProjectReadContext &context,
+                                                           DurableFileSystem &files, const Platform::ProjectReadContext &context,
                                                            const std::function<Result<void>()> &recheck) {
             using Publication = Result<PackageMetadataPublication>;
             const auto journalPath = JournalPath(metadata);
@@ -572,8 +570,8 @@ namespace Horo::Application::Internal {
 
         /** @brief Constructs replacement documents after checking the exact native reservation. */
         Result<PreparedRemoval> PrepareRemovalDocuments(const MetadataDocuments &previous, const Packages::PackageLockfileLimits &limits,
-                                                         const std::filesystem::path &root, const Packages::HoroPackageId &package,
-                                                         const PackageRemovalSources &sources) {
+                                                        const std::filesystem::path &root, const Packages::HoroPackageId &package,
+                                                        const PackageRemovalSources &sources) {
             using Prepared = Result<PreparedRemoval>;
             auto validated = ValidateDocuments(previous.request, previous.lock, limits);
             if (validated.HasError())
@@ -711,10 +709,10 @@ namespace Horo::Application::Internal {
 
     /** @brief Shares journaled publication with offline reference review when packages depart. */
     static Result<PackageMetadataPublication> PublishReviewedPackageUpdate(const PackageProjectPolicy &policy,
-                                                                            const ApprovedPackageProjectUpdate &update,
-                                                                            DurableFileSystem &files,
-                                                                            const Platform::ProjectReadContext &context,
-                                                                            const PackageRemovalSources *withdrawal) {
+                                                                           const ApprovedPackageProjectUpdate &update,
+                                                                           DurableFileSystem &files,
+                                                                           const Platform::ProjectReadContext &context,
+                                                                           const PackageRemovalSources *withdrawal) {
         using Publication = Result<PackageMetadataPublication>;
         if (auto authority = Platform::CheckProjectReadContext(context); authority.HasError())
             return Publication::Failure(authority.ErrorValue());
@@ -839,14 +837,17 @@ namespace Horo::Application::Internal {
         if (prepared.HasError())
             return Publication::Failure(prepared.ErrorValue());
         const auto &plan = prepared.Value();
-        const auto review = [&] { return CheckRemovalReferences(sources, plan.lock, plan.impact); };
+        const auto review = [&] {
+            return CheckRemovalReferences(sources, plan.lock, plan.impact);
+        };
         if (auto references = review(); references.HasError())
             return Publication::Failure(std::move(references).ErrorValue());
-        if (auto stable = RecheckMetadataPair(metadata, policy.limits.lockfile, previous.Value().request, previous.Value().lock,
-                                              cancellation);
+        if (auto stable =
+                RecheckMetadataPair(metadata, policy.limits.lockfile, previous.Value().request, previous.Value().lock, cancellation);
             stable.HasError())
             return Publication::Failure(stable.ErrorValue());
-        auto published = CommitWithRollbackPoint(metadata, previous.Value(), plan.next, policy.limits.lockfile, files, sources.context, review);
+        auto published =
+            CommitWithRollbackPoint(metadata, previous.Value(), plan.next, policy.limits.lockfile, files, sources.context, review);
         if (published.HasValue() && sources.live)
             sources.live->MarkPublished();
         return published;

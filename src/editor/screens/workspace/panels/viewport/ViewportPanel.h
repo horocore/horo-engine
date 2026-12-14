@@ -66,8 +66,7 @@ namespace Horo::Editor {
                                EditorWorkspaceViewCommandData &command, const EditorGuiContext &context);
         void DrawTerrainTool(ImDrawList &draw, const ViewportSurfaceLayout &layout, const TerrainWorkspaceProjection &view,
                              EditorWorkspaceViewCommandData &command, const EditorGuiContext &context, const TerrainDocumentHost &document);
-        void DrawTerrainDocumentError(const ViewportSurfaceLayout &layout, const Error &error,
-                                      const EditorGuiContext &context) const;
+        void DrawTerrainDocumentError(const ViewportSurfaceLayout &layout, const Error &error, const EditorGuiContext &context) const;
         void DrawInteractiveViewport(ImDrawList &drawList, const ViewportSurfaceLayout &layout, const EditorWorkspaceViewModel &viewModel,
                                      EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
                                      Math::ClipDepthRange depthRange);

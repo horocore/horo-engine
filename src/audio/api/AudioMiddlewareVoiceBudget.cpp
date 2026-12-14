@@ -72,8 +72,8 @@ namespace Horo::Audio {
                 return !report.physical && !report.virtualVoices;
             if (previous == Phase::Stolen || previous == Phase::Tail)
                 return report.phase == Phase::Tail;
-            return report.phase == Phase::Playing || report.phase == Phase::Virtualized ||
-                   report.phase == Phase::Tail || report.phase == Phase::Stolen;
+            return report.phase == Phase::Playing || report.phase == Phase::Virtualized || report.phase == Phase::Tail ||
+                   report.phase == Phase::Stolen;
         }
     }  // namespace
 
@@ -106,7 +106,9 @@ namespace Horo::Audio {
             if (!entry.live)
                 continue;
             const auto &cost = entry.cost;
-            const auto proxy = std::ranges::find_if(request.voices, [&](const auto &v) { return v.snapshot.voice == cost.proxy; });
+            const auto proxy = std::ranges::find_if(request.voices, [&](const auto &v) {
+                return v.snapshot.voice == cost.proxy;
+            });
             if (proxy == request.voices.end() || proxy->priority != cost.priority)
                 return Status::ProjectionMismatch;
             const bool virtualToken = !proxy->physical && !IsTerminalAudioVoiceState(proxy->snapshot.state);
@@ -140,7 +142,9 @@ namespace Horo::Audio {
         auto &entry = entries_[cost.instance.slot - 1];
         if (cost.instance.generation <= entry.cost.instance.generation)
             return {Status::Stale};
-        if (entry.live || std::ranges::any_of(request.voices, [&](const auto &v) { return v.snapshot.voice.slot == cost.proxy.slot; }))
+        if (entry.live || std::ranges::any_of(request.voices, [&](const auto &v) {
+            return v.snapshot.voice.slot == cost.proxy.slot;
+        }))
             return {Status::Occupied};
         auto decision = EvaluateEvent(adjusted, cost);
         if (decision.status != Status::NativeEligible)
@@ -196,8 +200,8 @@ namespace Horo::Audio {
         const bool replacement = limits_.model == AudioMiddlewareModel::BackendReplacement;
         const auto usage = Usage();
         const auto physical = replacement ? limits_.physical - (usage.reportedPhysical - entry.last.physical) : entry.cost.physical;
-        const auto virtualVoices = replacement ? limits_.virtualVoices - (usage.reportedVirtual - entry.last.virtualVoices)
-                                               : entry.cost.virtualVoices;
+        const auto virtualVoices =
+            replacement ? limits_.virtualVoices - (usage.reportedVirtual - entry.last.virtualVoices) : entry.cost.virtualVoices;
         if (entry.violation || report.physical > physical || report.virtualVoices > virtualVoices) {
             entry.violation = true;
             entry.last.sequence = report.sequence;

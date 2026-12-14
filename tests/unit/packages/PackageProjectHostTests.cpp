@@ -1,10 +1,10 @@
 #include "DecisionGraphCompilerTestSupport.h"
-#include "Horo/Foundation/Platform.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/Application/ProjectAssetRegistrySource.h"
 #include "Horo/Editor/ProjectMutation.h"
-#include "Horo/Packages/PackageRequest.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Packages/NativePackageModuleHost.h"
+#include "Horo/Packages/PackageRequest.h"
 #include "Horo/Packages/PackageRestoreErrors.h"
 #include "Horo/Platform/NativeProjectReadFiles.h"
 #include "Horo/Prefab/PrefabDocument.h"
@@ -224,7 +224,11 @@ namespace {
             REQUIRE(lock.HasValue());
             Write("packages.json", intent.dump());
             Write("packages.lock", lock.Value().SerializeCanonical());
-            auto created = PackageProjectHost::Create({jobs, files, clock, wall, trust,
+            auto created = PackageProjectHost::Create({jobs,
+                                                       files,
+                                                       clock,
+                                                       wall,
+                                                       trust,
                                                        {Platform::CreateNativeProjectReadFiles, CreateProjectAssetRegistrySource}},
                                                       {.cacheRoot = std::filesystem::canonical(content.Path()) / "cache",
                                                        .platform = {"linux", "x64", "horo-sdk-2"},
@@ -258,7 +262,7 @@ namespace {
         }
 
         std::shared_ptr<const Assets::IAssetRegistrySource> AssetSource(std::vector<Packages::PackageRestorePackage> installed = {},
-                                                                       const bool withNativeImporterOwner = false) {
+                                                                        const bool withNativeImporterOwner = false) {
             const auto root = std::filesystem::canonical(project.Path());
             const auto lock = Packages::ValidatedPackageLockfileV1::Parse(Read("packages.lock"));
             REQUIRE(lock.HasValue());
@@ -413,7 +417,8 @@ namespace {
         REQUIRE(PreparePackageProject(policy, files, {}, mode).HasValue());
     }
 
-    TEST_CASE("Live removal requires the right project's reservation and revokes activation after commit", "[packages][application][host]") {
+    TEST_CASE("Live removal requires the right project's reservation and revokes activation after commit",
+              "[packages][application][host]") {
         HostFixture fixture;
         const PackageProjectPolicy policy{.projectRoot = std::filesystem::canonical(fixture.project.Path()),
                                           .platform = {"linux", "x64", "horo-sdk-2"}};
@@ -527,7 +532,9 @@ namespace {
         REQUIRE_FALSE(lifetime.IsCancellationRequested());
         const auto oldRequest = fixture.Read("packages.json");
         const auto oldLock = fixture.Read("packages.lock");
-        const auto shutdown = [&] { fixture.removalLifecycle->Shutdown(); };
+        const auto shutdown = [&] {
+            fixture.removalLifecycle->Shutdown();
+        };
         bool shouldCommit = false;
         SECTION("shutdown before reference review rejects the retained reservation") {
             shutdown();
@@ -612,17 +619,21 @@ namespace {
         REQUIRE(lock.HasValue());
         const auto lockJson = lock.Value().SerializeCanonical();
         RestoreTests::ServiceFixture restore(fixture.graph.bytes);
-        const auto operation = restore.service->StartStaged({.projectRoot = policy.projectRoot, .lockfileJson = lockJson,
-                                                             .expectedRequestHash = request.Value().Digest(), .platform = policy.platform});
+        const auto operation = restore.service->StartStaged({.projectRoot = policy.projectRoot,
+                                                             .lockfileJson = lockJson,
+                                                             .expectedRequestHash = request.Value().Digest(),
+                                                             .platform = policy.platform});
         REQUIRE(operation.HasValue());
         const auto id = operation.Value().Id();
         REQUIRE(RestoreTests::WaitForTerminal(*restore.service, id).outcome == Packages::PackageRestoreOutcome::Ready);
         const auto staged = restore.service->Staged(id);
         REQUIRE(staged);
-        const ApprovedPackageProjectUpdate update{base.Value(), *staged,
-                                                   {base.Value().requestDocumentDigest, base.Value().lockDigest,
-                                                    RestoreTests::Digest(requestJson), RestoreTests::Digest(lockJson)},
-                                                   requestJson, lockJson};
+        const ApprovedPackageProjectUpdate update{base.Value(),
+                                                  *staged,
+                                                  {base.Value().requestDocumentDigest, base.Value().lockDigest,
+                                                   RestoreTests::Digest(requestJson), RestoreTests::Digest(lockJson)},
+                                                  requestJson,
+                                                  lockJson};
         const auto result = PublishPackageProjectUpdate(policy, update, fixture.files, HostFixture::ReadContext());
         REQUIRE(result.HasError());
         CHECK(result.ErrorValue().code.Value() == "packages.host.removal_requires_lifecycle_owner");
@@ -858,15 +869,17 @@ namespace {
             checkpoint = true;
             const auto directory = policy.projectRoot / "Assets";
             std::ofstream{directory / "New.horoasset"} << "{}";
-            std::ofstream{directory / "New.horoasset.horo"}
-                << nlohmann::json{{"schemaVersion", 1},
-                                  {"assetId", "10213243-5465-7687-98a9-bacbdcedfe0e"},
-                                  {"assetType", "core.scene"},
-                                  {"importerPackageId", fixture.graph.package.Value()}};
+            std::ofstream{directory / "New.horoasset.horo"} << nlohmann::json{{"schemaVersion", 1},
+                                                                              {"assetId", "10213243-5465-7687-98a9-bacbdcedfe0e"},
+                                                                              {"assetType", "core.scene"},
+                                                                              {"importerPackageId", fixture.graph.package.Value()}};
         });
-        files.OnMetadataJournal([&] { journal = true; });
+        files.OnMetadataJournal([&] {
+            journal = true;
+        });
 
-        const auto removal = PublishPackageProjectRemoval(policy, expected.Value(), fixture.graph.package, files, fixture.RemovalSources(*assets));
+        const auto removal =
+            PublishPackageProjectRemoval(policy, expected.Value(), fixture.graph.package, files, fixture.RemovalSources(*assets));
 
         REQUIRE(checkpoint);
         REQUIRE(removal.HasError());
@@ -939,8 +952,8 @@ namespace {
                 fixture.Write("packages.json", *expectedRequest);
             }
         });
-        const auto rejected = PublishPackageProjectRemoval(policy, before.Value(), fixture.graph.package, files,
-                                                           fixture.RemovalSources(*assets));
+        const auto rejected =
+            PublishPackageProjectRemoval(policy, before.Value(), fixture.graph.package, files, fixture.RemovalSources(*assets));
         REQUIRE(expectedRequest);
         REQUIRE(rejected.HasError());
         CHECK(rejected.ErrorValue().code.Value() == "packages.host.metadata_conflict");
@@ -1002,7 +1015,8 @@ namespace {
             return graph;
         }
         const auto key = MakeIdentity<AI::BlackboardKeyId>(2);
-        AI::UtilityDecisionSource utility{.root = Node(1), .requirements = {{.key = key, .kind = AI::BlackboardValueKind::Scalar}},
+        AI::UtilityDecisionSource utility{.root = Node(1),
+                                          .requirements = {{.key = key, .kind = AI::BlackboardValueKind::Scalar}},
                                           .options = {{{Node(2), MakeIdentity<AI::TaskId>(9), 1, 0, {{.key = key}}},
                                                        {.id = Node(2), .type = type, .source = Location()}}}};
         return {Graph(1), 1, SchemaId(), {1, 1}, Location(), {}, std::move(utility)};
@@ -1025,25 +1039,26 @@ namespace {
         const auto assets = fixture.AssetSource();
         const auto &locked = expected.Value().application.lockedPlan->Packages().front();
         const auto type = AI::DecisionNodeTypeId::Create(201).Value();
-        std::array owners{Packages::GameplayPackageModuleHost::RegistrationInventory{
-            .package = locked.package,
-            .version = locked.version,
-            .artifact = locked.artifactDigest,
-            .activationGeneration = 1,
-            .moduleId = "com.horo.application-fixture.native",
-            .descriptorPath = "extensions/native/extension.json",
-            .decisionNodes = {type}}};
+        std::array owners{Packages::GameplayPackageModuleHost::RegistrationInventory{.package = locked.package,
+                                                                                     .version = locked.version,
+                                                                                     .artifact = locked.artifactDigest,
+                                                                                     .activationGeneration = 1,
+                                                                                     .moduleId = "com.horo.application-fixture.native",
+                                                                                     .descriptorPath = "extensions/native/extension.json",
+                                                                                     .decisionNodes = {type}}};
         using enum AI::DecisionPlanKind;
         const auto kind = GENERATE(BehaviorTree, StateMachine, Utility);
         const auto graph = MakeReferencedDecisionGraph(kind, type);
         const auto encoded = AI::DecisionPlanCodec::EncodeSource(std::span{&graph, 1}, graph.asset);
         REQUIRE(encoded.HasValue());
-        const auto relative = std::string{"Assets/Agent"} + (kind == BehaviorTree ? ".horo_bt" : kind == StateMachine ? ".horo_sm" : ".horo_utility");
+        const auto relative = std::string{"Assets/Agent"} + (kind == BehaviorTree   ? ".horo_bt"
+                                                             : kind == StateMachine ? ".horo_sm"
+                                                                                    : ".horo_utility");
         const auto file = policy.projectRoot / relative;
         auto sidecar = file;
         sidecar += ".horo";
         std::ofstream{file, std::ios::binary}.write(reinterpret_cast<const char *>(encoded.Value().data()),
-                                                     static_cast<std::streamsize>(encoded.Value().size()));
+                                                    static_cast<std::streamsize>(encoded.Value().size()));
         std::ofstream{sidecar} << nlohmann::json{{"schemaVersion", 1},
                                                  {"assetId", "174ee050-f0a1-4351-89c4-04a5895bff81"},
                                                  {"assetType", AI::DecisionAssetType(kind)}};
@@ -1051,7 +1066,9 @@ namespace {
         const auto history = WithPreviousArtifact(owners.front());
         sources.registrations = history;
         const auto oldLock = fixture.Read("packages.lock");
-        const auto publish = [&] { return PublishPackageProjectRemoval(policy, expected.Value(), locked.package, fixture.files, sources); };
+        const auto publish = [&] {
+            return PublishPackageProjectRemoval(policy, expected.Value(), locked.package, fixture.files, sources);
+        };
         const auto blocked = publish();
         REQUIRE(blocked.HasError());
         CHECK(blocked.ErrorValue().code.Value() == "packages.host.decision_node_in_use");
@@ -1202,7 +1219,9 @@ namespace {
         expectedPrefabData.objects.front().behaviors.front().typeId = newType;
         REQUIRE(prefabDraft.Value().replacement ==
                 Prefab::PrefabDocument::Create(std::move(expectedPrefabData), Prefab::PrefabLimitProfile::Create({}).Value())
-                    .Value().SerializeCanonical().Value());
+                    .Value()
+                    .SerializeCanonical()
+                    .Value());
         CHECK(*sources.files.SourceText(sceneTarget.assetPath, sources.context, {}).Value().text == scene);
         CHECK(*sources.files.SourceText(prefabTarget.assetPath, sources.context, {}).Value().text == prefabBytes.Value());
         const std::array duplicate{sceneTarget, sceneTarget};
@@ -1221,9 +1240,10 @@ namespace {
 
         const auto otherPackage = Packages::HoroPackageId::Parse("com.horo.other").Value();
         const auto differentType = Gameplay::BehaviorTypeId::Parse("game.tests.other_behavior").Value();
-        for (const auto &competing : {PackageBehaviorMigration{otherPackage, type, newType, locked.artifactDigest, candidateArtifact},
-                                      PackageBehaviorMigration{locked.package, type, differentType, locked.artifactDigest, candidateArtifact},
-                                      PackageBehaviorMigration{locked.package, type, newType, locked.artifactDigest, locked.artifactDigest}}) {
+        for (const auto &competing :
+             {PackageBehaviorMigration{otherPackage, type, newType, locked.artifactDigest, candidateArtifact},
+              PackageBehaviorMigration{locked.package, type, differentType, locked.artifactDigest, candidateArtifact},
+              PackageBehaviorMigration{locked.package, type, newType, locked.artifactDigest, locked.artifactDigest}}) {
             const std::array conflicting{claims.front(), competing};
             const auto ambiguous = InspectPackageBehaviorMigrations(*assets, sources.files, sources.context, conflicting, 2);
             REQUIRE(ambiguous.HasError());
@@ -1253,7 +1273,9 @@ namespace {
 
         {
             std::ofstream metadata{policy.projectRoot / "Assets/Scene.horoasset.horo"};
-            metadata << nlohmann::json{{"schemaVersion", 1}, {"assetId", sceneAsset.ToString()}, {"assetType", "core.scene"},
+            metadata << nlohmann::json{{"schemaVersion", 1},
+                                       {"assetId", sceneAsset.ToString()},
+                                       {"assetType", "core.scene"},
                                        {"importerPackageId", 42}};
             REQUIRE(metadata.good());
         }
@@ -1265,8 +1287,8 @@ namespace {
             return diagnostic.path == "Assets/Scene.horoasset.horo";
         }));
         CHECK(std::ranges::any_of(importerDetails, [](const auto &diagnostic) {
-            return diagnostic.code.Value() == "packages.host.behavior_in_use" &&
-                   diagnostic.location.source == "Assets/Scene.horoasset" && diagnostic.path == "7/3";
+            return diagnostic.code.Value() == "packages.host.behavior_in_use" && diagnostic.location.source == "Assets/Scene.horoasset" &&
+                   diagnostic.path == "7/3";
         }));
         CHECK(fixture.Read("packages.json") == oldRequest);
         CHECK(fixture.Read("packages.lock") == oldLock);
@@ -1284,8 +1306,8 @@ namespace {
                    diagnostic.location.source == "Assets/Scene.horoasset";
         }));
         CHECK(std::ranges::any_of(opaqueDetails, [](const auto &diagnostic) {
-            return diagnostic.code.Value() == "packages.host.behavior_in_use" &&
-                   diagnostic.location.source == "Assets/Scene.horoasset" && diagnostic.path == "7/3";
+            return diagnostic.code.Value() == "packages.host.behavior_in_use" && diagnostic.location.source == "Assets/Scene.horoasset" &&
+                   diagnostic.path == "7/3";
         }));
         CHECK(fixture.Read("packages.json") == oldRequest);
         CHECK(fixture.Read("packages.lock") == oldLock);
@@ -1296,7 +1318,9 @@ namespace {
         std::ofstream{invalidSource} << "{}";
         std::ofstream{invalidSidecar} << "{";
         unsigned captures{};
-        const ObservedAssetSource observed{*assets, [&] { ++captures; }};
+        const ObservedAssetSource observed{*assets, [&] {
+            ++captures;
+        }};
         auto reviewed = fixture.RemovalSources(observed);
         reviewed.registrations = owners;
         const auto degraded = PublishPackageProjectRemoval(policy, expected.Value(), locked.package, fixture.files, reviewed);
@@ -1344,9 +1368,9 @@ namespace {
         CHECK(fixture.Read("packages.lock") == oldLock);
 
         root.behaviors.clear();
-        const auto plainPrefab = Prefab::PrefabDocument::Create(
-            {.projectVersion = ParseHoroVersion("1.2.3").Value(), .assetId = prefabAsset, .objects = {root}},
-            Prefab::PrefabLimitProfile::Create({}).Value());
+        const auto plainPrefab =
+            Prefab::PrefabDocument::Create({.projectVersion = ParseHoroVersion("1.2.3").Value(), .assetId = prefabAsset, .objects = {root}},
+                                           Prefab::PrefabLimitProfile::Create({}).Value());
         REQUIRE(plainPrefab.HasValue());
         const auto plainPrefabBytes = plainPrefab.Value().SerializeCanonical();
         REQUIRE(plainPrefabBytes.HasValue());
@@ -1377,10 +1401,10 @@ namespace {
         const auto prefabId = Assets::AssetId::Parse("10213243-5465-7687-98a9-bacbdcedfe0f").Value();
         const auto version = ParseHoroVersion("1.2.3").Value();
         const Gameplay::SerializedComponent component{.typeId = type, .payload = {std::byte{'{'}, std::byte{'}'}}};
-        const Prefab::PrefabObjectNode root{
-            .name = "Prefab Root", .components = {{Prefab::PrefabComponentInstanceId::Create(2).Value(), component}}};
+        const Prefab::PrefabObjectNode root{.name = "Prefab Root",
+                                            .components = {{Prefab::PrefabComponentInstanceId::Create(2).Value(), component}}};
         const auto prefab = Prefab::PrefabDocument::Create({.projectVersion = version, .assetId = prefabId, .objects = {root}},
-                                                            Prefab::PrefabLimitProfile::Create({}).Value());
+                                                           Prefab::PrefabLimitProfile::Create({}).Value());
         REQUIRE(prefab.HasValue());
         const auto prefabBytes = prefab.Value().SerializeCanonical();
         REQUIRE(prefabBytes.HasValue());
@@ -1388,11 +1412,13 @@ namespace {
         const auto digest = ComputeSha256(std::as_bytes(std::span{bytes}));
         const Prefab::PrefabSourceRevision revision{version, digest};
         const auto add = [&](std::uint64_t instance) {
-            return Prefab::PrefabAddComponentOverride{
-                {}, {Prefab::PrefabComponentInstanceId::Create(instance).Value(), component}};
+            return Prefab::PrefabAddComponentOverride{{}, {Prefab::PrefabComponentInstanceId::Create(instance).Value(), component}};
         };
-        const Prefab::PrefabValueOverrideSet overrides{.sourcePrefab = prefabId, .authoredAgainst = revision, .schemaRevision = digest,
-                                                       .componentRecords = {add(8)}, .componentOrphans = {{add(9), revision, digest}}};
+        const Prefab::PrefabValueOverrideSet overrides{.sourcePrefab = prefabId,
+                                                       .authoredAgainst = revision,
+                                                       .schemaRevision = digest,
+                                                       .componentRecords = {add(8)},
+                                                       .componentOrphans = {{add(9), revision, digest}}};
         SceneSource::SceneObjectSnapshot object{.id = {7}, .name = "Scene Object"};
         object.components.gameplayComponents = {component};
         const SceneSource::ScenePrefabInstance instance{.instanceId = Prefab::PrefabInstanceId::Create(4).Value(),
@@ -1416,10 +1442,14 @@ namespace {
         const auto assets = fixture.AssetSource();
         const auto &locked = expected.Value().application.lockedPlan->Packages().front();
         const auto type = Gameplay::ComponentTypeId::Parse("game.tests.package_component").Value();
-        std::array owners{Packages::GameplayPackageModuleHost::RegistrationInventory{
-            .package = locked.package, .version = locked.version, .artifact = locked.artifactDigest, .activationGeneration = 1,
-            .moduleId = "com.horo.application-fixture.native", .descriptorPath = "extensions/native/extension.json",
-            .hasAdditionalReferenceClasses = true, .components = {type}}};
+        std::array owners{Packages::GameplayPackageModuleHost::RegistrationInventory{.package = locked.package,
+                                                                                     .version = locked.version,
+                                                                                     .artifact = locked.artifactDigest,
+                                                                                     .activationGeneration = 1,
+                                                                                     .moduleId = "com.horo.application-fixture.native",
+                                                                                     .descriptorPath = "extensions/native/extension.json",
+                                                                                     .hasAdditionalReferenceClasses = true,
+                                                                                     .components = {type}}};
         auto sources = fixture.RemovalSources(*assets);
         sources.registrations = owners;
         sources.requireGameplayOwner = true;
@@ -1466,11 +1496,16 @@ namespace {
         REQUIRE(expected.HasValue());
         const auto assets = fixture.AssetSource();
         const auto &locked = expected.Value().application.lockedPlan->Packages().front();
-        const std::array owners{Packages::GameplayPackageModuleHost::RegistrationInventory{
-            .package = locked.package, .version = locked.version, .artifact = locked.artifactDigest, .activationGeneration = 1,
-            .moduleId = "com.horo.application-fixture.native",
-            .behaviors = {Gameplay::BehaviorTypeId::Parse("game.tests.package_behavior").Value()},
-            .descriptorPath = "extensions/native/extension.json"}};
+        const std::array owners{
+            Packages::GameplayPackageModuleHost::RegistrationInventory{.package = locked.package,
+                                                                       .version = locked.version,
+                                                                       .artifact = locked.artifactDigest,
+                                                                       .activationGeneration = 1,
+                                                                       .moduleId = "com.horo.application-fixture.native",
+                                                                       .behaviors = {Gameplay::BehaviorTypeId::Parse(
+                                                                                         "game.tests.package_behavior")
+                                                                                         .Value()},
+                                                                       .descriptorPath = "extensions/native/extension.json"}};
         auto sources = fixture.RemovalSources(*assets);
         sources.requireGameplayOwner = true;
         sources.registrations = owners;
@@ -1596,8 +1631,7 @@ namespace {
         CHECK(unobserved.ErrorValue().code.Value() == "packages.host.removal_requires_lifecycle_owner");
         CHECK(std::ranges::any_of(unobserved.ErrorValue().diagnostics, [&registration](const auto &diagnostic) {
             return diagnostic.code.Value() == "packages.host.runtime_registration_unobserved" &&
-                   diagnostic.location.source == registration.descriptorPath &&
-                   diagnostic.path == "com.horo.application-fixture.native";
+                   diagnostic.location.source == registration.descriptorPath && diagnostic.path == "com.horo.application-fixture.native";
         }));
         const Error captureError{ErrorCode{"fixture.registry.capture_failed"}, ErrorDomainId{"fixture.registry"}};
         sources.registrationFailure = &captureError;
@@ -1623,7 +1657,7 @@ namespace {
         const auto encoded = AI::DecisionPlanCodec::EncodeSource(std::span{&graph, 1}, graph.asset);
         REQUIRE(encoded.HasValue());
         std::ofstream{path, std::ios::binary}.write(reinterpret_cast<const char *>(encoded.Value().data()),
-                                                     static_cast<std::streamsize>(encoded.Value().size()));
+                                                    static_cast<std::streamsize>(encoded.Value().size()));
         path += ".horo";
         std::ofstream{path} << nlohmann::json{{"schemaVersion", 1}, {"assetId", id}, {"assetType", AI::DecisionAssetType(family)}};
     }
@@ -1633,7 +1667,7 @@ namespace {
         using namespace Packages;
         const std::string_view contribution = GENERATE("native", "gameplay-and-importers");
         const auto layout = contribution == "native" ? NativeArchiveContributions::WithBackendImporter
-                                                      : NativeArchiveContributions::WithSeparateBackendImporter;
+                                                     : NativeArchiveContributions::WithSeparateBackendImporter;
         HostFixture fixture{true, layout, contribution};
         const PackageProjectPolicy policy{.projectRoot = std::filesystem::canonical(fixture.project.Path()),
                                           .platform = {"linux", "x64", "horo-sdk-2"}};
@@ -1649,13 +1683,15 @@ namespace {
         sources.registrations = observations;
         const auto originalRequest = fixture.Read("packages.json");
         const auto originalLock = fixture.Read("packages.lock");
-        const auto publish = [&] { return PublishPackageProjectRemoval(policy, prepared.Value(), locked.package, fixture.files, sources); };
+        const auto publish = [&] {
+            return PublishPackageProjectRemoval(policy, prepared.Value(), locked.package, fixture.files, sources);
+        };
         if (!withOwner) {
             const auto blocked = publish();
             REQUIRE(blocked.HasError());
             CHECK(blocked.ErrorValue().code.Value() == "packages.host.removal_requires_lifecycle_owner");
-            const auto importerRoot = layout == NativeArchiveContributions::WithSeparateBackendImporter ? FixtureImporterContribution
-                                                                                                       : contribution;
+            const auto importerRoot =
+                layout == NativeArchiveContributions::WithSeparateBackendImporter ? FixtureImporterContribution : contribution;
             const auto descriptor = "extensions/" + std::string{importerRoot} + "/extension.json";
             CHECK(std::ranges::any_of(blocked.ErrorValue().diagnostics, [&descriptor](const auto &diagnostic) {
                 return diagnostic.code.Value() == "packages.lifecycle.removal_module_owner_required" &&
@@ -1721,7 +1757,9 @@ namespace {
             REQUIRE(invalid.good());
         }
         const auto prior = fixture.Read("packages.lock");
-        const auto publish = [&] { return PublishPackageProjectRemoval(policy, expected.Value(), locked.package, fixture.files, sources); };
+        const auto publish = [&] {
+            return PublishPackageProjectRemoval(policy, expected.Value(), locked.package, fixture.files, sources);
+        };
         const auto blocked = publish();
         REQUIRE(blocked.HasError());
         const auto &diagnostics = blocked.ErrorValue().diagnostics;
@@ -1730,8 +1768,8 @@ namespace {
             CHECK(diagnostics.front().code.Value() == "packages.host.saved_reference_source_unreadable");
             CHECK(diagnostics.front().location.source == "Assets/Target.horo_bt");
         } else {
-            CHECK(diagnostics.front().code.Value() == (incompatible ? "packages.host.decision_subplan_incompatible"
-                                                                   : "packages.host.decision_subplan_missing"));
+            CHECK(diagnostics.front().code.Value() ==
+                  (incompatible ? "packages.host.decision_subplan_incompatible" : "packages.host.decision_subplan_missing"));
             CHECK(diagnostics.front().location.source == "Assets/Caller.horo_bt");
             CHECK(diagnostics.front().path == "2");
             CHECK(diagnostics.front().message == "2");
@@ -1764,10 +1802,10 @@ namespace {
         auto call = TreeNode(2, AI::DecisionControlKind::Subplan);
         call.call = AI::DecisionSubplanCall{Graph(2), BehaviorTree, {1, 1}};
         call.nestedSubtree = AI::BehaviorTreeSubtreeReference{MakeIdentity<AI::BehaviorTreeGraphId>(2), {1, 0}};
-        WriteRemovalDecisionGraph(policy.projectRoot / "Assets/Caller.horo_bt", "174ee050-f0a1-4351-89c4-04a5895bff81",
-                                  BehaviorTree, Tree(1, {TreeNode(1, AI::DecisionControlKind::Root), call}, {Edge(1, 1, 2)}));
-        WriteRemovalDecisionGraph(policy.projectRoot / "Assets/ProviderTask.horo_bt", "174ee050-f0a1-4351-89c4-04a5895bff82",
-                                  BehaviorTree, TaskTree(2, type.Value()));
+        WriteRemovalDecisionGraph(policy.projectRoot / "Assets/Caller.horo_bt", "174ee050-f0a1-4351-89c4-04a5895bff81", BehaviorTree,
+                                  Tree(1, {TreeNode(1, AI::DecisionControlKind::Root), call}, {Edge(1, 1, 2)}));
+        WriteRemovalDecisionGraph(policy.projectRoot / "Assets/ProviderTask.horo_bt", "174ee050-f0a1-4351-89c4-04a5895bff82", BehaviorTree,
+                                  TaskTree(2, type.Value()));
         const auto prior = fixture.Read("packages.lock");
         const auto blocked = PublishPackageProjectRemoval(policy, expected.Value(), locked.package, fixture.files, sources);
         REQUIRE(blocked.HasError());
@@ -1982,8 +2020,7 @@ namespace {
         CHECK(fixture.Read("packages.lock") == oldLock);
         CHECK_FALSE(std::filesystem::exists(policy.projectRoot / ".horo/local/package-metadata.pending"));
 
-        const auto invalidOwner = GENERATE(nlohmann::json(23), nlohmann::json("com.horo..broken"),
-                                           nlohmann::json(std::string(256, 'x')));
+        const auto invalidOwner = GENERATE(nlohmann::json(23), nlohmann::json("com.horo..broken"), nlohmann::json(std::string(256, 'x')));
         writeAsset("Invalid.horoasset", "10213243-5465-7687-98a9-bacbdcedfe0c", invalidOwner);
         const auto incomplete =
             PublishPackageProjectRemoval(policy, expected.Value(), fixture.graph.package, fixture.files, fixture.RemovalSources(*assets));

@@ -393,7 +393,7 @@ namespace Horo::Audio {
         [[nodiscard]] Result<AudioStreamHandle> AdmitWithSource(const AudioStreamRequest &request, AudioStreamPackageSource source);
         /** @brief Charges one prevalidated stream reservation and publishes its slot after allocation. */
         [[nodiscard]] Result<AudioStreamHandle> Reserve(const AudioStreamRequest &request, AudioStreamPackageSource source,
-                                                         std::size_t bytes);
+                                                        std::size_t bytes);
 
         JobSystem &jobs_;
         AudioStreamPackageSource source_;

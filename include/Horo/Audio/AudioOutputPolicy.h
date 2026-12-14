@@ -12,11 +12,22 @@
 
 namespace Horo::Audio {
     /** @brief Aggregate means one explicitly identified backend-managed endpoint. */
-    enum class AudioOutputMode : std::uint8_t { GameOnly, GameAndPreview, NativeAggregate, MirrorGame };
+    enum class AudioOutputMode : std::uint8_t {
+        GameOnly,
+        GameAndPreview,
+        NativeAggregate,
+        MirrorGame
+    };
     /** @brief Independent destinations. Neither route receives the other's samples. */
-    enum class AudioOutputRole : std::uint8_t { Game, Preview };
+    enum class AudioOutputRole : std::uint8_t {
+        Game,
+        Preview
+    };
     /** @brief Fallback never substitutes a device, aliases another route or changes the game selection. */
-    enum class AudioPreviewFallback : std::uint8_t { Reject, DisableUnsupportedPreview };
+    enum class AudioPreviewFallback : std::uint8_t {
+        Reject,
+        DisableUnsupportedPreview
+    };
 
     /** @brief Immutable evidence borrowed during admission of one logical runtime. */
     struct AudioOutputCandidate final {
@@ -99,5 +110,5 @@ namespace Horo::Audio {
      * This diagnostics-only value neither establishes synchronization nor adjusts playback.
      */
     [[nodiscard]] std::optional<double> EstimateAudioOutputDriftPpm(const AudioOutputPlan &plan, const AudioOutputClockWindow &game,
-                                                                   const AudioOutputClockWindow &preview) noexcept;
+                                                                    const AudioOutputClockWindow &preview) noexcept;
 }  // namespace Horo::Audio

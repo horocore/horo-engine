@@ -54,8 +54,8 @@ namespace Horo::Audio {
         if (state_->phase != AudioFrontendPhase::Prepared || state_->resources->streams || c.lane.session)
             return Result<void>::Failure(MakeError(AudioErrors::OperationUnsupported));
         if (!ValidLane(lane) || clock.owner != state_->voiceIdentity.owner ||
-            clock.epoch != state_->output->open.plannedEpoch.callbackEpoch ||
-            !clock.clockGeneration || !clock.discontinuityRevision || !clock.producerClockDomain || !clock.producerGeneration)
+            clock.epoch != state_->output->open.plannedEpoch.callbackEpoch || !clock.clockGeneration || !clock.discontinuityRevision ||
+            !clock.producerClockDomain || !clock.producerGeneration)
             return Result<void>::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
         c.clock = clock;
         c.lane = lane;
@@ -92,7 +92,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioFrontend::ScheduleCinematic */
     Result<AudioCommandAdmission> AudioFrontend::ScheduleCinematic(const AudioCinematicRequest &request,
-                                                                  const AudioClockCorrelationSnapshot &correlation) {
+                                                                   const AudioClockCorrelationSnapshot &correlation) {
         using Output = Result<AudioCommandAdmission>;
         auto &c = state_->cinematic;
         const bool hold = Hold(request.intent);

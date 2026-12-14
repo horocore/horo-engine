@@ -1,7 +1,6 @@
+#include "AllocationProbe.h"
 #include "Horo/Runtime/Scene/AudioSceneExtraction.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
-
-#include "AllocationProbe.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>

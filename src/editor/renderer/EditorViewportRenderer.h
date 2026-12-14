@@ -185,7 +185,8 @@ namespace Horo::Editor {
         [[nodiscard]] virtual EditorViewportExtent RequestedExtent() const noexcept = 0;
 
         /** @copydoc IEditorViewportSurface::RequestColorAccessibilityPreview */
-        [[nodiscard]] Result<void> RequestColorAccessibilityPreview(const std::optional<Accessibility::ColorblindSettings> &preview) override {
+        [[nodiscard]] Result<void> RequestColorAccessibilityPreview(
+            const std::optional<Accessibility::ColorblindSettings> &preview) override {
             return preview ? Result<void>::Failure(MakeError(Render::ColorPipelineErrors::UnsupportedOutput)) : Result<void>::Success();
         }
 

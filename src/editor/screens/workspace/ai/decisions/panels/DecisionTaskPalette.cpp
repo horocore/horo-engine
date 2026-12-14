@@ -240,7 +240,8 @@ namespace Horo::Editor {
         }
     }  // namespace
 
-    /** @copydoc DrawDecisionTaskPalette(const DecisionTaskPaletteCatalog &, DecisionTaskPaletteDraft &, const ILocalizationService &, const Theme::Fonts &, bool &) */
+    /** @copydoc DrawDecisionTaskPalette(const DecisionTaskPaletteCatalog &, DecisionTaskPaletteDraft &, const ILocalizationService &, const
+     * Theme::Fonts &, bool &) */
     const DecisionTaskChoice *DrawDecisionTaskPalette(const DecisionTaskPaletteCatalog &catalog, DecisionTaskPaletteDraft &draft,
                                                       const ILocalizationService &localization, const Theme::Fonts &fonts,
                                                       bool &textInputOwned) {
@@ -338,7 +339,8 @@ namespace Horo::Editor {
         return selection == 0 ? nullptr : &choice(selection);
     }
 
-    /** @copydoc DrawDecisionTaskPalette(const DecisionTaskPaletteCatalog &, DecisionTaskPaletteDraft &, const EditorGuiContext &, bool &) */
+    /** @copydoc DrawDecisionTaskPalette(const DecisionTaskPaletteCatalog &, DecisionTaskPaletteDraft &, const EditorGuiContext &, bool &)
+     */
     const DecisionTaskChoice *DrawDecisionTaskPalette(const DecisionTaskPaletteCatalog &catalog, DecisionTaskPaletteDraft &draft,
                                                       const EditorGuiContext &context, bool &textInputOwned) {
         return DrawDecisionTaskPalette(catalog, draft, context.localization, context.theme.fonts, textInputOwned);

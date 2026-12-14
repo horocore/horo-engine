@@ -1,8 +1,8 @@
 #include "Horo/Editor/ProjectOpenService.h"
-#include "Horo/Assets/AssetSourcePublication.h"
 
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/ProjectCompatibility.h"
+#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Platform.h"
 #include "editor/EditorServiceErrors.h"

@@ -341,8 +341,7 @@ namespace Horo::Editor {
         /** @brief Stages a review while the originating principal is live. The result confers no mutation authority. */
         std::function<Result<std::uint64_t>(InspectionSceneRevision, std::span<const AgentViewportTransform>,
                                             std::span<const AgentSceneObjectRename>, std::span<const AgentSceneLightUpdate>,
-                                            std::span<const AgentSceneObjectRemoval>,
-                                            std::span<const AgentSceneObjectCreation>,
+                                            std::span<const AgentSceneObjectRemoval>, std::span<const AgentSceneObjectCreation>,
                                             std::function<bool()>)>
             proposeEdits;
         /** @brief Read-only target admission on this exact workspace owner lane. */
@@ -354,6 +353,6 @@ namespace Horo::Editor {
         /** @brief Reads whether the exact viewport review is still pending on this workspace owner lane. */
         std::function<Result<bool>(std::uint64_t)> isSceneReviewPending;
         std::function<void()> retire; /**< Workspace-owned revocation of all callbacks and pending proposals from this binding. */
-        CancellationToken lifetime; /**< Can be checked by retained planning work even while another caller borrows this endpoint. */
+        CancellationToken lifetime;   /**< Can be checked by retained planning work even while another caller borrows this endpoint. */
     };
 }  // namespace Horo::Editor

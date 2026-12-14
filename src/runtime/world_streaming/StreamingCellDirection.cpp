@@ -89,9 +89,9 @@ namespace Horo::WorldStreaming {
         if (reservation.HasError())
             return Result<StreamingCellDirectionOwner>::Failure(reservation.ErrorValue());
         const auto admitted = config.operation.Advance(config.operation.Handle(), StreamingCellOperationTransition::Admit).Value();
-        return Result<StreamingCellDirectionOwner>::Success(
-            StreamingCellDirectionOwner{scheduler, admitted, reservation.Value(), config, std::move(participants),
-                                        std::move(requirements).Value()});
+        return Result<StreamingCellDirectionOwner>::Success(StreamingCellDirectionOwner{scheduler, admitted, reservation.Value(), config,
+                                                                                        std::move(participants),
+                                                                                        std::move(requirements).Value()});
     }
 
     /** @copydoc StreamingCellDirectionOwner::StreamingCellDirectionOwner */
@@ -315,10 +315,11 @@ namespace Horo::WorldStreaming {
                desired_ != StreamingDesiredResidency::Unloaded;
     }
 
-    StreamingCellDirectionOwner::StreamingCellDirectionOwner(
-        StreamingSchedulerAdmissionLedger &scheduler, StreamingCellOperation operation, StreamingSchedulerReservation reservation,
-        const StreamingCellDirectionConfig &config, std::vector<std::unique_ptr<IStreamingCellRetirementParticipant>> participants,
-        std::vector<StreamingCellActivationRequirement> requirements) noexcept
+    StreamingCellDirectionOwner::StreamingCellDirectionOwner(StreamingSchedulerAdmissionLedger &scheduler, StreamingCellOperation operation,
+                                                             StreamingSchedulerReservation reservation,
+                                                             const StreamingCellDirectionConfig &config,
+                                                             std::vector<std::unique_ptr<IStreamingCellRetirementParticipant>> participants,
+                                                             std::vector<StreamingCellActivationRequirement> requirements) noexcept
         : scheduler_(&scheduler), operation_(std::move(operation)), reservation_(reservation), revision_(config.revision),
           desired_(config.desired), participants_(std::move(participants)), requirements_(std::move(requirements)) {}
 }  // namespace Horo::WorldStreaming

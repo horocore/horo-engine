@@ -1,6 +1,5 @@
-#include "PrefabValueOverridesInternal.h"
-
 #include "Horo/Gameplay/ComponentRegistry.h"
+#include "PrefabValueOverridesInternal.h"
 
 #include <algorithm>
 

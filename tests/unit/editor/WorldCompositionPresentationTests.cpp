@@ -56,8 +56,8 @@ namespace Horo::Editor::Tests {
             }
 
             WorldCompositionRequest Press(const WorldCompositionFrame &frame, const std::string_view key, const bool blocked = false) {
-                const auto label = key.starts_with("world_layers.") ? WorldCompositionView::kTextScope.Text(localization, key)
-                                                                    : "###" + std::string{key};
+                const auto label =
+                    key.starts_with("world_layers.") ? WorldCompositionView::kTextScope.Text(localization, key) : "###" + std::string{key};
                 Activate(label.c_str());
                 return Draw(frame, blocked);
             }

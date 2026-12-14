@@ -140,8 +140,9 @@ namespace Horo::AI {
                     auto failure = cause && !cause->domain.Value().empty() && !cause->code.Value().empty()
                                        ? *cause
                                        : MakeError(AIErrors::TaskFailureInvalid);
-                    entry.pending.emplace(AiTaskTerminalResult{
-                        .state = AiTaskState::Failed, .failure = AiTaskFailureDetail{AiTaskFailureKind::Execution, std::move(failure)}});
+                    entry.pending.emplace(
+                        AiTaskTerminalResult{.state = AiTaskState::Failed,
+                                             .failure = AiTaskFailureDetail{AiTaskFailureKind::Execution, std::move(failure)}});
                 }
             }
             const auto published = entry.continuation.PublishTerminal(*entry.pending);

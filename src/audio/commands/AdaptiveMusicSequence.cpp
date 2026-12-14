@@ -29,7 +29,9 @@ namespace Horo::Audio {
         Status Validate(const AdaptiveMusicDefinition &definition, const AdaptiveMusicStateId current,
                         const std::span<const AudioMusicTarget> compatible, const std::span<const AdaptiveMusicValue> values) noexcept {
             if (ValidateAdaptiveMusicDefinition(definition) != AdaptiveMusicStatus::Valid ||
-                std::ranges::any_of(definition.rules, [](const auto &rule) { return !rule.weight; }))
+                std::ranges::any_of(definition.rules, [](const auto &rule) {
+                return !rule.weight;
+            }))
                 return Status::InvalidGraph;
             if (!Reachable(definition, current))
                 return Status::Unreachable;
@@ -115,7 +117,8 @@ namespace Horo::Audio {
         current_ = rule->to;
         lastTick_ = tick;
         const auto segment = MusicPolicy::Find(definition.states, current_)->segment;
-        return {Status::Selected, current_,
+        return {Status::Selected,
+                current_,
                 {AdaptiveMusicStatus::Selected, rule->id, segment, rule->target, rule->fallback, rule->prefetchFrames}};
     }
 }  // namespace Horo::Audio

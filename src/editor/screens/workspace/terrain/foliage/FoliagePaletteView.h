@@ -44,5 +44,5 @@ namespace Horo::Editor {
      * @param position Panel origin. @param size Panel bounds. @param frame Owner-captured palette and capabilities.
      * @param context Theme and localization services. @return One interaction, or None without user input. */
     [[nodiscard]] FoliagePaletteIntent DrawFoliagePalette(const ImVec2 &position, const ImVec2 &size, const FoliagePaletteFrame &frame,
-                                                         const EditorGuiContext &context);
+                                                          const EditorGuiContext &context);
 }  // namespace Horo::Editor

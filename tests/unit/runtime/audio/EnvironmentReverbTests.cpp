@@ -13,11 +13,11 @@ namespace {
 
     MixerAssetSchema Asset() {
         auto asset = MF::Asset();
-        asset.buses[1].effects.push_back({MF::IdOf<AudioEffectId>(20), MixerEffectKind::LowPass, false,
-                                         MixerFilterEffectParameters{18000}});
+        asset.buses[1].effects.push_back(
+            {MF::IdOf<AudioEffectId>(20), MixerEffectKind::LowPass, false, MixerFilterEffectParameters{18000}});
         asset.buses[2].role = MixerBusRole::Return;
-        asset.buses[2].effects.push_back({MF::IdOf<AudioEffectId>(21), MixerEffectKind::Reverb, false,
-                                         MixerReverbEffectParameters{0.25F, 0.1F, 1}});
+        asset.buses[2].effects.push_back(
+            {MF::IdOf<AudioEffectId>(21), MixerEffectKind::Reverb, false, MixerReverbEffectParameters{0.25F, 0.1F, 1}});
         asset.routes.push_back({send, asset.buses[1].id, asset.buses[2].id, MixerRouteKind::Send, MixerSendTap::PostFader, -20});
         return asset;
     }
@@ -35,8 +35,12 @@ namespace {
     }
 
     EnvironmentTransition Transition(const EnvironmentRegion &region) {
-        const AudioSampleClock clock{.owner = MF::Owner, .epoch = MF::Scope.epoch, .generation = 4,
-                                     .discontinuityRevision = 5, .sampleRate = 48000, .observedAt = {}};
+        const AudioSampleClock clock{.owner = MF::Owner,
+                                     .epoch = MF::Scope.epoch,
+                                     .generation = 4,
+                                     .discontinuityRevision = 5,
+                                     .sampleRate = 48000,
+                                     .observedAt = {}};
         return {clock, MF::Scope.scene, source, listener, 3, {&region, 1}, {}, 1, 32, AudioAutomationCurve::Smoothstep};
     }
 
@@ -53,8 +57,8 @@ namespace {
         auto control = Compile();
         auto region = Region(preset);
         auto transition = Transition(region);
-        transition.acoustic = AudioAcousticAppliedValue{{MF::Owner, 2, 1}, {MF::Owner, 3, 5},
-                                                        AudioAcousticFeature::EnvironmentSend, boost, 1};
+        transition.acoustic =
+            AudioAcousticAppliedValue{{MF::Owner, 2, 1}, {MF::Owner, 3, 5}, AudioAcousticFeature::EnvironmentSend, boost, 1};
         AudioParameterAutomation automation{transition.clock, MF::Scope.scene};
         for (const auto &binding : control.bindings)
             REQUIRE(automation.Bind(binding) == AudioAutomationStatus::Ok);
@@ -85,8 +89,8 @@ namespace {
             }
             const auto allocations = Horo::Tests::AllocationProbe::Count();
             const auto frees = Horo::Tests::AllocationProbe::FreeCount();
-            const auto result = runtime->RenderAutomated(MF::Scope, frame == 0 ? &swap : nullptr, voices, output.View(),
-                                                         {automation, transition.clock});
+            const auto result =
+                runtime->RenderAutomated(MF::Scope, frame == 0 ? &swap : nullptr, voices, output.View(), {automation, transition.clock});
             const auto after = Horo::Tests::AllocationProbe::Count();
             const auto freed = Horo::Tests::AllocationProbe::FreeCount();
             REQUIRE(result.status == MixerRenderStatus::Rendered);

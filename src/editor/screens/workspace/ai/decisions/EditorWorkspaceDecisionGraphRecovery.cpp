@@ -4,19 +4,18 @@
 #include "Horo/Application/DecisionCookErrors.h"
 #include "Horo/Assets/AssetCookInputSnapshot.h"
 #include "Horo/Assets/AssetRegistry.h"
-
-#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
-#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
-#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/ai/blackboard/EditorWorkspaceBlackboardState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
+#include "editor/screens/workspace/ai/blackboard/EditorWorkspaceBlackboardState.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "graph/DecisionGraphCanvasModel.h"
 #include "graph/DecisionGraphLayout.h"
 #include "graph/DecisionGraphLayoutStorage.h"
@@ -246,7 +245,8 @@ namespace Horo::Editor {
         }
         if (AcknowledgeEnvironmentQueryRecovery(work.instance, work.revision, work.acceptedCheckpoint))
             return;
-        if (const auto blackboard = m_blackboardAuthoring->recovery.find(work.instance); blackboard != m_blackboardAuthoring->recovery.end())
+        if (const auto blackboard = m_blackboardAuthoring->recovery.find(work.instance);
+            blackboard != m_blackboardAuthoring->recovery.end())
             acknowledge(blackboard->second);
     }
 

@@ -17,7 +17,9 @@ namespace Horo::Audio {
         /** @brief Reject incomplete or mismatched host handoffs before inspecting any entry point. */
         bool Approved(const AudioDSPApproval &approval, const AudioDSPModuleIdentity &candidate) noexcept {
             const auto present = [](const auto &digest) {
-                return std::ranges::any_of(digest, [](const auto byte) { return byte != 0; });
+                return std::ranges::any_of(digest, [](const auto byte) {
+                    return byte != 0;
+                });
             };
             return approval.nativeRealtimeApproved && approval.moduleLease && approval.moduleLease.use_count() > 0 &&
                    approval.identity == candidate && candidate.package != 0 && candidate.module != 0 && candidate.activation != 0 &&
@@ -212,6 +214,7 @@ namespace Horo::Audio {
             const auto work = static_cast<std::uint64_t>(table.maximumOperationsPerFrame) + table.channels;
             return Result<MixerDSPStrategy>::Success({std::move(node), work});
         }
+
         std::size_t resolved{};
 
     private:
@@ -220,8 +223,8 @@ namespace Horo::Audio {
 
     /** @copydoc AudioDSPPluginRegistry::Register */
     PlanResult AudioDSPPluginRegistry::Register(const AudioDSPApproval &approval, const AudioDSPModuleIdentity &candidate,
-                                               const std::span<const AudioDSPContribution> effects, const MixerAssetSchema &asset,
-                                               const MixerPlanIdentity &identity, const MixerCompileProfile &profile) {
+                                                const std::span<const AudioDSPContribution> effects, const MixerAssetSchema &asset,
+                                                const MixerPlanIdentity &identity, const MixerCompileProfile &profile) {
         if (!Approved(approval, candidate) || candidate.activation <= lastActivation_ || candidate.activation != identity.catalogRevision)
             return PlanResult::Failure(MakeError(AudioErrors::ProviderUnavailable));
         if (!ValidSet(effects))
@@ -247,7 +250,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioDSPPluginRegistry::Compile */
     PlanResult AudioDSPPluginRegistry::Compile(const MixerAssetSchema &asset, const MixerPlanIdentity &identity,
-                                              const MixerCompileProfile &profile) const {
+                                               const MixerCompileProfile &profile) const {
         if (!current_ || current_->owner != identity.owner || lastActivation_ != identity.catalogRevision ||
             current_->faulted.load(std::memory_order_relaxed))
             return PlanResult::Failure(MakeError(AudioErrors::ProviderUnavailable));

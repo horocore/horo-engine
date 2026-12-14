@@ -1,27 +1,27 @@
 #include "../docking/WorkspacePathText.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
-#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
-#include "Horo/Editor/UiCanvasDocument.h"
 #include "EditorSourceReviewCommands.h"
 #include "EditorWorkspaceSourceState.h"
-#include "SourceTabProjection.h"
-#include "SourceWorkspacePresentation.h"
-#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/BlackboardReferenceEdit.h"
 #include "Horo/Editor/BlackboardSchemaDocument.h"
-#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/SequenceDocument.h"
 #include "Horo/Editor/SourceEditingCommands.h"
 #include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Editor/UiCanvasDocument.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Platform.h"
+#include "SourceTabProjection.h"
+#include "SourceWorkspacePresentation.h"
 #include "editor/modals/settings/NavigationSettingsDraft.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/ai/blackboard/EditorWorkspaceBlackboardState.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/blackboard/EditorWorkspaceBlackboardState.h"
 #include "editor/screens/workspace/sequence/SequenceWorkspaceDocument.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 
 #include <algorithm>
 
@@ -45,8 +45,7 @@ namespace Horo::Editor {
     void EditorWorkspaceController::UpdateSourceAutosave(const float elapsedSeconds, const int delaySeconds) {
         auto &transactions = m_sourceState->transactions;
         transactions.UpdateAuditHistory(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles);
-        if (transactions.Poll(SourceDocuments(), m_durableFiles, m_sourceOpenService.get(), m_workspacePanelHost.get(),
-                              m_mutations)) {
+        if (transactions.Poll(SourceDocuments(), m_durableFiles, m_sourceOpenService.get(), m_workspacePanelHost.get(), m_mutations)) {
             transactions.RecordAppliedAudit(m_sourceRecoveryJobs, ProjectRoot(), m_mutations, m_durableFiles);
             RefreshSourceDocumentProjection();
         }
@@ -331,7 +330,8 @@ namespace Horo::Editor {
                 return true;
             case EditorWorkspaceViewCommand::CloseSourceDocument:
                 if (command.sourceSave)
-                    m_sourceState->closeOutcome = m_sourceOpenService->ResolveClose(*command.sourceSave, command.sourceCloseDecision, files);
+                    m_sourceState->closeOutcome =
+                        m_sourceOpenService->ResolveClose(*command.sourceSave, command.sourceCloseDecision, files);
                 else
                     m_sourceState->closeOutcome = Result<bool>::Failure(MakeError(SourceDocumentErrors::Invalid));
                 return true;

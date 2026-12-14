@@ -131,18 +131,16 @@ namespace Horo::Editor {
         bool ValidSurfaceReceipt(const ImmersiveSpatialObservation &sample, const ImmersiveSurfaceHits &hits,
                                  const std::uint64_t world) noexcept {
             return hits.worldGeneration == world && hits.scope.session == sample.cutoff.session &&
-                   hits.scope.space == sample.candidate.space && hits.scope.grant.IsValid() &&
-                   hits.sampledAt.IsValid() && hits.sampledAt <= sample.cutoff.sampledAt &&
-                   MatchesSurfaceRay(hits, std::get<Math::Ray>(sample.candidate.shape));
+                   hits.scope.space == sample.candidate.space && hits.scope.grant.IsValid() && hits.sampledAt.IsValid() &&
+                   hits.sampledAt <= sample.cutoff.sampledAt && MatchesSurfaceRay(hits, std::get<Math::Ray>(sample.candidate.shape));
         }
 
         /** @brief Admits only bounded lookup receipts owned by this press and World generation. */
         bool ValidLookupReceipts(const ImmersiveSpatialObservation &sample, const std::uint64_t world) noexcept {
             if ((sample.pointing || sample.surfaces) && !IsPressedRay(sample))
                 return false;
-            if (const auto &hits = sample.pointing;
-                hits && (hits->worldGeneration != world || hits->structuralRevision == 0 ||
-                         !MatchesPointingRay(*hits, std::get<Math::Ray>(sample.candidate.shape))))
+            if (const auto &hits = sample.pointing; hits && (hits->worldGeneration != world || hits->structuralRevision == 0 ||
+                                                             !MatchesPointingRay(*hits, std::get<Math::Ray>(sample.candidate.shape))))
                 return false;
             const auto &surfaces = sample.surfaces;
             return !surfaces || ValidSurfaceReceipt(sample, *surfaces, world);
@@ -243,9 +241,8 @@ namespace Horo::Editor {
             const auto previous = std::find_if(earlier.rbegin(), earlier.rend(), [&sample](const auto &observation) {
                 return observation.controllerPress && observation.candidate.device == sample.candidate.device;
             });
-            return previous == earlier.rend() ||
-                   PressFollows({sample.cutoff, sample.candidate.device, *sample.controllerPress},
-                                {previous->cutoff, previous->candidate.device, *previous->controllerPress});
+            return previous == earlier.rend() || PressFollows({sample.cutoff, sample.candidate.device, *sample.controllerPress},
+                                                              {previous->cutoff, previous->candidate.device, *previous->controllerPress});
         }
 
         /** @brief Merges chronology across evidence types by cutoff without requiring combined storage. */
@@ -266,8 +263,13 @@ namespace Horo::Editor {
                     !ValidPress(press.interval, clockDomain))
                     return InvalidSpatialEvidence;
                 const auto earlier = history.unlocatedPresses.first(index);
-                if (!std::ranges::all_of(earlier, [&press](const auto &prior) { return PressFollows(press, prior); }) ||
-                    !std::ranges::all_of(history.observations, [&press](const auto &sample) { return AgreesWithLocatedPress(press, sample); }))
+                if (!std::ranges::all_of(earlier,
+                                         [&press](const auto &prior) {
+                    return PressFollows(press, prior);
+                }) ||
+                    !std::ranges::all_of(history.observations, [&press](const auto &sample) {
+                    return AgreesWithLocatedPress(press, sample);
+                }))
                     return AmbiguousTiming;
             }
             return Aligned;
@@ -305,15 +307,15 @@ namespace Horo::Editor {
             const auto localX = Math::Dot(offset, plane.orientation.Rotate({1.0F, 0.0F, 0.0F}));
             const auto localY = Math::Dot(offset, plane.orientation.Rotate({0.0F, 1.0F, 0.0F}));
             const auto localZ = Math::Dot(offset, plane.orientation.Rotate({0.0F, 0.0F, 1.0F}));
-            return Math::NearlyEqual(localY, 0.0F) &&
-                   std::abs(localX) <= plane.extentMeters.x * 0.5F + Math::DefaultEpsilon &&
+            return Math::NearlyEqual(localY, 0.0F) && std::abs(localX) <= plane.extentMeters.x * 0.5F + Math::DefaultEpsilon &&
                    std::abs(localZ) <= plane.extentMeters.y * 0.5F + Math::DefaultEpsilon;
         }
 
         /** @brief Checks the copied press-time coordinates and classification against the current plane inventory. */
         bool ValidSurfaceHit(const ImmersiveSurfaceHits::Hit &hit, std::span<const XR::XRPlaneObservation> current) noexcept {
             const auto plane = std::ranges::find(current, hit.plane, &XR::XRPlaneObservation::id);
-            return plane != current.end() && plane->classification == hit.classification && ContainsCapturedPoint(*plane, hit.worldPosition);
+            return plane != current.end() && plane->classification == hit.classification &&
+                   ContainsCapturedPoint(*plane, hit.worldPosition);
         }
 
         /** @brief Copies distinct current surface candidates or rejects the entire incomplete review. */
@@ -547,7 +549,8 @@ namespace Horo::Editor {
 
     /** @copydoc ImmersiveSpatialCapture::RecordUnlocatedPress */
     ImmersiveSpatialCaptureStatus ImmersiveSpatialCapture::RecordUnlocatedPress(
-        const XR::XRInteractionCutoff &cutoff, const XR::XRDeviceId device, const std::optional<ImmersiveControllerPress> &interval) noexcept {
+        const XR::XRInteractionCutoff &cutoff, const XR::XRDeviceId device,
+        const std::optional<ImmersiveControllerPress> &interval) noexcept {
         using Status = ImmersiveSpatialCaptureStatus;
         if (const auto admitted = AdmitPress(cutoff); admitted != Status::Recorded)
             return admitted;

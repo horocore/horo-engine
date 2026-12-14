@@ -15,7 +15,7 @@ namespace Horo::Application {
 namespace Horo::Packages {
     class PackageLifecycleService;
     class PackagePublisherVerificationService;
-}
+}  // namespace Horo::Packages
 
 namespace {
     using namespace Horo;
@@ -39,34 +39,44 @@ namespace {
         Result<PackageOperationId> Restore(const CancellationToken &) override {
             return Submit(PackageOperationKind::Restore);
         }
+
         Result<PackageOperationId> Install(const CancellationToken &) override {
             return Submit(PackageOperationKind::Install);
         }
+
         Result<PackageOperationId> Activate(std::span<const Packages::EnabledPackageExtension>, const CancellationToken &) override {
             return Submit(PackageOperationKind::Activate);
         }
+
         Result<PackageOperationId> ActivateModules(std::span<const Packages::EnabledPackageModule>, const CancellationToken &) override {
             return Submit(PackageOperationKind::Activate);
         }
+
         Result<PackageOperationId> Disable(const CancellationToken &) override {
             return Submit(PackageOperationKind::Disable);
         }
+
         Result<std::optional<PackageOperationSnapshot>> Current() const override {
             return Result<std::optional<PackageOperationSnapshot>>::Success(current);
         }
+
         Result<std::shared_ptr<const PackagePlanSnapshot>> Plan() const override {
             return Result<std::shared_ptr<const PackagePlanSnapshot>>::Success(plan_);
         }
+
         Result<Packages::PackageRemovalGraphPreview> PreviewRemoval(const Packages::HoroPackageId &) const override {
             return Result<Packages::PackageRemovalGraphPreview>::Success({});
         }
+
         Result<PackageRemovalPreview> InspectRemoval(const Packages::HoroPackageId &) const override {
             return Result<PackageRemovalPreview>::Success({});
         }
+
         Result<PackageOperationId> Remove(const Packages::HoroPackageId &, const std::shared_ptr<const PackagePlanSnapshot> &,
                                           const CancellationToken &) override {
             return Submit(PackageOperationKind::Remove);
         }
+
         Result<void> RequestCancel(const PackageOperationId operation) override {
             cancelled = operation;
             return Result<void>::Success();
@@ -123,8 +133,8 @@ TEST_CASE("Package modal draws a retained removal and shutdown cancels its exact
     REQUIRE(fixture.localization.ActivatePrepared());
     const auto service = std::make_shared<RecordingPackageOperations>();
     const PackageOperationId removal{17};
-    service->current = PackageOperationSnapshot{.id = removal, .kind = PackageOperationKind::Remove,
-                                                .phase = PackageOperationPhase::Removing};
+    service->current =
+        PackageOperationSnapshot{.id = removal, .kind = PackageOperationKind::Remove, .phase = PackageOperationPhase::Removing};
     EditorModalHost host{fixture.editorEvents, fixture.input};
     auto modal = std::make_unique<PackageModal>(fixture.context, [service] {
         return Result<std::shared_ptr<IPackageOperationAccess>>::Success(service);

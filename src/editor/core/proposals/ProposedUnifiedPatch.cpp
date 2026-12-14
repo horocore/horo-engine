@@ -65,6 +65,7 @@ namespace Horo::Editor::Proposals {
                 }
                 return line;
             }
+
             std::string_view remaining_;
             bool crlf_{};
             std::size_t lastLine_{};

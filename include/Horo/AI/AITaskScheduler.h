@@ -495,7 +495,7 @@ namespace Horo::AI {
         AiTaskSchedulerSettings settings_;
         std::unique_ptr<AiTaskJobService> jobs_;
         std::vector<Entry> entries_;
-        std::vector<RelevanceSlot> relevance_; /**< Dense simulation-profile state, indexed by canonical slot. */
+        std::vector<RelevanceSlot> relevance_;    /**< Dense simulation-profile state, indexed by canonical slot. */
         std::vector<std::size_t> activeByHandle_; /**< Exact handle lookup for high-frequency relevance publications. */
         std::vector<std::size_t> order_;
         AiSchedulingReport report_;

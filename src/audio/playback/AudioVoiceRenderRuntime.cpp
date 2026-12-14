@@ -106,10 +106,8 @@ namespace Horo::Audio {
     /** @copydoc AudioVoiceRenderRuntime::State::ValidStreamFormat */
     bool AudioVoiceRenderRuntime::State::ValidStreamFormat(const AudioResamplerDescriptor &conversion,
                                                            const AudioProcessingFormat &format) noexcept {
-        return conversion.inputRate == format.sampleRate &&
-               conversion.channels == format.layout.orderedChannels.size() &&
-               format.layout ==
-                   MakeAudioSpeakerLayout(conversion.channels == 1 ? AudioSpeakerPreset::Mono : AudioSpeakerPreset::Stereo);
+        return conversion.inputRate == format.sampleRate && conversion.channels == format.layout.orderedChannels.size() &&
+               format.layout == MakeAudioSpeakerLayout(conversion.channels == 1 ? AudioSpeakerPreset::Mono : AudioSpeakerPreset::Stereo);
     }
 
     /** @copydoc AudioVoiceRenderRuntime::State::PrepareStream */

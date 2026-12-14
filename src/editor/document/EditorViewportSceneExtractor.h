@@ -86,10 +86,10 @@ namespace Horo::Editor {
      * @post A text-only result or error leaves the published draws and resources intact.
      */
     [[nodiscard]] Result<bool> StageEditorViewportSceneReviewGhosts(const Runtime::RuntimeSceneView &scene,
-                                                                   std::span<const SceneObjectTransformPreview> transforms,
-                                                                   std::span<const SceneReviewPrimitiveGhost> creations,
-                                                                   Runtime::PrimitiveMeshCache &meshCache,
-                                                                   EditorViewportSceneSnapshot &snapshot);
+                                                                    std::span<const SceneObjectTransformPreview> transforms,
+                                                                    std::span<const SceneReviewPrimitiveGhost> creations,
+                                                                    Runtime::PrimitiveMeshCache &meshCache,
+                                                                    EditorViewportSceneSnapshot &snapshot);
 
     /** @brief Removes review ghosts while preserving canonical geometry and other transient draws.
      * @return Whether any ghosts were removed. */

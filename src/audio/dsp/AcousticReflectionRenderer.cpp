@@ -36,7 +36,7 @@ namespace Horo::Audio {
 
     /** @copydoc AcousticReflectionRenderer::Create */
     Result<AcousticReflectionRenderer> AcousticReflectionRenderer::Create(const AudioAcousticPathSet &paths,
-                                                                        const AcousticReflectionProfile &profile) {
+                                                                          const AcousticReflectionProfile &profile) {
         using Output = Result<AcousticReflectionRenderer>;
         if (!Valid(profile) || !ValidateAudioAcousticPathSet(paths))
             return Output::Failure(MakeError(AudioErrors::DspContractInvalid));
@@ -157,8 +157,8 @@ namespace Horo::Audio {
 
     /** @copydoc AcousticReflectionRenderer::Process */
     AcousticReflectionResult AcousticReflectionRenderer::Process(const AudioPlanarBlockView &input, AudioPlanarBlockView &output) noexcept {
-        if (!m_Ring || !ValidateAudioPlanarBlock(input, m_Input) || !ValidateAudioPlanarBlock(output, m_Output) ||
-            !input.validFrames || input.validFrames > m_MaximumFrames || input.validFrames > output.capacityFrames ||
+        if (!m_Ring || !ValidateAudioPlanarBlock(input, m_Input) || !ValidateAudioPlanarBlock(output, m_Output) || !input.validFrames ||
+            input.validFrames > m_MaximumFrames || input.validFrames > output.capacityFrames ||
             DspDetail::Overlaps(output, input.planes.front(), input.capacityFrames * sizeof(AudioSample)))
             return {};
         AcousticReflectionResult result{.accepted = true, .processedFrames = input.validFrames};

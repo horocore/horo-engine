@@ -233,12 +233,13 @@ namespace Horo::WorldStreaming {
                     Error{code, ErrorDomainId{"horo.asset"}, ErrorSeverity::Warning, "read failed", {}});
             }
         };
+
         RequestFixture fixture;
         MixedProvider provider;
         JobSystem jobs{JobSystemConfig{1, 8}};
         Assets::AssetLoadService service{jobs, provider};
-        auto request = RequestStreamingCellAssets(service, fixture.registry, fixture.manifest, fixture.candidate, AssetRequestContext())
-                           .Value();
+        auto request =
+            RequestStreamingCellAssets(service, fixture.registry, fixture.manifest, fixture.candidate, AssetRequestContext()).Value();
         jobs.Shutdown(ShutdownPolicy::Drain);
         REQUIRE(request.State() == StreamingCellAssetRequestState::Failed);
         const auto result = request.TakeCurrentResult(AssetRequestContext().request, PreparingLoad(Operation()), Registry(fixture.ids));

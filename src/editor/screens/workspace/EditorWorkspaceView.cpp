@@ -2,21 +2,21 @@
 
 #include "EditorWorkspaceActiveDocument.h"
 #include "EditorWorkspaceViewCommandData.h"
-#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "EditorWorkspaceViewModel.h"
-#include "toolbar/WorkspaceToolbar.h"
-#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
+#include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
+#include "Horo/Editor/GuiLiveReload.h"
+#include "Horo/Editor/GuiScreenHost.h"
+#include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "Horo/Editor/WorkspaceLayout.h"
-#include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/EditorUiLayout.h"
-#include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/GuiScreenHost.h"
-#include "Horo/Editor/GuiLiveReload.h"
-#include "Horo/Editor/Localization/ILocalizationService.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/menu/EditorMenuPlatform.h"
+#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 #include "editor/source_editor/SourceEditorSession.h"
 #include "prefab/workspace/PrefabNameDrafts.h"
+#include "toolbar/WorkspaceToolbar.h"
 
 #include <algorithm>
 #include <array>
@@ -426,8 +426,7 @@ namespace Horo::Editor {
         };
         const bool bottomDockActive = m_extensions.HasDrawer(Extensions::EditorActivitySide::Bottom) || hasPanel(dock.bottom);
         const float contentH =
-            !bottomDockActive ? 0.0F
-                              : (std::max)(0.0F, (std::min)(dock.bottomPanelHeight, (std::max)(0.0F, activityBarH - kMinimumMainH)));
+            !bottomDockActive ? 0.0F : (std::max)(0.0F, (std::min)(dock.bottomPanelHeight, (std::max)(0.0F, activityBarH - kMinimumMainH)));
 
         // Main row height (Hierarchy, Viewport, Inspector)
         const float mainH = (std::max)(0.0F, activityBarH - contentH);
@@ -437,9 +436,8 @@ namespace Horo::Editor {
         const float availableDockW = (std::max)(0.0F, display.x - leftActivityW - rightActivityW);
         const bool leftDockActive = hasPanel(dock.left);
         const bool rightDockActive = hasPanel(dock.right);
-        float hierarchyW = (leftDockActive || m_extensions.HasDrawer(Extensions::EditorActivitySide::Left))
-                               ? (std::max)(0.0F, dock.leftPanelWidth)
-                               : 0.0F;
+        float hierarchyW =
+            (leftDockActive || m_extensions.HasDrawer(Extensions::EditorActivitySide::Left)) ? (std::max)(0.0F, dock.leftPanelWidth) : 0.0F;
         float inspectorW = (rightDockActive || m_extensions.HasDrawer(Extensions::EditorActivitySide::Right))
                                ? (std::max)(0.0F, dock.rightPanelWidth)
                                : 0.0F;
@@ -1075,8 +1073,7 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceView::DrawWorkspaceDropTarget(const char *targetNodeId, const char *id, const ImVec2 &position, const ImVec2 &size,
-                                                      const WorkspacePanelDropKind kind,
-                                                      EditorWorkspaceViewCommandData &outCommand) const {
+                                                      const WorkspacePanelDropKind kind, EditorWorkspaceViewCommandData &outCommand) const {
         ImGui::SetCursorScreenPos(position);
         ImGui::PushID(id);
         ImGui::InvisibleButton("##WorkspaceDropTarget", size);
@@ -1185,8 +1182,8 @@ namespace Horo::Editor {
 
         const auto geometry = MakeActivityBarGeometry(pos, size);
         const ImVec2 contentMin = ImGui::GetWindowContentRegionMin();
-        const auto &groups =
-            viewModel.DockLayout().activityBarLayout.Groups(options.area == WorkspaceDockArea::Right ? ActivityBarRail::Right : ActivityBarRail::Left);
+        const auto &groups = viewModel.DockLayout().activityBarLayout.Groups(
+            options.area == WorkspaceDockArea::Right ? ActivityBarRail::Right : ActivityBarRail::Left);
         const auto *dragPayload = ImGui::GetDragDropPayload();
         const bool draggingActivityItem = dragPayload && dragPayload->IsDataType("HORO_ACTIVITY_BAR_PANEL");
         const bool draggingExtensionItem = dragPayload && dragPayload->IsDataType("HORO_EXTENSION_ACTIVITY");
@@ -1263,7 +1260,8 @@ namespace Horo::Editor {
                                                 const EditorWorkspaceViewModel &viewModel, EditorWorkspaceViewCommandData &outCommand,
                                                 const ActivityBarOptions options, const std::shared_ptr<IWorkspacePanel> &panel) {
         WorkspaceDockArea panelArea = panel->GetDefaultDockArea();
-        if (const auto placement = viewModel.DockLayout().panelDockAreas.find(panelId); placement != viewModel.DockLayout().panelDockAreas.end()) {
+        if (const auto placement = viewModel.DockLayout().panelDockAreas.find(panelId);
+            placement != viewModel.DockLayout().panelDockAreas.end()) {
             panelArea = placement->second;
         }
 

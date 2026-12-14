@@ -12,8 +12,7 @@ namespace Horo::Editor::Ui {
      * @param props Stack appearance and width policy. The shell supplies the viewport height.
      * @param items Callable draw functions, in visual order.
      */
-    template <typename... Items>
-    void ModalBodyStack(const ScopedModalShell &modal, VerticalStackProps props, const Items &...items) {
+    template <typename... Items> void ModalBodyStack(const ScopedModalShell &modal, VerticalStackProps props, const Items &...items) {
         if (!modal.IsOpen() || modal.BodyHeight() <= 0.0F)
             return;
 

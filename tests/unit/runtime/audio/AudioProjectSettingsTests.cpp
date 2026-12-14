@@ -16,8 +16,8 @@ namespace {
         AudioSpatialRegistration spatial;
         MixerAssetSchema schema = MF::Asset();
         Assets::AssetId asset = Assets::AssetId::FromBytes({19});
-        AudioProjectCandidate candidate{backend, devices, format, epoch, AudioFocusHostMode::PackagedGame,
-                                        1, spatial, asset, schema, MF::Identity(), {}};
+        AudioProjectCandidate candidate{backend, devices, format,         epoch, AudioFocusHostMode::PackagedGame, 1, spatial,
+                                        asset,   schema,  MF::Identity(), {}};
 
         Project() {
             settings.defaultMixer = asset;

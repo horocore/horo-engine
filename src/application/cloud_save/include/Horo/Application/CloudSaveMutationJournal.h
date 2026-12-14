@@ -31,7 +31,7 @@ namespace Horo::Application {
         Runtime::SlotGenerationId generation;
         std::optional<Runtime::SlotGenerationId> parent;
         Runtime::ArchiveContentHash archive;
-        std::optional<CloudSaveUploadEvidence> upload; /**< Empty for deletion. */
+        std::optional<CloudSaveUploadEvidence> upload;                    /**< Empty for deletion. */
         std::optional<PlatformServices::ProviderObjectRevision> revision; /**< Empty only for conditional creation. */
         [[nodiscard]] bool operator==(const CloudSaveMutationIntent &) const noexcept = default;
     };
@@ -40,14 +40,15 @@ namespace Horo::Application {
     class CloudSaveDurableMutation final {
     public:
         /** @brief Returns generation and CAS evidence for owner-side reconciliation. @return Borrowed immutable intent. */
-        [[nodiscard]] const CloudSaveMutationIntent &Intent() const noexcept { return intent_; }
+        [[nodiscard]] const CloudSaveMutationIntent &Intent() const noexcept {
+            return intent_;
+        }
 
     private:
         friend class CloudSaveMutationJournal;
         friend class CloudSaveTransport;
-        CloudSaveDurableMutation(CloudSaveMutationIntent intent, Sha256Digest partition,
-                                 PlatformServices::CloudSaveObjectKey key, std::uint64_t bindingRevision,
-                                 PlatformServices::PlatformSubjectHandle subject);
+        CloudSaveDurableMutation(CloudSaveMutationIntent intent, Sha256Digest partition, PlatformServices::CloudSaveObjectKey key,
+                                 std::uint64_t bindingRevision, PlatformServices::PlatformSubjectHandle subject);
         CloudSaveMutationIntent intent_;
         Sha256Digest partition_;
         PlatformServices::CloudSaveObjectKey key_;
@@ -89,18 +90,17 @@ namespace Horo::Application {
          * @param cancellation Cooperative storage stop token.
          * @return Validated dispatch proof, empty for an absent record, or typed corruption/authority/I/O failure.
          */
-        [[nodiscard]] Result<std::optional<CloudSaveDurableMutation>> Load(
-            Runtime::SaveCloudMutationId mutation, const CancellationToken &cancellation = {}) const;
+        [[nodiscard]] Result<std::optional<CloudSaveDurableMutation>> Load(Runtime::SaveCloudMutationId mutation,
+                                                                           const CancellationToken &cancellation = {}) const;
 
     private:
         friend class CloudSaveReplayQueue;
         /** @brief Records an intent without issuing live provider authority while disconnected. */
-        [[nodiscard]] Result<CloudSaveDurableMutation> Persist(CloudSaveMutationIntent intent,
-                                                               const CancellationToken &cancellation) const;
+        [[nodiscard]] Result<CloudSaveDurableMutation> Persist(CloudSaveMutationIntent intent, const CancellationToken &cancellation) const;
         CloudSaveMutationJournal(std::shared_ptr<const ImmutableFileStorage> storage, const CloudSaveTransport &transport);
         /** @brief Resolves a mutation's private local entry name inside this journal's exact scope. */
         [[nodiscard]] std::string EntryName(Runtime::SaveCloudMutationId mutation) const;
         std::shared_ptr<const ImmutableFileStorage> storage_;
         const CloudSaveTransport *transport_;
     };
-}
+}  // namespace Horo::Application

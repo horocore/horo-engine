@@ -1,19 +1,19 @@
-#include "Horo/Editor/EditorTheme.h"
-#include "editor/renderer/EditorViewportSurface.h"
-#include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
-#include "Horo/Application/TerrainAuthoringCookControl.h"
-#include "Horo/Assets/AssetSourcePublication.h"
-#include "Horo/Editor/EditorUiLayout.h"
-#include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/GuiLiveReload.h"
-#include "Horo/Editor/Localization/ILocalizationService.h"
-#include "Horo/Editor/WorkspaceDocumentErrors.h"
 #include "../ViewportOverlay.h"
 #include "../ViewportPanel.h"
 #include "../ViewportSurfacePresentation.h"
+#include "Horo/Application/TerrainAuthoringCookControl.h"
+#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
+#include "Horo/Editor/GuiLiveReload.h"
+#include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/WorkspaceDocumentErrors.h"
+#include "editor/renderer/EditorViewportSurface.h"
+#include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/docking/DefaultWorkspacePanelFactories.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "editor/screens/workspace/terrain/viewport/TerrainViewportTool.h"
 
 #include <algorithm>
@@ -64,27 +64,26 @@ namespace Horo::Editor {
             selection = nullptr;
         const bool sameCookDocument = terrain.terrainCookDocument == instance;
         const auto *receipt = sameCookDocument ? terrain.terrainCookOutcome.get() : nullptr;
-        const auto cookOutcome = receipt ? std::optional{TerrainViewportCookOutcome{
-                                               receipt->result.HasError() ? &receipt->result.ErrorValue() : nullptr}}
-                                         : std::nullopt;
+        const auto cookOutcome =
+            receipt ? std::optional{TerrainViewportCookOutcome{receipt->result.HasError() ? &receipt->result.ErrorValue() : nullptr}}
+                    : std::nullopt;
         std::optional<TerrainToolCommand> intent;
-        static_cast<void>(
-            terrainTool_->Draw({draw,
-                                layout.origin,
-                                {layout.width, layout.height},
-                                view.camera,
-                                viewportSurface_->ClipDepthRange(),
-                                {},
-                                document,
-                                eligible,
-                                selection,
-                                terrain.terrainCookAvailable,
-                                terrain.terrainCookRunning,
-                                terrain.terrainCookCurrent && sameCookDocument,
-                                terrain.terrainAssetCreationAvailable,
-                                terrain.terrainCookEpoch,
-                                cookOutcome},
-                               intent, context));
+        static_cast<void>(terrainTool_->Draw({draw,
+                                              layout.origin,
+                                              {layout.width, layout.height},
+                                              view.camera,
+                                              viewportSurface_->ClipDepthRange(),
+                                              {},
+                                              document,
+                                              eligible,
+                                              selection,
+                                              terrain.terrainCookAvailable,
+                                              terrain.terrainCookRunning,
+                                              terrain.terrainCookCurrent && sameCookDocument,
+                                              terrain.terrainAssetCreationAvailable,
+                                              terrain.terrainCookEpoch,
+                                              cookOutcome},
+                                             intent, context));
         if (intent) {
             command.command = EditorWorkspaceViewCommand::TerrainTool;
             command.terrainTool = std::make_shared<const TerrainToolCommand>(std::move(*intent));

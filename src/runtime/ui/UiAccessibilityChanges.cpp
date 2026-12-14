@@ -193,6 +193,7 @@ namespace Horo::Runtime::Ui {
 
     struct UiAccessibilityChangePublisher::Storage final {
         struct ReviewMarker final {};
+
         const std::shared_ptr<const ReviewMarker> reviewIdentity = std::make_shared<const ReviewMarker>();
         UiAccessibilityExtractorDescriptor owner;
         UiAccessibilityChangeLimits limits;
@@ -465,7 +466,8 @@ namespace Horo::Runtime::Ui {
         const auto &source = snapshot.Descriptor();
         return receipt.view == presented.View() && receipt.canvas == presented.Canvas() && receipt.canvas == source.canvas &&
                receipt.snapshotRevision == presented.LastObservedSnapshot() &&
-               receipt.interactionRevision == presented.LastPresentedInteraction() && receipt.interactionRevision == source.interactionRevision;
+               receipt.interactionRevision == presented.LastPresentedInteraction() &&
+               receipt.interactionRevision == source.interactionRevision;
     }
 
     /** @copydoc UiAccessibilityChangePublisher::ReviewIdentity */

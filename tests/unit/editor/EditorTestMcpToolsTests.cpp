@@ -158,8 +158,8 @@ namespace {
         mixed["renames"] = Json::array({{{"object", 42}, {"name", "Platform"}}});
         mixed["lights"] = Json::array({{{"object", 43}, {"enabled", false}}});
         mixed["removals"] = {44};
-        mixed["creations"] = Json::array({{{"name", "Marker"}, {"translation", {4, 0, 0}},
-                                            {"rotationXYZW", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}}});
+        mixed["creations"] =
+            Json::array({{{"name", "Marker"}, {"translation", {4, 0, 0}}, {"rotationXYZW", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}}});
         const auto rename = Command("mixed-proposal", "scene.propose_edits", mixed);
         Approve(session, rename);
         CHECK(Execute(session, rename).at("status") == "succeeded");

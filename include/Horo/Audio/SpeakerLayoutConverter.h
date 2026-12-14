@@ -38,7 +38,7 @@ namespace Horo::Audio {
          * @throws std::bad_alloc On format allocation failure.
          */
         [[nodiscard]] static Result<SpeakerLayoutConverter> Create(const AudioProcessingFormat &source,
-                                                                  const AudioProcessingFormat &destination);
+                                                                   const AudioProcessingFormat &destination);
 
         /**
          * @brief Convert all valid frames without allocation, implicit clipping or retained block views.
@@ -58,6 +58,6 @@ namespace Horo::Audio {
         AudioProcessingFormat m_Source;
         AudioProcessingFormat m_Destination;
         std::array<std::size_t, MaximumSpeakers> m_SourcePlanes{}; /**< Canonical accumulation order to input plane. */
-        std::array<Row, MaximumSpeakers> m_Rows{};                /**< Destination plane by canonical source role. */
+        std::array<Row, MaximumSpeakers> m_Rows{};                 /**< Destination plane by canonical source role. */
     };
 }  // namespace Horo::Audio

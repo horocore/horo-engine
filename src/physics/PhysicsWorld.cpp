@@ -62,8 +62,8 @@ namespace Horo::Physics {
                 if (control.HasError())
                     return Result<void>::Failure(control.ErrorValue());
                 if (control.Value() != build->floatingPoint)
-                    return Result<void>::Failure(MakeError(
-                        PhysicsErrors::ProfileUnsupported, "Fixed tick requires the floating-point controls of the bound Physics build."));
+                    return Result<void>::Failure(MakeError(PhysicsErrors::ProfileUnsupported,
+                                                           "Fixed tick requires the floating-point controls of the bound Physics build."));
             }
             if (const auto valid = Detail::ValidateTickInput(impl, input); valid.HasError())
                 return valid;

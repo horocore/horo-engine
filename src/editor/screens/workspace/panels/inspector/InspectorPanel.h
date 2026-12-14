@@ -2,10 +2,10 @@
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/IWorkspacePanel.h"
 #include "Horo/Runtime/Input.h"
-#include "navigation/NavigationInspectorSession.h"
 #include "add_component/AddComponentRegistry.h"
 #include "editor/screens/workspace/panels/inspector/edits/InspectorEditSession.h"
 #include "editor/screens/workspace/panels/inspector/physics/editing/PhysicsInspectorSession.h"
+#include "navigation/NavigationInspectorSession.h"
 
 #include <imgui.h>
 #include <memory>
@@ -118,6 +118,7 @@ namespace Horo::Editor {
             int frame;
             NavigationInspectorRequest request;
         };
+
         std::optional<StagedNavigationRequest> m_navigationRequest;
         PhysicsInspectorSession m_physicsSession;
         bool m_physicsInputError{};

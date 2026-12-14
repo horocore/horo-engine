@@ -13,8 +13,10 @@ TEST_CASE("Inspector prepares detached authored behavior edits", "[editor][inspe
     SceneSource::SceneObjectSnapshot object{.id = {1}, .name = "Controller"};
     object.components.behaviors.push_back(
         {{11}, type, 1, true, {{"count", std::int64_t{9007199254740993LL}}, {"future", std::string{"preserve"}}}});
-    const SceneTransactionSnapshot snapshot{
-        .session = {Assets::AssetId::FromBytes({1}), 1}, .revision = 6, .state = 2, .objects = {object}};
+    const SceneTransactionSnapshot snapshot{.session = {Assets::AssetId::FromBytes({1}), 1},
+                                            .revision = 6,
+                                            .state = 2,
+                                            .objects = {object}};
     const std::array targets{InspectorBehaviorTarget{{1}, {11}}};
 
     const auto draft = CaptureInspectorBehavior(snapshot, targets, descriptor, 7);

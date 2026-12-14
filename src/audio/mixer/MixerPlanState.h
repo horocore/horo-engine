@@ -58,6 +58,7 @@ namespace Horo::Audio {
                 std::array<double, 2> shelf{}, highPass{};
                 std::array<double, 12> history{};
             };
+
             std::array<Channel, 2> channels{};
             std::array<double, 30> energies{};
             std::uint64_t frames{};

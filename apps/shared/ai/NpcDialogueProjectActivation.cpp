@@ -19,8 +19,9 @@ namespace Horo::App {
     }  // namespace
 
     /** @copydoc NpcDialogueProjectActivation::Create */
-    Result<std::optional<NpcDialogueProjectActivation>> NpcDialogueProjectActivation::Create(
-        const std::filesystem::path &projectRoot, std::uint64_t generation, const NpcDialogueEndpointApproval *approval) {
+    Result<std::optional<NpcDialogueProjectActivation>> NpcDialogueProjectActivation::Create(const std::filesystem::path &projectRoot,
+                                                                                             std::uint64_t generation,
+                                                                                             const NpcDialogueEndpointApproval *approval) {
         using Activation = Result<std::optional<NpcDialogueProjectActivation>>;
         const auto project = Application::LoadProjectSourceDocument(projectRoot);
         if (project.HasError())

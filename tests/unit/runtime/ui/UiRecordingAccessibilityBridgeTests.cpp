@@ -10,8 +10,9 @@ namespace Horo::Runtime::Ui {
 
         UiPresentationReceipt Presented(const UiAccessibilitySnapshot &snapshot, const std::uint64_t revision = 1) {
             const auto &source = snapshot.Descriptor();
-            return {{source.canvas.ownership, 9, 1}, source.canvas, source.interactionRevision,
-                    UiRenderSnapshotRevision::Create(revision).Value(), UiPresentationOutcome::Presented, UiPresentationReason::None};
+            return {{source.canvas.ownership, 9, 1},  source.canvas,
+                    source.interactionRevision,       UiRenderSnapshotRevision::Create(revision).Value(),
+                    UiPresentationOutcome::Presented, UiPresentationReason::None};
         }
 
         /** @brief Single-session, owner-thread test dispatcher. Queue admission never simulates native speech. */
@@ -163,7 +164,9 @@ namespace Horo::Runtime::Ui {
             RecordingPlatformAccessibilityBridge bridge{view};
             REQUIRE(bridge.Descriptor().capability == Platform::AccessibilityBridgeCapability::Unavailable);
             const auto event = [&](std::uint64_t occurrence, std::string_view text) {
-                return UiAccessibilityAnnouncementInput{{occurrence}, snapshot.Nodes()[3].id, UiAccessibilityAnnouncementPolicy::Polite,
+                return UiAccessibilityAnnouncementInput{{occurrence},
+                                                        snapshot.Nodes()[3].id,
+                                                        UiAccessibilityAnnouncementPolicy::Polite,
                                                         {text, UiAccessibilityTextSource::ResolvedMessage}};
             };
             SECTION("one oversized occurrence rejects the entire batch") {

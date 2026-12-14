@@ -105,7 +105,7 @@ namespace Horo::Audio::Backend {
         std::array<std::uint64_t, KindCount> lastRecordedFrame_{}; /**< Callback-thread only. */
         std::array<bool, KindCount> recorded_{};                   /**< Callback-thread only. */
         AudioDeviceEpoch lastEpoch_{};                             /**< Callback-thread only. */
-        AudioMonotonicTimestamp activeStart_{};                   /**< Callback-thread only. */
+        AudioMonotonicTimestamp activeStart_{};                    /**< Callback-thread only. */
         AudioDeviceEpoch activeEpoch_{};                           /**< Callback-thread only. */
         std::uint64_t activeFrame_{};                              /**< Callback-thread only. */
         std::uint64_t deadlineNanoseconds_{};                      /**< Fixed before attachment. */

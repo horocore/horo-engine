@@ -18,7 +18,7 @@ namespace Horo::Editor {
 
         Tests::RenderImGuiFrame([&] {
             const ViewportLightMarkerContext frame{*ImGui::GetBackgroundDrawList(), {20.0F, 10.0F}, 120.0F, 100.0F, camera,
-                                                    Math::ClipDepthRange::ZeroToOne, acceptInput};
+                                                   Math::ClipDepthRange::ZeroToOne, acceptInput};
             const auto picked = DrawViewportLightMarkers(frame, lights, {});
             REQUIRE(picked.HasValue());
             if (acceptInput)

@@ -830,15 +830,19 @@ namespace {
         Result<void> Prepare() override {
             return Result<void>::Success();
         }
+
         Result<void> Activate() override {
             return Result<void>::Success();
         }
+
         Result<void> RunPhase(Runtime::RuntimePhase) override {
             return Result<void>::Success();
         }
+
         Result<void> RunFixedTick(const Runtime::FixedStepContext &) override {
             return Result<void>::Success();
         }
+
         void Shutdown() noexcept override {}
     };
 
@@ -852,16 +856,15 @@ namespace {
         };
         factories.services[static_cast<std::size_t>(NetworkModeServiceKind::Scene)] = ready;
         factories.services[static_cast<std::size_t>(NetworkModeServiceKind::Physics)] = ready;
-        auto authority = NetworkModeComposition::Create(
-            {.mode = NetworkProjectRole::Standalone,
-             .hostGeneration = 1,
-             .build = MakeIdentity<NetworkProductBuildId>(1),
-             .productRevision = MakeIdentity<NetworkProductCapabilityRevision>(1),
-             .hostRevision = MakeIdentity<NetworkHostCapabilityRevision>(1),
-             .projectRevision = MakeIdentity<NetworkProjectSettingsRevision>(1),
-             .worlds = {{{NetworkModeWorldKind::Standalone, scene}}},
-             .worldCount = 1},
-            std::move(factories));
+        auto authority = NetworkModeComposition::Create({.mode = NetworkProjectRole::Standalone,
+                                                         .hostGeneration = 1,
+                                                         .build = MakeIdentity<NetworkProductBuildId>(1),
+                                                         .productRevision = MakeIdentity<NetworkProductCapabilityRevision>(1),
+                                                         .hostRevision = MakeIdentity<NetworkHostCapabilityRevision>(1),
+                                                         .projectRevision = MakeIdentity<NetworkProjectSettingsRevision>(1),
+                                                         .worlds = {{{NetworkModeWorldKind::Standalone, scene}}},
+                                                         .worldCount = 1},
+                                                        std::move(factories));
         REQUIRE(authority.HasValue());
         auto owner = std::move(authority).Value();
         REQUIRE(owner.Start().HasValue());
@@ -882,30 +885,36 @@ namespace {
         Result<void> Startup(const CancellationToken &) override {
             return Result<void>::Success();
         }
+
         Result<void> OnPhase(Runtime::RuntimePhase, const Runtime::FrameContext &) override {
             return Result<void>::Success();
         }
+
         Result<void> OnFixedUpdate(const Runtime::FixedStepContext &context) override {
             if (context.simulationTick != 1)
                 return Result<void>::Success();
             REQUIRE(scene_);
             return publisher_->PrepareForSceneTick(*scene_, context.dispatchEvidence, 1, deliveries_);
         }
+
         void CommitFixedUpdate(const Runtime::FixedStepContext &context) noexcept override {
             if (context.simulationTick == 1)
                 committed = publisher_->Commit(context.dispatchEvidence);
         }
+
         void AbortFixedUpdate(const Runtime::FixedStepContext &context) noexcept override {
             publisher_->Abort(context.dispatchEvidence);
         }
+
         void Shutdown() noexcept override {
             authority_->Shutdown();
         }
 
         /** @brief Records the approved recipient decisions and captures only committed data. */
-        Result<std::optional<Gameplay::PerceptionEventSource>> Capture(
-            const Runtime::RuntimeSceneView &scene, const AI::AiSceneRuntime &ai, const AI::PerceptionDescriptorRegistry &registry,
-            const AI::PerceptionSpatialBroadphase &spatial, std::uint64_t tick, AI::PerceptionListenerTypeId listener) {
+        Result<std::optional<Gameplay::PerceptionEventSource>> Capture(const Runtime::RuntimeSceneView &scene, const AI::AiSceneRuntime &ai,
+                                                                       const AI::PerceptionDescriptorRegistry &registry,
+                                                                       const AI::PerceptionSpatialBroadphase &spatial, std::uint64_t tick,
+                                                                       AI::PerceptionListenerTypeId listener) {
             using Window = Result<std::optional<Gameplay::PerceptionEventSource>>;
             if (tick == 1)
                 SelectDeliveries(scene, ai, listener);
@@ -915,7 +924,7 @@ namespace {
             if (batch.Value().empty())
                 return Window::Success(std::nullopt);
             auto captured = Gameplay::PerceptionEventSource::Capture(scene, ai, *authority_, Network::NetworkModeWorldKind::Standalone,
-                                                                       registry, spatial, batch.Value());
+                                                                     registry, spatial, batch.Value());
             if (captured.HasError())
                 return Window::Failure(captured.ErrorValue());
             return Window::Success(std::move(captured).Value());
@@ -933,8 +942,8 @@ namespace {
             const auto denied = capability.ResolveAgent(denied_);
             REQUIRE(allowed.HasValue());
             REQUIRE(denied.HasValue());
-            const AI::HearingPerceptionEvent sound{AI::ProjectPerceptionSource(*source),
-                                                  Math::WorldCoordinate64::FromMillimeters(1000, 0, 0), 0.5, 4, 1, 0, 1};
+            const AI::HearingPerceptionEvent
+                sound{AI::ProjectPerceptionSource(*source), Math::WorldCoordinate64::FromMillimeters(1000, 0, 0), 0.5, 4, 1, 0, 1};
             using enum Gameplay::PerceptionFilterDecision;
             deliveries_ = {{{allowed.Value(), listener, sound, Accept}, {denied.Value(), listener, sound, Reject}}};
             scene_ = scene;
@@ -1085,8 +1094,8 @@ namespace {
 
     /** @brief Rejects the staged press and verifies that retrying the tick cannot replay it. */
     template <typename FixedTick>
-    void VerifyAbortedDialoguePress(PlayFixedGate &gate, Gameplay::GameplayInputAction &input,
-                                    const Runtime::Ui::CaptionTimeline &timeline, const FixedTick &tick) {
+    void VerifyAbortedDialoguePress(PlayFixedGate &gate, Gameplay::GameplayInputAction &input, const Runtime::Ui::CaptionTimeline &timeline,
+                                    const FixedTick &tick) {
         input.pressed = true;
         gate.fail = true;
         REQUIRE(tick().HasError());
@@ -1111,8 +1120,9 @@ TEST_CASE("Editor Play starts authored NPC dialogue only after the fixed commit"
     authoring.objects.back().components.aiController = npc.agent.controller;
     auto timeline = std::make_shared<Runtime::Ui::CaptionTimeline>();
     Gameplay::GameplayInputAction input{Gameplay::GameplayActionId{"gameplay.interact"}, 1.0F};
-    const auto product = MakeEditorProjectSceneFactory(
-        jobs, {.aiControllers = {npc.descriptor}, .authoredNpcDialogue = EditorPlayAuthoredNpcDialogue{input.action, timeline}});
+    const auto product =
+        MakeEditorProjectSceneFactory(jobs, {.aiControllers = {npc.descriptor},
+                                             .authoredNpcDialogue = EditorPlayAuthoredNpcDialogue{input.action, timeline}});
     const Editor::EditorPlaySceneFactory factory = [&](Runtime::SceneRuntimeId id, const Runtime::RuntimeSceneDefinition &definition) {
         return product(project.Path(), id, definition);
     };
@@ -1408,8 +1418,10 @@ TEST_CASE("Cooked Editor Play executes real Decision scheduling and exposes only
         REQUIRE(senses->Contracts().size() == 1);
     }
     if (livePerception) {
-        const auto sense = std::to_string(hearingOnly ? AI::SenseTypeIds::Hearing.Value() : senses->Contracts().front().sense.identity.Value());
-        const auto units = hearingOnly ? 1 : (senses->Contracts().front().workUnits + AI::PerceptionSenseGeneration::ValidationWorkUnits + 1) * 3;
+        const auto sense =
+            std::to_string(hearingOnly ? AI::SenseTypeIds::Hearing.Value() : senses->Contracts().front().sense.identity.Value());
+        const auto units =
+            hearingOnly ? 1 : (senses->Contracts().front().workUnits + AI::PerceptionSenseGeneration::ValidationWorkUnits + 1) * 3;
         const auto watches = watchedScheduler ? R"(,"decisionWatches":[{"node":3,"listener":91}])" : "";
         const auto schema = admitCustomAffiliation ? "3" : "2";
         const auto filter =
@@ -2022,10 +2034,9 @@ TEST_CASE("Editor Play applies the authored model from its committed Scene gener
     const auto scene = SceneCook::EncodeCookedSceneDefinition(definition.Value());
     REQUIRE(scene.HasValue());
 
-    const std::string_view simulation = profile
-                                            ? R"("scheduler":{"mode":"bestEffort","simulationProfile":{"fullDistanceMillimeters":10000,
+    const std::string_view simulation = profile ? R"("scheduler":{"mode":"bestEffort","simulationProfile":{"fullDistanceMillimeters":10000,
         "reducedDistanceMillimeters":20000,"suspensionDistanceMillimeters":30000,"reducedIntervalTicks":2,"demotionDelayTicks":1}},)"
-                                            : "";
+                                                : "";
     project.WriteProjectMetadata(std::string{R"({"schemaVersion":1,)"} + std::string{simulation} +
                                  R"("localPolicy":{"packageTarget":"headless-null","interpreter":"int16-linear-v1",
         "interpreterTarget":7,"maximumModelBytes":4096,"maximumWorkUnits":128,"blackboardSchema":100,"tasks":[21],

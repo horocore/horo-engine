@@ -240,7 +240,7 @@ namespace Horo::Application::Internal {
 
     /** @copydoc PackageProjectHost::ComposeImporters */
     Result<PackageImporterCatalog> PackageProjectHost::ComposeImporters(const std::filesystem::path &root,
-                                                                      PackageImporterCatalog host) const {
+                                                                        PackageImporterCatalog host) const {
         using Outcome = Result<PackageImporterCatalog>;
         if (const auto lane = impl_->Lane(); lane.HasError())
             return Outcome::Failure(lane.ErrorValue());

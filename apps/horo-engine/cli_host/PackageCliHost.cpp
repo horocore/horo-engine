@@ -239,7 +239,8 @@ namespace Horo::Application::Internal {
                                           const Cli::CliExecutionContext &context);
         /** @brief Checks the verified archives if the caller requested a reference-aware preview. */
         Result<void> AppendBehaviorMigrationDiagnostics(const PackageProjectPolicy &policy, const Cli::CliExecutionContext &context,
-                                                         std::span<const PackageBehaviorMigration> claims, std::vector<Diagnostic> &diagnostics);
+                                                        std::span<const PackageBehaviorMigration> claims,
+                                                        std::vector<Diagnostic> &diagnostics);
 
         Result<void> ReviewCachedUpdate(const InspectedPackageUpdate &update, const Cli::CliCommandRequest &request,
                                         const Cli::CliExecutionContext &context);
@@ -382,7 +383,9 @@ namespace Horo::Application::Internal {
                     .projectGeneration = 1,
                     .cancellation = context.Cancellation(),
                     .deadline = remaining ? std::chrono::steady_clock::now() + *remaining : std::chrono::steady_clock::time_point::max(),
-                    .authorityStopped = [&context] { return context.IsStopRequested(); }};
+                    .authorityStopped = [&context] {
+                return context.IsStopRequested();
+            }};
         }
 
         /** @brief Retains the same root-bound assets and file authority for preview or an approved mutation. */
@@ -407,7 +410,8 @@ namespace Horo::Application::Internal {
 
         /** @brief Resolves possible attachment impacts in the bounded saved asset inventory without activating either artifact. */
         Result<void> AppendBehaviorMigrationDiagnostics(const PackageProjectPolicy &policy, const Cli::CliExecutionContext &context,
-                                                         std::span<const PackageBehaviorMigration> claims, std::vector<Diagnostic> &diagnostics) {
+                                                        std::span<const PackageBehaviorMigration> claims,
+                                                        std::vector<Diagnostic> &diagnostics) {
             if (claims.empty())
                 return Result<void>::Success();
             const auto inventory = OpenRemovalInventory(policy, context);
@@ -439,8 +443,8 @@ namespace Horo::Application::Internal {
 
         /** @brief Reads the saved importer inventory through the same filesystem authority used during removal. */
         Result<std::vector<PackageImporterReference>> ReadRemovalImporters(const PackageProjectPolicy &policy,
-                                                                            const Packages::PackageRemovalGraphPreview &impact,
-                                                                            const Cli::CliExecutionContext &context) {
+                                                                           const Packages::PackageRemovalGraphPreview &impact,
+                                                                           const Cli::CliExecutionContext &context) {
             const auto inventory = OpenRemovalInventory(policy, context);
             if (inventory.HasError())
                 return Result<std::vector<PackageImporterReference>>::Failure(inventory.ErrorValue());
@@ -494,8 +498,8 @@ namespace Horo::Application::Internal {
                 return retained;
             auto behavior = AppendBehaviorMigrationDiagnostics(update.policy, context, claims, diagnostics);
             if (behavior.HasError())
-                return Result<void>::Failure(WithCause(firstFailure ? std::move(*firstFailure) : UpdateNeedsMigration(),
-                                                      std::move(behavior).ErrorValue()));
+                return Result<void>::Failure(
+                    WithCause(firstFailure ? std::move(*firstFailure) : UpdateNeedsMigration(), std::move(behavior).ErrorValue()));
             if (firstFailure)
                 return Result<void>::Failure(std::move(*firstFailure));
             return claims.empty() ? Result<void>::Success() : Result<void>::Failure(UpdateNeedsMigration());
@@ -599,7 +603,7 @@ namespace Horo::Application::Internal {
 
         /** @brief Checks the exact staged archives and any previous asset bytes before publication. */
         Result<void> CheckStagedUpdateArchives(const InspectedPackageUpdate &update, const Packages::PackageRestoreGraph &staged,
-                                                const Packages::PackageCacheStore &cache, const Cli::CliExecutionContext &context) {
+                                               const Packages::PackageCacheStore &cache, const Cli::CliExecutionContext &context) {
             std::vector<Diagnostic> diagnostics;
             const auto blocked = [&diagnostics](Error error) {
                 std::ranges::move(diagnostics, std::back_inserter(error.diagnostics));

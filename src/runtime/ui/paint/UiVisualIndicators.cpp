@@ -72,8 +72,8 @@ namespace Horo::Runtime::Ui {
             const auto width = extent.width - 2 * inset;
             const auto height = extent.height - 2 * inset;
             const auto row = BadgeSpan(badges);
-            const auto preferred = std::min({IndicatorCellMaximum, extent.width / (row + 2), extent.height / 10, width / row,
-                                             height / BadgeCells});
+            const auto preferred =
+                std::min({IndicatorCellMaximum, extent.width / (row + 2), extent.height / 10, width / row, height / BadgeCells});
             // A stroke exactly one DIP wide can still collapse when both edges round to the same even pixel.
             constexpr auto minimum = UiScalarUnitsPerDip + 1;
             if (preferred < minimum) {

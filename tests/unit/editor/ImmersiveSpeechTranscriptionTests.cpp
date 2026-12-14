@@ -44,29 +44,29 @@ namespace Horo::Editor {
             ray.candidate.shape = Math::Ray{{}, {0, 0, -1}, 0, 5};
             ray.controllerPress = ImmersiveControllerPress{{5, 1'009'000}, {5, 1'012'000}};
             ray.pointing = ImmersivePointingHits{.worldGeneration = identity.worldGeneration,
-                                                .structuralRevision = 9,
-                                                .hits = {{{{42}, 2, {0, 0, -2}}}},
-                                                .count = 1};
-            const auto aligned = ImmersiveCommandEnvelope::Assemble(
-                context, speech, ImmersiveSpatialHistoryView{context, ray.cutoff, std::span{&ray, 1}});
+                                                 .structuralRevision = 9,
+                                                 .hits = {{{{42}, 2, {0, 0, -2}}}},
+                                                 .count = 1};
+            const auto aligned =
+                ImmersiveCommandEnvelope::Assemble(context, speech, ImmersiveSpatialHistoryView{context, ray.cutoff, std::span{&ray, 1}});
             REQUIRE(aligned.status == ImmersiveCommandStatus::Aligned);
             REQUIRE(aligned.envelope);
-            const auto pointing = CollectImmersivePointingHits(aligned.envelope->Spatial(), identity.worldGeneration,
-                                                               ImmersivePointingReviewKind::Objects);
+            const auto pointing =
+                CollectImmersivePointingHits(aligned.envelope->Spatial(), identity.worldGeneration, ImmersivePointingReviewKind::Objects);
             REQUIRE(pointing);
             REQUIRE(pointing->count == 1);
             const auto object = pointing->hits.front().object.value;
             REQUIRE(object == 42);
 
             std::size_t staged{};
-            const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(EditorInspectionCommandEndpoint{
-                .project = "replay-project",
-                .authorizationRevision = 1,
-                .owner = std::this_thread::get_id(),
-                .proposeEdits = [&](auto, auto, auto, auto, auto, auto, auto) {
-                    ++staged;
-                    return Result<std::uint64_t>::Success(1);
-                }});
+            const auto endpoint = std::make_shared<const EditorInspectionCommandEndpoint>(
+                EditorInspectionCommandEndpoint{.project = "replay-project",
+                                                .authorizationRevision = 1,
+                                                .owner = std::this_thread::get_id(),
+                                                .proposeEdits = [&](auto, auto, auto, auto, auto, auto, auto) {
+                ++staged;
+                return Result<std::uint64_t>::Success(1);
+            }});
             auto registrations = MakeEditorInspectionMcpTools(endpoint);
             REQUIRE(registrations.HasValue());
             const std::array grants{std::string{EditorSceneProposalGrant}};
@@ -77,8 +77,8 @@ namespace Horo::Editor {
             const auto catalog = fixture.owner.CaptureMcpCatalog(context, registry, grants, tools, toolApproval.Token());
             REQUIRE(catalog);
             Agent::ModelRequest prompt{.model = "replay",
-                                       .messages = {{.role = Agent::ModelRole::User,
-                                                     .text = std::string{speech.PreviewText(Kind::Final)}}}};
+                                       .messages = {
+                                           {.role = Agent::ModelRole::User, .text = std::string{speech.PreviewText(Kind::Final)}}}};
             auto stagedRequest = fixture.owner.CaptureMcpPlan(context, std::move(prompt), *catalog);
             REQUIRE(stagedRequest);
 
@@ -193,7 +193,9 @@ namespace Horo::Editor {
                 provider.next = Transcript(Kind::Final);
                 SECTION("Deadline") {}
                 SECTION("Host cancellation") {
-                    provider.beforeWait = [&] { fixture.stop.request_stop(); };
+                    provider.beforeWait = [&] {
+                        fixture.stop.request_stop();
+                    };
                     expected = Status::Cancelled;
                 }
                 const auto update = stream.Poll();
@@ -235,8 +237,8 @@ namespace Horo::Editor {
         TEST_CASE("Immersive speech stops a quiet recognizer when its authoring context is retired", "[agent][immersive][speech]") {
             SpeechFixture fixture;
             CancellationSource document;
-            auto prepared = ImmersiveSpeechTranscription::Prepare(fixture.owner, fixture.Context(document.Token()), fixture.source,
-                                                                  "tr-TR", 0.5F, fixture.stop.get_token(), std::chrono::seconds(5));
+            auto prepared = ImmersiveSpeechTranscription::Prepare(fixture.owner, fixture.Context(document.Token()), fixture.source, "tr-TR",
+                                                                  0.5F, fixture.stop.get_token(), std::chrono::seconds(5));
             REQUIRE(prepared.stream);
             auto &stream = *prepared.stream;
             auto &provider = fixture.provider;
@@ -246,10 +248,14 @@ namespace Horo::Editor {
             provider.waitDuring = SpeechOperation::Poll;
             provider.next = Transcript(Kind::Final);
             SECTION("document lifetime is withdrawn") {
-                provider.beforeWait = [&] { document.RequestCancellation(); };
+                provider.beforeWait = [&] {
+                    document.RequestCancellation();
+                };
             }
             SECTION("editor context owner retires its generation") {
-                provider.beforeWait = [&] { fixture.owner.Revoke(); };
+                provider.beforeWait = [&] {
+                    fixture.owner.Revoke();
+                };
             }
             const auto update = stream.Poll();
             CHECK(update.status == Status::StaleContext);
@@ -266,8 +272,8 @@ namespace Horo::Editor {
             std::promise<std::thread::id> callbackThread;
             auto observedThread = callbackThread.get_future();
             std::stop_callback callback{fixture.provider.admittedStop, [&] {
-                                            callbackThread.set_value(std::this_thread::get_id());
-                                        }};
+                callbackThread.set_value(std::this_thread::get_id());
+            }};
 
             fixture.stop.request_stop();
 
@@ -400,12 +406,16 @@ namespace Horo::Editor {
                     std::mutex mutex;
                     std::condition_variable_any wake;
                     std::unique_lock lock{mutex};
-                    wake.wait_for(lock, providerStop, std::chrono::seconds(2), [] { return false; });
+                    wake.wait_for(lock, providerStop, std::chrono::seconds(2), [] {
+                        return false;
+                    });
                     relayedDuringClose = providerStop.stop_requested();
                 };
             }
             SECTION("the authoring context is retired during teardown") {
-                fixture.provider.onClose = [&](std::stop_token) { fixture.owner.Revoke(); };
+                fixture.provider.onClose = [&](std::stop_token) {
+                    fixture.owner.Revoke();
+                };
                 expected = Status::StaleContext;
             }
 
@@ -422,7 +432,9 @@ namespace Horo::Editor {
             bool stoppedAtClose{};
             SpeechFixture fixture;
             fixture.StartWithAudio();
-            fixture.provider.onClose = [&](std::stop_token stop) { stoppedAtClose = stop.stop_requested(); };
+            fixture.provider.onClose = [&](std::stop_token stop) {
+                stoppedAtClose = stop.stop_requested();
+            };
 
             SECTION("explicit cancellation") {
                 fixture.stream->Cancel();
@@ -569,7 +581,8 @@ namespace Horo::Editor {
                 CHECK(rejected.status == StaleEvidence);
                 CHECK_FALSE(rejected.envelope);
                 CHECK_FALSE(emptyCapture.AssemblePreview(speech, invalid).envelope);
-                CHECK_FALSE(ImmersiveCommandEnvelope::Assemble(context, speech, ImmersiveSpatialHistoryView{context, invalid, {}}).envelope);
+                CHECK_FALSE(
+                    ImmersiveCommandEnvelope::Assemble(context, speech, ImmersiveSpatialHistoryView{context, invalid, {}}).envelope);
             }
             fixture.stop.request_stop();
             CHECK_FALSE(assembled.envelope->IsCurrent(cutoff));
@@ -644,9 +657,9 @@ namespace Horo::Editor {
             using Hit = ImmersivePointingHits::Hit;
             ImmersiveSpatialObservation press{.controllerPress = ImmersiveControllerPress{},
                                               .pointing = ImmersivePointingHits{.worldGeneration = World,
-                                                                               .structuralRevision = 1,
-                                                                               .hits = {Hit{{17}, 2, {1, 2, 3}}},
-                                                                               .count = 1}};
+                                                                                .structuralRevision = 1,
+                                                                                .hits = {Hit{{17}, 2, {1, 2, 3}}},
+                                                                                .count = 1}};
             press.candidate.shape = Math::Ray{{1, 2, 1}, {0, 0, 1}, 0, 5};
             auto miss = press;
             miss.pointing->count = 0;
@@ -684,16 +697,18 @@ namespace Horo::Editor {
             using Hit = ImmersivePointingHits::Hit;
             ImmersiveSpatialObservation valid{.controllerPress = ImmersiveControllerPress{},
                                               .pointing = ImmersivePointingHits{.worldGeneration = World,
-                                                                               .structuralRevision = 1,
-                                                                               .hits = {Hit{{17}, 2, {1, 2, 3}}},
-                                                                               .count = 1}};
+                                                                                .structuralRevision = 1,
+                                                                                .hits = {Hit{{17}, 2, {1, 2, 3}}},
+                                                                                .count = 1}};
             valid.candidate.shape = Math::Ray{{1, 2, 1}, {0, 0, 1}, 0, 5};
             auto observations = std::array{valid, valid};
-            const auto review = [&] { return CollectImmersivePointingHits(observations, World, ImmersivePointingReviewKind::Objects); };
+            const auto review = [&] {
+                return CollectImmersivePointingHits(observations, World, ImmersivePointingReviewKind::Objects);
+            };
             REQUIRE(review());
-            for (const auto &hit : {Hit{{}, 2, {1, 2, 3}}, Hit{{17}, -1, {1, 2, 3}}, Hit{{17}, Invalid, {1, 2, 3}},
-                                    Hit{{17}, 2, {1, Invalid, 3}}, Hit{{17}, 2, {2, 2, 3}},
-                                    Hit{{17}, 2, {1, 2, 4}}, Hit{{17}, 6, {1, 2, 7}}}) {
+            for (const auto &hit :
+                 {Hit{{}, 2, {1, 2, 3}}, Hit{{17}, -1, {1, 2, 3}}, Hit{{17}, Invalid, {1, 2, 3}}, Hit{{17}, 2, {1, Invalid, 3}},
+                  Hit{{17}, 2, {2, 2, 3}}, Hit{{17}, 2, {1, 2, 4}}, Hit{{17}, 6, {1, 2, 7}}}) {
                 observations[1].pointing->hits[0] = hit;
                 CHECK_FALSE(review());
             }
@@ -723,8 +738,10 @@ namespace Horo::Editor {
             const auto live = publication.Read(scope, now);
             REQUIRE(live.HasValue());
             ImmersiveSpatialObservation press{.controllerPress = ImmersiveControllerPress{},
-                                              .surfaces = ImmersiveSurfaceHits{.scope = scope, .sampledAt = now,
-                                                                               .worldGeneration = World, .count = 1}};
+                                              .surfaces = ImmersiveSurfaceHits{.scope = scope,
+                                                                               .sampledAt = now,
+                                                                               .worldGeneration = World,
+                                                                               .count = 1}};
             press.cutoff.session = scope.session;
             press.cutoff.sampledAt = now;
             press.candidate.shape = Math::Ray{{1, 2, 1}, {0, -1, 0}, 0, 3};
@@ -1312,7 +1329,8 @@ namespace Horo::Editor {
             CHECK(spatial.front().controllerPress->latest.nanoseconds == sample.controllerPress->latest.nanoseconds);
         }
 
-        TEST_CASE("Immersive commands require a binding for controller presses but can align pose-only evidence", "[agent][immersive][speech]") {
+        TEST_CASE("Immersive commands require a binding for controller presses but can align pose-only evidence",
+                  "[agent][immersive][speech]") {
             using enum ImmersiveCommandStatus;
             SpeechFixture fixture;
             const auto speech = FinalEvidence(fixture);
@@ -2015,8 +2033,8 @@ namespace Horo::Editor {
             auto source = fixture.source;
             source.maximumFrames = FramesPerBlock;
             const auto start = SpeechFixture::FirstBlock().start;
-            auto prepared = ImmersiveSpeechTranscription::Prepare(fixture.owner, fixture.Context(), source, "tr-TR", 0.5F,
-                                                                   fixture.stop.get_token());
+            auto prepared =
+                ImmersiveSpeechTranscription::Prepare(fixture.owner, fixture.Context(), source, "tr-TR", 0.5F, fixture.stop.get_token());
             REQUIRE(prepared.status == Status::Accepted);
             auto &stream = *prepared.stream;
             REQUIRE(stream.Start(fixture.provider) == Status::Accepted);
@@ -2045,7 +2063,9 @@ namespace Horo::Editor {
             if (expected == Status::Accepted) {
                 const auto acceptedFrames = fixture.provider.blocks;
                 const Capture::AudioCapturedBlock beyond{.start = {start.clockDomain, start.nanoseconds + NanosecondsPerSecond * seconds},
-                                                          .firstFrame = limit, .sequence = block.sequence + 1, .frames = 1};
+                                                         .firstFrame = limit,
+                                                         .sequence = block.sequence + 1,
+                                                         .frames = 1};
                 CHECK(stream.Append(source, beyond, std::span{samples}.first(1)) == Status::CaptureLimitExceeded);
                 CHECK(fixture.provider.blocks == acceptedFrames);
             }

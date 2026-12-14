@@ -366,6 +366,7 @@ TEST_CASE("Importer exceptions fail the item without exposing provider text and 
     struct FaultingImporter final : IAssetImporter {
         bool fail{true};
         bool foreign{};
+
         Result<PreparedAssetImport> Import(const AssetImportInput &input, const CancellationToken &) const override {
             if (!fail)
                 return Result<PreparedAssetImport>::Success(Tests::MakeBasicPreparedAssetImport(input));
@@ -374,11 +375,14 @@ TEST_CASE("Importer exceptions fail the item without exposing provider text and 
             throw std::runtime_error{"private-importer-detail"};
         }
     };
+
     const ScopedTempDirectory temp{"asset-import-throw"};
     const auto source = temp.Path() / "throw.obj";
     std::ofstream{source} << "source";
     auto importer = std::make_shared<FaultingImporter>();
-    SECTION("foreign exception") { importer->foreign = true; }
+    SECTION("foreign exception") {
+        importer->foreign = true;
+    }
     SECTION("standard exception") {}
     auto contribution = BasicContribution();
     contribution.strategy = importer;
@@ -462,7 +466,9 @@ TEST_CASE("An in-flight importer cannot revive previous settings even after an A
     auto settings = initial.items.front().settings;
     settings["settings.quality"] = "9";
     std::optional<Result<AssetImportSnapshot>> late;
-    std::thread worker{[&] { late = operation.ImportSingleItem(0, {}); }};
+    std::thread worker{[&] {
+        late = operation.ImportSingleItem(0, {});
+    }};
     importer->WaitUntilProviderEntered();
     const auto replaced = operation.SetItemSettings(0, settings);
     const auto restored = operation.SetItemSettings(0, initial.items.front().settings);
@@ -492,7 +498,9 @@ TEST_CASE("Cancellation during a sibling import permanently revokes queued progr
     const AssetImportRequest request{.projectRoot = temp.Path(), .sourceFiles = {source, source}};
     REQUIRE(operation.Start(request, {}).HasValue());
     std::optional<Result<AssetImportSnapshot>> late;
-    std::thread worker{[&] { late = operation.ImportSingleItem(0, {}); }};
+    std::thread worker{[&] {
+        late = operation.ImportSingleItem(0, {});
+    }};
     importer->WaitUntilProviderEntered();
     CancellationSource stop;
     stop.RequestCancellation();

@@ -66,13 +66,18 @@ TEST_CASE("Transform gizmo emits preview and one terminal gesture", "[unit][edit
     const EditorViewportCamera camera;
     const SceneSource::SceneObjectId object{17};
     const TransformGizmoView view{.viewportCamera = camera,
-                                 .activeTransformTool = EditorTransformTool::Move,
-                                 .target = TransformGizmoTarget{.id = object},
-                                 .primarySelectionWorldTransform = Math::Mat4::Identity(),
-                                 .primarySelectionParentWorldTransform = Math::Mat4::Identity()};
+                                  .activeTransformTool = EditorTransformTool::Move,
+                                  .target = TransformGizmoTarget{.id = object},
+                                  .primarySelectionWorldTransform = Math::Mat4::Identity(),
+                                  .primarySelectionParentWorldTransform = Math::Mat4::Identity()};
     TransformGizmoIntent intent;
-    const TransformGizmoDrawContext context{.width = 400.0F, .height = 400.0F, .hovered = true, .input = input,
-                                           .viewModel = view, .intent = intent, .contributedAxis = 0};
+    const TransformGizmoDrawContext context{.width = 400.0F,
+                                            .height = 400.0F,
+                                            .hovered = true,
+                                            .input = input,
+                                            .viewModel = view,
+                                            .intent = intent,
+                                            .contributedAxis = 0};
     const auto draw = [&] {
         intent = {};
         RenderImGuiFrame([&] {

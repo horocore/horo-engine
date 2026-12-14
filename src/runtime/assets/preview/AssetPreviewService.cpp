@@ -1,8 +1,8 @@
 #include "Horo/Assets/AssetPreviewService.h"
 
-#include <AssetErrors.h>
 #include "Horo/Foundation/Sha256.h"
 
+#include <AssetErrors.h>
 #include <algorithm>
 #include <array>
 #include <atomic>

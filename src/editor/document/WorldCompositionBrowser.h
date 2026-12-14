@@ -26,6 +26,6 @@ namespace Horo::Editor {
      * @return Complete rows or a typed rejection. The calling owner establishes the publication fence before querying.
      */
     [[nodiscard]] Result<WorldBrowserRows> BuildWorldBrowserRows(const PartitionedWorldDocument &document,
-                                                               std::span<const Assets::AssetId> openPages, const WorldBrowserQuery &query,
-                                                               std::stop_token cancellation = {});
+                                                                 std::span<const Assets::AssetId> openPages, const WorldBrowserQuery &query,
+                                                                 std::stop_token cancellation = {});
 }  // namespace Horo::Editor

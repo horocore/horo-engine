@@ -43,7 +43,7 @@ namespace Horo::Application::Internal {
 
         /** @brief Copies native metadata and refuses claims on engine-owned Gameplay event routes. */
         Result<void> AddNativeContract(const AI::PerceptionSenseContract &contract, std::vector<AI::SenseTypeDescriptor> &senses,
-                                        std::vector<AI::StimulusTypeDescriptor> &stimuli) {
+                                       std::vector<AI::StimulusTypeDescriptor> &stimuli) {
             if (AI::IsGameplayEventSense(contract.sense.identity) ||
                 std::ranges::find(GameplayEventDescriptors, contract.stimulus.identity, &GameplayEventDescriptor::stimulus) !=
                     GameplayEventDescriptors.end())
@@ -59,7 +59,7 @@ namespace Horo::Application::Internal {
 
         /** @brief Binds one authored listener to its admitted sense and compatible payload. */
         AI::PerceptionListenerDescriptor BindListener(AI::PerceptionListenerTypeId identity, const AI::SenseTypeDescriptor &sense,
-                                                       const AI::StimulusTypeDescriptor &stimulus) {
+                                                      const AI::StimulusTypeDescriptor &stimulus) {
             return {.identity = identity,
                     .origin = sense.origin,
                     .displayName = sense.displayName,
@@ -375,8 +375,8 @@ namespace Horo::Application::Internal {
             if (schema < 1 || schema > 3)
                 throw std::invalid_argument("Unsupported Perception policy schema");
             constexpr std::size_t commonFields = 5;
-            constexpr std::array<std::string_view, 7> fields{"schema", "sceneAsset", "sceneRevision", "worldOriginMillimeters",
-                                                             "controllers", "native", "relationships"};
+            constexpr std::array<std::string_view, 7> fields{"schema",      "sceneAsset", "sceneRevision", "worldOriginMillimeters",
+                                                             "controllers", "native",     "relationships"};
             RequireFields(root, std::span{fields}.first(commonFields + static_cast<std::size_t>(schema - 1)));
             if (!root["sceneAsset"].is_string())
                 throw std::invalid_argument("Perception policy requires a Scene AssetId");

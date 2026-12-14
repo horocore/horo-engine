@@ -39,8 +39,7 @@ namespace Horo::Audio::Detail {
          * @param fraction Shared finite phase in [0,1).
          * @param results One result per admitted channel.
          */
-        void EvaluateFrame(std::span<const float> history, std::uint32_t oldest, double fraction,
-                           std::span<double> results) const noexcept;
+        void EvaluateFrame(std::span<const float> history, std::uint32_t oldest, double fraction, std::span<double> results) const noexcept;
 
         /** @brief Get retained coefficient bytes. @return Allocated coefficient payload size, not allocator overhead. */
         [[nodiscard]] std::uint64_t StorageBytes() const noexcept;

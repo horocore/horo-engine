@@ -44,9 +44,8 @@ namespace Horo::App {
          * @return Success if the channel owns the turn, including when it uses the offline fallback.
          */
         [[nodiscard]] Result<void> Start(AI::AgentHandle agent, Application::NpcDialogueTriggerId trigger,
-                                         const AI::NpcDialogueGrant &grant, std::uint64_t tick,
-                                         std::uint64_t deadlineTick, std::chrono::steady_clock::time_point deadline,
-                                         const CancellationToken &cancellation);
+                                         const AI::NpcDialogueGrant &grant, std::uint64_t tick, std::uint64_t deadlineTick,
+                                         std::chrono::steady_clock::time_point deadline, const CancellationToken &cancellation);
 
         /** @brief Resolves an authored NPC against the current Scene before accepting a committed interaction.
          * @param trigger ID of the authored interaction.
@@ -79,8 +78,8 @@ namespace Horo::App {
 
     private:
         NpcDialogueScenePresentation(const JobSystem &jobs, const AI::AiSceneRuntime &runtime, AI::AiSceneActivationBinding scene,
-                                      std::unique_ptr<Runtime::Ui::CaptionCueQueue> queue,
-                                      std::optional<AI::NpcDialogueProviderBinding> provider) noexcept;
+                                     std::unique_ptr<Runtime::Ui::CaptionCueQueue> queue,
+                                     std::optional<AI::NpcDialogueProviderBinding> provider) noexcept;
         /** @brief Checks whether the exact Scene publication still owns this channel. */
         [[nodiscard]] bool SceneIsCurrent() const;
         /** @brief Checks whether the Scene still owns the active agent generation. */
@@ -89,6 +88,7 @@ namespace Horo::App {
         [[nodiscard]] const Application::ProjectNpcDialogueTrigger *FindTrigger(Application::NpcDialogueTriggerId trigger) const;
         /** @brief Retains the single turn slot until its caption is drained. */
         [[nodiscard]] bool CanStartTurn() const noexcept;
+
         /** @brief Holds only the field identities used in an admitted provider request. */
         struct ProviderDisclosure final {
             AI::NpcDialogueRoute route;

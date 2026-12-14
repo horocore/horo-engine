@@ -9,4 +9,4 @@ namespace Horo::Packages::Detail {
 
     /** @brief Validates the canonical publisher grammar and the caller's byte ceiling. */
     [[nodiscard]] bool IsCanonicalPublisherIdentity(std::string_view text, std::size_t maximum) noexcept;
-}
+}  // namespace Horo::Packages::Detail

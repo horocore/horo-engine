@@ -47,12 +47,12 @@ namespace Horo::Audio {
             Result<MixerDSPStrategy> Create(const MixerEffectDescriptor &effect, const AudioProcessingFormat &format) override {
                 if (effect.id == filter_) {
                     const auto cutoff = std::get<MixerFilterEffectParameters>(effect.parameters).cutoffHz;
-                    return Result<MixerDSPStrategy>::Success({std::make_unique<EnvironmentFilter>(format, frames_, cutoff),
-                                                              128ULL * format.layout.orderedChannels.size()});
+                    return Result<MixerDSPStrategy>::Success(
+                        {std::make_unique<EnvironmentFilter>(format, frames_, cutoff), 128ULL * format.layout.orderedChannels.size()});
                 }
                 if (effect.id == reverb_) {
                     auto node = std::make_unique<AlgorithmicReverbNode>(format, std::get<MixerReverbEffectParameters>(effect.parameters),
-                                                                         ReverbQuality::Standard, frames_);
+                                                                        ReverbQuality::Standard, frames_);
                     const auto work = node->MaximumOperationsPerFrame();
                     return Result<MixerDSPStrategy>::Success({std::move(node), work});
                 }
@@ -69,15 +69,26 @@ namespace Horo::Audio {
 
         /** @brief Bind normalized send gain and cutoff Hz to the exact persisted defaults and generation. */
         std::array<AudioAutomationParameter, 2> Bindings(const MixerRenderPlan &plan, const MixerRouteDescriptor &route,
-                                                           const MixerEffectDescriptor &filter) {
+                                                         const MixerEffectDescriptor &filter) {
             const auto &id = plan.Identity();
             const auto parameter = AudioParameterId::Create(1).Value();
             const auto gain = std::ranges::find(plan.Routes(), route.id, &MixerCompiledRoute::id)->gain;
             const auto cutoff = std::get<MixerFilterEffectParameters>(filter.parameters).cutoffHz;
-            const AudioParameterAddress send{.kind = AudioParameterTargetKind::Send, .owner = id.owner, .voice = {}, .bus = route.source,
-                                             .send = route.id, .effect = {}, .bindingGeneration = id.generation, .parameter = parameter};
-            const AudioParameterAddress lowPass{.kind = AudioParameterTargetKind::DSP, .owner = id.owner, .voice = {}, .bus = route.source,
-                                                .send = {}, .effect = filter.id, .bindingGeneration = id.generation,
+            const AudioParameterAddress send{.kind = AudioParameterTargetKind::Send,
+                                             .owner = id.owner,
+                                             .voice = {},
+                                             .bus = route.source,
+                                             .send = route.id,
+                                             .effect = {},
+                                             .bindingGeneration = id.generation,
+                                             .parameter = parameter};
+            const AudioParameterAddress lowPass{.kind = AudioParameterTargetKind::DSP,
+                                                .owner = id.owner,
+                                                .voice = {},
+                                                .bus = route.source,
+                                                .send = {},
+                                                .effect = filter.id,
+                                                .bindingGeneration = id.generation,
                                                 .parameter = parameter};
             constexpr std::uint32_t smoothing = 16;
             return {AudioAutomationParameter{send, 0, 1, gain, 1.0F / smoothing, smoothing},
@@ -110,8 +121,8 @@ namespace Horo::Audio {
             return Output::Failure(MakeError(AudioErrors::GraphBuildFailed, "Expected an active post-fader environment send."));
         const auto source = std::ranges::find(asset.buses, route->source, &MixerBusDescriptor::id);
         const auto wet = std::ranges::find(asset.buses, route->destination, &MixerBusDescriptor::id);
-        if (source == asset.buses.end() || source->role != MixerBusRole::Bus || source->effects.empty() ||
-            wet == asset.buses.end() || wet->role != MixerBusRole::Return || wet->effects.size() != 1)
+        if (source == asset.buses.end() || source->role != MixerBusRole::Bus || source->effects.empty() || wet == asset.buses.end() ||
+            wet->role != MixerBusRole::Return || wet->effects.size() != 1)
             return Output::Failure(MakeError(AudioErrors::GraphBuildFailed, "Missing environment path inserts."));
         const auto &filter = source->effects.back();
         const auto &reverb = wet->effects.front();
@@ -128,12 +139,12 @@ namespace Horo::Audio {
 
     /** @copydoc EnvironmentReverb::Prepare */
     AudioZoneStatus EnvironmentReverb::Prepare(const EnvironmentTransition &t, ScheduledAudioCommandBatch &batch,
-                                                 AudioZoneReport *report) const noexcept {
+                                               AudioZoneReport *report) const noexcept {
         using enum AudioZoneStatus;
         if (t.regions.size() > MaximumAudioZones)
             return Capacity;
-        if (t.clock.owner != identity.owner || t.clock.epoch != identity.epoch || t.clock.sampleRate != sampleRate ||
-            !t.source.IsValid() || !t.listener.IsValid() || t.source.context != t.scene || t.listener.context != t.scene ||
+        if (t.clock.owner != identity.owner || t.clock.epoch != identity.epoch || t.clock.sampleRate != sampleRate || !t.source.IsValid() ||
+            !t.listener.IsValid() || t.source.context != t.scene || t.listener.context != t.scene ||
             (t.acoustic && !Matches(t, *t.acoustic)))
             return StaleObservation;
         const float acoustic = t.acoustic ? t.acoustic->value : 0;

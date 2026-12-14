@@ -27,6 +27,5 @@ namespace Horo::VirtualTexture::Detail {
      * @param cancellation Stop signal polled between bounded batches.
      * @return False when cancelled.
      */
-    [[nodiscard]] bool Reduce(Level level, Semantic semantic, std::span<std::byte> scratch,
-                              const CancellationToken &cancellation) noexcept;
+    [[nodiscard]] bool Reduce(Level level, Semantic semantic, std::span<std::byte> scratch, const CancellationToken &cancellation) noexcept;
 }  // namespace Horo::VirtualTexture::Detail

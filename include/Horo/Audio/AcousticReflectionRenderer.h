@@ -23,10 +23,10 @@ namespace Horo::Audio {
         std::uint32_t sampleRate{};
         std::uint32_t maximumFrames{MaximumAudioCallbackFrames};
         AcousticReflectionQuality quality{AcousticReflectionQuality::ThreeBand};
-        float earlySeconds{0.08F};       /**< Paths up to this arrival time are early, in [0,2] seconds. */
-        float earlyGain{1.0F};          /**< Early reflection amplitude, [0,1]. */
-        float lateGain{1.0F};           /**< Late reflection amplitude, [0,1]. */
-        float lateDirectionality{};     /**< Late directional component, from W only (0) to full direction (1). */
+        float earlySeconds{0.08F};  /**< Paths up to this arrival time are early, in [0,2] seconds. */
+        float earlyGain{1.0F};      /**< Early reflection amplitude, [0,1]. */
+        float lateGain{1.0F};       /**< Late reflection amplitude, [0,1]. */
+        float lateDirectionality{}; /**< Late directional component, from W only (0) to full direction (1). */
         std::size_t maximumStateBytes{32U * 1024U * 1024U};
         std::uint32_t maximumTailFrames{MaximumAudioSampleRate * 3};
         std::uint32_t maximumOperationsPerFrame{1'024};
@@ -70,7 +70,7 @@ namespace Horo::Audio {
          * @throws std::bad_alloc On format or delay storage allocation failure.
          */
         [[nodiscard]] static Result<AcousticReflectionRenderer> Create(const AudioAcousticPathSet &paths,
-                                                                      const AcousticReflectionProfile &profile);
+                                                                       const AcousticReflectionProfile &profile);
 
         AcousticReflectionRenderer(AcousticReflectionRenderer &&) = default;
         AcousticReflectionRenderer &operator=(AcousticReflectionRenderer &&) = default;
@@ -81,14 +81,17 @@ namespace Horo::Audio {
         [[nodiscard]] const AcousticReflectionCost &Cost() const noexcept {
             return m_Cost;
         }
+
         /** @brief Inspect the canonical mono format. @return Owned input format. */
         [[nodiscard]] const AudioProcessingFormat &InputFormat() const noexcept {
             return m_Input;
         }
+
         /** @brief Inspect the first-order field format. @return Owned output format. */
         [[nodiscard]] const AudioProcessingFormat &OutputFormat() const noexcept {
             return m_Output;
         }
+
         /** @brief Process a nonempty prefix without retaining borrowed views.
          * @param input Canonical mono signal, up to the profile frame limit.
          * @param output Disjoint matching field. Unused suffix capacity is untouched.
@@ -100,12 +103,14 @@ namespace Horo::Audio {
 
     private:
         using Field = std::array<double, 4>;
+
         struct Tap final {
             std::uint32_t delay{};
             double fraction{};
             std::array<double, 3> weights{};
             Field field{};
         };
+
         /** @brief Prepare fixed coefficients, directions and costs on control. */
         AcousticReflectionRenderer(const AudioAcousticPathSet &paths, const AcousticReflectionProfile &profile);
         /** @brief Store one mono sample and optionally the two filtered components. */

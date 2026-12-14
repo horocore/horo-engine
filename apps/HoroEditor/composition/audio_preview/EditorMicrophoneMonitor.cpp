@@ -59,8 +59,8 @@ namespace Horo::Editor {
             auto current = capture->DiscoverCapture();
             if (current.HasError())
                 return Result<void>::Failure(std::move(current).ErrorValue());
-            const AudioCaptureMonitorRoute route{input.device, input.generation, epoch, bus, input.clockDomain,
-                                                 MaximumQueueAgeNs, 0.5F, AudioMonitorIsolation::PrivateListening};
+            const AudioCaptureMonitorRoute route{input.device,      input.generation,  epoch, bus,
+                                                 input.clockDomain, MaximumQueueAgeNs, 0.5F,  AudioMonitorIsolation::PrivateListening};
             const Sdl3CaptureGrant admission{.device = input.device,
                                              .discoveryRevision = current.Value().snapshot.revision,
                                              .generation = input.generation,
@@ -131,7 +131,9 @@ namespace Horo::Editor {
             if (native.HasError())
                 return Output::Failure(std::move(native).ErrorValue());
             auto *capture = native.Value().get();
-            auto output = EditorAudioMonitorOutput::Discover({std::move(native).Value(), [capture] { return capture->AdvanceControl(); }});
+            auto output = EditorAudioMonitorOutput::Discover({std::move(native).Value(), [capture] {
+                return capture->AdvanceControl();
+            }});
             if (output.HasError())
                 return Output::Failure(std::move(output).ErrorValue());
             auto inputs = capture->DiscoverCapture();
@@ -164,7 +166,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorMicrophoneMonitor::Start */
     Result<void> EditorMicrophoneMonitor::Start(const AudioCaptureDeviceId input, const AudioDeviceId output, const bool privateListening,
-                                               std::shared_ptr<JobSystem> jobs) {
+                                                std::shared_ptr<JobSystem> jobs) {
         using enum EditorMicrophoneMonitorPhase;
         if (Phase() != Ready || !jobs)
             return Result<void>::Failure(MakeError(AudioErrors::RuntimeInactive));
@@ -269,10 +271,12 @@ namespace Horo::Editor {
 
     /** @copydoc EditorMicrophoneMonitorControls::StartListening */
     void EditorMicrophoneMonitorControls::StartListening(const std::size_t input, const std::size_t output,
-                                                           const bool privateListening) noexcept {
-        if (!privateListening || status_ != ListeningStatus::Ready || !CanConfigure() || input >= inputs_.size() || output >= outputs_.size())
+                                                         const bool privateListening) noexcept {
+        if (!privateListening || status_ != ListeningStatus::Ready || !CanConfigure() || input >= inputs_.size() ||
+            output >= outputs_.size())
             return;
-        selection_ = Selection{session_->Inputs()[inputs_[input].discoveryIndex].id, session_->Outputs()[outputs_[output].discoveryIndex].id};
+        selection_ =
+            Selection{session_->Inputs()[inputs_[input].discoveryIndex].id, session_->Outputs()[outputs_[output].discoveryIndex].id};
         status_ = ListeningStatus::Starting;
     }
 

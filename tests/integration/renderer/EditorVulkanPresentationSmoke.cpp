@@ -1,13 +1,13 @@
 /** @file EditorVulkanPresentationSmoke.cpp
  * @brief Real SDL/Vulkan GUI and cooked viewport composition; no simulated native admission. */
 #include "../../unit/runtime/renderer/UiSubmissionSourceFixture.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "CameraCutNativeTestSupport.h"
 #include "ColorOutputPackage.h"
 #include "EditorImageProviderHost.h"
 #include "EditorNativeReconstructionReleaseLayout.h"
 #include "EditorVulkanShaderAssets.h"
 #include "Horo/Assets/AssetCookOutput.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/Platform.h"
 #include "Horo/Runtime/Render/RenderFrontend.h"
 #include "Horo/Runtime/RuntimeHost.h"

@@ -2,15 +2,15 @@
 #include "Horo/Editor/ColliderEditTypes.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
 #include "Horo/Foundation/Logging/Logger.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/project_model/EditorViewportModel.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/project_model/EditorViewportModel.h"
+#include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
 #include "editor/screens/workspace/prefab/workspace/PrefabWorkspaceDocumentRequest.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -18,7 +18,7 @@
 namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ProcessCommand */
     void EditorWorkspaceController::ProcessCommand(const EditorWorkspaceViewCommandData &cmd, const UiCanvasWorkspaceAction *canvasAction,
-                                                    const NavigationInspectorRequest *navigationRequest) {
+                                                   const NavigationInspectorRequest *navigationRequest) {
         if (m_prefabRefreshing)
             return;
         // A transient overlay must not survive the interaction or workspace action that owns it.
@@ -67,8 +67,8 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::DispatchWorkspaceCommand */
     void EditorWorkspaceController::DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &cmd,
-                                                               const UiCanvasWorkspaceAction *canvasAction,
-                                                               const NavigationInspectorRequest *navigationRequest) {
+                                                             const UiCanvasWorkspaceAction *canvasAction,
+                                                             const NavigationInspectorRequest *navigationRequest) {
         if (ProcessPlayInspectionCommand(cmd))
             return;
         if (cmd.command == EditorWorkspaceViewCommand::RestorePrefabApplyRecovery) {
@@ -122,8 +122,8 @@ namespace Horo::Editor {
             case Command::MergeExternalDecisionGraph:
             case Command::KeepLocalDecisionGraph:
                 if (cmd.decisionGraphFence) {
-                    const auto action = cmd.command == Command::KeepLocalDecisionGraph ? DecisionExternalAction::KeepDraft
-                                                                                       : DecisionExternalAction::Merge;
+                    const auto action =
+                        cmd.command == Command::KeepLocalDecisionGraph ? DecisionExternalAction::KeepDraft : DecisionExternalAction::Merge;
                     ResolveExternalDecisionGraph(*cmd.decisionGraphFence, action);
                 }
                 return true;
@@ -131,7 +131,7 @@ namespace Horo::Editor {
             case Command::DiscardDecisionGraphRecovery:
                 if (cmd.decisionGraphFence && cmd.decisionGraphRecovery) {
                     const auto action = cmd.command == Command::DiscardDecisionGraphRecovery ? DecisionRecoveryAction::Discard
-                                                                                                : DecisionRecoveryAction::Restore;
+                                                                                             : DecisionRecoveryAction::Restore;
                     ProcessDecisionRecovery(*cmd.decisionGraphFence, cmd.decisionGraphRecovery, action);
                 }
                 return true;

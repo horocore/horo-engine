@@ -1,11 +1,10 @@
 #include "Horo/AI/DecisionPlanCodec.h"
-
-#include "Horo/Foundation/Platform.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/BlackboardSchemaDocument.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Foundation/Platform.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>

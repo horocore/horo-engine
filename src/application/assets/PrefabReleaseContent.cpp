@@ -174,7 +174,8 @@ namespace Horo::Application {
                     return Result<Json>::Failure(MakeError(Prefab::PrefabErrors::PayloadTooLarge));
                 if (!chunks.Select(entry.assetId))
                     return Result<Json>::Failure(MakeError(Prefab::PrefabErrors::DependencyUnavailable));
-                if (const auto checked = VerifyRuntimeArtifact(entry, generation.artifacts[index], limits, generation, chunks, cancellation);
+                if (const auto checked =
+                        VerifyRuntimeArtifact(entry, generation.artifacts[index], limits, generation, chunks, cancellation);
                     checked.HasError())
                     return Result<Json>::Failure(checked.ErrorValue());
                 records.push_back({{"id", entry.assetId.ToString()}, {"type", type}, {"envelope", FormatSha256(entry.artifactHash)}});

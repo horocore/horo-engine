@@ -1,14 +1,14 @@
-#include "Horo/Assets/NavMeshAssetType.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/NavMeshAssetType.h"
 #include "Horo/Editor/NavigationProjectSettingsSession.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/core/document/SceneFileWatchService.h"
 #include "editor/modals/settings/NavigationSettingsDraft.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 
 #include <algorithm>
 #include <limits>
@@ -96,8 +96,7 @@ namespace Horo::Editor {
         if (m_navigationSettings)
             m_navigationSettings->Close();
         for (const auto &tab : m_viewModel->navigationDocuments)
-            static_cast<void>(
-                m_workspacePanelHost->CloseDocument(tab.identity.instance, WorkspaceDocumentClosePolicy::DiscardChanges));
+            static_cast<void>(m_workspacePanelHost->CloseDocument(tab.identity.instance, WorkspaceDocumentClosePolicy::DiscardChanges));
         m_viewModel->navigationDocuments.clear();
         m_navigationSettings.reset();
         m_navigationScene.reset();

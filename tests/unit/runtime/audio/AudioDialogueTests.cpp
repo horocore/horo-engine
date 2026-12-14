@@ -157,8 +157,7 @@ namespace Horo::Tests::VoiceRenderFixture {
             CHECK(test.lane.Submit(test.second, registry, test.admission).Value().action == Action::Stale);
         }
 
-        TEST_CASE("Interrupting a rendered line retires pending localized cues at the next block",
-                  "[audio][transport-integration]") {
+        TEST_CASE("Interrupting a rendered line retires pending localized cues at the next block", "[audio][transport-integration]") {
             DialogueRig test;
             using Timing = AudioLocalizedTimingStatus;
             AudioLocalizedVoiceTiming outgoing;

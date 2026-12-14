@@ -20,8 +20,9 @@ namespace Horo::Packages {
 
         /** @brief Recognizes exactly the named fields of one versioned declaration object. */
         bool ExactFields(const Json &value, const std::span<const std::string_view> fields) {
-            return value.is_object() && value.size() == fields.size() &&
-                   std::ranges::all_of(fields, [&value](std::string_view field) { return value.contains(field); });
+            return value.is_object() && value.size() == fields.size() && std::ranges::all_of(fields, [&value](std::string_view field) {
+                return value.contains(field);
+            });
         }
 
         /** @brief Checks that the archive still represents the resolved package entry. */
@@ -56,15 +57,16 @@ namespace Horo::Packages {
                                             const ValidatedPackageArchive &candidate) {
             const auto *oldFile = FindFile(previous, from.Value());
             const auto *newFile = FindFile(candidate, to.Value());
-            if (!oldFile || !newFile || oldFile->executable || newFile->executable || ContributionRoot(*oldFile) != ContributionRoot(*newFile) ||
-                OccupiesPortablePath(candidate, from) || OccupiesPortablePath(previous, to))
+            if (!oldFile || !newFile || oldFile->executable || newFile->executable ||
+                ContributionRoot(*oldFile) != ContributionRoot(*newFile) || OccupiesPortablePath(candidate, from) ||
+                OccupiesPortablePath(previous, to))
                 return std::nullopt;
             return oldFile->size == newFile->size && oldFile->digest == newFile->digest;
         }
 
         /** @brief Validates shape, path namespace and collision rules without reading project documents. */
         Result<std::pair<PackagePath, PackagePath>> DecodeRename(const Json &value, const LockedPackage &package,
-                                                               std::set<std::string, std::less<>> &pathKeys) {
+                                                                 std::set<std::string, std::less<>> &pathKeys) {
             using Rename = Result<std::pair<PackagePath, PackagePath>>;
             constexpr std::array<std::string_view, 2> fields{"from", "to"};
             if (!ExactFields(value, fields))
@@ -100,7 +102,7 @@ namespace Horo::Packages {
 
         /** @brief Checks every scoped path, retaining results only for the exact source artifact. */
         Result<void> DecodeRenames(const Json &renames, const LockedPackage &package, const ValidatedPackageArchive *previous,
-                                  const ValidatedPackageArchive &candidate, std::vector<PackageAssetRename> *selected) {
+                                   const ValidatedPackageArchive &candidate, std::vector<PackageAssetRename> *selected) {
             std::set<std::string, std::less<>> pathKeys;
             for (const auto &value : renames) {
                 auto rename = DecodeRename(value, package, pathKeys);
@@ -118,7 +120,8 @@ namespace Horo::Packages {
         }
 
         /** @brief Rejects ambiguous names and oversized values before gameplay interprets stable type identities. */
-        Result<void> DecodeBehaviorRenames(const Json &renames, const LockedPackage &package, std::vector<PackageBehaviorRename> *selected) {
+        Result<void> DecodeBehaviorRenames(const Json &renames, const LockedPackage &package,
+                                           std::vector<PackageBehaviorRename> *selected) {
             constexpr std::array<std::string_view, 2> fields{"from", "to"};
             std::set<std::string_view> identities;
             for (const auto &value : renames) {
@@ -126,8 +129,8 @@ namespace Horo::Packages {
                     return Result<void>::Failure(PlanError("packages.migration.invalid_declaration", package));
                 const auto &from = value.at("from").get_ref<const std::string &>();
                 const auto &to = value.at("to").get_ref<const std::string &>();
-                if (from.empty() || to.empty() || from.size() > 256 || to.size() > 256 ||
-                    !identities.insert(from).second || !identities.insert(to).second)
+                if (from.empty() || to.empty() || from.size() > 256 || to.size() > 256 || !identities.insert(from).second ||
+                    !identities.insert(to).second)
                     return Result<void>::Failure(PlanError("packages.migration.invalid_behavior_rename", package));
                 if (selected)
                     selected->emplace_back(from, to);
@@ -138,11 +141,10 @@ namespace Horo::Packages {
         /** @brief Validates the exact destination identity independently of the source transition. */
         bool MatchesDestination(const Json &document, const LockedPackage &candidate) {
             constexpr std::array<std::string_view, 4> fields{"schemaVersion", "packageId", "toVersion", "transitions"};
-            return ExactFields(document, fields) &&
-                   document.at("schemaVersion").is_number_unsigned() && document.at("schemaVersion") == 1 &&
-                   document.at("packageId") == candidate.package.Value() && document.at("toVersion") == candidate.version.ToString() &&
-                   document.at("transitions").is_array() && !document.at("transitions").empty() &&
-                   document.at("transitions").size() <= MaximumTransitions;
+            return ExactFields(document, fields) && document.at("schemaVersion").is_number_unsigned() &&
+                   document.at("schemaVersion") == 1 && document.at("packageId") == candidate.package.Value() &&
+                   document.at("toVersion") == candidate.version.ToString() && document.at("transitions").is_array() &&
+                   !document.at("transitions").empty() && document.at("transitions").size() <= MaximumTransitions;
         }
 
         /** @brief Parses exact scoped transitions using the same strict bounds as package intent and lock files. */

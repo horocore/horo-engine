@@ -52,7 +52,7 @@ namespace Horo::Editor {
 
     /** @copydoc SampleTerrainPreview */
     std::optional<Math::Vec3> SampleTerrainPreview(const Terrain::TerrainCanonicalSource &source, double x, double z,
-                                                  TerrainSurfacePickMode mode) {
+                                                   TerrainSurfacePickMode mode) {
         if (!ValidPosition(source, x, z))
             return {};
         const auto ix = static_cast<std::uint32_t>(std::min(std::floor(x), double(source.width - 2)));
@@ -74,7 +74,7 @@ namespace Horo::Editor {
 
     /** @copydoc ProjectTerrainPreview */
     std::optional<Math::Vec2> ProjectTerrainPreview(const EditorViewportCamera &camera, const Math::Transform &datasetToViewport,
-                                                   Math::Vec3 point, float aspect, Math::ClipDepthRange depth) {
+                                                    Math::Vec3 point, float aspect, Math::ClipDepthRange depth) {
         const auto matrix = datasetToViewport.TryToMatrix();
         if (matrix.HasError())
             return {};

@@ -16,8 +16,9 @@ namespace Horo::VirtualTexture {
             if (reference.semantic > Semantic::TangentNormal || reference.address > AddressMode::Repeat ||
                 reference.mips > MipPolicy::FullChain ||
                 (reference.required != TextureTier::Atlas && reference.required != TextureTier::Sparse))
-                return Result<void>::Failure(MakeError(ImportErrors::Unsupported,
-                    reference.asset.ToString() + " Invalid VTR1 semantic, addressing, mip policy or required tier."));
+                return Result<void>::Failure(
+                    MakeError(ImportErrors::Unsupported,
+                              reference.asset.ToString() + " Invalid VTR1 semantic, addressing, mip policy or required tier."));
             return Result<void>::Success();
         }
     }  // namespace
@@ -74,13 +75,16 @@ namespace Horo::VirtualTexture {
         if (auto valid = ValidateField(reference); valid.HasError())
             return valid;
         if (image.asset != reference.asset)
-            return Result<void>::Failure(MakeError(ImportErrors::InvalidSource, reference.asset.ToString() + " No matching texture source."));
+            return Result<void>::Failure(
+                MakeError(ImportErrors::InvalidSource, reference.asset.ToString() + " No matching texture source."));
         if (admitted != reference.required)
-            return Result<void>::Failure(MakeError(ImportErrors::Unsupported, reference.asset.ToString() + " Required tier is not admitted."));
+            return Result<void>::Failure(
+                MakeError(ImportErrors::Unsupported, reference.asset.ToString() + " Required tier is not admitted."));
         if (reference.semantic != image.settings.semantic || reference.address != image.settings.address ||
             reference.mips != image.settings.mips)
-            return Result<void>::Failure(MakeError(ImportErrors::Unsupported,
-                reference.asset.ToString() + " Sampling intent does not match the selected source settings."));
+            return Result<void>::Failure(
+                MakeError(ImportErrors::Unsupported,
+                          reference.asset.ToString() + " Sampling intent does not match the selected source settings."));
         return Result<void>::Success();
     }
 }  // namespace Horo::VirtualTexture

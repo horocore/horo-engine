@@ -53,8 +53,7 @@ namespace Horo::Physics {
     }
 
 #if HORO_TEST_PHYSICS_NATIVE
-    TEST_CASE("Dynamic body handoff follows the completed motion change and preserves caller order",
-              "[physics][native][handoff]") {
+    TEST_CASE("Dynamic body handoff follows the completed motion change and preserves caller order", "[physics][native][handoff]") {
         auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
         auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
         REQUIRE(world->Activate(PhysicsWorldId::Create(8941).Value()).HasValue());
@@ -99,8 +98,7 @@ namespace Horo::Physics {
         CHECK(output[1].linearVelocity.y < 0);
     }
 
-    TEST_CASE("Dynamic body handoff rejects stale bindings and foreign readers without partial publication",
-              "[physics][native][handoff]") {
+    TEST_CASE("Dynamic body handoff rejects stale bindings and foreign readers without partial publication", "[physics][native][handoff]") {
         auto runtime = PhysicsRuntime::Create(PhysicsRuntimeMode::Canonical).Value();
         auto world = runtime->PrepareWorld(Test::SmallWorldSettings()).Value();
         REQUIRE(world->Activate(PhysicsWorldId::Create(8942).Value()).HasValue());

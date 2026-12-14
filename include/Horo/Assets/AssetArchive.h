@@ -21,6 +21,7 @@ namespace Horo {
 
 namespace Horo::Assets {
     struct AssetCookGeneration;
+
     /** @brief One exact encoded cooked artifact selected for release packaging. */
     struct AssetArchiveInput {
         AssetId id;

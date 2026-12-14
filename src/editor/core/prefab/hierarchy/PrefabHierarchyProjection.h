@@ -20,7 +20,7 @@
 namespace Horo::SceneSource {
     struct SceneObjectSnapshot;
     struct ScenePrefabProjection;
-}
+}  // namespace Horo::SceneSource
 
 namespace Horo::Prefab {
     class PrefabLimitProfile;

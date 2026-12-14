@@ -54,26 +54,31 @@ namespace Horo::Audio::Internal {
     };
 
     /** @brief Only Ready commits a complete contribution. */
-    enum class MiddlewareContributionStatus : std::uint8_t { InvalidProvenance, InvalidLibraries, InvalidCatalog, Incompatible, Ready };
+    enum class MiddlewareContributionStatus : std::uint8_t {
+        InvalidProvenance,
+        InvalidLibraries,
+        InvalidCatalog,
+        Incompatible,
+        Ready
+    };
 
     /** @brief Compile verified cook products in stable ID order without loading code or requiring an audio runtime.
      * @param source Borrowed package and target metadata. @param output Assigned only on success.
      * @return Ready or a typed rejection. @throws std::bad_alloc On control-side inventory allocation failure.
      */
     [[nodiscard]] MiddlewareContributionStatus BuildMiddlewareContribution(const MiddlewareContribution &source,
-                                                                          MiddlewareContributionManifest &output);
+                                                                           MiddlewareContributionManifest &output);
     /** @brief Compare a verified target inventory against its independently trusted package record.
      * @param locked Canonical bytes and fingerprint from the package owner.
      * @param discovered Current host-provided artifacts and versions. No filesystem discovery occurs here.
      * @return Ready only for an exact match. @throws std::bad_alloc On inventory allocation failure.
      */
     [[nodiscard]] MiddlewareContributionStatus CheckMiddlewareContribution(const MiddlewareContributionManifest &locked,
-                                                                          const MiddlewareContribution &discovered);
+                                                                           const MiddlewareContribution &discovered);
     /** @brief Preflight an event bridge package before publishing the normal transactional bank generation.
      * @param banks Control-owned runtime. @param locked Trusted contribution. @param discovered Current verified lease set.
      * @return Incompatible on a lock mismatch or the ordinary bank load result. @throws std::bad_alloc On inventory allocation failure.
      */
-    [[nodiscard]] MiddlewareBankStatus LoadMiddlewareContribution(AudioMiddlewareBanks &banks,
-                                                                 const MiddlewareContributionManifest &locked,
-                                                                 const MiddlewareContribution &discovered);
+    [[nodiscard]] MiddlewareBankStatus LoadMiddlewareContribution(AudioMiddlewareBanks &banks, const MiddlewareContributionManifest &locked,
+                                                                  const MiddlewareContribution &discovered);
 }  // namespace Horo::Audio::Internal

@@ -69,9 +69,26 @@ namespace Horo::Audio::Internal {
 
     /** @brief Typed control outcomes. A queued stop or cancel does not release the reservation. */
     enum class MiddlewareEventStatus : std::uint8_t {
-        InvalidFrame, InvalidRegistry, Busy, NotReady, Stale, MissingEvent, MissingParameter, OutOfRange,
-        BudgetRejected, AdapterRejected, Activated, Queued, Playing, Virtualized, Tail, Stolen,
-        Completed, Stopped, Cancelled, Failed
+        InvalidFrame,
+        InvalidRegistry,
+        Busy,
+        NotReady,
+        Stale,
+        MissingEvent,
+        MissingParameter,
+        OutOfRange,
+        BudgetRejected,
+        AdapterRejected,
+        Activated,
+        Queued,
+        Playing,
+        Virtualized,
+        Tail,
+        Stolen,
+        Completed,
+        Stopped,
+        Cancelled,
+        Failed
     };
 
     /** @brief Correlate request acceptance and later observations to the original post. */
@@ -118,6 +135,7 @@ namespace Horo::Audio::Internal {
             bool cancelling{};
             bool stolen{};
         };
+
         [[nodiscard]] MiddlewareEventOutcome Dispatch(const AudioFrontendFrame &frame, std::uint64_t now,
                                                       const AudioVoiceAdmissionRequest *admission);
         [[nodiscard]] MiddlewareEventOutcome Post(const MiddlewareEventBinding &event, const AudioFrontendFrame &frame,

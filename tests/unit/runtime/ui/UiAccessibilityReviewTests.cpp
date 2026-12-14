@@ -226,15 +226,14 @@ namespace Horo::Runtime::Ui {
         CHECK(log.Entry(0)->Name().empty());
     }
 
-    TEST_CASE("Accessibility QA preserves announcement identity and priority without text consent",
-              "[runtime_ui][accessibility][review]") {
+    TEST_CASE("Accessibility QA preserves announcement identity and priority without text consent", "[runtime_ui][accessibility][review]") {
         auto tree = MakeTree();
         auto extractor = MakeExtractor(tree);
         ProjectionFixture fixture;
         const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
-        const std::array events{
-            UiAccessibilityAnnouncementInput{{11}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Polite, {"Ready", {}}},
-            UiAccessibilityAnnouncementInput{{12}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Assertive, {"Busy", {}}}};
+        const std::array
+            events{UiAccessibilityAnnouncementInput{{11}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Polite, {"Ready", {}}},
+                   UiAccessibilityAnnouncementInput{{12}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Assertive, {"Busy", {}}}};
         for (const auto budget : {1U, 8U}) {
             auto publisher = MakePublisher(tree, {.changes = budget});
             REQUIRE(publisher.Publish(first, events).HasValue());
@@ -260,8 +259,8 @@ namespace Horo::Runtime::Ui {
         auto publisher = MakePublisher(tree, {.changes = 1});
         ProjectionFixture fixture;
         const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
-        std::array events{UiAccessibilityAnnouncementInput{{1}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Polite,
-                                                           {"Ready", {}}}};
+        std::array events{
+            UiAccessibilityAnnouncementInput{{1}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Polite, {"Ready", {}}}};
         REQUIRE(publisher.Publish(first, events).HasValue());
         REQUIRE(publisher.Status() == UiAccessibilityChangeStatus::Resynchronize);
         UiAccessibilityReviewLog log;
@@ -301,9 +300,9 @@ namespace Horo::Runtime::Ui {
         ProjectionFixture fixture;
         fixture.nodes[2].state = UiAccessibilityStateFlag::Focusable | UiAccessibilityStateFlag::Focused;
         const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
-        const std::array events{
-            UiAccessibilityAnnouncementInput{{11}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Polite, {"Ready", {}}},
-            UiAccessibilityAnnouncementInput{{12}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Assertive, {"Busy", {}}}};
+        const std::array
+            events{UiAccessibilityAnnouncementInput{{11}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Polite, {"Ready", {}}},
+                   UiAccessibilityAnnouncementInput{{12}, first.Nodes()[0].id, UiAccessibilityAnnouncementPolicy::Assertive, {"Busy", {}}}};
         REQUIRE(publisher.Publish(first, events).HasValue());
         REQUIRE(publisher.Status() == UiAccessibilityChangeStatus::Resynchronize);
         REQUIRE(publisher.Acknowledge(publisher.Announcements().front().cursor).HasValue());

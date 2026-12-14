@@ -581,8 +581,7 @@ namespace Horo::Runtime::Ui {
             return Failure<void>(UiErrors::AccessibilityActionRejected);
         if (const auto value = ValidateValue(request.argument); value.HasError())
             return value;
-        if (found->kind == UiAccessibilityActionKind::SetValue &&
-            !WithinBounds(request.argument, node.range.minimum, node.range.maximum))
+        if (found->kind == UiAccessibilityActionKind::SetValue && !WithinBounds(request.argument, node.range.minimum, node.range.maximum))
             return Failure<void>(UiErrors::AccessibilityActionRejected);
         return Result<void>::Success();
     }
@@ -590,7 +589,7 @@ namespace Horo::Runtime::Ui {
     /** @copydoc ValidateUiAccessibilityNodeInput */
     Result<void> ValidateUiAccessibilityNodeInput(const UiAccessibilityNodeInput &node) {
         constexpr UiAccessibilityLimits limits{1, MaximumUiAccessibilityRelations, MaximumUiAccessibilityActions,
-                                                MaximumUiAccessibilityTextBytes};
+                                               MaximumUiAccessibilityTextBytes};
         if (const auto bounds = AccessibilityInternal::ValidateInputBounds({std::span{&node, 1}}, limits); bounds.HasError())
             return bounds;
         if (const auto valid = ValidateNode(node); valid.HasError())
@@ -598,8 +597,8 @@ namespace Horo::Runtime::Ui {
         // A standalone node can declare a label reference. The full projection resolves its target.
         if (RequiresName(node.role) && !HasNameContent(node.name.text) &&
             std::ranges::none_of(node.relations, [](const UiAccessibilityRelationInput &relation) {
-                return relation.kind == UiAccessibilityRelationKind::LabelledBy;
-            }))
+            return relation.kind == UiAccessibilityRelationKind::LabelledBy;
+        }))
             return Failure<void>(UiErrors::AccessibilityNameMissing);
         return Result<void>::Success();
     }

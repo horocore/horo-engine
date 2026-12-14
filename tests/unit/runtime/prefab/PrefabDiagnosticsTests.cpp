@@ -197,8 +197,7 @@ namespace Horo::Prefab {
                            PrefabErrors::DiagnosticBudgetExceeded);
         }
 
-        TEST_CASE("Prefab navigation evidence retains only canonical owner and dependency revisions",
-                  "[prefab][diagnostics][navigation]") {
+        TEST_CASE("Prefab navigation evidence retains only canonical owner and dependency revisions", "[prefab][diagnostics][navigation]") {
             auto context = Context();
             std::array chain{PrefabDiagnosticDependency{Asset(2), PrefabDependencyKind::NestedPrefab, Revision(2)}};
             const auto version = Application::ParseHoroVersion("1.2.3-" + std::string(58, 'a'));
@@ -206,8 +205,10 @@ namespace Horo::Prefab {
             context.revision.projectVersion = version.Value();
             chain.front().revision->projectVersion = version.Value();
             const auto error = MakeError(PrefabErrors::DependencyGraphInvalid);
-            const auto retained = MakePrefabDiagnosticRecord(
-                PrefabDiagnosticRecordInput{PrefabDiagnosticCategory::Graph, PrefabDiagnosticOperation::BuildGraph, context, chain}, error);
+            const auto retained =
+                MakePrefabDiagnosticRecord(PrefabDiagnosticRecordInput{PrefabDiagnosticCategory::Graph,
+                                                                       PrefabDiagnosticOperation::BuildGraph, context, chain},
+                                           error);
             REQUIRE(retained.HasValue());
 
             SECTION("noncanonical owner") {
@@ -223,8 +224,8 @@ namespace Horo::Prefab {
                 chain.front().revision->projectVersion.prerelease = "rc..1";
             }
 
-            const auto rejected = MakePrefabDiagnosticRecord(PrefabDiagnosticCategory::Graph, PrefabDiagnosticOperation::BuildGraph,
-                                                             error, context, chain);
+            const auto rejected =
+                MakePrefabDiagnosticRecord(PrefabDiagnosticCategory::Graph, PrefabDiagnosticOperation::BuildGraph, error, context, chain);
             RequireFailure(rejected, PrefabErrors::DiagnosticInvalid);
             CHECK(retained.Value().revision.projectVersion == version.Value());
             REQUIRE(retained.Value().DependencyChain().size() == 1);

@@ -1,8 +1,7 @@
-#include "Horo/Foundation/PathUtils.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
-
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/PathUtils.h"
 #include "TerrainDocumentHost.h"
 #include "TerrainDocumentHostInternal.h"
 

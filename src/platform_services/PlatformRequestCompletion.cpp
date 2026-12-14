@@ -1,5 +1,5 @@
-#include "PlatformRequestState.h"
 #include "PlatformCloudFailurePrivacy.h"
+#include "PlatformRequestState.h"
 
 namespace Horo::PlatformServices {
     /** @brief Validates and copies one SDK outcome under the request lifecycle lock without invoking user code. */

@@ -53,8 +53,8 @@ namespace Horo::Audio {
      * @throws std::bad_alloc If preparing the output matrix cannot allocate its retained layout.
      */
     [[nodiscard]] Result<PreparedAccessibilityMix> PrepareAccessibilityMix(const AudioAccessibilityRouting &routing,
-                                                                          const AudioAccessibilityMix &mix,
-                                                                          const AudioProcessingFormat &format);
+                                                                           const AudioAccessibilityMix &mix,
+                                                                           const AudioProcessingFormat &format);
 
     /** @brief Fixed-size start evidence for an independently delivered semantic cue. */
     struct AudioCueStart final {

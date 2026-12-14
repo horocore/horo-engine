@@ -21,8 +21,8 @@ namespace Horo::Editor {
 
     /** @copydoc ResolveGameplayBehaviorDestination */
     std::optional<std::filesystem::path> ResolveGameplayBehaviorDestination(const std::filesystem::path &projectRoot,
-                                                                           const GameplayBehaviorKind kind,
-                                                                           const std::filesystem::path &requestedDirectory) {
+                                                                            const GameplayBehaviorKind kind,
+                                                                            const std::filesystem::path &requestedDirectory) {
         const auto root = NormalizeAbsolutePath(projectRoot);
         const auto assets = ProjectLayout::AssetRoot(root);
         const auto scripts = ProjectLayout::ScriptsRoot(root);
@@ -37,7 +37,7 @@ namespace Horo::Editor {
 
     /** @copydoc ResolveBrowsedLuaBehaviorDestination */
     std::optional<std::filesystem::path> ResolveBrowsedLuaBehaviorDestination(const std::filesystem::path &projectRoot,
-                                                                             const std::filesystem::path &chosen) {
+                                                                              const std::filesystem::path &chosen) {
         std::error_code error;
         const auto scripts = std::filesystem::weakly_canonical(ProjectLayout::ScriptsRoot(projectRoot), error);
         if (error)

@@ -1,6 +1,6 @@
 #include "HeadlessNetworkServices.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Prefab/PrefabErrors.h"
 
 #include <catch2/catch_test_macros.hpp>

@@ -93,8 +93,8 @@ namespace Horo::Audio::Internal {
 
     /** @copydoc AudioMiddlewareEventBridge::Post */
     MiddlewareEventOutcome AudioMiddlewareEventBridge::Post(const MiddlewareEventBinding &event, const AudioFrontendFrame &frame,
-                                                          const AudioVoiceAdmissionRequest &request) {
-        const AudioEventVoiceCost cost{frame.instance, frame.proxy, frame.priority,
+                                                            const AudioVoiceAdmissionRequest &request) {
+        const AudioEventVoiceCost cost{frame.instance, frame.proxy,         frame.priority,
                                        event.physical, event.virtualVoices, event.virtualStart};
         const auto decision = budget_.Reserve(request, cost);
         if (decision.status != Budget::Reserved && decision.status != Budget::ReservedVirtual)
@@ -111,7 +111,7 @@ namespace Horo::Audio::Internal {
 
     /** @copydoc AudioMiddlewareEventBridge::Submit */
     MiddlewareEventOutcome AudioMiddlewareEventBridge::Submit(const AudioFrontendFrame &frame, const std::uint64_t now,
-                                                            const AudioVoiceAdmissionRequest *admission) {
+                                                              const AudioVoiceAdmissionRequest *admission) {
         auto result = Dispatch(frame, now, admission);
         result.requestId = frame.requestId;
         return result;
@@ -119,7 +119,7 @@ namespace Horo::Audio::Internal {
 
     /** @brief Resolve an operation while keeping its submission ID independent of the original event post. */
     MiddlewareEventOutcome AudioMiddlewareEventBridge::Dispatch(const AudioFrontendFrame &frame, const std::uint64_t now,
-                                                               const AudioVoiceAdmissionRequest *admission) {
+                                                                const AudioVoiceAdmissionRequest *admission) {
         if (!ValidateAudioFrontendFrame(frame, AudioMiddlewareModel::EventBridge))
             return {Status::InvalidFrame};
         if (!active_.contentGeneration)
@@ -164,7 +164,7 @@ namespace Horo::Audio::Internal {
 
     /** @copydoc AudioMiddlewareEventBridge::Observe */
     MiddlewareEventOutcome AudioMiddlewareEventBridge::Observe(const AudioMiddlewareVoiceReport &report, const std::uint64_t sampleFrame,
-                                                             const bool failed) noexcept {
+                                                               const bool failed) noexcept {
         if (!report.instance.IsValid() || report.instance.slot > instances_.size())
             return {Status::Stale};
         auto &slot = instances_[report.instance.slot - 1];
@@ -195,11 +195,20 @@ namespace Horo::Audio::Internal {
             return {status == Budget::Stale ? Status::Stale : Status::BudgetRejected, request, {status, {}}};
         slot.stolen |= report.phase == Phase::Stolen;
         switch (report.phase) {
-            case Phase::Playing: slot.phase = Status::Playing; break;
-            case Phase::Virtualized: slot.phase = Status::Virtualized; break;
-            case Phase::Tail: slot.phase = Status::Tail; break;
-            case Phase::Stolen: slot.phase = Status::Stolen; break;
-            default: break;
+            case Phase::Playing:
+                slot.phase = Status::Playing;
+                break;
+            case Phase::Virtualized:
+                slot.phase = Status::Virtualized;
+                break;
+            case Phase::Tail:
+                slot.phase = Status::Tail;
+                break;
+            case Phase::Stolen:
+                slot.phase = Status::Stolen;
+                break;
+            default:
+                break;
         }
         return {slot.phase, request, {status, {}}};
     }

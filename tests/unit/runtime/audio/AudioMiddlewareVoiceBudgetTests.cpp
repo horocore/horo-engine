@@ -15,9 +15,9 @@ namespace Horo::Audio {
         /** @brief One physical native voice and the host's canonical proxy projection after a successful reservation. */
         struct Rig final {
             AudioMiddlewareVoiceBudget budget{Limits};
-            std::array<AudioVoiceAdmissionCandidate, 2> voices{{
-                {.snapshot = {{Owner, 1, 1}, AudioVoiceState::Playing}, .priority = 50, .physical = true},
-                {.snapshot = {Event.proxy, AudioVoiceState::Playing}, .priority = Event.priority, .physical = true}}};
+            std::array<AudioVoiceAdmissionCandidate, 2> voices{
+                {{.snapshot = {{Owner, 1, 1}, AudioVoiceState::Playing}, .priority = 50, .physical = true},
+                 {.snapshot = {Event.proxy, AudioVoiceState::Playing}, .priority = Event.priority, .physical = true}}};
 
             /** @brief Use exactly the immutable mode limits on each projection. */
             AudioVoiceAdmissionRequest Request(const std::size_t count, const Mode mode = Mode::Allow) const {

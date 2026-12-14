@@ -267,9 +267,9 @@ namespace Horo::AI {
             const AiTaskSchedulerSettings settings{.mode = AiSchedulingMode::BestEffort,
                                                    .simulationProfile = AiDecisionSimulationProfile{10, 20, 30, 2, 1}};
             const AiSceneCookedDecisionExecution execution{.jobs = jobs,
-                                                          .scheduler = settings,
-                                                          .agent = {.workUnitsPerTick = plan->MaximumDecisionWorkUnits().value()},
-                                                          .timing = AiCookedDecisionTiming::BestEffortReactive};
+                                                           .scheduler = settings,
+                                                           .agent = {.workUnitsPerTick = plan->MaximumDecisionWorkUnits().value()},
+                                                           .timing = AiCookedDecisionTiming::BestEffortReactive};
             auto runtime = AiSceneRuntime::Create({}, execution).Value();
             auto scene = SceneFixture(fixture, *plan);
             scene.descriptor.cookedPlan = plan;
@@ -2751,11 +2751,11 @@ namespace Horo::AI {
             const auto scalar = utility.requirements.front().key;
             const auto absent = MakeIdentity<BlackboardKeyId>(102);
             std::vector keys{BlackboardKeyDescriptor{.key = scalar,
-                                                          .kind = BlackboardValueKind::Scalar,
-                                                          .defaultValue = BlackboardValue{BlackboardScalarValue{0.5}}},
-                                  BlackboardKeyDescriptor{.key = absent,
-                                                          .kind = BlackboardValueKind::Scalar,
-                                                          .presence = BlackboardKeyPresence::Optional}};
+                                                     .kind = BlackboardValueKind::Scalar,
+                                                     .defaultValue = BlackboardValue{BlackboardScalarValue{0.5}}},
+                             BlackboardKeyDescriptor{.key = absent,
+                                                     .kind = BlackboardValueKind::Scalar,
+                                                     .presence = BlackboardKeyPresence::Optional}};
             if (feature.IsValid()) {
                 source.executionTask = MakeIdentity<TaskId>(9000);
                 keys.push_back({.key = feature,
@@ -2791,7 +2791,7 @@ namespace Horo::AI {
             const std::array<std::int16_t, 1> weights{1};
             const std::array rows{LocalPolicyRowSource{modelTask, 0, weights}};
             auto model = LocalLearnedPolicy::Cook({MakeIdentity<LocalPolicyModelId>(1), 1, targets, features, rows},
-                                                        {target, true, sizeof(LocalLearnedPolicy), 3}, tasks, SchemaId());
+                                                  {target, true, sizeof(LocalLearnedPolicy), 3}, tasks, SchemaId());
             REQUIRE(model.HasValue());
             return std::pair{std::move(model).Value(), tasks};
         }
@@ -2905,12 +2905,14 @@ namespace Horo::AI {
             REQUIRE(publication.Value()->ValidatePublication().HasValue());
             publication.Value()->Publish();
             const auto globalWork = graphWork + modelWork + (graphFits ? graphWork : graphWork - 1);
-            REQUIRE(runtime.ActivateCookedDecisionsAtSafePoint(
-                               {.jobs = jobs,
-                                .scheduler = {.workUnitsPerTick = globalWork, .mode = AiSchedulingMode::BestEffort},
-                                .agent = {.workUnitsPerTick = graphWork + modelWork},
-                                .timing = AiCookedDecisionTiming::BestEffortReactive,
-                                .localPolicies = policies}).HasValue());
+            REQUIRE(runtime
+                        .ActivateCookedDecisionsAtSafePoint(
+                            {.jobs = jobs,
+                             .scheduler = {.workUnitsPerTick = globalWork, .mode = AiSchedulingMode::BestEffort},
+                             .agent = {.workUnitsPerTick = graphWork + modelWork},
+                             .timing = AiCookedDecisionTiming::BestEffortReactive,
+                             .localPolicies = policies})
+                        .HasValue());
             auto *scheduler = runtime.TaskSchedulerAtSafePoint().Value();
             const auto tick = scheduler->EvaluateAtDecision(1);
             REQUIRE(tick.HasValue());
@@ -2935,7 +2937,11 @@ namespace Horo::AI {
         TEST_CASE("Scene fixed ticks feed a verified model from the current integer Blackboard",
                   "[ai][decision_reservation][local-policy]") {
             const bool outOfRange = GENERATE(false, true);
-            enum class Callback { Normal, DiscardTrace, Fail };
+            enum class Callback {
+                Normal,
+                DiscardTrace,
+                Fail
+            };
             const auto callback = GENERATE(Callback::Normal, Callback::DiscardTrace, Callback::Fail);
             const bool discardFromProvider = callback == Callback::DiscardTrace;
             Fixture fixture;

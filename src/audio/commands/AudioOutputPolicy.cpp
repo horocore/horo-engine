@@ -11,8 +11,8 @@ namespace Horo::Audio {
                    ValidateAudioDeviceNegotiation(output.request, output.discovery, output.format).status ==
                        AudioDeviceNegotiationStatus::Accepted &&
                    MatchesAudioDeviceEpoch({output.format.device, output.format.formatRevision, clock.epoch}, epoch) &&
-                   clock.owner == epoch.device.owner && clock.clockGeneration && clock.discontinuityRevision &&
-                   clock.producerClockDomain && clock.producerGeneration;
+                   clock.owner == epoch.device.owner && clock.clockGeneration && clock.discontinuityRevision && clock.producerClockDomain &&
+                   clock.producerGeneration;
         }
 
         /** @brief Negotiation bounds channels, rate and period. At most two validated products are added. */
@@ -22,8 +22,8 @@ namespace Horo::Audio {
         }
 
         /** @brief Publish independent destinations only after the combined limits pass. */
-        AudioOutputPlan Publish(const AudioOutputPolicy &policy, const AudioOutputCandidate &game,
-                                const AudioOutputCandidate *preview, const AudioOutputStatus status) noexcept {
+        AudioOutputPlan Publish(const AudioOutputPolicy &policy, const AudioOutputCandidate &game, const AudioOutputCandidate *preview,
+                                const AudioOutputStatus status) noexcept {
             auto cost = Cost(game);
             if (preview) {
                 const auto extra = Cost(*preview);
@@ -76,8 +76,8 @@ namespace Horo::Audio {
             return {InvalidGame, {}, {}, {}};
         const bool aggregate = policy.mode == AudioOutputMode::NativeAggregate;
         if (game.nativeAggregate != aggregate ||
-            (aggregate && QueryAudioBackendCapability(game.probe, AudioBackendCapability::AggregateDevices) !=
-                              AudioCapabilitySupport::Available))
+            (aggregate &&
+             QueryAudioBackendCapability(game.probe, AudioBackendCapability::AggregateDevices) != AudioCapabilitySupport::Available))
             return {UnsupportedAggregate, {}, {}, {}};
         if (policy.mode != AudioOutputMode::GameAndPreview)
             return preview ? AudioOutputPlan{} : Publish(policy, game, nullptr, Accepted);
@@ -99,10 +99,9 @@ namespace Horo::Audio {
 
     /** @copydoc EstimateAudioOutputDriftPpm */
     std::optional<double> EstimateAudioOutputDriftPpm(const AudioOutputPlan &plan, const AudioOutputClockWindow &game,
-                                                     const AudioOutputClockWindow &preview) noexcept {
-        if (plan.status != AudioOutputStatus::Accepted || !plan.game || !plan.preview ||
-            !ValidWindow(*plan.game, game) || !ValidWindow(*plan.preview, preview) ||
-            game.first.producerClockDomain != preview.first.producerClockDomain ||
+                                                      const AudioOutputClockWindow &preview) noexcept {
+        if (plan.status != AudioOutputStatus::Accepted || !plan.game || !plan.preview || !ValidWindow(*plan.game, game) ||
+            !ValidWindow(*plan.preview, preview) || game.first.producerClockDomain != preview.first.producerClockDomain ||
             game.first.producerGeneration != preview.first.producerGeneration ||
             game.first.producerNanoseconds != preview.first.producerNanoseconds ||
             game.last.producerNanoseconds != preview.last.producerNanoseconds)

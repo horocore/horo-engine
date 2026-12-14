@@ -328,8 +328,7 @@ namespace Horo::Editor {
                               ImGuiWindowFlags_AlwaysUseWindowPadding | ImGuiWindowFlags_NoSavedSettings);
             ImDrawList *gridDrawList = ImGui::GetWindowDrawList();
             const ImVec2 contentStart = ImGui::GetCursorScreenPos();
-            const ImVec2 gridOrigin{contentStart.x + AssetBrowserLayout::GridPaddingX,
-                                    contentStart.y + AssetBrowserLayout::GridPaddingTop};
+            const ImVec2 gridOrigin{contentStart.x + AssetBrowserLayout::GridPaddingX, contentStart.y + AssetBrowserLayout::GridPaddingTop};
             const float gridWidth = std::max(1.0F, gridViewportWidth - AssetBrowserLayout::GridPaddingX * 2.0F - 5.0F);
             float gridY = gridOrigin.y;
             if (!viewport.viewModel.operationError.empty()) {

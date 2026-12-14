@@ -69,8 +69,8 @@ namespace {
                                                .manifestDigest = graph.archive.PackageManifestDigest(),
                                                .fileManifestDigest = graph.archive.Manifest().Digest(),
                                                .contributions = {"assets"}};
-            auto lock = ValidatedPackageLockfileV1::Generate(plan, std::span{&graph.package, 1}, request.Value().Digest(),
-                                                             std::span{&artifact, 1});
+            auto lock =
+                ValidatedPackageLockfileV1::Generate(plan, std::span{&graph.package, 1}, request.Value().Digest(), std::span{&artifact, 1});
             REQUIRE(lock.HasValue());
             auto config = application.Configuration();
             config.restore.expectedRequestHash = request.Value().Digest();
@@ -84,19 +84,19 @@ namespace {
                     std::vector<Diagnostic> references;
                     for (unsigned attachment = 1; attachment <= 32; ++attachment)
                         references.emplace_back(DiagnosticCode{"packages.host.behavior_in_use"}, DiagnosticSeverity::Error,
-                                                 "com.horo.application-fixture", SourceLocation{"Assets/Scene.horoasset"},
-                                                 "7/" + std::to_string(attachment));
-                    references.emplace_back(DiagnosticCode{"packages.host.decision_subplan_missing"}, DiagnosticSeverity::Error,
-                                             "770001", SourceLocation{"Assets/Guard.decision.json"}, "920003");
+                                                "com.horo.application-fixture", SourceLocation{"Assets/Scene.horoasset"},
+                                                "7/" + std::to_string(attachment));
+                    references.emplace_back(DiagnosticCode{"packages.host.decision_subplan_missing"}, DiagnosticSeverity::Error, "770001",
+                                            SourceLocation{"Assets/Guard.decision.json"}, "920003");
                     references.emplace_back(DiagnosticCode{"packages.host.runtime_registration_unavailable"}, DiagnosticSeverity::Error,
-                                             "com.horo.provider", SourceLocation{"extensions/ai/extension.json"}, "gameplay.ai");
+                                            "com.horo.provider", SourceLocation{"extensions/ai/extension.json"}, "gameplay.ai");
                     return Result<void>::Failure(Error{ErrorCode{"packages.host.behavior_in_use"}, ErrorDomainId{"packages.host"},
                                                        ErrorSeverity::Error, "", std::move(references)});
                 });
             };
             REQUIRE(application.application->Close().HasValue());
-            auto created = PackageApplication::Create(application.jobs, *application.restore, application.install,
-                                                       *application.lifecycle, std::move(config));
+            auto created = PackageApplication::Create(application.jobs, *application.restore, application.install, *application.lifecycle,
+                                                      std::move(config));
             REQUIRE(created.HasValue());
             application.application = std::move(created).Value();
         }
@@ -113,7 +113,9 @@ namespace {
                         // The enclosing fixture retains ownership until the modal and its callbacks have retired.
                     }});
                 };
-            auto modal = std::make_unique<PackageModal>(context, std::move(acquire), false, [this] { return removalReview; });
+            auto modal = std::make_unique<PackageModal>(context, std::move(acquire), false, [this] {
+                return removalReview;
+            });
             REQUIRE(modals.OpenRoot(std::move(modal)).HasValue());
         }
 

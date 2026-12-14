@@ -1,6 +1,6 @@
 #include "Horo/Network/ReplicationDeclarationPolicy.h"
-#include "ReplicationDescriptorTestSupport.h"
 #include "NetworkTestUtils.h"
+#include "ReplicationDescriptorTestSupport.h"
 
 #include <algorithm>
 #include <array>

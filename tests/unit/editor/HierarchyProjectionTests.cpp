@@ -1,6 +1,5 @@
-#include "editor/screens/workspace/panels/hierarchy/HierarchyEditSession.h"
-
 #include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/panels/hierarchy/HierarchyEditSession.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
@@ -21,14 +20,13 @@ namespace {
 
     static_assert(!CompleteType<Horo::Gameplay::SerializedComponent>);
     static_assert(!CompleteType<Horo::SceneSource::SceneObjectSnapshot>);
-}
+}  // namespace
 
 namespace Horo::Editor {
     TEST_CASE("Hierarchy restores an authored selection and reveals it in a detached frame", "[editor][hierarchy]") {
         const SceneSource::SceneObjectId root{1};
         const SceneSource::SceneObjectId child{2};
-        const std::array objects{SceneObject{.id = root, .name = "Root"},
-                                 SceneObject{.id = child, .parent = root, .name = "Child"}};
+        const std::array objects{SceneObject{.id = root, .name = "Root"}, SceneObject{.id = child, .parent = root, .name = "Child"}};
         const std::shared_ptr<const PrefabHierarchyProjection> prefab;
         const std::optional<PrefabHierarchyTarget> prefabSelection;
         const HierarchySessionView frame{.objects = objects,

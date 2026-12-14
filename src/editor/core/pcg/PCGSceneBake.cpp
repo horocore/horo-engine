@@ -1,7 +1,6 @@
-#include "Horo/PCGScene/SceneBake.h"
-
 #include "Horo/Editor/PCGGraphDocument.h"
 #include "Horo/PCG/PCGErrors.h"
+#include "Horo/PCGScene/SceneBake.h"
 
 #include <algorithm>
 #include <limits>
@@ -52,11 +51,11 @@ namespace Horo::PCG {
             const auto now = graph.Snapshot();
             if (now.HasError())
                 return Result<void>::Failure(now.ErrorValue());
-            if (const auto &v = now.Value(); v.asset != captured.asset || v.session != captured.session ||
-                                             v.revision != captured.revision || v.catalogRevision != captured.catalogRevision ||
-                                             v.state != captured.state || v.acceptedSource != captured.acceptedSource || !captured.source ||
-                                             v.source != captured.source || captured.source->Data().generation != plan.Execution().generation ||
-                                             v.source->Data().deterministicSeed != plan.Seed())
+            if (const auto &v = now.Value();
+                v.asset != captured.asset || v.session != captured.session || v.revision != captured.revision ||
+                v.catalogRevision != captured.catalogRevision || v.state != captured.state || v.acceptedSource != captured.acceptedSource ||
+                !captured.source || v.source != captured.source || captured.source->Data().generation != plan.Execution().generation ||
+                v.source->Data().deterministicSeed != plan.Seed())
                 return Result<void>::Failure(MakeError(PCGErrors::GenerationPlanStale));
             const auto dependency = CapturePCGSceneGraphInput(captured, graphSource);
             if (dependency.HasError())

@@ -93,7 +93,8 @@ namespace Horo::Editor {
         };
     }  // namespace
 
-    /** @copydoc DrawDecisionTaskProperties(std::span<const AI::BehaviorTreeProperty>, const ILocalizationService &, const Theme::Fonts &, const char *) */
+    /** @copydoc DrawDecisionTaskProperties(std::span<const AI::BehaviorTreeProperty>, const ILocalizationService &, const Theme::Fonts &,
+     * const char *) */
     void DrawDecisionTaskProperties(std::span<const AI::BehaviorTreeProperty> properties, const ILocalizationService &localization,
                                     const Theme::Fonts &fonts, const char *heading) {
         if (properties.empty())

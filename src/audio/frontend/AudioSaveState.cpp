@@ -10,8 +10,8 @@ namespace Horo::Audio {
         /** @brief Check the archive shape independently of any currently installed definition. */
         bool ValidCheckpoint(const AdaptiveMusicCheckpoint &music) noexcept {
             const auto &binding = music.binding;
-            if (!music.definition.IsValid() || !binding.definitionRevision || !binding.contentRevision ||
-                !binding.state.IsValid() || !binding.segment.IsValid() || music.valueCount > music.values.size() ||
+            if (!music.definition.IsValid() || !binding.definitionRevision || !binding.contentRevision || !binding.state.IsValid() ||
+                !binding.segment.IsValid() || music.valueCount > music.values.size() ||
                 music.policy > AdaptiveMusicResumePolicy::AllowSegmentRestart)
                 return false;
             AudioParameterId previous;
@@ -96,8 +96,7 @@ namespace Horo::Audio {
             const auto &actual = *evidence.positioned;
             const auto &expected = music_->progress;
             if (actual.timeline != music_->timeline || actual.timeline.scope.owner != epoch.device.owner ||
-                actual.binding != expected.binding ||
-                actual.loopOrdinal != expected.loopOrdinal || actual.frame != expected.frame)
+                actual.binding != expected.binding || actual.loopOrdinal != expected.loopOrdinal || actual.frame != expected.frame)
                 return Status::Incompatible;
         }
         return Status::Ready;

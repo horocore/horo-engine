@@ -197,8 +197,7 @@ namespace Horo::Audio {
         if (current.quality != Unknown && current.quality != Unavailable && !backendEstimate)
             return;
         const auto estimate = output->backend->ReadPlaybackLatency(report.epoch);
-        if (!estimate || !MatchesAudioDeviceEpoch(report.epoch, estimate->epoch) ||
-            estimate->latency.quality != Estimated ||
+        if (!estimate || !MatchesAudioDeviceEpoch(report.epoch, estimate->epoch) || estimate->latency.quality != Estimated ||
             estimate->latency.source != AudioObservationSource::BackendApi || !ValidateAudioDurationObservation(estimate->latency) ||
             estimate->latency.observedAt->clockDomain != report.capturedAt.clockDomain ||
             estimate->latency.observedAt->nanoseconds < report.capturedAt.nanoseconds ||

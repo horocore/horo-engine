@@ -97,18 +97,22 @@ namespace Horo::Gameplay {
                                               const Accessibility::IColorAccessibilityQuery *colorAccessibility) const {
         if (impl_->fixedDispatchActive)
             return Result<void>::Failure(MakeError(GameplayErrors::InvalidBehaviorComponent, "A fixed dispatch is already active."));
+
         // A nested tick would rotate the current events and admit a newer preference snapshot before this tick commits.
         struct FixedDispatch final {
             explicit FixedDispatch(bool &flag) noexcept : active(flag) {
                 active = true;
             }
+
             ~FixedDispatch() {
                 active = false;
             }
+
             FixedDispatch(const FixedDispatch &) = delete;
             FixedDispatch &operator=(const FixedDispatch &) = delete;
             bool &active;
         };
+
         const FixedDispatch dispatch{impl_->fixedDispatchActive};
         impl_->vfxStructuralReceipt.reset();
         if (impl_->SceneView().RuntimeId() != impl_->sceneIdentity) {

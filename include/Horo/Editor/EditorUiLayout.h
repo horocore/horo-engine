@@ -19,9 +19,9 @@ namespace Horo::Editor::Ui {
 
     /** @brief Defines one scrollable layout region in resolved UI units. */
     struct ContentRegionProps {
-        const char *id{}; /**< Stable ID scoped to the current view. */
-        ImVec2 size{}; /**< Zero on an axis fills its available space. */
-        ImVec2 padding{}; /**< Horizontal and vertical insets applied by the region. */
+        const char *id{};                   /**< Stable ID scoped to the current view. */
+        ImVec2 size{};                      /**< Zero on an axis fills its available space. */
+        ImVec2 padding{};                   /**< Horizontal and vertical insets applied by the region. */
         std::optional<ImVec4> background{}; /**< Uses the active child surface color when empty. */
         ContentRegionScroll scroll{ContentRegionScroll::Automatic};
         bool autoHeight{}; /**< Size the region to its content when size.y is zero. */
@@ -39,7 +39,9 @@ namespace Horo::Editor::Ui {
         ScopedContentRegion &operator=(const ScopedContentRegion &) = delete;
 
         /** @brief Indicates whether the child needs content this frame. @return False when fully clipped. */
-        [[nodiscard]] bool IsVisible() const noexcept { return visible_; }
+        [[nodiscard]] bool IsVisible() const noexcept {
+            return visible_;
+        }
 
     private:
         bool customBackground_{};

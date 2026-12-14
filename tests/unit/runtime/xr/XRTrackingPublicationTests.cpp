@@ -1,5 +1,5 @@
-#include "XRTrackingPublication.h"
 #include "Horo/XR/XRErrors.h"
+#include "XRTrackingPublication.h"
 #include "support/AllocationProbe.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -420,8 +420,7 @@ namespace Horo::XR::RuntimeInternal {
         CHECK(fixture.owner.Devices().back() == nextHand);
     }
 
-    TEST_CASE("XRRuntime rejects conflicting space slots across devices before reconnect or publication",
-              "[xr][tracking-owner][hotplug]") {
+    TEST_CASE("XRRuntime rejects conflicting space slots across devices before reconnect or publication", "[xr][tracking-owner][hotplug]") {
         PublicationFixture fixture{true};
         auto request = fixture.Request();
         const auto head = fixture.Source(XRTrackedDeviceRole::Head);

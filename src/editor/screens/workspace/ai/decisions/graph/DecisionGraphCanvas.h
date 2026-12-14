@@ -2,9 +2,9 @@
 
 /** @file DecisionGraphCanvas.h @brief Native Decision canvas presentation and frame interaction. */
 
-#include "Horo/Editor/EditorSurfaceIdentity.h"
-#include "DecisionGraphLayoutTypes.h"
 #include "../panels/DecisionDocumentIntents.h"
+#include "DecisionGraphLayoutTypes.h"
+#include "Horo/Editor/EditorSurfaceIdentity.h"
 
 #include <memory>
 #include <optional>

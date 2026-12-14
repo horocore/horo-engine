@@ -1,22 +1,22 @@
 #include "../../../docking/WorkspacePathText.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "../ContentBrowserModel.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/BlackboardSchemaDocument.h"
 #include "Horo/Editor/CollisionProjectSettingsSession.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Paths.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/prefab/assets/PrefabAssetMutation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
-#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/ai/AiAssetCreationRequests.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryCreationRequest.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
+#include "editor/screens/workspace/prefab/assets/PrefabAssetMutation.h"
 
 namespace Horo::Editor {
 
@@ -29,7 +29,7 @@ namespace Horo::Editor {
         const auto validatedCompanions = ValidatedAssetCompanions(source, true);
         if (record == nullptr || !validatedCompanions.has_value()) {
             m_viewModel->contentBrowserOperationError = record == nullptr ? "workspace.content_browser.operation.asset_required"
-                                                                         : "workspace.content_browser.operation.companion_invalid";
+                                                                          : "workspace.content_browser.operation.companion_invalid";
             return false;
         }
         assetId = record->id;
@@ -186,8 +186,8 @@ namespace Horo::Editor {
         if (outcome.HasValue())
             return true;
         m_viewModel->contentBrowserOperationError = receipt.status == Application::ProjectAssetImportStatus::ReconciliationRequired
-                                                       ? "workspace.content_browser.operation.rollback_failed"
-                                                       : failureKey;
+                                                        ? "workspace.content_browser.operation.rollback_failed"
+                                                        : failureKey;
         return false;
     }
 

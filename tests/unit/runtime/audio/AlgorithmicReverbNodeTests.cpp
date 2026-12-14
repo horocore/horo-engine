@@ -20,8 +20,8 @@ namespace {
     MixerAssetSchema WithReturn() {
         auto asset = Asset();
         asset.buses[2].role = MixerBusRole::Return;
-        asset.buses[2].effects.push_back({IdOf<AudioEffectId>(20), MixerEffectKind::Reverb, false,
-                                         MixerReverbEffectParameters{0.0625F, 0.4F, 1.0F}});
+        asset.buses[2].effects.push_back(
+            {IdOf<AudioEffectId>(20), MixerEffectKind::Reverb, false, MixerReverbEffectParameters{0.0625F, 0.4F, 1.0F}});
         asset.routes.push_back({IdOf<AudioRouteId>(80), IdOf<AudioBusId>(2), IdOf<AudioBusId>(3), MixerRouteKind::Send,
                                 MixerSendTap::PostInsertPreFader, -6.0206F});
         return asset;

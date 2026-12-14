@@ -1,3 +1,4 @@
+#include "../../unit/runtime/ai/AITaskSchedulerTestSupport.h"
 #include "CommittedSceneAssets.h"
 #include "DecisionGraphCompilerTestSupport.h"
 #include "HeadlessCookedDecisionAdmission.h"
@@ -10,7 +11,6 @@
 #include "OwnedTestDirectory.h"
 #include "PhysicsSceneActivationTestSupport.h"
 #include "assets/AssetCookOutputFixture.h"
-#include "../../unit/runtime/ai/AITaskSchedulerTestSupport.h"
 
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
@@ -39,14 +39,16 @@ namespace {
         const auto root = std::move(sceneBuilder).Build();
         REQUIRE(root.HasValue());
         Runtime::SceneDefinitionBuilder populationBuilder{{8}, {1}};
-        Runtime::RuntimeEntityDefinition entry{.object = Member, .components = {.aiAgent = binding.agent.agent,
-                                                                                .aiController = binding.agent.controller}};
+        Runtime::RuntimeEntityDefinition entry{.object = Member,
+                                               .components = {.aiAgent = binding.agent.agent, .aiController = binding.agent.controller}};
         entry.localTransform.translation.x = 1;
         populationBuilder.Add(std::move(entry));
         auto authored = std::move(populationBuilder).Build();
         REQUIRE(authored.HasValue());
-        auto settings = AiTaskSchedulerSettings{.maximumAgents = 4, .evaluationsPerTick = 4, .mode = AiSchedulingMode::BestEffort,
-                                               .simulationProfile = AiDecisionSimulationProfile{1000, 2000, 3000, 2, 1}};
+        auto settings = AiTaskSchedulerSettings{.maximumAgents = 4,
+                                                .evaluationsPerTick = 4,
+                                                .mode = AiSchedulingMode::BestEffort,
+                                                .simulationProfile = AiDecisionSimulationProfile{1000, 2000, 3000, 2, 1}};
         auto provider =
             HeadlessReducedPopulation::Create({std::make_shared<const Runtime::RuntimeSceneDefinition>(std::move(authored).Value()), 1},
                                               root.Value(), Anchor, *settings.simulationProfile, origin.Value());
@@ -61,10 +63,11 @@ namespace {
         Runtime::RuntimeSceneService scenes{registry, loads, {}, {7}};
         const std::array descriptors{binding.descriptor};
         REQUIRE(scenes.AddActivationParticipant(std::make_unique<AiSceneActivationParticipant>(runtime, descriptors)).HasValue());
-        auto participant = runtime.MakeReducedPopulationStructuralParticipant(
-            descriptors, reduced.population, [&](const Runtime::RuntimeSceneView &view, const Runtime::EntityRef entity) {
-                return CaptureProjectSceneWorldPosition(view, entity, origin.Value().Origin());
-            });
+        auto participant =
+            runtime.MakeReducedPopulationStructuralParticipant(descriptors, reduced.population,
+                                                               [&](const Runtime::RuntimeSceneView &view, const Runtime::EntityRef entity) {
+            return CaptureProjectSceneWorldPosition(view, entity, origin.Value().Origin());
+        });
         REQUIRE(participant.HasValue());
         auto guarded = reduced.GuardStructuralParticipant(std::move(participant).Value());
         const auto *guard = guarded.get();
@@ -74,8 +77,10 @@ namespace {
         REQUIRE(scenes.QueuePreparation(root.Value()).HasValue());
         std::uint64_t frame{};
         const auto commit = [&] {
-            REQUIRE(scenes.OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges,
-                                   {.frameNumber = ++frame, .cancellation = cancellation}).HasValue());
+            REQUIRE(
+                scenes
+                    .OnPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges, {.frameNumber = ++frame, .cancellation = cancellation})
+                    .HasValue());
             REQUIRE(reduced.ReconcilePublication().HasValue());
         };
         commit();
@@ -590,15 +595,22 @@ namespace {
         namespace Decision = AI::DecisionGraphTestSupport;
         namespace Output = Assets::OutputTestSupport;
         const bool outOfRange = GENERATE(false, true);
-        enum class Relevance { None, Injected, AuthoredAnchor, MissingAnchor, ReducedPopulation };
-        const auto relevanceMode =
-            GENERATE(Relevance::None, Relevance::Injected, Relevance::AuthoredAnchor, Relevance::MissingAnchor, Relevance::ReducedPopulation);
+        enum class Relevance {
+            None,
+            Injected,
+            AuthoredAnchor,
+            MissingAnchor,
+            ReducedPopulation
+        };
+        const auto relevanceMode = GENERATE(Relevance::None, Relevance::Injected, Relevance::AuthoredAnchor, Relevance::MissingAnchor,
+                                            Relevance::ReducedPopulation);
         const Runtime::SceneObjectId anchorId{10};
         const Runtime::SceneObjectId nearAgentId{11};
         const Runtime::SceneObjectId farAgentId{12};
         const Runtime::SceneObjectId nextNearAgentId{13};
         const bool reducedPopulation = relevanceMode == Relevance::ReducedPopulation;
-        const bool authoredAnchor = relevanceMode == Relevance::AuthoredAnchor || relevanceMode == Relevance::MissingAnchor || reducedPopulation;
+        const bool authoredAnchor =
+            relevanceMode == Relevance::AuthoredAnchor || relevanceMode == Relevance::MissingAnchor || reducedPopulation;
         Decision::Fixture fixture;
         const auto score = Decision::MakeIdentity<BlackboardKeyId>(101);
         const auto feature = Decision::MakeIdentity<BlackboardKeyId>(102);
@@ -738,8 +750,8 @@ namespace {
             const auto environment = fixture.Environment();
             CookedSceneLocalPolicyCatalog models;
             const auto admit = [&](const auto &selected) {
-                return AdmitCookedSceneControllers({}, decoded.Value(), {*committed.Value(), environment, selected}, limits, {},
-                                                   nullptr, &models);
+                return AdmitCookedSceneControllers({}, decoded.Value(), {*committed.Value(), environment, selected}, limits, {}, nullptr,
+                                                   &models);
             };
             REQUIRE(admit(bindings.Value()).HasValue());
             const auto initial = models.at(controller);

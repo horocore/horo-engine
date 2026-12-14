@@ -92,8 +92,8 @@ namespace Horo::Hosts {
             Error projected = MakeError(*descriptor, trusted && !error.message.empty() ? error.message : std::string{descriptor->summary});
             projected.severity = error.severity;
             for (const Diagnostic &diagnostic : error.diagnostics) {
-                auto projectedDiagnostic = ProjectDiagnostic(diagnostic, error.domain, registry,
-                                                             trusted ? ErrorDetail::TrustedLocal : ErrorDetail::Public);
+                auto projectedDiagnostic =
+                    ProjectDiagnostic(diagnostic, error.domain, registry, trusted ? ErrorDetail::TrustedLocal : ErrorDetail::Public);
                 if (!projectedDiagnostic)
                     return std::nullopt;
                 projected.diagnostics.push_back(std::move(*projectedDiagnostic));

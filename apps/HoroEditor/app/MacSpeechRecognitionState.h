@@ -46,8 +46,16 @@ namespace Horo::Editor {
     /** @brief Serializes recognition state through the enclosing mailbox's mutex. */
     class MacSpeechRecognitionState final {
     public:
-        enum class Callback { Ignore, Keep, Clear };
-        enum class Delivery { Pending, Ready, Failed };
+        enum class Callback {
+            Ignore,
+            Keep,
+            Clear
+        };
+        enum class Delivery {
+            Pending,
+            Ready,
+            Failed
+        };
 
         /** @brief Checks whether the native request can still accept PCM. */
         [[nodiscard]] bool AcceptsAudio() const noexcept {
@@ -95,7 +103,13 @@ namespace Horo::Editor {
         }
 
     private:
-        enum class Phase { Receiving, Sealed, Final, Failed, Closed };
+        enum class Phase {
+            Receiving,
+            Sealed,
+            Final,
+            Failed,
+            Closed
+        };
         Phase phase_{Phase::Receiving};
     };
 }  // namespace Horo::Editor

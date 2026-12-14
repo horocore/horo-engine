@@ -23,6 +23,7 @@ namespace Horo::Log::Internal {
         constexpr std::uint32_t windowsMarkerVersion = 0x48465201U;
         constexpr std::uint32_t posixMarkerVersion = 0x48465202U;
         constexpr std::uint32_t completionTag = 0x48465246U;
+
         /** @brief Marker identity prepared during normal startup. */
         struct Header {
             std::uint32_t version;
@@ -41,6 +42,7 @@ namespace Horo::Log::Internal {
             Header header;
             Footer footer;
         };
+
         static_assert(sizeof(Header) == 20 && sizeof(Footer) == 12 && sizeof(Marker) == 32);
 
         /** @brief Creates the per-fault identity before entering the native handler. */
@@ -55,13 +57,15 @@ namespace Horo::Log::Internal {
 
         /** @brief Accepts only a completed marker from the expected native encoder. */
         std::optional<ProcessFault> DecodeMarker(const Marker &record, const std::uint32_t version,
-                                                  const ProcessFaultClass classification) {
+                                                 const ProcessFaultClass classification) {
             if (record.header.version != version || record.footer.tag != completionTag)
                 return std::nullopt;
-            return ProcessFault{
-                .id = record.header.id, .classification = classification, .code = record.footer.code, .thread = record.footer.thread};
+            return ProcessFault{.id = record.header.id,
+                                .classification = classification,
+                                .code = record.footer.code,
+                                .thread = record.footer.thread};
         }
-    }
+    }  // namespace
 #endif
 
 #if defined(_WIN32)
@@ -87,7 +91,7 @@ namespace Horo::Log::Internal {
             return EXCEPTION_CONTINUE_SEARCH;
         }
 
-    }
+    }  // namespace
 
     /** @copydoc ReadProcessFault */
     std::optional<ProcessFault> ReadProcessFault(const std::filesystem::path &path) {
@@ -102,9 +106,9 @@ namespace Horo::Log::Internal {
         DWORD read{};
         const bool complete = GetFileType(file) == FILE_TYPE_DISK &&
                               GetFileInformationByHandleEx(file, FileAttributeTagInfo, &attributes, sizeof(attributes)) &&
-                              !(attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
-                              GetFileSizeEx(file, &size) && size.QuadPart == sizeof(record) &&
-                              ReadFile(file, &record, sizeof(record), &read, nullptr) && read == sizeof(record);
+                              !(attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && GetFileSizeEx(file, &size) &&
+                              size.QuadPart == sizeof(record) && ReadFile(file, &record, sizeof(record), &read, nullptr) &&
+                              read == sizeof(record);
         CloseHandle(file);
         return complete ? DecodeMarker(record, windowsMarkerVersion, ProcessFaultClass::WindowsException) : std::nullopt;
     }
@@ -223,7 +227,7 @@ namespace Horo::Log::Internal {
             static_cast<void>(close(file));
             return -1;
         }
-    }
+    }  // namespace
 
     /** @copydoc ReadProcessFault */
     std::optional<ProcessFault> ReadProcessFault(const std::filesystem::path &path) {
@@ -297,4 +301,4 @@ namespace Horo::Log::Internal {
         return true;
     }
 #endif
-}
+}  // namespace Horo::Log::Internal

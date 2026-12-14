@@ -236,7 +236,9 @@ namespace Horo::Runtime::Ui {
         if (const auto pathResult = BuildRevealPath(target); pathResult.HasError())
             return pathResult;
         auto visible = records[target].arrangement.hitTest;
-        const auto empty = [](const UiLogicalRect &rect) { return rect.extent.width == 0 || rect.extent.height == 0; };
+        const auto empty = [](const UiLogicalRect &rect) {
+            return rect.extent.width == 0 || rect.extent.height == 0;
+        };
         if (empty(visible))
             return Result<void>::Success();
         // A nested scroll can rely on its ancestors only for the distance they can actually travel.

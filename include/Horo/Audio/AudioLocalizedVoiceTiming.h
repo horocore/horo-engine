@@ -12,10 +12,10 @@
 namespace Horo::Audio {
     /** @brief One host-assigned cue correlated with actual start or a numbered phoneme occurrence. */
     struct AudioLocalizedCueMarker final {
-        Accessibility::CaptionCueId cue;  /**< Identity already delivered by the semantic producer. */
-        std::uint32_t phonemeSequence{};   /**< Zero means actual start. Positive values match the pinned voice timing track. */
-        bool captionTiming{true};          /**< Emit an observation for an existing subtitle or caption. */
-        std::uint32_t visualCue{};         /**< Optional nonzero visual cue identity owned by the host. */
+        Accessibility::CaptionCueId cue; /**< Identity already delivered by the semantic producer. */
+        std::uint32_t phonemeSequence{}; /**< Zero means actual start. Positive values match the pinned voice timing track. */
+        bool captionTiming{true};        /**< Emit an observation for an existing subtitle or caption. */
+        std::uint32_t visualCue{};       /**< Optional nonzero visual cue identity owned by the host. */
     };
 
     /** @brief Localization supplies the selected asset and pinned catalog revisions before Audio admission. */

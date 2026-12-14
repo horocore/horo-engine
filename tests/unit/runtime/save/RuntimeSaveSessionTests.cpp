@@ -345,11 +345,11 @@ namespace Horo::Runtime {
             Fixture fixture;
             SaveForHandoff(fixture);
             auto handoff = std::make_shared<Handoff>();
-            const auto request = fixture.session
-                                     ->Load(fixture.Operation(2, SaveOperationKind::Load),
-                                            std::make_shared<Source>(fixture.store, fixture.value), handoff,
-                                            {.surface = SaveLoadSurface::Overlay, .audio = SaveLoadAudio::DuckGameplay})
-                                     .Value();
+            const auto request =
+                fixture.session
+                    ->Load(fixture.Operation(2, SaveOperationKind::Load), std::make_shared<Source>(fixture.store, fixture.value), handoff,
+                           {.surface = SaveLoadSurface::Overlay, .audio = SaveLoadAudio::DuckGameplay})
+                    .Value();
             AwaitHandoff(fixture, *handoff);
             {
                 const auto overlay = fixture.session->LoadPresentation(request, fixture.generation).Value();
@@ -388,12 +388,11 @@ namespace Horo::Runtime {
                 SaveForHandoff(fixture);
                 auto source = std::make_shared<Source>(fixture.store, fixture.value);
                 source->fail = true;
-                const auto request = fixture.session
-                                         ->Load(fixture.Operation(2, SaveOperationKind::Load), source, {},
-                                                {.surface = SaveLoadSurface::LoadingScreen,
-                                                 .audio = SaveLoadAudio::PauseGameplay,
-                                                 .failure = fallback})
-                                         .Value();
+                const auto request =
+                    fixture.session
+                        ->Load(fixture.Operation(2, SaveOperationKind::Load), source, {},
+                               {.surface = SaveLoadSurface::LoadingScreen, .audio = SaveLoadAudio::PauseGameplay, .failure = fallback})
+                        .Value();
                 fixture.Finish(request);
                 const auto failed = fixture.session->LoadPresentation(request, fixture.generation).Value();
                 CHECK(failed.state == SaveOperationState::Failed);
@@ -407,7 +406,7 @@ namespace Horo::Runtime {
                     CHECK(failed.audio == SaveLoadAudio::PauseGameplay);
                     CHECK(failed.surface == SaveLoadSurface::LoadingScreen);
                     const auto expected = fallback == SaveLoadFailurePolicy::NoActiveRuntime ? SaveLoadDisposition::NoActiveRuntime
-                                                                                            : SaveLoadDisposition::RecoveryRequired;
+                                                                                             : SaveLoadDisposition::RecoveryRequired;
                     CHECK(failed.disposition == expected);
                 }
             }
@@ -417,11 +416,11 @@ namespace Horo::Runtime {
             Fixture fixture;
             SaveForHandoff(fixture);
             auto handoff = std::make_shared<Handoff>();
-            const auto request = fixture.session
-                                     ->Load(fixture.Operation(2, SaveOperationKind::Load),
-                                            std::make_shared<Source>(fixture.store, fixture.value), handoff,
-                                            {.failure = SaveLoadFailurePolicy::PreserveActiveRuntime})
-                                     .Value();
+            const auto request =
+                fixture.session
+                    ->Load(fixture.Operation(2, SaveOperationKind::Load), std::make_shared<Source>(fixture.store, fixture.value), handoff,
+                           {.failure = SaveLoadFailurePolicy::PreserveActiveRuntime})
+                    .Value();
             AwaitHandoff(fixture, *handoff);
             SECTION("Cancelled before the gate") {
                 REQUIRE(request.RequestCancellation() == SaveCancellationRequestResult::Requested);

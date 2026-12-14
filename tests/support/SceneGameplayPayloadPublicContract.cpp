@@ -4,7 +4,7 @@ namespace Horo::Gameplay {
     struct BehaviorDescriptor;
     class ComponentRegistry;
     struct ComponentDescriptor;
-}
+}  // namespace Horo::Gameplay
 
 namespace {
     template <typename T>

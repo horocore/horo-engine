@@ -1,9 +1,9 @@
 #pragma once
 /** @file InspectorContributionView.h @brief Cached real-owner inspector projection through shared FormKit and editor controls. */
-#include "InspectorContributionPresentation.h"
 #include "Horo/Editor/InspectorBehaviorTarget.h"
 #include "Horo/Extensions/EditorInspectorHost.h"
 #include "Horo/Gameplay/BehaviorTypeId.h"
+#include "InspectorContributionPresentation.h"
 
 #include <cstdint>
 #include <optional>
@@ -16,13 +16,14 @@
 namespace Horo::Gameplay {
     struct BehaviorComponent;
     struct BehaviorDescriptor;
-}
+}  // namespace Horo::Gameplay
 
 namespace Horo::Editor {
     struct EditorGuiContext;
     struct EditorWorkspaceViewModel;
     struct EditorWorkspaceViewCommandData;
     struct InspectorContributionSnapshot;
+
     /** @brief Owner-lane view; host/theme outlive the panel and no provider executes in traversal. */
     class InspectorContributionView final {
     public:
@@ -62,7 +63,8 @@ namespace Horo::Editor {
         /** @brief Copies and validates common actual owner values into a declaration; returns no entry on schema/type mismatch. */
         [[nodiscard]] std::optional<Entry> Capture(const Extensions::EditorInspectorContribution &contribution,
                                                    const Gameplay::BehaviorDescriptor &descriptor,
-                                                   const Gameplay::BehaviorComponent &primary, const InspectorContributionSnapshot &snapshot,
+                                                   const Gameplay::BehaviorComponent &primary,
+                                                   const InspectorContributionSnapshot &snapshot,
                                                    std::span<const SceneSource::SceneObjectId> selection) const;
         /** @brief Validates one actual selected schema and copies exact/mixed scalar values into its admitted primitives. */
         [[nodiscard]] bool CaptureValues(Entry &entry, const Gameplay::BehaviorDescriptor &descriptor,

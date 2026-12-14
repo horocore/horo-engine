@@ -346,7 +346,7 @@ namespace Horo::Audio {
 
     /** @copydoc CoreStereoSpatialRenderer::ProcessSpatial */
     SpatialVoiceResult CoreStereoSpatialRenderer::ProcessSpatial(const AudioResamplerInput input,
-                                                                  const AudioResamplerOutput output) noexcept {
+                                                                 const AudioResamplerOutput output) noexcept {
         SpatialVoiceResult result{.progress = Process(input, output)};
         // Process can reject inert owners before inspecting caller storage. Never clear an unchecked range.
         if (result.progress.status == AudioResamplerStatus::InvalidBuffer ||
@@ -428,9 +428,9 @@ namespace Horo::Audio {
         Result<void> ValidateDebugOutput(const SpatialVoiceDebugSnapshot &snapshot) {
             auto conversion = snapshot.provider.conversion;
             conversion.pitch = snapshot.target.pitch;
-            const auto pitch = AudioResamplerPlan::Prepare(conversion, {2ULL * conversion.channels * conversion.maximumOutputFrames,
-                                                                        2ULL * conversion.channels * sizeof(float),
-                                                                        snapshot.provider.lookAheadFrames});
+            const auto pitch =
+                AudioResamplerPlan::Prepare(conversion, {2ULL * conversion.channels * conversion.maximumOutputFrames,
+                                                         2ULL * conversion.channels * sizeof(float), snapshot.provider.lookAheadFrames});
             if (pitch.HasError())
                 return Result<void>::Failure(pitch.ErrorValue());
             const auto providerLayout = MakeAudioSpeakerLayout(SpatialVoiceDescriptor::Output);
@@ -444,7 +444,7 @@ namespace Horo::Audio {
 
     /** @copydoc ExtractSpatialVoiceDebug */
     Result<SpatialVoiceDebugSnapshot> ExtractSpatialVoiceDebug(const AudioSpatialFrame &frame, const SpatialVoiceDebugRequest &request,
-                                                              const SpatialVoicePlan &plan, const SpatialVoiceDebugSnapshot *previous) {
+                                                               const SpatialVoicePlan &plan, const SpatialVoiceDebugSnapshot *previous) {
         using Evidence = Result<SpatialVoiceDebugSnapshot>;
         if (!ValidDebugFrame(frame, request, previous))
             return Evidence::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));

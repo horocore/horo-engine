@@ -40,20 +40,13 @@ namespace Horo::Prefab {
 
         /** @brief Recognizes only existing precise prefab resource denials as overflow. */
         bool Overflow(const Error &error) noexcept {
-            const std::array descriptors{&PrefabErrors::WorkBudgetExceeded,
-                                         &PrefabErrors::ObjectCountExceeded,
-                                         &PrefabErrors::ComponentCountExceeded,
-                                         &PrefabErrors::PayloadTooLarge,
-                                         &PrefabErrors::ReferenceCountExceeded,
-                                         &PrefabErrors::DependencyClosureCapacityExceeded,
-                                         &PrefabErrors::NestedPlacementCountExceeded,
-                                         &PrefabErrors::HierarchyDepthExceeded,
-                                         &PrefabErrors::CookPayloadTooLarge,
-                                         &PrefabErrors::ExpansionCacheCapacityExceeded,
-                                         &PrefabErrors::EntityAllocationExhausted,
-                                         &PrefabErrors::SpawnDepthExceeded,
-                                         &PrefabErrors::VariantDepthExceeded,
-                                         &PrefabErrors::CompositionDepthExceeded,
+            const std::array descriptors{&PrefabErrors::WorkBudgetExceeded,           &PrefabErrors::ObjectCountExceeded,
+                                         &PrefabErrors::ComponentCountExceeded,       &PrefabErrors::PayloadTooLarge,
+                                         &PrefabErrors::ReferenceCountExceeded,       &PrefabErrors::DependencyClosureCapacityExceeded,
+                                         &PrefabErrors::NestedPlacementCountExceeded, &PrefabErrors::HierarchyDepthExceeded,
+                                         &PrefabErrors::CookPayloadTooLarge,          &PrefabErrors::ExpansionCacheCapacityExceeded,
+                                         &PrefabErrors::EntityAllocationExhausted,    &PrefabErrors::SpawnDepthExceeded,
+                                         &PrefabErrors::VariantDepthExceeded,         &PrefabErrors::CompositionDepthExceeded,
                                          &PrefabErrors::CompositionEdgeLimitExceeded};
             return std::ranges::any_of(descriptors, [&](const auto *descriptor) {
                 return error.domain.Value() == descriptor->domain.Value() && error.code.Value() == descriptor->code.Value();

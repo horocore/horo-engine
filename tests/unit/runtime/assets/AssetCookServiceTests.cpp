@@ -1,6 +1,6 @@
-#include "NativeCacheFiles.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/OperationStore.h"
+#include "NativeCacheFiles.h"
 #include "RecordingImmutableFiles.h"
 #include "assets/AssetCookServiceFixture.h"
 
@@ -274,12 +274,14 @@ TEST_CASE("Cook projects storage cancellation with its original identity and no 
 TEST_CASE("Cooker exceptions retain source navigation without publishing private provider text", "[native][assets][exception]") {
     struct FaultingCooker final : ICookerStrategy {
         bool foreign{};
+
         Result<CookOutputSink> Cook(const CookSourceView &, const CancellationToken &) const override {
             if (foreign)
                 throw 42;
             throw std::runtime_error{"private-cooker-detail"};
         }
     };
+
     TestProject project;
     TempDir cacheDir;
     TempDir cookedDir;
@@ -288,7 +290,9 @@ TEST_CASE("Cooker exceptions retain source navigation without publishing private
     REQUIRE(registry.Publish({TestMeshRecord()}).status == AssetRegistryBuildStatus::Complete);
     const auto target = Target("headless-null");
     auto cooker = std::make_shared<FaultingCooker>();
-    SECTION("foreign exception") { cooker->foreign = true; }
+    SECTION("foreign exception") {
+        cooker->foreign = true;
+    }
     SECTION("standard exception") {}
     CookerCatalog catalog;
     REQUIRE(catalog.Register({"test.exception", Type("core.mesh"), {target}, cooker}).HasValue());

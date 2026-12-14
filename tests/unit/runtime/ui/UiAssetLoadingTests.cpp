@@ -1,6 +1,6 @@
-#include "Horo/Foundation/Sha256.h"
 #include "Horo/Assets/AssetArchive.h"
 #include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Foundation/Sha256.h"
 #include "Horo/Runtime/Ui/UiAssetLoading.h"
 #include "Horo/Runtime/Ui/UiDocumentSerialization.h"
 
@@ -175,8 +175,12 @@ namespace Horo::Runtime::Ui {
                 REQUIRE(changed[required] == 1);
                 changed[required] = 0;
             }
-            SECTION("excessive binding count") { changed[record - 5] = 1; }
-            SECTION("trailing bytes") { changed.push_back(0); }
+            SECTION("excessive binding count") {
+                changed[record - 5] = 1;
+            }
+            SECTION("trailing bytes") {
+                changed.push_back(0);
+            }
             const auto rejected = CookedUiDocument::Decode(changed);
             REQUIRE(rejected.HasError());
             CHECK(rejected.ErrorValue().code.Value() == UiErrors::CookedPayloadMalformed.code.Value());
@@ -190,8 +194,10 @@ namespace Horo::Runtime::Ui {
             const auto ca = UiLocaleTag::Parse("fr-CA").Value();
             const auto de = UiLocaleTag::Parse("de").Value();
             using enum UiLocalizedAssetFallbackPolicy;
-            REQUIRE(builder.AddLocalizedAsset(UiLocalizedAssetReference::Create(type, UseNeutral, {{ca, Asset(6)}, {fr, Asset(7)}},
-                                                                                 Asset(8)).Value()).HasValue());
+            REQUIRE(builder
+                        .AddLocalizedAsset(
+                            UiLocalizedAssetReference::Create(type, UseNeutral, {{ca, Asset(6)}, {fr, Asset(7)}}, Asset(8)).Value())
+                        .HasValue());
             REQUIRE(builder.AddLocalizedAsset(UiLocalizedAssetReference::Create(type, Omit, {{ca, Asset(6)}}).Value()).HasValue());
             REQUIRE(builder.AddLocalizedAsset(UiLocalizedAssetReference::Create(type, Required, {{fr, Asset(9)}}).Value()).HasValue());
 
@@ -200,7 +206,8 @@ namespace Horo::Runtime::Ui {
             for (const auto &dependency : cooked.Dependencies())
                 if (dependency.asset != Asset(6))
                     assets.push_back({dependency, std::make_shared<const std::vector<std::uint8_t>>(1, 42)});
-            auto created = UiRuntimeInstance::Create(std::move(cooked), {UiOwnershipGeneration::Create(1).Value(), 1, 1}, std::move(assets));
+            auto created =
+                UiRuntimeInstance::Create(std::move(cooked), {UiOwnershipGeneration::Create(1).Value(), 1, 1}, std::move(assets));
             REQUIRE(created.HasValue());
             auto instance = std::move(created).Value();
             std::array<std::optional<Assets::AssetId>, 3> slots{Asset(1), Asset(2), Asset(3)};
@@ -287,8 +294,8 @@ namespace Horo::Runtime::Ui {
             const auto texture = Type("core.texture");
             const auto cooked = CookedUiDocument::Cook(LocalizedDocument("fr")).Value();
             const auto bytes = cooked.Payload();
-            const std::array chunks{Assets::AssetChunkDefinition{.id = Assets::AssetChunkId::Parse("ui").Value(),
-                                                                 .assets = {root, variant, neutral}}};
+            const std::array chunks{
+                Assets::AssetChunkDefinition{.id = Assets::AssetChunkId::Parse("ui").Value(), .assets = {root, variant, neutral}}};
             const auto plan = Assets::AssetChunkPlan::Create(chunks);
             REQUIRE(plan.HasValue());
             const std::array artifacts{Assets::AssetArchiveInput{root, Artifact(root, rootType, {bytes.begin(), bytes.end()})},
@@ -356,13 +363,14 @@ namespace Horo::Runtime::Ui {
             Assets::AssetRegistry registry;
             REQUIRE(registry.Publish({Record(root, rootType), Record(dependency, Type("core.texture"))}).status ==
                     Assets::AssetRegistryBuildStatus::Complete);
-            const std::array chunks{Assets::AssetChunkDefinition{.id = Assets::AssetChunkId::Parse("ui").Value(),
-                                                                 .assets = {root, dependency}}};
+            const std::array chunks{
+                Assets::AssetChunkDefinition{.id = Assets::AssetChunkId::Parse("ui").Value(), .assets = {root, dependency}}};
             const auto plan = Assets::AssetChunkPlan::Create(chunks);
             REQUIRE(plan.HasValue());
-            const std::array artifacts{
-                Assets::AssetArchiveInput{root, Artifact(root, rootType, {cooked.Value().Payload().begin(), cooked.Value().Payload().end()})},
-                Assets::AssetArchiveInput{dependency, Artifact(dependency, Type("core.texture"), {9, 8, 7})}};
+            const std::array artifacts{Assets::AssetArchiveInput{root, Artifact(root, rootType,
+                                                                                {cooked.Value().Payload().begin(),
+                                                                                 cooked.Value().Payload().end()})},
+                                       Assets::AssetArchiveInput{dependency, Artifact(dependency, Type("core.texture"), {9, 8, 7})}};
             const auto archive = Assets::BuildAssetArchive(plan.Value(), Target(), artifacts);
             REQUIRE(archive.HasValue());
             const auto provider = Assets::AssetArchiveProvider::Open(archive.Value(), Target());
@@ -565,15 +573,24 @@ namespace Horo::Runtime::Ui {
                     Assets::AssetRegistryBuildStatus::Complete);
             BlockingProvider provider{Artifact(root, type, {cooked.Value().Payload().begin(), cooked.Value().Payload().end()})};
             provider.holdUntilReleased = true;
-            SECTION("root read") { provider.blocked = root; }
-            SECTION("dependency read") { provider.blocked = dependency; }
+            SECTION("root read") {
+                provider.blocked = root;
+            }
+            SECTION("dependency read") {
+                provider.blocked = dependency;
+            }
             JobSystem jobs{JobSystemConfig{1, 8}};
             Assets::AssetLoadService assetLoads{jobs, provider};
             UiRuntimeAssetLoadService loader{registry, assetLoads, {.maximumOutstanding = 1}};
+
             struct ReleaseOnExit {
                 BlockingProvider &provider;
-                ~ReleaseOnExit() { provider.release.store(true); }
+
+                ~ReleaseOnExit() {
+                    provider.release.store(true);
+                }
             } guard{provider};
+
             auto first = loader.LoadAsync(Request(root, type)).Value();
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
             while (!provider.entered.load() && std::chrono::steady_clock::now() < deadline) {

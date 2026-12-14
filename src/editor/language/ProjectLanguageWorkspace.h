@@ -17,7 +17,7 @@ namespace Horo {
 namespace Horo::Editor {
     class SourceDocumentService;
     class SourceFileOpenService;
-}
+}  // namespace Horo::Editor
 
 namespace Horo::Editor::Language {
     /** @brief Host-approved launch configuration and case-insensitive path suffix routing. */

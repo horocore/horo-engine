@@ -1,5 +1,5 @@
-#include "MixerTestFixture.h"
 #include "Horo/Audio/SidechainDuckNode.h"
+#include "MixerTestFixture.h"
 
 using namespace Horo::Tests::MixerFixture;
 
@@ -57,8 +57,7 @@ namespace {
     public:
         Result<MixerDSPStrategy> Create(const MixerEffectDescriptor &effect, const AudioProcessingFormat &format) override {
             if (effect.id == IdOf<AudioEffectId>(23))
-                return Result<MixerDSPStrategy>::Success(
-                    {std::make_unique<DelayedTap>(format, fault, true), 32, IdOf<AudioBusId>(5)});
+                return Result<MixerDSPStrategy>::Success({std::make_unique<DelayedTap>(format, fault, true), 32, IdOf<AudioBusId>(5)});
             if (effect.id == IdOf<AudioEffectId>(22)) {
                 const SidechainDuckSettings settings{-6.0F, 6.0206F, 0.0F, 0.0F};
                 return Result<MixerDSPStrategy>::Success(
@@ -66,6 +65,7 @@ namespace {
             }
             return Result<MixerDSPStrategy>::Success({std::make_unique<DelayedTap>(format, fault), 24, std::nullopt, 73});
         }
+
         bool fault{};
     };
 }  // namespace
@@ -207,7 +207,9 @@ TEST_CASE("A detector's final arrival can start another insert tail before natur
     auto asset = Asset();
     bool bypass{};
     SECTION("active keyed insert") {}
-    SECTION("dry bypass ignores the detector") { bypass = true; }
+    SECTION("dry bypass ignores the detector") {
+        bypass = true;
+    }
     asset.buses[4].effects.push_back({IdOf<AudioEffectId>(20), MixerEffectKind::Gain, false, MixerGainEffectParameters{}});
     asset.buses[1].effects.push_back({IdOf<AudioEffectId>(23), MixerEffectKind::Gain, bypass, MixerGainEffectParameters{}});
     DelayFactory factory;

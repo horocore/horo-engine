@@ -19,13 +19,13 @@ namespace {
         const auto gain = IdOf<GeneratorNodeId>(2);
         const auto scale = IdOf<GeneratorNodeId>(3);
         const std::array nodes{GeneratorNode{shape, GeneratorShape{Gate, {0, 0, 1, 0}}},
-                               GeneratorNode{gain, GeneratorParameter{Gain, 0, 1, 0}},
-                               GeneratorNode{scale, GeneratorScale{}}};
+                               GeneratorNode{gain, GeneratorParameter{Gain, 0, 1, 0}}, GeneratorNode{scale, GeneratorScale{}}};
         const std::array links{GeneratorLink{IdOf<GeneratorLinkId>(1), shape, scale, 0},
                                GeneratorLink{IdOf<GeneratorLinkId>(2), gain, scale, 1}};
         const std::array outputs{scale, scale};
         return CompiledSoundGenerator::Compile({GeneratorAssetId::Create(AssetKey).Value(), 9, 1, nodes, links, outputs},
-                                                {1, AudioSpeakerPreset::Stereo, 48'000, 16}).Value();
+                                               {1, AudioSpeakerPreset::Stereo, 48'000, 16})
+            .Value();
     }
 }  // namespace
 
@@ -64,15 +64,33 @@ TEST_CASE("Generator frontend rejects unbound out-of-range and conflicting targe
     auto request = Request;
     auto values = Controls;
     auto target = Target;
-    SECTION("foreign asset") { request.asset = {}; }
-    SECTION("stale revision") { ++request.revision; }
-    SECTION("missing request") { request.requestId = 0; }
-    SECTION("duplicate") { values[1] = values[0]; }
-    SECTION("unknown parameter") { values[0].target = IdOf<AudioParameterId>(13); }
-    SECTION("gate smoothing") { values[1].rampFrames = 2; }
-    SECTION("invalid gate") { values[1].value = 0.1F; }
-    SECTION("invalid gain") { values[0].value = 2; }
-    SECTION("missing exact clock") { target.clockGeneration = 0; }
+    SECTION("foreign asset") {
+        request.asset = {};
+    }
+    SECTION("stale revision") {
+        ++request.revision;
+    }
+    SECTION("missing request") {
+        request.requestId = 0;
+    }
+    SECTION("duplicate") {
+        values[1] = values[0];
+    }
+    SECTION("unknown parameter") {
+        values[0].target = IdOf<AudioParameterId>(13);
+    }
+    SECTION("gate smoothing") {
+        values[1].rampFrames = 2;
+    }
+    SECTION("invalid gate") {
+        values[1].value = 0.1F;
+    }
+    SECTION("invalid gain") {
+        values[0].value = 2;
+    }
+    SECTION("missing exact clock") {
+        target.clockGeneration = 0;
+    }
     ScheduledAudioCommandBatch batch;
     batch.commandCount = 9;
     REQUIRE_FALSE(AudioFrontend::PrepareGeneratorBatch(Program(), Scope, request, values, target, batch));
@@ -88,12 +106,24 @@ TEST_CASE("Generator callback validates every operation and rejects clock change
     auto clock = Clock;
     auto invalid = batch;
     auto &last = std::get<AudioGeneratorCommand>(invalid.commands[1].payload);
-    SECTION("new device clock") { ++clock.generation; }
-    SECTION("later boundary") { ++clock.sampleFrame; }
-    SECTION("foreign scope") { ++invalid.commands[1].scope.scene.generation; }
-    SECTION("mixed occurrences") { ++last.request.requestId; }
-    SECTION("changed pin") { last.instruction = 2; }
-    SECTION("corrupt value") { last.control.value = 2; }
+    SECTION("new device clock") {
+        ++clock.generation;
+    }
+    SECTION("later boundary") {
+        ++clock.sampleFrame;
+    }
+    SECTION("foreign scope") {
+        ++invalid.commands[1].scope.scene.generation;
+    }
+    SECTION("mixed occurrences") {
+        ++last.request.requestId;
+    }
+    SECTION("changed pin") {
+        last.instruction = 2;
+    }
+    SECTION("corrupt value") {
+        last.control.value = 2;
+    }
     const auto rejected = pool.ApplyBatch(Scope, clock, invalid);
     REQUIRE(rejected.status == GeneratorVoiceStatus::InvalidBlock);
     REQUIRE(rejected.request == Request);

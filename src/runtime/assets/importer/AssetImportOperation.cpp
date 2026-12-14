@@ -4,7 +4,6 @@
 
 #include "Horo/Assets/AssetImportOperation.h"
 
-#include <AssetErrors.h>
 #include "AssetImportFileFacts.h"
 #include "Horo/Assets/AssetImportMetadata.h"
 #include "Horo/Foundation/JobSystem.h"
@@ -12,6 +11,7 @@
 #include "Horo/Foundation/Paths.h"
 #include "Horo/Foundation/TransparentString.h"
 
+#include <AssetErrors.h>
 #include <algorithm>
 #include <cstdint>
 #include <limits>
@@ -100,16 +100,17 @@ namespace Horo::Assets {
         /** @brief Keep the provider failure intact while exposing one compact summary for the import queue. */
         void RecordPreparationFailure(AssetImportItem &item, Error error) {
             const auto line = error.diagnostics.empty() ? 0U : error.diagnostics.front().location.line;
-            item.diagnostics.push_back({.severity = ImportDiagnostic::Severity::Error,
-                                        .code = error.code.Value(),
-                                        .message = error.message,
-                                        .line = line && line <= std::numeric_limits<int>::max()
-                                                    ? std::optional{static_cast<int>(line)} : std::nullopt});
+            item.diagnostics.push_back(
+                {.severity = ImportDiagnostic::Severity::Error,
+                 .code = error.code.Value(),
+                 .message = error.message,
+                 .line = line && line <= std::numeric_limits<int>::max() ? std::optional{static_cast<int>(line)} : std::nullopt});
             item.preparationError = std::make_shared<const Error>(std::move(error));
         }
 
         void AppendMissingImporterDiagnostic(AssetImportItem &item) {
-            RecordPreparationFailure(item, MakeError(ImportErrors::NoImporter, "No importer registered for extension ." + item.sourceExtension));
+            RecordPreparationFailure(item,
+                                     MakeError(ImportErrors::NoImporter, "No importer registered for extension ." + item.sourceExtension));
             LOG_ERROR("editor.asset_import", "No importer for .%s — %s", item.sourceExtension.c_str(), item.displayName.c_str());
         }
 
@@ -268,8 +269,7 @@ namespace Horo::Assets {
 
         [[nodiscard]] Result<AssetImportSnapshot> RecordImportFailureLocked(AssetImportSnapshot &snapshot, std::uint64_t &revision,
                                                                             const PendingImport &pending, const std::size_t index,
-                                                                            const Error &error,
-                                                                            const ImportFailureDisposition disposition,
+                                                                            const Error &error, const ImportFailureDisposition disposition,
                                                                             const CancellationToken &cancellation) {
             if (auto check = CheckAttempt(snapshot, revision, pending, index, cancellation); check.HasError())
                 return Result<AssetImportSnapshot>::Failure(std::move(check).ErrorValue());
@@ -280,9 +280,9 @@ namespace Horo::Assets {
             return Result<AssetImportSnapshot>::Success(snapshot);
         }
 
-        [[nodiscard]] Result<void> StageSourceLocked(AssetImportSnapshot &snapshot, std::uint64_t &revision,
-                                                     const PendingImport &pending, const std::size_t index,
-                                                     const std::span<const std::uint8_t> fileBytes, const CancellationToken &cancellation) {
+        [[nodiscard]] Result<void> StageSourceLocked(AssetImportSnapshot &snapshot, std::uint64_t &revision, const PendingImport &pending,
+                                                     const std::size_t index, const std::span<const std::uint8_t> fileBytes,
+                                                     const CancellationToken &cancellation) {
             if (auto check = CheckAttempt(snapshot, revision, pending, index, cancellation); check.HasError())
                 return Result<void>::Failure(std::move(check).ErrorValue());
             auto &item = snapshot.items[index];
@@ -294,8 +294,8 @@ namespace Horo::Assets {
         }
 
         [[nodiscard]] Result<AssetImportSnapshot> FinalizeImportLocked(AssetImportSnapshot &snapshot, std::uint64_t &revision,
-                                                                       const PendingImport &pending,
-                                                                       const std::size_t index, Result<PreparedAssetImport> result,
+                                                                       const PendingImport &pending, const std::size_t index,
+                                                                       Result<PreparedAssetImport> result,
                                                                        const CancellationToken &cancellation) {
             if (auto check = CheckAttempt(snapshot, revision, pending, index, cancellation); check.HasError())
                 return Result<AssetImportSnapshot>::Failure(std::move(check).ErrorValue());
@@ -406,7 +406,9 @@ namespace Horo::Assets {
                                              ImportFailureDisposition::Settings, cancellation);
         }
 
-        ProgressContext progressContext{.operation = this, .operationId = pending.operationId, .itemIndex = index,
+        ProgressContext progressContext{.operation = this,
+                                        .operationId = pending.operationId,
+                                        .itemIndex = index,
                                         .preparationRevision = pending.preparationRevision};
 
         AssetImportInput input{
@@ -456,9 +458,8 @@ namespace Horo::Assets {
     }
 
     /** @copydoc AssetImportOperation::ReportProgress */
-    void AssetImportOperation::ReportProgress(const ProgressContext &progress,
-                                              const std::uint64_t completedUnits, const std::uint64_t totalUnits,
-                                              const std::string_view message) {
+    void AssetImportOperation::ReportProgress(const ProgressContext &progress, const std::uint64_t completedUnits,
+                                              const std::uint64_t totalUnits, const std::string_view message) {
         if (totalUnits == 0 || completedUnits > totalUnits || message.size() > 4096)
             return;
 

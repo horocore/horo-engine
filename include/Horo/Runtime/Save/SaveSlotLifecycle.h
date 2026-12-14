@@ -160,7 +160,7 @@ namespace Horo::Runtime {
     /** @brief Independently owned verified archive and lineage from one exact slot selection. */
     struct SaveSlotVerifiedExport final {
         SaveSlotCatalogEntry entry;             /**< Exact source publication selected by the catalog. */
-        ImmutableSaveArchive archive;          /**< Immutable complete bytes verified against the selection. */
+        ImmutableSaveArchive archive;           /**< Immutable complete bytes verified against the selection. */
         std::optional<SlotGenerationId> parent; /**< Parent generation from the verified archive header. */
     };
 
@@ -213,7 +213,7 @@ namespace Horo::Runtime {
          * @details Uses the existing Export capability and host verification policy. Does not change local storage.
          */
         [[nodiscard]] Result<SaveSlotVerifiedExport> ExportVerified(const SaveSlotLifecycleTarget &target, std::size_t maximumBytes,
-                                                                   const CancellationToken &cancellation = {});
+                                                                    const CancellationToken &cancellation = {});
         /** @brief Imports a verified source slot within the destination's product, environment and profile.
          * @param request Standard Import command with immutable staged bytes and exact destination consent.
          * @param requiredSourceSlot Slot from the authorized source address.
@@ -229,15 +229,14 @@ namespace Horo::Runtime {
          * @details Requires CloudSync capability. A different persisted provider/account scope must be explicitly rebound.
          */
         [[nodiscard]] Result<SaveCloudRevisionSnapshot> ReadCloudRevision(const SaveNamespaceAccessRequest &access,
-                                                                         const SaveCloudMetadataScope &scope) const;
+                                                                          const SaveCloudMetadataScope &scope) const;
         /** @brief Atomically persists the candidate sidecar under exact catalog and previous sidecar consent.
          * @param access Exact local binding. @param expected Current pair captured by ReadCloudRevision.
          * @param candidate Validated same-index successor, or the same pair for idempotent confirmation.
          * @return Durable success, no-write stale rejection, or typed storage failure including commit outcome unknown.
          * @details Requires CloudSync capability and publishes through the existing selection manifest.
          */
-        [[nodiscard]] Result<void> PublishCloudRevision(const SaveNamespaceAccessRequest &access,
-                                                        const SaveCloudRevisionSnapshot &expected,
+        [[nodiscard]] Result<void> PublishCloudRevision(const SaveNamespaceAccessRequest &access, const SaveCloudRevisionSnapshot &expected,
                                                         const SaveCloudRevisionSnapshot &candidate);
 
         /** @brief Applies a verified cloud descendant with its original generation and bytes.
@@ -248,19 +247,21 @@ namespace Horo::Runtime {
          * @param cancellation Observed before the atomic catalog visibility gate.
          * @return Durable result or typed conflict, validation or storage failure.
          */
-        [[nodiscard]] Result<SaveSlotLifecycleResult> ApplyCloudDescendant(
-            const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &expected,
-            SaveCloudObjectRef object, const ImmutableSaveArchive &archive, const CancellationToken &cancellation = {});
+        [[nodiscard]] Result<SaveSlotLifecycleResult> ApplyCloudDescendant(const SaveSlotLifecycleTarget &target,
+                                                                           const SaveCloudRevisionSnapshot &expected,
+                                                                           SaveCloudObjectRef object, const ImmutableSaveArchive &archive,
+                                                                           const CancellationToken &cancellation = {});
         /** @brief Applies a descendant through complete intermediate archives, nearest the remote head first.
          * @param target Existing slot and binding. @param expected Pair selected before transfer.
          * @param object Exact cloud key and revision. @param archive Selected remote archive.
          * @param cancellation Observed before publication. @param ancestors Intermediate archives excluding both selected heads.
          * @return Durable result or a typed conflict, validation or storage failure.
          */
-        [[nodiscard]] Result<SaveSlotLifecycleResult> ApplyCloudDescendant(
-            const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &expected, SaveCloudObjectRef object,
-            const ImmutableSaveArchive &archive, const CancellationToken &cancellation,
-            std::span<const ImmutableSaveArchive> ancestors);
+        [[nodiscard]] Result<SaveSlotLifecycleResult> ApplyCloudDescendant(const SaveSlotLifecycleTarget &target,
+                                                                           const SaveCloudRevisionSnapshot &expected,
+                                                                           SaveCloudObjectRef object, const ImmutableSaveArchive &archive,
+                                                                           const CancellationToken &cancellation,
+                                                                           std::span<const ImmutableSaveArchive> ancestors);
 
         /** @brief Inspects exact local and remote archives without publishing or retiring either one.
          * @param target Existing selected local slot and binding. @param expected Pair selected before transfer.
@@ -268,18 +269,21 @@ namespace Horo::Runtime {
          * @param cancellation Observed before and after validation.
          * @return A bounded, display-safe comparison or typed validation, scope or storage failure.
          */
-        [[nodiscard]] Result<SaveCloudConflictSnapshot> InspectCloudDownload(
-            const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &expected,
-            const ImmutableSaveArchive &archive, const CancellationToken &cancellation = {}) const;
+        [[nodiscard]] Result<SaveCloudConflictSnapshot> InspectCloudDownload(const SaveSlotLifecycleTarget &target,
+                                                                             const SaveCloudRevisionSnapshot &expected,
+                                                                             const ImmutableSaveArchive &archive,
+                                                                             const CancellationToken &cancellation = {}) const;
         /** @brief Inspects a download with a bounded sequence of intermediate ancestors.
          * @param target Existing slot and binding. @param expected Pair selected before transfer.
          * @param archive Selected remote archive. @param cancellation Observed during validation.
          * @param ancestors Intermediate archives, nearest the remote head first, within the archive byte budget.
          * @return A display-safe comparison or typed rejection.
          */
-        [[nodiscard]] Result<SaveCloudConflictSnapshot> InspectCloudDownload(
-            const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &expected, const ImmutableSaveArchive &archive,
-            const CancellationToken &cancellation, std::span<const ImmutableSaveArchive> ancestors) const;
+        [[nodiscard]] Result<SaveCloudConflictSnapshot> InspectCloudDownload(const SaveSlotLifecycleTarget &target,
+                                                                             const SaveCloudRevisionSnapshot &expected,
+                                                                             const ImmutableSaveArchive &archive,
+                                                                             const CancellationToken &cancellation,
+                                                                             std::span<const ImmutableSaveArchive> ancestors) const;
         /** @brief Exports a verified independent snapshot to a host-admitted contained destination capability.
          * @param request Export command with exact source consent. @param destination Approved export storage; outlives this call.
          * @param slot Opaque external destination identity. @param cancellation Observed before external atomic replacement.
@@ -373,12 +377,14 @@ namespace Horo::Runtime {
         /** @brief Creates journal-owned candidate bytes and crosses the non-cancellable selection gate. */
         [[nodiscard]] Result<void> PublishPrepared(const std::optional<SaveStorageWrite> &prepared, std::span<const std::byte> catalog,
                                                    const CancellationToken &cancellation) const;
+
         /** @brief Caller-owned capture state used only by the bounded export path. */
         struct ArchiveTransfer final {
             std::size_t maximumBytes;
             std::optional<SlotGenerationId> parent;
             std::optional<SaveGameSlotId> sourceSlot;
         };
+
         /** @brief Executes a command with optional archive transfer constraints under the existing lifecycle authority. */
         [[nodiscard]] Result<SaveSlotLifecycleResult> ExecuteWithCapture(const SaveSlotLifecycleRequest &request,
                                                                          const CancellationToken &cancellation, ArchiveTransfer *capture);
@@ -393,9 +399,11 @@ namespace Horo::Runtime {
             SaveCloudObjectRef object, const ImmutableSaveArchive &archive, const CancellationToken &cancellation,
             std::span<const ImmutableSaveArchive> ancestors);
         /** @brief Reads and compares two exact archives while the local catalog lease remains held. */
-        [[nodiscard]] Result<SaveCloudConflictSnapshot> InspectCloudDownloadLocked(
-            const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &current, const ImmutableSaveArchive &archive,
-            const CancellationToken &cancellation, std::span<const ImmutableSaveArchive> ancestors) const;
+        [[nodiscard]] Result<SaveCloudConflictSnapshot> InspectCloudDownloadLocked(const SaveSlotLifecycleTarget &target,
+                                                                                   const SaveCloudRevisionSnapshot &current,
+                                                                                   const ImmutableSaveArchive &archive,
+                                                                                   const CancellationToken &cancellation,
+                                                                                   std::span<const ImmutableSaveArchive> ancestors) const;
         /** @brief Reads the selected archive and matches it to its trusted local catalog entry. */
         [[nodiscard]] Result<SaveCloudPublicationHead> ReadCloudPublication(const SaveSlotCatalogEntry &entry) const;
         /** @brief Validates exact selected or retained consent before any metadata mutation. */

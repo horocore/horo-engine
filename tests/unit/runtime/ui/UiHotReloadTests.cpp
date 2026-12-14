@@ -230,7 +230,8 @@ namespace Horo::Runtime::Ui::ReloadTests {
             CHECK_FALSE(publisher.InputEligible(current.id, receipt.view));
         }
 
-        TEST_CASE("World presentation withdrawal cancels capture before a later receipt restores the plane", "[runtime_ui][reload][world]") {
+        TEST_CASE("World presentation withdrawal cancels capture before a later receipt restores the plane",
+                  "[runtime_ui][reload][world]") {
             auto allocator = std::move(UiElementSlotAllocator::Create(Owner())).Value();
             const LayerOptions layer{.renderMode = UiRenderMode::WorldSpace};
             auto publisher = std::move(UiHotReload::Create(Generation(allocator, 1, 32, false, 0, 0, 3, layer), {})).Value();
@@ -256,9 +257,17 @@ namespace Horo::Runtime::Ui::ReloadTests {
             }
             REQUIRE(publisher.ApplyPresentation(canvas.id, receipt).Value());
             CHECK(publisher.InputEligible(canvas.id, receipt.view));
-            const UiEventRoute route{canvas.tree.Instance(), canvas.tree.Canvas(), canvas.tree.SourceDocument(), canvas.tree.Revision(),
-                                     receipt.interactionRevision, canvas.controls.front().control.Element(), {}};
-            const UiPointerCaptureRequest request{{Owner(), 7, 1}, UiPointerId::Create(1).Value(), UiPointerButton::Primary, receipt.view,
+            const UiEventRoute route{canvas.tree.Instance(),
+                                     canvas.tree.Canvas(),
+                                     canvas.tree.SourceDocument(),
+                                     canvas.tree.Revision(),
+                                     receipt.interactionRevision,
+                                     canvas.controls.front().control.Element(),
+                                     {}};
+            const UiPointerCaptureRequest request{{Owner(), 7, 1},
+                                                  UiPointerId::Create(1).Value(),
+                                                  UiPointerButton::Primary,
+                                                  receipt.view,
                                                   route};
             auto acquired = canvas.captures->Capture(request, canvas.tree, tracker);
             REQUIRE(acquired.HasValue());

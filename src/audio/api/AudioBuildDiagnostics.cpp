@@ -38,8 +38,8 @@ namespace Horo::Audio {
         /** @brief Copy navigable evidence while leaving build session, retention and dispatch ownership with the host. */
         void Add(AudioBuildReport &report, const AudioBuildInput &input, const FindingSpec &spec, const Error &error, std::string reason) {
             Diagnostic diagnostic{DiagnosticCode{spec.code}, DiagnosticSeverity::Error,
-                                  "Sound " + input.object.Asset().ToString() + " " + reason + " " + spec.suggestion,
-                                  input.location, spec.path};
+                                  "Sound " + input.object.Asset().ToString() + " " + reason + " " + spec.suggestion, input.location,
+                                  spec.path};
             report.findings.push_back({input.object, std::move(diagnostic), error.code,
                                        ClassifyAudioFailure(error, AudioFailureOrigin::RequestOrCandidate), spec.repair});
         }
@@ -85,9 +85,9 @@ namespace Horo::Audio {
             // The media contract caps frames at 2^40 and channels at 64 before this multiplication.
             report.decodedBytes = decoded.frameCount * frameBytes;
             if (input.definition.source.kind == AudioSoundReferenceKind::Clip && *report.decodedBytes > target.maximumResidentBytes) {
-                const auto error = AudioErrors::BudgetFailure(AudioErrors::MemoryBudgetExceeded,
-                                                              DiagnosticCode{"audio.budget.resident_bytes"}, *report.decodedBytes,
-                                                              target.maximumResidentBytes);
+                const auto error =
+                    AudioErrors::BudgetFailure(AudioErrors::MemoryBudgetExceeded, DiagnosticCode{"audio.budget.resident_bytes"},
+                                               *report.decodedBytes, target.maximumResidentBytes);
                 Add(report, input, Memory, error, "exceeds the resident PCM budget in bytes. " + error.diagnostics.front().message);
             }
         }
@@ -95,7 +95,7 @@ namespace Horo::Audio {
 
     /** @copydoc DiagnoseAudioBuild */
     Result<AudioBuildReport> DiagnoseAudioBuild(const AudioBuildInput &input, const AudioBuildSource &source,
-                                                 const AudioBuildTarget &target) {
+                                                const AudioBuildTarget &target) {
         if (!input.object.IsValid())
             return Result<AudioBuildReport>::Failure(MakeError(AudioErrors::IdentityInvalid));
         AudioBuildReport report;

@@ -70,8 +70,9 @@ namespace Horo::Editor {
             return ModalFrameResult::None();
 
         bool valid = false;
-        Ui::ModalBodyStack(shell, {.id = "##WorldLayerDraft", .padding = {Theme::Layout::CardPad, Theme::Layout::CardPad}},
-                           [&] { valid = DrawName(); });
+        Ui::ModalBodyStack(shell, {.id = "##WorldLayerDraft", .padding = {Theme::Layout::CardPad, Theme::Layout::CardPad}}, [&] {
+            valid = DrawName();
+        });
         shell.BeginFooter({Theme::Layout::CardPad, Theme::Layout::CardPad});
         if (const auto &cancel = CreateWorldLayerModal::kTextScope.Text(context_.localization, "cancel");
             Ui::Button({.label = cancel.c_str(), .variant = Ui::ButtonVariant::Secondary, .font = fonts.sans})) {

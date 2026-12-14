@@ -9,6 +9,7 @@ namespace Horo::Runtime::Ui {
     /** @brief One preallocated frame-owned slot guarded by an explicit immutable lease count. */
     struct UiRenderSnapshot::Storage {
         using ReleaseSource = void (*)(const Storage &) noexcept;
+
         /** @brief Releases an acquired slot unless publication commits it to a snapshot. */
         class PublishLease final {
         public:

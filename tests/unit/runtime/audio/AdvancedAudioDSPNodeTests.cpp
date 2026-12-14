@@ -57,7 +57,9 @@ namespace Horo::Audio {
                     REQUIRE(effect.Run(frames) == remaining);
                 }
                 REQUIRE(effect.Run() == 0);
-                REQUIRE(std::ranges::all_of(effect.output, [](float sample) { return sample == 0.0F; }));
+                REQUIRE(std::ranges::all_of(effect.output, [](float sample) {
+                    return sample == 0.0F;
+                }));
             }
         }
 
@@ -98,7 +100,9 @@ namespace Horo::Audio {
             effect.node.Reset();
             effect.input.fill(0.0F);
             REQUIRE(effect.Run() == 0);
-            REQUIRE(std::ranges::all_of(effect.output, [](float sample) { return sample == 0.0F; }));
+            REQUIRE(std::ranges::all_of(effect.output, [](float sample) {
+                return sample == 0.0F;
+            }));
         }
 
         TEST_CASE("Distortion soft clips extreme samples without state or latency", "[audio][dsp][advanced]") {
@@ -124,7 +128,9 @@ namespace Horo::Audio {
                 const auto deadline = chorus ? 1'248U : 180U;
                 REQUIRE(effect.node.Descriptor().tailFrames == deadline);
                 REQUIRE(effect.node.Descriptor().memory.stateBytes == 2 * deadline * sizeof(double));
-                const auto signal = [](double position) { return position < 0.0 ? 0.0 : std::cos(position * 0.0625); };
+                const auto signal = [](double position) {
+                    return position < 0.0 ? 0.0 : std::cos(position * 0.0625);
+                };
                 const auto reference = [&](double position) {
                     const double index = std::floor(position);
                     return std::lerp(signal(index), signal(index + 1.0), position - index);
@@ -154,7 +160,9 @@ namespace Horo::Audio {
                     REQUIRE(effect.Run(frames) == remaining);
                 }
                 REQUIRE(effect.Run() == 0);
-                REQUIRE(std::ranges::all_of(effect.output, [](float sample) { return sample == 0.0F; }));
+                REQUIRE(std::ranges::all_of(effect.output, [](float sample) {
+                    return sample == 0.0F;
+                }));
             }
         }
 
@@ -164,7 +172,9 @@ namespace Horo::Audio {
             const auto deadline = effect.node.Descriptor().tailFrames;
             REQUIRE(deadline > 1);
             REQUIRE(effect.Run(2) == deadline - 1);
-            const auto coefficient = [](double hz) { return std::tan(std::numbers::pi * (hz / 48'000.0 - 0.25)); };
+            const auto coefficient = [](double hz) {
+                return std::tan(std::numbers::pi * (hz / 48'000.0 - 0.25));
+            };
             const double lower = coefficient(500.0);
             const double upper = coefficient(6'000.0);
             const double first = (lower + upper) * 0.5;
@@ -180,7 +190,9 @@ namespace Horo::Audio {
                 REQUIRE(effect.Run(frames) == remaining);
             }
             REQUIRE(effect.Run() == 0);
-            REQUIRE(std::ranges::all_of(effect.output, [](float sample) { return sample == 0.0F; }));
+            REQUIRE(std::ranges::all_of(effect.output, [](float sample) {
+                return sample == 0.0F;
+            }));
             effect.node.Reset();
             effect.input[0] = 1.0F;
             REQUIRE(effect.Run(2) == deadline - 1);
@@ -189,12 +201,15 @@ namespace Horo::Audio {
 
         TEST_CASE("Advanced effects reject invalid controls and unbounded timing before activation", "[audio][dsp][advanced]") {
             const AudioProcessingFormat format{48'000, MakeAudioSpeakerLayout(AudioSpeakerPreset::Mono)};
-            const std::array<AdvancedAudioDSPSettings, 9> invalid{
-                ParametricEQSettings{24'000, 1.0F, 0.0F}, ParametricEQSettings{440, 0.0F, 0.0F},
-                ExpanderSettings{.ratio = std::numeric_limits<float>::quiet_NaN()}, FeedbackDelaySettings{0, 0.5F, 1.0F},
-                FeedbackDelaySettings{96'000, 0.95F, 1.0F}, ModulatedDelaySettings{.rateHz = 0.0F}, DistortionSettings{.mix = -0.5F},
-                PhaserSettings{.minimumHz = 3'000.0F, .maximumHz = 500.0F},
-                ModulatedDelaySettings{.kind = static_cast<ModulatedDelayKind>(9)}};
+            const std::array<AdvancedAudioDSPSettings, 9> invalid{ParametricEQSettings{24'000, 1.0F, 0.0F},
+                                                                  ParametricEQSettings{440, 0.0F, 0.0F},
+                                                                  ExpanderSettings{.ratio = std::numeric_limits<float>::quiet_NaN()},
+                                                                  FeedbackDelaySettings{0, 0.5F, 1.0F},
+                                                                  FeedbackDelaySettings{96'000, 0.95F, 1.0F},
+                                                                  ModulatedDelaySettings{.rateHz = 0.0F},
+                                                                  DistortionSettings{.mix = -0.5F},
+                                                                  PhaserSettings{.minimumHz = 3'000.0F, .maximumHz = 500.0F},
+                                                                  ModulatedDelaySettings{.kind = static_cast<ModulatedDelayKind>(9)}};
             for (const auto &settings : invalid) {
                 AdvancedAudioDSPNode node(format, settings);
                 REQUIRE(ValidateAudioDSPNodeDescriptor(node.Descriptor()).HasError());
@@ -202,9 +217,13 @@ namespace Horo::Audio {
         }
 
         TEST_CASE("Advanced effects enforce callback memory, alias and sample fault boundaries", "[audio][dsp][advanced]") {
-            const std::array<AdvancedAudioDSPSettings, 7> settings{
-                ParametricEQSettings{1'000, 0.5F, 6.0F}, ExpanderSettings{}, FeedbackDelaySettings{7, 0.2F, 0.6F},
-                DistortionSettings{}, ModulatedDelaySettings{}, ModulatedDelaySettings{ModulatedDelayKind::Flanger}, PhaserSettings{}};
+            const std::array<AdvancedAudioDSPSettings, 7> settings{ParametricEQSettings{1'000, 0.5F, 6.0F},
+                                                                   ExpanderSettings{},
+                                                                   FeedbackDelaySettings{7, 0.2F, 0.6F},
+                                                                   DistortionSettings{},
+                                                                   ModulatedDelaySettings{},
+                                                                   ModulatedDelaySettings{ModulatedDelayKind::Flanger},
+                                                                   PhaserSettings{}};
             for (const auto &configuration : settings) {
                 EffectFixture effect(configuration);
                 auto &node = effect.node;

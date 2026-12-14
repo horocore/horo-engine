@@ -17,8 +17,8 @@ namespace Horo::Audio {
 
         /** @brief Real ingress and callback FIFO with two ordinary slots plus two reserved critical slots. */
         AudioCommandStaging EventStaging(const AudioRuntimeId owner) {
-            auto result = AudioCommandStaging::Create({{owner, AudioMemoryPoolId::Create(21).Value(), 5, 4, 2, 4096},
-                                                       AudioMemoryPoolId::Create(22).Value(), 4, 2, 4, 4096});
+            auto result = AudioCommandStaging::Create(
+                {{owner, AudioMemoryPoolId::Create(21).Value(), 5, 4, 2, 4096}, AudioMemoryPoolId::Create(22).Value(), 4, 2, 4, 4096});
             REQUIRE(result.HasValue());
             return std::move(result).Value();
         }
@@ -30,11 +30,21 @@ namespace Horo::Audio {
             AudioPlaybackEventSource source{scope, AudioAnimationPlayer{2, 3, 0, 4, 0}, 7};
             AudioClockExpectation expected{owner, 5, 3, 7, 13, 2};
             AudioClockCorrelationSnapshot correlation{{owner, 5, 3, 7, 96'000, 48'000, {1, 0}},
-                                                       13, 2, 2'000'000'000, 1'000'000'000, 4'000'000'000};
+                                                      13,
+                                                      2,
+                                                      2'000'000'000,
+                                                      1'000'000'000,
+                                                      4'000'000'000};
             AudioCommandStaging staging{EventStaging(owner)};
-            AudioCommittedPlaybackEvent event{source, 11, 1, 100, 2'250'000'000,
-                                               AudioNotifyTraversal{NotifyClip(), 3, 0, AudioNotifyDirection::Forward},
-                                               Phase::Point, 0, {owner, 2, 1}};
+            AudioCommittedPlaybackEvent event{source,
+                                              11,
+                                              1,
+                                              100,
+                                              2'250'000'000,
+                                              AudioNotifyTraversal{NotifyClip(), 3, 0, AudioNotifyDirection::Forward},
+                                              Phase::Point,
+                                              0,
+                                              {owner, 2, 1}};
             std::array<ScheduledAudioCommandBatch, 5> slots{};
 
             EventRig() {

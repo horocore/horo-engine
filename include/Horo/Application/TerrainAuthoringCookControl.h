@@ -20,7 +20,7 @@ namespace Horo {
     class ImmutableFileStorage;
     class JobSystem;
     class OperationStore;
-}
+}  // namespace Horo
 
 namespace Horo::Assets {
     class AssetRegistry;

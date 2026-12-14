@@ -8,7 +8,9 @@
 namespace Horo::Audio {
     /** @copydoc AudioStreamState::ValidSamples */
     bool AudioStreamState::ValidSamples(const std::span<const AudioSample> samples) noexcept {
-        return std::ranges::all_of(samples, [](const AudioSample sample) { return std::isfinite(sample); });
+        return std::ranges::all_of(samples, [](const AudioSample sample) {
+            return std::isfinite(sample);
+        });
     }
 
     /** @copydoc AudioStreamState::PublishBlock */

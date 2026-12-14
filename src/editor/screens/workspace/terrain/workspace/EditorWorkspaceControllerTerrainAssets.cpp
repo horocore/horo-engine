@@ -1,11 +1,11 @@
 #include "../../EditorWorkspaceController.h"
+#include "../TerrainToolSelection.h"
 #include "../assets/TerrainAssetCreation.h"
+#include "../document/TerrainDocumentHost.h"
+#include "EditorWorkspaceTerrainAuthoringState.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
-#include "EditorWorkspaceTerrainAuthoringState.h"
-#include "../document/TerrainDocumentHost.h"
-#include "../TerrainToolSelection.h"
 
 #include <algorithm>
 #include <type_traits>

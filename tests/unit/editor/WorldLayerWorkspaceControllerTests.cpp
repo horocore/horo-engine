@@ -1,13 +1,13 @@
-#include "OwnedTestDirectory.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "OwnedTestDirectory.h"
 #include "PartitionedWorldResidencyTestSupport.h"
 #include "editor/document/WorldLayerIntent.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "editor/screens/workspace/panels/world_composition/WorldCompositionTab.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 
 namespace Horo::Editor::WorldResidencyTests {
     TEST_CASE("Layer outliner routes through actual editor controller and preserves canonical page selection and payloads",

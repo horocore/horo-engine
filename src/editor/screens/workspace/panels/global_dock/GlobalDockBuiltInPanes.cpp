@@ -168,11 +168,11 @@ namespace Horo::Editor {
             }
 
             void Draw(const GlobalDockPaneDrawContext &context) override {
-                const auto activeBuild = gameplayBuilds_ != nullptr && !projectRoot_.empty()
-                                             ? gameplayBuilds_->QueryActiveProject(projectRoot_)
-                                             : std::nullopt;
-                auto interaction = GuiLive::Invoke<&GlobalDockBuildOutputPane::Draw>(
-                    context.gui.theme.liveReload, pane_, context.contentOrigin, context.contentWidth, context.gui, activeBuild);
+                const auto activeBuild =
+                    gameplayBuilds_ != nullptr && !projectRoot_.empty() ? gameplayBuilds_->QueryActiveProject(projectRoot_) : std::nullopt;
+                auto interaction =
+                    GuiLive::Invoke<&GlobalDockBuildOutputPane::Draw>(context.gui.theme.liveReload, pane_, context.contentOrigin,
+                                                                      context.contentWidth, context.gui, activeBuild);
                 if (interaction.cancelBuild && gameplayBuilds_ != nullptr)
                     static_cast<void>(gameplayBuilds_->RequestCancel(*interaction.cancelBuild));
                 ApplyBuildOutputNavigation(std::move(interaction.navigation), context.command);

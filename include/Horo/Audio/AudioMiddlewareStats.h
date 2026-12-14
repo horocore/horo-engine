@@ -13,7 +13,11 @@
 
 namespace Horo::Audio {
     /** @brief Absence is explicit. Only Measured carries a value, including measured zero. */
-    enum class MiddlewareAvailability : std::uint8_t { Unknown, Unsupported, Measured };
+    enum class MiddlewareAvailability : std::uint8_t {
+        Unknown,
+        Unsupported,
+        Measured
+    };
 
     /** @brief Normalized nonnegative measurement with units fixed by the schema. */
     struct MiddlewareMeasurement final {
@@ -22,7 +26,11 @@ namespace Horo::Audio {
     };
 
     /** @brief Origin of one complete observation. No vendor labels or raw handles are admitted. */
-    enum class MiddlewareProvenance : std::uint8_t { Adapter, Host, Simulation };
+    enum class MiddlewareProvenance : std::uint8_t {
+        Adapter,
+        Host,
+        Simulation
+    };
 
     /** @brief Fixed publication identity. Construct a new channel on any generation change. */
     struct AudioMiddlewareStatsScope final {
@@ -63,7 +71,15 @@ namespace Horo::Audio {
     };
 
     /** @brief Rejections never overwrite pending observations or advance the accepted revision. */
-    enum class MiddlewareStatsStatus : std::uint8_t { Published, Full, Stale, Invalid, Empty, WrongThread, Consumed };
+    enum class MiddlewareStatsStatus : std::uint8_t {
+        Published,
+        Full,
+        Stale,
+        Invalid,
+        Empty,
+        WrongThread,
+        Consumed
+    };
 
     /** @brief Single bounded handoff per generation. One designated producer and the creating control consumer.
      * Quiesce both participants before destruction. Only best-effort telemetry may use this channel.
@@ -81,7 +97,7 @@ namespace Horo::Audio {
          * @param report Replaced only on successful consumption. @return Consumption disposition.
          */
         [[nodiscard]] MiddlewareStatsStatus Consume(const AudioClockCorrelationSnapshot &correlation,
-                                                     AudioMiddlewareStatsReport &report) noexcept;
+                                                    AudioMiddlewareStatsReport &report) noexcept;
 
     private:
         const AudioMiddlewareStatsScope scope_;

@@ -19,9 +19,9 @@
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollidePointResult.h>
-#include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/ObjectLayer.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -286,8 +286,8 @@ namespace Horo::Physics::Detail {
         PhysicsJointCollisionPolicy collisionPolicy{};
         CanonicalConstraintCreation creation;
         std::optional<PhysicsJointBreakLimits> breakLimits; /**< Absent in snapshot profiles and on unarmed joints. */
-        PhysicsConstraintDescriptor descriptor; /**< Exact admitted immutable Horo frames/limits, retained for
-                                                   state compatibility. */
+        PhysicsConstraintDescriptor descriptor;             /**< Exact admitted immutable Horo frames/limits, retained for
+                                                               state compatibility. */
     };
 
     /** @brief The SAME typed native builder is used by ordinary creation and

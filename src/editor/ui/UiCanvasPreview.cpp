@@ -304,18 +304,17 @@ namespace Horo::Editor {
             auto profiles = UiPresentationProfileTable::CreateForAuthoring(source, tree, source.Canvases().front().id);
             if (profiles.HasError())
                 return Result<std::optional<UiPresentationProfileId>>::Failure(profiles.ErrorValue());
-            const auto selected =
-                profiles.Value().Select(tree,
-                                        {.canvas = source.Canvases().front().id,
-                                         .instance = tree.Instance(),
-                                         .runtimeCanvas = tree.Canvas(),
-                                         .tree = tree.Revision(),
-                                         .attachment = {tree.Instance().ownership, 3, 1},
-                                         .revision = UiPresentationEvidenceRevision::Create(1).Value(),
-                                         .content = resolved.logicalExtent,
-                                         .formFactor = state.device == UiCanvasPreviewDevice::Desktop ? UiPresentationFormFactor::Desktop
-                                                                                                      : UiPresentationFormFactor::Handheld,
-                                         .available = state.AvailableInput()});
+            const auto selected = profiles.Value().Select(tree, {.canvas = source.Canvases().front().id,
+                                                                 .instance = tree.Instance(),
+                                                                 .runtimeCanvas = tree.Canvas(),
+                                                                 .tree = tree.Revision(),
+                                                                 .attachment = {tree.Instance().ownership, 3, 1},
+                                                                 .revision = UiPresentationEvidenceRevision::Create(1).Value(),
+                                                                 .content = resolved.logicalExtent,
+                                                                 .formFactor = state.device == UiCanvasPreviewDevice::Desktop
+                                                                                   ? UiPresentationFormFactor::Desktop
+                                                                                   : UiPresentationFormFactor::Handheld,
+                                                                 .available = state.AvailableInput()});
             if (selected.HasError())
                 return Result<std::optional<UiPresentationProfileId>>::Failure(selected.ErrorValue());
             if (const auto applied = profiles.Value().ApplyLayouts(tree, selected.Value(), descriptors); applied.HasError())
@@ -345,8 +344,13 @@ namespace Horo::Editor {
             }
             if (nodes.empty())
                 return Outcome::Success();
-            const UiFocusOwnerContext owner{layout.instance, layout.canvas, layout.document, layout.sources.document, layout.sources.tree,
-                                            layout.interaction, {{}, {layout.instance.ownership, 1, 1}}};
+            const UiFocusOwnerContext owner{layout.instance,
+                                            layout.canvas,
+                                            layout.document,
+                                            layout.sources.document,
+                                            layout.sources.tree,
+                                            layout.interaction,
+                                            {{}, {layout.instance.ownership, 1, 1}}};
             auto graph = UiFocusGraph::Create({owner, {}, UiFocusRecoveryPolicy::Clear, source.tree.Size(), 1, 1}, nodes);
             if (graph.HasError())
                 return Outcome::Failure(graph.ErrorValue());

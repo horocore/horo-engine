@@ -1,19 +1,19 @@
-#include "Horo/Editor/DefaultWorkspacePanels.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/DefaultWorkspacePanels.h"
 #include "Horo/Editor/Localization/LocalizationService.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/PCG/PCGCookedPlan.h"
-#include "Horo/Editor/WorkspacePanelContext.h"
 #include "PCGCanvasTestSupport.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/pcg/PCGGraphView.h"
-#include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "editor/screens/workspace/pcg/PCGWorkspace.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <algorithm>
 #include <cmath>
@@ -369,8 +369,8 @@ namespace Horo::Editor {
                         ImGui::SetNextWindowPos({0, 0});
                         ImGui::SetNextWindowSize({width, 900});
                         ImGui::Begin("PCG", nullptr, ImGuiWindowFlags_NoSavedSettings);
-                        CHECK_FALSE(DrawPCGGraphEditor(fixture.View(), fixture.EditorCatalog().palette, gui.localization,
-                                                       gui.imgui.Fonts()));
+                        CHECK_FALSE(
+                            DrawPCGGraphEditor(fixture.View(), fixture.EditorCatalog().palette, gui.localization, gui.imgui.Fonts()));
                         ImGui::End();
                         gui.imgui.EndFrame();
                     }

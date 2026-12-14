@@ -169,10 +169,17 @@ namespace Horo::Application::Internal {
 
         /** @brief Explicit product command grants shared by descriptor and executable admission; package trust stays separate. */
         std::vector<CliCapabilityId> CommandCapabilities() {
-            return {{"horo.extension.module-run"},       {"horo.extension.script-run"},   {"horo.mcp.serve"},
-                    {"horo.observability.smoke"},        {"horo.package.manage"},         {"horo.navigation.bake"},
-                    {"horo.platform-services.validate"}, {"horo.platform-services.cook"}, {"horo.prefab.cook"},
-                    {"horo.prefab.migration-plan"}, {"horo.save.inspect"}};
+            return {{"horo.extension.module-run"},
+                    {"horo.extension.script-run"},
+                    {"horo.mcp.serve"},
+                    {"horo.observability.smoke"},
+                    {"horo.package.manage"},
+                    {"horo.navigation.bake"},
+                    {"horo.platform-services.validate"},
+                    {"horo.platform-services.cook"},
+                    {"horo.prefab.cook"},
+                    {"horo.prefab.migration-plan"},
+                    {"horo.save.inspect"}};
         }
 
         /** @brief Admits mutation authority before application startup and preserves the same policy for dispatch. */
@@ -204,7 +211,8 @@ namespace Horo::Application::Internal {
             HostSession session;
             PackageCliHost packages;
             NavigationCliHost navigation;
-            if (const auto activated = ActivateSession(session, std::move(identity), toolchain, processes, script, request, invocation.Token());
+            if (const auto activated =
+                    ActivateSession(session, std::move(identity), toolchain, processes, script, request, invocation.Token());
                 activated.HasError()) {
                 if (invocation.TimedOut())
                     return CompleteNativeCliError(presenter, WrapError(CliErrors::ExecutionTimedOut, activated.ErrorValue(),
@@ -214,8 +222,7 @@ namespace Horo::Application::Internal {
             auto adapters = CommandAdapters(registry.Commands(), session.observability, packages, navigation);
             adapters.push_back(MakeExtensionScriptCommandAdapter(script, *session.extensions));
             adapters.push_back(MakeModuleScriptCommandAdapter(script, *session.extensions));
-            return invocation.Dispatch(std::move(registry), std::move(adapters), std::move(dispatchPolicy).Value(), request,
-                                       presenter);
+            return invocation.Dispatch(std::move(registry), std::move(adapters), std::move(dispatchPolicy).Value(), request, presenter);
         }
     }  // namespace
 
@@ -234,7 +241,7 @@ namespace Horo::Application::Internal {
                                                                  .supportedContractVersion = {1, 0, 0},
                                                                  .grantedCapabilities = CommandCapabilities()});
         const auto parsed = ParseNativeCliRequest(normalized, registry, {.pathNormalizer = &paths, .terminalAvailable = terminal},
-                                                 std::move(admissionFailure));
+                                                  std::move(admissionFailure));
         const auto *selected = parsed.HasValue() ? registry.Value().Find(parsed.Value().command) : nullptr;
         const bool protocol = normalized.size() >= 2 && normalized[0] == "mcp" && normalized[1] == "serve";
         // Even syntax/startup failures use stderr once stdio protocol ownership is requested.

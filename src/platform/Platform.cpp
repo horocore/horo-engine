@@ -1,6 +1,6 @@
 #include "Horo/Foundation/Platform.h"
-#include "Horo/Foundation/ImmutableFileStorage.h"
 
+#include "Horo/Foundation/ImmutableFileStorage.h"
 #include "PlatformFileInternal.h"
 
 #include <algorithm>

@@ -1,23 +1,23 @@
 #include "../../../docking/WorkspacePathText.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Assets/AssetRegistry.h"
-#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
-#include "Horo/Editor/UiCanvasDocument.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SourceFileOpenService.h"
-#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/UiCanvasDocument.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "Horo/Foundation/Utf8.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/prefab/assets/PrefabAssetMutation.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
-#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/ai/AiAssetPresentation.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 #include "editor/screens/workspace/docking/BuildDiagnosticNavigation.h"
+#include "editor/screens/workspace/prefab/assets/PrefabAssetMutation.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 
 #include <algorithm>
 #include <system_error>
@@ -66,14 +66,14 @@ namespace Horo::Editor {
             const auto text = WorkspacePathText(request.path);
             if (!IsValidUtf8ScalarSequence(text) || text.find('\0') != std::string::npos) {
                 m_viewModel->contentBrowserOperationError = request.origin == SourceOpenOrigin::DiagnosticNavigation
-                                                               ? "workspace.global_dock.build_output.source.invalid"
-                                                               : "workspace.source_open.unsafe";
+                                                                ? "workspace.global_dock.build_output.source.invalid"
+                                                                : "workspace.source_open.unsafe";
                 return;
             }
         } catch (const std::system_error &) {
             m_viewModel->contentBrowserOperationError = request.origin == SourceOpenOrigin::DiagnosticNavigation
-                                                           ? "workspace.global_dock.build_output.source.invalid"
-                                                           : "workspace.source_open.unsafe";
+                                                            ? "workspace.global_dock.build_output.source.invalid"
+                                                            : "workspace.source_open.unsafe";
             return;
         }
         if (TryOpenTerrainDocument(request))

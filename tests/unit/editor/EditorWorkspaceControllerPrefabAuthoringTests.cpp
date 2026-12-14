@@ -186,8 +186,8 @@ namespace Horo::Editor {
                                                        Prefab::PrefabHardLimits::SourceDocumentBytes);
         REQUIRE(before.HasValue());
         const auto destination = workspace.project.source.parent_path() / "copy.prefab";
-        owner.ProcessCommand(MakePrefabDocumentCommand(
-            {.fence = conflict.fence, .action = PrefabDocumentAction::SaveAs, .saveDestination = destination}));
+        owner.ProcessCommand(
+            MakePrefabDocumentCommand({.fence = conflict.fence, .action = PrefabDocumentAction::SaveAs, .saveDestination = destination}));
         REQUIRE(owner.ViewModel().prefabCreationOutcome);
         REQUIRE(owner.ViewModel().prefabCreationOutcome->committed);
         REQUIRE(owner.ViewModel().prefabDocuments.size() == 2);
@@ -229,8 +229,7 @@ namespace Horo::Editor {
         const auto initial = owner.ViewModel().prefabDocuments.front();
         CHECK(initial.identity.key.kind == DocumentKind::Prefab);
         CHECK_FALSE(workspace.navigated.has_value());
-        owner.ProcessCommand(
-            MakePrefabDocumentCommand({.fence = initial.fence, .edit = RenamePrefabObject{{0}, "Browser source edit"}}));
+        owner.ProcessCommand(MakePrefabDocumentCommand({.fence = initial.fence, .edit = RenamePrefabObject{{0}, "Browser source edit"}}));
         REQUIRE(owner.ViewModel().prefabDocuments.front().dirty);
         owner.ProcessCommand(open);
         REQUIRE(owner.ViewModel().prefabDocuments.size() == 1);

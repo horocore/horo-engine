@@ -182,10 +182,10 @@ namespace Horo::WorldStreaming {
             auto owner = planner->Register(request).Value();
             const auto cell = Finish(*planner).contributions.front().cell.cell;
             const auto &world = partition.Binding().owner;
-            const std::array resident{StreamingTravelResidencyFact{
-                {world.partition, world.epoch, cell, Id<StreamingGeneration>(1)}, StreamingCellState::Resident}};
-            const std::array failed{StreamingTravelResidencyFact{
-                {world.partition, world.epoch, cell, Id<StreamingGeneration>(2)}, StreamingCellState::Failed}};
+            const std::array resident{StreamingTravelResidencyFact{{world.partition, world.epoch, cell, Id<StreamingGeneration>(1)},
+                                                                   StreamingCellState::Resident}};
+            const std::array failed{
+                StreamingTravelResidencyFact{{world.partition, world.epoch, cell, Id<StreamingGeneration>(2)}, StreamingCellState::Failed}};
             const StreamingTravelResidencyEvidence late{partition.Binding(), 1, 1'000, resident};
             const StreamingTravelResidencyEvidence current{partition.Binding(), 2, 1'000, failed};
             REQUIRE(planner->PollTravel(owner, request.revision, current, 1'000, 10).Value() == StreamingTravelReadiness::Failed);

@@ -15,14 +15,14 @@ namespace Horo::Editor::Ui {
             ImDrawList *drawList = ImGui::GetWindowDrawList();
             drawList->AddRectFilled(position, {position.x + size.x, position.y + tabHeight},
                                     Theme::U32(Theme::Mix(Theme::Bg0(), Theme::Bg1(), 0.18F)));
-            drawList->AddLine({position.x, position.y + tabHeight - 1.0F},
-                              {position.x + size.x, position.y + tabHeight - 1.0F}, Theme::U32(Theme::BorderStrong()));
+            drawList->AddLine({position.x, position.y + tabHeight - 1.0F}, {position.x + size.x, position.y + tabHeight - 1.0F},
+                              Theme::U32(Theme::BorderStrong()));
             ImGui::SetCursorScreenPos({position.x + 14.0F, position.y});
             activeTab = DrawDockTabs(tabs, activeTab, fonts, tabHeight, DockTabStyle::GlobalDock);
             ImGui::SetCursorScreenPos({position.x, position.y + tabHeight});
             return {.id = "##Content", .size = {size.x, std::max(1.0F, size.y - tabHeight)}};
         }
-    } // namespace
+    }  // namespace
 
     /** @copydoc DrawDockTabs */
     int DrawDockTabs(const std::span<const char *const> tabs, int activeTab, const Theme::Fonts &fonts, const float height,

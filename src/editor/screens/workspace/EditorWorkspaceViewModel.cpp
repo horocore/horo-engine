@@ -1,7 +1,7 @@
 #include "EditorWorkspaceViewModel.h"
-#include "EditorWorkspaceActiveDocument.h"
 
 #include "EditorPlayState.h"
+#include "EditorWorkspaceActiveDocument.h"
 #include "Horo/Editor/ColliderPresentation.h"
 #include "Horo/Editor/NavigationDefinitionSnapshot.h"
 #include "Horo/Editor/SceneTransactionContext.h"
@@ -74,6 +74,7 @@ namespace Horo::Editor {
     };
 
     EditorWorkspaceViewModel::PresentationStorage::PresentationStorage() : value(std::make_unique<PresentationData>()) {}
+
     EditorWorkspaceViewModel::PresentationStorage::~PresentationStorage() = default;
 
     EditorWorkspaceViewModel::PresentationStorage::PresentationStorage(const PresentationStorage &other)
@@ -82,8 +83,8 @@ namespace Horo::Editor {
     EditorWorkspaceViewModel::PresentationStorage::PresentationStorage(PresentationStorage &&other)
         : value(std::make_unique<PresentationData>(std::move(*other.value))) {}
 
-    EditorWorkspaceViewModel::PresentationStorage &
-    EditorWorkspaceViewModel::PresentationStorage::operator=(const PresentationStorage &other) {
+    EditorWorkspaceViewModel::PresentationStorage &EditorWorkspaceViewModel::PresentationStorage::operator=(
+        const PresentationStorage &other) {
         *value = *other.value;
         return *this;
     }
@@ -98,6 +99,7 @@ namespace Horo::Editor {
         : activeTransformTool(EditorTransformTool::Select), activeTransformSpace(EditorTransformSpace::Local),
           prefabApplyRecoveryNotice(PrefabApplyRecoveryNotice::None), playState(EditorPlayState::Idle),
           playViewSource(EditorPlayViewSource::AuthoredCamera) {}
+
     EditorWorkspaceViewModel::~EditorWorkspaceViewModel() = default;
     EditorWorkspaceViewModel::EditorWorkspaceViewModel(const EditorWorkspaceViewModel &) = default;
     EditorWorkspaceViewModel::EditorWorkspaceViewModel(EditorWorkspaceViewModel &&) = default;
@@ -257,40 +259,56 @@ namespace Horo::Editor {
 
     /** @copydoc FindActiveBlackboardDocument */
     const BlackboardWorkspaceDocument *FindActiveBlackboardDocument(const EditorWorkspaceViewModel &view) {
-        return FindActive(view, view.Ai().blackboardDocuments, [](const auto &document) { return document.snapshot.document.instance; });
+        return FindActive(view, view.Ai().blackboardDocuments, [](const auto &document) {
+            return document.snapshot.document.instance;
+        });
     }
 
     /** @copydoc FindActiveEnvironmentQueryDocument */
     const EnvironmentQueryWorkspaceDocument *FindActiveEnvironmentQueryDocument(const EditorWorkspaceViewModel &view) {
-        return FindActive(view, view.Ai().environmentQueryDocuments, [](const auto &document) { return document.identity.instance; });
+        return FindActive(view, view.Ai().environmentQueryDocuments, [](const auto &document) {
+            return document.identity.instance;
+        });
     }
 
     /** @copydoc FindActiveDecisionGraphDocument */
     const DecisionGraphWorkspaceDocument *FindActiveDecisionGraphDocument(const EditorWorkspaceViewModel &view) {
-        return FindActive(view, view.Ai().decisionGraphDocuments, [](const auto &document) { return document.identity.instance; });
+        return FindActive(view, view.Ai().decisionGraphDocuments, [](const auto &document) {
+            return document.identity.instance;
+        });
     }
 
     /** @copydoc FindActiveSourceDocument */
     const SourceDocumentSnapshot *FindActiveSourceDocument(const EditorWorkspaceViewModel &view) {
-        return FindActive(view, view.Source().documents, [](const auto &document) { return document.Identity().instance; });
+        return FindActive(view, view.Source().documents, [](const auto &document) {
+            return document.Identity().instance;
+        });
     }
 
     /** @copydoc FindActiveNavigationDocument */
     ActiveNavigationDocument FindActiveNavigationDocument(const EditorWorkspaceViewModel &view) {
-        const auto *tab = FindActive(view, view.navigationDocuments, [](const auto &document) { return document.identity.instance; });
+        const auto *tab = FindActive(view, view.navigationDocuments, [](const auto &document) {
+            return document.identity.instance;
+        });
         return tab ? ActiveNavigationDocument{tab->editor.get(), tab->asset} : ActiveNavigationDocument{};
     }
 
     /** @copydoc FindActivePCGDocument */
     ActivePCGDocument FindActivePCGDocument(const EditorWorkspaceViewModel &view) {
-        return {FindActive(view, view.pcgDocuments, [](const auto &document) { return document.snapshot.identity.instance; }),
+        return {FindActive(view, view.pcgDocuments,
+                           [](const auto &document) {
+            return document.snapshot.identity.instance;
+        }),
                 view.pcgCatalog.get()};
     }
 
     /** @copydoc FindActivePrefabDocument */
     ActivePrefabDocument FindActivePrefabDocument(const EditorWorkspaceViewModel &view) {
         return {
-            .document = FindActive(view, view.prefabDocuments, [](const auto &document) { return document.identity.instance; }),
+            .document = FindActive(view, view.prefabDocuments,
+                                   [](const auto &document) {
+            return document.identity.instance;
+        }),
             .recovery = view.prefabRecovery,
             .documentError = view.prefabDocumentError ? &*view.prefabDocumentError : nullptr,
             .postCommitError = view.prefabPostCommitError.has_value(),
@@ -300,17 +318,23 @@ namespace Horo::Editor {
 
     /** @copydoc FindActiveSequenceDocument */
     const SequenceWorkspaceDocument *FindActiveSequenceDocument(const EditorWorkspaceViewModel &view) {
-        return FindActive(view, view.sequenceDocuments, [](const auto &document) { return document.source->identity.instance; });
+        return FindActive(view, view.sequenceDocuments, [](const auto &document) {
+            return document.source->identity.instance;
+        });
     }
 
     /** @copydoc FindActiveTerrainDocument */
     const TerrainDocumentHost *FindActiveTerrainDocument(const EditorWorkspaceViewModel &view) {
-        const auto *host = FindActive(view, view.Terrain().terrainDocuments, [](const auto &document) { return document->Identity().instance; });
+        const auto *host = FindActive(view, view.Terrain().terrainDocuments, [](const auto &document) {
+            return document->Identity().instance;
+        });
         return host ? host->get() : nullptr;
     }
 
     /** @copydoc FindActiveUiCanvasDocument */
     const UiCanvasWorkspaceDocument *FindActiveUiCanvasDocument(const EditorWorkspaceViewModel &view) {
-        return FindActive(view, view.uiCanvasDocuments, [](const auto &document) { return document.identity.instance; });
+        return FindActive(view, view.uiCanvasDocuments, [](const auto &document) {
+            return document.identity.instance;
+        });
     }
 }  // namespace Horo::Editor

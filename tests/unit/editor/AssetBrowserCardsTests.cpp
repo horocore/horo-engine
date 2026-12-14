@@ -1,7 +1,7 @@
-#include "helpers/editor_ui/ComponentImGuiFixture.h"
 #include "editor/renderer/EditorUiTextures.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserProjection.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserCards.h"
+#include "helpers/editor_ui/ComponentImGuiFixture.h"
 
 #include <catch2/catch_test_macros.hpp>
 

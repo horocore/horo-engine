@@ -31,7 +31,7 @@ namespace Horo::Editor::Theme {
 namespace Horo {
     class NativeDialogs;
     class OperationStore;
-}
+}  // namespace Horo
 
 namespace Horo::Input {
     class InputRouter;

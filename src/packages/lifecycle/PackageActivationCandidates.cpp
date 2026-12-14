@@ -230,6 +230,7 @@ namespace Horo::Packages::Detail {
             return Result<std::vector<PackageActivationCandidate>>::Failure(pending.ErrorValue());
         return OrderCandidates(std::move(pending).Value(), install->Graph()->packages);
     }
+
     namespace {
         /** @brief Tests a single native role with no intermodule service contract. */
         bool IsStandaloneNativeRole(const Extensions::ExtensionModuleManifest &module, const Extensions::ExtensionModuleRole role) {
@@ -296,9 +297,9 @@ namespace Horo::Packages {
         }
 
         /** @brief Accounts for executable entries and names owners outside the admitted withdrawal routes. */
-        void CollectRemovalArtifacts(
-            const Detail::DeclaredPackageDescriptor &declared, const PackagePath &descriptorPath, const ImporterRemovalReview &importers,
-            std::set<std::string, std::less<>> &artifacts, std::vector<PackageRuntimeRoleDeclaration> &roles, std::vector<Diagnostic> &blockers) {
+        void CollectRemovalArtifacts(const Detail::DeclaredPackageDescriptor &declared, const PackagePath &descriptorPath,
+                                     const ImporterRemovalReview &importers, std::set<std::string, std::less<>> &artifacts,
+                                     std::vector<PackageRuntimeRoleDeclaration> &roles, std::vector<Diagnostic> &blockers) {
             const SourceLocation descriptor{descriptorPath.Value()};
             const auto &manifest = declared.manifest;
             std::set<std::string_view, std::less<>> importerModules;
@@ -321,8 +322,8 @@ namespace Horo::Packages {
             for (const auto &contribution : manifest.contributions)
                 if (!importerModules.contains(contribution.owningModule))
                     blockers.emplace_back(DiagnosticCode{"packages.lifecycle.removal_contribution_owner_required"},
-                                          DiagnosticSeverity::Error, contribution.type + " / " + contribution.owningModule,
-                                          descriptor, contribution.id);
+                                          DiagnosticSeverity::Error, contribution.type + " / " + contribution.owningModule, descriptor,
+                                          contribution.id);
         }
 
         /** @brief Identifies each archive member outside the gameplay owner's file authority. */
@@ -342,15 +343,15 @@ namespace Horo::Packages {
         void CollectUnownedContributions(const LockedPackage &lock, const RemovalArtifacts &artifacts, std::vector<Diagnostic> &blockers) {
             for (const auto &type : lock.contributions)
                 if (type != "assets" && !artifacts.contains(std::string{ExtensionPrefix} + type))
-                    blockers.emplace_back(DiagnosticCode{"packages.lifecycle.removal_contribution_owner_required"}, DiagnosticSeverity::Error,
-                                          type, SourceLocation{"packages.lock"}, lock.package.Value());
+                    blockers.emplace_back(DiagnosticCode{"packages.lifecycle.removal_contribution_owner_required"},
+                                          DiagnosticSeverity::Error, type, SourceLocation{"packages.lock"}, lock.package.Value());
         }
     }  // namespace
 
     /** @brief Verifies every archived executable member before allowing its role-specific reference review. */
-    static Result<std::vector<PackageRuntimeRoleDeclaration>> InspectRemovalRoles(const PackageRestorePackage &package,
-                                                                                  const PackageRemovalLease *reservation,
-                                                                                  std::vector<PackageRuntimeRoleDeclaration> *verifiedOnFailure) {
+    static Result<std::vector<PackageRuntimeRoleDeclaration>> InspectRemovalRoles(
+        const PackageRestorePackage &package, const PackageRemovalLease *reservation,
+        std::vector<PackageRuntimeRoleDeclaration> *verifiedOnFailure) {
         using Roles = Result<std::vector<PackageRuntimeRoleDeclaration>>;
         auto outsideOwner = MakeError(PackageLifecycleErrors::InvalidCandidate);
         if (!package.archive)
@@ -368,8 +369,8 @@ namespace Horo::Packages {
             if (declared.HasError()) {
                 auto failure = std::move(declared).ErrorValue();
                 outsideOwner.diagnostics.emplace_back(DiagnosticCode{"packages.lifecycle.removal_descriptor_unverified"},
-                                                      DiagnosticSeverity::Error, failure.code.Value(),
-                                                      SourceLocation{descriptor.Value()}, package.lock.package.Value());
+                                                      DiagnosticSeverity::Error, failure.code.Value(), SourceLocation{descriptor.Value()},
+                                                      package.lock.package.Value());
                 if (!firstDescriptorFailure)
                     firstDescriptorFailure.emplace(std::move(failure));
                 continue;
@@ -379,7 +380,9 @@ namespace Horo::Packages {
         }
         CollectUnownedContributions(package.lock, artifacts, outsideOwner.diagnostics);
         CollectUnownedFiles(*package.archive, artifacts, outsideOwner.diagnostics);
-        const bool hasOwnedFiles = std::ranges::any_of(artifacts, [](const auto &owner) { return !owner.second.empty(); });
+        const bool hasOwnedFiles = std::ranges::any_of(artifacts, [](const auto &owner) {
+            return !owner.second.empty();
+        });
         if (hasOwnedFiles && outsideOwner.diagnostics.empty())
             return Roles::Success(std::move(roles));
         if (verifiedOnFailure)

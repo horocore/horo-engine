@@ -44,7 +44,8 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc EditorStatusBar::EditorStatusBar */
-    EditorStatusBar::EditorStatusBar(const Theme::Fonts &fonts, const ILocalizationService &localization, EditorStatusItemRegistry &registry)
+    EditorStatusBar::EditorStatusBar(const Theme::Fonts &fonts, const ILocalizationService &localization,
+                                     EditorStatusItemRegistry &registry)
         : fonts_(fonts), localization_(localization), registry_(registry) {
         visibleItems_.reserve(EditorStatusItemLimits::MaxItems);
         measuredItems_.reserve(EditorStatusItemLimits::MaxItems);

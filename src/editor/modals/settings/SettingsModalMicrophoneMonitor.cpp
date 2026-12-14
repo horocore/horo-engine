@@ -1,7 +1,7 @@
-#include "SettingsModalInternal.h"
 #include "Horo/Editor/EditorMicrophoneControls.h"
 #include "Horo/Editor/EditorMicrophoneMonitorSettings.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "SettingsModalInternal.h"
 
 namespace Horo::Editor::SettingsModalInternal {
     namespace {
@@ -40,7 +40,9 @@ namespace Horo::Editor::SettingsModalInternal {
         bool DrawDevice(const EditorGuiContext &ctx, const char *key, const char *id, int &selection,
                         const std::span<const EditorMicrophoneMonitorOption> options) {
             const auto label = SettingsModal::kTextScope.Text(ctx.localization, key);
-            const ComboItemSource source{.label = [options](const int index) { return options[static_cast<std::size_t>(index)].label.c_str(); }};
+            const ComboItemSource source{.label = [options](const int index) {
+                return options[static_cast<std::size_t>(index)].label.c_str();
+            }};
             bool changed{};
             SettingRow(label.c_str(), "", ctx.theme.fonts, [&] {
                 changed = ComboControl(id, &selection, static_cast<int>(options.size()), source, ctx.theme.fonts);
@@ -77,7 +79,8 @@ namespace Horo::Editor::SettingsModalInternal {
                 ResetSelection(audio);
                 monitor.Scan();
             }
-            const bool allowed = ready && available && audio.monitorPrivateListening && Selected(audio.monitorInput, monitor.InputOptions()) &&
+            const bool allowed = ready && available && audio.monitorPrivateListening &&
+                                 Selected(audio.monitorInput, monitor.InputOptions()) &&
                                  Selected(audio.monitorOutput, monitor.OutputOptions());
             if (Button({.label = start.c_str(), .variant = ButtonVariant::Primary, .enabled = allowed})) {
                 monitor.StartListening(static_cast<std::size_t>(audio.monitorInput), static_cast<std::size_t>(audio.monitorOutput), true);
@@ -116,7 +119,8 @@ namespace Horo::Editor::SettingsModalInternal {
             DrawSelection(audio, ctx, *monitor);
         const auto label = SettingsModal::kTextScope.Text(ctx.localization, "audio.microphone.monitor.title");
         const auto description = SettingsModal::kTextScope.Text(ctx.localization, StatusKey(status));
-        SettingRow(label.c_str(), description.c_str(), ctx.theme.fonts, [&] { DrawActions(audio, ctx, *monitor, status, granted); },
-                   "microphone-monitor", SettingRowLayout::Stacked);
+        SettingRow(label.c_str(), description.c_str(), ctx.theme.fonts, [&] {
+            DrawActions(audio, ctx, *monitor, status, granted);
+        }, "microphone-monitor", SettingRowLayout::Stacked);
     }
 }  // namespace Horo::Editor::SettingsModalInternal

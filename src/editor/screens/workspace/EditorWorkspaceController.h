@@ -21,11 +21,11 @@
 #include "editor/core/document/EditorDocumentRevision.h"
 #include "editor/core/document/ScenePersistenceValues.h"
 #include "editor/core/project_model/EditorSceneObjectId.h"
-#include "editor/gameplay/host/EditorPlaySceneComposition.h"
-#include "editor/screens/workspace/prefab/document/EditorPrefabStage.h"
 #include "editor/gameplay/ProjectPackageDecisionNodeSource.h"
+#include "editor/gameplay/host/EditorPlaySceneComposition.h"
 #include "editor/project_model/EditorSelectionModel.h"
 #include "editor/renderer/EditorViewportCrossFadeCapacity.h"
+#include "editor/screens/workspace/prefab/document/EditorPrefabStage.h"
 #include "inspection/EditorDebugCapture.h"
 #include "screen/EditorWorkspaceHostPorts.h"
 
@@ -50,7 +50,7 @@ namespace Horo {
     class IExternalProcessRunner;
     class JobSystem;
     class BuildOutputStore;
-}
+}  // namespace Horo
 
 namespace Horo::Extensions {
     struct EditorInspectorContribution;
@@ -62,7 +62,7 @@ namespace Horo::Extensions {
     struct ScriptModuleApiMetadata;
     struct ScriptModuleOperationPolicy;
     struct ScriptModuleUpdateReport;
-}
+}  // namespace Horo::Extensions
 
 namespace Horo::AI {
     struct DecisionDiagnosticTarget;
@@ -73,12 +73,12 @@ namespace Horo::AI {
     class EnvironmentQueryAsset;
     class QuerySchemaRegistry;
     struct QueryDebugSnapshot;
-}
+}  // namespace Horo::AI
 
 namespace Horo::Cinematic {
     struct CameraCutActivation;
     struct SequencePlaybackActivation;
-}
+}  // namespace Horo::Cinematic
 
 namespace Horo::Assets {
     class AssetPreviewService;
@@ -86,12 +86,12 @@ namespace Horo::Assets {
     struct AssetCookPinnedSource;
     struct AssetRegistryBuildReport;
     struct AssetSourcePublication;
-}
+}  // namespace Horo::Assets
 
 namespace Horo::Gameplay {
     class GameModuleRetirementQueue;
     struct GameplayInputAction;
-}
+}  // namespace Horo::Gameplay
 
 namespace Horo::Platform {
     class IProjectReadFiles;
@@ -120,7 +120,7 @@ namespace Horo::Application {
 namespace Horo::Prefab {
     class PrefabLimitProfile;
     class PrefabValueSchemaSnapshot;
-}
+}  // namespace Horo::Prefab
 
 namespace Horo::Runtime {
     struct LightComponent;
@@ -131,7 +131,7 @@ namespace Horo::Runtime {
     class RuntimeSceneView;
     struct FixedStepContext;
     struct FrameContext;
-}
+}  // namespace Horo::Runtime
 
 namespace Horo::SceneSource {
     struct SceneObjectSnapshot;
@@ -140,13 +140,13 @@ namespace Horo::SceneSource {
 namespace Horo::Editor::Proposals {
     struct SourceReviewAudit;
     struct SourceTransactionStatus;
-}
+}  // namespace Horo::Editor::Proposals
 
 namespace Horo::Editor::Language {
     struct ClangdSettings;
     struct LanguageLocation;
     struct LanguageResult;
-}
+}  // namespace Horo::Editor::Language
 
 namespace Horo::Editor {
     struct EditorPhysicsDebugFrame;
@@ -871,7 +871,10 @@ namespace Horo::Editor {
         void UpdateAiDocumentRecovery(float elapsedSeconds, int intervalMinutes);
         void FlushAiDocumentRecovery();
         void InspectDecisionRecovery(DecisionGraphWorkspaceDocument &document);
-        enum class DecisionRecoveryAction : std::uint8_t { Restore, Discard };
+        enum class DecisionRecoveryAction : std::uint8_t {
+            Restore,
+            Discard
+        };
         /** @brief Resolves the reviewed recovery record for the active Decision document revision. */
         void ProcessDecisionRecovery(DecisionGraphDocumentFence fence, const std::shared_ptr<const DocumentRecoveryRecord> &record,
                                      DecisionRecoveryAction action);
@@ -934,9 +937,11 @@ namespace Horo::Editor {
          * @return Detached reservation, or the typed decoder, stale-source or capacity failure.
          * @pre The coordinator has validated the entire candidate closure against its paired schema.
          */
-        [[nodiscard]] Result<DecisionGraphHistoryReservation> PrepareDecisionReferenceChange(
-            const DecisionGraphWorkspaceDocument &document, const DecisionGraphDraft &draft, std::uint64_t revision,
-            const Assets::AssetCookPinnedSource &source, std::uint64_t group) const;
+        [[nodiscard]] Result<DecisionGraphHistoryReservation> PrepareDecisionReferenceChange(const DecisionGraphWorkspaceDocument &document,
+                                                                                             const DecisionGraphDraft &draft,
+                                                                                             std::uint64_t revision,
+                                                                                             const Assets::AssetCookPinnedSource &source,
+                                                                                             std::uint64_t group) const;
         /** @brief Publishes one fully prepared Decision root before the coordinated view refresh.
          * @param document Same participant session. @param draft Its authoring history. @param prepared Exact live reservation.
          * @return False if the owner no longer matches the reservation. No state is changed on failure.
@@ -1288,7 +1293,8 @@ namespace Horo::Editor {
         bool m_sceneFileWatchErrorPresented{false};
         DocumentStateId m_lastAutosavedState{};
         std::optional<SceneFileFingerprint> m_sceneAutosaveFingerprint; /**< Checkpoint written by this workspace. */
-        std::optional<SceneApprovalRecoveryReceipt> m_requestedSceneRecovery; /**< Exact approval awaiting the next enabled autosave tick. */
+        std::optional<SceneApprovalRecoveryReceipt>
+            m_requestedSceneRecovery; /**< Exact approval awaiting the next enabled autosave tick. */
         bool m_autosaveSuppressedForDiscard{false};
         DocumentRevision m_queuedRuntimeRevision{};
         Runtime::SceneDefinitionRevision m_activeRuntimeRevision{};
@@ -1473,7 +1479,7 @@ namespace Horo::Editor {
         void PublishScriptDiagnostics(Language::LanguageResult publication);
         /** @brief Resolves a module and queries its metadata in the exact source revision. */
         [[nodiscard]] Result<Language::LanguageResult> QueryScriptLanguage(const SourceDocumentSnapshot &source,
-                                                                          SourceLanguageRequestKind kind, std::size_t caret);
+                                                                           SourceLanguageRequestKind kind, std::size_t caret);
         /** @brief Publishes one explicit Lua completion or hover request. */
         void RequestScriptLanguage(const SourceDocumentSnapshot &source, SourceLanguageRequestKind kind, const SourceEditingView &view);
         /** @brief Dispatches a source action to the handler that validates its captured evidence.
@@ -1576,7 +1582,8 @@ namespace Horo::Editor {
         void CreateBootstrapScene();
         void InspectInitialSceneRecovery(const std::filesystem::path &absoluteProjectRoot);
         [[nodiscard]] bool CommitSceneSave(DocumentRevision revision, DocumentStateId state, SceneFileFingerprint fingerprint,
-                                           DocumentChangeKind kind, const std::optional<std::filesystem::path> &newActivePath = std::nullopt);
+                                           DocumentChangeKind kind,
+                                           const std::optional<std::filesystem::path> &newActivePath = std::nullopt);
         /** @brief Closed owner intents; every deferred replacement retains its original authoring consent. */
         enum class PlaySceneReplacementKind {
             External,
@@ -1917,8 +1924,7 @@ namespace Horo::Editor {
         /** @brief Executes a typed layout edit against the active Decision document revision. */
         void ProcessDecisionGraphEdit(const DecisionGraphLayoutRequest &request);
         /** @brief Applies an edit to the active Decision document after checking its instance and family. */
-        template <typename Request>
-        void ProcessActiveDecisionGraphEdit(const Request &request, std::optional<AI::DecisionPlanKind> family);
+        template <typename Request> void ProcessActiveDecisionGraphEdit(const Request &request, std::optional<AI::DecisionPlanKind> family);
         /** @brief Reopens the exact conflicted Decision document after an explicit discard request. */
         void ReloadExternalDecisionGraph(DecisionGraphDocumentFence fence);
         /** @brief Resolves a focused dirty Decision draft against the reviewed registered disk version. */

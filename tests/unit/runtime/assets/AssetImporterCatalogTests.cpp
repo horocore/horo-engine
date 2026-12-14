@@ -100,12 +100,24 @@ TEST_CASE("Malformed package routes cannot partially register or replace a host 
     REQUIRE(host.Register(MakeContribution("host.obj", "obj", "H")).HasValue());
     const auto published = host.Publish().Value();
     auto invalid = MakeContribution("project.raw", "raw", "B");
-    SECTION("empty extension") { invalid.fileExtensions.emplace_back(); }
-    SECTION("noncanonical extension") { invalid.fileExtensions.push_back(".RAW"); }
-    SECTION("embedded terminator") { invalid.fileExtensions.emplace_back("raw\0hidden", 10); }
-    SECTION("missing type identity") { invalid.assetTypes.emplace_back(); }
-    SECTION("malformed module text") { invalid.moduleId += "\xc0\x80"; }
-    SECTION("truncated owner") { invalid.packageId.push_back('\0'); }
+    SECTION("empty extension") {
+        invalid.fileExtensions.emplace_back();
+    }
+    SECTION("noncanonical extension") {
+        invalid.fileExtensions.push_back(".RAW");
+    }
+    SECTION("embedded terminator") {
+        invalid.fileExtensions.emplace_back("raw\0hidden", 10);
+    }
+    SECTION("missing type identity") {
+        invalid.assetTypes.emplace_back();
+    }
+    SECTION("malformed module text") {
+        invalid.moduleId += "\xc0\x80";
+    }
+    SECTION("truncated owner") {
+        invalid.packageId.push_back('\0');
+    }
 
     auto first = MakeContribution("project.mesh", "mesh", "A");
     AssetImporterCatalog project;

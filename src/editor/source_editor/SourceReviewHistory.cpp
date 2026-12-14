@@ -128,7 +128,7 @@ namespace Horo::Editor {
 
         /** @brief Publishes one history image while its project and destination leases are held. */
         Publication PublishHistory(const std::filesystem::path &root, const std::filesystem::path &path, std::string_view bytes,
-                                    const Assets::AssetSourceIdentity &expected, DurableFileSystem &files, const CancellationToken &stop) {
+                                   const Assets::AssetSourceIdentity &expected, DurableFileSystem &files, const CancellationToken &stop) {
             const auto lockPath = Assets::AssetSourcePublicationLockPath(root, path);
             if (lockPath.HasError())
                 return Publication::Failure(lockPath.ErrorValue());
@@ -168,7 +168,8 @@ namespace Horo::Editor {
 
     /** @copydoc WriteSourceReviewHistory */
     Result<SourceReviewHistoryWrite> WriteSourceReviewHistory(const std::filesystem::path &root, const Audit &audit,
-                                                              const std::uint64_t sequence, const Proposals::SourceReviewDisposition outcome,
+                                                              const std::uint64_t sequence,
+                                                              const Proposals::SourceReviewDisposition outcome,
                                                               const ProjectMutationCoordinator &mutations, DurableFileSystem &files,
                                                               const CancellationToken &stop) {
         using Output = Result<SourceReviewHistoryWrite>;

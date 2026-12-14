@@ -1,8 +1,8 @@
 #include "Horo/Editor/SettingsModal.h"
-#include "Horo/Editor/EditorUiComponents.h"
 
 #include "Horo/Editor/EditorConfiguration.h"
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/EditorUiModalSplitPane.h"
 #include "SettingsModalInternal.h"
@@ -40,16 +40,18 @@ namespace Horo::Editor {
                     .titleFontSize = TextPx::Title(),
                 },
                 ctx.theme.fonts);
-            ModalBodySplitPane(
-                modal,
-                {
-                    .id = "SettingsBody",
-                    .leadingWidth = SettingsModalInternal::Layout::NavW,
-                    .leadingPadding = {8.0F, 10.0F},
-                    .contentPadding = {20.0F, 14.0F},
-                },
-                [&] { DrawNavigationContent(st, ctx); },
-                [&] { DrawContent(st, ctx); });
+            ModalBodySplitPane(modal,
+                               {
+                                   .id = "SettingsBody",
+                                   .leadingWidth = SettingsModalInternal::Layout::NavW,
+                                   .leadingPadding = {8.0F, 10.0F},
+                                   .contentPadding = {20.0F, 14.0F},
+                               },
+                               [&] {
+                DrawNavigationContent(st, ctx);
+            }, [&] {
+                DrawContent(st, ctx);
+            });
             st.dirty = CollectDraftSettings(st) != st.committed;
             modal.BeginFooter({0.0F, 0.0F});
             const bool footerRequestedClose = DrawFooterContent(st, settings, ctx);

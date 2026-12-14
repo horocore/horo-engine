@@ -1,8 +1,8 @@
 #include "FoliagePaletteTab.h"
 
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "editor/screens/workspace/terrain/TerrainToolSelection.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "editor/screens/workspace/terrain/document/TerrainDocumentHost.h"
 #include "editor/screens/workspace/terrain/foliage/FoliagePaletteView.h"
 

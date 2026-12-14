@@ -185,7 +185,7 @@ namespace Horo::Editor {
         const float metaY = listView ? cardMin.y + 7.0F : thumbMax.y + 6.0F;
         const ImVec4 clipRect{metaX, cardMin.y, cardMax.x - 8.0F, cardMax.y};
         drawList->AddText(font, fontSize, {metaX, metaY}, Theme::U32(Theme::Text()), entry.displayName.c_str(), nullptr, 0.0F, &clipRect);
-        drawList->AddText(font, Theme::TextPx::Caption(), {metaX, metaY + fontSize + 2.0F}, Theme::U32(Theme::Dim()),
-                          secondaryText.data(), secondaryText.data() + secondaryText.size(), 0.0F, &clipRect);
+        drawList->AddText(font, Theme::TextPx::Caption(), {metaX, metaY + fontSize + 2.0F}, Theme::U32(Theme::Dim()), secondaryText.data(),
+                          secondaryText.data() + secondaryText.size(), 0.0F, &clipRect);
     }
 }  // namespace Horo::Editor

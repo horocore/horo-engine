@@ -1,4 +1,5 @@
 #include "NpcDialogueScenePresentation.h"
+
 #include "Horo/AI/AIRuntimeCapability.h"
 
 #include <algorithm>
@@ -12,13 +13,14 @@ namespace Horo::App {
 
         /** @brief Tests exact identity against the UI's bounded visible and pending cues. */
         bool ContainsCue(const Runtime::Ui::CaptionTimeline &timeline, Accessibility::CaptionCueId id) {
-            return std::ranges::any_of(timeline.Cues(), [id](const auto &entry) { return entry.cue.id == id; });
+            return std::ranges::any_of(timeline.Cues(), [id](const auto &entry) {
+                return entry.cue.id == id;
+            });
         }
 
         /** @brief Checks catalog references and canonical cue order before the Scene adopts them. */
         bool ValidCaptions(std::span<const NpcDialogueCaption> captions, std::size_t catalogSize) {
-            if (captions.size() > NpcDialogueTurn::MaximumCues ||
-                !std::ranges::is_sorted(captions, {}, &NpcDialogueCaption::cue) ||
+            if (captions.size() > NpcDialogueTurn::MaximumCues || !std::ranges::is_sorted(captions, {}, &NpcDialogueCaption::cue) ||
                 std::ranges::adjacent_find(captions, {}, &NpcDialogueCaption::cue) != captions.end())
                 return false;
             return std::ranges::all_of(captions, [catalogSize](const NpcDialogueCaption &cue) {
@@ -74,7 +76,8 @@ namespace Horo::App {
     }
 
     /** @copydoc NpcDialogueScenePresentation::FindTrigger */
-    const Application::ProjectNpcDialogueTrigger *NpcDialogueScenePresentation::FindTrigger(Application::NpcDialogueTriggerId trigger) const {
+    const Application::ProjectNpcDialogueTrigger *NpcDialogueScenePresentation::FindTrigger(
+        Application::NpcDialogueTriggerId trigger) const {
         const auto found = std::ranges::lower_bound(triggers_, trigger, {}, &Application::ProjectNpcDialogueTrigger::id);
         return found != triggers_.end() && found->id == trigger ? &*found : nullptr;
     }
@@ -89,8 +92,7 @@ namespace Horo::App {
     Result<NpcDialogueScenePresentation> NpcDialogueScenePresentation::Create(
         const JobSystem &jobs, const AI::AiSceneRuntime &runtime, std::unique_ptr<Runtime::Ui::CaptionCueQueue> queue,
         std::span<const NpcDialogueCaption> captions, AI::NpcDialogueCueId fallback,
-        std::span<const Application::ProjectNpcDialogueTrigger> triggers,
-        std::optional<AI::NpcDialogueProviderBinding> provider) {
+        std::span<const Application::ProjectNpcDialogueTrigger> triggers, std::optional<AI::NpcDialogueProviderBinding> provider) {
         using Channel = Result<NpcDialogueScenePresentation>;
         const auto scene = runtime.ActiveBinding();
         if (scene.HasError())
@@ -114,9 +116,9 @@ namespace Horo::App {
 
     /** @copydoc NpcDialogueScenePresentation::Start */
     Result<void> NpcDialogueScenePresentation::Start(AI::AgentHandle agent, Application::NpcDialogueTriggerId trigger,
-                                                    const AI::NpcDialogueGrant &grant, std::uint64_t tick, std::uint64_t deadlineTick,
-                                                    std::chrono::steady_clock::time_point deadline,
-                                                    const CancellationToken &cancellation) {
+                                                     const AI::NpcDialogueGrant &grant, std::uint64_t tick, std::uint64_t deadlineTick,
+                                                     std::chrono::steady_clock::time_point deadline,
+                                                     const CancellationToken &cancellation) {
         const auto *binding = FindTrigger(trigger);
         if (!binding)
             return Result<void>::Failure(MakeError(AI::AIErrors::TaskContextInvalid));
@@ -130,7 +132,7 @@ namespace Horo::App {
         auto turnCancellation = CancellationToken::AnyOf(cancellation, lifetime.Value());
         const AI::NpcDialogueRequestIdentity request{agent, grant.providerGeneration, lastTurn_ + 1};
         auto captured = AI::NpcDialogueTurn::Capture(request, grant.route, grant, binding->facts, std::span{cues_}.first(count_), fallback_,
-                                                      deadlineTick);
+                                                     deadlineTick);
         if (captured.HasError())
             return Result<void>::Failure(std::move(captured).ErrorValue());
         auto turn = std::move(captured).Value();
@@ -155,9 +157,9 @@ namespace Horo::App {
 
     /** @copydoc NpcDialogueScenePresentation::StartAuthored */
     Result<void> NpcDialogueScenePresentation::StartAuthored(Application::NpcDialogueTriggerId trigger, const AI::NpcDialogueGrant &grant,
-                                                            std::uint64_t tick, std::uint64_t deadlineTick,
-                                                            std::chrono::steady_clock::time_point deadline,
-                                                            const CancellationToken &cancellation) {
+                                                             std::uint64_t tick, std::uint64_t deadlineTick,
+                                                             std::chrono::steady_clock::time_point deadline,
+                                                             const CancellationToken &cancellation) {
         const auto *binding = FindTrigger(trigger);
         if (!binding)
             return Result<void>::Failure(MakeError(AI::AIErrors::TaskContextInvalid));
@@ -171,7 +173,7 @@ namespace Horo::App {
 
     /** @copydoc NpcDialogueScenePresentation::Pump */
     std::optional<Accessibility::CaptionAdmission> NpcDialogueScenePresentation::Pump(const AI::NpcDialogueGrant &grant,
-                                                                                       std::uint64_t tick) {
+                                                                                      std::uint64_t tick) {
         if (std::holds_alternative<std::monostate>(pending_))
             return std::nullopt;
         if (!SceneIsCurrent()) {
@@ -193,8 +195,12 @@ namespace Horo::App {
         const auto cue = std::ranges::lower_bound(captions, outcome->cue, {}, &NpcDialogueCaption::cue);
         if (cue == captions.end() || cue->cue != outcome->cue)
             return std::nullopt;
-        const auto admitted = queue_->TryEnqueue({{queue_->Session(), current.turn}, Accessibility::CaptionCueKind::Dialogue,
-                                                 cue->text, cue->speaker, tick, cue->durationTicks});
+        const auto admitted = queue_->TryEnqueue({{queue_->Session(), current.turn},
+                                                  Accessibility::CaptionCueKind::Dialogue,
+                                                  cue->text,
+                                                  cue->speaker,
+                                                  tick,
+                                                  cue->durationTicks});
         if (admitted == Accessibility::CaptionAdmission::Accepted) {
             if (outcome->status != AI::NpcDialogueStatus::Selected)
                 disclosure.reset();
@@ -221,7 +227,9 @@ namespace Horo::App {
         const Accessibility::CaptionCueId id{queue_->Session(), request_.turn};
         if (!ContainsCue(timeline, id))
             return dropped;
-        const auto free = std::ranges::find_if(displayed_, [](const auto &entry) { return !entry; });
+        const auto free = std::ranges::find_if(displayed_, [](const auto &entry) {
+            return !entry;
+        });
         if (free == displayed_.end()) {
             static_cast<void>(timeline.Withdraw(id));
             return dropped + 1;
@@ -238,7 +246,7 @@ namespace Horo::App {
 
     /** @copydoc NpcDialogueScenePresentation::ReconcileDisplayed */
     void NpcDialogueScenePresentation::ReconcileDisplayed(Runtime::Ui::CaptionTimeline &timeline, const AI::NpcDialogueGrant &grant,
-                                                           const bool sceneCurrent) {
+                                                          const bool sceneCurrent) {
         for (auto &entry : displayed_) {
             if (!entry)
                 continue;

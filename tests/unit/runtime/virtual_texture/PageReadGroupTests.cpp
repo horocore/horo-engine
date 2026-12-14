@@ -1,6 +1,6 @@
-#include "Horo/VirtualTexture/PageReadGroup.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/VirtualTexture/PageProviderSlot.h"
+#include "Horo/VirtualTexture/PageReadGroup.h"
 #include "PageProviderFixture.h"
 
 #include <type_traits>

@@ -38,7 +38,7 @@ namespace Horo::Gameplay {
     class ComponentRegistry;
     class GameAssetTypeRegistry;
     struct SerializedGameAsset;
-}
+}  // namespace Horo::Gameplay
 
 namespace Horo::Prefab {
     /** @brief Maximum UTF-8 bytes in one prefab-local display name. */

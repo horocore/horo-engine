@@ -273,8 +273,12 @@ namespace {
         EditorModalHost host(events, input);
         REQUIRE(host.OpenRoot(std::make_unique<RecordingModal>(1, parent)).HasValue());
         host.OnUpdate(0.0F);
-        const auto openChild = [&] { return host.PushChild(ModalId{1}, std::make_unique<RecordingModal>(2, child)); };
-        const auto closeParent = [&] { return host.RequestClose(ModalId{1}, ModalCloseReason::Cancelled); };
+        const auto openChild = [&] {
+            return host.PushChild(ModalId{1}, std::make_unique<RecordingModal>(2, child));
+        };
+        const auto closeParent = [&] {
+            return host.RequestClose(ModalId{1}, ModalCloseReason::Cancelled);
+        };
         SECTION("a queued child cannot inherit a close for its parent") {
             REQUIRE(openChild().HasValue());
             const auto close = closeParent();

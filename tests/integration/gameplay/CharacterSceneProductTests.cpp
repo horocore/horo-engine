@@ -1632,11 +1632,15 @@ namespace Horo::Application::CharacterSceneProductTest {
 
     TEST_CASE("Dedicated AI relevance failure revokes the live authority and drains its pending decision",
               "[ai][qualification][character][product][relevance]") {
-        enum class Fault { Returned, Provider, Capacity };
+        enum class Fault {
+            Returned,
+            Provider,
+            Capacity
+        };
         const auto fault = GENERATE(Fault::Returned, Fault::Provider, Fault::Capacity);
         const auto &expected = fault == Fault::Returned   ? AI::AIErrors::CapabilityUnavailable
-                              : fault == Fault::Provider ? AI::AIErrors::SchedulerPolicyInvalid
-                                                         : AI::AIErrors::TaskCapacityExceeded;
+                               : fault == Fault::Provider ? AI::AIErrors::SchedulerPolicyInvalid
+                                                          : AI::AIErrors::TaskCapacityExceeded;
         NavigationProductFixture fixture;
         DecisionFixture::Fixture decision;
         decision.probe.succeedTick = std::numeric_limits<std::uint64_t>::max();

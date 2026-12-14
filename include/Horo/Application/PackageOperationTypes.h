@@ -90,6 +90,6 @@ namespace Horo::Application {
     struct PackageRemovalPreview final {
         Packages::PackageRemovalGraphPreview graph;
         std::vector<Packages::HoroPackageId> activeOrRetiring; /**< Departing packages whose native owners have not drained. */
-        bool supportsApply{}; /**< The host supplies saved-reference and publication authorities. */
+        bool supportsApply{};                                  /**< The host supplies saved-reference and publication authorities. */
     };
 }  // namespace Horo::Application

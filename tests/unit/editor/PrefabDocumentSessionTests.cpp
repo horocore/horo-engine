@@ -1,6 +1,6 @@
 #include "../../support/NativePublicationFiles.h"
-#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Editor/SourceFileOpenService.h"
@@ -255,7 +255,8 @@ namespace Horo::Editor {
         const EditorPrefabStageFactory failedFactory = [](Runtime::SceneRuntimeId, const Runtime::RuntimeSceneDefinition &) {
             return Result<std::unique_ptr<EditorPrefabStage>>::Success(nullptr);
         };
-        CHECK(fixture.document->ActivateStage(fixture.project.registry.Snapshot(), sources.sources.resolver, {83}, failedFactory).HasError());
+        CHECK(
+            fixture.document->ActivateStage(fixture.project.registry.Snapshot(), sources.sources.resolver, {83}, failedFactory).HasError());
         REQUIRE(fixture.document->StageView().has_value());
         CHECK(fixture.document->StageView()->SameIncarnation(*published));
         CHECK(fixture.document->Snapshot().previewRevision == 1);
@@ -635,7 +636,9 @@ namespace Horo::Editor {
         REQUIRE(first.Value());
         ReentrantFiles files;
         std::size_t writes{};
-        files.duringWrite = [&writes] { ++writes; };
+        files.duringWrite = [&writes] {
+            ++writes;
+        };
         DocumentRecoveryService recovery(fixture.project.directory.path, fixture.project.mutations, files);
         const auto original = WritePrefabRecovery(*first.Value(), recovery);
         REQUIRE(original.HasValue());

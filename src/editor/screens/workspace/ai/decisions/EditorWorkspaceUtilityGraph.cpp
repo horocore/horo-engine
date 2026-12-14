@@ -1,16 +1,15 @@
 #include "../blackboard/BlackboardScalarInput.h"
-
-#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
-#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
-#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "Horo/Application/DecisionAssetCookHost.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
 #include "editor/screens/workspace/ai/AuthoredAiSourceInventory.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
+#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "panels/DecisionTaskPalette.h"
 #include "panels/UtilityGraphAuthoring.h"
 
@@ -247,9 +246,10 @@ namespace Horo::Editor {
             Ui::ComboControl("##UtilityAuthoringOption", &optionIndex, static_cast<int>(source.options.size()), options, fonts));
         const auto &selected = source.options[static_cast<std::size_t>(optionIndex)];
         bool propertyInputOwned = outCommand.sourceTextInputOwned;
-        if (auto edit = m_decisionGraphAuthoring.DrawUtilityTaskProperties(
-                {document.identity.instance, document.revision}, selected,
-                {viewModel.Ai().behaviorTreeTaskChoices, viewModel.availableBehaviorsRevision}, propertyInputOwned)) {
+        if (auto edit = m_decisionGraphAuthoring.DrawUtilityTaskProperties({document.identity.instance, document.revision}, selected,
+                                                                           {viewModel.Ai().behaviorTreeTaskChoices,
+                                                                            viewModel.availableBehaviorsRevision},
+                                                                           propertyInputOwned)) {
             outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionUtilityGraph,
                           .ai = WorkspaceAiAuthoringRequests{.utilityGraphEdit = std::move(edit)}};
         }

@@ -265,8 +265,7 @@ namespace Horo::Runtime {
          * @param request Original admitted load. @param current Actual active session, scene and registry generation.
          * @return Detached presentation request or a typed lifecycle/identity error. Errors never authorize a gameplay release.
          */
-        [[nodiscard]] Result<SaveLoadPresentation> LoadPresentation(const RuntimeSaveRequest &request,
-                                                                    SaveRuntimeGeneration current) const;
+        [[nodiscard]] Result<SaveLoadPresentation> LoadPresentation(const RuntimeSaveRequest &request, SaveRuntimeGeneration current) const;
         /** @brief Pump capture and restore only under the host's exclusive lifecycle boundary.
          * @param phase Must be CommitDeferredLifecycleChanges. @param current Actual current runtime/Scene/registry generations.
          * @param provenance Genuine current capture epoch/source evidence, required for pending Save, ignored for Load.

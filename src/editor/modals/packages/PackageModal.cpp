@@ -1,8 +1,8 @@
 #include "PackageModal.h"
 
 #include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Packages/PackageLifecycleErrors.h"
 
@@ -218,8 +218,10 @@ namespace Horo::Editor {
         const bool running = session_->Operation() && session_->Operation()->outcome == Application::PackageOperationOutcome::Running;
         const bool ready = !running && removalAllowed_();
         Ui::Hint(Text(ready ? "removal_reference_check" : "removal_save_and_stop").c_str(), context_.theme.fonts);
-        if (Ui::Button({.label = Text("confirm_removal").c_str(), .enabled = ready,
-                        .font = context_.theme.fonts.sans, .style = {.width = Ui::StyleWidth::FillAvailable}})) {
+        if (Ui::Button({.label = Text("confirm_removal").c_str(),
+                        .enabled = ready,
+                        .font = context_.theme.fonts.sans,
+                        .style = {.width = Ui::StyleWidth::FillAvailable}})) {
             const auto selected = Packages::HoroPackageId::Parse(package_);
             if (selected.HasError())
                 error_ = selected.ErrorValue();
@@ -268,8 +270,8 @@ namespace Horo::Editor {
 
     /** @brief Stacks shared controls at available width; no implicit trust toggle or package mutation occurs during drawing. */
     void PackageModal::DrawActions() {
-        const bool running = session_ && session_->Operation() &&
-                             session_->Operation()->outcome == Application::PackageOperationOutcome::Running;
+        const bool running =
+            session_ && session_->Operation() && session_->Operation()->outcome == Application::PackageOperationOutcome::Running;
         const auto button = [this](const char *key, const bool enabled) {
             return Ui::Button({.label = Text(key).c_str(),
                                .enabled = enabled,
@@ -340,11 +342,10 @@ namespace Horo::Editor {
     /** @copydoc PackageModal::DrawReferenceNavigation */
     void PackageModal::DrawReferenceNavigation(std::size_t lastOffset) {
         const auto currentOffset = referenceOffset_;
-        if (Ui::Button({.label = Text("previous_references").c_str(), .enabled = currentOffset > 0,
-                        .font = context_.theme.fonts.sans}))
+        if (Ui::Button({.label = Text("previous_references").c_str(), .enabled = currentOffset > 0, .font = context_.theme.fonts.sans}))
             referenceOffset_ -= ReferencePageSize;
-        if (Ui::Button({.label = Text("next_references").c_str(), .enabled = currentOffset < lastOffset,
-                        .font = context_.theme.fonts.sans}))
+        if (Ui::Button(
+                {.label = Text("next_references").c_str(), .enabled = currentOffset < lastOffset, .font = context_.theme.fonts.sans}))
             referenceOffset_ += ReferencePageSize;
     }
 

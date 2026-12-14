@@ -7,7 +7,7 @@
 namespace Horo::Input {
     class InputRouter;
     class InputContextToken;
-}
+}  // namespace Horo::Input
 
 namespace Horo::Editor {
     enum class EditorMenuAction;
@@ -15,7 +15,7 @@ namespace Horo::Editor {
     class EditorModalHost;
     class EditorWorkspaceController;
     struct EditorWorkspaceViewCommandData;
-}
+}  // namespace Horo::Editor
 
 namespace Horo::Editor::WorkspaceScreenDetail {
     /** @brief Routes source document commands and fences delayed close decisions to the workspace session. */

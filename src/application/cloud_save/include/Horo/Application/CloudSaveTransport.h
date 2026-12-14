@@ -21,26 +21,38 @@
 
 namespace Horo::Application {
     /** @brief Advisory estimate. Missing facts cannot be interpreted as available space. */
-    enum class CloudSaveQuotaEstimate : std::uint8_t { Unknown, Insufficient, Fits };
+    enum class CloudSaveQuotaEstimate : std::uint8_t {
+        Unknown,
+        Insufficient,
+        Fits
+    };
 
     /** @brief Sign-out summary for the old profile only. Unknown evidence requires review just like a known conflict. */
     struct CloudSaveSessionExit final {
         std::optional<std::size_t> unresolvedConflicts;
 
         /** @brief Checks whether the host must revisit old state before any destructive choice. @return True if unresolved. */
-        [[nodiscard]] bool RequiresReview() const noexcept { return !unresolvedConflicts || *unresolvedConflicts != 0; }
+        [[nodiscard]] bool RequiresReview() const noexcept {
+            return !unresolvedConflicts || *unresolvedConflicts != 0;
+        }
     };
 
     /** @brief Move-only admission keeping the frontend handle and its issuing Save context inseparable. */
     template <typename T> class CloudSaveRequest final {
     public:
         /** @brief Returns the original Save operation correlation identity. */
-        [[nodiscard]] OperationId Operation() const noexcept { return operation_; }
+        [[nodiscard]] OperationId Operation() const noexcept {
+            return operation_;
+        }
+
         /** @brief Returns the frontend-issued cancellation and observation handle. */
-        [[nodiscard]] const PlatformServices::PlatformRequestHandle<T> &Handle() const noexcept { return handle_; }
+        [[nodiscard]] const PlatformServices::PlatformRequestHandle<T> &Handle() const noexcept {
+            return handle_;
+        }
 
     private:
         friend class CloudSaveTransport;
+
         CloudSaveRequest(OperationId operation, PlatformServices::PlatformRequestHandle<T> handle, Sha256Digest partition,
                          std::uint64_t bindingRevision, PlatformServices::PlatformSubjectHandle subject,
                          std::weak_ptr<const void> session) noexcept
@@ -59,14 +71,14 @@ namespace Horo::Application {
     class CloudSaveDownload final {
     public:
         /** @brief Returns the correlation and observation identity for the owning Save operation. */
-        [[nodiscard]] const CloudSaveRequest<PlatformServices::CloudBlobReadResult> &Request() const noexcept { return admission_; }
+        [[nodiscard]] const CloudSaveRequest<PlatformServices::CloudBlobReadResult> &Request() const noexcept {
+            return admission_;
+        }
 
     private:
         friend class CloudSaveTransport;
-        CloudSaveDownload(Runtime::SaveGameSlotId slot,
-                          std::optional<PlatformServices::ProviderObjectRevision> revision,
-                          PlatformServices::CloudBlobReadRequest read,
-                          CloudSaveRequest<PlatformServices::CloudBlobReadResult> admission);
+        CloudSaveDownload(Runtime::SaveGameSlotId slot, std::optional<PlatformServices::ProviderObjectRevision> revision,
+                          PlatformServices::CloudBlobReadRequest read, CloudSaveRequest<PlatformServices::CloudBlobReadResult> admission);
         Runtime::SaveGameSlotId slot_;
         std::optional<PlatformServices::ProviderObjectRevision> revision_;
         PlatformServices::CloudBlobReadRequest read_;
@@ -103,24 +115,38 @@ namespace Horo::Application {
     };
 
     /** @brief The only actions available to host policy and manual confirmation. Each selects complete publications. */
-    enum class CloudSaveConflictChoice : std::uint8_t { Defer, KeepBoth, KeepLocal, KeepRemote };
+    enum class CloudSaveConflictChoice : std::uint8_t {
+        Defer,
+        KeepBoth,
+        KeepLocal,
+        KeepRemote
+    };
 
     /** @brief MostRecent uses only verified causal ancestry. Device/provider clocks are never assumed comparable. */
-    enum class CloudSaveConflictStrategy : std::uint8_t { Manual, Project, PreferLocal, PreferCloud, MostRecent };
+    enum class CloudSaveConflictStrategy : std::uint8_t {
+        Manual,
+        Project,
+        PreferLocal,
+        PreferCloud,
+        MostRecent
+    };
 
     /** @brief Exact reviewed pair. Provider revision, account authority and archive bytes stay private to the adapter. */
     class CloudSaveConflictReview final {
     public:
         /** @brief Returns the bounded display-safe comparison for the host's decision. */
-        [[nodiscard]] const Runtime::SaveCloudConflictSnapshot &Comparison() const noexcept { return comparison_; }
+        [[nodiscard]] const Runtime::SaveCloudConflictSnapshot &Comparison() const noexcept {
+            return comparison_;
+        }
 
     private:
         friend class CloudSaveTransport;
+
         CloudSaveConflictReview(Runtime::SaveCloudConflictSnapshot comparison, Runtime::SaveSlotLifecycleTarget local,
                                 Runtime::SaveCloudRevisionSnapshot expected, PlatformServices::PlatformSubjectHandle subject,
                                 PlatformServices::ProviderObjectRevision revision, Sha256Digest payload)
-            : comparison_(comparison), local_(local), expected_(std::move(expected)), subject_(subject),
-              revision_(std::move(revision)), payload_(payload) {}
+            : comparison_(comparison), local_(local), expected_(std::move(expected)), subject_(subject), revision_(std::move(revision)),
+              payload_(payload) {}
 
         Runtime::SaveCloudConflictSnapshot comparison_;
         Runtime::SaveSlotLifecycleTarget local_;
@@ -161,8 +187,9 @@ namespace Horo::Application {
 
     private:
         friend class CloudSaveTransport;
-        CloudSaveConflictTransaction(CloudSaveConflictReview review, CloudSaveConflictStrategy strategy,
-                                     CloudSaveConflictChoice choice, CloudSaveDownload download)
+
+        CloudSaveConflictTransaction(CloudSaveConflictReview review, CloudSaveConflictStrategy strategy, CloudSaveConflictChoice choice,
+                                     CloudSaveDownload download)
             : review_(std::move(review)), strategy_(strategy), choice_(choice), download_(std::move(download)) {}
 
         CloudSaveConflictReview review_;
@@ -203,8 +230,7 @@ namespace Horo::Application {
 
     private:
         friend class CloudSaveTransport;
-        CloudSaveUploadProbe(CloudSaveDurableMutation mutation,
-                             std::uint64_t maximumBytes,
+        CloudSaveUploadProbe(CloudSaveDurableMutation mutation, std::uint64_t maximumBytes,
                              CloudSaveRequest<PlatformServices::CloudBlobReadResult> request);
 
         CloudSaveDurableMutation mutation_;
@@ -286,25 +312,26 @@ namespace Horo::Application {
          * @param operation Owning Save operation ID. @param slot Logical slot. @param maximumBytes Exact caller-imposed read bound.
          * @return An admitted read correlated to the Save owner, or a typed failure.
          */
-        [[nodiscard]] Result<CloudSaveRequest<PlatformServices::CloudBlobReadResult>> Read(
-            OperationId operation, Runtime::SaveGameSlotId slot, std::uint64_t maximumBytes) const;
+        [[nodiscard]] Result<CloudSaveRequest<PlatformServices::CloudBlobReadResult>> Read(OperationId operation,
+                                                                                           Runtime::SaveGameSlotId slot,
+                                                                                           std::uint64_t maximumBytes) const;
 
         /** @brief Starts a bounded read for an explicitly selected remote revision.
          * @param operation Owning Save operation. @param slot Remote logical slot.
          * @param revision Exact selected remote revision. @param maximumBytes Caller-imposed complete read bound.
          * @return A download retaining the selection and exact request, or a typed admission failure.
          */
-        [[nodiscard]] Result<CloudSaveDownload> DownloadRevision(
-            OperationId operation, Runtime::SaveGameSlotId slot, PlatformServices::ProviderObjectRevision revision,
-            std::uint64_t maximumBytes) const;
+        [[nodiscard]] Result<CloudSaveDownload> DownloadRevision(OperationId operation, Runtime::SaveGameSlotId slot,
+                                                                 PlatformServices::ProviderObjectRevision revision,
+                                                                 std::uint64_t maximumBytes) const;
 
         /** @brief Refreshes the exact slot's current remote head after contention.
          * @param operation Owning Save operation. @param slot Remote logical slot.
          * @param maximumBytes Caller-imposed complete read bound.
          * @return An inspection-only download. Applying it requires selecting the observed revision in a new operation.
          */
-        [[nodiscard]] Result<CloudSaveDownload> RefreshForInspection(
-            OperationId operation, Runtime::SaveGameSlotId slot, std::uint64_t maximumBytes) const;
+        [[nodiscard]] Result<CloudSaveDownload> RefreshForInspection(OperationId operation, Runtime::SaveGameSlotId slot,
+                                                                     std::uint64_t maximumBytes) const;
 
         /** @brief Validates the received archive and durably imports it into a distinct absent slot.
          * @param lifecycle Local catalog authority. @param download Admitted remote selection.
@@ -336,8 +363,8 @@ namespace Horo::Application {
          * @param operation Owning operation. @param command Reviewed pair and explicit policy or manual confirmation.
          * @param maximumBytes Complete read bound. @return Pending transaction or typed refusal.
          */
-        [[nodiscard]] Result<CloudSaveConflictTransaction> BeginResolution(
-            OperationId operation, const CloudSaveConflictCommand &command, std::uint64_t maximumBytes) const;
+        [[nodiscard]] Result<CloudSaveConflictTransaction> BeginResolution(OperationId operation, const CloudSaveConflictCommand &command,
+                                                                           std::uint64_t maximumBytes) const;
 
         /** @brief Revalidates consent and commits only through the ordinary Save lifecycle on its serialized storage lane.
          * @param lifecycle Local authority. @param transaction Pending reviewed transaction.
@@ -424,15 +451,14 @@ namespace Horo::Application {
                 return Response::Failure(MakeError(Runtime::SaveErrors::OperationInvalid));
             if (const auto *error = RequestBindingError(request))
                 return Response::Failure(MakeError(*error));
-            return frontend_->OnCloudComplete(
-                request.Handle(),
-                [operation = request.Operation(), session = request.session_, observer = std::move(observer),
-                 detached = std::move(detached)](const auto &snapshot) {
-                    if (!session.expired())
-                        observer(operation, snapshot);
-                    else if (detached)
-                        detached(operation);
-                });
+            return frontend_->OnCloudComplete(request.Handle(),
+                                              [operation = request.Operation(), session = request.session_, observer = std::move(observer),
+                                               detached = std::move(detached)](const auto &snapshot) {
+                if (!session.expired())
+                    observer(operation, snapshot);
+                else if (detached)
+                    detached(operation);
+            });
         }
 
         /** @brief Prepares a sidecar candidate from exact provider commit evidence.
@@ -441,9 +467,9 @@ namespace Horo::Application {
          * @return Candidate for conditional publication, the unchanged pair for an identical confirmation, or a typed rejection.
          * @details The coordinator still owns durable publication against this exact current pair.
          */
-        [[nodiscard]] Result<Runtime::SaveCloudRevisionSnapshot> ConfirmUpload(
-            const CloudSaveDurableMutation &mutation, const PlatformServices::CloudMutationResult &completion,
-            const Runtime::SaveCloudRevisionSnapshot &current) const;
+        [[nodiscard]] Result<Runtime::SaveCloudRevisionSnapshot> ConfirmUpload(const CloudSaveDurableMutation &mutation,
+                                                                               const PlatformServices::CloudMutationResult &completion,
+                                                                               const Runtime::SaveCloudRevisionSnapshot &current) const;
 
         /** @brief Confirms an upload through the durable local catalog transaction.
          * @param lifecycle Local catalog authority. @param access Exact bound namespace revision.
@@ -452,18 +478,16 @@ namespace Horo::Application {
          * @return Durable success, stale selection or account, or typed I/O failure.
          * @details Runs on the serialized coordinator's storage lane, with the frontend binding retained until the call finishes.
          */
-        [[nodiscard]] Result<void> PublishUploadConfirmation(Runtime::SaveSlotLifecycle &lifecycle,
-                                                             const Runtime::SaveNamespaceAccessRequest &access,
-                                                             const CloudSaveDurableMutation &mutation,
-                                                             const CloudSaveRequest<PlatformServices::CloudMutationResult> &request,
-                                                             const PlatformServices::PlatformRequestSnapshot<PlatformServices::CloudMutationResult> &completion) const;
+        [[nodiscard]] Result<void> PublishUploadConfirmation(
+            Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access,
+            const CloudSaveDurableMutation &mutation, const CloudSaveRequest<PlatformServices::CloudMutationResult> &request,
+            const PlatformServices::PlatformRequestSnapshot<PlatformServices::CloudMutationResult> &completion) const;
 
         /** @brief Reads the exact key of an upload whose provider commit may have begun.
          * @param operation Owning Save operation. @param mutation Original durable upload.
          * @return A probe retaining the immutable intent and this read's correlation, or a typed admission failure.
          */
-        [[nodiscard]] Result<CloudSaveUploadProbe> ProbeUpload(OperationId operation,
-                                                              const CloudSaveDurableMutation &mutation) const;
+        [[nodiscard]] Result<CloudSaveUploadProbe> ProbeUpload(OperationId operation, const CloudSaveDurableMutation &mutation) const;
 
         /** @brief Recovers an uncertain upload from the probe's correlated terminal observation.
          * @param lifecycle Local catalog authority. @param access Exact bound namespace revision.
@@ -474,8 +498,7 @@ namespace Horo::Application {
          * Dispatch of a restaged retry remains on the frontend owner lane and uses the retained immutable bytes.
          */
         [[nodiscard]] Result<CloudSaveUploadRecovery> ReconcileUpload(
-            Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access,
-            const CloudSaveUploadProbe &probe,
+            Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access, const CloudSaveUploadProbe &probe,
             const PlatformServices::PlatformRequestSnapshot<PlatformServices::CloudBlobReadResult> &completion,
             const CancellationToken &cancellation = {}) const;
 
@@ -483,8 +506,7 @@ namespace Horo::Application {
         friend class CloudSaveMutationJournal;
         friend class CloudSaveReplayQueue;
         /** @brief Binds a successful frontend submission to its immutable Save operation context. */
-        template <typename T, typename Submit>
-        [[nodiscard]] Result<CloudSaveRequest<T>> Admit(OperationId operation, Submit submit) const;
+        template <typename T, typename Submit> [[nodiscard]] Result<CloudSaveRequest<T>> Admit(OperationId operation, Submit submit) const;
 
         /** @brief Checks local and remote ownership before handling any result, including failures without a payload. */
         template <typename T>
@@ -501,9 +523,9 @@ namespace Horo::Application {
         /** @brief Checks that a selected revision is still attributed to this exact account binding. */
         [[nodiscard]] const ErrorCodeDescriptor *DownloadBindingError(const CloudSaveDownload &download) const noexcept;
         /** @brief Admits a bounded read with optional exact-revision consent. */
-        [[nodiscard]] Result<CloudSaveDownload> BeginDownload(
-            OperationId operation, Runtime::SaveGameSlotId slot,
-            std::optional<PlatformServices::ProviderObjectRevision> revision, std::uint64_t maximumBytes) const;
+        [[nodiscard]] Result<CloudSaveDownload> BeginDownload(OperationId operation, Runtime::SaveGameSlotId slot,
+                                                              std::optional<PlatformServices::ProviderObjectRevision> revision,
+                                                              std::uint64_t maximumBytes) const;
         /** @brief Retains and imports a branch after this exact completion has passed inspection. */
         [[nodiscard]] Result<Runtime::SaveSlotLifecycleResult> PreserveDownload(
             Runtime::SaveSlotLifecycle &lifecycle, const CloudSaveDownload &download,
@@ -524,9 +546,10 @@ namespace Horo::Application {
             const CloudSaveDurableMutation &mutation, const CloudSaveRequest<PlatformServices::CloudMutationResult> &request,
             const PlatformServices::PlatformRequestSnapshot<PlatformServices::CloudMutationResult> &completion) const;
         /** @brief Publishes commit evidence after its originating request has been authenticated. */
-        [[nodiscard]] Result<void> PublishUploadEvidence(
-            Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access,
-            const CloudSaveDurableMutation &mutation, const PlatformServices::CloudMutationResult &completion) const;
+        [[nodiscard]] Result<void> PublishUploadEvidence(Runtime::SaveSlotLifecycle &lifecycle,
+                                                         const Runtime::SaveNamespaceAccessRequest &access,
+                                                         const CloudSaveDurableMutation &mutation,
+                                                         const PlatformServices::CloudMutationResult &completion) const;
 
         /** @brief Validates the exact selected local generation in the current binding. */
         [[nodiscard]] const Runtime::SaveCloudGenerationRecord *FindUploadSelection(
@@ -543,6 +566,7 @@ namespace Horo::Application {
 
         // Each live transport is the sole strong owner. Even identical account and revision tuples cannot revive old requests.
         struct SessionLifetime final {};
+
         std::shared_ptr<const SessionLifetime> session_{std::make_shared<SessionLifetime>()};
         const PlatformServices::PlatformServicesFrontend *frontend_;
         PlatformServices::PlatformSubjectHandle subject_;
@@ -551,4 +575,4 @@ namespace Horo::Application {
         Runtime::SaveCloudMetadataScope scope_;
         std::uint64_t bindingRevision_;
     };
-}
+}  // namespace Horo::Application

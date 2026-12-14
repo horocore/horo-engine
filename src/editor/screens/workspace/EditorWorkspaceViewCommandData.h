@@ -8,13 +8,13 @@
 #include "Horo/Editor/AudioComponentPreviewOutputSwitch.h"
 #include "Horo/Editor/EditorMenuModel.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
-#include "Horo/Editor/WorldBrowserQuery.h"
-#include "Horo/Editor/WorldDocumentFence.h"
 #include "Horo/Editor/SequenceTimelineState.h"
 #include "Horo/Editor/SourceEditingCommand.h"
 #include "Horo/Editor/SourceFileOpenRequest.h"
 #include "Horo/Editor/SourceSaveRequest.h"
 #include "Horo/Editor/WorkspacePanelDropKind.h"
+#include "Horo/Editor/WorldBrowserQuery.h"
+#include "Horo/Editor/WorldDocumentFence.h"
 #include "Horo/Foundation/OperationId.h"
 #include "Horo/Gameplay/BehaviorInstanceId.h"
 #include "Horo/Gameplay/BehaviorTypeId.h"
@@ -28,9 +28,9 @@
 #include "editor/core/document/SceneObjectTransformUpdate.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyCommand.h"
 #include "editor/core/project_model/EditorSceneObjectId.h"
+#include "editor/core/workspace/EditorViewportNavigationTypes.h"
 #include "editor/core/workspace/PhysicsInspectorCommand.h"
 #include "editor/core/workspace/WorkspaceDockPlacement.h"
-#include "editor/core/workspace/EditorViewportNavigationTypes.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentFence.h"
 #include "editor/screens/workspace/ai/decisions/DecisionWorkspaceNavigation.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryPreviewRequest.h"
@@ -40,10 +40,10 @@
 #include "editor/screens/workspace/docking/BuildDiagnosticNavigation.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequest.h"
 #include "editor/screens/workspace/panels/input_mapping/GyroscopeBindingEditRequest.h"
-#include "panels/viewport/ViewportSceneReviewDecision.h"
 #include "editor/screens/workspace/pcg/PCGEditorRequest.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreationIntent.h"
 #include "editor/source_editor/SourceReviewCommand.h"
+#include "panels/viewport/ViewportSceneReviewDecision.h"
 
 #include <cstdint>
 #include <memory>
@@ -61,7 +61,7 @@ namespace Horo::Runtime {
     struct CameraComponent;
     struct CharacterControllerComponent;
     struct TriggerVolumeComponent;
-}
+}  // namespace Horo::Runtime
 
 namespace Horo::Editor {
     enum class EditorTransformSpace;

@@ -28,8 +28,9 @@ namespace Horo::Runtime::Ui {
     /** @copydoc ParseUiStableId */
     Result<SerializedUiId> ParseUiStableId(const std::string_view text) {
         SerializedUiId bytes{};
-        if (text.size() != bytes.size() * 2 ||
-            !std::ranges::all_of(text, [](const char value) { return HexDigits.find(value) != std::string_view::npos; }))
+        if (text.size() != bytes.size() * 2 || !std::ranges::all_of(text, [](const char value) {
+            return HexDigits.find(value) != std::string_view::npos;
+        }))
             return Result<SerializedUiId>::Failure(
                 MakeError(UiErrors::DocumentSerializationInvalid, "Runtime UI identity is not canonical lowercase hexadecimal."));
         for (std::size_t index = 0; index < bytes.size(); ++index)

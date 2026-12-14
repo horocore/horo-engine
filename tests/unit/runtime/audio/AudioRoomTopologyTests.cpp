@@ -75,10 +75,18 @@ namespace Horo::Audio {
         REQUIRE(f.model.Update(f.update) == AudioRoomStatus::Ok);
         REQUIRE(f.model.Resolve(f.query, f.observation).sourceRoom == f.b);
         auto expected = AudioRoomStatus::StaleObservation;
-        SECTION("reused source slot") { ++f.query.source.generation; }
-        SECTION("retired listener") { ++f.observation.listener.generation; }
-        SECTION("wrong runtime") { f.query.source.owner = f.observation.source.owner = AudioRuntimeId::Create(99).Value(); }
-        SECTION("old membership") { --f.observation.controlUpdate; }
+        SECTION("reused source slot") {
+            ++f.query.source.generation;
+        }
+        SECTION("retired listener") {
+            ++f.observation.listener.generation;
+        }
+        SECTION("wrong runtime") {
+            f.query.source.owner = f.observation.source.owner = AudioRuntimeId::Create(99).Value();
+        }
+        SECTION("old membership") {
+            --f.observation.controlUpdate;
+        }
         SECTION("duplicate membership") {
             overlap.back() = overlap.front();
             expected = AudioRoomStatus::InvalidRoom;
@@ -105,12 +113,24 @@ namespace Horo::Audio {
             f.rooms[2].id = f.a;
             expected = AudioRoomStatus::InvalidRoom;
         }
-        SECTION("duplicate portal") { f.portals[3].id = f.portals[0].id; }
-        SECTION("empty portal") { f.portals[1].id = {}; }
-        SECTION("self loop") { f.portals[0].second = f.a; }
-        SECTION("dangling closed door") { f.portals[3].first = AudioRoomId::Create(99).Value(); }
-        SECTION("excess openness") { f.portals[0].openness = 10001; }
-        SECTION("excess transmission") { f.portals[2].transmission = 10001; }
+        SECTION("duplicate portal") {
+            f.portals[3].id = f.portals[0].id;
+        }
+        SECTION("empty portal") {
+            f.portals[1].id = {};
+        }
+        SECTION("self loop") {
+            f.portals[0].second = f.a;
+        }
+        SECTION("dangling closed door") {
+            f.portals[3].first = AudioRoomId::Create(99).Value();
+        }
+        SECTION("excess openness") {
+            f.portals[0].openness = 10001;
+        }
+        SECTION("excess transmission") {
+            f.portals[2].transmission = 10001;
+        }
         SECTION("replayed revision") {
             --f.update.revision;
             expected = AudioRoomStatus::StaleRevision;

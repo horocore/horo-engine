@@ -37,8 +37,8 @@ TEST_CASE("Workspace transport buttons dispatch only canonical lifecycle actions
             gui.NavLayer = ImGuiNavLayer_Main;
             gui.NavActivateId = gui.NavActivateDownId = gui.NavActivatePressedId = id;
         }
-        const auto action = DrawWorkspaceProjectToolbar(
-            {0, 0}, {1280, Ui::ScaledLayoutValue(kWorkspaceToolbarHeight)}, model, localization, fixture.Fonts());
+        const auto action = DrawWorkspaceProjectToolbar({0, 0}, {1280, Ui::ScaledLayoutValue(kWorkspaceToolbarHeight)}, model, localization,
+                                                        fixture.Fonts());
         fixture.EndFrame();
         return action;
     };
@@ -86,8 +86,8 @@ TEST_CASE("Workspace transport buttons dispatch only canonical lifecycle actions
     }
     for (const float width : {360.0F, 640.0F, 1280.0F}) {
         fixture.BeginFrame();
-        static_cast<void>(DrawWorkspaceProjectToolbar(
-            {0, 0}, {width, Ui::ScaledLayoutValue(kWorkspaceToolbarHeight)}, model, localization, fixture.Fonts()));
+        static_cast<void>(DrawWorkspaceProjectToolbar({0, 0}, {width, Ui::ScaledLayoutValue(kWorkspaceToolbarHeight)}, model, localization,
+                                                      fixture.Fonts()));
         fixture.EndFrame();
         const auto *bar = ImGui::FindWindowByName("##WorkspaceToolbar");
         REQUIRE(bar);
@@ -106,7 +106,7 @@ TEST_CASE("Workspace transport fits its allocated row with localized project and
     Tests::HeadlessEditorGuiFixture fixture{{width, 800}};
     LocalizationService localization{LocaleTag{"en-US"}};
     REQUIRE(localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor" /
-                                                 (std::string{locale} + ".json")));
+                                         (std::string{locale} + ".json")));
     REQUIRE(localization.Prepare(LocaleTag{locale}));
     REQUIRE(localization.ActivatePrepared());
     Theme::Apply(ImGui::GetStyle());
@@ -117,8 +117,8 @@ TEST_CASE("Workspace transport fits its allocated row with localized project and
     REQUIRE(capture.Bind(ImGui::GetCurrentContext()));
     for (int frame = 0; frame < 3; ++frame) {
         fixture.BeginFrame();
-        CHECK(DrawWorkspaceProjectToolbar({0, 0}, {width, Ui::ScaledLayoutValue(kWorkspaceToolbarHeight)},
-                                          model, localization, fixture.Fonts()) == WorkspaceToolbarAction::None);
+        CHECK(DrawWorkspaceProjectToolbar({0, 0}, {width, Ui::ScaledLayoutValue(kWorkspaceToolbarHeight)}, model, localization,
+                                          fixture.Fonts()) == WorkspaceToolbarAction::None);
         fixture.EndFrame();
     }
     const auto *toolbar = ImGui::FindWindowByName("##WorkspaceToolbar");
@@ -155,5 +155,4 @@ TEST_CASE("Workspace transport fits its allocated row with localized project and
         CHECK(profile->bounds[2] == Catch::Approx(toolbar->Pos.x + width - Ui::ScaledLayoutValue(12)).margin(1.0F));
         CHECK((profile->bounds[1] + profile->bounds[3]) * 0.5F == Catch::Approx(toolbar->Pos.y + toolbar->Size.y * 0.5F).margin(1.0F));
     }
-
 }

@@ -12,7 +12,7 @@ namespace Horo::Editor {
     struct PrefabExternalDifferences;
     struct RecentAiAsset;
     struct WorldBrowserSnapshot;
-}
+}  // namespace Horo::Editor
 
 namespace Horo::WorldStreaming {
     struct WorldLayerDescriptor;
@@ -56,4 +56,4 @@ namespace {
     static_assert(!CompleteType<Horo::Editor::WorldBrowserSnapshot>);
     static_assert(!CompleteType<Horo::Editor::WorldWorkspacePresentation>);
     static_assert(!CompleteType<Horo::WorldStreaming::WorldLayerDescriptor>);
-}
+}  // namespace

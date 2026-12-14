@@ -37,8 +37,8 @@ namespace Horo::Application::Internal {
     /** @copydoc NativeCliInvocation::NativeCliInvocation */
     NativeCliInvocation::NativeCliInvocation(const Cli::CliCommandRequest &request, const Cli::CliCommandDescriptor &descriptor,
                                              const bool protocol, const bool terminal)
-        : timeout_(InvocationTimeout(request, descriptor)), stop_(std::chrono::milliseconds{timeout_}),
-          protocol_(protocol), terminal_(terminal) {}
+        : timeout_(InvocationTimeout(request, descriptor)), stop_(std::chrono::milliseconds{timeout_}), protocol_(protocol),
+          terminal_(terminal) {}
 
     /** @copydoc NativeCliInvocation::Start */
     Result<void> NativeCliInvocation::Start() {

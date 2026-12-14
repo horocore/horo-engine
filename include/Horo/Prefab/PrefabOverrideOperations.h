@@ -109,6 +109,7 @@ namespace Horo::Prefab {
         std::size_t redundantRecords{};
         Sha256Digest appliedDigest{};
     };
+
     /** @brief Validate canonical storage and exact count/byte budgets without
      * requiring live schemas.
      * @param set Owned authoring intent. @param limits Captured resource policy.

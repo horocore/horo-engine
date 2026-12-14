@@ -333,9 +333,11 @@ namespace Horo::Editor {
     }
 
     /** @copydoc DrawFocusedSourceDocument */
-    std::optional<SourceDocumentViewOutput> DrawFocusedSourceDocument(
-        SourceEditorSession &session, const std::span<const WorkspaceDocumentTab> tabs, const std::optional<DocumentInstanceId> active,
-        const SourceWorkspacePresentation &sourceWorkspace, const EditorGuiContext &context, const bool workspaceCommandPending) {
+    std::optional<SourceDocumentViewOutput> DrawFocusedSourceDocument(SourceEditorSession &session,
+                                                                      const std::span<const WorkspaceDocumentTab> tabs,
+                                                                      const std::optional<DocumentInstanceId> active,
+                                                                      const SourceWorkspacePresentation &sourceWorkspace,
+                                                                      const EditorGuiContext &context, const bool workspaceCommandPending) {
         session.Retain(tabs);
         const auto tab = std::ranges::find_if(tabs, [active](const WorkspaceDocumentTab &candidate) {
             return candidate.identity.instance == active;

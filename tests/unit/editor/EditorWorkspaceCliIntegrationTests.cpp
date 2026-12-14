@@ -1,12 +1,12 @@
 #include "EditorMcpCommandPanelTestSupport.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "EditorWorkspaceController.h"
+#include "EditorWorkspaceViewModel.h"
+#include "Horo/Platform/ExternalProcess.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
-#include "Horo/Platform/ExternalProcess.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 
 #include <future>
 #include <nlohmann/json.hpp>
@@ -64,7 +64,6 @@ namespace {
         return false;
     }
 
-
     TEST_CASE("Native CLI reads unsaved Scene and stages one GUI-approved undo transaction", "[editor][mcp][gui][live-workspace]") {
         Runtime::RuntimeSceneService scenes;
         CancellationSource process;
@@ -78,10 +77,11 @@ namespace {
             workspace.SynchronizeRuntimeScenePreview();
         };
         synchronizeViewport(1);
-        CommandPanelFixture fixture{"en-US", {.projectIdentity = std::string{CommandPanelFixture::Project},
-                                             .bind = [&workspace](const std::uint64_t revision) {
-            return EditorWorkspaceCommandEndpoints{.inspection = workspace.BindSceneInspection(std::string{CommandPanelFixture::Project},
-                                                                                                revision)};
+        CommandPanelFixture
+            fixture{"en-US",
+                    {.projectIdentity = std::string{CommandPanelFixture::Project}, .bind = [&workspace](const std::uint64_t revision) {
+            return EditorWorkspaceCommandEndpoints{.inspection =
+                                                       workspace.BindSceneInspection(std::string{CommandPanelFixture::Project}, revision)};
         }, .revoke = [&workspace] {
             workspace.RevokeWorkspaceCommands();
         }}};

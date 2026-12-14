@@ -49,8 +49,7 @@ namespace Horo::VirtualTexture {
     }  // namespace
 
     /** @copydoc MeasurePages */
-    Result<PageLayout> MeasurePages(const ImportRequest &request, const std::uint64_t currentSourceRevision,
-                                    const TargetProfile &profile) {
+    Result<PageLayout> MeasurePages(const ImportRequest &request, const std::uint64_t currentSourceRevision, const TargetProfile &profile) {
         const auto plan = ValidateImport(request, currentSourceRevision, profile);
         if (plan.HasError())
             return Result<PageLayout>::Failure(plan.ErrorValue());
@@ -60,15 +59,17 @@ namespace Horo::VirtualTexture {
         if (image.pageCount > std::numeric_limits<std::size_t>::max() / pageBytes)
             return Result<PageLayout>::Failure(MakeError(ImportErrors::Capacity, "Page output exceeds the address space."));
         const auto scratchBytes = image.mipCount == 1 ? 0 : channels * std::max(1U, image.width / 2) * std::max(1U, image.height / 2);
-        return Result<PageLayout>::Success({pageBytes, pageBytes * static_cast<std::size_t>(image.pageCount), scratchBytes,
-                                            image.pageCount, image.mipCount});
+        return Result<PageLayout>::Success(
+            {pageBytes, pageBytes * static_cast<std::size_t>(image.pageCount), scratchBytes, image.pageCount, image.mipCount});
     }
 
     /** @copydoc ExtractPages */
     Result<PageLayout> ExtractPages(const ImportRequest &request, const std::uint64_t currentSourceRevision, const TargetProfile &profile,
                                     std::span<std::byte> output, const std::span<std::byte> scratch,
                                     const CancellationToken &cancellation) {
-        const auto cancelled = [] { return Result<PageLayout>::Failure(MakeError(ExtractionCancelled)); };
+        const auto cancelled = [] {
+            return Result<PageLayout>::Failure(MakeError(ExtractionCancelled));
+        };
         if (cancellation.IsCancellationRequested())
             return cancelled();
         auto measured = MeasurePages(request, currentSourceRevision, profile);

@@ -114,8 +114,7 @@ namespace Horo::Tests::VoiceRenderFixture {
             CHECK(c.rig.output->left[8] == 0);
         }
 
-        TEST_CASE("Cinematic frontend preserves equal-frame order and rejects stale or non-boundary keys",
-                  "[audio][frontend][cinematic]") {
+        TEST_CASE("Cinematic frontend preserves equal-frame order and rejects stale or non-boundary keys", "[audio][frontend][cinematic]") {
             Cinema c;
             auto replaced = dialogue;
             ++replaced.revision;
@@ -177,8 +176,7 @@ namespace Horo::Tests::VoiceRenderFixture {
             c.Expect(seek);
         }
 
-        TEST_CASE("Closing a cinematic frontend retires deferred work without another rendering callback",
-                  "[audio][frontend][cinematic]") {
+        TEST_CASE("Closing a cinematic frontend retires deferred work without another rendering callback", "[audio][frontend][cinematic]") {
             Cinema c;
             const auto future = c.Stage({dialogue, 1, 1, 1, Intent::Play, 1'000'000});
             c.Render();

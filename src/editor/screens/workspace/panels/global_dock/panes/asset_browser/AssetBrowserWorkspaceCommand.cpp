@@ -98,13 +98,11 @@ namespace Horo::Editor {
             }
 
             EditorWorkspaceViewCommandData operator()(StateMachineCreationRequest &&request) const {
-                return {.command = Command::CreateStateMachine,
-                        .ai = WorkspaceAiAuthoringRequests{.newStateMachine = std::move(request)}};
+                return {.command = Command::CreateStateMachine, .ai = WorkspaceAiAuthoringRequests{.newStateMachine = std::move(request)}};
             }
 
             EditorWorkspaceViewCommandData operator()(TaskDecisionCreationRequest &&request) const {
-                return {.command = Command::CreateTaskDecision,
-                        .ai = WorkspaceAiAuthoringRequests{.newTaskDecision = std::move(request)}};
+                return {.command = Command::CreateTaskDecision, .ai = WorkspaceAiAuthoringRequests{.newTaskDecision = std::move(request)}};
             }
 
             EditorWorkspaceViewCommandData operator()(InitialTreeQueryReviewRequest &&request) const {

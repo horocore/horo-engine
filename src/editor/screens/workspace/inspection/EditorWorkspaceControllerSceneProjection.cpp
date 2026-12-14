@@ -796,9 +796,9 @@ namespace Horo::Editor {
 
         /** @brief Translates a complete Physics publication after checking every peer's generation and editor eligibility. */
         std::optional<AgentSceneContactReview> ReviewAgentContactPeers(AgentSceneContactReview review,
-                                                                        const EditorPlayContactSnapshot &contacts,
-                                                                        const std::span<const SceneObjectSnapshot> objects,
-                                                                        const Runtime::RuntimeSceneView &play) {
+                                                                       const EditorPlayContactSnapshot &contacts,
+                                                                       const std::span<const SceneObjectSnapshot> objects,
+                                                                       const Runtime::RuntimeSceneView &play) {
             if (contacts.structuralRevision != review.structuralRevision || contacts.completedTick == 0 ||
                 contacts.count > std::min(contacts.contacts.size(), review.contacts.size()))
                 return std::nullopt;
@@ -983,8 +983,7 @@ namespace Horo::Editor {
 
     namespace {
         /** @brief Checks the owner lane and captured lifetime before invoking a borrowed workspace callback. */
-        template <typename Call>
-        auto BindInspectionCall(const std::thread::id owner, const CancellationToken &lifetime, Call call) {
+        template <typename Call> auto BindInspectionCall(const std::thread::id owner, const CancellationToken &lifetime, Call call) {
             return [owner, lifetime, call = std::move(call)](auto &&...args) {
                 using Reply = decltype(call(std::forward<decltype(args)>(args)...));
                 if (owner != std::this_thread::get_id())
@@ -1015,10 +1014,10 @@ namespace Horo::Editor {
             });
         };
         const auto propose = [this, lifetime](InspectionSceneRevision scene, std::span<const AgentViewportTransform> proposed,
-                                               std::span<const AgentSceneObjectRename> renames,
-                                               std::span<const AgentSceneLightUpdate> lights,
-                                               std::span<const AgentSceneObjectRemoval> removals,
-                                               std::span<const AgentSceneObjectCreation> creations, std::function<bool()> authorized) {
+                                              std::span<const AgentSceneObjectRename> renames,
+                                              std::span<const AgentSceneLightUpdate> lights,
+                                              std::span<const AgentSceneObjectRemoval> removals,
+                                              std::span<const AgentSceneObjectCreation> creations, std::function<bool()> authorized) {
             std::vector<SceneObjectTransformUpdate> updates;
             updates.reserve(proposed.size());
             for (const auto &local : proposed) {
@@ -1405,16 +1404,16 @@ namespace Horo::Editor {
             const SceneObjectKind kind = PresentedKind(object);
             const ResolvedSceneObjectEditorState editorState = *ResolveSceneObjectEditorState(documentSnapshot.objects, object.id);
             m_viewModel->objects.push_back(SceneObject{.id = object.id,
-                                                      .parent = object.parent,
-                                                      .name = object.name,
-                                                      .kind = kind,
-                                                      .localTransform = object.localTransform,
-                                                      .components = PresentComponents(object.components),
-                                                      .editorState = object.editorState,
-                                                      .effectivelyVisible = editorState.effectivelyVisible,
-                                                      .effectivelyLocked = editorState.effectivelyLocked,
-                                                      .hiddenByParent = editorState.hiddenByParent,
-                                                      .lockedByParent = editorState.lockedByParent});
+                                                       .parent = object.parent,
+                                                       .name = object.name,
+                                                       .kind = kind,
+                                                       .localTransform = object.localTransform,
+                                                       .components = PresentComponents(object.components),
+                                                       .editorState = object.editorState,
+                                                       .effectivelyVisible = editorState.effectivelyVisible,
+                                                       .effectivelyLocked = editorState.effectivelyLocked,
+                                                       .hiddenByParent = editorState.hiddenByParent,
+                                                       .lockedByParent = editorState.lockedByParent});
         }
         const auto colliders = ProjectPhysicsColliders(documentSnapshot.objects);
         m_viewModel->viewportColliders.clear();
@@ -1496,8 +1495,9 @@ namespace Horo::Editor {
         if (camera.HasError())
             return Result<void>::Failure(std::move(camera).ErrorValue());
         auto &publication = *m_viewportPublication;
-        Result<EditorViewportSceneSnapshot> extracted = ExtractEditorViewportScene(
-            *active, m_queuedRuntimeRevision, camera.Value().destination, publication.primitiveMeshes, &document, &publication.assetMeshes);
+        Result<EditorViewportSceneSnapshot> extracted =
+            ExtractEditorViewportScene(*active, m_queuedRuntimeRevision, camera.Value().destination, publication.primitiveMeshes, &document,
+                                       &publication.assetMeshes);
         if (extracted.HasError()) {
             LOG_ERROR("editor.viewport", "Runtime scene extraction failed: %s", extracted.ErrorValue().message.c_str());
             return Result<void>::Success();

@@ -15,10 +15,12 @@ namespace Horo::Audio {
 
         TEST_CASE("Generator waveforms read before advancing and wrap at the exact period", "[audio][generator][kernels]") {
             using enum GeneratorWaveform;
+
             struct Reference final {
                 GeneratorWaveform waveform;
                 std::array<float, 4> samples;
             };
+
             constexpr std::array references{Reference{Sine, {0, 1, 0, -1}}, Reference{Triangle, {-1, 0, 1, 0}},
                                             Reference{Saw, {-1, -0.5F, 0, 0.5F}}, Reference{Square, {1, 1, -1, -1}}};
             for (const auto &reference : references) {

@@ -5,7 +5,6 @@
  * @brief Non-installed app-injected ownership boundary for isolated Editor Play Scene services.
  */
 #include "EditorPlayInspection.h"
-#include "PlaySaveGameplayBinding.h"
 #include "EditorPlaySceneComposition.h"
 #include "Horo/AI/AIIdentity.h"
 #include "Horo/Foundation/Result.h"
@@ -14,6 +13,7 @@
 #include "Horo/Gameplay/BehaviorRuntimeServiceBindings.h"
 #include "Horo/Gameplay/GameplayQueryTests.h"
 #include "Horo/Runtime/Scene/EntityIdentity.h"
+#include "PlaySaveGameplayBinding.h"
 
 #include <array>
 #include <cstdint>
@@ -33,7 +33,7 @@ namespace Horo::Gameplay {
     class BehaviorRegistry;
     class BehaviorRuntimeSceneOwner;
     class ComponentRegistry;
-}
+}  // namespace Horo::Gameplay
 
 namespace Horo::AI {
     struct AiAgentInspectionSnapshot;

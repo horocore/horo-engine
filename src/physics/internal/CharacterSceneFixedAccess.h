@@ -91,8 +91,8 @@ namespace Horo::Character::Detail {
             rootMotion;                                   /**< Strictly sorted by controller, with one entry per receiving controller. */
         std::optional<CharacterTeleportRequest> teleport; /**< Exclusive placement for one controller in this attempt. */
         CancellationToken teleportLifetime;               /**< A revoked source cannot publish its staged placement. */
-        bool skipUnavailableTeleport{}; /**< Keep the tick when placement is obstructed or another motion source owns it. */
-        const CharacterMovementJournal *history{}; /**< When present, replaces live movement input for this attempt only. */
+        bool skipUnavailableTeleport{};              /**< Keep the tick when placement is obstructed or another motion source owns it. */
+        const CharacterMovementJournal *history{};   /**< When present, replaces live movement input for this attempt only. */
         std::span<const CharacterPeerBinding> peers; /**< Optional full roster for the planar peer profile, including stationary members. */
     };
 

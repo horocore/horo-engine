@@ -10,8 +10,8 @@
 namespace Horo::Editor {
     /** @brief Carries the captured source evidence for one explicit language action. */
     struct SourceLanguageAction final {
-        using Request = std::variant<SourceLanguageIntent, SourceCompletionIntent, SourceReferenceIntent, SourceSymbolIntent,
-                                     SourceCodeActionIntent>;
+        using Request =
+            std::variant<SourceLanguageIntent, SourceCompletionIntent, SourceReferenceIntent, SourceSymbolIntent, SourceCodeActionIntent>;
         Request request;
     };
 }  // namespace Horo::Editor

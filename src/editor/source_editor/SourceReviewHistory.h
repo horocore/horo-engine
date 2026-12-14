@@ -25,7 +25,7 @@ namespace Horo::Editor {
 
     /** @brief Identity of a published entry, including a visible write that still needs durability confirmation. */
     struct SourceReviewHistoryWrite final {
-        std::uint64_t sequence{}; /**< Reused for subsequent writes to this exact application. */
+        std::uint64_t sequence{};             /**< Reused for subsequent writes to this exact application. */
         std::optional<Error> durabilityError; /**< Present when the replacement is visible but its durability is unconfirmed. */
     };
 
@@ -36,8 +36,10 @@ namespace Horo::Editor {
      * @param mutations Shared project authority. @param files Tracked filesystem. @param stop Cooperative cancellation.
      * @return Published sequence and any durability error, or a typed failure before publication.
      */
-    [[nodiscard]] Result<SourceReviewHistoryWrite> WriteSourceReviewHistory(
-        const std::filesystem::path &root, const Proposals::SourceReviewAudit &audit, std::uint64_t sequence,
-        Proposals::SourceReviewDisposition outcome, const ProjectMutationCoordinator &mutations, DurableFileSystem &files,
-        const CancellationToken &stop = {});
+    [[nodiscard]] Result<SourceReviewHistoryWrite> WriteSourceReviewHistory(const std::filesystem::path &root,
+                                                                            const Proposals::SourceReviewAudit &audit,
+                                                                            std::uint64_t sequence,
+                                                                            Proposals::SourceReviewDisposition outcome,
+                                                                            const ProjectMutationCoordinator &mutations,
+                                                                            DurableFileSystem &files, const CancellationToken &stop = {});
 }  // namespace Horo::Editor

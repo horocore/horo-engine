@@ -1,7 +1,7 @@
 #pragma once
 
-#include "ProjectSceneNavigationComposition.h"
 #include "Horo/Assets/AssetRegistry.h"
+#include "ProjectSceneNavigationComposition.h"
 /** @file EditorProjectSceneHostOwner.h
  * @brief Target-private single Scene lifetime owner and project resource capture contract.
  */
@@ -857,6 +857,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
         std::shared_ptr<const Editor::EditorPhysicsDebugFrame> physicsDebugger_; /**< One detached publication, refreshed on demand. */
         std::vector<AI::AiControllerDescriptor> controllers_;
         std::shared_ptr<AI::AiSceneRuntime> ai_;
+
         struct NpcDialogueState final {
             EditorPlayNpcDialogueSelection selection;
             App::NpcDialogueProjectActivation activation;
@@ -866,6 +867,7 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
             bool staged{};
             std::optional<std::uint64_t> committed;
         };
+
         std::optional<NpcDialogueState> dialogue_;
         /** @brief Converts the opted-in project source to the normal timeline composition on the cold Play path. */
         [[nodiscard]] Result<void> PrepareAuthoredNpcDialogue(const std::filesystem::path &root, JobSystem &jobs,

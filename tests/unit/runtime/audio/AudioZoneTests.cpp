@@ -14,8 +14,12 @@ namespace Horo::Audio {
             AudioSceneContextHandle scene{owner, 1, 1};
             AudioSpatialIdentity source{scene, 2, 1};
             AudioSpatialIdentity listener{scene, 3, 1};
-            AudioSampleClock clock{.owner = owner, .epoch = 1, .generation = 2, .discontinuityRevision = 3,
-                                   .sampleRate = 48'000, .observedAt = {}};
+            AudioSampleClock clock{.owner = owner,
+                                   .epoch = 1,
+                                   .generation = 2,
+                                   .discontinuityRevision = 3,
+                                   .sampleRate = 48'000,
+                                   .observedAt = {}};
             std::array<AudioAutomationParameter, 2> lanes{};
             std::array<AudioZoneTarget, 3> targets{};
             std::array<AudioZoneSample, 3> samples{};

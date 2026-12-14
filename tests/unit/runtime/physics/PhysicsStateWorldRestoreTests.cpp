@@ -202,8 +202,7 @@ namespace Horo::Physics::StateTest {
         REQUIRE(fixture.Capture().IsValid());
     }
 
-    TEST_CASE("Snapshot restore admits only command counts within the target world's per-tick budget",
-              "[physics][native][state][bounds]") {
+    TEST_CASE("Snapshot restore admits only command counts within the target world's per-tick budget", "[physics][native][state][bounds]") {
         auto descriptor = StateWorldSettings().Values();
         constexpr std::uint32_t limit = 3;
         descriptor.budgets.maximumCommandsPerTick = limit;

@@ -41,13 +41,11 @@ namespace {
         if (profiles) {
             auto compact = panel.presentation->layout;
             compact.width = UiLength::Dip(40 * 64);
-            REQUIRE(
-                builder
-                    .AddPresentationProfiles(
-                        {Id<UiCanvasId>(2),
-                         UiPresentationProfileRevision::Create(1).Value(),
-                         {{Id<UiPresentationProfileId>(5), 1, selector, {{panel.id, compact}}}}})
-                    .HasValue());
+            REQUIRE(builder
+                        .AddPresentationProfiles({Id<UiCanvasId>(2),
+                                                  UiPresentationProfileRevision::Create(1).Value(),
+                                                  {{Id<UiPresentationProfileId>(5), 1, selector, {{panel.id, compact}}}}})
+                        .HasValue());
         }
         if (localized)
             REQUIRE(builder.AddLocalizedAsset(*localized).HasValue());
@@ -570,8 +568,8 @@ TEST_CASE("Canvas preview resolves only the simulated locale against the pinned 
     const auto instance = Instance();
     UiCanvasPreviewState state;
     REQUIRE(BuildUiCanvasPreview(document, state, instance).Value().localizedAssets.empty());
-    state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(
-        UiLocaleFallbackChain::Create({UiLocaleTag::Parse("fr-CA").Value(), french}).Value());
+    state.assetLocales =
+        std::make_shared<const UiLocaleFallbackChain>(UiLocaleFallbackChain::Create({UiLocaleTag::Parse("fr-CA").Value(), french}).Value());
     std::optional<Assets::AssetRegistry> registry{std::in_place};
     Assets::AssetRecord image{selected, type, ProjectPath::Parse("Assets/image.horoasset").Value(),
                               ProjectPath::Parse("Assets/image.horoasset.horo").Value()};
@@ -609,11 +607,12 @@ TEST_CASE("Canvas preview preserves runtime localized asset fallback policies", 
     const auto neutral = Assets::AssetId::FromBytes(Id<UiDocumentId>(8).Bytes());
     const auto type = Assets::AssetTypeId::Parse("game.ui.image").Value();
     const auto reference = UiLocalizedAssetReference::Create(type, policy, {{UiLocaleTag::Parse("fr").Value(), variant}},
-                                                            policy == UseNeutral ? std::optional{neutral} : std::nullopt).Value();
+                                                             policy == UseNeutral ? std::optional{neutral} : std::nullopt)
+                               .Value();
     const auto document = Document(false, nullptr, {}, &reference);
     UiCanvasPreviewState state;
-    state.assetLocales = std::make_shared<const UiLocaleFallbackChain>(
-        UiLocaleFallbackChain::Create({UiLocaleTag::Parse("de").Value()}).Value());
+    state.assetLocales =
+        std::make_shared<const UiLocaleFallbackChain>(UiLocaleFallbackChain::Create({UiLocaleTag::Parse("de").Value()}).Value());
     Assets::AssetRegistry registry;
     Assets::AssetRecord image{neutral, type, ProjectPath::Parse("Assets/image.horoasset").Value(),
                               ProjectPath::Parse("Assets/image.horoasset.horo").Value()};

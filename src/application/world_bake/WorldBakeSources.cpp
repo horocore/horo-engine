@@ -1,6 +1,5 @@
-#include "WorldBakeInternal.h"
-
 #include "Horo/Scene/SceneSourceModel.h"
+#include "WorldBakeInternal.h"
 
 #include <algorithm>
 

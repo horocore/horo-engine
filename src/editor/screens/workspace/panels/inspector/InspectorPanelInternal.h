@@ -28,7 +28,7 @@ namespace Horo::Editor::InspectorPanelDetail {
     }
 
     /** @brief Adopts a component-removal command when no earlier Inspector command won the frame. */
-    [[nodiscard]] bool TryAdoptComponentRemoval(bool removeRequested, const SceneObject &object,
-                                                EditorWorkspaceViewCommandData &command, ComponentType type);
+    [[nodiscard]] bool TryAdoptComponentRemoval(bool removeRequested, const SceneObject &object, EditorWorkspaceViewCommandData &command,
+                                                ComponentType type);
 
 }  // namespace Horo::Editor::InspectorPanelDetail

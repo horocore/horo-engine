@@ -1,9 +1,9 @@
 #include "../../EditorWorkspaceView.h"
+#include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/GuiLiveReload.h"
+#include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "Horo/Editor/GuiLiveReload.h"
-#include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/Localization/ILocalizationService.h"
 
 #include <algorithm>
 

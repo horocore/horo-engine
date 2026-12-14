@@ -16,9 +16,10 @@ namespace Horo::Editor {
      * @param confirm Existing workspace command, called only on confirmation.
      * @return Window ready for modal host admission.
      */
-    [[nodiscard]] std::unique_ptr<EditorModal> MakePrefabApplyRecoveryModal(
-        const EditorGuiContext &context, std::array<std::string, 2> paths, PrefabApplyRecoveryAction action,
-        std::function<PrefabApplyRecoveryNotice()> confirm);
+    [[nodiscard]] std::unique_ptr<EditorModal> MakePrefabApplyRecoveryModal(const EditorGuiContext &context,
+                                                                            std::array<std::string, 2> paths,
+                                                                            PrefabApplyRecoveryAction action,
+                                                                            std::function<PrefabApplyRecoveryNotice()> confirm);
 
     /** @brief Creates a read-only comparison window.
      * @param context Borrowed GUI context. @param differences Retained comparison details.

@@ -21,7 +21,7 @@ namespace Horo::Assets {
 namespace Horo::Application {
     struct WorldBakeDependencySource;
     struct WorldBakeProjectCapture;
-}
+}  // namespace Horo::Application
 
 namespace Horo::Platform {
     class IProjectReadFiles;
@@ -66,7 +66,7 @@ namespace Horo::Editor {
     struct EditorWorkspaceWorldBakeServices {
         OperationStore *operations{};
         BuildOutputStore *output{};
-        const Application::WorldBakeProjectCapture *project{}; /**< Read and copied only during workspace construction. */
+        const Application::WorldBakeProjectCapture *project{};        /**< Read and copied only during workspace construction. */
         const Application::WorldBakeDependencySource *dependencies{}; /**< Optional default capture, copied during construction. */
     };
 

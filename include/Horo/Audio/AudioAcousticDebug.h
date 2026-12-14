@@ -69,7 +69,12 @@ namespace Horo::Audio {
     };
 
     /** @brief Diagnostic capture failures never change the previous snapshot. */
-    enum class AudioAcousticDebugStatus : std::uint8_t { Ok, StaleGeometry, InvalidReport, InvalidProbe };
+    enum class AudioAcousticDebugStatus : std::uint8_t {
+        Ok,
+        StaleGeometry,
+        InvalidReport,
+        InvalidProbe
+    };
 
     /** @brief Copy bounded evidence without executing a solver, opening an artifact or dispatching work.
      * @param geometry Current control-side authority for geometry and bake dependencies.
@@ -79,6 +84,6 @@ namespace Horo::Audio {
      * @pre Call only on the serialized control owner. Pass validated probe readings from the selected artifacts.
      */
     [[nodiscard]] AudioAcousticDebugStatus CaptureAudioAcousticDebug(const AudioAcousticGeometry &geometry,
-                                                                    const AudioAcousticDebugInput &input,
-                                                                    AudioAcousticDebugSnapshot &output) noexcept;
+                                                                     const AudioAcousticDebugInput &input,
+                                                                     AudioAcousticDebugSnapshot &output) noexcept;
 }  // namespace Horo::Audio

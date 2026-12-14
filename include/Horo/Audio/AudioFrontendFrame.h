@@ -12,7 +12,13 @@
 
 namespace Horo::Audio {
     /** @brief Distinct lifecycle operations. Cancellation aborts a pending post without a fade. */
-    enum class AudioFrontendOperation : std::uint8_t { Post, UpdateSpatial, SetParameter, Stop, Cancel };
+    enum class AudioFrontendOperation : std::uint8_t {
+        Post,
+        UpdateSpatial,
+        SetParameter,
+        Stop,
+        Cancel
+    };
 
     /** @brief Stable parameter schema alternatives. No strings or adapter-specific values. */
     using AudioParameterValue = std::variant<float, std::int32_t, bool>;
@@ -30,18 +36,18 @@ namespace Horo::Audio {
         AudioSceneContextHandle scene;
         AudioDeviceEpoch epoch;
         std::uint64_t contentGeneration{};
-        std::uint64_t requestId{};    /**< Strictly increasing control correlation ID. */
-        std::uint64_t sampleFrame{};  /**< Absolute frame in the acknowledged epoch. */
+        std::uint64_t requestId{};   /**< Strictly increasing control correlation ID. */
+        std::uint64_t sampleFrame{}; /**< Absolute frame in the acknowledged epoch. */
         AudioEventInstanceId instance;
         StableEventId event;
-        AudioVoiceHandle proxy;       /**< Required for EventBridge and empty for BackendReplacement. */
+        AudioVoiceHandle proxy; /**< Required for EventBridge and empty for BackendReplacement. */
         AudioPriority priority{};
         AudioBusId bus;
         AudioFrontendPose emitter;
         AudioFrontendPose listener;
-        StableParameterId parameter;  /**< SetParameter only. */
-        AudioParameterValue value{};  /**< Positive or negative zero float when no parameter is set. */
-        std::uint32_t fadeFrames{};   /**< Stop only. Zero means immediate. */
+        StableParameterId parameter; /**< SetParameter only. */
+        AudioParameterValue value{}; /**< Positive or negative zero float when no parameter is set. */
+        std::uint32_t fadeFrames{};  /**< Stop only. Zero means immediate. */
     };
 
     /** @brief Check owner and field coherence before either adapter sees a frame.
@@ -56,7 +62,6 @@ namespace Horo::Audio {
      * @param model Immutable integration choice.
      * @return Validated value copy or empty for missing, ambiguous or malformed subjects or fields.
      */
-    [[nodiscard]] std::optional<AudioFrontendFrame> PrepareAudioFrontendFrame(AudioFrontendFrame intent,
-                                                                             const AudioSpatialFrame &spatial,
-                                                                             AudioMiddlewareModel model) noexcept;
+    [[nodiscard]] std::optional<AudioFrontendFrame> PrepareAudioFrontendFrame(AudioFrontendFrame intent, const AudioSpatialFrame &spatial,
+                                                                              AudioMiddlewareModel model) noexcept;
 }  // namespace Horo::Audio

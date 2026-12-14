@@ -18,7 +18,8 @@ namespace Horo::Editor {
     };
 
     /** @brief At most one intent from a routed navigation frame. */
-    using ViewportNavigationIntent = std::variant<std::monostate, ViewportFocusSelection, EditorViewportNavigationDelta, ViewportPickRequest>;
+    using ViewportNavigationIntent =
+        std::variant<std::monostate, ViewportFocusSelection, EditorViewportNavigationDelta, ViewportPickRequest>;
 
     /** @brief Committed navigation preferences for this frame. */
     struct ViewportNavigationPreferences {

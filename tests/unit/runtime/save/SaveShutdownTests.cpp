@@ -17,10 +17,10 @@ namespace {
     CookedSaveProjectPolicy Policy(const bool enabled = true) {
         SaveProjectPolicy policy;
         if (enabled)
-            policy.modes[static_cast<std::size_t>(SavePolicyMode::Suspend)] = {
-                .enabled = true,
-                .eligibility = SaveModeEligibility::SuspendTransition,
-                .rotation = {.strategy = SaveRotationStrategy::ReplaceSingle, .maximumRetainedSlots = 1}};
+            policy.modes[static_cast<std::size_t>(SavePolicyMode::Suspend)] = {.enabled = true,
+                                                                               .eligibility = SaveModeEligibility::SuspendTransition,
+                                                                               .rotation = {.strategy = SaveRotationStrategy::ReplaceSingle,
+                                                                                            .maximumRetainedSlots = 1}};
         return CookedSaveProjectPolicy::Create(policy, SaveRuntimeCapabilities::AllSupported()).Value();
     }
 
@@ -79,7 +79,8 @@ TEST_CASE("Expired quit retains workers and temporary generations until cleanup 
     Host host;
     host.request.requirement = SaveShutdownRequirement::BestEffort;
     const auto handle = host.Begin();
-    REQUIRE(handle.OnCompletion([&](const SaveOperationSnapshot &) {
+    REQUIRE(handle
+                .OnCompletion([&](const SaveOperationSnapshot &) {
         ++completions;
     }).HasValue());
     host.Encode();
@@ -152,7 +153,8 @@ TEST_CASE("A pending parent cancellation beats deadline expiry and dispatch cann
     Host host;
     host.request.operation.parentCancellation = parent.Token();
     const auto handle = host.Begin();
-    REQUIRE(handle.OnCompletion([&](const SaveOperationSnapshot &) {
+    REQUIRE(handle
+                .OnCompletion([&](const SaveOperationSnapshot &) {
         const auto nested = host.shutdown.Poll({.operation = 1}, Deadline);
         reentryRejected = nested.HasError() && nested.ErrorValue().code.Value() == SaveErrors::LifecycleReentrant.code.Value();
     }).HasValue());

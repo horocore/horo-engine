@@ -1,13 +1,4 @@
 #include "../../../EditorWorkspaceView.h"
-
-#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
-#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
-#include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
-#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
-#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
 #include "../panels/DecisionProblemsView.h"
 #include "../panels/DecisionTaskPalette.h"
 #include "../panels/DecisionTaskPropertiesView.h"
@@ -18,6 +9,14 @@
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
+#include "editor/screens/workspace/ai/decisions/panels/DecisionStateMachineAuthoring.h"
+#include "editor/screens/workspace/commands/WorkspaceAiDocumentCommands.h"
+#include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 
 #include <algorithm>
 #include <array>
@@ -406,8 +405,8 @@ namespace Horo::Editor {
             }
         }
         if (const auto &focus = viewModel.PlayInspection().decisionGraphFocus; focus && focus->request != m_playDecisionGraphFocusSeen &&
-                                                                  focus->fence.instance == opened->identity.instance &&
-                                                                  focus->fence.revision == opened->revision) {
+                                                                               focus->fence.instance == opened->identity.instance &&
+                                                                               focus->fence.revision == opened->revision) {
             m_decisionGraphCanvas.RequestFocus(focus->fence, focus->node);
             m_playDecisionGraphFocusSeen = focus->request;
         }
@@ -513,22 +512,24 @@ namespace Horo::Editor {
             return true;
         if (opened->family == AI::DecisionPlanKind::BehaviorTree) {
             const auto *schema = FindSavedDecisionSchema(viewModel.Ai().blackboardDocuments, *opened->graph);
-            const BehaviorTreeAuthoringFrame frame{
-                .fence = fence,
-                .asset = opened->asset,
-                .tree = *std::get<std::shared_ptr<const AI::BehaviorTreeAsset>>(opened->graph->body),
-                .propertyChoices = catalog.choices,
-                .palette = {viewModel.Ai().decisionTaskPaletteChoices, catalog.revision, viewModel.Ai().decisionProviderMetadata.get(),
-                            schema ? schema->schema.get() : nullptr},
-                .subtrees = viewModel.Ai().behaviorTreeSubtreeChoices,
-                .queries = viewModel.Ai().behaviorTreeQueryChoices,
-                .subtreeReview = opened->subtreeReview ? &*opened->subtreeReview : nullptr,
-                .queryReview = opened->queryReview ? &*opened->queryReview : nullptr,
-                .registryRevision = viewModel.assetRegistryRevision.value,
-                .subtreeReviewStale = opened->diagnostic && opened->diagnostic->code.Value() == Application::DecisionCookErrors::Stale.code.Value(),
-                .dirty = opened->dirty,
-                .canUndo = opened->canUndo,
-                .canRedo = opened->canRedo};
+            const BehaviorTreeAuthoringFrame frame{.fence = fence,
+                                                   .asset = opened->asset,
+                                                   .tree = *std::get<std::shared_ptr<const AI::BehaviorTreeAsset>>(opened->graph->body),
+                                                   .propertyChoices = catalog.choices,
+                                                   .palette = {viewModel.Ai().decisionTaskPaletteChoices, catalog.revision,
+                                                               viewModel.Ai().decisionProviderMetadata.get(),
+                                                               schema ? schema->schema.get() : nullptr},
+                                                   .subtrees = viewModel.Ai().behaviorTreeSubtreeChoices,
+                                                   .queries = viewModel.Ai().behaviorTreeQueryChoices,
+                                                   .subtreeReview = opened->subtreeReview ? &*opened->subtreeReview : nullptr,
+                                                   .queryReview = opened->queryReview ? &*opened->queryReview : nullptr,
+                                                   .registryRevision = viewModel.assetRegistryRevision.value,
+                                                   .subtreeReviewStale =
+                                                       opened->diagnostic && opened->diagnostic->code.Value() ==
+                                                                                 Application::DecisionCookErrors::Stale.code.Value(),
+                                                   .dirty = opened->dirty,
+                                                   .canUndo = opened->canUndo,
+                                                   .canRedo = opened->canRedo};
             bool textInputOwned = outCommand.sourceTextInputOwned;
             if (auto edit = m_decisionGraphAuthoring.DrawBehaviorTree(frame, textInputOwned))
                 outCommand = {.command = EditorWorkspaceViewCommand::EditDecisionBehaviorTree,

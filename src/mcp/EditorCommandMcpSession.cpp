@@ -158,8 +158,8 @@ namespace Horo::Editor {
         const std::weak_ptr<const EditorInspectionCommandEndpoint> emptyScene;
         const bool hasSceneOwner = scene_.owner_before(emptyScene) || emptyScene.owner_before(scene_);
         auto isCurrent = [client = std::weak_ptr<const Mcp::McpInProcessAdapter>{client_},
-                          principal = std::weak_ptr<const Mcp::McpAuthority>{sessionContext_.authority},
-                          scene = scene_, hasSceneOwner, session] {
+                          principal = std::weak_ptr<const Mcp::McpAuthority>{sessionContext_.authority}, scene = scene_, hasSceneOwner,
+                          session] {
             const auto channel = client.lock();
             const auto authority = principal.lock();
             if (!channel || !authority || channel->Session() != session || authority->IsStopRequested())

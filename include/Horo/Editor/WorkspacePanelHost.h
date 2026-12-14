@@ -14,7 +14,7 @@
 namespace Horo {
     class AtomicFileReplacementReceipt;
     class DurableFileSystem;
-}
+}  // namespace Horo
 
 namespace Horo::Editor {
     /** @brief Policy applied when a persistent workspace document is closed. */

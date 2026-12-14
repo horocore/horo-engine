@@ -1,15 +1,15 @@
 #include "AddComponentRegistry.h"
-#include "definitions/scene/AudioListener.h"
-#include "definitions/scene/AudioSource.h"
 #include "definitions/physics/BoxCollider.h"
-#include "definitions/scene/Camera.h"
 #include "definitions/physics/CharacterController.h"
 #include "definitions/physics/Joint.h"
-#include "definitions/scene/Light.h"
 #include "definitions/physics/RigidBody.h"
-#include "definitions/scene/Script.h"
 #include "definitions/physics/TriggerCollider.h"
 #include "definitions/physics/TriggerVolume.h"
+#include "definitions/scene/AudioListener.h"
+#include "definitions/scene/AudioSource.h"
+#include "definitions/scene/Camera.h"
+#include "definitions/scene/Light.h"
+#include "definitions/scene/Script.h"
 
 namespace Horo::Editor {
     namespace {

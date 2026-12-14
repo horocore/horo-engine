@@ -102,8 +102,8 @@ namespace {
                 artifact.package = *dependency;
                 artifacts.push_back(std::move(artifact));
             }
-            auto lock = Packages::ValidatedPackageLockfileV1::Generate(plan, std::span{&graph.package, 1U}, request.Value().Digest(),
-                                                                       artifacts);
+            auto lock =
+                Packages::ValidatedPackageLockfileV1::Generate(plan, std::span{&graph.package, 1U}, request.Value().Digest(), artifacts);
             REQUIRE(lock.HasValue());
             std::filesystem::create_directories(project.Path() / ".horo");
             std::filesystem::create_directories(storage.Path() / "temporary");
@@ -324,7 +324,11 @@ namespace {
     TEST_CASE("Asset update preview reports independent candidate findings when current bytes are missing",
               "[packages][application][cli][update]") {
         using namespace Tests::PackageApplicationService;
-        enum class Candidate { Valid, Malformed, RequiresOwner };
+        enum class Candidate {
+            Valid,
+            Malformed,
+            RequiresOwner
+        };
         const auto mode = GENERATE(Candidate::Valid, Candidate::Malformed, Candidate::RequiresOwner);
         NativeProject fixture;
         const auto archive = mode == Candidate::RequiresOwner ? Verify(NativeAdmissionArchiveBytes())
@@ -369,7 +373,11 @@ namespace {
 
     TEST_CASE("Cached updates and withdrawal rollbacks require unchanged archive evidence", "[packages][application][cli][update]") {
         using namespace Packages;
-        enum class RollbackCase { Unchanged, HistoricalMetadata, NewlyMountedAsset };
+        enum class RollbackCase {
+            Unchanged,
+            HistoricalMetadata,
+            NewlyMountedAsset
+        };
         using enum RollbackCase;
         const auto scenario = GENERATE(Unchanged, HistoricalMetadata, NewlyMountedAsset);
         NativeProject fixture;
@@ -381,25 +389,30 @@ namespace {
                 return HistoricalAssetAddition(fixture, false);
             if (scenario == NewlyMountedAsset) {
                 const std::vector<std::pair<std::string, std::string>> files{{"horo-package.toml", "schemaVersion = 1\n"},
-                                                                           {"assets/data.bin", "verified bytes"},
-                                                                           {"assets/new.bin", "new mounted asset"}};
+                                                                             {"assets/data.bin", "verified bytes"},
+                                                                             {"assets/new.bin", "new mounted asset"}};
                 return Tests::PackageApplicationService::Verify(Tests::Packages::PackageArchiveBytes(files));
             }
             return base.archive;
         }();
-        const nlohmann::json intent{
-            {"sources", {{"fixture.source", {{"kind", "public-registry"}, {"registry", "official"}}}}},
-            {"dependencies", {{base.package.Value(), {{"source", "fixture.source"}, {"version", "1.0.0"}}},
-                              {added.Value(), {{"source", "fixture.source"}, {"version", "1.0.0"}}}}}};
+        const nlohmann::json intent{{"sources", {{"fixture.source", {{"kind", "public-registry"}, {"registry", "official"}}}}},
+                                    {"dependencies",
+                                     {{base.package.Value(), {{"source", "fixture.source"}, {"version", "1.0.0"}}},
+                                      {added.Value(), {{"source", "fixture.source"}, {"version", "1.0.0"}}}}}};
         const auto request = ValidatedPackageRequest::Parse(intent.dump());
         REQUIRE(request.HasValue());
         const std::array roots{base.package, added};
         const PackageResolutionPlan plan{.packages = {{base.package, base.version, base.source, retainedArchive.Digest(), {}},
                                                       {added, base.version, base.source, archive.Digest(), {}}}};
         const auto artifact = [&](const HoroPackageId &id, const ValidatedPackageArchive &content) {
-            return PackageLockArtifact{.package = id, .version = base.version, .source = base.source, .artifactDigest = content.Digest(),
-                                       .manifestDigest = content.PackageManifestDigest(), .fileManifestDigest = content.Manifest().Digest(),
-                                       .packageFormatVersion = 1, .contributions = {"assets"}};
+            return PackageLockArtifact{.package = id,
+                                       .version = base.version,
+                                       .source = base.source,
+                                       .artifactDigest = content.Digest(),
+                                       .manifestDigest = content.PackageManifestDigest(),
+                                       .fileManifestDigest = content.Manifest().Digest(),
+                                       .packageFormatVersion = 1,
+                                       .contributions = {"assets"}};
         };
         const std::array artifacts{artifact(base.package, retainedArchive), artifact(added, archive)};
         const auto lock = ValidatedPackageLockfileV1::Generate(plan, roots, request.Value().Digest(), artifacts);
@@ -440,8 +453,7 @@ namespace {
             const auto incomplete = preview.adapter->Execute(command, context);
             deniesMissing(incomplete);
             CHECK(std::ranges::any_of(incomplete.ErrorValue().diagnostics, [&](const auto &diagnostic) {
-                return diagnostic.code.Value() == "packages.host.update_archive_evidence_unavailable" &&
-                       diagnostic.path == added.Value();
+                return diagnostic.code.Value() == "packages.host.update_archive_evidence_unavailable" && diagnostic.path == added.Value();
             }));
             command.options.back() = NativeProject::PathOption("package-cache-root", cacheRoot / "complete");
             const auto reviewed = preview.adapter->Execute(command, context);
@@ -502,8 +514,10 @@ namespace {
             const auto source = root / "Assets/Example.horoasset";
             const auto metadata = root / "Assets/Example.horoasset.horo";
             std::ofstream{source} << "{}";
-            std::ofstream{metadata} << nlohmann::json{{"schemaVersion", 1}, {"assetId", "174ee050-f0a1-4351-89c4-04a5895bff81"},
-                                                     {"assetType", "core.scene"}, {"importerPackageId", added.Value()}};
+            std::ofstream{metadata} << nlohmann::json{{"schemaVersion", 1},
+                                                      {"assetId", "174ee050-f0a1-4351-89c4-04a5895bff81"},
+                                                      {"assetType", "core.scene"},
+                                                      {"importerPackageId", added.Value()}};
             const auto blocked = rollbackApply.adapter->Execute(command, context);
             REQUIRE(blocked.HasError());
             CHECK(files.ReadFileBounded(root / ".horo/packages.lock", 1U << 20U, {}).Value() != previous.Value());
@@ -680,8 +694,11 @@ namespace {
         auto rollbackApply = MakePackageRollbackUpdateCommandAdapter();
         const auto rollbackPreviewPath = rollbackPreview.adapter->GetDescriptor().path;
         const auto rollbackApplyPath = rollbackApply.adapter->GetDescriptor().path;
-        const std::array descriptors{descriptor, applyDescriptor, rollbackPreview.adapter->GetDescriptor(),
-                                     rollbackApply.adapter->GetDescriptor(), DescribePackageRemovalPreviewCommand(),
+        const std::array descriptors{descriptor,
+                                     applyDescriptor,
+                                     rollbackPreview.adapter->GetDescriptor(),
+                                     rollbackApply.adapter->GetDescriptor(),
+                                     DescribePackageRemovalPreviewCommand(),
                                      DescribePackageApplyRemovalCommand()};
         CHECK(descriptor.sideEffects == CliSideEffectPolicy::ReadsState);
         CHECK(applyDescriptor.sideEffects == CliSideEffectPolicy::WritesFiles);
@@ -909,16 +926,16 @@ namespace {
         const auto cacheRoot = std::filesystem::canonical(fixture.storage.Path()) / "cache";
         const auto version = Packages::PackageVersion::Parse("1.0.0").Value();
         const nlohmann::json transition{{"fromVersion", "0.9.0"},
-                                       {"fromArtifactSha256", FormatSha256(Sha256Digest{})},
-                                       {"renames", {{{"from", "assets/legacy.bin"}, {"to", "assets/data.bin"}}}}};
+                                        {"fromArtifactSha256", FormatSha256(Sha256Digest{})},
+                                        {"renames", {{{"from", "assets/legacy.bin"}, {"to", "assets/data.bin"}}}}};
         const nlohmann::json declaration{{"schemaVersion", 1},
                                          {"packageId", fixture.graph.package.Value()},
                                          {"toVersion", version.ToString()},
                                          {"transitions", nlohmann::json::array({transition})}};
-        const std::vector<std::pair<std::string, std::string>> entries{
-            {"horo-package.toml", "schemaVersion = 1\n"},
-            {"assets/data.bin", "verified bytes"},
-            {std::string{Packages::PackageAssetRenameDeclarationPath}, declaration.dump()}};
+        const std::vector<std::pair<std::string, std::string>> entries{{"horo-package.toml", "schemaVersion = 1\n"},
+                                                                       {"assets/data.bin", "verified bytes"},
+                                                                       {std::string{Packages::PackageAssetRenameDeclarationPath},
+                                                                        declaration.dump()}};
         const auto carrier = Packages::ValidatedPackageArchive::Verify(Tests::Packages::PackageArchiveBytes(entries));
         REQUIRE(carrier.HasValue());
         NativeDurableFileSystem files;
@@ -962,7 +979,15 @@ namespace {
         const auto root = std::filesystem::canonical(fixture.project.Path());
         const auto cacheRoot = std::filesystem::canonical(fixture.storage.Path()) / "cache";
         enum class Source {
-            Verified, ChangedBytes, Stale, OutsideAssets, MissingTarget, PortableSourceAlias, OwnerChanged, Duplicate, InvalidBehavior
+            Verified,
+            ChangedBytes,
+            Stale,
+            OutsideAssets,
+            MissingTarget,
+            PortableSourceAlias,
+            OwnerChanged,
+            Duplicate,
+            InvalidBehavior
         };
         const auto mode = GENERATE(Source::Verified, Source::ChangedBytes, Source::Stale, Source::OutsideAssets, Source::MissingTarget,
                                    Source::PortableSourceAlias, Source::OwnerChanged, Source::Duplicate, Source::InvalidBehavior);
@@ -970,18 +995,22 @@ namespace {
         const auto previousDigest = FormatSha256(fixture.graph.archive.Digest());
         const auto version = Packages::PackageVersion::Parse("2.0.0").Value();
         nlohmann::json transition{{"fromVersion", "1.0.0"},
-                                   {"fromArtifactSha256", mode == Source::Stale ? FormatSha256(Sha256Digest{}) : previousDigest},
-                                   {"renames", {{{"from", mode == Source::OutsideAssets ? "../data.bin" : "assets/data.bin"},
-                                                  {"to", mode == Source::MissingTarget ? "assets/not-in-archive.bin" : "assets/moved.bin"}}}}};
+                                  {"fromArtifactSha256", mode == Source::Stale ? FormatSha256(Sha256Digest{}) : previousDigest},
+                                  {"renames",
+                                   {{{"from", mode == Source::OutsideAssets ? "../data.bin" : "assets/data.bin"},
+                                     {"to", mode == Source::MissingTarget ? "assets/not-in-archive.bin" : "assets/moved.bin"}}}}};
         nlohmann::json transitions = nlohmann::json::array({transition});
         if (mode == Source::Duplicate)
             transitions.push_back(transition);
-        const nlohmann::json declaration{{"schemaVersion", 1}, {"packageId", id}, {"toVersion", version.ToString()},
+        const nlohmann::json declaration{{"schemaVersion", 1},
+                                         {"packageId", id},
+                                         {"toVersion", version.ToString()},
                                          {"transitions", std::move(transitions)}};
-        std::vector<std::pair<std::string, std::string>> entries{
-            {"horo-package.toml", "schemaVersion = 1\n"},
-            {"assets/moved.bin", mode == Source::ChangedBytes ? "replaced bytes" : "verified bytes"},
-            {std::string{Packages::PackageAssetRenameDeclarationPath}, declaration.dump()}};
+        std::vector<std::pair<std::string, std::string>> entries{{"horo-package.toml", "schemaVersion = 1\n"},
+                                                                 {"assets/moved.bin",
+                                                                  mode == Source::ChangedBytes ? "replaced bytes" : "verified bytes"},
+                                                                 {std::string{Packages::PackageAssetRenameDeclarationPath},
+                                                                  declaration.dump()}};
         if (mode == Source::InvalidBehavior)
             entries.emplace_back(Packages::PackageBehaviorRenameDeclarationPath, "{}");
         if (mode == Source::PortableSourceAlias)
@@ -1026,7 +1055,7 @@ namespace {
                 CHECK(error.code.Value() == "packages.migration.duplicate_transition");
             } else {
                 const auto expected = mode == Source::InvalidBehavior ? "packages.migration.invalid_declaration"
-                                                                       : "packages.host.update_requires_migration_review";
+                                                                      : "packages.host.update_requires_migration_review";
                 CHECK(error.code.Value() == expected);
                 if (mode == Source::InvalidBehavior)
                     CHECK(std::ranges::any_of(error.diagnostics, [&](const auto &diagnostic) {
@@ -1106,8 +1135,9 @@ namespace {
         constexpr auto prefabId = "10213243-5465-7687-98a9-bacbdcedfe0f";
         constexpr auto variantId = "10213243-5465-7687-98a9-bacbdcedfe10";
         const auto root = Assets::AssetId::Parse(sceneId).Value();
-        const Gameplay::BehaviorComponent behavior{.instanceId = {3}, .typeId = Gameplay::BehaviorTypeId::Parse(oldType).Value(),
-                                                    .enabled = false};
+        const Gameplay::BehaviorComponent behavior{.instanceId = {3},
+                                                   .typeId = Gameplay::BehaviorTypeId::Parse(oldType).Value(),
+                                                   .enabled = false};
         SceneSource::SceneObjectSnapshot object{.id = {7}, .name = "Actor"};
         if (address == SceneMigrationAddress::MissingObjectIdentity)
             object.id = {};
@@ -1156,7 +1186,9 @@ namespace {
                                       .referencedAssets = {base}}));
         }
         const auto serialized = WriteMigrationPrefab(fixture, "Migration.prefab", std::move(data));
-        const auto revision = [](std::string_view bytes) { return FormatSha256(ComputeSha256(std::as_bytes(std::span{bytes}))); };
+        const auto revision = [](std::string_view bytes) {
+            return FormatSha256(ComputeSha256(std::as_bytes(std::span{bytes})));
+        };
         return {revision(scene), revision(serialized)};
     }
 
@@ -1189,16 +1221,19 @@ namespace {
     constexpr std::string_view NewMigrationBehavior = "game.tests.current_behavior";
 
     /** @brief Builds the candidate archive with a transition from the exact source artifact. */
-    Packages::ValidatedPackageArchive BehaviorRenameCandidate(const Packages::HoroPackageId &package,
-                                                             std::string_view version, const Sha256Digest &source) {
-        const nlohmann::json transition{{"fromVersion", "1.0.0"}, {"fromArtifactSha256", FormatSha256(source)},
-                                       {"renames", {{{"from", OldMigrationBehavior}, {"to", NewMigrationBehavior}}}}};
-        const nlohmann::json declaration{{"schemaVersion", 1}, {"packageId", package.Value()}, {"toVersion", version},
+    Packages::ValidatedPackageArchive BehaviorRenameCandidate(const Packages::HoroPackageId &package, std::string_view version,
+                                                              const Sha256Digest &source) {
+        const nlohmann::json transition{{"fromVersion", "1.0.0"},
+                                        {"fromArtifactSha256", FormatSha256(source)},
+                                        {"renames", {{{"from", OldMigrationBehavior}, {"to", NewMigrationBehavior}}}}};
+        const nlohmann::json declaration{{"schemaVersion", 1},
+                                         {"packageId", package.Value()},
+                                         {"toVersion", version},
                                          {"transitions", nlohmann::json::array({transition})}};
-        const std::vector<std::pair<std::string, std::string>> entries{
-            {"horo-package.toml", "schemaVersion = 1\n"},
-            {"assets/data.bin", "verified bytes"},
-            {std::string{Packages::PackageBehaviorRenameDeclarationPath}, declaration.dump()}};
+        const std::vector<std::pair<std::string, std::string>> entries{{"horo-package.toml", "schemaVersion = 1\n"},
+                                                                       {"assets/data.bin", "verified bytes"},
+                                                                       {std::string{Packages::PackageBehaviorRenameDeclarationPath},
+                                                                        declaration.dump()}};
         return Tests::PackageApplicationService::Verify(Tests::Packages::PackageArchiveBytes(entries));
     }
 
@@ -1210,7 +1245,8 @@ namespace {
         using enum MigrationComposition;
         const auto composition = GENERATE(Independent, Unresolved, Cyclic, Shared);
         using enum SceneMigrationAddress;
-        const auto address = GENERATE(Unique, MissingObjectIdentity, DuplicateObject, DuplicateAttachment, DuplicateAttachmentAcrossObjects);
+        const auto address =
+            GENERATE(Unique, MissingObjectIdentity, DuplicateObject, DuplicateAttachment, DuplicateAttachmentAcrossObjects);
         const auto revisions = WriteBehaviorMigrationSources(fixture, OldMigrationBehavior, composition, address);
         if (unreadable)
             fixture.WriteScene("Unreadable.horoasset", "10213243-5465-7687-98a9-bacbdcedfe0d", "{");
@@ -1278,8 +1314,8 @@ namespace {
               "[packages][application][cli][update]") {
         const auto retained = Packages::HoroPackageId::Parse("com.horo.retained-behaviors").Value();
         NativeProject fixture{false, "assets", retained};
-        const auto revisions = WriteBehaviorMigrationSources(fixture, OldMigrationBehavior, MigrationComposition::Independent,
-                                                             SceneMigrationAddress::Unique);
+        const auto revisions =
+            WriteBehaviorMigrationSources(fixture, OldMigrationBehavior, MigrationComposition::Independent, SceneMigrationAddress::Unique);
         fixture.WriteScene("Imported.horoasset", "174ee050-f0a1-4351-89c4-04a5895bff81", SceneSource::EncodeSceneSource({}), true);
         const bool unreadable = GENERATE(false, true);
         if (unreadable)
@@ -1350,8 +1386,7 @@ namespace {
         });
     }
 
-    TEST_CASE("Cached removal preview and apply explain files that contradict an asset-only lock",
-              "[packages][application][cli][remove]") {
+    TEST_CASE("Cached removal preview and apply explain files that contradict an asset-only lock", "[packages][application][cli][remove]") {
         const bool transitive = GENERATE(false, true);
         const auto dependency = Packages::HoroPackageId::Parse("com.horo.withdrawal-dependency").Value();
         NativeProject fixture{true, "assets", transitive ? std::optional{dependency} : std::nullopt};

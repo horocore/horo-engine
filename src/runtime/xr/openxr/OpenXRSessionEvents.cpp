@@ -119,8 +119,8 @@ namespace Horo::XR::OpenXRInternal {
         const auto previous = sessions_->Snapshot().state;
         if (auto applied = ApplyState(event.state, previous); applied.HasError())
             return applied;
-        if ((previous == XRSessionState::Focused && event.state != XR_SESSION_STATE_FOCUSED) ||
-            event.state == XR_SESSION_STATE_STOPPING || event.state == XR_SESSION_STATE_EXITING)
+        if ((previous == XRSessionState::Focused && event.state != XR_SESSION_STATE_FOCUSED) || event.state == XR_SESSION_STATE_STOPPING ||
+            event.state == XR_SESSION_STATE_EXITING)
             native_->RevokeCompositionObservations();
         observed_ = event.state;
         return Result<void>::Success();

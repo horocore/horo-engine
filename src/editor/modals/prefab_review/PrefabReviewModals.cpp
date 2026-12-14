@@ -3,8 +3,8 @@
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/EditorUiLayout.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/EditorUiStack.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 
@@ -87,7 +87,8 @@ namespace Horo::Editor {
                 for (const auto &path : paths_)
                     Ui::WrappedText(width, path, Theme::Muted(), fonts);
                 if (notice_ != PrefabApplyRecoveryNotice::None)
-                    Ui::WrappedText(width, Text(notice_ == PrefabApplyRecoveryNotice::Blocked ? "blocked" : "failed"), Theme::Warn(), fonts);
+                    Ui::WrappedText(width, Text(notice_ == PrefabApplyRecoveryNotice::Blocked ? "blocked" : "failed"), Theme::Warn(),
+                                    fonts);
             }
 
             [[nodiscard]] const std::string &Text(const char *key) const {
@@ -141,7 +142,9 @@ namespace Horo::Editor {
                     keep_();
                     return ModalFrameResult::RequestClose(ModalCloseReason::Completed);
                 }
-                Ui::VerticalStack({.id = "##PrefabCompareBody", .fillHeight = true}, [&] { DrawDifferences(); });
+                Ui::VerticalStack({.id = "##PrefabCompareBody", .fillHeight = true}, [&] {
+                    DrawDifferences();
+                });
                 return modal.CloseRequested() ? ModalFrameResult::RequestClose(ModalCloseReason::Cancelled) : ModalFrameResult::None();
             }
 
@@ -190,15 +193,15 @@ namespace Horo::Editor {
 
     /** @copydoc MakePrefabApplyRecoveryModal */
     std::unique_ptr<EditorModal> MakePrefabApplyRecoveryModal(const EditorGuiContext &context, std::array<std::string, 2> paths,
-                                                             const PrefabApplyRecoveryAction action,
-                                                             std::function<PrefabApplyRecoveryNotice()> confirm) {
+                                                              const PrefabApplyRecoveryAction action,
+                                                              std::function<PrefabApplyRecoveryNotice()> confirm) {
         return std::make_unique<PrefabApplyRecoveryModal>(context, std::move(paths), action, std::move(confirm));
     }
 
     /** @copydoc MakePrefabExternalComparisonModal */
     std::unique_ptr<EditorModal> MakePrefabExternalComparisonModal(const EditorGuiContext &context,
-                                                                  std::shared_ptr<const PrefabExternalDifferences> differences,
-                                                                  std::function<void()> keep) {
+                                                                   std::shared_ptr<const PrefabExternalDifferences> differences,
+                                                                   std::function<void()> keep) {
         return std::make_unique<PrefabExternalComparisonModal>(context, std::move(differences), std::move(keep));
     }
 }  // namespace Horo::Editor

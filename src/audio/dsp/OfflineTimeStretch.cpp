@@ -17,10 +17,9 @@ namespace Horo::Audio {
         /** @brief Bound lengths before computing any doubled window or clip product. */
         [[nodiscard]] bool Valid(const OfflineStretchDescriptor &clip) noexcept {
             return clip.sampleRate >= MinimumAudioSampleRate && clip.sampleRate <= MaximumAudioSampleRate &&
-                   (clip.layout == AudioSpeakerPreset::Mono || clip.layout == AudioSpeakerPreset::Stereo) &&
-                   clip.inputFrames > 0 && clip.inputFrames <= MaximumFrames && clip.outputFrames > 0 &&
-                   clip.outputFrames <= MaximumFrames && clip.outputFrames <= 2 * clip.inputFrames &&
-                   clip.inputFrames <= 2 * clip.outputFrames;
+                   (clip.layout == AudioSpeakerPreset::Mono || clip.layout == AudioSpeakerPreset::Stereo) && clip.inputFrames > 0 &&
+                   clip.inputFrames <= MaximumFrames && clip.outputFrames > 0 && clip.outputFrames <= MaximumFrames &&
+                   clip.outputFrames <= 2 * clip.inputFrames && clip.inputFrames <= 2 * clip.outputFrames;
         }
 
         /** @brief Distribute the final short hop over all joins, anchoring both endpoints exactly. */
@@ -185,7 +184,9 @@ namespace Horo::Audio {
             return {InvalidBuffer};
         if (cancellation.IsCancellationRequested())
             return {Cancelled};
-        const auto finite = [](const float value) { return std::isfinite(value); };
+        const auto finite = [](const float value) {
+            return std::isfinite(value);
+        };
         if (!std::ranges::all_of(input.monoOrLeft, finite) || !std::ranges::all_of(input.right, finite))
             return {NonFiniteInput};
         Synthesize(input, output, descriptor_, requirements_, cancellation);

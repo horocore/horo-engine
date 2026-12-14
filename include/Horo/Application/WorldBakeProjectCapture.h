@@ -28,7 +28,7 @@ namespace Horo::Network {
 namespace Horo::Prefab {
     class PrefabSourceResolverSnapshot;
     class PrefabValueSchemaSnapshot;
-}
+}  // namespace Horo::Prefab
 
 namespace Horo::Application {
     /** @brief Exact project and schema publication, independent of operation and runtime generations. */

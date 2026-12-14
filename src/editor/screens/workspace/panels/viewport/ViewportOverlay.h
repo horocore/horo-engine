@@ -2,8 +2,8 @@
 
 /** @file ViewportOverlay.h @brief Backend-neutral viewport chrome and unavailable-surface presentation. */
 
-#include "editor/project_model/EditorTransformTool.h"
 #include "editor/core/project_model/EditorViewportCamera.h"
+#include "editor/project_model/EditorTransformTool.h"
 
 #include <cstddef>
 #include <cstdint>

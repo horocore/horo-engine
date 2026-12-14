@@ -1,5 +1,5 @@
-#include "Horo/Editor/PCGPreviewSession.h"
 #include "Horo/Editor/PCGPreviewOverlay.h"
+#include "Horo/Editor/PCGPreviewSession.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "PCGDocumentTestSupport.h"
 
@@ -477,8 +477,12 @@ namespace Horo::Editor {
         REQUIRE(fixture.preview.Request(fixture.Request()).HasValue());
         REQUIRE(fixture.Complete().reusedPlan);
         auto current = fixture.Snapshot();
-        SECTION("source lease lost") { current.source.reset(); }
-        SECTION("different asset") { current.asset = Asset(8); }
+        SECTION("source lease lost") {
+            current.source.reset();
+        }
+        SECTION("different asset") {
+            current.asset = Asset(8);
+        }
         SECTION("a new immutable source root with identical bytes") {
             current.source = std::make_shared<const PCGGraphAsset>(*current.source);
         }

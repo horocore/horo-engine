@@ -45,8 +45,8 @@ namespace Horo::Audio::Backend {
         /** @brief Checks consumer-side route evidence before acquiring the unread input block. */
         bool AdmittedMonitorInput(const AudioCaptureMonitorRoute &route, const AudioCaptureBufferDescriptor &capture) noexcept {
             // The host checks liveness. Reject incomplete endpoint evidence here before advancing the capture FIFO.
-            return BoundCapture(route, capture) && MatchesAudioDeviceEpoch(route.output, route.output) &&
-                   HasScopedBus(route) && ValidPolicy(route);
+            return BoundCapture(route, capture) && MatchesAudioDeviceEpoch(route.output, route.output) && HasScopedBus(route) &&
+                   ValidPolicy(route);
         }
 
         /** @brief Bounds the playable output, including finite source overload and invalid native sample values. */
@@ -59,7 +59,9 @@ namespace Horo::Audio::Backend {
             const auto channels = reference.format.layout.orderedChannels.size();
             return ValidateAudioProcessingFormat(reference.format) && reference.frames > 0 &&
                    reference.frames <= MaximumAudioCallbackFrames && reference.samples.size() == reference.frames * channels &&
-                   std::ranges::all_of(reference.samples, [](const AudioSample sample) { return std::isfinite(sample); });
+                   std::ranges::all_of(reference.samples, [](const AudioSample sample) {
+                return std::isfinite(sample);
+            });
         }
     }  // namespace
 

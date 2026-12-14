@@ -326,7 +326,7 @@ namespace Horo::Audio::Backend {
 
         /** @brief Discards copied PCM if permission or callback health changed during the read. */
         const ErrorCodeDescriptor *CaptureReadFailure(Sdl3Detail::CaptureControl &capture, const AudioCapturedBlock &candidate,
-                                                       const std::span<AudioSample> pcm) noexcept {
+                                                      const std::span<AudioSample> pcm) noexcept {
             const ErrorCodeDescriptor *failure = nullptr;
             if (!Sdl3Detail::CaptureAuthorized(Sdl3Detail::CapturePermission()))
                 failure = &AudioErrors::CapturePermissionDenied;
@@ -420,16 +420,16 @@ namespace Horo::Audio::Backend {
 
     /** @copydoc Sdl3AudioBackend::ReadNetworkVoiceCapture */
     Result<Sdl3CaptureReadout> Sdl3AudioBackend::ReadNetworkVoiceCapture(const std::uint64_t generation,
-                                                                        const std::optional<Sdl3CaptureGrant> &grant,
-                                                                        AudioCapturedBlock &block, const std::span<AudioSample> pcm) {
+                                                                         const std::optional<Sdl3CaptureGrant> &grant,
+                                                                         AudioCapturedBlock &block, const std::span<AudioSample> pcm) {
         return ReadBufferedCapture(generation, grant, block, pcm, Sdl3CapturePurpose::NetworkVoice);
     }
 
     /** @copydoc Sdl3AudioBackend::ReadBufferedCapture */
     Result<Sdl3CaptureReadout> Sdl3AudioBackend::ReadBufferedCapture(const std::uint64_t generation,
-                                                                    const std::optional<Sdl3CaptureGrant> &grant,
-                                                                    AudioCapturedBlock &block, const std::span<AudioSample> pcm,
-                                                                    const std::optional<Sdl3CapturePurpose> expectedPurpose) {
+                                                                     const std::optional<Sdl3CaptureGrant> &grant,
+                                                                     AudioCapturedBlock &block, const std::span<AudioSample> pcm,
+                                                                     const std::optional<Sdl3CapturePurpose> expectedPurpose) {
         using Output = Result<Sdl3CaptureReadout>;
         auto &capture = impl_->capture;
         if (!capture.stream || generation != capture.lastGeneration)
@@ -516,8 +516,8 @@ namespace Horo::Audio::Backend {
 
     /** @copydoc Sdl3AudioBackend::BindMonitoringSource */
     Result<void> Sdl3AudioBackend::BindMonitoringSource(const Sdl3CaptureGrant &grant,
-                                                         const std::shared_ptr<AudioStreamingService> &service,
-                                                         const AudioStreamHandle stream) {
+                                                        const std::shared_ptr<AudioStreamingService> &service,
+                                                        const AudioStreamHandle stream) {
         auto &capture = impl_->capture;
         if (!capture.stream || grant.generation != capture.lastGeneration)
             return Result<void>::Failure(MakeError(AudioErrors::HandleStale));

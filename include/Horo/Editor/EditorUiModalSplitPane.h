@@ -36,11 +36,12 @@ namespace Horo::Editor::Ui {
         ImVec2 leadingPosition;
         ImVec2 leadingSize;
         {
-            const ScopedContentRegion leading({.id = "##leading",
-                                               .size = {props.leadingWidth, props.size.y},
-                                               .padding = props.leadingPadding,
-                                               .background = props.leadingBackground,
-                                               .scroll = props.leadingScrollable ? ContentRegionScroll::Automatic : ContentRegionScroll::Disabled});
+            const ScopedContentRegion leading(
+                {.id = "##leading",
+                 .size = {props.leadingWidth, props.size.y},
+                 .padding = props.leadingPadding,
+                 .background = props.leadingBackground,
+                 .scroll = props.leadingScrollable ? ContentRegionScroll::Automatic : ContentRegionScroll::Disabled});
             drawLeading();
             leadingPosition = ImGui::GetWindowPos();
             leadingSize = ImGui::GetWindowSize();
@@ -54,11 +55,12 @@ namespace Horo::Editor::Ui {
 
         ImGui::SameLine(0.0F, props.gap);
         {
-            const ScopedContentRegion content({.id = "##content",
-                                               .size = {0.0F, props.size.y},
-                                               .padding = props.contentPadding,
-                                               .background = props.contentBackground,
-                                               .scroll = props.contentScrollable ? ContentRegionScroll::Automatic : ContentRegionScroll::Disabled});
+            const ScopedContentRegion content(
+                {.id = "##content",
+                 .size = {0.0F, props.size.y},
+                 .padding = props.contentPadding,
+                 .background = props.contentBackground,
+                 .scroll = props.contentScrollable ? ContentRegionScroll::Automatic : ContentRegionScroll::Disabled});
             drawContent();
         }
         ImGui::PopID();

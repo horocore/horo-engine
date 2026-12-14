@@ -107,8 +107,8 @@ namespace Horo::Prefab {
             const auto variant = Asset(1);
             const auto base = Asset(2);
             Assets::AssetRegistry registry;
-            PublishRegistry(registry, {Record(variant, "core.prefab", "assets/variant.prefab"),
-                                       Record(base, "core.prefab", "assets/base.prefab")});
+            PublishRegistry(registry,
+                            {Record(variant, "core.prefab", "assets/variant.prefab"), Record(base, "core.prefab", "assets/base.prefab")});
             auto authored = Revision(2);
             authored.projectVersion = Application::ParseHoroVersion("1.2.2").Value();
             const auto source = Variant(variant, base, authored).SerializeCanonical().Value();
@@ -127,8 +127,8 @@ namespace Horo::Prefab {
             CHECK(note.message.find("1.2.2") != std::string::npos);
             CHECK(note.message.find("1.2.3") != std::string::npos);
 
-            const auto rebase = BuildPrefabDependencyGraph(registry.Snapshot(), sources, Limits(), {},
-                                                           PrefabSourceRevisionPolicy::PreserveLayerRebase);
+            const auto rebase =
+                BuildPrefabDependencyGraph(registry.Snapshot(), sources, Limits(), {}, PrefabSourceRevisionPolicy::PreserveLayerRebase);
             REQUIRE(rebase.HasValue());
             REQUIRE(rebase.Value().RevisionSkews().size() == 1);
             CHECK(rebase.Value().RevisionSkews().front().authored == authored);
@@ -211,15 +211,14 @@ namespace Horo::Prefab {
             const auto unrelated = Asset(5);
             Assets::AssetRegistry registry;
             std::vector records{Record(outer, "core.prefab", "assets/outer.prefab"),
-                                Record(variant, "core.prefab", "assets/variant.prefab"),
-                                Record(mesh, "core.mesh", "assets/mesh.obj"),
+                                Record(variant, "core.prefab", "assets/variant.prefab"), Record(mesh, "core.mesh", "assets/mesh.obj"),
                                 Record(unrelated, "core.prefab", "assets/unrelated.prefab"),
                                 Record(base, "core.prefab", "assets/base.prefab")};
             PublishRegistry(registry, records);
             const std::vector<PrefabDependencySource> sources{{Nested(outer, variant, mesh, Revision(2)), Revision(1)},
-                                                               {Variant(variant, base, Revision(3)), Revision(2)},
-                                                               {Concrete(unrelated), Revision(5)},
-                                                               {Concrete(base), Revision(3)}};
+                                                              {Variant(variant, base, Revision(3)), Revision(2)},
+                                                              {Concrete(unrelated), Revision(5)},
+                                                              {Concrete(base), Revision(3)}};
             const auto retained = BuildPrefabDependencyGraph(registry.Snapshot(), sources, Limits());
             REQUIRE(retained.HasValue());
             records.pop_back();

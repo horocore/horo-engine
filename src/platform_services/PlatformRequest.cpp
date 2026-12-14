@@ -190,9 +190,11 @@ namespace Horo::PlatformServices {
     }
 
     /** @copydoc PlatformRequestStore::PublishCompletion */
-    Result<PlatformRequestMutation> PlatformRequestStore::PublishCompletion(
-        const PlatformRequestId id, const PlatformRequestGeneration generation, const std::type_index type,
-        const PlatformRequestState terminalState, std::shared_ptr<const void> value, std::optional<Error> error) {
+    Result<PlatformRequestMutation> PlatformRequestStore::PublishCompletion(const PlatformRequestId id,
+                                                                            const PlatformRequestGeneration generation,
+                                                                            const std::type_index type,
+                                                                            const PlatformRequestState terminalState,
+                                                                            std::shared_ptr<const void> value, std::optional<Error> error) {
         auto &state = MutableState();
         auto completed = state.MutateRecord(id, generation, type,
                                             [&state, id, terminalState, value = std::move(value),

@@ -159,8 +159,8 @@ namespace Horo::Physics::Detail {
         }
         const bool useEmergency = !occupied || emergency > static_cast<std::uint8_t>(retainedKind) + 1;
         const auto kind = useEmergency ? static_cast<CanonicalDiagnosticKind>(emergency - 1) : retainedKind;
-        std::string message = useEmergency ? std::string{"Native solver diagnostic text was lost to callback contention."}
-                                           : std::string{text.data(), size};
+        std::string message =
+            useEmergency ? std::string{"Native solver diagnostic text was lost to callback contention."} : std::string{text.data(), size};
         auto lost = dropped.exchange(0);
         // With no retained text, one contested callback is represented by the diagnostic itself.
         if (!occupied && lost != 0)

@@ -251,8 +251,7 @@ namespace Horo::Editor {
             PopModalStyle();
         }
 
-        void DrawRenamePopup(AssetBrowserInteractionState &state, const AssetBrowserCommandSink &emit,
-                             const EditorGuiContext &context) {
+        void DrawRenamePopup(AssetBrowserInteractionState &state, const AssetBrowserCommandSink &emit, const EditorGuiContext &context) {
             constexpr const char *popupId = "##ContentBrowserRename";
             if (state.openRename) {
                 ImGui::OpenPopup(popupId);
@@ -296,8 +295,7 @@ namespace Horo::Editor {
             PopModalStyle();
         }
 
-        void DrawDeletePopup(AssetBrowserInteractionState &state, const AssetBrowserCommandSink &emit,
-                             const EditorGuiContext &context) {
+        void DrawDeletePopup(AssetBrowserInteractionState &state, const AssetBrowserCommandSink &emit, const EditorGuiContext &context) {
             constexpr const char *popupId = "##ContentBrowserDelete";
             if (state.openDeleteConfirmation) {
                 ImGui::OpenPopup(popupId);
@@ -411,7 +409,8 @@ namespace Horo::Editor {
         }
 
         /** @brief Picks a clean opened schema for the selected registered asset. Save-time validation still owns publication. */
-        const BlackboardSchemaDocumentSnapshot *FindCreationSchema(std::span<const BlackboardWorkspaceDocument> documents, Assets::AssetId asset) {
+        const BlackboardSchemaDocumentSnapshot *FindCreationSchema(std::span<const BlackboardWorkspaceDocument> documents,
+                                                                   Assets::AssetId asset) {
             const BlackboardSchemaDocumentSnapshot *matched{};
             for (const auto &document : documents) {
                 const auto &snapshot = document.snapshot;
@@ -597,8 +596,7 @@ namespace Horo::Editor {
                 Ui::FieldLabel(text("workspace.decision_graph.create_name").c_str(), fonts);
                 static_cast<void>(Ui::InputTextControl("##NewTaskDecisionName", draft.name,
                                                        AI::BlackboardSchemaAuthoringRow::MaximumLabelBytes + 1, fonts));
-                const bool schemaSelected =
-                    ChooseDecisionSchema(view.decisionSchemas, draft.schema, context, "##NewTaskDecisionSchema");
+                const bool schemaSelected = ChooseDecisionSchema(view.decisionSchemas, draft.schema, context, "##NewTaskDecisionSchema");
                 const auto *schema = FindCreationSchema(view.blackboards, draft.schema);
                 ChooseDecisionTask(state, view, schema, context, textInputOwned);
                 ChooseInitialTreeQuery(state, view, emit, context, textInputOwned);

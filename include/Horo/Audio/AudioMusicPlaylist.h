@@ -88,8 +88,8 @@ namespace Horo::Audio {
          * @return Prepared playlist or a typed preparation error. Caller retains ownership of stream retirement.
          */
         [[nodiscard]] static Result<AudioMusicPlaylist> Create(std::shared_ptr<AudioStreamingService> service,
-                                                              const AudioMusicTimeline &timeline,
-                                                              std::span<const AudioMusicSection> sections);
+                                                               const AudioMusicTimeline &timeline,
+                                                               std::span<const AudioMusicSection> sections);
         /** @brief Release retained ports after callback detachment. */
         ~AudioMusicPlaylist();
         /** @brief Transfer quiescent ownership. @param other Detached source. */

@@ -294,7 +294,9 @@ namespace Horo::Runtime {
     Result<MeshData> PrimitiveMeshGenerator::Generate(const PrimitiveMeshDescriptor &descriptor) {
         if (const auto validated = ValidatePrimitiveMeshDescriptor(descriptor); validated.HasError())
             return Result<MeshData>::Failure(validated.ErrorValue());
-        MeshData mesh = std::visit([](const auto &parameters) { return BuildGeometry(parameters); }, descriptor.parameters);
+        MeshData mesh = std::visit([](const auto &parameters) {
+            return BuildGeometry(parameters);
+        }, descriptor.parameters);
         if (!mesh.IsValid())
             return Result<MeshData>::Failure(
                 MakePrimitiveError(PrimitiveErrors::InvalidGeneratedMesh, "Primitive generation produced invalid mesh data."));

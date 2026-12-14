@@ -1,10 +1,10 @@
 #include "DecisionSaveJournal.h"
-#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
-#include "graph/DecisionGraphLayoutStorage.h"
 #include "Horo/Foundation/Platform.h"
+#include "graph/DecisionGraphLayoutStorage.h"
 
 #include <algorithm>
 #include <array>
@@ -69,8 +69,7 @@ namespace Horo::Editor {
         Result<JournalView> DecodeJournal(std::span<const std::byte> bytes, std::string_view sourceKey) {
             using Decoded = Result<JournalView>;
             // A present, empty source has zero undo bytes but still carries the full header and checksum.
-            if (bytes.size() < HeaderBytes + DigestBytes ||
-                !std::ranges::equal(bytes.first(Magic.size()), std::as_bytes(std::span{Magic})))
+            if (bytes.size() < HeaderBytes + DigestBytes || !std::ranges::equal(bytes.first(Magic.size()), std::as_bytes(std::span{Magic})))
                 return Decoded::Failure(MakeError(Assets::AssetSourceErrors::Conflict));
             const auto checksum = ReadDigest(bytes.last(DigestBytes));
             if (ComputeSha256(bytes.first(bytes.size() - DigestBytes)) != checksum ||

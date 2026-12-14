@@ -18,8 +18,10 @@ namespace Horo::Application::Internal {
                                                   const Packages::ValidatedPackageArchive &archive, std::vector<Diagnostic> &diagnostics);
 
     /** @brief Reviews sealed archives for reference changes and applicable migration declarations. */
-    [[nodiscard]] Result<void> ReviewAssetFiles(const Packages::LockedPackage &previous, const Packages::ValidatedPackageArchive &previousArchive,
-                                                const Packages::LockedPackage &candidate, const Packages::ValidatedPackageArchive &candidateArchive,
+    [[nodiscard]] Result<void> ReviewAssetFiles(const Packages::LockedPackage &previous,
+                                                const Packages::ValidatedPackageArchive &previousArchive,
+                                                const Packages::LockedPackage &candidate,
+                                                const Packages::ValidatedPackageArchive &candidateArchive,
                                                 std::vector<Diagnostic> &diagnostics);
 
     /** @brief Checks whether a retained package can be restored alongside an offline withdrawal. */
@@ -27,7 +29,7 @@ namespace Horo::Application::Internal {
 
     /** @brief Binds a read-only cache archive to the exact current or candidate lock entry. */
     [[nodiscard]] Result<Packages::ValidatedPackageArchive> ReadUpdateArchive(const Packages::PackageCacheStore &cache,
-                                                                             const Packages::LockedPackage &locked);
+                                                                              const Packages::LockedPackage &locked);
 
     /** @brief Reports lock-level changes that need migration before publication. */
     [[nodiscard]] std::vector<Diagnostic> ReviewUpdateLock(const Packages::PackageUpdatePreview &preview);

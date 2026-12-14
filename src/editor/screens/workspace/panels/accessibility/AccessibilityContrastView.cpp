@@ -86,8 +86,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorControlFocusHistory::Observe */
-    void EditorControlFocusHistory::Observe(const std::uint64_t frame, const Detail::EditorControlMetadataRecord *focused,
-                                            const bool named, const bool valueChanged) noexcept {
+    void EditorControlFocusHistory::Observe(const std::uint64_t frame, const Detail::EditorControlMetadataRecord *focused, const bool named,
+                                            const bool valueChanged) noexcept {
         if (frame <= lastFrame_)
             return;
         const bool consecutive = frame - lastFrame_ == 1;
@@ -275,8 +275,8 @@ namespace Horo::Editor {
         int selection = static_cast<int>(themePair_);
         const auto &selectionLabel = kTextScope.Text(context.localization, "pair_label");
         ImGui::TextWrapped("%s", selectionLabel.c_str());
-        if (Ui::ComboControl(selectionLabel.c_str(), "##ContrastThemePair", &selection,
-                             labels.data(), static_cast<int>(labels.size()), context.fonts))
+        if (Ui::ComboControl(selectionLabel.c_str(), "##ContrastThemePair", &selection, labels.data(), static_cast<int>(labels.size()),
+                             context.fonts))
             themePair_ = static_cast<ThemeContrastPair>(selection);
     }
 
@@ -289,8 +289,8 @@ namespace Horo::Editor {
         int source = inspectTheme_ ? 1 : 0;
         const auto &sourceLabel = kTextScope.Text(context.localization, "source_label");
         ImGui::TextWrapped("%s", sourceLabel.c_str());
-        if (Ui::ComboControl(sourceLabel.c_str(), "##ContrastSource", &source,
-                             sourceLabels.data(), static_cast<int>(sourceLabels.size()), context.fonts))
+        if (Ui::ComboControl(sourceLabel.c_str(), "##ContrastSource", &source, sourceLabels.data(), static_cast<int>(sourceLabels.size()),
+                             context.fonts))
             inspectTheme_ = source == 1;
         if (!inspectTheme_) {
             const auto color = [&](const char *key, const char *id, auto &draft) {
@@ -308,8 +308,8 @@ namespace Horo::Editor {
         int category = static_cast<int>(draft_.size);
         const auto &categoryLabel = kTextScope.Text(context.localization, "category_label");
         ImGui::TextWrapped("%s", categoryLabel.c_str());
-        if (Ui::ComboControl(categoryLabel.c_str(), "##ContrastTextCategory", &category,
-                             labels.data(), static_cast<int>(labels.size()), context.fonts))
+        if (Ui::ComboControl(categoryLabel.c_str(), "##ContrastTextCategory", &category, labels.data(), static_cast<int>(labels.size()),
+                             context.fonts))
             draft_.size = static_cast<Accessibility::ContrastTextSize>(category);
         ImGui::TextWrapped("%s", kTextScope.Text(context.localization, "large_hint").c_str());
         const auto result = inspectTheme_ ? EvaluateThemeContrastPair(themePair_, draft_.size) : draft_.Evaluate();

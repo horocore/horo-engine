@@ -24,8 +24,8 @@ namespace Horo::Audio {
     /** @brief Control-side description of one authored or generated field and its output. */
     struct AmbisonicDecodeRequest final {
         AmbisonicConvention convention{};
-        AudioProcessingFormat input;  /**< First-order ACN/SN3D W,Y,Z,X. X is front, Y left, Z up. */
-        AudioProcessingFormat output; /**< Same sample rate. Canonical speaker roles may be permuted. */
+        AudioProcessingFormat input;          /**< First-order ACN/SN3D W,Y,Z,X. X is front, Y left, Z up. */
+        AudioProcessingFormat output;         /**< Same sample rate. Canonical speaker roles may be permuted. */
         Math::Quaternion listenerOrientation; /**< Listener-local to world, in Horo's right-handed scene coordinates. */
         std::uint32_t maximumFrames{MaximumAudioCallbackFrames};
     };
@@ -74,7 +74,7 @@ namespace Horo::Audio {
          * @throws std::bad_alloc On format, filter or history allocation failure.
          */
         [[nodiscard]] static Result<AmbisonicDecoder> CreateBinaural(const AmbisonicDecodeRequest &request, std::uint32_t filterRate,
-                                                                    std::span<const AmbisonicBinauralTap> taps);
+                                                                     std::span<const AmbisonicBinauralTap> taps);
 
         AmbisonicDecoder(AmbisonicDecoder &&) = default;
         AmbisonicDecoder &operator=(AmbisonicDecoder &&) = default;

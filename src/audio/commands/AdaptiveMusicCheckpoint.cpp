@@ -55,8 +55,8 @@ namespace Horo::Audio {
         }
 
         /** @brief Resolve stable marker identity before considering an exact frame or explicit restart. */
-        Status Position(const AdaptiveMusicCheckpoint &checkpoint, const AdaptiveMusicRestoreContext &context,
-                        const std::uint32_t duration, AdaptiveMusicCheckpoint &candidate) noexcept {
+        Status Position(const AdaptiveMusicCheckpoint &checkpoint, const AdaptiveMusicRestoreContext &context, const std::uint32_t duration,
+                        AdaptiveMusicCheckpoint &candidate) noexcept {
             const bool sameMedia = checkpoint.binding.contentRevision == candidate.binding.contentRevision &&
                                    checkpoint.binding.segment == candidate.binding.segment;
             const auto &marker = context.media.marker;

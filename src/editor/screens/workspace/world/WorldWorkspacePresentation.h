@@ -22,7 +22,7 @@ namespace Horo::Editor {
         std::string streamingIndexPath;
         bool streamingPreparing{};
         std::optional<Error> sourceError;
-        std::optional<Error> layerFailure; /**< Canonical layer failure; presentation resolves localized copy. */
+        std::optional<Error> layerFailure;      /**< Canonical layer failure; presentation resolves localized copy. */
         PartitionedWorldSnapshotLease document; /**< Immutable capture from the controller's canonical owner. */
         std::optional<WorldBrowserSnapshot> browser;
         WorldBrowserQuery browserQuery;

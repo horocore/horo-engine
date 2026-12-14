@@ -228,9 +228,9 @@ namespace Horo::Editor {
         const auto &frame = context.frame;
         if (!frame.hovered || frame.input.modifiers.alt || !frame.input.State(Input::PointerButton::Primary).pressed)
             return false;
-        const auto ray = BuildEditorViewportRay(view.transform.viewportCamera, (frame.input.pointer.x - frame.origin.x) / frame.width,
-                                                (frame.input.pointer.y - frame.origin.y) / frame.height,
-                                                frame.width / frame.height, frame.depthRange);
+        const auto ray =
+            BuildEditorViewportRay(view.transform.viewportCamera, (frame.input.pointer.x - frame.origin.x) / frame.width,
+                                   (frame.input.pointer.y - frame.origin.y) / frame.height, frame.width / frame.height, frame.depthRange);
         if (ray.HasError())
             return true;
         const auto picked = PickPhysicsCollider(view.viewportColliders, ray.Value());
@@ -253,7 +253,7 @@ namespace Horo::Editor {
 
     /** @copydoc ColliderGizmoController::DrawHint */
     void ColliderGizmoController::DrawHint(ImDrawList &drawList, const TransformGizmoDrawContext &context,
-                                          const ILocalizationService &localization) const {
+                                           const ILocalizationService &localization) const {
         const auto &hint = localization.Get("editor", diagnostic_ ? "workspace.physics.gizmo_rejected" : "workspace.physics.gizmo_hint");
         const float wrapWidth = std::max(1.0F, context.width - 32);
         const float textHeight = ImGui::CalcTextSize(hint.c_str(), nullptr, false, wrapWidth).y;
@@ -269,7 +269,6 @@ namespace Horo::Editor {
         return request_ &&
                (request_->context.session != view.physicsContext.session || request_->context.revision != view.physicsContext.revision ||
                 request_->context.state != view.physicsContext.state || request_->selectionRevision != view.colliderSelectionRevision ||
-                !std::ranges::equal(request_->selection, view.selectedColliders) || !view.physicsContext.canEdit ||
-                !view.sceneEditMode);
+                !std::ranges::equal(request_->selection, view.selectedColliders) || !view.physicsContext.canEdit || !view.sceneEditMode);
     }
 }  // namespace Horo::Editor

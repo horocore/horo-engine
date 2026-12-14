@@ -265,9 +265,9 @@ namespace Horo::Editor {
         const float rowsHeight = std::max(1.0F, bottom - rowsY);
         ImGui::SetCursorScreenPos({origin.x, rowsY});
         const Ui::ScopedContentRegion rows({.id = "##ConsoleRows",
-                                           .size = {width, rowsHeight},
-                                           .background = Theme::BottomDockContentSurface(),
-                                           .scroll = Ui::ContentRegionScroll::AlwaysVertical});
+                                            .size = {width, rowsHeight},
+                                            .background = Theme::BottomDockContentSurface(),
+                                            .scroll = Ui::ContentRegionScroll::AlwaysVertical});
         const bool wasAtBottom = ImGui::GetScrollY() >= std::max(0.0F, ImGui::GetScrollMaxY() - 2.0F);
         DrawLogRows(width, rowsHeight, context);
         if (m_autoScroll && changed && m_hasDrawnRows && wasAtBottom)

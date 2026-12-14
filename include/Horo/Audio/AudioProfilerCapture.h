@@ -33,5 +33,5 @@ namespace Horo::Audio {
      * @note Use a fresh anchor after discontinuity. Never relabel queued facts with a replacement clock.
      */
     [[nodiscard]] std::optional<AudioProfilerPoint> CaptureAudioProfilerPoint(const AudioProfilerAnchor &anchor,
-                                                                               const AudioCallbackEvent &event) noexcept;
+                                                                              const AudioCallbackEvent &event) noexcept;
 }  // namespace Horo::Audio

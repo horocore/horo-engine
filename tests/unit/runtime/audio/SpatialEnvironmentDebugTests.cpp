@@ -66,10 +66,10 @@ namespace Horo::Audio {
                 request.settings.innerConeRadians = 0;
                 request.settings.outerConeRadians = Math::Pi;
                 request.settings.outerConeGain = 0.25F;
-                const auto plan = SpatialVoicePlan::Preflight({.requested = SpatialProviderId::Create(12).Value(),
-                                                              .policy = SpatialVoicePolicy::AllowCoreStereoFallback,
-                                                              .conversion = {AudioResamplerStage::ClipToMix,
-                                                                             AudioResamplerQuality::Linear, 48000, 48000, 1, 32}});
+                const auto plan = SpatialVoicePlan::Preflight(
+                    {.requested = SpatialProviderId::Create(12).Value(),
+                     .policy = SpatialVoicePolicy::AllowCoreStereoFallback,
+                     .conversion = {AudioResamplerStage::ClipToMix, AudioResamplerQuality::Linear, 48000, 48000, 1, 32}});
                 REQUIRE(plan.HasValue());
                 const auto result = ExtractSpatialVoiceDebug(frame, request, plan.Value());
                 REQUIRE(result.HasValue());
@@ -97,8 +97,17 @@ namespace Horo::Audio {
                 const AudioZoneRegion region{AudioZoneId::Create(1).Value(), {}, shape, AudioZoneSubject::Source, 1, 2, {&target, 1}};
                 const AudioZoneSample sample{region, shape, region.subject, source, update.controlUpdate, 1};
                 const AudioSampleClock clock{owner, 1, 2, 3, 0, 48000, {}};
-                const AudioZoneTransition transition{clock, scene, source, listener, 5, update.controlUpdate, {&sample, 1},
-                                                      {&send, 1}, 1, 8, AudioAutomationCurve::Linear};
+                const AudioZoneTransition transition{clock,
+                                                     scene,
+                                                     source,
+                                                     listener,
+                                                     5,
+                                                     update.controlUpdate,
+                                                     {&sample, 1},
+                                                     {&send, 1},
+                                                     1,
+                                                     8,
+                                                     AudioAutomationCurve::Linear};
                 ScheduledAudioCommandBatch batch;
                 REQUIRE(PrepareAudioZoneTransition(transition, batch, &zones) == AudioZoneStatus::Ok);
             }
@@ -200,12 +209,24 @@ namespace Horo::Audio {
         std::array pairs{room.pair, SpatialEnvironmentDebugPair{second, nullptr, &zones}};
         room.update.pairs = pairs;
         auto expected = Status::InvalidZones;
-        SECTION("foreign lane") { zones.targets[0].address.owner = AudioRuntimeId::Create(99).Value(); }
-        SECTION("old binding") { --zones.targets[0].address.bindingGeneration; }
-        SECTION("other listener") { ++zones.listener.generation; }
-        SECTION("other source") { zones.source = room.source; }
-        SECTION("earlier preparation") { --zones.controlUpdate; }
-        SECTION("oversized prefix") { zones.layerCount = zones.layers.size() + 1; }
+        SECTION("foreign lane") {
+            zones.targets[0].address.owner = AudioRuntimeId::Create(99).Value();
+        }
+        SECTION("old binding") {
+            --zones.targets[0].address.bindingGeneration;
+        }
+        SECTION("other listener") {
+            ++zones.listener.generation;
+        }
+        SECTION("other source") {
+            zones.source = room.source;
+        }
+        SECTION("earlier preparation") {
+            --zones.controlUpdate;
+        }
+        SECTION("oversized prefix") {
+            zones.layerCount = zones.layers.size() + 1;
+        }
         SECTION("old source revision") {
             second.request.source = room.source;
             ++second.request.source.generation;

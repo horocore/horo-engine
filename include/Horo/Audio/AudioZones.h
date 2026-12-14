@@ -35,8 +35,8 @@ namespace Horo::Audio {
         AudioZoneId parent; /**< Empty for a root. Parents must cover the same subject. */
         AudioZoneShapeHandle shape;
         AudioZoneSubject subject{AudioZoneSubject::Listener};
-        std::int32_t priority{}; /**< Higher priority layers are applied later. */
-        float blendMetres{};     /**< Finite nonnegative exterior blend width. Zero means a hard edge. */
+        std::int32_t priority{};                  /**< Higher priority layers are applied later. */
+        float blendMetres{};                      /**< Finite nonnegative exterior blend width. Zero means a hard edge. */
         std::span<const AudioZoneTarget> targets; /**< Unique subset of the transition's bindings. */
     };
 
@@ -111,7 +111,6 @@ namespace Horo::Audio {
      * then increasing depth, then decreasing stable zone ID. Smaller IDs win otherwise equal full overlaps.
      * Every binding receives one command in canonical address order, restoring the outside mix on exit.
      */
-    [[nodiscard]] AudioZoneStatus PrepareAudioZoneTransition(const AudioZoneTransition &transition,
-                                                             ScheduledAudioCommandBatch &batch,
+    [[nodiscard]] AudioZoneStatus PrepareAudioZoneTransition(const AudioZoneTransition &transition, ScheduledAudioCommandBatch &batch,
                                                              AudioZoneReport *report = nullptr) noexcept;
 }  // namespace Horo::Audio

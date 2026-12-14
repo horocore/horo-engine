@@ -38,7 +38,8 @@ TEST_CASE("Removal review reports an unverified descriptor and independent owner
     const std::string packageId = "com.example.transaction";
     const auto image = "module" + std::filesystem::path{HORO_PACKAGE_NATIVE_FIXTURE}.extension().string();
     const auto graph = Graph(HORO_PACKAGE_NATIVE_FIXTURE, true, true, packageId, NativeDescriptor(packageId, image, false),
-                             {{"extensions/a-unowned/extension.json", "{}"}, {"extensions/b-unowned/extension.json", "{}"},
+                             {{"extensions/a-unowned/extension.json", "{}"},
+                              {"extensions/b-unowned/extension.json", "{}"},
                               {"extensions/b-unowned/private.txt", "package data"}});
     const auto review = InspectGameplayRemovalRoles(graph->packages.front());
     REQUIRE(review.HasError());
@@ -273,7 +274,9 @@ TEST_CASE("Package removal inventory retains native package identity until the o
     REQUIRE(blocked.HasError());
     CHECK(blocked.ErrorValue().code.Value() == "packages.activation.removal_reserved");
     CHECK(fixture.service->ReserveRemoval(departing).HasError());
-    std::jthread worker{[lease = std::move(pending).Value()]() mutable { lease.reset(); }};
+    std::jthread worker{[lease = std::move(pending).Value()]() mutable {
+        lease.reset();
+    }};
     worker.join();
     CHECK(fixture.Activate().HasValue());
 }

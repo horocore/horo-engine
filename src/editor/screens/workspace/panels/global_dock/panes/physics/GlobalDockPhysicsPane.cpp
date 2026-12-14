@@ -73,7 +73,7 @@ namespace Horo::Editor {
                     return {"first", "second"};
             }
         }
-    }
+    }  // namespace
 
     /** @copydoc GlobalDockPhysicsPane::Draw */
     void GlobalDockPhysicsPane::Draw(const ImVec2 &origin, float width, const EditorGuiContext &context) {

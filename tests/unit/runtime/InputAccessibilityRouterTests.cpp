@@ -215,13 +215,15 @@ namespace Horo::Input {
         REQUIRE(fixture.Sample(InputSampleTime{23}, true).value.pressed);
     }
 
-    TEST_CASE("An unread chord key release and repress interrupts a timed sticky hold",
-              "[input][accessibility][router][sticky][time]") {
+    TEST_CASE("An unread chord key release and repress interrupts a timed sticky hold", "[input][accessibility][router][sticky][time]") {
         const bool toggle = GENERATE(false, true);
         const bool interrupted = GENERATE(false, true);
         CAPTURE(toggle, interrupted);
         MappingFixture fixture{{.stickyModifiers = true}};
-        InputBinding binding{.kind = BindingControlKind::Key, .key = Key::K, .chord = {Key::J}, .chordSize = 1,
+        InputBinding binding{.kind = BindingControlKind::Key,
+                             .key = Key::K,
+                             .chord = {Key::J},
+                             .chordSize = 1,
                              .requiredModifiers = {.control = true}};
         binding.accessibility = {.digital = {.toggle = toggle, .holdMicroseconds = 10}, .stickyModifiers = true};
         REQUIRE(fixture.input.Router().SetProfile({.overrides = {{fixture.action, {binding}}}}).HasValue());
@@ -258,8 +260,7 @@ namespace Horo::Input {
     }
 
     TEST_CASE("Timed toggles require a continuous hold even across unread samples", "[input][accessibility][router][time]") {
-        MappingFixture fixture{
-            {.digital = {.toggle = true, .holdMicroseconds = 10, .repeat = true, .repeatDelayMicroseconds = 20}}};
+        MappingFixture fixture{{.digital = {.toggle = true, .holdMicroseconds = 10, .repeat = true, .repeatDelayMicroseconds = 20}}};
         REQUIRE_FALSE(fixture.Sample(InputSampleTime{0}, false).value.down);
         bool active = false;
         SECTION("An interrupted first hold cannot activate") {}
@@ -318,10 +319,12 @@ namespace Horo::Input {
               "[input][accessibility][router][device]") {
         struct Capture final : IInputCaptureOwner {
             std::optional<CaptureCancellationReason> reason;
+
             void OnInputCaptureCancelled(const CaptureCancellationReason value) noexcept override {
                 reason = value;
             }
         } capture;
+
         const auto kind = GENERATE(BindingControlKind::PointerButton, BindingControlKind::PointerWheelX, BindingControlKind::PointerWheelY);
         const bool reconnect = GENERATE(false, true);
         InputService input;
@@ -331,11 +334,14 @@ namespace Horo::Input {
         const ActionId pointer{"play.pointer"}, keyboard{"play.keyboard"};
         InputBinding key{.kind = BindingControlKind::Key, .key = Key::K};
         key.accessibility.digital.toggle = true;
-        REQUIRE(router.SetActionMap({{pointer, ActionValueType::Digital, play, true, {{.kind = kind, .accessibility = key.accessibility}}},
-                                     {keyboard, ActionValueType::Digital, play, true, {key}}})
+        REQUIRE(router
+                    .SetActionMap({{pointer, ActionValueType::Digital, play, true, {{.kind = kind, .accessibility = key.accessibility}}},
+                                   {keyboard, ActionValueType::Digital, play, true, {key}}})
                     .HasValue());
         auto context = router.PushContext(play, InputContextKind::Gameplay);
-        const auto read = [&](const ActionId &action) { return router.ReadAction(context, action, 0); };
+        const auto read = [&](const ActionId &action) {
+            return router.ReadAction(context, action, 0);
+        };
         const auto activate = [&] {
             collector.SetPointerButton(PointerButton::Primary, true);
             collector.AddPointerWheel(1.0F, 1.0F);
@@ -394,7 +400,9 @@ namespace Horo::Input {
         const auto device = pad.Connect();
         static_cast<void>(fixture.input.CommitFrame());
         REQUIRE(router.AssignGamepad(0, device));
-        const auto read = [&] { return router.ReadAction(fixture.context, fixture.action, 0); };
+        const auto read = [&] {
+            return router.ReadAction(fixture.context, fixture.action, 0);
+        };
         const auto sample = [&](const std::uint64_t time, const bool control, const bool down) {
             fixture.Begin(InputSampleTime{time});
             collector.SetModifiers({.control = control});
@@ -512,7 +520,9 @@ namespace Horo::Input {
             pointer.accessibility.digital.toggle = true;
             REQUIRE(router.SetProfile({.overrides = {{fixture.action, {pointer}}}}).HasValue());
         }
-        const auto read = [&](const PlayerId player) { return router.ReadAction(fixture.context, fixture.action, player); };
+        const auto read = [&](const PlayerId player) {
+            return router.ReadAction(fixture.context, fixture.action, player);
+        };
         const auto sample = [&](const bool down) {
             fixture.Begin(std::nullopt);
             fixture.input.Collector().SetKey(Key::K, down);
@@ -558,7 +568,9 @@ namespace Horo::Input {
         const auto device = pad.Connect();
         static_cast<void>(fixture.input.CommitFrame());
         REQUIRE(router.AssignGamepad(0, device));
-        const auto read = [&] { return router.ReadAction(fixture.context, fixture.action, 0); };
+        const auto read = [&] {
+            return router.ReadAction(fixture.context, fixture.action, 0);
+        };
         REQUIRE_FALSE(read().down);
         fixture.Begin(std::nullopt);
         fixture.input.Collector().SetKey(Key::K, true);
@@ -595,7 +607,9 @@ namespace Horo::Input {
             router.AssignKeyboardMouse(1);
             interrupted = true;
         }
-        const auto read = [&] { return router.ReadAction(fixture.context, fixture.action, 1); };
+        const auto read = [&] {
+            return router.ReadAction(fixture.context, fixture.action, 1);
+        };
         REQUIRE_FALSE(read().down);
         fixture.Begin(InputSampleTime{1});
         REQUIRE(pad.Press(GamepadButton::South));
@@ -638,7 +652,9 @@ namespace Horo::Input {
         const auto keyboardRead = [&] {
             return router.ReadAction(fixture.context, fixture.action, aggregate ? std::nullopt : std::optional<PlayerId>{0});
         };
-        const auto padRead = [&] { return router.ReadAction(fixture.context, fixture.action, 1); };
+        const auto padRead = [&] {
+            return router.ReadAction(fixture.context, fixture.action, 1);
+        };
         fixture.Begin(std::nullopt);  // Re-arm the modifier latch after assignment.
         static_cast<void>(fixture.input.CommitFrame());
         REQUIRE_FALSE(keyboardRead().down);
@@ -852,8 +868,7 @@ namespace Horo::Input {
         CHECK_FALSE(latched.released);
     }
 
-    TEST_CASE("Gamepad reassignment retires only toggles on transferred and displaced devices",
-              "[input][accessibility][router][device]") {
+    TEST_CASE("Gamepad reassignment retires only toggles on transferred and displaced devices", "[input][accessibility][router][device]") {
         InputService input;
         auto &router = input.Router();
         VirtualGamepad first{input.Collector()}, second{input.Collector()}, peer{input.Collector()};

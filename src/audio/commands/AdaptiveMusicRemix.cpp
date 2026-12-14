@@ -72,9 +72,9 @@ namespace Horo::Audio {
 
     /** @copydoc BuildAdaptiveMusicRemix */
     AdaptiveMusicRemixStatus BuildAdaptiveMusicRemix(const AdaptiveMusicDefinition &definition, const AdaptiveMusicRemix &remix,
-                                                    const AdaptiveMusicRemixRequest &request,
-                                                    const std::span<const AdaptiveMusicValue> values,
-                                                    ScheduledAudioCommandBatch &batch) noexcept {
+                                                     const AdaptiveMusicRemixRequest &request,
+                                                     const std::span<const AdaptiveMusicValue> values,
+                                                     ScheduledAudioCommandBatch &batch) noexcept {
         if (const auto status = CheckRequest(definition, remix, request); status != Status::Ready)
             return status;
         const auto *state = MusicPolicy::Find(definition.states, remix.state);
@@ -108,9 +108,14 @@ namespace Horo::Audio {
                 return status;
             if (gain > 0.0F && ++active > remix.maximumActiveLayers)
                 return Status::BudgetExceeded;
-            const AudioParameterAutomationRequest ramp{layer->gain, request.firstRequestId + candidate.commandCount,
-                                                       timeline.clockGeneration, timeline.discontinuityRevision, request.sampleFrame,
-                                                       layer->rampFrames, gain, layer->curve};
+            const AudioParameterAutomationRequest ramp{layer->gain,
+                                                       request.firstRequestId + candidate.commandCount,
+                                                       timeline.clockGeneration,
+                                                       timeline.discontinuityRevision,
+                                                       request.sampleFrame,
+                                                       layer->rampFrames,
+                                                       gain,
+                                                       layer->curve};
             candidate.commands[candidate.commandCount++] = {timeline.scope, AudioAutomateParameterCommand{ramp}};
         }
         const auto normalized = NormalizeScheduledAudioCommandBatch(candidate, batch);

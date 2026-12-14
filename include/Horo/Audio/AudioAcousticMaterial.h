@@ -33,6 +33,7 @@ namespace Horo::Audio {
         std::uint16_t transmission{AudioAcousticUnity};
         bool operator==(const AudioAcousticBand &) const noexcept = default;
     };
+
     using AudioAcousticProperties = std::array<AudioAcousticBand, AudioAcousticBandHz.size()>;
 
     /** @brief v1 magic and version, persistent UUID bytes, then little-endian absorption/transmission pairs. */
@@ -43,7 +44,7 @@ namespace Horo::Audio {
      * @return Canonical payload or an identity/schema failure.
      */
     [[nodiscard]] Result<CookedAudioAcousticMaterial> CookAudioAcousticMaterial(Assets::AssetId asset,
-                                                                              const AudioAcousticProperties &properties);
+                                                                                const AudioAcousticProperties &properties);
 
     /** @brief Borrowed only during preparation. Omit assets without a contribution. */
     struct AudioAcousticMaterialBinding final {
@@ -52,7 +53,12 @@ namespace Horo::Audio {
     };
 
     /** @brief Absent contributions are neutral. Invalid or stale references must be discarded. */
-    enum class AudioAcousticMaterialStatus : std::uint8_t { Contributed, Defaulted, InvalidReference, StaleGeneration };
+    enum class AudioAcousticMaterialStatus : std::uint8_t {
+        Contributed,
+        Defaulted,
+        InvalidReference,
+        StaleGeneration
+    };
 
     /** @brief Owned provider response. Invalid and stale results carry no usable coefficients. */
     struct AudioAcousticMaterialResult final {
@@ -69,7 +75,7 @@ namespace Horo::Audio {
          * @return Prepared table or typed failure with no partial publication.
          */
         [[nodiscard]] static Result<AudioAcousticMaterialTable> Prepare(std::span<const AudioAcousticMaterialBinding> bindings,
-                                                                       std::size_t maximumEntries);
+                                                                        std::size_t maximumEntries);
         /** @brief Resolve a world query on the provider lane, without allocation or access to a material registry.
          * @param material Optional hit identity. Missing identity selects neutral properties.
          * @return Copied band energies or an explicit invalid/stale identity result.

@@ -381,12 +381,12 @@ namespace {
         CHECK(reads == 6);
     }
 
-    TEST_CASE("Unavailable viewport geometry preserves authored inspection on both MCP transports",
-              "[unit][editor][mcp][inspection]") {
+    TEST_CASE("Unavailable viewport geometry preserves authored inspection on both MCP transports", "[unit][editor][mcp][inspection]") {
         auto fixture = FixtureEndpoint();
         fixture.readGeometry = [](const ObjectInspectionRequest &) {
             return Result<GeometryInspectionPage>::Failure(MakeError(ErrorCodeDescriptor{
-                .domain = ErrorDomainId{"editor.inspection"}, .code = ErrorCode{"geometry_unavailable"},
+                .domain = ErrorDomainId{"editor.inspection"},
+                .code = ErrorCode{"geometry_unavailable"},
                 .defaultSeverity = ErrorSeverity::Warning,
             }));
         };
@@ -439,8 +439,8 @@ namespace {
         arguments.erase("lights");
         arguments.erase("removals");
         CHECK(tools->InspectDraft(id, arguments, grants).HasError());
-        arguments["creations"] = Json::array({{{"name", "New object"}, {"translation", {1, 2, 3}},
-                                                {"rotationXYZW", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}}});
+        arguments["creations"] =
+            Json::array({{{"name", "New object"}, {"translation", {1, 2, 3}}, {"rotationXYZW", {0, 0, 0, 1}}, {"scale", {1, 1, 1}}}});
         const auto creation = tools->InspectDraft(id, arguments, grants);
         REQUIRE(creation.HasValue());
         REQUIRE(creation.Value().scope);

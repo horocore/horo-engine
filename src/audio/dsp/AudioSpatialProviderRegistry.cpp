@@ -90,7 +90,7 @@ namespace Horo::Audio {
 
     /** @copydoc PreparedSpatialVoice::ProcessHrtf */
     HrtfResult PreparedSpatialVoice::ProcessHrtf(const AudioPlanarBlockView &input, AudioPlanarBlockView &output,
-                                                const HrtfDirection direction) noexcept {
+                                                 const HrtfDirection direction) noexcept {
         auto *hrtf = std::get_if<HrtfVoice>(&processor_);
         if (!hrtf || !Active(snapshot_))
             return {};
@@ -144,7 +144,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioSpatialProviderRegistry::Register */
     Result<PreparedSpatialVoice> AudioSpatialProviderRegistry::Register(const AudioSpatialRegistration &registration,
-                                                                      const AudioSpatialProfile &profile) {
+                                                                        const AudioSpatialProfile &profile) {
         if (registration.generation <= lastGeneration_ || !MatchesAudioDeviceEpoch(epoch_, registration.epoch))
             return Result<PreparedSpatialVoice>::Failure(MakeError(AudioErrors::HandleStale));
         if (current_ && (!current_->available.load(std::memory_order_acquire) || current_.use_count() != 1))

@@ -20,7 +20,7 @@ namespace Horo::Editor::Tests {
 
     /** @brief Seed the same tracked RAW source and historical importer settings for both terrain test hosts. */
     inline std::filesystem::path WriteTerrainWorkspaceAsset(const std::filesystem::path &root, DurableFileSystem &files,
-                                                           const Assets::AssetImporterContribution &contribution) {
+                                                            const Assets::AssetImporterContribution &contribution) {
         const auto terrain = root / std::filesystem::path{TerrainWorkspaceAssetPath};
         std::filesystem::create_directories(terrain.parent_path());
         const std::vector<std::uint8_t> zeros(9 * 9 * 4);

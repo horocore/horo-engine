@@ -1,8 +1,7 @@
-#include "Horo/Editor/SourceDocumentService.h"
-#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
-
+#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Editor/WorkspaceDocumentErrors.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Platform.h"
@@ -42,8 +41,8 @@ namespace Horo::Editor {
             if (request.previous && request.previous->differences.diskError &&
                 request.previous->differences.diskError->code.Value() == captured.ErrorValue().code.Value())
                 return Return::Success(request.previous);
-            return Return::Success(
-                std::make_shared<const PrefabExternalComparison>(PrefabExternalComparison{.differences = {.diskError = captured.ErrorValue()}}));
+            return Return::Success(std::make_shared<const PrefabExternalComparison>(
+                PrefabExternalComparison{.differences = {.diskError = captured.ErrorValue()}}));
         }
         if (captured.Value().identity == request.accepted)
             return Return::Success({});
@@ -65,7 +64,8 @@ namespace Horo::Editor {
         if (result.differences.diskError)
             return Return::Success(std::make_shared<const PrefabExternalComparison>(std::move(result)));
         const auto &external = disk.Value().Data();
-        result.differences.compositionChanged = draft.composition != external.composition || draft.referencedAssets != external.referencedAssets;
+        result.differences.compositionChanged =
+            draft.composition != external.composition || draft.referencedAssets != external.referencedAssets;
         std::map<Prefab::LocalObjectId, std::pair<const Prefab::PrefabObjectNode *, const Prefab::PrefabObjectNode *>> objects;
         for (const auto &object : draft.objects)
             objects[object.localId].first = &object;

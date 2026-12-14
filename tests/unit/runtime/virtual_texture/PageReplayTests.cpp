@@ -7,7 +7,12 @@
 
 namespace Horo::VirtualTexture::Tests {
     namespace {
-        enum class Fault { None, Corrupt, Allocation, Cancel };
+        enum class Fault {
+            None,
+            Corrupt,
+            Allocation,
+            Cancel
+        };
 
         struct ReadStep final {
             Assets::AssetId asset;
@@ -82,8 +87,7 @@ namespace Horo::VirtualTexture::Tests {
         fixture.Publish(fresh);
         for (std::size_t index = 0; index < capture.trace.count; ++index) {
             constexpr std::array faults{std::pair{Fault::Allocation, &ImportErrors::Capacity},
-                                        std::pair{Fault::Corrupt, &ImportErrors::Stale},
-                                        std::pair{Fault::Cancel, &ExtractionCancelled}};
+                                        std::pair{Fault::Corrupt, &ImportErrors::Stale}, std::pair{Fault::Cancel, &ExtractionCancelled}};
             for (const auto &[fault, reason] : faults) {
                 CAPTURE(index, fault);
                 auto script = capture.trace;
@@ -109,15 +113,18 @@ namespace Horo::VirtualTexture::Tests {
         CHECK(slot.Begin(selection).HasValue());
     }
 
-    TEST_CASE("Publication replay rejects unexpected, truncated and oversized scripts before reading",
-              "[vtx][provider][replay]") {
+    TEST_CASE("Publication replay rejects unexpected, truncated and oversized scripts before reading", "[vtx][provider][replay]") {
         ProviderFixture fixture;
         Assets::MemoryAssetProvider source;
         fixture.Publish(source);
         ReadTrace script;
         SECTION("missing first read") {}
-        SECTION("unexpected artifact") { script.steps[script.count++].asset = fixture.generation->packs.front().id; }
-        SECTION("excessive length") { script.count = script.steps.size() + 1; }
+        SECTION("unexpected artifact") {
+            script.steps[script.count++].asset = fixture.generation->packs.front().id;
+        }
+        SECTION("excessive length") {
+            script.count = script.steps.size() + 1;
+        }
         ScriptedPublication replay{source, &script};
         const auto result = PageProvider::Open(replay, fixture.Selection(), fixture.limits);
         REQUIRE(result.HasError());
@@ -126,8 +133,7 @@ namespace Horo::VirtualTexture::Tests {
         CHECK(replay.trace.count == 0);
     }
 
-    TEST_CASE("Texture provider churn retires every held page under an exact two-generation budget",
-              "[vtx][provider][churn]") {
+    TEST_CASE("Texture provider churn retires every held page under an exact two-generation budget", "[vtx][provider][churn]") {
         ProviderFixture fixture;
         constexpr std::size_t edge = 1024;
         constexpr std::size_t page = 64;
@@ -200,7 +206,9 @@ namespace Horo::VirtualTexture::Tests {
                     REQUIRE(active->Matches(requests[i], result));
                     const auto coordinate = requests[i].page;
                     const auto value = static_cast<std::byte>((coordinate.y * across + coordinate.x) ^ variant);
-                    REQUIRE(std::ranges::all_of(result.bytes, [value](std::byte pixel) { return pixel == value; }));
+                    REQUIRE(std::ranges::all_of(result.bytes, [value](std::byte pixel) {
+                        return pixel == value;
+                    }));
                     old = std::move(result);
                 }
             }

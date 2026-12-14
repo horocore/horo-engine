@@ -1,6 +1,5 @@
-#include "Horo/Runtime/Render/RenderBackend.h"
-
 #include "Horo/Runtime/Render/FramePacingErrors.h"
+#include "Horo/Runtime/Render/RenderBackend.h"
 
 namespace Horo::Render {
     /** @copydoc IRenderBackend::PollPresentationAvailability */

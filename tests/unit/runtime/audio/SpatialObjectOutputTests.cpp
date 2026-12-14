@@ -18,7 +18,8 @@ namespace Horo::Audio {
         }
 
         SpatialObjectVoice Voice(const std::uint32_t slot, const AudioPriority priority = 5) {
-            return {{owner, slot, 1}, priority,
+            return {{owner, slot, 1},
+                    priority,
                     {.requested = provider,
                      .policy = SpatialVoicePolicy::AllowCoreStereoFallback,
                      .conversion = {AudioResamplerStage::ClipToMix, AudioResamplerQuality::Linear, 48000, 48000, 1, 16}}};
@@ -64,6 +65,7 @@ namespace Horo::Audio {
             struct Resource {
                 float x{}, sample{}, left{}, right{};
             } storage_;
+
             Resource *active_{};
         };
 
@@ -71,7 +73,9 @@ namespace Horo::Audio {
                   "[audio][spatial][objects]") {
             std::array voices{Voice(1, 50), Voice(2, 50), Voice(3, 10), Voice(4, 1)};
             voices[3].request.required = SpatialVoiceCapability::ObjectOutput;
-            const auto less = [](const auto &a, const auto &b) { return a.voice.slot < b.voice.slot; };
+            const auto less = [](const auto &a, const auto &b) {
+                return a.voice.slot < b.voice.slot;
+            };
             do {
                 const auto plan = Prepare(Caps(2), voices);
                 REQUIRE(plan.ObjectCount() == 2);
@@ -140,12 +144,24 @@ namespace Horo::Audio {
             SpatialObjectPacket packet;
             REQUIRE(plan.Project(Caps(), bed.View(), moving, packet) == Status::Ready);
             auto changed = Caps();
-            SECTION("Device replacement") { ++changed.epoch.device.generation; }
-            SECTION("Reopen") { ++changed.epoch.callbackEpoch; }
-            SECTION("Format") { ++changed.epoch.formatRevision; }
-            SECTION("Same descriptor with new backend evidence") { ++changed.revision; }
-            SECTION("Lost capacity even before revision publication") { changed.dynamicCapacity = 0; }
-            SECTION("Stale provider") { changed.provider = SpatialProviderId::Create(91).Value(); }
+            SECTION("Device replacement") {
+                ++changed.epoch.device.generation;
+            }
+            SECTION("Reopen") {
+                ++changed.epoch.callbackEpoch;
+            }
+            SECTION("Format") {
+                ++changed.epoch.formatRevision;
+            }
+            SECTION("Same descriptor with new backend evidence") {
+                ++changed.revision;
+            }
+            SECTION("Lost capacity even before revision publication") {
+                changed.dynamicCapacity = 0;
+            }
+            SECTION("Stale provider") {
+                changed.provider = SpatialProviderId::Create(91).Value();
+            }
             Endpoint endpoint;
             CHECK_FALSE(endpoint.Submit(packet, changed));
             REQUIRE(plan.Project(changed, bed.View(), moving, packet) == Status::CapabilitiesChanged);
@@ -160,22 +176,45 @@ namespace Horo::Audio {
             CHECK(replacement.Project(changed, bed.View(), {}, packet) == Status::Ready);
         }
 
-        TEST_CASE("Spatial admission never substitutes core for mandatory metadata or incompatible fallback",
-                  "[audio][spatial][objects]") {
+        TEST_CASE("Spatial admission never substitutes core for mandatory metadata or incompatible fallback", "[audio][spatial][objects]") {
             std::array voices{Voice(1)};
             auto caps = Caps(0);
-            SECTION("Exact provider") { voices[0].request.policy = SpatialVoicePolicy::RequireExact; }
-            SECTION("Required operation") { voices[0].request.required = SpatialVoiceCapability::ObjectOutput; }
-            SECTION("Required slot") { voices[0].request.requiredObjects = 1; }
-            SECTION("Unsupported layout") { voices[0].request.output = caps.bed = AudioSpeakerPreset::FivePointOne; }
-            SECTION("Insufficient core state") { voices[0].request.maximumStateBytes = 1; }
-            SECTION("Wrong provider") { caps.provider = SpatialProviderId::Create(91).Value(); }
-            SECTION("Core cannot advertise objects") { caps.provider = voices[0].request.requested = CoreStereoProviderId(); }
-            SECTION("Binaural provider cannot advertise objects") { caps.provider = voices[0].request.requested = HrtfProviderId(); }
-            SECTION("Non-mono input") { voices[0].request.input = AudioSpeakerPreset::Stereo; }
-            SECTION("Stale device") { caps.epoch.callbackEpoch = 0; }
-            SECTION("Invalid rate") { caps.sampleRate = 0; }
-            SECTION("Oversized capacity") { caps.dynamicCapacity = MaximumSpatialObjectVoices + 1; }
+            SECTION("Exact provider") {
+                voices[0].request.policy = SpatialVoicePolicy::RequireExact;
+            }
+            SECTION("Required operation") {
+                voices[0].request.required = SpatialVoiceCapability::ObjectOutput;
+            }
+            SECTION("Required slot") {
+                voices[0].request.requiredObjects = 1;
+            }
+            SECTION("Unsupported layout") {
+                voices[0].request.output = caps.bed = AudioSpeakerPreset::FivePointOne;
+            }
+            SECTION("Insufficient core state") {
+                voices[0].request.maximumStateBytes = 1;
+            }
+            SECTION("Wrong provider") {
+                caps.provider = SpatialProviderId::Create(91).Value();
+            }
+            SECTION("Core cannot advertise objects") {
+                caps.provider = voices[0].request.requested = CoreStereoProviderId();
+            }
+            SECTION("Binaural provider cannot advertise objects") {
+                caps.provider = voices[0].request.requested = HrtfProviderId();
+            }
+            SECTION("Non-mono input") {
+                voices[0].request.input = AudioSpeakerPreset::Stereo;
+            }
+            SECTION("Stale device") {
+                caps.epoch.callbackEpoch = 0;
+            }
+            SECTION("Invalid rate") {
+                caps.sampleRate = 0;
+            }
+            SECTION("Oversized capacity") {
+                caps.dynamicCapacity = MaximumSpatialObjectVoices + 1;
+            }
             CHECK(SpatialObjectPlan::Preflight(caps, voices).HasError());
         }
 
@@ -194,9 +233,15 @@ namespace Horo::Audio {
             bed.left[16] = std::numeric_limits<float>::quiet_NaN();
             REQUIRE(plan.Project(Caps(), view, moving, packet) == Status::Ready);
             Status expected = Status::InvalidObject;
-            SECTION("Reused voice slot") { ++moving[0].voice.generation; }
-            SECTION("Stereo fallback submitted twice") { moving[0].voice = voices[1].voice; }
-            SECTION("Partial mono block") { moving[0].mono = moving[0].mono.first(15); }
+            SECTION("Reused voice slot") {
+                ++moving[0].voice.generation;
+            }
+            SECTION("Stereo fallback submitted twice") {
+                moving[0].voice = voices[1].voice;
+            }
+            SECTION("Partial mono block") {
+                moving[0].mono = moving[0].mono.first(15);
+            }
             SECTION("Short bed") {
                 view.capacityFrames = 15;
                 expected = Status::InvalidBed;
@@ -218,8 +263,7 @@ namespace Horo::Audio {
             CHECK(packet.bedChannels == 0);
         }
 
-        TEST_CASE("Spatial output admits its full reservation and rejects excess input before projection",
-                  "[audio][spatial][objects]") {
+        TEST_CASE("Spatial output admits its full reservation and rejects excess input before projection", "[audio][spatial][objects]") {
             std::array<SpatialObjectVoice, MaximumSpatialObjectVoices + 1> voices{};
             for (std::size_t i = 0; i < voices.size(); ++i)
                 voices[i] = Voice(static_cast<std::uint32_t>(i + 1));
@@ -239,8 +283,7 @@ namespace Horo::Audio {
             CHECK(packet.objects.empty());
         }
 
-        TEST_CASE("Spatial static surround bed retains canonical role order independently of dynamic slots",
-                  "[audio][spatial][objects]") {
+        TEST_CASE("Spatial static surround bed retains canonical role order independently of dynamic slots", "[audio][spatial][objects]") {
             auto caps = Caps(0);
             caps.bed = AudioSpeakerPreset::FivePointOne;
             const auto plan = Prepare(caps, {});

@@ -77,8 +77,11 @@ namespace Horo::Audio {
             REQUIRE(field.samples[1][2] == 1);
             REQUIRE(field.samples[2][3] == 0.125F);
 
-            AmbisonicDecodeRequest request{AmbisonicConvention::AcnSn3d, renderer.OutputFormat(),
-                                           {Rate, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo)}, {}, Frames};
+            AmbisonicDecodeRequest request{AmbisonicConvention::AcnSn3d,
+                                           renderer.OutputFormat(),
+                                           {Rate, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo)},
+                                           {},
+                                           Frames};
             auto decoder = AmbisonicDecoder::CreateSpeakers(request);
             REQUIRE(decoder.HasValue());
             Block stereo(request.output);
@@ -167,7 +170,9 @@ namespace Horo::Audio {
             for (std::uint32_t time = 0; time < 2 * Rate; time += Frames) {
                 const auto result = Render(renderer, mono, field);
                 REQUIRE(result.remainingTailFrames == 2 * Rate + 2 - time - Frames);
-                REQUIRE(std::ranges::all_of(field.samples[0], [](float sample) { return sample == 0; }));
+                REQUIRE(std::ranges::all_of(field.samples[0], [](float sample) {
+                    return sample == 0;
+                }));
                 mono.samples[0].fill(0);
             }
             REQUIRE(Render(renderer, mono, field).remainingTailFrames == 0);
@@ -229,8 +234,12 @@ namespace Horo::Audio {
             auto renderer = std::move(prepared).Value();
             Block mono(renderer.InputFormat());
             Block field(renderer.OutputFormat());
-            mono.samples[0] = {profile.lateGain, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::max(),
-                               std::numeric_limits<float>::denorm_min(), -0.0F, 0.25F};
+            mono.samples[0] = {profile.lateGain,
+                               std::numeric_limits<float>::infinity(),
+                               std::numeric_limits<float>::max(),
+                               std::numeric_limits<float>::denorm_min(),
+                               -0.0F,
+                               0.25F};
             REQUIRE(Render(renderer, mono, field).sanitizedSamples == 4);
             for (const auto &channel : field.samples)
                 for (std::size_t index = 0; index < 5; ++index) {

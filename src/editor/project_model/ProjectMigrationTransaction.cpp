@@ -1,11 +1,11 @@
 #include "Horo/Editor/ProjectMigrationTransaction.h"
 
-#include "Horo/Editor/ProjectMutation.h"
-#include "src/application/project/ProjectErrors.h"
 #include "GeneratedProjectCompatibility.h"
 #include "Horo/Application/ProjectSourceDocument.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Platform.h"
+#include "src/application/project/ProjectErrors.h"
 
 #include <algorithm>
 #include <array>

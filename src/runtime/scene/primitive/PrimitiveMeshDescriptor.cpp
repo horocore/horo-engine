@@ -109,8 +109,7 @@ namespace Horo::Runtime {
         }
 
         /** @brief Verifies that the payload matches the requested primitive before checking its values. */
-        template <typename Parameters>
-        [[nodiscard]] Result<void> ValidatePayload(const PrimitiveMeshParameters &payload) {
+        template <typename Parameters> [[nodiscard]] Result<void> ValidatePayload(const PrimitiveMeshParameters &payload) {
             if (const auto *parameters = std::get_if<Parameters>(&payload))
                 return Validate(*parameters);
             return Result<void>::Failure(
@@ -151,8 +150,7 @@ namespace Horo::Runtime {
     /** @copydoc ValidatePrimitiveMeshDescriptor */
     Result<void> ValidatePrimitiveMeshDescriptor(const PrimitiveMeshDescriptor &descriptor) {
         if (descriptor.version.value != 1)
-            return Result<void>::Failure(
-                MakeError(PrimitiveErrors::UnsupportedVersion, "Primitive mesh version is unsupported."));
+            return Result<void>::Failure(MakeError(PrimitiveErrors::UnsupportedVersion, "Primitive mesh version is unsupported."));
         using enum PrimitiveMeshType;
         switch (descriptor.type) {
             case Box:

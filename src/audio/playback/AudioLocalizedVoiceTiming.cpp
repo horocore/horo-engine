@@ -48,15 +48,15 @@ namespace Horo::Audio {
 
     /** @copydoc AudioLocalizedVoiceTiming::Prepare */
     AudioLocalizedTimingStatus AudioLocalizedVoiceTiming::Prepare(const AudioDialogueContext &context, const AudioDialogueLine &line,
-                                                                 const AudioResolvedTimingTrack &track) noexcept {
+                                                                  const AudioResolvedTimingTrack &track) noexcept {
         if (state_ != Status::Invalid)
             return Status::Stale;
         if (track.markers.size() > markers_.size())
             return Status::Capacity;
         if (!track.asset.IsValid() || !line.clip.IsValid() || !line.voice.IsValid() || !line.cue.sequence || !context.session ||
-            !context.scope.scene.IsValid() || context.scope.scene.owner != context.scope.owner ||
-            !context.localeRevision || !context.contentRevision || !context.scope.epoch || !context.clockGeneration ||
-            !context.discontinuityRevision || context.sampleRate < MinimumAudioSampleRate || context.sampleRate > MaximumAudioSampleRate ||
+            !context.scope.scene.IsValid() || context.scope.scene.owner != context.scope.owner || !context.localeRevision ||
+            !context.contentRevision || !context.scope.epoch || !context.clockGeneration || !context.discontinuityRevision ||
+            context.sampleRate < MinimumAudioSampleRate || context.sampleRate > MaximumAudioSampleRate ||
             !ValidMarkers(track.markers, context.session))
             return Status::Invalid;
         if (line.voice.owner != context.scope.owner || line.cue.session != context.session || track.asset != line.clip.Asset() ||

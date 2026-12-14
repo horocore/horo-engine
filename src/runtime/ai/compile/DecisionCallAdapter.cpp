@@ -29,8 +29,8 @@ namespace Horo::AI {
     }
 
     /** @copydoc DecisionGraphInstance::StepObservation::ObserveFailure */
-    void DecisionGraphInstance::StepObservation::ObserveFailure(const DecisionGraphInstance &owner, std::size_t index,
-                                                                DecisionNodeId node, const Error &error) noexcept {
+    void DecisionGraphInstance::StepObservation::ObserveFailure(const DecisionGraphInstance &owner, std::size_t index, DecisionNodeId node,
+                                                                const Error &error) noexcept {
         if (!owner.input_ || !owner.Available())
             return;
         auto *failure = owner.input_->providerFailure;

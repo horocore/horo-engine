@@ -9,7 +9,6 @@
 #include "EditorMountedWorldViewport.h"
 #include "EditorPlaySaveHost.h"
 #include "EditorPlaySceneHost.h"
-#include "editor/screens/workspace/prefab/document/EditorPrefabStage.h"
 #include "EditorPlayXrHost.h"
 #include "EnvironmentQueryPreviewNavigation.h"
 #include "EnvironmentQueryPreviewPhysics.h"
@@ -21,6 +20,7 @@
 #include "NpcDialogueScenePresentation.h"
 #include "SceneAnimationHostSelection.h"
 #include "ScenePhysicsHost.h"
+#include "editor/screens/workspace/prefab/document/EditorPrefabStage.h"
 
 #include <functional>
 #include <optional>
@@ -80,9 +80,10 @@ namespace Horo::Application::Internal {
     /** @brief Captures an approved Gameplay window using the exact perception registry bound to the Play Scene.
      * @details The Scene, AI, registry and spatial publication are borrowed for one synchronous sensing callback.
      */
-    using EditorPlayPerceptionEventFactory = std::function<Result<std::optional<Gameplay::PerceptionEventSource>>(
-        const Runtime::RuntimeSceneView &, const AI::AiSceneRuntime &, const AI::PerceptionDescriptorRegistry &,
-        const AI::PerceptionSpatialBroadphase &, std::uint64_t)>;
+    using EditorPlayPerceptionEventFactory =
+        std::function<Result<std::optional<Gameplay::PerceptionEventSource>>(const Runtime::RuntimeSceneView &, const AI::AiSceneRuntime &,
+                                                                             const AI::PerceptionDescriptorRegistry &,
+                                                                             const AI::PerceptionSpatialBroadphase &, std::uint64_t)>;
 
     /** @brief Application policy captured before workspace creation; no backend inference or fallback. */
     struct EditorProjectScenePolicy final {

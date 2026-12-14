@@ -1,29 +1,28 @@
 #include "../../docking/WorkspacePathText.h"
-#include "Horo/Assets/AssetRegistry.h"
-
-#include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
 #include "ContentBrowserModel.h"
 #include "EditorWorkspaceContentBrowserPreview.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Assets/AssetCook.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetReimport.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/ProjectIntegrityValidatorService.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/ai/decisions/panels/DecisionTaskPaletteTypes.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 #include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
 #include "editor/screens/workspace/prefab/assets/PrefabAssetPreview.h"
+#include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 
 #include <algorithm>
 #include <array>
@@ -187,12 +186,12 @@ namespace Horo::Editor {
                     .providerVersion = std::to_string(m_contentBrowserPreviewGeneration),
                     .absoluteAssetPath = WorkspaceNativePath(entry.absolutePath),
                     .assetType = *entry.registeredType,
-                    .provider = CreatePrefabAssetPreviewProvider(m_assetRegistry, asset.Value(), m_prefabHierarchy->sourceCapture,
-                                                                 &limits.Value(),
-                                                                 [values = PrefabAssetPreviewValues{.schemas = m_navigationPrefabSchemas,
-                                                                                                    .publication =
-                                                                                                        m_contentBrowserPreviewGeneration}](
-                                                                     const CancellationToken &) {
+                    .provider =
+                        CreatePrefabAssetPreviewProvider(m_assetRegistry, asset.Value(), m_prefabHierarchy->sourceCapture, &limits.Value(),
+                                                         [values =
+                                                              PrefabAssetPreviewValues{.schemas = m_navigationPrefabSchemas,
+                                                                                       .publication = m_contentBrowserPreviewGeneration}](
+                                                             const CancellationToken &) {
                     return Result<PrefabAssetPreviewValues>::Success(values);
                 }),
                     .requiresRevision = true,
@@ -297,7 +296,8 @@ namespace Horo::Editor {
         NavigateContentBrowser(path.parent_path(), true);
         const auto &entries = m_viewModel->ContentBrowser().directory.entries;
         const auto identity = id.ToString();
-        if (const auto found = std::ranges::find(entries, identity, &ContentBrowserEntry::assetId); found != entries.end() && found->registered)
+        if (const auto found = std::ranges::find(entries, identity, &ContentBrowserEntry::assetId);
+            found != entries.end() && found->registered)
             return found->absolutePath;
         return std::nullopt;
     }

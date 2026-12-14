@@ -12,7 +12,7 @@ namespace Horo::VirtualTexture {
         PageReadScope scope;
         PageConsumer consumer;
         bool required{};
-        std::uint8_t priority{}; /**< Larger values run first within the same criticality class. */
+        std::uint8_t priority{};  /**< Larger values run first within the same criticality class. */
         std::uint64_t queuedAt{}; /**< Owner tick at initial admission, retained through deferral. */
     };
 
@@ -44,6 +44,6 @@ namespace Horo::VirtualTexture {
      * @return Selected index and group, empty when all demand is cancelled or absent, or typed failure with no dispatch.
      */
     [[nodiscard]] Result<std::optional<PageReadDispatch>> DispatchPageRead(const PageProvider &provider, const JobSystem &jobs,
-                                                                          const PageReadAllowance &allowance,
-                                                                          std::span<const PendingPageRead> pending);
+                                                                           const PageReadAllowance &allowance,
+                                                                           std::span<const PendingPageRead> pending);
 }  // namespace Horo::VirtualTexture

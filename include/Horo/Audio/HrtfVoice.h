@@ -37,7 +37,7 @@ namespace Horo::Audio {
          * @param byteLimit Maximum coefficient bytes. @return Shared bank or typed rejection before publication.
          */
         [[nodiscard]] static Result<std::shared_ptr<const HrtfBank>> Prepare(HrtfGrid grid, std::span<const HrtfTap> taps,
-                                                                           std::uint64_t byteLimit);
+                                                                             std::uint64_t byteLimit);
         /** @brief Inspect the pinned measurements. @return Exact profile and revision. */
         [[nodiscard]] const HrtfGrid &Grid() const noexcept;
 
@@ -57,7 +57,10 @@ namespace Horo::Audio {
     };
 
     /** @brief Admission limits select a compatible grid without truncating authored filters. */
-    enum class HrtfQuality : std::uint8_t { Compact32, Full128 };
+    enum class HrtfQuality : std::uint8_t {
+        Compact32,
+        Full128
+    };
 
     /** @brief Render outcome. Invalid blocks preserve all signal history and destination bytes. */
     struct HrtfResult final {
@@ -84,8 +87,7 @@ namespace Horo::Audio {
          * @param input Mono source. @param output Disjoint left and right destination. @param direction Head-relative target.
          * @return Bounded outcome and sanitization count.
          */
-        [[nodiscard]] HrtfResult Process(const AudioPlanarBlockView &input, AudioPlanarBlockView &output,
-                                         HrtfDirection direction) noexcept;
+        [[nodiscard]] HrtfResult Process(const AudioPlanarBlockView &input, AudioPlanarBlockView &output, HrtfDirection direction) noexcept;
         /** @brief Drop causal history and movement without releasing the profile. */
         void Reset() noexcept;
 

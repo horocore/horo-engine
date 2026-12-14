@@ -163,6 +163,7 @@ namespace {
 
 TEST_CASE("Gameplay withholds malformed color preferences until a valid dispatch", "[gameplay][accessibility]") {
     using Accessibility::ColorblindMode;
+
     struct Query final : Accessibility::IColorAccessibilityQuery {
         ColorblindMode mode{ColorblindMode::CustomMatrix};
         float severity{1.0F};
@@ -170,13 +171,16 @@ TEST_CASE("Gameplay withholds malformed color preferences until a valid dispatch
         ColorblindMode GetActiveColorblindMode() const noexcept override {
             return mode;
         }
+
         float GetColorblindSeverity() const noexcept override {
             return severity;
         }
+
         bool IsHighContrastEnabled() const noexcept override {
             return true;
         }
     } query;
+
     Recorder recorder;
     auto registry = Registry(recorder);
     auto scene = RuntimeScene::Create(Definition(), SceneRuntimeId{12});
@@ -238,7 +242,9 @@ TEST_CASE("Invalid host assist preferences are withheld as a unit for one fixed 
         present.push_back(context.AssistPreferences().has_value());
         preferences = limits;
     };
-    const auto update = [&] { return runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, &preferences); };
+    const auto update = [&] {
+        return runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, &preferences);
+    };
     REQUIRE(update().HasValue());
     REQUIRE(update().HasValue());
     CHECK(present == std::vector<bool>{false, false, true, true});
@@ -272,8 +278,7 @@ TEST_CASE("Gameplay assist changes during a callback reach every behavior on the
     REQUIRE(runtime.Value()->FixedUpdate({}, FixedDeltaTime{}).HasValue());
 }
 
-TEST_CASE("Gameplay assist changes cannot start a second fixed dispatch from a behavior callback",
-          "[gameplay][accessibility][fixed]") {
+TEST_CASE("Gameplay assist changes cannot start a second fixed dispatch from a behavior callback", "[gameplay][accessibility][fixed]") {
     Recorder recorder;
     auto registry = Registry(recorder, true);
     auto scene = RuntimeScene::Create(Definition(2), SceneRuntimeId{12});
@@ -281,7 +286,9 @@ TEST_CASE("Gameplay assist changes cannot start a second fixed dispatch from a b
     auto runtime = BehaviorRuntime::Create(*scene.Value(), registry);
     REQUIRE(runtime.HasValue());
     GameplayAssistPreferences preferences{.reactionTimeMultiplier = 2.0F};
-    const auto update = [&] { return runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, &preferences); };
+    const auto update = [&] {
+        return runtime.Value()->FixedUpdate({}, FixedDeltaTime{}, nullptr, &preferences);
+    };
     std::vector<float> observed;
     recorder.onFixed = [&](const BehaviorContext &context) {
         observed.push_back(context.AssistPreferences().value().reactionTimeMultiplier);
@@ -295,7 +302,9 @@ TEST_CASE("Gameplay assist changes cannot start a second fixed dispatch from a b
     SECTION("Normal next tick") {}
     SECTION("A failed callback releases the dispatch guard") {
         const auto observer = recorder.onFixed;
-        recorder.onFixed = [](const BehaviorContext &) { throw std::runtime_error{"fixed callback interrupted"}; };
+        recorder.onFixed = [](const BehaviorContext &) {
+            throw std::runtime_error{"fixed callback interrupted"};
+        };
         REQUIRE_THROWS_AS(update(), std::runtime_error);
         recorder.onFixed = observer;
     }

@@ -221,13 +221,11 @@ namespace Horo::Audio {
         if (!provider_.provider.IsValid())
             return ProviderUnavailable;
         const auto &budget = update.budget;
-        if (budget.maximumQueriesPerUpdate > sources_.size() || budget.minimumUpdateInterval == 0 ||
-            budget.maximumValueAgeUpdates == 0 || budget.fallbackSmoothingUpdates == 0 ||
-            budget.fallbackSmoothingUpdates > MaximumAudioAcousticSmoothingUpdates)
+        if (budget.maximumQueriesPerUpdate > sources_.size() || budget.minimumUpdateInterval == 0 || budget.maximumValueAgeUpdates == 0 ||
+            budget.fallbackSmoothingUpdates == 0 || budget.fallbackSmoothingUpdates > MaximumAudioAcousticSmoothingUpdates)
             return InvalidCapabilities;
-        if (update.controlUpdate <= lastUpdate_ || update.elapsedMilliseconds < lastMilliseconds_ ||
-            !update.listener.IsValid() || update.listener.owner != owner_ ||
-            update.candidates.size() > sources_.size() || update.results.size() > sources_.size())
+        if (update.controlUpdate <= lastUpdate_ || update.elapsedMilliseconds < lastMilliseconds_ || !update.listener.IsValid() ||
+            update.listener.owner != owner_ || update.candidates.size() > sources_.size() || update.results.size() > sources_.size())
             return InvalidQuery;
 
         std::array<bool, MaximumAudioAcousticSources> seen{};
@@ -247,7 +245,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioAcousticQueryLedger::Expire */
     void AudioAcousticQueryLedger::Expire(SourceSlot &slot, const AudioAcousticFeature feature, const AudioAcousticStatus reason,
-                                           const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept {
+                                          const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept {
         auto &stamp = slot.values[static_cast<std::size_t>(feature)];
         if (stamp.update == 0)
             return;
@@ -260,7 +258,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioAcousticQueryLedger::Timeout */
     void AudioAcousticQueryLedger::Timeout(SourceSlot &slot, const AudioAcousticQueryId id, const AudioAcousticFeature feature,
-                                            const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept {
+                                           const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept {
         report.timedOut[report.timedOutCount++] = id;
         report.deadlineAgeMilliseconds = update.elapsedMilliseconds - lastMilliseconds_;
         if (deadlineMisses_ != std::numeric_limits<std::uint64_t>::max())
@@ -319,8 +317,8 @@ namespace Horo::Audio {
                 if (providerChanged_ || update.controlUpdate - stamp.update > update.budget.maximumValueAgeUpdates)
                     Expire(slot, static_cast<AudioAcousticFeature>(i), providerChanged_ ? ProviderStale : ValueExpired, update, report);
                 else
-                    report.oldestValueAgeMilliseconds = std::max(report.oldestValueAgeMilliseconds,
-                                                                 update.elapsedMilliseconds - stamp.milliseconds);
+                    report.oldestValueAgeMilliseconds =
+                        std::max(report.oldestValueAgeMilliseconds, update.elapsedMilliseconds - stamp.milliseconds);
             }
         }
         providerChanged_ = false;

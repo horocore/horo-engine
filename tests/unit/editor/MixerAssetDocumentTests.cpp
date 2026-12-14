@@ -204,6 +204,7 @@ namespace Horo::Editor {
                 throw std::bad_alloc{};
             }
         };
+
         auto document = Document();
         REQUIRE(Execute(document, Rename(2, "Redo")).HasValue());
         REQUIRE(document.Undo(document.Revision()).HasValue());

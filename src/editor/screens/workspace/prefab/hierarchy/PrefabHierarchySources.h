@@ -6,7 +6,6 @@
 #include "Horo/Assets/AssetCookInputCapture.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Prefab/PrefabSourceResolver.h"
-
 #include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySourceCapture.h"
 
 namespace Horo::Editor {

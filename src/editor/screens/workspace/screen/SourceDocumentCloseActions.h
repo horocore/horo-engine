@@ -20,11 +20,15 @@ namespace Horo::Editor {
      */
     [[nodiscard]] SourceDocumentCloseModal::Close BindSourceDocumentClose(EditorWorkspaceController &controller, SourceSaveRequest request);
     /** @brief Binds a canvas state to the workspace's revision-fenced close operation. */
-    [[nodiscard]] SourceDocumentCloseModal::Close BindSourceDocumentClose(EditorWorkspaceController &controller, UiCanvasDocumentStateId state);
+    [[nodiscard]] SourceDocumentCloseModal::Close BindSourceDocumentClose(EditorWorkspaceController &controller,
+                                                                          UiCanvasDocumentStateId state);
     /** @brief Binds a Blackboard revision to the workspace's revision-fenced close operation. */
-    [[nodiscard]] SourceDocumentCloseModal::Close BindSourceDocumentClose(EditorWorkspaceController &controller, BlackboardDocumentFence fence);
+    [[nodiscard]] SourceDocumentCloseModal::Close BindSourceDocumentClose(EditorWorkspaceController &controller,
+                                                                          BlackboardDocumentFence fence);
     /** @brief Binds a Decision graph revision to the workspace's revision-fenced close operation. */
-    [[nodiscard]] SourceDocumentCloseModal::Close BindSourceDocumentClose(EditorWorkspaceController &controller, DecisionGraphDocumentFence fence);
+    [[nodiscard]] SourceDocumentCloseModal::Close BindSourceDocumentClose(EditorWorkspaceController &controller,
+                                                                          DecisionGraphDocumentFence fence);
     /** @brief Binds an Environment Query revision to the workspace's revision-fenced close operation. */
-    [[nodiscard]] SourceDocumentCloseModal::Close BindSourceDocumentClose(EditorWorkspaceController &controller, EnvironmentQueryDocumentFence fence);
+    [[nodiscard]] SourceDocumentCloseModal::Close BindSourceDocumentClose(EditorWorkspaceController &controller,
+                                                                          EnvironmentQueryDocumentFence fence);
 }  // namespace Horo::Editor

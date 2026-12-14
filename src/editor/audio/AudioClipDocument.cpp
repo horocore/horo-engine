@@ -127,7 +127,8 @@ namespace Horo::Editor {
             source = std::move(candidate);
             ++revision;
             return Result<void>::Success();
-        } catch (const std::bad_alloc &) {
+        } catch (const std::bad_alloc &) {  // Use the same rejection path as validation failures.
+
             return Reject(AudioErrors::MemoryAllocationFailed);
         }
     };
@@ -148,7 +149,8 @@ namespace Horo::Editor {
             return Opened::Failure(valid.ErrorValue());
         auto state = std::make_unique<State>(State{std::move(identity), revision, source});
         return Opened::Success(std::unique_ptr<AudioClipDocument>{new AudioClipDocument(std::move(state))});
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc &) {  // Keep allocation errors in the document result.
+
         return Result<std::unique_ptr<AudioClipDocument>>::Failure(MakeError(AudioErrors::MemoryAllocationFailed));
     }
 

@@ -56,8 +56,7 @@ namespace Horo::Audio {
             if (region.targets.size() > transition.bindings.size())
                 return Capacity;
             const auto &identity = region.subject == AudioZoneSubject::Listener ? transition.listener : transition.source;
-            if (!identity.IsValid() || identity != sample.identity ||
-                region.shape != sample.shape || region.subject != sample.subject)
+            if (!identity.IsValid() || identity != sample.identity || region.shape != sample.shape || region.subject != sample.subject)
                 return StaleObservation;
             if (sample.controlUpdate == 0 || sample.controlUpdate > transition.controlUpdate ||
                 transition.controlUpdate - sample.controlUpdate > 1 || sample.controlUpdate != transition.zones.front().controlUpdate)
@@ -129,8 +128,8 @@ namespace Horo::Audio {
                 const auto lane = std::ranges::find(lanes, target.address, [](const Lane &candidate) {
                     return candidate.binding->address;
                 });
-                if (lane == lanes.end() || !std::isfinite(target.value) ||
-                    target.value < lane->binding->minimum || target.value > lane->binding->maximum)
+                if (lane == lanes.end() || !std::isfinite(target.value) || target.value < lane->binding->minimum ||
+                    target.value > lane->binding->maximum)
                     return false;
                 const auto index = static_cast<std::size_t>(lane - lanes.begin());
                 if (seen[index])

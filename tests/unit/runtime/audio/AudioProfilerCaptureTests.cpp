@@ -11,8 +11,8 @@ namespace Horo::Audio {
             const auto owner = AudioRuntimeId::Create(29).Value();
             return {.device = {{owner, 3, 5}, 1, 7},
                     .expected = {owner, 6, 2, 1, 13, 9},
-                    .correlation = {{owner, 6, 2, 1, 96'000, 48'000, {11, 2'000'000'000}},
-                                    13, 9, 3'000'000'000, 2'000'000'000, 4'000'000'000},
+                    .correlation =
+                        {{owner, 6, 2, 1, 96'000, 48'000, {11, 2'000'000'000}}, 13, 9, 3'000'000'000, 2'000'000'000, 4'000'000'000},
                     .uncertaintyNanoseconds = 125'000};
         }
     }  // namespace
@@ -30,7 +30,9 @@ namespace Horo::Audio {
         REQUIRE(created.HasValue());
         auto queue = std::move(created).Value();
         const AudioCallbackEvent underrun{anchor.device, 71'936, {11, 1'500'000'000}, AudioCallbackUnderrun{64}};
-        const AudioCallbackEvent deadline{anchor.device, 120'000, {11, 2'500'000'000},
+        const AudioCallbackEvent deadline{anchor.device,
+                                          120'000,
+                                          {11, 2'500'000'000},
                                           AudioCallbackFault{AudioCallbackFaultCode::DeadlineExceeded}};
         REQUIRE(queue.TryPublishDevice(underrun) == AudioEventPublishStatus::Published);
         REQUIRE(queue.TryPublishDevice(deadline) == AudioEventPublishStatus::Published);
@@ -56,13 +58,27 @@ namespace Horo::Audio {
         auto anchor = Anchor();
         AudioCallbackEvent event{anchor.device, 96'000, {11, 2'000'000'000}, AudioCallbackUnderrun{}};
         REQUIRE(CaptureAudioProfilerPoint(anchor, event));
-        SECTION("Reopened device") { ++event.epoch.callbackEpoch; }
-        SECTION("Rewound transport") { ++anchor.expected.discontinuityRevision; }
-        SECTION("Foreign timestamp") { ++event.timestamp.clockDomain; }
-        SECTION("Paused") { anchor.correlation.clock.state = AudioSampleClockState::Paused; }
-        SECTION("Outside left boundary") { event.timestamp.nanoseconds = 1'000'000'000; }
-        SECTION("Outside right boundary") { event.timestamp.nanoseconds = 3'000'000'000; }
-        SECTION("Overflow") { event.timestamp.nanoseconds = std::numeric_limits<std::uint64_t>::max(); }
+        SECTION("Reopened device") {
+            ++event.epoch.callbackEpoch;
+        }
+        SECTION("Rewound transport") {
+            ++anchor.expected.discontinuityRevision;
+        }
+        SECTION("Foreign timestamp") {
+            ++event.timestamp.clockDomain;
+        }
+        SECTION("Paused") {
+            anchor.correlation.clock.state = AudioSampleClockState::Paused;
+        }
+        SECTION("Outside left boundary") {
+            event.timestamp.nanoseconds = 1'000'000'000;
+        }
+        SECTION("Outside right boundary") {
+            event.timestamp.nanoseconds = 3'000'000'000;
+        }
+        SECTION("Overflow") {
+            event.timestamp.nanoseconds = std::numeric_limits<std::uint64_t>::max();
+        }
         SECTION("Underflow") {
             anchor.correlation.producerNanoseconds = 1;
             anchor.correlation.validFromNanoseconds = 0;

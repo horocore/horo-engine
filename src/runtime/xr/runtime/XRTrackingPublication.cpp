@@ -104,7 +104,8 @@ namespace Horo::XR::RuntimeInternal {
         }
 
         /** @brief Validates a complete normalized packet before any canonical device generation can change.
-         * @param time Exact validated simulation cutoff. @param sources Bounded same-cutoff physical observations. @param session Exact active owner.
+         * @param time Exact validated simulation cutoff. @param sources Bounded same-cutoff physical observations. @param session Exact
+         * active owner.
          * @param origin Exact current reference-space origin. @return Original typed failure or complete admission.
          */
         Result<void> ValidateSourceEvidence(const XRTimeEvidence &time, const std::span<const TrackingSourceEvidence> sources,

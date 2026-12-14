@@ -60,13 +60,13 @@ namespace Horo::AI {
 
         /** @brief Checks that a prepared candidate still owns the next publication on this lane. */
         [[nodiscard]] bool CanPublish(const std::uint64_t expected) const noexcept {
-            return owner == std::this_thread::get_id() && revision == expected &&
-                   revision < std::numeric_limits<std::uint64_t>::max();
+            return owner == std::this_thread::get_id() && revision == expected && revision < std::numeric_limits<std::uint64_t>::max();
         }
     };
 
     AiReducedPopulation::Transition::Transition(const std::shared_ptr<State> &state, std::vector<Change> changes)
         : state_(state), changes_(std::move(changes)), revision_(state->revision) {}
+
     AiReducedPopulation::Transition::Transition(Transition &&) noexcept = default;
     AiReducedPopulation::Transition &AiReducedPopulation::Transition::operator=(Transition &&) noexcept = default;
     AiReducedPopulation::Transition::~Transition() = default;
@@ -93,6 +93,7 @@ namespace Horo::AI {
     }
 
     AiReducedPopulation::AiReducedPopulation(std::shared_ptr<State> state) noexcept : state_(std::move(state)) {}
+
     AiReducedPopulation::AiReducedPopulation(AiReducedPopulation &&) noexcept = default;
     AiReducedPopulation &AiReducedPopulation::operator=(AiReducedPopulation &&) noexcept = default;
     AiReducedPopulation::~AiReducedPopulation() = default;
@@ -101,14 +102,15 @@ namespace Horo::AI {
     Result<AiReducedPopulation> AiReducedPopulation::Create(const AiReducedPopulationLimits limits,
                                                             const std::span<const AiReducedAgent> initial) {
         using Output = Result<AiReducedPopulation>;
-        if (limits.maximumAgents == 0 || limits.maximumAgents > AiReducedPopulationLimits::HardAgents ||
-            limits.maximumTransitions == 0 || limits.maximumTransitions > AiReducedPopulationLimits::HardTransitions ||
-            limits.maximumTransitions > limits.maximumAgents || limits.promotionRadiusMillimeters == 0)
+        if (limits.maximumAgents == 0 || limits.maximumAgents > AiReducedPopulationLimits::HardAgents || limits.maximumTransitions == 0 ||
+            limits.maximumTransitions > AiReducedPopulationLimits::HardTransitions || limits.maximumTransitions > limits.maximumAgents ||
+            limits.promotionRadiusMillimeters == 0)
             return Output::Failure(MakeError(AIErrors::SchedulerPolicyInvalid));
         if (initial.size() > limits.maximumAgents)
             return Output::Failure(MakeError(AIErrors::AgentCapacityExceeded));
-        if (!StrictlyIncreasing(initial, &AiReducedAgent::agent) ||
-            std::ranges::any_of(initial, [](const AiReducedAgent &row) { return !row.agent.IsValid(); }))
+        if (!StrictlyIncreasing(initial, &AiReducedAgent::agent) || std::ranges::any_of(initial, [](const AiReducedAgent &row) {
+            return !row.agent.IsValid();
+        }))
             return Output::Failure(MakeError(AIErrors::DescriptorConflict));
         try {
             auto state = std::make_shared<State>();
@@ -129,7 +131,7 @@ namespace Horo::AI {
 
     /** @copydoc AiReducedPopulation::EvaluatePromotions */
     Result<std::size_t> AiReducedPopulation::EvaluatePromotions(const std::array<std::int64_t, 3> &anchor,
-                                                               const std::span<AiReducedAgent> output) const {
+                                                                const std::span<AiReducedAgent> output) const {
         using Output = Result<std::size_t>;
         if (!state_ || state_->owner != std::this_thread::get_id())
             return Output::Failure(MakeError(AIErrors::SchedulerPhaseInvalid));

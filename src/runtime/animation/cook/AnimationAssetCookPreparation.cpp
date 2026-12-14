@@ -32,12 +32,12 @@ namespace Horo::Animation {
             const auto action = missing ? "Check the declared dependencies." : "Check the pinned source and cook settings.";
             const auto &name = target.Value();
             const auto identity = name.size() <= 128 ? name : FormatSha256(ComputeSha256(std::as_bytes(std::span{name})));
-            error.diagnostics.push_back({.code = DiagnosticCode{error.code.Value()},
-                                         .severity = DiagnosticSeverity::Note,
-                                         .message = std::format("Cooking {} {} for {}. {}", record.type.Value(), record.id.ToString(),
-                                                                identity, action),
-                                         .location = {.source = path},
-                                         .path = missing ? "/dependencies" : ""});
+            error.diagnostics.push_back(
+                {.code = DiagnosticCode{error.code.Value()},
+                 .severity = DiagnosticSeverity::Note,
+                 .message = std::format("Cooking {} {} for {}. {}", record.type.Value(), record.id.ToString(), identity, action),
+                 .location = {.source = path},
+                 .path = missing ? "/dependencies" : ""});
             return Result<void>::Failure(std::move(error));
         }
     }  // namespace

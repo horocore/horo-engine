@@ -53,7 +53,9 @@ namespace Horo::Tests::VoiceRenderFixture {
             CHECK_FALSE(frontend.ReadMixerMeter(Identity(0), reading));
             rig.Activate();
             rig.Control(AudioVoiceControl::Start);
-            const auto pump = [&] { REQUIRE(frontend.Pump({1, 1'000'000'000}).HasValue()); };
+            const auto pump = [&] {
+                REQUIRE(frontend.Pump({1, 1'000'000'000}).HasValue());
+            };
             const auto render = [&](const unsigned blocks) {
                 bool ok = true;
                 const auto allocations = AllocationProbe::Count();
@@ -107,8 +109,7 @@ namespace Horo::Tests::VoiceRenderFixture {
             CHECK_FALSE(frontend.ReadMixerMeter(Identity(2), reading));
         }
 
-        TEST_CASE("Frontend gain and mute edits follow the playing voice only after a compatible staged swap",
-                  "[audio][frontend][mixer]") {
+        TEST_CASE("Frontend gain and mute edits follow the playing voice only after a compatible staged swap", "[audio][frontend][mixer]") {
             using enum AudioCommandStagingStatus;
             PreviewRig rig;
             auto asset = Asset();
@@ -121,7 +122,9 @@ namespace Horo::Tests::VoiceRenderFixture {
             rig.Control(AudioVoiceControl::Start);
             const auto full = rig.output->left[8];
             REQUIRE(full > 0);
-            const auto pump = [&] { REQUIRE(frontend.Pump({1, 1'000'000'000}).HasValue()); };
+            const auto pump = [&] {
+                REQUIRE(frontend.Pump({1, 1'000'000'000}).HasValue());
+            };
             pump();
             const auto voice = frontend.Snapshot().voice;
             REQUIRE(frontend.Snapshot().mixerGeneration == 1);
@@ -326,8 +329,9 @@ namespace Horo::Tests::VoiceRenderFixture {
             }
             rig.Activate();
             const auto epoch = rig.frontend->Snapshot().device;
-            Audio::Backend::PlaybackLatencyEstimate estimate{
-                epoch, {AudioObservationQuality::Estimated, AudioObservationSource::BackendApi, 2'000, AudioMonotonicTimestamp{1, 10}}};
+            Audio::Backend::PlaybackLatencyEstimate estimate{epoch,
+                                                             {AudioObservationQuality::Estimated, AudioObservationSource::BackendApi, 2'000,
+                                                              AudioMonotonicTimestamp{1, 10}}};
             rig.output->playbackLatency = estimate;
             REQUIRE(rig.frontend->Pump(deadline).HasValue());
             const auto initial = rig.frontend->Snapshot().outputTiming.opened->observations;
@@ -371,9 +375,10 @@ namespace Horo::Tests::VoiceRenderFixture {
             rig.output->openedPlaybackLatency = {AudioObservationQuality::Reported, AudioObservationSource::BackendApi, 4'000,
                                                  AudioMonotonicTimestamp{1, 0}};
             rig.Activate();
-            rig.output->playbackLatency = Audio::Backend::PlaybackLatencyEstimate{
-                rig.frontend->Snapshot().device,
-                {AudioObservationQuality::Estimated, AudioObservationSource::BackendApi, 3'000, AudioMonotonicTimestamp{1, 10}}};
+            rig.output->playbackLatency =
+                Audio::Backend::PlaybackLatencyEstimate{rig.frontend->Snapshot().device,
+                                                        {AudioObservationQuality::Estimated, AudioObservationSource::BackendApi, 3'000,
+                                                         AudioMonotonicTimestamp{1, 10}}};
             REQUIRE(rig.frontend->Pump({1, 1'000'000'000}).HasValue());
             const auto report = rig.frontend->Snapshot().outputTiming.opened->observations;
             CHECK(report.endToEndLatency.quality == AudioObservationQuality::Reported);

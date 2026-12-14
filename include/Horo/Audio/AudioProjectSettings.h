@@ -116,16 +116,15 @@ namespace Horo::Audio {
      * @return Effective policy, still subject to preflight.
      */
     [[nodiscard]] AudioProjectQuality ResolveAudioProjectQuality(const AudioProjectQuality &base,
-                                                                const AudioProjectQualityOverride &overrides) noexcept;
+                                                                 const AudioProjectQualityOverride &overrides) noexcept;
 
     /** @brief Build the same stereo request used for preflight, before opening an endpoint.
      * @param settings Project requirements. @param quality Resolved quality.
      * @param localDevice Optional runtime preference, resolved against live discovery.
      * @return Owned request. @throws std::bad_alloc On layout allocation failure.
      */
-    [[nodiscard]] AudioDeviceFormatRequest MakeAudioProjectRequest(const AudioProjectSettings &settings,
-                                                                  const AudioProjectQuality &quality,
-                                                                  std::optional<AudioDeviceId> localDevice = {});
+    [[nodiscard]] AudioDeviceFormatRequest MakeAudioProjectRequest(const AudioProjectSettings &settings, const AudioProjectQuality &quality,
+                                                                   std::optional<AudioDeviceId> localDevice = {});
 
     /** @brief Check one host-supplied composition on control without opening a device or publishing callback state.
      * @param settings Project policy. @param overrides Host-selected quality overrides.

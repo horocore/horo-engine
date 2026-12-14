@@ -16,7 +16,7 @@ namespace Horo::Runtime {
     struct TriggerVolumeProjectBinding final {
         std::uint64_t collisionSchemaFingerprint{}; /**< Semantic identity of the validated project collision schema. */
         Physics::CollisionProfileId profile;        /**< Exact selected sensor profile; no default substitution. */
-        Assets::AssetDependency material;          /**< Real project-owned cooked material requirement. */
+        Assets::AssetDependency material;           /**< Real project-owned cooked material requirement. */
         std::uint64_t materialSourceRevision{};     /**< Portable authored revision, never a runtime lease epoch. */
         Sha256Digest materialPayloadDigest;         /**< Digest of immutable cooked payload bytes, excluding the artifact envelope. */
         [[nodiscard]] bool operator==(const TriggerVolumeProjectBinding &) const noexcept = default;

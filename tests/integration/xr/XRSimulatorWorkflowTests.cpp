@@ -477,8 +477,7 @@ namespace {
         REQUIRE(workflow->Model().Snapshot().state.session.session != view.state.session.session);
     }
 
-    TEST_CASE("Simulator project preserves the prior Play state when a failed session refuses a transition",
-              "[xr][simulator][workflow]") {
+    TEST_CASE("Simulator project preserves the prior Play state when a failed session refuses a transition", "[xr][simulator][workflow]") {
         Project project;
         auto workflow = Open(project.root);
         bool paused = false;

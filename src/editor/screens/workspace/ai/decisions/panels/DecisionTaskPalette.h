@@ -39,8 +39,8 @@ namespace Horo::Editor {
      */
     [[nodiscard]] const DecisionTaskChoice *DrawDecisionTaskPalette(const DecisionTaskPaletteCatalog &catalog,
                                                                     DecisionTaskPaletteDraft &draft,
-                                                                    const ILocalizationService &localization,
-                                                                    const Theme::Fonts &fonts, bool &textInputOwned);
+                                                                    const ILocalizationService &localization, const Theme::Fonts &fonts,
+                                                                    bool &textInputOwned);
 
     /** @brief Draws the registered task picker with fonts and localization from the GUI context.
      * @param catalog Family-admitted choices and their optional saved schema and provider evidence.

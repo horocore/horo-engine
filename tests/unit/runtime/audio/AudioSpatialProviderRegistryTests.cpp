@@ -18,25 +18,49 @@ namespace Horo::Audio {
             invalid.acoustics.reset();
             invalid.acousticOwner.reset();
         }
-        SECTION("stale callback epoch") { ++invalid.epoch.callbackEpoch; }
-        SECTION("missing activation owner") { invalid.acousticOwner.reset(); }
-        SECTION("unowned alias") { invalid.acousticOwner = std::shared_ptr<const void>(std::shared_ptr<const void>{}, &f); }
-        SECTION("stale acoustic binding") { --invalid.acoustics->generation; }
-        SECTION("wrong provider") { invalid.acoustics->provider = AudioAcousticProviderId::Create(2).Value(); }
-        SECTION("missing feature") { f.profile.requiredAcoustics->features[1] = true; }
-        SECTION("update rate") { ++invalid.acoustics->minimumUpdateInterval; }
-        SECTION("quota") { --invalid.acoustics->maximumOutstandingQueries; }
-        SECTION("smoothing") { --invalid.acoustics->maximumSmoothingUpdates; }
+        SECTION("stale callback epoch") {
+            ++invalid.epoch.callbackEpoch;
+        }
+        SECTION("missing activation owner") {
+            invalid.acousticOwner.reset();
+        }
+        SECTION("unowned alias") {
+            invalid.acousticOwner = std::shared_ptr<const void>(std::shared_ptr<const void>{}, &f);
+        }
+        SECTION("stale acoustic binding") {
+            --invalid.acoustics->generation;
+        }
+        SECTION("wrong provider") {
+            invalid.acoustics->provider = AudioAcousticProviderId::Create(2).Value();
+        }
+        SECTION("missing feature") {
+            f.profile.requiredAcoustics->features[1] = true;
+        }
+        SECTION("update rate") {
+            ++invalid.acoustics->minimumUpdateInterval;
+        }
+        SECTION("quota") {
+            --invalid.acoustics->maximumOutstandingQueries;
+        }
+        SECTION("smoothing") {
+            --invalid.acoustics->maximumSmoothingUpdates;
+        }
         SECTION("malformed optional contribution") {
             f.profile.requiredAcoustics.reset();
             invalid.acoustics->maximumOutstandingQueries = 0;
         }
-        SECTION("missing required bank") { invalid.bank.reset(); }
+        SECTION("missing required bank") {
+            invalid.bank.reset();
+        }
         SECTION("unowned bank") {
             invalid.bank = std::shared_ptr<const HrtfBank>(std::shared_ptr<const HrtfBank>{}, f.offer.bank.get());
         }
-        SECTION("wrong revision") { ++f.profile.bankRevision; }
-        SECTION("actual processor exceeds budget") { f.profile.productLimit = 0; }
+        SECTION("wrong revision") {
+            ++f.profile.bankRevision;
+        }
+        SECTION("actual processor exceeds budget") {
+            f.profile.productLimit = 0;
+        }
         REQUIRE(f.registry.Register(invalid, f.profile).HasError());
         REQUIRE(f.registry.Prepare(1).HasValue());
         REQUIRE(f.registry.PinAcoustics(1).HasError());

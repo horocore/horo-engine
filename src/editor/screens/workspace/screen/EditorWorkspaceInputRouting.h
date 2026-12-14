@@ -7,7 +7,7 @@
 namespace Horo::Input {
     class InputRouter;
     class InputContextToken;
-}
+}  // namespace Horo::Input
 
 namespace Horo::Editor {
     struct EditorWorkspaceViewModel;

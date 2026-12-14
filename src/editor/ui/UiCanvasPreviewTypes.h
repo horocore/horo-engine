@@ -61,18 +61,19 @@ namespace Horo::Editor {
          */
         [[nodiscard]] Runtime::Ui::UiPresentationCapabilities AvailableInput() const noexcept {
             using Capabilities = Runtime::Ui::UiPresentationCapabilities;
-            constexpr auto desktop = static_cast<Capabilities>(static_cast<unsigned>(Capabilities::Keyboard) |
-                                                               static_cast<unsigned>(Capabilities::Pointer));
+            constexpr auto desktop =
+                static_cast<Capabilities>(static_cast<unsigned>(Capabilities::Keyboard) | static_cast<unsigned>(Capabilities::Pointer));
             return inputCapabilities.value_or(device == UiCanvasPreviewDevice::Desktop ? desktop : Capabilities::Touch);
         }
 
         /** @brief Checks device, tool and bounded viewport controls. @return Whether preview input is valid. */
         [[nodiscard]] bool IsValid() const noexcept {
             return device < UiCanvasPreviewDevice::Count && tool < UiCanvasLayoutTool::Count && zoomPercent >= 10 && zoomPercent <= 800 &&
-                   userScalePercent >= MinimumScalePercent && userScalePercent <= MaximumScalePercent &&
-                   grid > 0 && horizontalGuideCount <= horizontalGuides.size() && verticalGuideCount <= verticalGuides.size() &&
+                   userScalePercent >= MinimumScalePercent && userScalePercent <= MaximumScalePercent && grid > 0 &&
+                   horizontalGuideCount <= horizontalGuides.size() && verticalGuideCount <= verticalGuides.size() &&
                    Runtime::Ui::UiPresentationProfileSelector{.required = AvailableInput()}.IsValid();
         }
+
         [[nodiscard]] bool operator==(const UiCanvasPreviewState &) const noexcept = default;
     };
 
@@ -93,8 +94,8 @@ namespace Horo::Editor {
 
     /** @brief Advisory about one initial focus participant before runtime target expansion and clipping. */
     struct UiCanvasSmallTarget final {
-        static constexpr auto Minimum = static_cast<Runtime::Ui::UiScalar>(Runtime::Ui::DefaultUiAccessibleTargetDips) *
-                                        Runtime::Ui::UiScalarUnitsPerDip;
+        static constexpr auto Minimum =
+            static_cast<Runtime::Ui::UiScalar>(Runtime::Ui::DefaultUiAccessibleTargetDips) * Runtime::Ui::UiScalarUnitsPerDip;
         std::size_t position{}; /**< One-based position in the same preview's focus order. */
         Runtime::Ui::UiElementId element;
         Runtime::Ui::UiLogicalExtent extent;
@@ -108,8 +109,8 @@ namespace Horo::Editor {
         Runtime::Ui::UiResolvedScreenCanvas canvas;
         std::optional<Runtime::Ui::UiPresentationProfileId> profile;
         std::vector<UiCanvasPreviewBox> boxes;
-        std::vector<Runtime::Ui::UiElementId> focusOrder; /**< Stable IDs in the preview graph's initial participation order. */
-        std::vector<UiCanvasSmallTarget> smallTargets; /**< Increasing focus positions, prepared only during refresh. */
+        std::vector<Runtime::Ui::UiElementId> focusOrder;      /**< Stable IDs in the preview graph's initial participation order. */
+        std::vector<UiCanvasSmallTarget> smallTargets;         /**< Increasing focus positions, prepared only during refresh. */
         std::shared_ptr<const UiCanvasSpatialPreview> spatial; /**< Isolated owner-thread evidence for selection changes. */
         /** @brief Stable IDs in document reference order, null for omitted slots. Empty when simulation is disabled. */
         std::vector<std::optional<Assets::AssetId>> localizedAssets;

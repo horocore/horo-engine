@@ -35,9 +35,16 @@ namespace Horo::Runtime::Ui {
         REQUIRE(bridge.Submit(first, publisher, {}) == Platform::AccessibilityEnqueueResult::Unsupported);
 
         const auto &source = first.Descriptor();
-        UiAccessibilityActionRequest request{source.instance, source.canvas, source.document, source.documentRevision,
-                                             source.treeRevision, source.interactionRevision, source.semanticRevision,
-                                             first.Nodes()[2].id, Action(1), {}};
+        UiAccessibilityActionRequest request{source.instance,
+                                             source.canvas,
+                                             source.document,
+                                             source.documentRevision,
+                                             source.treeRevision,
+                                             source.interactionRevision,
+                                             source.semanticRevision,
+                                             first.Nodes()[2].id,
+                                             Action(1),
+                                             {}};
         REQUIRE(ValidateUiAccessibilityActionRequest(first, request).HasValue());
 
         fixture.nodes[2].state = UiAccessibilityStateFlag::Focusable | UiAccessibilityStateFlag::ReadOnly;

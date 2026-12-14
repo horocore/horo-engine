@@ -23,9 +23,8 @@ namespace Horo::Audio {
         /** @brief Accept only the expected typed evidence for the producer kind. */
         bool ValidProducer(const AudioCommittedPlaybackEvent &event) noexcept {
             if (const auto *player = std::get_if<AudioAnimationPlayer>(&event.source.producer))
-                return player->runtime && player->component && player->generation && event.traversal &&
-                       event.traversal->clip.IsValid() && event.traversal->clipGeneration &&
-                       event.traversal->direction <= AudioNotifyDirection::Reverse;
+                return player->runtime && player->component && player->generation && event.traversal && event.traversal->clip.IsValid() &&
+                       event.traversal->clipGeneration && event.traversal->direction <= AudioNotifyDirection::Reverse;
             const auto &producer = std::get<AudioGameplayProducer>(event.source.producer);
             return producer.id && producer.generation && !event.traversal;
         }
@@ -49,8 +48,8 @@ namespace Horo::Audio {
         /** @brief A transition may close a held or reversed duration without repeating its opening direction. */
         bool SameWindow(const AudioCommittedPlaybackEvent &begin, const AudioCommittedPlaybackEvent &end) noexcept {
             return begin.eventId == end.eventId && begin.voice == end.voice &&
-                   (!begin.traversal || (begin.traversal->clip == end.traversal->clip &&
-                                         begin.traversal->clipGeneration == end.traversal->clipGeneration));
+                   (!begin.traversal ||
+                    (begin.traversal->clip == end.traversal->clip && begin.traversal->clipGeneration == end.traversal->clipGeneration));
         }
 
         /** @brief Resolve storage for an opening or closing interval without mutating it before queue admission. */
@@ -82,9 +81,9 @@ namespace Horo::Audio {
 
     /** @copydoc AudioPlaybackEventBridge::Schedule */
     AudioPlaybackEventResult AudioPlaybackEventBridge::Schedule(const AudioCommittedPlaybackEvent &event,
-                                                               const AudioClockCorrelationSnapshot &correlation,
-                                                               const AudioMemoryHandle &storage,
-                                                               ScheduledAudioCommandBatch &retained) noexcept {
+                                                                const AudioClockCorrelationSnapshot &correlation,
+                                                                const AudioMemoryHandle &storage,
+                                                                ScheduledAudioCommandBatch &retained) noexcept {
         if (closed_)
             return {Status::Closed};
         if (event.source != source_)

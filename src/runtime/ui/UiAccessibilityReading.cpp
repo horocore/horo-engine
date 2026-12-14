@@ -73,9 +73,8 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
     /** @copydoc InvalidFocus */
     bool InvalidFocus(const UiAccessibilityNodeInput &node) noexcept {
         using enum UiAccessibilityStateFlag;
-        return node.state.Has(Focused) &&
-               (!node.state.Has(Focusable) || node.state.Has(Disabled) || node.exposure == UiAccessibilityExposure::Hidden ||
-                IsInactive(node.exposure));
+        return node.state.Has(Focused) && (!node.state.Has(Focusable) || node.state.Has(Disabled) ||
+                                           node.exposure == UiAccessibilityExposure::Hidden || IsInactive(node.exposure));
     }
 
     /** @copydoc ValidateInputBounds */

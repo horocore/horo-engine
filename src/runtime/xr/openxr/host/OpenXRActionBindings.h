@@ -595,7 +595,7 @@ namespace Horo::XR::OpenXRInternal {
             mutable std::uint64_t gazeObservationRevision{};
             mutable XRRuntimeTime gazeLastCutoff; /**< Latest sampling cutoff, including reads that returned stale data. */
             mutable XRRuntimeTime gazeLastSample; /**< Latest accepted sample time for the current gaze grant. */
-            mutable XRRuntimeTime gazeLastLoss; /**< Cutoff after which a fresh gaze sample is required. */
+            mutable XRRuntimeTime gazeLastLoss;   /**< Cutoff after which a fresh gaze sample is required. */
 
             /** @brief Checks the exact current native spaces and origin for a reference calibration. */
             [[nodiscard]] Result<void> ValidateCalibrationBinding(const XRCoordinateSpace &reference,

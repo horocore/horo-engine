@@ -54,8 +54,8 @@ namespace {
         XRSimulatorPanelView view{textScope};
 
         SimulatorPanelFixture() {
-            REQUIRE(gui.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} /
-                                                     "assets/localization/editor/en-US.json"));
+            REQUIRE(
+                gui.localization.LoadCatalogFile(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/localization/editor/en-US.json"));
         }
 
         XRSimulatorPlayAction Draw(const EditorPlayState playState, std::string *drawnText = nullptr) {

@@ -24,8 +24,8 @@ namespace Horo::VirtualTexture {
                 if (failRead)
                     return Result<std::optional<std::vector<std::uint8_t>>>::Failure(MakeError(PageEncodingFailed));
                 const auto found = entries.find(std::string(path));
-                return Result<std::optional<std::vector<std::uint8_t>>>::Success(
-                    found == entries.end() ? std::nullopt : std::optional{found->second});
+                return Result<std::optional<std::vector<std::uint8_t>>>::Success(found == entries.end() ? std::nullopt
+                                                                                                        : std::optional{found->second});
             }
 
             Result<void> Store(std::string_view path, std::span<const std::uint8_t> bytes, const CancellationToken &) const override {
@@ -46,9 +46,15 @@ namespace Horo::VirtualTexture {
             Assets::AssetCookCache cache{files};
             std::array<std::byte, 129> pixels{};
             TargetProfile profile{AssetCookTargetId::Parse("linux-x64").Value(), 9, 129, pixels.size(), 10, true};
-            ImportRequest request{Assets::AssetId::FromBytes({4}), 3, profile.target, 9,
+            ImportRequest request{Assets::AssetId::FromBytes({4}),
+                                  3,
+                                  profile.target,
+                                  9,
                                   {ImportSchemaVersion, 64, 0, MipPolicy::FullChain, Compression::Lossless, Semantic::Mask},
-                                  129, 1, PixelFormat::R8, pixels};
+                                  129,
+                                  1,
+                                  PixelFormat::R8,
+                                  pixels};
             PageCookOptions options{4, 40960, 65536, {}, ComputeSha256({})};
 
             Result<PageGenerationLease> Cook(const CancellationToken &stop = {}) const {
@@ -111,10 +117,18 @@ namespace Horo::VirtualTexture {
     TEST_CASE("Virtual texture generations distinguish grouping, dependency and exact source evidence", "[vtx][store]") {
         CookFixture fixture;
         const auto prior = fixture.Cook().Value();
-        SECTION("regrouped") { ++fixture.options.pagesPerPack; }
-        SECTION("new closure") { ++fixture.options.dependencyFingerprint.bytes[0]; }
-        SECTION("changed pixels") { fixture.pixels[0] = std::byte{8}; }
-        SECTION("new target") { fixture.request.target = fixture.profile.target = AssetCookTargetId::Parse("windows-x64").Value(); }
+        SECTION("regrouped") {
+            ++fixture.options.pagesPerPack;
+        }
+        SECTION("new closure") {
+            ++fixture.options.dependencyFingerprint.bytes[0];
+        }
+        SECTION("changed pixels") {
+            fixture.pixels[0] = std::byte{8};
+        }
+        SECTION("new target") {
+            fixture.request.target = fixture.profile.target = AssetCookTargetId::Parse("windows-x64").Value();
+        }
         const auto replaced = fixture.Cook();
         REQUIRE(replaced.HasValue());
         CHECK(replaced.Value()->manifest.key != prior->manifest.key);
@@ -125,14 +139,30 @@ namespace Horo::VirtualTexture {
 
     TEST_CASE("Virtual texture cook rejects incomplete inventory or stale source before cache access", "[vtx][store]") {
         CookFixture fixture;
-        SECTION("zero group") { fixture.options.pagesPerPack = 0; }
-        SECTION("source") { --fixture.profile.maxSourceBytes; }
-        SECTION("raw byte limit") { --fixture.options.maximumRawBytes; }
-        SECTION("root also counts") { fixture.options.limits.maximumAssets = 3; }
-        SECTION("manifest") { fixture.options.limits.maximumArtifactBytes = 1024; }
-        SECTION("aggregate") { fixture.options.maximumArtifactBytes = 1500; }
-        SECTION("missing fingerprint") { fixture.options.dependencyFingerprint = {}; }
-        SECTION("changed revision") { ++fixture.request.sourceRevision; }
+        SECTION("zero group") {
+            fixture.options.pagesPerPack = 0;
+        }
+        SECTION("source") {
+            --fixture.profile.maxSourceBytes;
+        }
+        SECTION("raw byte limit") {
+            --fixture.options.maximumRawBytes;
+        }
+        SECTION("root also counts") {
+            fixture.options.limits.maximumAssets = 3;
+        }
+        SECTION("manifest") {
+            fixture.options.limits.maximumArtifactBytes = 1024;
+        }
+        SECTION("aggregate") {
+            fixture.options.maximumArtifactBytes = 1500;
+        }
+        SECTION("missing fingerprint") {
+            fixture.options.dependencyFingerprint = {};
+        }
+        SECTION("changed revision") {
+            ++fixture.request.sourceRevision;
+        }
         REQUIRE(fixture.Cook().HasError());
         CHECK(fixture.files.loads == 0);
         CHECK(fixture.files.stores == 0);
@@ -153,8 +183,12 @@ namespace Horo::VirtualTexture {
     TEST_CASE("Cancelled and failed pack writes leave no selected manifest and can retry", "[vtx][store]") {
         CookFixture fixture;
         CancellationSource stop;
-        SECTION("second pack fails") { fixture.files.failAt = 2; }
-        SECTION("shutdown after one pack") { fixture.files.stop = &stop; }
+        SECTION("second pack fails") {
+            fixture.files.failAt = 2;
+        }
+        SECTION("shutdown after one pack") {
+            fixture.files.stop = &stop;
+        }
         REQUIRE(fixture.Cook(stop.Token()).HasError());
         REQUIRE(fixture.files.entries.size() == 1);
         fixture.files.stop = nullptr;
@@ -187,7 +221,9 @@ namespace Horo::VirtualTexture {
         REQUIRE(root != files.end());
         auto reason = PageCacheCondition::Corrupt;
         auto id = expected->manifest.id;
-        SECTION("truncated root") { root->second.resize(1); }
+        SECTION("truncated root") {
+            root->second.resize(1);
+        }
         SECTION("unrecognized manifest version with valid outer digest") {
             auto artifact = Assets::DecodeCookedArtifact(root->second).Value();
             ++artifact.payload[8];
@@ -241,10 +277,18 @@ namespace Horo::VirtualTexture {
         Files staging;
         const Assets::AssetCookCache replacement{staging};
         CancellationSource stop;
-        SECTION("read error is not corruption") { fixture.files.failRead = true; }
-        SECTION("interrupted rebuild") { staging.stop = &stop; }
-        SECTION("failed root after all packs") { staging.failAt = canonical.size(); }
-        SECTION("silent write corruption") { staging.damageWrite = true; }
+        SECTION("read error is not corruption") {
+            fixture.files.failRead = true;
+        }
+        SECTION("interrupted rebuild") {
+            staging.stop = &stop;
+        }
+        SECTION("failed root after all packs") {
+            staging.failAt = canonical.size();
+        }
+        SECTION("silent write corruption") {
+            staging.damageWrite = true;
+        }
         SECTION("same cache") {
             CHECK(RecoverPageCache(*expected, fixture.cache, fixture.cache).HasError());
             CHECK(fixture.files.entries.empty());
@@ -337,15 +381,33 @@ namespace Horo::VirtualTexture {
     TEST_CASE("Producer admission requires a current material slot and bounded source evidence", "[vtx][producer]") {
         ProducerFixture source;
         CancellationSource stop;
-        SECTION("cancelled") { stop.RequestCancellation(); }
-        SECTION("stale source") { ++source.base.sourceRevision; }
-        SECTION("other asset") { source.base.asset = Assets::AssetId::FromBytes({5}); }
-        SECTION("missing operation") { source.base.operation = 0; }
-        SECTION("missing closure") { source.base.dependencyFingerprint = {}; }
-        SECTION("profile overflow") { --source.profile.maxSourceBytes; }
-        SECTION("unavailable tier") { source.reference.required = TextureTier::Sparse; }
-        SECTION("other material") { source.reference.address = AddressMode::Repeat; }
-        SECTION("unknown source schema") { ++source.request.settings.version; }
+        SECTION("cancelled") {
+            stop.RequestCancellation();
+        }
+        SECTION("stale source") {
+            ++source.base.sourceRevision;
+        }
+        SECTION("other asset") {
+            source.base.asset = Assets::AssetId::FromBytes({5});
+        }
+        SECTION("missing operation") {
+            source.base.operation = 0;
+        }
+        SECTION("missing closure") {
+            source.base.dependencyFingerprint = {};
+        }
+        SECTION("profile overflow") {
+            --source.profile.maxSourceBytes;
+        }
+        SECTION("unavailable tier") {
+            source.reference.required = TextureTier::Sparse;
+        }
+        SECTION("other material") {
+            source.reference.address = AddressMode::Repeat;
+        }
+        SECTION("unknown source schema") {
+            ++source.request.settings.version;
+        }
         CHECK(source.Capture(stop.Token()).HasError());
         CHECK(source.files.stores == 0);
     }
@@ -356,18 +418,42 @@ namespace Horo::VirtualTexture {
         TextureRegionUpdate patch{128, 0, 1, 1, std::span{source.pixels}.last(1)};
         auto base = source.base;
         CancellationSource stop;
-        SECTION("cancelled") { stop.RequestCancellation(); }
-        SECTION("superseded base") { ++base.operation; }
-        SECTION("same operation") { source.next.operation = base.operation; }
-        SECTION("same revision") { source.next.sourceRevision = base.sourceRevision; }
-        SECTION("changed material") { source.next.dependencyFingerprint = {}; }
-        SECTION("wrong source") { source.next.asset = {}; }
-        SECTION("empty region") { patch.width = 0; }
-        SECTION("wrapped x") { patch.x = UINT32_MAX; }
-        SECTION("wrapped width") { patch.width = UINT32_MAX; }
-        SECTION("outside image") { patch.y = 1; }
-        SECTION("truncated pixels") { patch.pixels = {}; }
-        SECTION("extra pixels") { patch.pixels = source.pixels; }
+        SECTION("cancelled") {
+            stop.RequestCancellation();
+        }
+        SECTION("superseded base") {
+            ++base.operation;
+        }
+        SECTION("same operation") {
+            source.next.operation = base.operation;
+        }
+        SECTION("same revision") {
+            source.next.sourceRevision = base.sourceRevision;
+        }
+        SECTION("changed material") {
+            source.next.dependencyFingerprint = {};
+        }
+        SECTION("wrong source") {
+            source.next.asset = {};
+        }
+        SECTION("empty region") {
+            patch.width = 0;
+        }
+        SECTION("wrapped x") {
+            patch.x = UINT32_MAX;
+        }
+        SECTION("wrapped width") {
+            patch.width = UINT32_MAX;
+        }
+        SECTION("outside image") {
+            patch.y = 1;
+        }
+        SECTION("truncated pixels") {
+            patch.pixels = {};
+        }
+        SECTION("extra pixels") {
+            patch.pixels = source.pixels;
+        }
         CHECK(initial->ReplaceRegion(base, source.next, patch, stop.Token()).HasError());
         CHECK(initial->Cook(source.base, source.profile, source.options, source.cache).HasValue());
     }
@@ -376,12 +462,24 @@ namespace Horo::VirtualTexture {
         ProducerFixture source;
         const auto initial = source.Capture().Value();
         CancellationSource stop;
-        SECTION("cancelled") { stop.RequestCancellation(); }
-        SECTION("newer operation") { ++source.base.operation; }
-        SECTION("source superseded") { ++source.base.sourceRevision; }
-        SECTION("material changed") { source.options.dependencyFingerprint = {}; }
-        SECTION("profile changed") { ++source.profile.revision; }
-        SECTION("limits changed at same revision") { ++source.profile.maxPages; }
+        SECTION("cancelled") {
+            stop.RequestCancellation();
+        }
+        SECTION("newer operation") {
+            ++source.base.operation;
+        }
+        SECTION("source superseded") {
+            ++source.base.sourceRevision;
+        }
+        SECTION("material changed") {
+            source.options.dependencyFingerprint = {};
+        }
+        SECTION("profile changed") {
+            ++source.profile.revision;
+        }
+        SECTION("limits changed at same revision") {
+            ++source.profile.maxPages;
+        }
         const auto result = initial->Cook(source.base, source.profile, source.options, source.cache, stop.Token());
         REQUIRE(result.HasError());
         const auto &expected = stop.Token().IsCancellationRequested() ? ExtractionCancelled : ImportErrors::Stale;

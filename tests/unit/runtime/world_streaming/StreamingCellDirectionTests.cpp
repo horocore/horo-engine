@@ -137,7 +137,7 @@ namespace Horo::WorldStreaming {
             scheduler.BeginShutdown();
             REQUIRE(owner.Interrupt(owner.Operation().Handle(), StreamingCellOperationTransition::Cancel).HasValue());
             auto budget = StreamingOwnerFrameBudget::Create({scheduler.Owner(), IdentityFrom<StreamingOwnerWorkRevision>(1),
-                                                            IdentityFrom<StreamingOwnerFrameId>(1), 100, 10})
+                                                             IdentityFrom<StreamingOwnerFrameId>(1), 100, 10})
                               .Value();
             REQUIRE(owner.PollRetirement(budget, 0).Value().State() == StreamingCellOperationState::Retiring);
             RequireError(owner.PollRetirement(budget, 0), WorldStreamingErrors::CellDirectionStale);
@@ -161,8 +161,8 @@ namespace Horo::WorldStreaming {
         Add(participants, log, config, 2).ready = true;
         auto owner = StreamingCellDirectionOwner::Create(scheduler, config, participants).Value();
         Forward(owner, StreamingCellOperationTransition::BeginRetirement);
-        auto budget = StreamingOwnerFrameBudget::Create({scheduler.Owner(), IdentityFrom<StreamingOwnerWorkRevision>(1),
-                                                        IdentityFrom<StreamingOwnerFrameId>(1), 100, 10})
+        auto budget = StreamingOwnerFrameBudget::Create(
+                          {scheduler.Owner(), IdentityFrom<StreamingOwnerWorkRevision>(1), IdentityFrom<StreamingOwnerFrameId>(1), 100, 10})
                           .Value();
         REQUIRE(owner.PollRetirement(budget, 0).Value().State() == StreamingCellOperationState::Retiring);
         auto draining = std::move(owner);
@@ -304,8 +304,8 @@ namespace Horo::WorldStreaming {
         Forward(owner, StreamingCellOperationTransition::BeginPreparation);
         Forward(owner, StreamingCellOperationTransition::BeginActivation);
         auto transaction = Prepared(owner, log);
-        auto budget = StreamingOwnerFrameBudget::Create({scheduler.Owner(), IdentityFrom<StreamingOwnerWorkRevision>(1),
-                                                        IdentityFrom<StreamingOwnerFrameId>(1), 100, 10})
+        auto budget = StreamingOwnerFrameBudget::Create(
+                          {scheduler.Owner(), IdentityFrom<StreamingOwnerWorkRevision>(1), IdentityFrom<StreamingOwnerFrameId>(1), 100, 10})
                           .Value();
         RequireError(owner.CommitActivation(transaction, StreamingCellActivationCommitPoint::PreUpdate, budget, 0),
                      WorldStreamingErrors::CellActivationSafePointUnavailable);

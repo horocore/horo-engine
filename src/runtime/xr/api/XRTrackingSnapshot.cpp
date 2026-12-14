@@ -219,10 +219,10 @@ namespace Horo::XR {
                     (action.kind != Vector2 && action.y != 0.0F) || (action.kind == Boolean && action.x != 0.0F && action.x != 1.0F) ||
                     (!action.active && (action.x != 0.0F || action.y != 0.0F)))
                     return Reject<void>(XRErrors::TrackingSnapshotInvalid);
-                if (action.active && (descriptor.focus != XRTrackingFocusState::Focused ||
-                                      descriptor.visibility != XRTrackingVisibilityState::Visible ||
-                                      (descriptor.state != XRTrackingState::Active && descriptor.state != XRTrackingState::TrackingLost) ||
-                                      device->state == XRTrackedDeviceState::Disconnected))
+                if (action.active &&
+                    (descriptor.focus != XRTrackingFocusState::Focused || descriptor.visibility != XRTrackingVisibilityState::Visible ||
+                     (descriptor.state != XRTrackingState::Active && descriptor.state != XRTrackingState::TrackingLost) ||
+                     device->state == XRTrackedDeviceState::Disconnected))
                     return Reject<void>(XRErrors::TrackingSnapshotInvalid);
                 if (index > 0 && !(std::pair{descriptor.actions[index - 1].bindingIndex, descriptor.actions[index - 1].device} <
                                    std::pair{action.bindingIndex, action.device}))

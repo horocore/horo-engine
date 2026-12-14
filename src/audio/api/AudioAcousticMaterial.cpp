@@ -63,7 +63,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioAcousticMaterialTable::Prepare */
     Result<AudioAcousticMaterialTable> AudioAcousticMaterialTable::Prepare(const std::span<const AudioAcousticMaterialBinding> bindings,
-                                                                         const std::size_t maximumEntries) {
+                                                                           const std::size_t maximumEntries) {
         AudioAcousticMaterialTable table;
         if (bindings.size() > maximumEntries || bindings.size() > table.entries_.max_size())
             return Result<AudioAcousticMaterialTable>::Failure(MakeError(AudioErrors::MemoryBudgetExceeded));
@@ -80,7 +80,9 @@ namespace Horo::Audio {
                 return Result<AudioAcousticMaterialTable>::Failure(MakeError(AudioErrors::CookPayloadInvalid));
             table.entries_.push_back(entry);
         }
-        const auto key = [](const Entry &entry) { return entry.material.asset; };
+        const auto key = [](const Entry &entry) {
+            return entry.material.asset;
+        };
         std::ranges::sort(table.entries_, {}, key);
         if (std::ranges::adjacent_find(table.entries_, {}, key) != table.entries_.end())
             return Result<AudioAcousticMaterialTable>::Failure(MakeError(AudioErrors::IdentityInvalid));
@@ -94,7 +96,9 @@ namespace Horo::Audio {
             return {Defaulted, AudioAcousticProperties{}};
         if (!ValidReference(*material))
             return {InvalidReference, {}};
-        const auto entry = std::ranges::lower_bound(entries_, material->asset, {}, [](const Entry &item) { return item.material.asset; });
+        const auto entry = std::ranges::lower_bound(entries_, material->asset, {}, [](const Entry &item) {
+            return item.material.asset;
+        });
         if (entry == entries_.end() || entry->material.asset != material->asset)
             return {Defaulted, AudioAcousticProperties{}};
         if (entry->material.assetGeneration != material->assetGeneration)

@@ -24,7 +24,8 @@ namespace Horo::Editor::SceneDocumentDetail {
         return total;
     }
 
-    [[nodiscard]] inline std::size_t EstimateNavigationComponentMemoryBytes(const SceneSource::SceneObjectComponentSet &components) noexcept {
+    [[nodiscard]] inline std::size_t EstimateNavigationComponentMemoryBytes(
+        const SceneSource::SceneObjectComponentSet &components) noexcept {
         const std::size_t surfaceProfiles =
             components.navigationSurface ? components.navigationSurface->profiles.size() * sizeof(Navigation::NavigationAgentProfileId)
                                          : 0U;

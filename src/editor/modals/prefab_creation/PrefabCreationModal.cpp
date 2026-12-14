@@ -64,17 +64,18 @@ namespace Horo::Editor {
             return ModalFrameResult::None();
 
         const auto &fonts = context_.theme.fonts;
-        Ui::ModalBodyStack(modal, {.id = "##CreatePrefabBody",
-                                  .padding = {Theme::Layout::CardPad, Theme::Layout::CardPad},
-                                  .background = Theme::Bg1()},
-                           [&] { ImGui::TextWrapped("%s", label("create.help").c_str()); },
+        Ui::ModalBodyStack(modal,
+                           {.id = "##CreatePrefabBody",
+                            .padding = {Theme::Layout::CardPad, Theme::Layout::CardPad},
+                            .background = Theme::Bg1()},
                            [&] {
-                               Ui::FieldLabel(label("create.path").c_str(), fonts);
-                               (void)Ui::InputTextControl("##PrefabDestination", relative_, 4096, fonts,
-                                                          {.error = error_.has_value()});
-                               if (error_)
-                                   Ui::ErrorText(error_->c_str(), fonts);
-                           });
+            ImGui::TextWrapped("%s", label("create.help").c_str());
+        }, [&] {
+            Ui::FieldLabel(label("create.path").c_str(), fonts);
+            (void)Ui::InputTextControl("##PrefabDestination", relative_, 4096, fonts, {.error = error_.has_value()});
+            if (error_)
+                Ui::ErrorText(error_->c_str(), fonts);
+        });
         modal.BeginFooter({20, 12});
         const bool cancel = Ui::Button(
             {.label = label("create.cancel").c_str(), .variant = Ui::ButtonVariant::Secondary, .font = context_.theme.fonts.sans});

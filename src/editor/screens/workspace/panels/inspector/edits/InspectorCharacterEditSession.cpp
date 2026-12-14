@@ -1,6 +1,5 @@
-#include "InspectorEditSession.h"
-
 #include "Horo/Runtime/Scene/CharacterSceneComponents.h"
+#include "InspectorEditSession.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 
 #include <charconv>
@@ -118,7 +117,7 @@ namespace Horo::Editor {
         }
         if (!allowCommands || !edit.committed || !IsCharacterValid() || *m_draft.characterController == *current)
             return {};
-        return InspectorActions::UpdateCharacter{
-            object.id, std::make_shared<const Runtime::CharacterControllerComponent>(*m_draft.characterController)};
+        return InspectorActions::UpdateCharacter{object.id, std::make_shared<const Runtime::CharacterControllerComponent>(
+                                                                *m_draft.characterController)};
     }
 }  // namespace Horo::Editor

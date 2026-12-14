@@ -21,8 +21,9 @@ TEST_CASE("Navigation inspector prepares detached replacements against the compl
     const std::array definitions{definitionSnapshot.Value()};
 
     SceneSource::SceneObjectSnapshot surface{.id = {1}, .name = "Surface"};
-    surface.components.navigationSurface = Runtime::NavigationSurfaceComponent{
-        .id = Id<Navigation::SurfaceId>(10), .definition = Asset(1), .profiles = {Id<Navigation::NavigationAgentProfileId>(1)}};
+    surface.components.navigationSurface = Runtime::NavigationSurfaceComponent{.id = Id<Navigation::SurfaceId>(10),
+                                                                               .definition = Asset(1),
+                                                                               .profiles = {Id<Navigation::NavigationAgentProfileId>(1)}};
     SceneSource::SceneObjectSnapshot region{.id = {2}, .parent = surface.id, .name = "Region"};
     auto &original = region.components.navigationRegion.emplace();
     original.id = Id<Navigation::NavigationRegionId>(11);

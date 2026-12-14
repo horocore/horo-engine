@@ -39,7 +39,7 @@ namespace Horo::Character::Detail {
     class CharacterSceneFixedAccess;
     struct CharacterPushFrame;
     class CharacterScenePlacement;
-}
+}  // namespace Horo::Character::Detail
 
 namespace Horo::Physics {
     class PhysicsSceneActivationParticipant;

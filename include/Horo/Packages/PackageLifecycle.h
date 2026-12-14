@@ -87,8 +87,8 @@ namespace Horo::Packages {
      * @param reservation Owner-issued withdrawal claim after active and retiring roles have drained.
      * @return Runtime roles requiring observed reference coverage, or the exact unsupported ownership diagnostic.
      */
-    [[nodiscard]] Result<std::vector<PackageRuntimeRoleDeclaration>> InspectLivePackageRemovalRoles(
-        const PackageRestorePackage &package, const PackageRemovalLease &reservation);
+    [[nodiscard]] Result<std::vector<PackageRuntimeRoleDeclaration>> InspectLivePackageRemovalRoles(const PackageRestorePackage &package,
+                                                                                                    const PackageRemovalLease &reservation);
 
     /** @brief Verifies live removal while retaining independently verified runtime declarations for diagnostics.
      * @param package Exact sealed archive and lock being withdrawn.
@@ -231,8 +231,7 @@ namespace Horo::Packages {
          * @details Only the composition lane can reserve. This blocks new lifecycle activation while the lease lives and after
          * publication. It does not publish metadata, mutate project documents, or unload modules.
          */
-        [[nodiscard]] Result<std::shared_ptr<const PackageRemovalLease>> ReserveRemoval(
-            std::span<const LockedPackageReference> departing);
+        [[nodiscard]] Result<std::shared_ptr<const PackageRemovalLease>> ReserveRemoval(std::span<const LockedPackageReference> departing);
         /** @brief Returns the attempt journal and drain state. @return Owner-lane inspection copy. */
         [[nodiscard]] PackageLifecycleState State() const;
         /** @brief Finalizes reverse-order retirement after outstanding importer/callback leases are released. */

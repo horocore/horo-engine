@@ -131,7 +131,7 @@ namespace Horo::Application::Internal {
     struct OpenXRPlayListeningScope final {
         OpenXRPlayInteractionScope interaction;
         XR::XRSpaceId reference; /**< Native Local reference used for calibration. */
-        XR::XRSpaceId world; /**< Calibrated World space used by interaction candidates. */
+        XR::XRSpaceId world;     /**< Calibrated World space used by interaction candidates. */
         XR::XRCapabilityRevision capabilities;
         std::uint64_t structuralRevision{};
 
@@ -1007,13 +1007,13 @@ namespace Horo::Application::Internal {
             XR::XRWorldOriginRevision origin;
             std::optional<std::uint64_t> interactionAssignment;
             std::optional<OpenXRWorldUiPointerSource>
-                worldUiHeldPress;                    /**< UI-owned hold, including across cutoffs without a fixed tick. */
-            std::uint64_t inspectionConfiguration{}; /**< Input configuration at the committed tracking cutoff. */
+                worldUiHeldPress;                                 /**< UI-owned hold, including across cutoffs without a fixed tick. */
+            std::uint64_t inspectionConfiguration{};              /**< Input configuration at the committed tracking cutoff. */
             std::optional<Math::Transform> sampledWorldPlacement; /**< Offset applied to the current tracking publication. */
             std::optional<std::pair<OpenXRPlayInteractionScope, XR::XRLocomotionComfortHint>> comfortHint;
             Editor::EditorPlayState play{Editor::EditorPlayState::Idle};
             bool admitted{};
-            bool neutralPending{}; /**< A suspension requires an empty committed cutoff before resampling. */
+            bool neutralPending{};              /**< A suspension requires an empty committed cutoff before resampling. */
             bool editorPreviewNeutralPending{}; /**< A retired Edit source awaits its neutral Input cutoff. */
         };
 

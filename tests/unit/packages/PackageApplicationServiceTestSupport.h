@@ -29,14 +29,19 @@ namespace Horo::Tests::PackageApplicationService {
         return std::move(verified).Value();
     }
 
-    enum class NativeArchiveContributions { WithImporter, ModuleOnly, WithBackendImporter, WithSeparateBackendImporter };
+    enum class NativeArchiveContributions {
+        WithImporter,
+        ModuleOnly,
+        WithBackendImporter,
+        WithSeparateBackendImporter
+    };
     inline constexpr std::string_view FixturePackageId = "com.horo.application-fixture";
     inline constexpr std::string_view FixtureImporterContribution = "asset-importers";
 
     /** @brief Verified declared image bytes for admission tests; denying trust must prevent the loader from reading them. */
-    inline std::vector<std::byte> NativeAdmissionArchiveBytes(bool runtime = false, std::string_view id = FixturePackageId,
-                                                            NativeArchiveContributions contributions = NativeArchiveContributions::WithImporter,
-                                                            std::string_view contributionName = "native") {
+    inline std::vector<std::byte> NativeAdmissionArchiveBytes(
+        bool runtime = false, std::string_view id = FixturePackageId,
+        NativeArchiveContributions contributions = NativeArchiveContributions::WithImporter, std::string_view contributionName = "native") {
         const auto root = "extensions/" + std::string{contributionName};
 #if defined(_WIN32)
         constexpr auto image = "module.dll";
@@ -47,13 +52,13 @@ namespace Horo::Tests::PackageApplicationService {
 #endif
         const auto moduleId = std::string{id} + ".native";
         nlohmann::json descriptor{{"id", id},
-                                        {"version", "1.0.0"},
-                                        {"modules",
-                                         {{{"id", moduleId},
-                                           {"version", "1.0.0"},
-                                           {"kind", "native"},
-                                           {"roles", {runtime ? "runtime-participant" : "backend-capability"}},
-                                           {"entry", image}}}}};
+                                  {"version", "1.0.0"},
+                                  {"modules",
+                                   {{{"id", moduleId},
+                                     {"version", "1.0.0"},
+                                     {"kind", "native"},
+                                     {"roles", {runtime ? "runtime-participant" : "backend-capability"}},
+                                     {"entry", image}}}}};
         if (contributions == NativeArchiveContributions::WithImporter)
             descriptor["contributions"] = {{{"type", "asset.importer"}, {"id", "fixture.importer"}, {"module", moduleId}}};
         std::vector<std::pair<std::string, std::string>> files{{"horo-package.toml", "schemaVersion = 1\n"},
@@ -62,8 +67,11 @@ namespace Horo::Tests::PackageApplicationService {
         if (contributions == NativeArchiveContributions::WithBackendImporter || separateImporter) {
             const auto backendId = std::string{id} + ".backend";
             const auto backendImage = "backend-" + std::string{image};
-            const nlohmann::json backendModule{{"id", backendId}, {"version", "1.0.0"}, {"kind", "native"},
-                                               {"roles", {"backend-capability"}}, {"entry", backendImage}};
+            const nlohmann::json backendModule{{"id", backendId},
+                                               {"version", "1.0.0"},
+                                               {"kind", "native"},
+                                               {"roles", {"backend-capability"}},
+                                               {"entry", backendImage}};
             const nlohmann::json importers = {{{"type", "asset.importer"}, {"id", "fixture.importer"}, {"module", backendId}}};
             const auto backendRoot = separateImporter ? "extensions/" + std::string{FixtureImporterContribution} : root;
             if (separateImporter) {

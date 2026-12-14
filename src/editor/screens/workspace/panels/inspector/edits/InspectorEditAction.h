@@ -17,7 +17,7 @@ namespace Horo::Runtime {
     struct CameraComponent;
     struct CharacterControllerComponent;
     struct TriggerVolumeComponent;
-}
+}  // namespace Horo::Runtime
 
 namespace Horo::Editor::InspectorActions {
     /** @brief Requests a new name for the exact edited object. */

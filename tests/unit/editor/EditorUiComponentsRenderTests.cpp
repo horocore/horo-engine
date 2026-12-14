@@ -196,16 +196,18 @@ TEST_CASE("Vertical stack centers and fits its fields with automatic padding and
             const auto start = ImGui::GetCursorScreenPos();
             const float availableWidth = ImGui::GetContentRegionAvail().x;
             ImRect firstField{}, secondField{};
-            VerticalStack({.id = "form", .padding = {12.0F, 8.0F}, .spacing = 17.0F,
-                           .alignment = StackAlignment::Center, .maxWidth = 240.0F},
+            VerticalStack({.id = "form",
+                           .padding = {12.0F, 8.0F},
+                           .spacing = 17.0F,
+                           .alignment = StackAlignment::Center,
+                           .maxWidth = 240.0F},
                           [&] {
-                              static_cast<void>(InputTextControl("##first", first, sizeof(first), imgui.fonts));
-                              firstField = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
-                          },
-                          [&] {
-                              static_cast<void>(InputTextControl("##second", second, sizeof(second), imgui.fonts));
-                              secondField = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
-                          });
+                static_cast<void>(InputTextControl("##first", first, sizeof(first), imgui.fonts));
+                firstField = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+            }, [&] {
+                static_cast<void>(InputTextControl("##second", second, sizeof(second), imgui.fonts));
+                secondField = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+            });
             if (frame == 1) {
                 const float stackWidth = std::min(availableWidth, 240.0F);
                 const float inset = (availableWidth - stackWidth) * 0.5F;
@@ -714,24 +716,22 @@ TEST_CASE("Shared modal shell composes badge split panes and fixed footer", "[un
         };
         REQUIRE((BadgeWidth(statusPill, imgui.fonts) > BadgeWidth(smallBadge, imgui.fonts)));
 
-        ModalBodySplitPane(
-            modal,
-            {
-                .id = "ComponentModalSplitTest",
-                .leadingWidth = 280.0F,
-            },
-            [&] {
-                drewLeading = true;
-                leadingHeight = ImGui::GetWindowHeight();
-                Badge(smallBadge, imgui.fonts);
-            },
-            [&] {
-                drewContent = true;
-                contentHeight = ImGui::GetWindowHeight();
-                const ImVec2 spacing = ImGui::GetStyle().ItemSpacing;
-                preservedContentSpacing = spacing.x == 13.0F && spacing.y == 9.0F;
-                Badge(statusPill, imgui.fonts);
-            });
+        ModalBodySplitPane(modal,
+                           {
+                               .id = "ComponentModalSplitTest",
+                               .leadingWidth = 280.0F,
+                           },
+                           [&] {
+            drewLeading = true;
+            leadingHeight = ImGui::GetWindowHeight();
+            Badge(smallBadge, imgui.fonts);
+        }, [&] {
+            drewContent = true;
+            contentHeight = ImGui::GetWindowHeight();
+            const ImVec2 spacing = ImGui::GetStyle().ItemSpacing;
+            preservedContentSpacing = spacing.x == 13.0F && spacing.y == 9.0F;
+            Badge(statusPill, imgui.fonts);
+        });
         CHECK(leadingHeight == Catch::Approx(modal.BodyHeight()).margin(1.0F));
         CHECK(contentHeight == Catch::Approx(modal.BodyHeight()).margin(1.0F));
         modal.BeginFooter({20.0F, 12.0F});
@@ -1550,8 +1550,7 @@ TEST_CASE("Shared controls produce owned versioned observations without retainin
     CHECK(Metadata::EditorControlMetadataFrame{}.Text({.offset = 0, .size = 0}).empty());
 }
 
-TEST_CASE("Settings rows name dropdowns and toggles without changing their identities",
-          "[unit][editor][gui][accessibility][metadata]") {
+TEST_CASE("Settings rows name dropdowns and toggles without changing their identities", "[unit][editor][gui][accessibility][metadata]") {
     using namespace Horo::Editor;
     using namespace Horo::Runtime::Ui;
     ImGuiTestContext gui{{800, 500}};
@@ -1559,7 +1558,9 @@ TEST_CASE("Settings rows name dropdowns and toggles without changing their ident
     REQUIRE(capture.Bind(gui.context));
     const auto layout = GENERATE(Ui::SettingRowLayout::Columns, Ui::SettingRowLayout::Stacked);
     const std::array items{"First", "Second"};
-    const Ui::ComboItemSource source{.label = [&items](const int index) { return items[index]; }};
+    const Ui::ComboItemSource source{.label = [&items](const int index) {
+        return items[index];
+    }};
     int selected = 1;
     bool enabled = true;
     const auto draw = [&](const bool resolved) {

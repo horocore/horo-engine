@@ -21,9 +21,9 @@ namespace Horo::Audio {
 
     TEST_CASE("Acoustic material v1 cook preserves the world UUID and octave energies exactly", "[audio][acoustics][material]") {
         const auto cooked = CookWall();
-        constexpr CookedAudioAcousticMaterial expected{
-            'A', 'C', 'M', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
-            0, 0, 0, 0, 0xe2, 4, 0x88, 0x13, 0x88, 0x13, 0x88, 0x13, 1, 0, 0x0f, 0x27, 0x10, 0x27, 0, 0, 0, 0, 0x10, 0x27};
+        constexpr CookedAudioAcousticMaterial expected{'A',  'C',  'M', 1,  2,    3,    4,    5,    6, 7,    8, 9,    10,   11,   12,
+                                                       13,   14,   15,  16, 17,   0,    0,    0,    0, 0xe2, 4, 0x88, 0x13, 0x88, 0x13,
+                                                       0x88, 0x13, 1,   0,  0x0f, 0x27, 0x10, 0x27, 0, 0,    0, 0,    0x10, 0x27};
         REQUIRE(cooked == expected);
         REQUIRE(CookAudioAcousticMaterial({}, WallProperties).HasError());
         for (auto band = std::size_t{}; band < AudioAcousticBandHz.size(); ++band) {
@@ -93,19 +93,37 @@ namespace Horo::Audio {
         REQUIRE(limited.ErrorValue().code.Value() == AudioErrors::MemoryBudgetExceeded.code.Value());
         auto &binding = bindings.back();
         std::array<std::uint8_t, 45> trailing{};
-        SECTION("bad magic") { wall[0] = 0; }
-        SECTION("unknown version") { ++wall[3]; }
-        SECTION("wrong persistent identity") { wall[19] ^= 1; }
-        SECTION("energy above unity") { wall[40] = 1; }
-        SECTION("truncated") { binding.payload = binding.payload.first(wall.size() - 1); }
-        SECTION("missing required payload for a supplied binding") { binding.payload = {}; }
+        SECTION("bad magic") {
+            wall[0] = 0;
+        }
+        SECTION("unknown version") {
+            ++wall[3];
+        }
+        SECTION("wrong persistent identity") {
+            wall[19] ^= 1;
+        }
+        SECTION("energy above unity") {
+            wall[40] = 1;
+        }
+        SECTION("truncated") {
+            binding.payload = binding.payload.first(wall.size() - 1);
+        }
+        SECTION("missing required payload for a supplied binding") {
+            binding.payload = {};
+        }
         SECTION("trailing bytes") {
             std::ranges::copy(wall, trailing.begin());
             binding.payload = trailing;
         }
-        SECTION("invalid asset") { binding.material.asset = {}; }
-        SECTION("invalid generation") { binding.material.assetGeneration = 0; }
-        SECTION("duplicate material") { binding = bindings.front(); }
+        SECTION("invalid asset") {
+            binding.material.asset = {};
+        }
+        SECTION("invalid generation") {
+            binding.material.assetGeneration = 0;
+        }
+        SECTION("duplicate material") {
+            binding = bindings.front();
+        }
         SECTION("multiple live generations") {
             binding = bindings.front();
             ++binding.material.assetGeneration;

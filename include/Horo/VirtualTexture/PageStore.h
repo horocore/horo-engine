@@ -49,11 +49,13 @@ namespace Horo::VirtualTexture {
         /** @brief Prevents callers from publishing unverified, hand-assembled page inventories. */
         class Admission final {
             friend struct Detail::GenerationBuilder;
+
             Admission() {}
         };
 
         /** @brief Begins a private candidate from validated source or manifest geometry. */
         explicit PageGeneration(Admission, const ImportPlan &source, PageEncoding plan) : image(source), encoding(plan) {}
+
         PageGeneration(const PageGeneration &) = delete;
         PageGeneration &operator=(const PageGeneration &) = delete;
 
@@ -62,7 +64,7 @@ namespace Horo::VirtualTexture {
         PageArtifact manifest;
         std::vector<PageArtifact> packs;
         std::vector<PageRange> pages; /**< Canonical order by mip, row and column. */
-        std::size_t reusedPages{}; /**< Pages verified from a prior generation without re-encoding. */
+        std::size_t reusedPages{};    /**< Pages verified from a prior generation without re-encoding. */
         std::size_t duplicatePages{}; /**< Pages sharing encoding work within this generation. */
     };
 
@@ -70,7 +72,12 @@ namespace Horo::VirtualTexture {
     using PageGenerationLease = std::shared_ptr<const PageGeneration>;
 
     /** @brief First observed difference from a sealed generation, in manifest then pack order. */
-    enum class PageCacheCondition { Verified, Missing, IncompatibleManifest, Corrupt };
+    enum class PageCacheCondition {
+        Verified,
+        Missing,
+        IncompatibleManifest,
+        Corrupt
+    };
 
     /** @brief Verified selects the original cache. Any other successful outcome selects the complete replacement. */
     struct PageCacheRecovery final {
@@ -98,7 +105,7 @@ namespace Horo::VirtualTexture {
         std::size_t maximumArtifactBytes{}; /**< Aggregate limit on retained root and pack envelopes. */
         Assets::AssetCookLimits limits;     /**< Generic per-source, per-envelope and inventory ceilings. */
         Sha256Digest dependencyFingerprint; /**< Host-canonical project, toolchain and dependency closure. */
-        PageGenerationLease previous{}; /**< Optional immutable reuse source. Never authorizes publication. */
+        PageGenerationLease previous{};     /**< Optional immutable reuse source. Never authorizes publication. */
     };
 
     /**

@@ -14,7 +14,11 @@
 
 namespace Horo::Application {
     /** @brief Reference role declared by an effect source field. */
-    enum class EffectReferenceKind : std::uint8_t { Material, Texture, ChildEffect };
+    enum class EffectReferenceKind : std::uint8_t {
+        Material,
+        Texture,
+        ChildEffect
+    };
 
     /** @brief One authored dependency with a document-relative path and one-based source line. */
     struct EffectImportReference final {
@@ -42,12 +46,11 @@ namespace Horo::Application {
          * @param decode Thread-safe format producer. Must honor input lifetime, limits and cancellation.
          * @param catalog Nonempty host signatures require graph topology. Use an empty catalog for stacks.
          */
-        VfxEffectImporter(Assets::AssetRegistrySnapshot registry, Decoder decode,
-                          std::vector<EffectNodeSchema> catalog = {}) noexcept;
+        VfxEffectImporter(Assets::AssetRegistrySnapshot registry, Decoder decode, std::vector<EffectNodeSchema> catalog = {}) noexcept;
 
         /** @copydoc Assets::IAssetImporter::Import */
         [[nodiscard]] Result<Assets::PreparedAssetImport> Import(const Assets::AssetImportInput &input,
-                                                                const CancellationToken &cancellation) const override;
+                                                                 const CancellationToken &cancellation) const override;
 
     private:
         Assets::AssetRegistrySnapshot registry_;

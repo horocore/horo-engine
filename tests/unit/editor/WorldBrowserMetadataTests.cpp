@@ -16,7 +16,8 @@ namespace {
     namespace WS = Horo::WorldStreaming;
     namespace Editor = Horo::Editor;
 
-    template <class T> concept Complete = requires { sizeof(T); };
+    template <class T>
+    concept Complete = requires { sizeof(T); };
     static_assert(!Complete<Editor::PartitionedWorldWorkspace>);
     static_assert(!Complete<Horo::SceneSource::SceneObjectSnapshot>);
 
@@ -33,19 +34,20 @@ namespace {
         const auto page = Asset(2);
         const auto revision = WS::WorldAuthoringRevision::Create(1).Value();
         const auto grid = WS::WorldCellQuantizationPolicy::Create({}, 1000, {-1, 1, -1, 1, -1, 1}, 1).Value();
-        Editor::PartitionedWorldDocument document{
-            .settings = {.partition = partition,
-                         .bounds = {WorldCoordinate64::FromMillimeters(-1000, -1000, -1000),
-                                    WorldCoordinate64::FromMillimeters(1999, 1999, 1999)},
-                         .grid = grid},
-            .layers = {{.id = layer, .name = "Terrain"}},
-            .pages = {{.head = {.partition = partition, .sourceAsset = page, .revision = revision},
-                       .objects = {{.descriptor = {.address = {.page = page, .object = 1},
-                                                   .revision = revision,
-                                                   .sourceAsset = Asset(3),
-                                                   .bounds = {WorldCoordinate64::FromMillimeters(-1, 0, 0),
-                                                              WorldCoordinate64::FromMillimeters(1000, 0, 0)}},
-                                    .layer = layer}}}}};
+        Editor::PartitionedWorldDocument document{.settings = {.partition = partition,
+                                                               .bounds = {WorldCoordinate64::FromMillimeters(-1000, -1000, -1000),
+                                                                          WorldCoordinate64::FromMillimeters(1999, 1999, 1999)},
+                                                               .grid = grid},
+                                                  .layers = {{.id = layer, .name = "Terrain"}},
+                                                  .pages = {
+                                                      {.head = {.partition = partition, .sourceAsset = page, .revision = revision},
+                                                       .objects = {
+                                                           {.descriptor = {.address = {.page = page, .object = 1},
+                                                                           .revision = revision,
+                                                                           .sourceAsset = Asset(3),
+                                                                           .bounds = {WorldCoordinate64::FromMillimeters(-1, 0, 0),
+                                                                                      WorldCoordinate64::FromMillimeters(1000, 0, 0)}},
+                                                            .layer = layer}}}}};
         const std::array open{page};
         const auto rows = Editor::BuildWorldBrowserRows(document, open, {.search = "terrain", .status = Editor::WorldBrowserStatus::Open});
         REQUIRE(rows.HasValue());

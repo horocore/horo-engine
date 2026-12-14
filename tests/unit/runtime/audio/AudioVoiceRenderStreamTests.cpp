@@ -97,8 +97,8 @@ namespace Horo::Tests::VoiceRenderFixture {
         const auto admitted = service->AdmitLivePcm({format, 8});
         REQUIRE(admitted.HasValue());
         const auto stream = admitted.Value();
-        auto prepared = AudioVoiceRenderRuntime::CreateStream(Registry(), service, stream, StreamRig::Conversion(), CoefficientBytes,
-                                                               Descriptor());
+        auto prepared =
+            AudioVoiceRenderRuntime::CreateStream(Registry(), service, stream, StreamRig::Conversion(), CoefficientBytes, Descriptor());
         REQUIRE(prepared.HasValue());
         auto runtime = std::move(prepared).Value();
         auto plan = Plan(Asset());
@@ -209,8 +209,7 @@ namespace Horo::Tests::VoiceRenderFixture {
         rig.Finish(*runtime);
     }
 
-    TEST_CASE("A streamed loop edit resets the fractional rate clock at the decoder restart frame",
-              "[audio][stream][stream-rate][loop]") {
+    TEST_CASE("A streamed loop edit resets the fractional rate clock at the decoder restart frame", "[audio][stream][stream-rate][loop]") {
         const auto logical = GENERATE(false, true);
         CAPTURE(logical);
         auto request = Audio::StreamingTests::Request();
@@ -294,8 +293,9 @@ namespace Horo::Tests::VoiceRenderFixture {
             rig.Finish(*runtime, 0);
         }
         SECTION("realization seeks to the first sample after an exact virtual wrap") {
-            const AudioVoiceControlRequest loop{
-                .voice = runtime->Voice(), .control = AudioVoiceControl::SetLoop, .loop = {true, 0, frames}};
+            const AudioVoiceControlRequest loop{.voice = runtime->Voice(),
+                                                .control = AudioVoiceControl::SetLoop,
+                                                .loop = {true, 0, frames}};
             REQUIRE(staging.Submit({Scope, loop}).status == AudioCommandStagingStatus::Ok);
             REQUIRE(runtime->Apply(ConsumePublished(staging)) == nullptr);
             prefix();

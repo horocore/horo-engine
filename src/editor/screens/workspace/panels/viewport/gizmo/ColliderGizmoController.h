@@ -1,7 +1,7 @@
 #pragma once
 
-#include "TransformGizmoController.h"
 #include "Horo/Editor/ColliderPresentation.h"
+#include "TransformGizmoController.h"
 #include "editor/core/workspace/ColliderViewportRequest.h"
 
 #include <cstdint>
@@ -25,7 +25,10 @@ namespace Horo::Editor {
     };
 
     /** @brief Selects collider contributors or commits their detached transforms. */
-    enum class ColliderViewportAction { Select, Commit };
+    enum class ColliderViewportAction {
+        Select,
+        Commit
+    };
 
     /** @brief One collider operation carrying the exact document and selection evidence. */
     struct ColliderViewportIntent {
@@ -61,8 +64,8 @@ namespace Horo::Editor {
 
     private:
         /** @brief Advance the shared transform gizmo and translate its detached preview/commit semantics. */
-        [[nodiscard]] bool AdvanceGizmo(ImDrawList &drawList, const ColliderGizmoDrawContext &context,
-                                        const ColliderPresentation &primary, ViewportInteractionCapture &capture);
+        [[nodiscard]] bool AdvanceGizmo(ImDrawList &drawList, const ColliderGizmoDrawContext &context, const ColliderPresentation &primary,
+                                        ViewportInteractionCapture &capture);
         /** @brief Resolve an exact analytic child hit into a fenced selection intent. */
         [[nodiscard]] bool PickChild(const ColliderGizmoDrawContext &context) const;
         /** @brief Wrap localized gesture feedback within the available logical viewport bounds. */

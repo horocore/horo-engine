@@ -169,7 +169,9 @@ TEST_CASE("Package removal reports each locked dependent of a transitive package
         REQUIRE(diagnostics.size() == 9);
         for (int index = 10; index < 74; ++index) {
             const auto identity = "com.game.feature" + std::to_string(index) + " 1.0.0";
-            CHECK(std::ranges::any_of(diagnostics, [&identity](const auto &entry) { return entry.message.find(identity) != std::string::npos; }));
+            CHECK(std::ranges::any_of(diagnostics, [&identity](const auto &entry) {
+                return entry.message.find(identity) != std::string::npos;
+            }));
         }
         return;
     }

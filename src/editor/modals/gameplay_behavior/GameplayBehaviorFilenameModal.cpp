@@ -194,12 +194,16 @@ namespace Horo::Editor {
         if (!modal.IsOpen())
             return ModalFrameResult::None();
 
-        Ui::ModalBodyStack(modal, {.id = "##GameplayBehaviorBody",
-                                  .padding = {20.0F, 12.0F},
-                                  .spacing = 12.0F,
-                                  .background = Theme::Bg1()},
-                           [this] { DrawLanguage(); }, [this] { DrawName(); },
-                           [this] { DrawDestination(); }, [this] { DrawTemplate(); });
+        Ui::ModalBodyStack(modal, {.id = "##GameplayBehaviorBody", .padding = {20.0F, 12.0F}, .spacing = 12.0F, .background = Theme::Bg1()},
+                           [this] {
+            DrawLanguage();
+        }, [this] {
+            DrawName();
+        }, [this] {
+            DrawDestination();
+        }, [this] {
+            DrawTemplate();
+        });
 
         modal.BeginFooter({Ui::ScaledLayoutValue(20.0F), Ui::ScaledLayoutValue(12.0F)});
         const std::string create = Text("confirm");

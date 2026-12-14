@@ -1,17 +1,17 @@
 #include "../../EditorWorkspaceController.h"
-#include "EditorWorkspaceTerrainAuthoringState.h"
-#include "editor/project_model/EditorViewportModel.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
-#include "EditorPlayState.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "Horo/Assets/AssetSourcePublication.h"
-#include "../document/TerrainDocumentHost.h"
 #include "../TerrainToolSelection.h"
 #include "../TerrainWorkspaceTypes.h"
+#include "../document/TerrainDocumentHost.h"
+#include "EditorPlayState.h"
+#include "EditorWorkspaceTerrainAuthoringState.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/SourceDocumentService.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "editor/project_model/EditorViewportModel.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "editor/screens/workspace/terrain/viewport/TerrainViewportProjection.h"
 
 #include <algorithm>
@@ -188,7 +188,9 @@ namespace Horo::Editor {
         if (m_viewModel->Terrain().terrainPaletteDocument && m_viewModel->Terrain().terrainPaletteDocument->View().closed)
             m_viewModel->Terrain().terrainPaletteDocument.reset();
         m_viewModel->Terrain().terrainToolSelection =
-            m_viewModel->Terrain().terrainPaletteDocument ? TerrainSelection(m_viewModel->Terrain().terrainPaletteDocument->Identity().instance) : nullptr;
+            m_viewModel->Terrain().terrainPaletteDocument
+                ? TerrainSelection(m_viewModel->Terrain().terrainPaletteDocument->Identity().instance)
+                : nullptr;
         if (terrain || wasTerrain)
             m_viewModel->viewportCamera = m_viewport.Current().camera;
     }

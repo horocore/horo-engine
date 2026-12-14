@@ -21,7 +21,7 @@ namespace Horo::VirtualTexture {
 
     /** @copydoc DecodedPageDemand::Borrow */
     Result<std::span<const std::byte>> DecodedPageDemand::Borrow(const PageProvider &active, const PageReadScope &current,
-                                                                const PageConsumer &consumer) const & {
+                                                                 const PageConsumer &consumer) const & {
         using Return = Result<std::span<const std::byte>>;
         if (scope_ != current || !active.Matches(current.request, page_))
             return Return::Failure(MakeError(ImportErrors::Stale));
@@ -40,9 +40,8 @@ namespace Horo::VirtualTexture {
     }
 
     /** @copydoc PageReadGroup::Begin */
-    Result<std::unique_ptr<PageReadGroup>> PageReadGroup::Begin(const PageProvider &provider, const JobSystem &jobs,
-                                                                PageReadScope scope, PageConsumer first,
-                                                                const std::size_t maximumConsumers) try {
+    Result<std::unique_ptr<PageReadGroup>> PageReadGroup::Begin(const PageProvider &provider, const JobSystem &jobs, PageReadScope scope,
+                                                                PageConsumer first, const std::size_t maximumConsumers) try {
         using Return = Result<std::unique_ptr<PageReadGroup>>;
         if (!first.id || !scope.descriptorGeneration || !scope.deviceGeneration || !scope.reservation || !scope.reservationGeneration)
             return Return::Failure(MakeError(ImportErrors::InvalidSource, "Specify a live consumer and complete demand generations."));
@@ -58,7 +57,8 @@ namespace Horo::VirtualTexture {
             return Return::Failure(job.ErrorValue());
         group->job_.emplace(std::move(job).Value());
         return Return::Success(std::move(group));
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc &) {  // Use the same capacity error as page allocation.
+
         return Result<std::unique_ptr<PageReadGroup>>::Failure(MakeError(ImportErrors::Capacity));
     } catch (const std::length_error &) {
         return Result<std::unique_ptr<PageReadGroup>>::Failure(MakeError(ImportErrors::Capacity));

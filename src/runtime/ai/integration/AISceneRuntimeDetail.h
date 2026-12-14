@@ -24,7 +24,7 @@ namespace Horo::AI::Detail {
         AIPerceptionMemory memory;
         std::vector<ScenePerceptionSense> senses;
         std::size_t workUnits{};
-        std::optional<Error> suspension; /**< Original provider fault once no listener remains active. */
+        std::optional<Error> suspension;                   /**< Original provider fault once no listener remains active. */
         std::optional<AiInspectionFailure> partialFailure; /**< First quarantined fault while another listener remains active. */
         std::size_t projectionCapacity{};
         std::size_t projectionDrops{};
@@ -100,9 +100,9 @@ namespace Horo::AI::Detail {
         /** @brief Projects exact new and surviving endpoints before any structural publication. */
         [[nodiscard]] static Result<std::optional<PerceptionGroupPublication>> Prepare(
             PerceptionSpatialBroadphase &spatial, const std::optional<AiScenePerceptionGroupInput> &input,
-            const Runtime::RuntimeSceneView &scene,
-            std::span<const Runtime::RuntimeEntityView> created, std::span<const Runtime::EntityRef> destroyed,
-            std::span<const AgentRuntimeState> additions, const Runtime::SceneStructuralHierarchyView &hierarchy);
+            const Runtime::RuntimeSceneView &scene, std::span<const Runtime::RuntimeEntityView> created,
+            std::span<const Runtime::EntityRef> destroyed, std::span<const AgentRuntimeState> additions,
+            const Runtime::SceneStructuralHierarchyView &hierarchy);
         /** @brief Fences a concurrent owner mutation during aggregate preparation. @return True for the same retained predecessor. */
         [[nodiscard]] bool IsCurrent() const noexcept;
         /** @brief Publishes detached spatial state while every Scene owner commits. */

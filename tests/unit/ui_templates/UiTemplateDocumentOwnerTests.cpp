@@ -461,9 +461,15 @@ namespace Horo::UiTemplates {
         const auto id = Identity<UiTemplateInstanceId>(1);
         const auto before = owner->Capture();
         auto proposed = Reference(2);
-        SECTION("missing digest") { proposed.revision = {}; }
-        SECTION("missing interface") { proposed.minimumInterface.major = 0; }
-        SECTION("incompatible new revision") { proposed.minimumInterface.major = 2; }
+        SECTION("missing digest") {
+            proposed.revision = {};
+        }
+        SECTION("missing interface") {
+            proposed.minimumInterface.major = 0;
+        }
+        SECTION("incompatible new revision") {
+            proposed.minimumInterface.major = 2;
+        }
         SECTION("incompatible current revision") {
             proposed = Reference(1);
             ++proposed.minimumInterface.minor;

@@ -24,9 +24,9 @@ namespace Horo::Render::OpenGLResourceTests {
 }  // namespace Horo::Render::OpenGLResourceTests
 
 namespace Horo::Render::OpenGLMaterialTests {
-namespace {
+    namespace {
 #include "OpenGLMaterialDispatchFixture.inl"
-}  // namespace
+    }  // namespace
 
     TEST_CASE("Prepared OpenGL material consumption retains sampler and program through exact completion", "[renderer][opengl][material]") {
         OpenGLResourceTests::ResourcePresentationPort port;
@@ -334,8 +334,8 @@ namespace {
         CHECK(native.shadersDeleted == 2);
     }
 
-#include "OpenGLVfxMaterialFixture.inl"
 #include "OpenGLVfxFrameTests.inl"
+#include "OpenGLVfxMaterialFixture.inl"
 }  // namespace Horo::Render::OpenGLMaterialTests
 
 namespace Horo::Render::OpenGLMaterialTests {

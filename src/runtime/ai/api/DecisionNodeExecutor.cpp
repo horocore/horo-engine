@@ -148,7 +148,8 @@ namespace Horo::AI {
                     return Result<void>::Failure(resolved.ErrorValue());
                 if (generation_->contracts_[resolved.Value()].role != required.role)
                     return Failure<void>(AIErrors::DecisionAssetSchemaInvalid);
-                if (auto bound = BindNode(plan, *node, resolved.Value(), configuration, &execution, queryTasks, operation); bound.HasError())
+                if (auto bound = BindNode(plan, *node, resolved.Value(), configuration, &execution, queryTasks, operation);
+                    bound.HasError())
                     return bound;
             }
             return Result<void>::Success();

@@ -138,10 +138,12 @@ namespace Horo::Audio {
         [[nodiscard]] bool HasValidCount() const noexcept {
             return commandCount != 0 && commandCount == static_cast<std::uint32_t>(ordinaryCount_) + criticalCount_;
         }
+
         /** @brief Inspect reservation requirements. @return True if any child needs critical capacity. */
         [[nodiscard]] bool ContainsCriticalCommand() const noexcept {
             return criticalCount_ != 0;
         }
+
         /** @brief Inspect lifecycle requirements. @return True if any child needs an open scene and epoch. */
         [[nodiscard]] bool ContainsOrdinaryCommand() const noexcept {
             return ordinaryCount_ != 0;
@@ -149,18 +151,18 @@ namespace Horo::Audio {
 
     private:
         friend ScheduledAudioCommandBatchStatus MakeScheduledAudioBatchCommand(const ScheduledAudioCommandBatch &,
-                                                                                 const AudioMemoryHandle &, AudioCommand &) noexcept;
+                                                                               const AudioMemoryHandle &, AudioCommand &) noexcept;
         static_assert(MaximumScheduledAudioCommands <= std::numeric_limits<std::uint8_t>::max());
         std::uint8_t ordinaryCount_{};
         std::uint8_t criticalCount_{};
     };
 
     /** @brief Allocation-free tagged payload; clock-mapped scheduled batches are a separate timing contract. */
-    using AudioCommandPayload = std::variant<AudioCreateVoiceCommand, AudioStartVoiceCommand, AudioStopVoiceCommand,
-                                             AudioSetParameterCommand, AudioAutomateParameterCommand, AudioCancelAutomationCommand,
-                                             AudioSwapGraphCommand, AudioReleaseResourceCommand, AudioSceneUnloadCommand, AudioResetCommand,
-                                             AudioScheduledBatchCommand, AudioVoiceControlRequest, AudioPublishVoiceStateCommand,
-                                             AudioGeneratorCommand>;
+    using AudioCommandPayload =
+        std::variant<AudioCreateVoiceCommand, AudioStartVoiceCommand, AudioStopVoiceCommand, AudioSetParameterCommand,
+                     AudioAutomateParameterCommand, AudioCancelAutomationCommand, AudioSwapGraphCommand, AudioReleaseResourceCommand,
+                     AudioSceneUnloadCommand, AudioResetCommand, AudioScheduledBatchCommand, AudioVoiceControlRequest,
+                     AudioPublishVoiceStateCommand, AudioGeneratorCommand>;
 
     /** @brief Owned next-buffer-boundary intent; copying retains IDs, not resource lifetime or producer references. */
     struct AudioCommand {

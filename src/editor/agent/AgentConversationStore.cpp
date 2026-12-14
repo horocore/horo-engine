@@ -28,14 +28,7 @@ namespace Horo::Agent {
 
         /** @brief Creates a payload-free diagnostic suitable for history availability UI. */
         ErrorCodeDescriptor HistoryError(std::string code, const std::string_view message) {
-            return {ErrorDomainId{"editor.agent.history"},
-                    ErrorCode{std::move(code)},
-                    ErrorSeverity::Error,
-                    message,
-                    {},
-                    false,
-                    false,
-                    {}};
+            return {ErrorDomainId{"editor.agent.history"}, ErrorCode{std::move(code)}, ErrorSeverity::Error, message, {}, false, false, {}};
         }
 
         struct History final {
@@ -442,8 +435,8 @@ namespace Horo::Agent {
                 if (!RefreshStoredText(AgentHistoryTextKind::Title, conversation.title, changed))
                     return false;
                 for (auto &message : conversation.messages) {
-                    const auto kind = message.role == Role::User ? AgentHistoryTextKind::UserMessage
-                                                                : AgentHistoryTextKind::AssistantMessage;
+                    const auto kind =
+                        message.role == Role::User ? AgentHistoryTextKind::UserMessage : AgentHistoryTextKind::AssistantMessage;
                     if (!RefreshStoredText(kind, message.text, changed))
                         return false;
                 }

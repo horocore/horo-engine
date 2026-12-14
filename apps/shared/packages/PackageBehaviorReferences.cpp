@@ -20,8 +20,8 @@ namespace Horo::Application::Internal {
     /** @copydoc MatchesLockedArtifact */
     bool MatchesLockedArtifact(const Packages::GameplayPackageModuleHost::RegistrationInventory &registration,
                                const Packages::LockedPackage &locked) noexcept {
-        return registration.activationGeneration != 0 && registration.package == locked.package &&
-               registration.version == locked.version && registration.artifact == locked.artifactDigest;
+        return registration.activationGeneration != 0 && registration.package == locked.package && registration.version == locked.version &&
+               registration.artifact == locked.artifactDigest;
     }
 
     namespace {
@@ -229,18 +229,17 @@ namespace Horo::Application::Internal {
         bool RequiresSenseReview(const SceneSource::SceneSourceDocument &scene) {
             return !scene.prefabInstances.empty() || !scene.childScenes.empty() ||
                    std::ranges::any_of(scene.objects, [](const auto &object) {
-                       const auto &components = object.components;
-                       return components.aiAgent || components.aiController || !components.behaviors.empty() ||
-                              !components.gameplayComponents.empty();
-                   });
+                const auto &components = object.components;
+                return components.aiAgent || components.aiController || !components.behaviors.empty() ||
+                       !components.gameplayComponents.empty();
+            });
         }
 
         /** @brief Detects unresolved composition, asset bindings and opaque component envelopes. */
         bool RequiresSenseReview(const Prefab::PrefabDocumentData &prefab) {
-            return prefab.composition || !prefab.referencedAssets.empty() ||
-                   std::ranges::any_of(prefab.objects, [](const auto &object) {
-                       return !object.behaviors.empty() || !object.components.empty();
-                   });
+            return prefab.composition || !prefab.referencedAssets.empty() || std::ranges::any_of(prefab.objects, [](const auto &object) {
+                return !object.behaviors.empty() || !object.components.empty();
+            });
         }
 
         /** @brief Keeps every saved attachment, including disabled behavior instances. */
@@ -380,13 +379,14 @@ namespace Horo::Application::Internal {
 
         /** @brief Verifies all nested and variant prefab sources in the same asset inventory. */
         Result<void> InspectPrefabSourceLinks(const std::optional<Prefab::PrefabComposition> &composition,
-                                             const CompositionSourceReview &review) {
+                                              const CompositionSourceReview &review) {
             if (review.catalog.empty() || !composition)
                 return Result<void>::Success();
             for (const auto &placement : composition->nestedPlacements)
                 if (auto checked = review.Check(placement.sourcePrefab.Asset(), PrefabAssetType); checked.HasError())
                     return checked;
-            return composition->variantParent ? review.Check(composition->variantParent->Asset(), PrefabAssetType) : Result<void>::Success();
+            return composition->variantParent ? review.Check(composition->variantParent->Asset(), PrefabAssetType)
+                                              : Result<void>::Success();
         }
 
         /** @brief Finds the first authored address that cannot identify one exact Scene edit. */
@@ -426,8 +426,8 @@ namespace Horo::Application::Internal {
             const auto path = record.sourcePath.String();
             const auto scene = SceneSource::DecodeSceneSourceWithChildReferences(text);
             if (scene.HasError())
-                return scan.failures.Record(path,
-                    WithCause(ReferenceError("packages.host.scene_reference_unreadable", path), scene.ErrorValue()));
+                return scan.failures.Record(path, WithCause(ReferenceError("packages.host.scene_reference_unreadable", path),
+                                                            scene.ErrorValue()));
             if (!scene.Value().unsupportedComponentOwners.empty()) {
                 const auto unverified = scan.failures.Record(path, ReferenceError("packages.host.scene_reference_unsupported", path));
                 if (unverified.HasError())
@@ -444,7 +444,7 @@ namespace Horo::Application::Internal {
             if (auto links = InspectSceneSourceLinks(scene.Value(), {review.compositionCatalog, scan, record}); links.HasError())
                 return links;
             return !owners.senses.empty() && RequiresSenseReview(scene.Value()) ? CollectSenseReview(scan, owners, path)
-                                                                                 : Result<void>::Success();
+                                                                                : Result<void>::Success();
         }
 
         /** @brief Uses prefab-local component instances and visits nested and variant override records. */
@@ -468,8 +468,8 @@ namespace Horo::Application::Internal {
             const auto path = record.sourcePath.String();
             const auto prefab = Prefab::PrefabDocument::Parse(text, limits);
             if (prefab.HasError())
-                return scan.failures.Record(path,
-                    WithCause(ReferenceError("packages.host.prefab_reference_unreadable", path), prefab.ErrorValue()));
+                return scan.failures.Record(path, WithCause(ReferenceError("packages.host.prefab_reference_unreadable", path),
+                                                            prefab.ErrorValue()));
             if (prefab.Value().Data().assetId != record.id)
                 return scan.failures.Record(path, ReferenceError("packages.host.prefab_reference_identity_mismatch", path));
             const auto &data = prefab.Value().Data();
@@ -478,8 +478,7 @@ namespace Horo::Application::Internal {
                 return found;
             if (auto links = InspectPrefabSourceLinks(data.composition, {review.compositionCatalog, scan, record}); links.HasError())
                 return links;
-            return !owners.senses.empty() && RequiresSenseReview(data) ? CollectSenseReview(scan, owners, path)
-                                                                       : Result<void>::Success();
+            return !owners.senses.empty() && RequiresSenseReview(data) ? CollectSenseReview(scan, owners, path) : Result<void>::Success();
         }
 
         /** @brief Reads a canonical source or records its path while the registry scan can still continue. */
@@ -490,12 +489,13 @@ namespace Horo::Application::Internal {
             const auto source = files.SourceText(path, context, {});
             if (source.HasError())
                 return scan.failures.Record(path, WithCause(ReferenceError("packages.host.behavior_reference_unreadable", path),
-                                                             source.ErrorValue()));
+                                                            source.ErrorValue()));
             const auto before = scan.behaviors.size();
             auto inspected = record.type.Value() == SceneAssetType ? InspectScene(scan, review, record, *source.Value().text)
                                                                    : InspectPrefab(scan, review, record, *source.Value().text, limits);
             if (inspected.HasValue() && scan.behaviors.size() != before) {
-                const auto kind = record.type.Value() == SceneAssetType ? PackageBehaviorSourceKind::Scene : PackageBehaviorSourceKind::Prefab;
+                const auto kind =
+                    record.type.Value() == SceneAssetType ? PackageBehaviorSourceKind::Scene : PackageBehaviorSourceKind::Prefab;
                 scan.behaviorSources.emplace(path, SavedBehaviorSource{record.id, source.Value().revision, kind});
             }
             return inspected;
@@ -503,7 +503,7 @@ namespace Horo::Application::Internal {
 
         /** @brief Shares the original deadline across bounded descendant reads and the resulting observations. */
         Result<SavedReferenceScan> InspectAssets(const Platform::IProjectReadFiles &files, const Platform::ProjectReadContext &context,
-                                                std::span<const Assets::AssetRecord> records, const SavedReferenceReview &review) {
+                                                 std::span<const Assets::AssetRecord> records, const SavedReferenceReview &review) {
             using Inspection = Result<SavedReferenceScan>;
             const auto limits = Prefab::PrefabLimitProfile::Create({});
             if (limits.HasError())
@@ -572,7 +572,8 @@ namespace Horo::Application::Internal {
                     result.HasError())
                     return result;
             for (const auto &system : consumer.systems)
-                if (auto result = CollectServiceReferences(references, owners.services, consumer, system.id.Value(), system.requiredServices);
+                if (auto result =
+                        CollectServiceReferences(references, owners.services, consumer, system.id.Value(), system.requiredServices);
                     result.HasError())
                     return result;
             for (const auto &use : consumer.componentUses) {
@@ -581,8 +582,9 @@ namespace Horo::Application::Internal {
                     continue;
                 if (matching->second.size() > MaximumServiceReferences - references.size())
                     return Result<void>::Failure(ReferenceError("packages.host.component_reference_limit"));
-                const auto &registration = std::visit([](const auto &identity) -> const std::string & { return identity.Value(); },
-                                                      use.consumer);
+                const auto &registration = std::visit([](const auto &identity) -> const std::string & {
+                    return identity.Value();
+                }, use.consumer);
                 for (const auto &provider : matching->second)
                     references.emplace_back(DiagnosticCode{"packages.host.component_access_in_use"}, DiagnosticSeverity::Error,
                                             provider.Value() + " / " + use.component.Value(), SourceLocation{consumer.descriptorPath},
@@ -598,8 +600,7 @@ namespace Horo::Application::Internal {
         }
 
         /** @brief Departing services and components require coverage of retained native consumers. */
-        bool HasDepartingNativeDependency(std::span<const Registration> registrations,
-                                          const Packages::ValidatedPackageLockfileV1 &lock,
+        bool HasDepartingNativeDependency(std::span<const Registration> registrations, const Packages::ValidatedPackageLockfileV1 &lock,
                                           const Packages::PackageRemovalGraphPreview &removal) {
             return std::ranges::any_of(registrations, [&](const Registration &entry) {
                 if ((entry.services.empty() && entry.components.empty()) || !IsDeparting(removal, entry.package))
@@ -623,7 +624,7 @@ namespace Horo::Application::Internal {
 
         /** @brief Checks that a verified graph contains the entire locked identity and its archive. */
         const Packages::PackageRestorePackage *FindExactArchive(const Packages::PackageRestoreGraph &graph,
-                                                                 const Packages::LockedPackage &locked) {
+                                                                const Packages::LockedPackage &locked) {
             const auto actual = std::ranges::find_if(graph.packages, [&locked](const auto &entry) {
                 return entry.lock.package == locked.package;
             });
@@ -643,10 +644,9 @@ namespace Horo::Application::Internal {
         }
 
         /** @brief Separates data archives from executable ones and verifies the editor's supported executable owner. */
-        Result<std::vector<Packages::PackageRuntimeRoleDeclaration>> DeclaredRemovalRoles(const Packages::VerifiedPackageInstallRecord &install,
-                                                                                       const Packages::PackageRestorePackage &package,
-                                                                                       const Packages::PackageRemovalLease *reservation,
-                                                                                       std::vector<Packages::PackageRuntimeRoleDeclaration> &verifiedOnFailure) {
+        Result<std::vector<Packages::PackageRuntimeRoleDeclaration>> DeclaredRemovalRoles(
+            const Packages::VerifiedPackageInstallRecord &install, const Packages::PackageRestorePackage &package,
+            const Packages::PackageRemovalLease *reservation, std::vector<Packages::PackageRuntimeRoleDeclaration> &verifiedOnFailure) {
             using Roles = Result<std::vector<Packages::PackageRuntimeRoleDeclaration>>;
             if (!reservation)
                 return Packages::InspectPackageRuntimeRoles(install, package.lock.package);
@@ -677,8 +677,8 @@ namespace Horo::Application::Internal {
             const auto unobserved = observed == sources.registrations.end();
             if (!unobserved && (!sources.requireGameplayOwner || !observed->hasAdditionalReferenceClasses))
                 return;
-            const auto *code = unobserved ? "packages.host.runtime_registration_unobserved"
-                                          : "packages.host.removal_reference_coverage_unavailable";
+            const auto *code =
+                unobserved ? "packages.host.runtime_registration_unobserved" : "packages.host.removal_reference_coverage_unavailable";
             blockers.emplace_back(DiagnosticCode{code}, DiagnosticSeverity::Error, locked.package.Value(),
                                   SourceLocation{role.descriptor.Value()}, role.moduleId);
         }
@@ -691,8 +691,9 @@ namespace Horo::Application::Internal {
             if (!package)
                 return Result<void>::Failure(ReferenceError("packages.host.removal_archive_evidence_unavailable", locked.package.Value()));
             std::vector<Packages::PackageRuntimeRoleDeclaration> verifiedOnFailure;
-            auto declared = DeclaredRemovalRoles(install, *package, departing && sources.requireGameplayOwner ? sources.live.get() : nullptr,
-                                                 verifiedOnFailure);
+            auto declared =
+                DeclaredRemovalRoles(install, *package, departing && sources.requireGameplayOwner ? sources.live.get() : nullptr,
+                                     verifiedOnFailure);
             std::optional<Error> incomplete;
             if (declared.HasError())
                 incomplete.emplace(std::move(declared).ErrorValue());
@@ -723,8 +724,7 @@ namespace Horo::Application::Internal {
         }
 
         /** @brief Accepts only exact staged archives that contain no executable or extension contribution. */
-        Result<void> CheckAssetOnlyRemovalCoverage(const PackageRemovalSources &sources,
-                                                   const Packages::ValidatedPackageLockfileV1 &lock,
+        Result<void> CheckAssetOnlyRemovalCoverage(const PackageRemovalSources &sources, const Packages::ValidatedPackageLockfileV1 &lock,
                                                    const Packages::PackageRemovalGraphPreview &removal) {
             const auto graph = sources.offline->Graph();
             if (!graph || graph->requestHash != lock.RequestHash())
@@ -739,7 +739,8 @@ namespace Horo::Application::Internal {
                 if (!package) {
                     blockers.emplace_back(DiagnosticCode{"packages.host.removal_archive_evidence_unavailable"}, DiagnosticSeverity::Error,
                                           expected.package.Value(), SourceLocation{"packages.lock"}, expected.package.Value());
-                } else if (auto reviewed = AppendOfflineRemovalArchiveBlockers(blockers, expected, *package->archive); reviewed.HasError()) {
+                } else if (auto reviewed = AppendOfflineRemovalArchiveBlockers(blockers, expected, *package->archive);
+                           reviewed.HasError()) {
                     return reviewed;
                 }
                 if (auto contribution = OfflineRemovalContributionBlocker(expected))
@@ -753,6 +754,7 @@ namespace Horo::Application::Internal {
             error.diagnostics = std::move(blockers);
             return Result<void>::Failure(std::move(error));
         }
+
         /** @brief Reads the sealed archives from the removal reservation and checks required registration coverage. */
         Result<void> CheckLiveRemovalCoverage(const PackageRemovalSources &sources, const Packages::ValidatedPackageLockfileV1 &lock,
                                               const Packages::PackageRemovalGraphPreview &removal) {
@@ -898,10 +900,10 @@ namespace Horo::Application::Internal {
     }
 
     /** @copydoc InspectPackageScenePrefabReferences */
-    Result<std::vector<Diagnostic>> InspectPackageScenePrefabReferences(
-        const PackageRemovalSources &sources,
-        const Packages::ValidatedPackageLockfileV1 &lock, const Packages::PackageRemovalGraphPreview &removal,
-        const Assets::AssetRegistryCandidate &inventory) {
+    Result<std::vector<Diagnostic>> InspectPackageScenePrefabReferences(const PackageRemovalSources &sources,
+                                                                        const Packages::ValidatedPackageLockfileV1 &lock,
+                                                                        const Packages::PackageRemovalGraphPreview &removal,
+                                                                        const Assets::AssetRegistryCandidate &inventory) {
         using Inspection = Result<std::vector<Diagnostic>>;
         const auto owners = IndexOwners(sources.registrations, lock, removal);
         auto inspected = ScanSavedReferences(sources.files, sources.context, owners, inventory);
@@ -946,7 +948,8 @@ namespace Horo::Application::Internal {
             if (FindUnusableSceneAddress(scene))
                 return Draft::Failure(ReferenceError("packages.host.behavior_migration_address_unusable", path));
             for (const auto &target : targets) {
-                const auto object = std::ranges::find(scene.objects, SceneSource::SceneObjectId{target.object}, &SceneSource::SceneObjectSnapshot::id);
+                const auto object =
+                    std::ranges::find(scene.objects, SceneSource::SceneObjectId{target.object}, &SceneSource::SceneObjectSnapshot::id);
                 if (object == scene.objects.end() || !RetypeAttachment(object->components.behaviors, target))
                     return Draft::Failure(ReferenceError("packages.host.behavior_migration_address_unusable", path));
             }
@@ -972,7 +975,9 @@ namespace Horo::Application::Internal {
                 return Draft::Failure(ReferenceError("packages.host.behavior_migration_source_requires_preservation", first.assetPath));
             auto data = source.Value().Data();
             for (const auto &target : targets) {
-                const auto object = std::ranges::find(data.objects, target.object, [](const auto &entry) { return entry.localId.value; });
+                const auto object = std::ranges::find(data.objects, target.object, [](const auto &entry) {
+                    return entry.localId.value;
+                });
                 if (object == data.objects.end() || !RetypeAttachment(object->behaviors, target))
                     return Draft::Failure(ReferenceError("packages.host.behavior_migration_address_unusable", first.assetPath));
             }
@@ -982,17 +987,17 @@ namespace Horo::Application::Internal {
     }  // namespace
 
     /** @copydoc PreparePackageBehaviorMigrationDocument */
-    Result<PackageBehaviorMigrationDraft> PreparePackageBehaviorMigrationDocument(
-        const Platform::IProjectReadFiles &files, const Platform::ProjectReadContext &context,
-        std::span<const PackageBehaviorMigrationTarget> targets) {
+    Result<PackageBehaviorMigrationDraft> PreparePackageBehaviorMigrationDocument(const Platform::IProjectReadFiles &files,
+                                                                                  const Platform::ProjectReadContext &context,
+                                                                                  std::span<const PackageBehaviorMigrationTarget> targets) {
         using Draft = Result<PackageBehaviorMigrationDraft>;
         if (targets.empty() || targets.size() > MaximumBehaviorReferences)
             return Draft::Failure(ReferenceError("packages.host.behavior_migration_impact_limit"));
         const auto &first = targets.front();
         if (std::ranges::any_of(targets, [&](const auto &target) {
-                return target.asset != first.asset || target.assetPath != first.assetPath ||
-                       target.sourceRevision != first.sourceRevision || target.sourceKind != first.sourceKind;
-            }))
+            return target.asset != first.asset || target.assetPath != first.assetPath || target.sourceRevision != first.sourceRevision ||
+                   target.sourceKind != first.sourceKind;
+        }))
             return Draft::Failure(ReferenceError("packages.host.behavior_migration_source_stale", first.assetPath));
         const auto source = files.SourceText(first.assetPath, context, {});
         if (source.HasError())
@@ -1000,7 +1005,7 @@ namespace Horo::Application::Internal {
         if (source.Value().revision != first.sourceRevision || source.Value().path != first.assetPath || !source.Value().text)
             return Draft::Failure(ReferenceError("packages.host.behavior_migration_source_stale", first.assetPath));
         auto bytes = first.sourceKind == PackageBehaviorSourceKind::Scene ? DraftSceneBehaviorEdit(*source.Value().text, targets)
-                                                                         : DraftPrefabBehaviorEdit(*source.Value().text, targets);
+                                                                          : DraftPrefabBehaviorEdit(*source.Value().text, targets);
         if (bytes.HasError())
             return Draft::Failure(bytes.ErrorValue());
         if (bytes.Value().size() > Platform::ProjectSourceReadLimits{}.maximumFileBytes)
@@ -1013,17 +1018,19 @@ namespace Horo::Application::Internal {
     /** @copydoc DescribePackageBehaviorMigration */
     Diagnostic DescribePackageBehaviorMigration(const PackageBehaviorMigrationTarget &target) {
         const auto &migration = target.migration;
-        auto message = migration.package.Value() + " [source sha256:" + target.sourceRevision + "]: " +
-                       migration.previous.Value() + " -> " + migration.candidate.Value() +
-                       " (object " + std::to_string(target.object) + ", attachment " + std::to_string(target.attachment.value) + ')';
-        return Diagnostic{DiagnosticCode{"packages.host.update_possible_behavior_rename"}, DiagnosticSeverity::Note,
-                          std::move(message), SourceLocation{"packages.host"}, target.assetPath};
+        auto message = migration.package.Value() + " [source sha256:" + target.sourceRevision + "]: " + migration.previous.Value() +
+                       " -> " + migration.candidate.Value() + " (object " + std::to_string(target.object) + ", attachment " +
+                       std::to_string(target.attachment.value) + ')';
+        return Diagnostic{DiagnosticCode{"packages.host.update_possible_behavior_rename"}, DiagnosticSeverity::Note, std::move(message),
+                          SourceLocation{"packages.host"}, target.assetPath};
     }
 
     /** @copydoc InspectPackageBehaviorMigrations */
-    Result<std::vector<PackageBehaviorMigrationTarget>> InspectPackageBehaviorMigrations(
-        const Assets::IAssetRegistrySource &assets, const Platform::IProjectReadFiles &files, Platform::ProjectReadContext context,
-        std::span<const PackageBehaviorMigration> claims, std::size_t diagnosticLimit) {
+    Result<std::vector<PackageBehaviorMigrationTarget>> InspectPackageBehaviorMigrations(const Assets::IAssetRegistrySource &assets,
+                                                                                         const Platform::IProjectReadFiles &files,
+                                                                                         Platform::ProjectReadContext context,
+                                                                                         std::span<const PackageBehaviorMigration> claims,
+                                                                                         std::size_t diagnosticLimit) {
         using Inspection = Result<std::vector<PackageBehaviorMigrationTarget>>;
         SavedReferenceOwners assertedOwners;
         std::map<Gameplay::BehaviorTypeId, const PackageBehaviorMigration *> targets;
@@ -1074,7 +1081,8 @@ namespace Horo::Application::Internal {
                 continue;
             }
             const auto &source = scan.behaviorSources.at(match.assetPath);
-            evidence.push_back({*target->second, source.asset, match.assetPath, source.revision, match.object, match.instance, source.kind});
+            evidence.push_back(
+                {*target->second, source.asset, match.assetPath, source.revision, match.object, match.instance, source.kind});
         }
         const bool completeInventory = inventory.status == Assets::AssetRegistryBuildStatus::Complete;
         if (completeInventory && !incompleteCode && !scan.failures.Incomplete())

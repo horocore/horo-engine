@@ -52,7 +52,8 @@ namespace Horo::XR {
             if (!BindingInternal::ValidNames(binding.action, binding.context) ||
                 (!schemas.empty() && schemas.back().id.Value() >= binding.action.Value()))
                 return Result<XRInputProjection>::Failure(
-                    MakeError(XRErrors::TrackingSnapshotInvalid, "XR bindings require bounded UTF-8 names and unique actions in canonical order."));
+                    MakeError(XRErrors::TrackingSnapshotInvalid,
+                              "XR bindings require bounded UTF-8 names and unique actions in canonical order."));
             if (binding.role >= XRTrackedDeviceRole::Count || ActionKind(binding.valueType) == XRTrackedActionKind::Count)
                 return Result<XRInputProjection>::Failure(MakeError(XRErrors::TrackingSnapshotInvalid));
             if (!BindingInternal::Controller(binding.role))

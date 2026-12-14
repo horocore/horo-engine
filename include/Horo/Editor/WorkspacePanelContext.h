@@ -19,7 +19,7 @@
 namespace Horo::Input {
     class InputContextToken;
     class InputRouter;
-}
+}  // namespace Horo::Input
 
 namespace Horo::Log {
     class IStructuredLogQuery;
@@ -85,7 +85,7 @@ namespace Horo::Editor {
     struct AgentSceneCountSnapshot final {
         std::uint64_t documentEpoch{};    /**< Changes when the workspace replaces the document. */
         std::uint64_t documentRevision{}; /**< Changes when the active authored document is edited. */
-        std::size_t count{};               /**< The only value disclosed to the approved tool. */
+        std::size_t count{};              /**< The only value disclosed to the approved tool. */
         friend bool operator==(const AgentSceneCountSnapshot &, const AgentSceneCountSnapshot &) = default;
     };
 
@@ -114,10 +114,10 @@ namespace Horo::Editor {
         std::weak_ptr<IXRSimulatorArtifacts>
             xrSimulatorArtifacts{};      /**< Same admitted project source/publication port, revoked before retirement. */
         XRSimulatorModel *xrSimulator{}; /**< Explicit application model; invalidated when panel detaches. */
-        PlatformServices::IPlatformDiagnostics *platformDiagnostics{};  /**< Host-owned owner-lane diagnostics capability. */
+        PlatformServices::IPlatformDiagnostics *platformDiagnostics{};              /**< Host-owned owner-lane diagnostics capability. */
         std::function<std::optional<AgentSceneCountSnapshot>()> sceneObjectCount{}; /**< Exact owner-lane authoring observation. */
-        std::string_view projectIdentity{};                             /**< Validated project identity borrowed during attachment. */
-        const std::filesystem::path *projectFileRoot{};                 /**< Exact native root borrowed during attachment. */
+        std::string_view projectIdentity{};             /**< Validated project identity borrowed during attachment. */
+        const std::filesystem::path *projectFileRoot{}; /**< Exact native root borrowed during attachment. */
         /** @brief Copies the already-open active Source document on the owner lane, leaving output unchanged on failure. */
         std::function<bool(SourceDocumentSnapshot &)> activeSourceSnapshot{};
         /** @brief Copies the current nonempty source selection and its exact snapshot on the owner lane. */

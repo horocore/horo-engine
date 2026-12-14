@@ -13,7 +13,10 @@ namespace Horo::Editor::Theme {
 
 namespace Horo::Editor::Ui {
     /** @brief Typography and border treatment for a dock tab strip. */
-    enum class DockTabStyle : std::uint8_t { Default, GlobalDock };
+    enum class DockTabStyle : std::uint8_t {
+        Default,
+        GlobalDock
+    };
 
     /**
      * @brief Draws a horizontal editor dock tab strip.
@@ -40,7 +43,10 @@ namespace Horo::Editor::Ui {
         ScopedGlobalDockRegion(std::span<const char *const> tabs, int activeTab, ImVec2 size, const Theme::Fonts &fonts);
 
         /** @brief Returns the index after handling this frame's tab input. */
-        [[nodiscard]] int ActiveTab() const noexcept { return activeTab_; }
+        [[nodiscard]] int ActiveTab() const noexcept {
+            return activeTab_;
+        }
+
         /** @brief Returns the screen position of the dock content cursor. */
         [[nodiscard]] ImVec2 ContentOrigin() const noexcept;
         /** @brief Returns the resolved width available to the active pane. */

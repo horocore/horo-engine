@@ -1,6 +1,6 @@
 #include "EditorViewportShaderRecipe.h"
-#include "ShaderHotReloadHost.h"
 #include "Horo/Foundation/OperationStore.h"
+#include "ShaderHotReloadHost.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>

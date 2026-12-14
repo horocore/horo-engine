@@ -437,12 +437,12 @@ namespace Horo::Prefab {
             const auto schemas = Schemas();
             const auto source = Source();
             const auto limits = Limits();
-            const auto property = PreparePrefabValueEdit(source, std::nullopt, {PrefabValueEditKind::Assign, Property(), 5.0},
-                                                         &schemas, limits);
+            const auto property =
+                PreparePrefabValueEdit(source, std::nullopt, {PrefabValueEditKind::Assign, Property(), 5.0}, &schemas, limits);
             REQUIRE(property.HasValue());
             const Math::Transform moved{.translation = {3, 0, 0}};
-            const auto both = PreparePrefabValueEdit(source, property.Value().rebased,
-                                                     {PrefabValueEditKind::Assign, Object(), moved}, &schemas, limits);
+            const auto both =
+                PreparePrefabValueEdit(source, property.Value().rebased, {PrefabValueEditKind::Assign, Object(), moved}, &schemas, limits);
             REQUIRE(both.HasValue());
             const auto original = SerializePrefabValueOverrides(both.Value().rebased, limits).Value();
             auto reordered = both.Value().rebased;
@@ -453,8 +453,8 @@ namespace Horo::Prefab {
             const auto reload = [&](const EffectivePrefabCandidate &candidate, const std::string &bytes) {
                 const auto parsed = ParsePrefabValueOverrides(bytes, limits);
                 REQUIRE(parsed.HasValue());
-                auto result = PreparePrefabValueEdit(candidate, parsed.Value(), {PrefabValueEditKind::Rebase, Object(), false},
-                                                     &schemas, limits);
+                auto result =
+                    PreparePrefabValueEdit(candidate, parsed.Value(), {PrefabValueEditKind::Rebase, Object(), false}, &schemas, limits);
                 REQUIRE(result.HasValue());
                 return std::move(result).Value();
             };

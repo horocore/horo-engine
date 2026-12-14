@@ -1,6 +1,5 @@
-#include "WorkspaceLiveCli.h"
-
 #include "Horo/Cli/CliErrors.h"
+#include "WorkspaceLiveCli.h"
 #include "WorkspaceLivePipe.h"
 #include "WorkspaceLiveProtocol.h"
 
@@ -52,8 +51,8 @@ namespace Horo::Application::Internal {
     TEST_CASE("Live workspace routes preserve the terminal's query and proposal contracts", "[workspace][cli]") {
         const auto commands = DescribeWorkspaceLiveCommands();
         using namespace Cli;
-        const auto registry = CliCommandRegistry::Create(commands, {.activeHost = CliHostKind::HoroEngine,
-                                                                    .supportedContractVersion = {1, 0, 0}});
+        const auto registry =
+            CliCommandRegistry::Create(commands, {.activeHost = CliHostKind::HoroEngine, .supportedContractVersion = {1, 0, 0}});
         REQUIRE(registry.HasValue());
         const auto *query = registry.Value().Find({{"workspace", "scene"}});
         const auto *proposal = registry.Value().Find({{"workspace", "propose"}});
@@ -77,8 +76,8 @@ namespace Horo::Application::Internal {
     }
 
     TEST_CASE("Live workspace dispatch rejects malformed proposal arguments before connecting", "[workspace][cli]") {
-        constexpr std::array<std::string_view, 7> arguments{"workspace", "propose", "--session", "local-session",
-                                                            "--arguments", "[]", "--output=json"};
+        constexpr std::array<std::string_view, 7> arguments{"workspace",   "propose", "--session",    "local-session",
+                                                            "--arguments", "[]",      "--output=json"};
         std::ostringstream output;
         std::ostringstream diagnostics;
         REQUIRE(RunWorkspaceLiveCli(arguments, output, diagnostics, false) == 2);
@@ -108,8 +107,9 @@ namespace Horo::Application::Internal {
         REQUIRE(listener.HasValue());
         auto pipe = std::move(listener).Value();
 
-        const std::array<std::string_view, 9> arguments{"workspace", propose ? "propose" : "scene", "--session", token,
-                                                       "--arguments", R"({"sequence":7})", "--timeout-ms", "3000", "--output=json"};
+        const std::array<std::string_view, 9> arguments{"workspace",    propose ? "propose" : "scene", "--session",    token,
+                                                        "--arguments",  R"({"sequence":7})",           "--timeout-ms", "3000",
+                                                        "--output=json"};
         std::ostringstream output;
         std::ostringstream diagnostics;
         auto server = std::async(std::launch::async, ReplyToWorkspace, std::ref(pipe), std::cref(reply));

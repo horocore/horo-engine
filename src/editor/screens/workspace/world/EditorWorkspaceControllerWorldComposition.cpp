@@ -1,11 +1,11 @@
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
-#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "Horo/Platform/ProjectReadFiles.h"
 #include "editor/document/WorldLayerIntent.h"
 #include "editor/project_model/EditorWorldSelection.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 
 #include <algorithm>
 #include <chrono>
@@ -74,7 +74,9 @@ namespace Horo::Editor {
             return;
         }
         auto &query = presentation.browserQuery;
-        if (query.layer && std::ranges::none_of(lease->document.layers, [&](const auto &layer) { return layer.id == *query.layer; }))
+        if (query.layer && std::ranges::none_of(lease->document.layers, [&](const auto &layer) {
+            return layer.id == *query.layer;
+        }))
             query.layer.reset();
         const auto browser = world.Browse(query, lease->fence);
         if (browser.HasValue()) {

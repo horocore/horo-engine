@@ -67,7 +67,11 @@ namespace {
         return Graph(HORO_TEST_GAME_MODULE_PATH, true, true, "fixture.gameplay", std::move(descriptor), std::move(files));
     }
 
-    enum class ImporterApproval { Unrestricted, Exact, WrongArchive };
+    enum class ImporterApproval {
+        Unrestricted,
+        Exact,
+        WrongArchive
+    };
 
     struct GameplayFixture final {
         Fixture base;
@@ -119,7 +123,8 @@ namespace {
                     const auto &archive = *graph->packages.front().archive;
                     const auto digest = importerApproval == ImporterApproval::Exact ? archive.Digest() : ComputeSha256({});
                     backend = std::make_shared<NativePackageModuleHost>(config, std::vector<NativePackageImporterBinding>{
-                        {enabled.package, "fixture.backend", digest, archive.PackageManifestDigest()}});
+                                                                                    {enabled.package, "fixture.backend", digest,
+                                                                                     archive.PackageManifestDigest()}});
                 }
                 config.moduleHosts.push_back(backend);
             }
@@ -362,12 +367,19 @@ TEST_CASE("Importer owner rejects a module from an archive outside its startup a
 TEST_CASE("Importer launcher options bind the exact archive and module", "[packages][decision-node][editor]") {
     using namespace Horo::Application::Internal;
     const auto identity = FormatSha256(ComputeSha256({}));
-    std::array<std::string, 9> args{"HoroEditor", "--gameplay-package-publisher-trust",
+    std::array<std::string, 9> args{"HoroEditor",
+                                    "--gameplay-package-publisher-trust",
                                     (std::filesystem::current_path() / "roots.json").string(),
-                                    "--approve-importer-package", "fixture.gameplay", "fixture.gameplay", "fixture.backend", identity,
+                                    "--approve-importer-package",
+                                    "fixture.gameplay",
+                                    "fixture.gameplay",
+                                    "fixture.backend",
+                                    identity,
                                     identity};
     std::array<char *, 9> argv{};
-    std::ranges::transform(args, argv.begin(), [](auto &text) { return text.data(); });
+    std::ranges::transform(args, argv.begin(), [](auto &text) {
+        return text.data();
+    });
     const auto parsed = ParseApprovedGameplayPackageArguments(argv);
     REQUIRE(parsed.HasValue());
     REQUIRE(parsed.Value());
@@ -461,8 +473,8 @@ namespace {
         const auto stage = AI::QueryStageId::Create(1).Value();
         const auto schema = AI::QueryResultSchemaId::Create(1).Value();
         const auto point = AI::CreateBuiltinLatticeQuery(query, stage, schema, "Local points", {.stepMillimeters = 25, .outerSteps = 1}, 9);
-        const auto perception = AI::CreateBuiltinPerceptionQuery(
-            query, stage, AI::QueryStageId::Create(2).Value(), schema, "Perceived actors", AI::QueryPerceptionMatch::Remembered, 4);
+        const auto perception = AI::CreateBuiltinPerceptionQuery(query, stage, AI::QueryStageId::Create(2).Value(), schema,
+                                                                 "Perceived actors", AI::QueryPerceptionMatch::Remembered, 4);
         REQUIRE(point.HasValue());
         REQUIRE(perception.HasValue());
         const auto writeQuery = [](const std::filesystem::path &path, const AI::EnvironmentQueryAsset &source) {
@@ -503,8 +515,8 @@ TEST_CASE("Signed offline Editor package selection publishes only exactly approv
         ArchiveMismatch,
         NativeSignatureMismatch
     };
-    const auto admission = GENERATE(Admission::Approved, Admission::ApprovedWithImporter, Admission::ArchiveMismatch,
-                                    Admission::NativeSignatureMismatch);
+    const auto admission =
+        GENERATE(Admission::Approved, Admission::ApprovedWithImporter, Admission::ArchiveMismatch, Admission::NativeSignatureMismatch);
     const bool withImporter = admission == Admission::ApprovedWithImporter;
     GameplayFixture fixture;
     Horo::Tests::Packages::TemporaryDirectory project{"editor package decisions"};
@@ -594,10 +606,14 @@ TEST_CASE("Signed offline Editor package selection publishes only exactly approv
     REQUIRE(prepared.HasValue());
     auto configuration = std::move(prepared).Value();
     auto created =
-        PackageProjectHost::Create({jobs, fixture.base.files, clock, wall, *configuration.execution,
+        PackageProjectHost::Create({jobs,
+                                    fixture.base.files,
+                                    clock,
+                                    wall,
+                                    *configuration.execution,
                                     {Platform::CreateNativeProjectReadFiles, Horo::Application::CreateProjectAssetRegistrySource}},
-                                   std::move(configuration.policy),
-                                   Duration::FromMilliseconds(60'000), nullptr, configuration.publishers.get());
+                                   std::move(configuration.policy), Duration::FromMilliseconds(60'000), nullptr,
+                                   configuration.publishers.get());
     REQUIRE(created.HasValue());
     const auto host = std::move(created).Value();
     CHECK(host->HasGameplayModuleOwner());
@@ -729,8 +745,9 @@ TEST_CASE("Signed offline Editor package selection publishes only exactly approv
         auto importerSidecar = imported;
         importerSidecar += ".horo";
         WriteFixtureSource(imported, "{}");
-        WriteFixtureSource(importerSidecar,
-                           R"({"schemaVersion":1,"assetId":"174ee050-f0a1-4351-89c4-04a5895bff82","assetType":"core.texture","importerPackageId":"fixture.gameplay"})");
+        WriteFixtureSource(
+            importerSidecar,
+            R"({"schemaVersion":1,"assetId":"174ee050-f0a1-4351-89c4-04a5895bff82","assetType":"core.texture","importerPackageId":"fixture.gameplay"})");
         const auto attempt = modal.Remove(generation.Value(), fixture.enabled.package, removalPlan.Value());
         REQUIRE(attempt.HasValue());
         const auto blocked = pump(attempt.Value());

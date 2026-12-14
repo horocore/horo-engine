@@ -7,8 +7,7 @@
 namespace Horo::Audio {
     namespace {
         /** @brief Retain the original error from a failed control admission stage. */
-        AudioProjectAdmission Reject(AudioProjectAdmission &report, const AudioProjectStatus status,
-                                     std::optional<Error> failure = {}) {
+        AudioProjectAdmission Reject(AudioProjectAdmission &report, const AudioProjectStatus status, std::optional<Error> failure = {}) {
             report.status = status;
             report.failure = std::move(failure);
             return std::move(report);
@@ -20,8 +19,12 @@ namespace Horo::Audio {
             profile.voice.requested = settings.spatializer;
             profile.voice.policy = settings.providerPolicy;
             profile.voice.required = settings.required;
-            profile.voice.conversion = {AudioResamplerStage::ClipToMix, AudioResamplerQuality::Linear, quality.sampleRate,
-                                        quality.sampleRate, 1, quality.period.maximumFrames};
+            profile.voice.conversion = {AudioResamplerStage::ClipToMix,
+                                        AudioResamplerQuality::Linear,
+                                        quality.sampleRate,
+                                        quality.sampleRate,
+                                        1,
+                                        quality.period.maximumFrames};
             profile.bankProfile = settings.bankProfile;
             profile.bankRevision = settings.bankRevision;
             profile.quality = quality.hrtf;
@@ -45,19 +48,24 @@ namespace Horo::Audio {
     }  // namespace
 
     /** @copydoc ResolveAudioProjectQuality */
-    AudioProjectQuality ResolveAudioProjectQuality(const AudioProjectQuality &base,
-                                                  const AudioProjectQualityOverride &overrides) noexcept {
-        return {overrides.sampleRate.value_or(base.sampleRate), overrides.period.value_or(base.period),
-                overrides.latency.value_or(base.latency), overrides.mixer.value_or(base.mixer),
-                overrides.hrtf.value_or(base.hrtf), overrides.maximumHrtfProducts.value_or(base.maximumHrtfProducts),
+    AudioProjectQuality ResolveAudioProjectQuality(const AudioProjectQuality &base, const AudioProjectQualityOverride &overrides) noexcept {
+        return {overrides.sampleRate.value_or(base.sampleRate),
+                overrides.period.value_or(base.period),
+                overrides.latency.value_or(base.latency),
+                overrides.mixer.value_or(base.mixer),
+                overrides.hrtf.value_or(base.hrtf),
+                overrides.maximumHrtfProducts.value_or(base.maximumHrtfProducts),
                 overrides.maximumCoefficientBytes.value_or(base.maximumCoefficientBytes)};
     }
 
     /** @copydoc MakeAudioProjectRequest */
     AudioDeviceFormatRequest MakeAudioProjectRequest(const AudioProjectSettings &settings, const AudioProjectQuality &quality,
-                                                    const std::optional<AudioDeviceId> localDevice) {
+                                                     const std::optional<AudioDeviceId> localDevice) {
         const AudioDeviceSelection selection = localDevice ? AudioDeviceSelection{*localDevice} : AudioDeviceSelection{settings.device};
-        return {selection, {quality.sampleRate, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo)}, {}, quality.period,
+        return {selection,
+                {quality.sampleRate, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo)},
+                {},
+                quality.period,
                 settings.nativeRate};
     }
 

@@ -103,7 +103,11 @@ namespace Horo::Audio {
     };
 
     /** @brief Freshness is relative to the most recent control publication, independent of the measured value. */
-    enum class AudioProfilerSampleState : std::uint8_t { Unavailable, Current, Stale };
+    enum class AudioProfilerSampleState : std::uint8_t {
+        Unavailable,
+        Current,
+        Stale
+    };
 
     /** @brief Last measurement. An absent sample must never be rendered as measured zero. */
     struct AudioProfilerReading final {
@@ -220,6 +224,7 @@ namespace Horo::Audio {
         std::array<MemoryCursor, MaximumAudioMetricMemorySources> memoryCursors_{};
         std::size_t memoryCursorCount_{};
         std::uint64_t highestMemorySourceGeneration_{};
+
         /** @brief One complete publication with observation flags separate from the stable OBS snapshot. */
         struct Publication final {
             AudioMetricSnapshot snapshot;
@@ -238,7 +243,7 @@ namespace Horo::Audio {
         static constexpr std::uint32_t Pending = 4;
         std::array<Publication, 3> publications_{};
         std::uint32_t writer_{1};
-        std::uint32_t lastWritten_{};   /**< Owner-only cursor for nonblocking control export. */
+        std::uint32_t lastWritten_{}; /**< Owner-only cursor for nonblocking control export. */
         mutable std::atomic<std::uint32_t> exchange_{2};
         mutable std::mutex readerMutex_;
         mutable std::uint32_t reader_{};

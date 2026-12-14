@@ -12,7 +12,7 @@
 namespace Horo {
     class DurableFileSystem;
     struct ModuleErrorDomainDescriptor;
-}
+}  // namespace Horo
 
 namespace Horo::Editor {
     /** @brief Describes existing project-mutation errors without acquiring locks or changing project state.

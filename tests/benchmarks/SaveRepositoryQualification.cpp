@@ -27,8 +27,11 @@ namespace {
     constexpr std::size_t Payload = 128;
     constexpr std::size_t LoseEvery = 8;
     constexpr std::size_t RecordCount = Waves * Batch;
-    constexpr SaveRepositoryLimits Limits{.operations = 4, .records = RecordCount, .payloadBytes = RecordCount * Payload,
-                                          .receipts = Waves + 1, .batchRecords = Batch};
+    constexpr SaveRepositoryLimits Limits{.operations = 4,
+                                          .records = RecordCount,
+                                          .payloadBytes = RecordCount * Payload,
+                                          .receipts = Waves + 1,
+                                          .batchRecords = Batch};
 
     /** @brief Fail qualification on a contract violation, independent of the timing samples. */
     void Check(bool condition, const char *reason) {
@@ -60,7 +63,8 @@ namespace {
 
     /** @brief Generate the schema and fixed-width canonical payload for one logical world record. */
     SaveRepositoryRecord Row(std::size_t ordinal) {
-        return {{SaveRepositoryKind::World, Id<SaveRecordId>(ordinal)}, Require(SaveSchemaVersion::Create(1)),
+        return {{SaveRepositoryKind::World, Id<SaveRecordId>(ordinal)},
+                Require(SaveSchemaVersion::Create(1)),
                 std::vector<std::byte>(Payload, static_cast<std::byte>(ordinal % 251))};
     }
 
@@ -88,8 +92,7 @@ namespace {
         std::size_t seen{};
         do {
             const auto page = Run(store, head, query);
-            Check(page.status == Status::Page && page.head == head && !page.records.empty() &&
-                      page.records.size() <= query.maximumRecords,
+            Check(page.status == Status::Page && page.head == head && !page.records.empty() && page.records.size() <= query.maximumRecords,
                   "inconsistent page");
             for (const auto &row : page.records) {
                 Check(++seen <= count, "duplicate row");
@@ -223,7 +226,7 @@ namespace {
     /** @brief Time the complete ingestion workload, including recovery scans. Verify capacity and shutdown separately. */
     void Qualify() {
         const SaveRepositoryScope scope{Id<ProductStorageId>(1), Id<EnvironmentStorageId>(2), Id<ServerStorageOwnerId>(3),
-                                        Id<SaveWorldId>(4), Id<SavePartitionId>(5), Id<SaveTimelineId>(6)};
+                                        Id<SaveWorldId>(4),      Id<SavePartitionId>(5),      Id<SaveTimelineId>(6)};
         auto store = Require(CreateMemorySaveRepository(scope, Limits));
         Check(store->Health().capability == SaveRepositoryCapability::Volatile, "unexpected persistence guarantee");
         const auto initialRevision = store->Health().head.revision;
@@ -253,11 +256,10 @@ namespace {
                   << " wave_p50_ns=" << metrics.latency[(Waves - 1) / 2] << " wave_p95_ns=" << metrics.latency[(Waves * 95 - 1) / 100]
                   << " payload_bytes=" << health.payloadBytes << " record_descriptor_bytes=" << RecordCount * sizeof(SaveRepositoryRecord)
                   << " queue_peak=" << metrics.queuePeak << " wave_retries=" << Waves << " wave_conflicts=" << Waves
-                  << " wave_cancelled=" << Waves
-                  << " lost_ack_every=" << LoseEvery << " handoffs=" << metrics.recoveries
+                  << " wave_cancelled=" << Waves << " lost_ack_every=" << LoseEvery << " handoffs=" << metrics.recoveries
                   << " recovery_peak_ns=" << metrics.recoveryPeak << " recovered_revision=" << metrics.recoveredRevision
-                  << " lost_revisions=" << (initialRevision + Waves - metrics.recoveredRevision)
-                  << " receipts=" << health.retainedReceipts << " fresh_instance=unknown_mutation\n";
+                  << " lost_revisions=" << (initialRevision + Waves - metrics.recoveredRevision) << " receipts=" << health.retainedReceipts
+                  << " fresh_instance=unknown_mutation\n";
     }
 }  // namespace
 

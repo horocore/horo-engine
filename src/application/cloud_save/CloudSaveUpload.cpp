@@ -1,4 +1,5 @@
 #include "Horo/Application/CloudSaveUpload.h"
+
 #include "Horo/Application/CloudSaveTransport.h"
 
 #include <algorithm>
@@ -6,11 +7,11 @@
 
 namespace Horo::Application {
     /** @copydoc StageCloudSaveUpload */
-    Result<StagedCloudSaveUpload> StageCloudSaveUpload(
-        Runtime::SaveSlotLifecycle &lifecycle, const CloudSaveMutationJournal &journal,
-        const Runtime::SaveSlotLifecycleTarget &target, const Runtime::SaveCloudMutationId mutation,
-        std::optional<PlatformServices::ProviderObjectRevision> expectedRevision, const std::size_t maximumBytes,
-        const CancellationToken &cancellation) {
+    Result<StagedCloudSaveUpload> StageCloudSaveUpload(Runtime::SaveSlotLifecycle &lifecycle, const CloudSaveMutationJournal &journal,
+                                                       const Runtime::SaveSlotLifecycleTarget &target,
+                                                       const Runtime::SaveCloudMutationId mutation,
+                                                       std::optional<PlatformServices::ProviderObjectRevision> expectedRevision,
+                                                       const std::size_t maximumBytes, const CancellationToken &cancellation) {
         using Response = Result<StagedCloudSaveUpload>;
         if (!journal.MatchesAccess(target.address.namespaceAccess))
             return Response::Failure(MakeError(Runtime::SaveErrors::NamespaceStale));
@@ -44,9 +45,9 @@ namespace Horo::Application {
 
     /** @copydoc CloudSaveTransport::PublishUploadEvidence */
     Result<void> CloudSaveTransport::PublishUploadEvidence(Runtime::SaveSlotLifecycle &lifecycle,
-                                                               const Runtime::SaveNamespaceAccessRequest &access,
-                                                               const CloudSaveDurableMutation &mutation,
-                                                               const PlatformServices::CloudMutationResult &completion) const {
+                                                           const Runtime::SaveNamespaceAccessRequest &access,
+                                                           const CloudSaveDurableMutation &mutation,
+                                                           const PlatformServices::CloudMutationResult &completion) const {
         if (!OwnsAccess(access))
             return Result<void>::Failure(MakeError(Runtime::SaveErrors::NamespaceStale));
         const auto current = lifecycle.ReadCloudRevision(access, scope_);
@@ -57,4 +58,4 @@ namespace Horo::Application {
             return Result<void>::Failure(candidate.ErrorValue());
         return lifecycle.PublishCloudRevision(access, current.Value(), candidate.Value());
     }
-}
+}  // namespace Horo::Application

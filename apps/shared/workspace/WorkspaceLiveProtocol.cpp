@@ -16,13 +16,10 @@ namespace Horo::Application::Internal {
         Json ParsePacket(const std::string_view packet) {
             constexpr int MaximumDepth = 8;
             bool bounded = true;
-            auto parsed = Json::parse(
-                packet,
-                [&bounded](const int depth, Json::parse_event_t, Json &) {
-                    bounded &= depth <= MaximumDepth;
-                    return bounded;
-                },
-                false);
+            auto parsed = Json::parse(packet, [&bounded](const int depth, Json::parse_event_t, Json &) {
+                bounded &= depth <= MaximumDepth;
+                return bounded;
+            }, false);
             return bounded ? std::move(parsed) : Json(Json::value_t::discarded);
         }
     }  // namespace

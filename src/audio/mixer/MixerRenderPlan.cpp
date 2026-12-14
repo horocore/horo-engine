@@ -180,7 +180,9 @@ namespace Horo::Audio::MixerDetail {
 
         /** @brief Clear all retained signal/history after a fault, leaving the complete generation owned. */
         void ResetAfterFault(MixerRenderPlan::State &s) noexcept {
-            const auto reset = [](Delay &delay) noexcept { delay.cursor = delay.primed = 0; };
+            const auto reset = [](Delay &delay) noexcept {
+                delay.cursor = delay.primed = 0;
+            };
             for (auto &route : s.routeState)
                 reset(route.compensation);
             for (BusState &bus : s.processing) {

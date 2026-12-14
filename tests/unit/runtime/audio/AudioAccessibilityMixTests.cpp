@@ -1,6 +1,5 @@
-#include "MixerTestFixture.h"
-
 #include "Horo/Audio/AudioAccessibilityMix.h"
+#include "MixerTestFixture.h"
 
 using namespace Horo::Tests::MixerFixture;
 
@@ -9,8 +8,12 @@ namespace {
     AudioAccessibilityRouting Routing() {
         std::array<std::uint8_t, 16> identity{};
         identity[0] = 9;
-        return {Assets::AssetId::FromBytes(identity), IdOf<AudioBusId>(2), IdOf<AudioBusId>(3), IdOf<AudioBusId>(5),
-                IdOf<AudioBusId>(1), IdOf<AudioEffectId>(6)};
+        return {Assets::AssetId::FromBytes(identity),
+                IdOf<AudioBusId>(2),
+                IdOf<AudioBusId>(3),
+                IdOf<AudioBusId>(5),
+                IdOf<AudioBusId>(1),
+                IdOf<AudioEffectId>(6)};
     }
 }  // namespace
 

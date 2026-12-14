@@ -106,7 +106,7 @@ namespace Horo::Editor {
 
     /** @copydoc DrawWorkspaceProjectToolbar */
     WorkspaceToolbarAction DrawWorkspaceProjectToolbar(const ImVec2 &position, const ImVec2 &size, const WorkspaceToolbarFrame &frame,
-                                                        const ILocalizationService &localization, const Theme::Fonts &fonts) {
+                                                       const ILocalizationService &localization, const Theme::Fonts &fonts) {
         const float padding = Ui::ScaledLayoutValue(12);
         ImGui::SetNextWindowPos(position);
         ImGui::SetNextWindowSize(size);

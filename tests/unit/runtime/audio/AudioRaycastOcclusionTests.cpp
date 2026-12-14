@@ -99,7 +99,9 @@ namespace Horo::Audio {
             CHECK(room.control.QueryPhysics(room.wall) == Status::ProviderUnavailable);
             room.wall.open = true;
             Status wrongThread{};
-            std::thread render([&] { wrongThread = room.control.QueryPhysics(room.wall); });
+            std::thread render([&] {
+                wrongThread = room.control.QueryPhysics(room.wall);
+            });
             render.join();
             CHECK(wrongThread == Status::ModeMismatch);
             CHECK(room.wall.calls == 0);
@@ -152,8 +154,7 @@ namespace Horo::Audio {
             CHECK(room.Read().gain == 1);
         }
 
-        TEST_CASE("Occlusion holds through the configured value age and retargets from current gain",
-                  "[audio][acoustic][raycast]") {
+        TEST_CASE("Occlusion holds through the configured value age and retargets from current gain", "[audio][acoustic][raycast]") {
             Room room;
             std::array candidates{room.Source(1, 3)};
             room.Tick(1, candidates);
@@ -173,8 +174,7 @@ namespace Horo::Audio {
             CHECK(room.Read().remainingUpdates == 1);
         }
 
-        TEST_CASE("Skipped updates and repeated clear targets respect the shorter neutral recovery bound",
-                  "[audio][acoustic][raycast]") {
+        TEST_CASE("Skipped updates and repeated clear targets respect the shorter neutral recovery bound", "[audio][acoustic][raycast]") {
             Room room;
             std::array candidates{room.Source(1, 3)};
             room.Tick(1, candidates);

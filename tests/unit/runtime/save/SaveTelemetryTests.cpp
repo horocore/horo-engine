@@ -25,8 +25,8 @@
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
-#include <windows.h>
 #include <io.h>
+#include <windows.h>
 #else
 #include <csignal>
 #include <unistd.h>
@@ -61,8 +61,8 @@ namespace {
 
     /** @brief Starts the host with the Save export policy used by the product entry points. */
     std::unique_ptr<Application::HostObservabilitySession> StartSaveHost(const std::filesystem::path &directory,
-                                                                        const bool includeSave = true,
-                                                                        const bool captureProcessFaults = false) {
+                                                                         const bool includeSave = true,
+                                                                         const bool captureProcessFaults = false) {
         return Application::HostObservabilitySession::Start(
             {.logging = {.logDirectory = directory,
                          .baseName = "save",
@@ -107,14 +107,13 @@ namespace {
     }
 
     /** @brief Retries a fixture record when the bounded telemetry queue is momentarily contended. */
-    bool PublishLog(const std::string_view category, const std::string_view message,
-                    const std::vector<Telemetry::Field> &fields = {}) {
+    bool PublishLog(const std::string_view category, const std::string_view message, const std::vector<Telemetry::Field> &fields = {}) {
         for (std::size_t attempt = 0; attempt < 1000; ++attempt) {
             if (Telemetry::Runtime::EmitRecord({.subsystem = std::string{category},
-                                               .payload = Telemetry::LogRecord{.severity = Log::Level::Error,
-                                                                               .category = std::string{category},
-                                                                               .message = std::string{message},
-                                                                               .fields = fields}}))
+                                                .payload = Telemetry::LogRecord{.severity = Log::Level::Error,
+                                                                                .category = std::string{category},
+                                                                                .message = std::string{message},
+                                                                                .fields = fields}}))
                 return true;
             std::this_thread::yield();
         }
@@ -436,7 +435,9 @@ TEST_CASE("Save diagnostics across an interrupted host and restart", "[.][save-o
 #elif defined(__linux__) || defined(__APPLE__)
     if (phase == "custom") {
         struct sigaction handler{};
-        handler.sa_handler = +[](int) { std::_Exit(75); };
+        handler.sa_handler = +[](int) {
+            std::_Exit(75);
+        };
         sigemptyset(&handler.sa_mask);
         REQUIRE(sigaction(SIGBUS, &handler, nullptr) == 0);
     }
@@ -655,8 +656,8 @@ TEST_CASE("Support bundles withhold forwarded Save errors from real structured l
     REQUIRE(bundled.HasValue());
     const auto source = Read(session.directory / "save.jsonl");
     const auto archive = Read(bundled.Value().outputPath);
-    for (const std::string_view value : {"private-forwarded-save-domain", "private-player-display", "private-forwarded-save-code",
-                                        "56740092811"}) {
+    for (const std::string_view value :
+         {"private-forwarded-save-domain", "private-player-display", "private-forwarded-save-code", "56740092811"}) {
         REQUIRE(source.find(value) != std::string::npos);
         CHECK(archive.find(value) == std::string::npos);
     }
@@ -680,12 +681,16 @@ TEST_CASE("Support bundles withhold unclassified scalar values alongside private
     {
         std::ofstream output{input, std::ios::binary};
         SECTION("Crash archive with unclassified object and array entries") {
-            output << '[' << wrapper << ',' << mixed << ',' << numericWrapper << ',' << numericArray << ',' << booleanWrapper << ','
-                   << safe << ']';
+            output << '[' << wrapper << ',' << mixed << ',' << numericWrapper << ',' << numericArray << ',' << booleanWrapper << ',' << safe
+                   << ']';
         }
         SECTION("Crash JSONL with independent unclassified records") {
             entry.replace_extension(".jsonl");
-            output << wrapper << '\n' << mixed << '\n' << numericWrapper << '\n' << numericArray << '\n' << booleanWrapper << '\n'
+            output << wrapper << '\n'
+                   << mixed << '\n'
+                   << numericWrapper << '\n'
+                   << numericArray << '\n'
+                   << booleanWrapper << '\n'
                    << safe << '\n';
         }
         REQUIRE(output.good());
@@ -735,12 +740,12 @@ TEST_CASE("Support bundles discard keys used to index withheld Save diagnostics"
          .crashMetadata = Application::HostDiagnosticFile{.sourcePath = input, .archivePath = entry}});
     REQUIRE(bundled.HasValue());
     const auto archive = Read(bundled.Value().outputPath);
-    for (const std::string_view withheld : {"private-direct-slot-key", "private-nested-player-key", "private-array-slot-key",
-                                           "private-mixed-slot-key", "private-token-group", "private-credential-copy",
-                                           "private-save-detail"})
+    for (const std::string_view withheld :
+         {"private-direct-slot-key", "private-nested-player-key", "private-array-slot-key", "private-mixed-slot-key", "private-token-group",
+          "private-credential-copy", "private-save-detail"})
         CHECK(archive.find(withheld) == std::string::npos);
-    for (const std::string_view withheld : {"private-player", "hidden-save-slot", "private-path-indexed-payload",
-                                           "private-profile", "pending-save-slot", "private-windows-indexed-payload"})
+    for (const std::string_view withheld : {"private-player", "hidden-save-slot", "private-path-indexed-payload", "private-profile",
+                                            "pending-save-slot", "private-windows-indexed-payload"})
         CHECK(archive.find(withheld) == std::string::npos);
     CHECK(archive.find("safe-first") < archive.find("safe-second"));
     CHECK(archive.find("safe-second") != std::string::npos);
@@ -809,14 +814,14 @@ TEST_CASE("Support bundles withhold complete local paths from crash text and rec
          .crashMetadata = Application::HostDiagnosticFile{.sourcePath = input, .archivePath = entry}});
     REQUIRE(bundled.HasValue());
     const auto archive = Read(bundled.Value().outputPath);
-    for (const std::string_view withheld : {"Private Player", "Player/private-slot", "Another Player", "compact-slot", "Profile",
-                                           "secret-slot", "Other%20Player", "local-slot", "private-uri-key", "private-indexed-row",
-                                           "private-compact-key", "private-compact-indexed-row", "private-server", "private-share",
-                                           "private-network-indexed-row"})
+    for (const std::string_view withheld :
+         {"Private Player", "Player/private-slot", "Another Player", "compact-slot", "Profile", "secret-slot", "Other%20Player",
+          "local-slot", "private-uri-key", "private-indexed-row", "private-compact-key", "private-compact-indexed-row", "private-server",
+          "private-share", "private-network-indexed-row"})
         CHECK(archive.find(withheld) == std::string::npos);
-    for (const std::string_view retained : {"posix-diagnostic", "compact-diagnostic", "share-diagnostic", "windows-diagnostic",
-                                           "uri-diagnostic", "https://example.invalid/diagnostics", "resource://diagnostics/public",
-                                           "[REDACTED_PATH]"})
+    for (const std::string_view retained :
+         {"posix-diagnostic", "compact-diagnostic", "share-diagnostic", "windows-diagnostic", "uri-diagnostic",
+          "https://example.invalid/diagnostics", "resource://diagnostics/public", "[REDACTED_PATH]"})
         CHECK(archive.find(retained) != std::string::npos);
 }
 

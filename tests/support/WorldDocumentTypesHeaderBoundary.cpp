@@ -3,7 +3,7 @@
 namespace Horo::WorldStreaming {
     class WorldCellQuantizationPolicy;
     class WorldPartitionDescriptor;
-}
+}  // namespace Horo::WorldStreaming
 
 namespace {
     template <typename T>

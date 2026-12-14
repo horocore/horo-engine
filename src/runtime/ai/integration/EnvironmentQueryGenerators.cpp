@@ -926,7 +926,7 @@ namespace Horo::AI {
 
     /** @copydoc ReadBuiltinNavigationSurface */
     Result<QueryNavigationSurfaceSettings> ReadBuiltinNavigationSurface(const EnvironmentQueryPlan &plan,
-                                                                         const QuerySchemaRegistry &registry) {
+                                                                        const QuerySchemaRegistry &registry) {
         return Detail::PointQuery::ReadNavigationSurface(plan, registry);
     }
 

@@ -4,5 +4,9 @@
 
 namespace Horo::Editor {
     /** @brief Document action selected by the application's shortcut priority. */
-    enum class WorkspaceHistoryShortcut { Save, Redo, Undo };
+    enum class WorkspaceHistoryShortcut {
+        Save,
+        Redo,
+        Undo
+    };
 }  // namespace Horo::Editor

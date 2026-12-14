@@ -46,8 +46,8 @@ namespace Horo::Runtime {
             auto manifest = archive.Manifest();
             manifest.canonicalState = ComputeCanonicalStateHash(data);
             const std::array chunks{PreservedSaveChunk{chunk, data}};
-            const auto written = Checked(SaveArchiveContainerWriter::Write(archive.Header(), manifest, chunks,
-                                                                            archive.Preamble().archiveFormatVersion));
+            const auto written =
+                Checked(SaveArchiveContainerWriter::Write(archive.Header(), manifest, chunks, archive.Preamble().archiveFormatVersion));
             return {written.Bytes().begin(), written.Bytes().end()};
         }
 
@@ -69,24 +69,30 @@ namespace Horo::Runtime {
 
             /** @brief Bind immutable entries under this device's own journal root. */
             Application::CloudSaveMutationJournal Journal(Application::CloudSaveTransport &transport) const {
-                return Checked(Application::CloudSaveMutationJournal::Bind(
-                    Checked(Platform::CreateNativeImmutableFileStorage(files.Path(), "journal")), transport));
+                return Checked(Application::CloudSaveMutationJournal::Bind(Checked(Platform::CreateNativeImmutableFileStorage(files.Path(),
+                                                                                                                              "journal")),
+                                                                           transport));
             }
 
             /** @brief Enqueue without write capability, then discard the entire session before reconnecting. */
             void Offline() {
                 const auto session = Cloud::Session();
                 auto backend = std::make_shared<Cloud::NullPlatformServicesBackend>(session.ProviderGeneration());
-                auto frontend = Checked(Cloud::PlatformServicesFrontend::Create(
-                    backend, Checked(Cloud::ActivatePlatformServicesBackend(*backend, {})), session));
+                auto frontend =
+                    Checked(Cloud::PlatformServicesFrontend::Create(backend, Checked(Cloud::ActivatePlatformServicesBackend(*backend, {})),
+                                                                    session));
                 auto transport = Checked(Application::CloudSaveTransport::Create(frontend, scope, *session.Subject(), local.Access()));
                 const auto journal = Journal(transport);
                 auto queue = Checked(Queue::Open(disk, files.Path() / "queue", journal, 1));
                 const auto exported = Checked(local.owner->ExportVerified(local.Target(10), original.size()));
                 const auto &row = exported.entry.publication;
-                const Application::CloudSaveMutationIntent intent{
-                    .mutation = mutation, .slot = row.slot, .generation = row.generation, .parent = exported.parent,
-                    .archive = row.archiveContent, .upload = Application::CloudSaveUploadEvidence{ComputeSha256(original), original.size()}};
+                const Application::CloudSaveMutationIntent intent{.mutation = mutation,
+                                                                  .slot = row.slot,
+                                                                  .generation = row.generation,
+                                                                  .parent = exported.parent,
+                                                                  .archive = row.archiveContent,
+                                                                  .upload = Application::CloudSaveUploadEvidence{ComputeSha256(original),
+                                                                                                                 original.size()}};
                 REQUIRE(Checked(queue.Enqueue(*local.owner, local.Access(), intent, 10, 5000, 2)).state == State::Pending);
                 Cloud::RequireError(queue.Begin(*local.owner, local.Access(), mutation, 11), Cloud::FrontendErrors::NullProvider);
                 CHECK(queue.Records().front().attempts == 0);
@@ -106,7 +112,8 @@ namespace Horo::Runtime {
 
             Connection(Device &source, std::uint64_t generation, std::size_t limit)
                 : device(source), session(Cloud::Session({7}, {generation})), frontend(Open(limit)),
-                  transport(Checked(Application::CloudSaveTransport::Create(frontend, device.scope, *session.Subject(), device.local.Access()))),
+                  transport(
+                      Checked(Application::CloudSaveTransport::Create(frontend, device.scope, *session.Subject(), device.local.Access()))),
                   journal(device.Journal(transport)), queue(Checked(Queue::Open(device.disk, device.files.Path() / "queue", journal, 1))) {}
 
             /** @brief Advertise a single bounded conditional object, with a genuine frontend and request store. */
@@ -127,8 +134,8 @@ namespace Horo::Runtime {
                 const auto &handle = probe.Request().Handle();
                 REQUIRE(backend->requests.MarkRunning(handle).HasValue());
                 REQUIRE(backend->requests.CompleteFailure(handle, MakeError(Cloud::CloudObjectErrors::NotFound)).HasValue());
-                auto recovered = Checked(transport.ReconcileUpload(*device.local.owner, device.local.Access(), probe,
-                                                                    Checked(backend->requests.Query(handle))));
+                auto recovered = Checked(
+                    transport.ReconcileUpload(*device.local.owner, device.local.Access(), probe, Checked(backend->requests.Query(handle))));
                 REQUIRE(recovered.retry);
                 REQUIRE(recovered.retry->mutation.Intent() == attempt.mutation.Intent());
                 REQUIRE(std::ranges::equal(recovered.retry->bytes.Bytes(), device.original));
@@ -137,8 +144,8 @@ namespace Horo::Runtime {
 
             /** @brief Observe the one immutable winning object in the requesting subject's own session. */
             Cloud::PlatformRequestSnapshot<Cloud::CloudBlobReadResult> Read(
-                const Application::CloudSaveRequest<Cloud::CloudBlobReadResult> &request,
-                const Cloud::CloudBlobWriteRequest &winner, bool corrupt = false) {
+                const Application::CloudSaveRequest<Cloud::CloudBlobReadResult> &request, const Cloud::CloudBlobWriteRequest &winner,
+                bool corrupt = false) {
                 REQUIRE(backend->lastCloudRead);
                 REQUIRE(backend->lastCloudRead->key == winner.key);
                 REQUIRE(backend->lastCloudRead->maximumBytes >= winner.bytes.Bytes().size());
@@ -152,8 +159,10 @@ namespace Horo::Runtime {
                 const auto subject = *session.Subject();
                 const auto head = *Cloud::TestSupport::CloudCommit(winner).committedObject;
                 REQUIRE(backend->requests.MarkRunning(handle).HasValue());
-                REQUIRE(backend->requests.CompleteSuccess(handle.Id(), handle.Generation(),
-                            Cloud::CloudBlobReadResult{subject, subject.SessionGeneration(), head, std::move(bytes)}).HasValue());
+                REQUIRE(backend->requests
+                            .CompleteSuccess(handle.Id(), handle.Generation(),
+                                             Cloud::CloudBlobReadResult{subject, subject.SessionGeneration(), head, std::move(bytes)})
+                            .HasValue());
                 return Checked(backend->requests.Query(handle));
             }
         };
@@ -165,8 +174,8 @@ namespace Horo::Runtime {
             Application::CloudSaveRequest<Cloud::CloudMutationResult> request;
 
             explicit Pending(Connection &connection)
-                : link(connection), attempt(Checked(link.queue.Begin(*link.device.local.owner, link.device.local.Access(),
-                                                                    link.device.mutation, 20))),
+                : link(connection),
+                  attempt(Checked(link.queue.Begin(*link.device.local.owner, link.device.local.Access(), link.device.mutation, 20))),
                   request(Checked(link.transport.DispatchMutation(2, attempt.mutation, link.Prepare(attempt).bytes))) {
                 REQUIRE(link.backend->lastCloudWrite);
                 REQUIRE(std::holds_alternative<Cloud::CloudCreateIfAbsent>(link.backend->lastCloudWrite->precondition));
@@ -182,8 +191,8 @@ namespace Horo::Runtime {
                 else
                     REQUIRE(store.CompleteFailure(handle, MakeError(Cloud::CloudObjectErrors::PreconditionFailed)).HasValue());
                 auto &local = link.device.local;
-                Cloud::RequireError(link.transport.PublishUploadConfirmation(*local.owner, local.Access(), attempt.mutation,
-                                                                              request, Checked(store.Query(handle))),
+                Cloud::RequireError(link.transport.PublishUploadConfirmation(*local.owner, local.Access(), attempt.mutation, request,
+                                                                             Checked(store.Query(handle))),
                                     committed ? Cloud::RequestErrors::TimedOut : Cloud::CloudObjectErrors::PreconditionFailed);
                 const auto outcome = committed ? Outcome::Unknown : Outcome::PermanentFailure;
                 const auto result = Checked(link.queue.Resolve(local.Access(), attempt, 21, outcome));
@@ -242,8 +251,8 @@ namespace Horo::Runtime {
             Connection owner(device, 8, limit);
             auto scope = device.scope;
             scope.account = Id<SaveCloudAccountId>(33);
-            const auto session = Cloud::Session({7}, {9}, Cloud::PlatformSessionPhase::Active,
-                                                Cloud::PlatformSessionAccessState::Granted, std::byte{33});
+            const auto session =
+                Cloud::Session({7}, {9}, Cloud::PlatformSessionPhase::Active, Cloud::PlatformSessionAccessState::Granted, std::byte{33});
             auto other = Checked(Cloud::PlatformServicesFrontend::Create(owner.backend, owner.backend->snapshot, session));
             auto transport = Checked(Application::CloudSaveTransport::Create(other, scope, *session.Subject(), device.local.Access()));
             const auto journal = device.Journal(transport);

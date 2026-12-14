@@ -43,12 +43,11 @@ namespace Horo::Application::Internal {
         const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
         const auto path =
             (std::filesystem::temp_directory_path() / ("horo-unadmitted-prefab-" + std::to_string(suffix))).generic_u8string();
-        const CliCommandRequest request{.options = {{.name = "project",
-                                                     .values = {{.value = CliPathValue{std::string{path.begin(), path.end()}},
-                                                                 .source = CliValueSource::Configuration}}},
-                                                    {.name = "target",
-                                                     .values = {
-                                                         {.value = std::string{"headless-null"}, .source = CliValueSource::Invocation}}}}};
+        const CliCommandRequest request{
+            .options = {{.name = "project",
+                         .values = {{.value = CliPathValue{std::string{path.begin(), path.end()}},
+                                     .source = CliValueSource::Configuration}}},
+                        {.name = "target", .values = {{.value = std::string{"headless-null"}, .source = CliValueSource::Invocation}}}}};
         const auto outcome = DispatchPrefab(MakePrefabCookCommandAdapter(), request);
         REQUIRE(outcome.Outcome().HasError());
         CHECK(outcome.Outcome().ErrorValue().code.Value() == CliErrors::ParseFailed.code.Value());

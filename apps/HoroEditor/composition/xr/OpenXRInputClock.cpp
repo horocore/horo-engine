@@ -6,6 +6,7 @@
 
 namespace Horo::Application::Internal {
     using XR::OpenXRInternal::SampleOpenXRPlatformTime;
+
     namespace {
         /** @brief Clears only the synchronous native-call reservation, including exception/reentry failure paths. */
         struct ReadScope final {

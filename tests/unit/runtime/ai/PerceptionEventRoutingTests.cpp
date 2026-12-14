@@ -307,9 +307,11 @@ namespace Horo::AI {
             Result<void> Startup(const CancellationToken &) override {
                 return Result<void>::Success();
             }
+
             Result<void> OnPhase(Runtime::RuntimePhase, const Runtime::FrameContext &) override {
                 return Result<void>::Success();
             }
+
             Result<void> OnFixedUpdate(const Runtime::FixedStepContext &context) override {
                 if (context.simulationTick < stageAt)
                     return Result<void>::Success();
@@ -319,18 +321,22 @@ namespace Horo::AI {
                 premature = publisher_.Commit(attempted);
                 return result;
             }
+
             Result<void> PrepareFixedCommit(const Runtime::FixedStepContext &) override {
                 return reject ? Result<void>::Failure(MakeError(AIErrors::PerceptionEventInvalid)) : Result<void>::Success();
             }
+
             void CommitFixedUpdate(const Runtime::FixedStepContext &context) noexcept override {
                 if (context.simulationTick < stageAt)
                     return;
                 committed = publisher_.Commit(context.dispatchEvidence);
                 duplicate = publisher_.Commit(context.dispatchEvidence);
             }
+
             void AbortFixedUpdate(const Runtime::FixedStepContext &context) noexcept override {
                 publisher_.Abort(context.dispatchEvidence);
             }
+
             void Shutdown() noexcept override {}
 
             Runtime::RuntimeDispatchEvidence attempted;
@@ -372,12 +378,15 @@ namespace Horo::AI {
                                                              std::get<HearingPerceptionEvent>(sound.delivery.event), sound.filter};
             std::array<Gameplay::GameplayHearingDelivery, PerceptionEventSource::MaximumDeliveries + 1> proposals;
             proposals.fill(proposal);
+
             struct TestClock final : Clock {
                 Duration now{};
+
                 Duration MonotonicNow() const override {
                     return now;
                 }
             } clock;
+
             const auto quantum = Duration::FromMilliseconds(10);
             auto created = Runtime::FrameScheduler::Create(clock, {.fixedStep = quantum});
             REQUIRE(created.HasValue());
@@ -545,10 +554,12 @@ namespace Horo::AI {
                 return Result<std::vector<AiScenePerceptionPosition>>::Success(
                     {{listener, {}}, {source, soundPosition}, {independentSource, independentPosition}});
             };
-            const AiScenePerceptionExecution execution{
-                .generation = generation, .memory = {.listenerMaximumEntries = 1}, .visibleLayers = 1, .workUnitsPerTick = 1};
+            const AiScenePerceptionExecution execution{.generation = generation,
+                                                       .memory = {.listenerMaximumEntries = 1},
+                                                       .visibleLayers = 1,
+                                                       .workUnitsPerTick = 1};
             AiSceneActivationParticipant participant{runtime, std::span{&controller, 1},
-                                                      AiScenePerceptionActivationInput{spatial, {}, positions, execution}};
+                                                     AiScenePerceptionActivationInput{spatial, {}, positions, execution}};
             auto activation = participant.Prepare(definition, view);
             REQUIRE(activation.HasValue());
             REQUIRE(activation.Value()->ValidatePublication().HasValue());
@@ -568,12 +579,16 @@ namespace Horo::AI {
             write({durableKey, durableValue});
             const auto canonicalBefore = runtime.CaptureCanonicalState(view);
             REQUIRE(canonicalBefore.HasValue());
-            const CommittedPerceptionDelivery sound{
-                {recipient, hearing, HearingPerceptionEvent{ProjectPerceptionSource(source), soundPosition, 0.5, 1, 77, 1, 1}, 1},
-                PerceptionFilterDecision::Accept};
-            const CommittedPerceptionDelivery independentSound{
-                {recipient, hearing, HearingPerceptionEvent{ProjectPerceptionSource(independentSource), independentPosition, 0.5, 1, 77, 1, 1}, 1},
-                PerceptionFilterDecision::Accept};
+            const CommittedPerceptionDelivery sound{{recipient, hearing,
+                                                     HearingPerceptionEvent{ProjectPerceptionSource(source), soundPosition, 0.5, 1, 77, 1,
+                                                                            1},
+                                                     1},
+                                                    PerceptionFilterDecision::Accept};
+            const CommittedPerceptionDelivery independentSound{{recipient, hearing,
+                                                                HearingPerceptionEvent{ProjectPerceptionSource(independentSource),
+                                                                                       independentPosition, 0.5, 1, 77, 1, 1},
+                                                                1},
+                                                               PerceptionFilterDecision::Accept};
             auto superseded = sound;
             auto &older = std::get<HearingPerceptionEvent>(superseded.delivery.event);
             older.emittedTick = 0;
@@ -611,12 +626,12 @@ namespace Horo::AI {
                                                        *registry, impostorSpatial, std::span{&sound, 1}),
                         AIErrors::PerceptionEventStale);
             const auto foreign = PerceptionEventSource::Capture(*scene, runtime, host, Network::NetworkModeWorldKind::AuthorityServer,
-                                                                 *registry, foreignSpatial, std::span{&sound, 1});
+                                                                *registry, foreignSpatial, std::span{&sound, 1});
             REQUIRE(foreign.HasValue());
             ExpectError(runtime.PollPerceptionAtSensePoll(view, spatial, 1, quantum, foreign.Value().Feed()),
                         AIErrors::PerceptionEventStale);
-            auto closed = PerceptionEventSource::Capture(*scene, runtime, host, Network::NetworkModeWorldKind::AuthorityServer,
-                                                          *registry, spatial, std::span{&sound, 1});
+            auto closed = PerceptionEventSource::Capture(*scene, runtime, host, Network::NetworkModeWorldKind::AuthorityServer, *registry,
+                                                         spatial, std::span{&sound, 1});
             REQUIRE(closed.HasValue());
             auto closedWindow = std::move(closed).Value();
             const auto expiredFeed = closedWindow.Feed();
@@ -630,14 +645,15 @@ namespace Horo::AI {
                 ++captures;
                 CHECK(tick == sound.delivery.simulationTick);
                 auto captured = PerceptionEventSource::Capture(current, owner, host, Network::NetworkModeWorldKind::AuthorityServer,
-                                                                *registry, filter, batch);
+                                                               *registry, filter, batch);
                 if (captured.HasError())
                     return Window::Failure(captured.ErrorValue());
                 return Window::Success(std::move(captured).Value());
             };
             ExpectError(Gameplay::PollPerceptionWithGameplay(runtime, view, foreignSpatial, 1, quantum, producer),
                         AIErrors::PerceptionSpatialStale);
-            ExpectError(Gameplay::PollPerceptionWithGameplay(runtime, view, spatial, 0, quantum, producer), AIErrors::PerceptionMemoryInvalid);
+            ExpectError(Gameplay::PollPerceptionWithGameplay(runtime, view, spatial, 0, quantum, producer),
+                        AIErrors::PerceptionMemoryInvalid);
             CHECK(captures == 0);
             if (descriptorConflict) {
                 ExpectError(Gameplay::PollPerceptionWithGameplay(runtime, view, spatial, 1, quantum, producer),
@@ -858,8 +874,9 @@ namespace Horo::AI {
 
         TEST_CASE("Hearing decays after its delivery tick and refreshes only on a new sound", "[unit][ai][perception][hearing]") {
             Fixture fixture;
-            auto admitted = AIPerceptionMemory::Create(99, fixture.recipient,
-                                                       {.fixedStep = std::chrono::seconds{1}, .decayPerSecond = 0.25, .forgetThreshold = 0.25});
+            auto admitted =
+                AIPerceptionMemory::Create(99, fixture.recipient,
+                                           {.fixedStep = std::chrono::seconds{1}, .decayPerSecond = 0.25, .forgetThreshold = 0.25});
             REQUIRE(admitted.HasValue());
             auto memory = std::move(admitted).Value();
             const auto liveness = PerceptionSceneLiveness(*fixture.scene);

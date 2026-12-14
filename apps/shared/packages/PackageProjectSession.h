@@ -11,18 +11,18 @@ namespace Horo::AI {
 namespace Horo::Assets {
     class IAssetRegistrySource;
     struct AssetRegistryCandidate;
-}
+}  // namespace Horo::Assets
 
 namespace Horo::Packages {
     class GameplayPackageModuleHost;
     class NativePackageModuleHost;
-}
+}  // namespace Horo::Packages
 
 namespace Horo::Platform {
     class IProjectReadFiles;
     struct ProjectInventoryLimits;
     struct ProjectReadContext;
-}
+}  // namespace Horo::Platform
 
 namespace Horo::Application::Internal {
     struct PackageRemovalRegistrationEvidence;
@@ -38,7 +38,7 @@ namespace Horo::Application::Internal {
     /** @brief Explicit product factories for root-bound saved removal evidence. */
     struct PackageRemovalReadAuthorities final {
         Result<std::shared_ptr<const Platform::IProjectReadFiles>> (*openFiles)(const std::filesystem::path &, std::string,
-                                                                               std::uint64_t){};
+                                                                                std::uint64_t){};
         Result<std::shared_ptr<const Assets::IAssetRegistrySource>> (*openAssets)(std::shared_ptr<const Platform::IProjectReadFiles>,
                                                                                   Platform::ProjectReadContext,
                                                                                   const Platform::ProjectInventoryLimits &){};

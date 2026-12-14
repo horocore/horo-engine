@@ -37,9 +37,10 @@ namespace Horo::Packages {
      * @details The plan is bound to the old artifact digest. Paths must move from existing old assets to new candidate assets
      * without portable path collisions or a change of contribution owner. Executable files are excluded.
      */
-    [[nodiscard]] Result<std::vector<PackageAssetRename>> InspectPackageAssetRenames(
-        const LockedPackage &previous, const ValidatedPackageArchive &previousArchive, const LockedPackage &candidate,
-        const ValidatedPackageArchive &candidateArchive);
+    [[nodiscard]] Result<std::vector<PackageAssetRename>> InspectPackageAssetRenames(const LockedPackage &previous,
+                                                                                     const ValidatedPackageArchive &previousArchive,
+                                                                                     const LockedPackage &candidate,
+                                                                                     const ValidatedPackageArchive &candidateArchive);
 
     /** @brief Inert behavior names declared by the candidate archive. Gameplay owns interpretation and verification. */
     struct PackageBehaviorRename final {
@@ -53,7 +54,8 @@ namespace Horo::Packages {
      * @return Declared claims, empty when absent or inapplicable, or a typed validation error.
      * @details A claim does not prove that either archive owns the named runtime type or can preserve saved fields.
      */
-    [[nodiscard]] Result<std::vector<PackageBehaviorRename>> InspectPackageBehaviorRenames(
-        const LockedPackage &previous, const ValidatedPackageArchive &previousArchive, const LockedPackage &candidate,
-        const ValidatedPackageArchive &candidateArchive);
+    [[nodiscard]] Result<std::vector<PackageBehaviorRename>> InspectPackageBehaviorRenames(const LockedPackage &previous,
+                                                                                           const ValidatedPackageArchive &previousArchive,
+                                                                                           const LockedPackage &candidate,
+                                                                                           const ValidatedPackageArchive &candidateArchive);
 }  // namespace Horo::Packages

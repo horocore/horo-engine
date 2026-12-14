@@ -5,8 +5,7 @@
 namespace Horo::Editor::AddComponentDefinitions {
     /** @brief Reads only current selection and detached draft availability. */
     inline bool CanAddJoint(const AddComponentContext &context) noexcept {
-        return context.physicsEditable && context.hasPhysicsBody &&
-               context.hasConstraintCapacity;
+        return context.physicsEditable && context.hasPhysicsBody && context.hasConstraintCapacity;
     }
 
     /** @brief Inert label/category/action mapping for Joint. */

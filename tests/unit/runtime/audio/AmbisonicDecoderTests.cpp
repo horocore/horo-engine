@@ -150,8 +150,7 @@ namespace Horo::Audio {
             REQUIRE(output.samples[1][1] == 0.0F);
         }
 
-        TEST_CASE("Longest binaural delay drains at the exact final frame with the original field orientation",
-                  "[audio][dsp][ambisonic]") {
+        TEST_CASE("Longest binaural delay drains at the exact final frame with the original field orientation", "[audio][dsp][ambisonic]") {
             auto request = Request();
             request.listenerOrientation = Math::Quaternion::FromAxisAngle({0, 1, 0}, Math::Pi / 2);
             std::array<AmbisonicBinauralTap, AmbisonicDecoder::MaximumTaps> taps{};
@@ -174,8 +173,7 @@ namespace Horo::Audio {
             }
         }
 
-        TEST_CASE("Decoder rejects ambiguous conventions, metadata and unsupported filters before rendering",
-                  "[audio][dsp][ambisonic]") {
+        TEST_CASE("Decoder rejects ambiguous conventions, metadata and unsupported filters before rendering", "[audio][dsp][ambisonic]") {
             auto request = Request();
             for (const auto convention : {AmbisonicConvention::Unspecified, AmbisonicConvention::FuMa, AmbisonicConvention::AcnN3d}) {
                 request.convention = convention;
@@ -208,8 +206,7 @@ namespace Horo::Audio {
             REQUIRE(AmbisonicDecoder::CreateBinaural(request, Rate, first).HasError());
         }
 
-        TEST_CASE("Invalid blocks preserve FIR history and extreme field samples never escape as nonfinite",
-                  "[audio][dsp][ambisonic]") {
+        TEST_CASE("Invalid blocks preserve FIR history and extreme field samples never escape as nonfinite", "[audio][dsp][ambisonic]") {
             const auto request = Request();
             std::array<AmbisonicBinauralTap, 2> taps{};
             taps[1].left[0] = 2.0F;

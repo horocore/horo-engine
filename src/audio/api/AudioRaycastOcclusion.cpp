@@ -17,8 +17,13 @@ namespace Horo::Audio {
             const bool blocked = hit.state == AudioRaycastState::Blocked;
             const bool validMaterial = !hit.material || (blocked && hit.material->asset.IsValid() && hit.material->assetGeneration);
             const bool valid = hit.query == query.id && (blocked || hit.state == AudioRaycastState::Clear) && validMaterial;
-            return {query.id, query.provider, query.providerGeneration, query.input.source, query.input.listener,
-                    AudioAcousticFeature::Occlusion, valid ? AudioAcousticResultState::Value : AudioAcousticResultState::TimedOut,
+            return {query.id,
+                    query.provider,
+                    query.providerGeneration,
+                    query.input.source,
+                    query.input.listener,
+                    AudioAcousticFeature::Occlusion,
+                    valid ? AudioAcousticResultState::Value : AudioAcousticResultState::TimedOut,
                     valid && blocked ? 1.0F : 0.0F};
         }
     }  // namespace
@@ -213,7 +218,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioRaycastOcclusion::Current */
     std::optional<AudioOcclusionValue> AudioRaycastOcclusion::Current(const AudioAcousticSourceHandle source,
-                                                                     const AudioAcousticListenerHandle listener) const noexcept {
+                                                                      const AudioAcousticListenerHandle listener) const noexcept {
         if (std::this_thread::get_id() != ownerThread_ || listener != listener_ || !source.IsValid() || source.slot > ramps_.size() ||
             ramps_[source.slot - 1].source != source)
             return std::nullopt;

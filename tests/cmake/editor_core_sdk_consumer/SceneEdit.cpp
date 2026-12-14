@@ -3,7 +3,6 @@
 #include <Horo/Prefab/PrefabObjectIdentity.h>
 #include <Horo/Runtime/Scene/PrimitiveMeshDescriptor.h>
 #include <Horo/Scene/ScenePrefabProjection.h>
-
 #include <utility>
 
 #if __has_include(<editor/core/document/SceneDocument.h>) || __has_include(<Horo/Runtime/Scene/PrimitiveMesh.h>) || \
@@ -41,9 +40,10 @@ int main() {
 
     auto replacement = original;
     replacement.name = "After";
-    auto review = document.PreviewReplacements(context, {
-        {.object = original.id, .priorContent = fingerprint.Value(), .desired = replacement},
-    });
+    auto review =
+        document.PreviewReplacements(context, {
+                                                  {.object = original.id, .priorContent = fingerprint.Value(), .desired = replacement},
+                                              });
     if (review.HasError())
         return 4;
     const auto applied = document.ApplyReviewedReplacements(context, std::move(review).Value());
@@ -57,8 +57,8 @@ int main() {
     if (document.Replay(undo, false).HasError())
         return 7;
     auto restored = document.Snapshot();
-    return restored.HasValue() && restored.Value().objects.size() == 1 &&
-                   restored.Value().objects.front().name == "Before" && !restored.Value().dirty
+    return restored.HasValue() && restored.Value().objects.size() == 1 && restored.Value().objects.front().name == "Before" &&
+                   !restored.Value().dirty
                ? 0
                : 8;
 }

@@ -106,7 +106,9 @@ namespace Horo::Audio::StreamingTests {
         const auto handle = admitted.Value();
         REQUIRE(service->SubmitLivePcm(handle, std::array{1.0F, -1.0F}).HasValue());
         bool retained{};
-        SECTION("host stops before delayed attachment") { REQUIRE(service->Stop(handle).HasValue()); }
+        SECTION("host stops before delayed attachment") {
+            REQUIRE(service->Stop(handle).HasValue());
+        }
         SECTION("revocation before delayed voice preparation") {
             REQUIRE(service->RevokeLivePcm(handle));
             retained = true;

@@ -140,7 +140,7 @@ namespace Horo::Editor {
         std::string searchQuery_;
         std::optional<SearchMatch> searchMatch_;
         std::uint64_t searchGeneration_{};
-        std::string buttonLabel_; /**< Scratch for localized history controls. */
+        std::string buttonLabel_;       /**< Scratch for localized history controls. */
         std::string messageRangeLabel_; /**< Scratch for the localized range of the displayed messages. */
         std::optional<std::string> export_;
         const char *status_{};

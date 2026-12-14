@@ -397,13 +397,13 @@ namespace Horo::Editor::Tests {
         EditorWorkspaceViewModel model;
         model.playState = EditorPlayState::Playing;
         model.PlayInspection().decisionProblem = EditorPlayDecisionProblem{.scene = {13},
-                                                              .tick = 7,
-                                                              .agent = AI::AgentId::Create(2).Value(),
-                                                              .phase = EditorPlayDecisionPhase::Commit,
-                                                              .error = {.code = ErrorCode{"ai.inspection.fixture"}},
-                                                              .entity = Runtime::EntityRef{{13}, {5, 1}},
-                                                              .graph = AI::DecisionGraphAssetId::Create(4).Value(),
-                                                              .node = AI::DecisionNodeId::Create(8).Value()};
+                                                                           .tick = 7,
+                                                                           .agent = AI::AgentId::Create(2).Value(),
+                                                                           .phase = EditorPlayDecisionPhase::Commit,
+                                                                           .error = {.code = ErrorCode{"ai.inspection.fixture"}},
+                                                                           .entity = Runtime::EntityRef{{13}, {5, 1}},
+                                                                           .graph = AI::DecisionGraphAssetId::Create(4).Value(),
+                                                                           .node = AI::DecisionNodeId::Create(8).Value()};
         model.PlayInspection().decisionObjectAvailable = true;
         const auto draw = [&](const EditorWorkspaceViewCommand current = EditorWorkspaceViewCommand::None) {
             EditorWorkspaceViewCommandData command;

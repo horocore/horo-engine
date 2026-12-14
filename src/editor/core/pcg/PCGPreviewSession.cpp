@@ -103,9 +103,9 @@ namespace Horo::Editor {
                 return Result<PlanLease>::Failure(cooked.ErrorValue());
             const auto &document = request.document;
             const auto digest = PlanDigest(cooked.Value());
-            return Result<PlanLease>::Success(std::make_shared<const PreviewPlan>(
-                document.session, document.asset, document.catalogRevision, document.state, document.source,
-                std::move(cooked).Value(), digest));
+            return Result<PlanLease>::Success(std::make_shared<const PreviewPlan>(document.session, document.asset,
+                                                                                  document.catalogRevision, document.state, document.source,
+                                                                                  std::move(cooked).Value(), digest));
         }
 
         /** @brief Atomic publication candidate assembled entirely on the worker. */
@@ -126,7 +126,7 @@ namespace Horo::Editor {
             const auto &plan = prepared.Value()->plan;
             const auto bounds = Bounds(plan, request);
             auto evaluated = PCG::EvaluatePCGCpu(plan, request.spatial, bounds, request.inputs, request.evaluation,
-                                                  PCG::PCGCpuAdmission::Accepting, cancellation);
+                                                 PCG::PCGCpuAdmission::Accepting, cancellation);
             if (evaluated.HasError())
                 return Result<PreviewResult>::Failure(evaluated.ErrorValue());
             return Result<PreviewResult>::Success({std::move(prepared).Value(), std::move(evaluated).Value()});
@@ -134,8 +134,8 @@ namespace Horo::Editor {
 
         /** @brief Checks the exact immutable document owner independently from executable/provider memory. */
         bool ValidDocument(const PCGDocumentSnapshot &document) {
-            return document.source && document.asset.IsValid() && document.session.IsValid() &&
-                   document.revision != 0 && document.catalogRevision != 0;
+            return document.source && document.asset.IsValid() && document.session.IsValid() && document.revision != 0 &&
+                   document.catalogRevision != 0;
         }
 
         /** @brief Checks the closed worker envelope before an older accepted intent is superseded. */
@@ -333,8 +333,7 @@ namespace Horo::Editor {
             std::lock_guard lock(active.mailbox->mutex);
             if (state_->view.phase == PCGPreviewPhase::Ready && active.mailbox->result) {
                 auto &result = *active.mailbox->result;
-                state_->view.overlay =
-                    std::make_shared<const PCGPreviewOverlay>(active.id, active.fence, std::move(result.candidate));
+                state_->view.overlay = std::make_shared<const PCGPreviewOverlay>(active.id, active.fence, std::move(result.candidate));
                 state_->retained.push_back(state_->view.overlay);
                 state_->view.reusedPlan = state_->lastPlan == result.plan;
                 state_->lastPlan = std::move(result.plan);
@@ -348,8 +347,8 @@ namespace Horo::Editor {
         if (auto access = CheckAccess(); access.HasError())
             return Result<PCGPreviewSnapshot>::Failure(access.ErrorValue());
         // An identical state hash and revision do not authorize a different immutable source root.
-        const bool sameSource = document && document->source && state_->currentAsset == document->asset &&
-                                state_->currentSource.lock() == document->source;
+        const bool sameSource =
+            document && document->source && state_->currentAsset == document->asset && state_->currentSource.lock() == document->source;
         if (!sameSource || (state_->lastPlan && state_->lastPlan->session != document->session))
             state_->lastPlan.reset();
         const bool sameSpatial = spatial && state_->currentSpatial.Matches(*spatial);

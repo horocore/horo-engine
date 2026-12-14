@@ -23,8 +23,8 @@ namespace Horo::Application {
             for (std::uint64_t identity : {1U, 2U, 3U}) {
                 const auto entity = scene.Find({identity});
                 REQUIRE(entity);
-                positions.push_back({*entity, Math::WorldCoordinate64::FromMillimeters(static_cast<std::int64_t>(identity - 1) * 1000,
-                                                                                     0, 0)});
+                positions.push_back(
+                    {*entity, Math::WorldCoordinate64::FromMillimeters(static_cast<std::int64_t>(identity - 1) * 1000, 0, 0)});
             }
             return Result<std::vector<AI::AiScenePerceptionPosition>>::Success(std::move(positions));
         }
@@ -43,10 +43,10 @@ namespace Horo::Application {
             auto registry = AI::PerceptionDescriptorRegistry::Capture({senses, stimuli, listeners}, {});
             REQUIRE(registry.HasValue());
             return std::make_shared<const AI::AiControllerPerceptionEndpoints>(
-                AI::AiControllerPerceptionEndpoints{
-                    .registry = std::make_shared<const AI::PerceptionDescriptorRegistry>(std::move(registry).Value()),
-                    .listeners = {listener},
-                    .sources = {AI::SenseTypeIds::Hearing}});
+                AI::AiControllerPerceptionEndpoints{.registry = std::make_shared<const AI::PerceptionDescriptorRegistry>(
+                                                        std::move(registry).Value()),
+                                                    .listeners = {listener},
+                                                    .sources = {AI::SenseTypeIds::Hearing}});
         }
 
         /** @brief Captures a committed batch from an approved producer at the live host's exact sensing boundary. */
@@ -74,7 +74,7 @@ namespace Horo::Application {
                 if (batch.Value().empty())
                     return Window::Success(std::nullopt);
                 auto captured = Gameplay::PerceptionEventSource::Capture(scene, ai, *host_, Network::NetworkModeWorldKind::Standalone,
-                                                                           *endpoints_.registry, spatial, batch.Value());
+                                                                         *endpoints_.registry, spatial, batch.Value());
                 if (captured.HasError())
                     return Window::Failure(captured.ErrorValue());
                 return Window::Success(std::move(captured).Value());
@@ -83,24 +83,30 @@ namespace Horo::Application {
             Result<void> Startup(const CancellationToken &) override {
                 return Result<void>::Success();
             }
+
             Result<void> OnPhase(Runtime::RuntimePhase phase, const Runtime::FrameContext &context) override {
                 return host_->RunPhase(phase, context.completedSimulationTick, context.cancellation);
             }
+
             Result<void> OnFixedUpdate(const Runtime::FixedStepContext &context) override {
                 return host_->RunFixedTick(context);
             }
+
             Result<void> PrepareFixedCommit(const Runtime::FixedStepContext &context) override {
                 if (context.simulationTick != 1)
                     return Result<void>::Success();
                 return publisher_->Prepare(scene_, context.dispatchEvidence, staged_);
             }
+
             void CommitFixedUpdate(const Runtime::FixedStepContext &context) noexcept override {
                 if (context.simulationTick == 1)
                     committed = publisher_->Commit(context.dispatchEvidence);
             }
+
             void AbortFixedUpdate(const Runtime::FixedStepContext &context) noexcept override {
                 publisher_->Abort(context.dispatchEvidence);
             }
+
             void Shutdown() noexcept override {}
 
             inline static const auto FinalSound = Math::WorldCoordinate64::FromMillimeters(1900, 0, 0);
@@ -120,7 +126,11 @@ namespace Horo::Application {
                 using enum Gameplay::PerceptionFilterDecision;
                 const auto older = AI::HearingPerceptionEvent{AI::ProjectPerceptionSource(*source),
                                                               Math::WorldCoordinate64::FromMillimeters(1800, 0, 0),
-                                                              0.5, 4, 1, 0, 1};
+                                                              0.5,
+                                                              4,
+                                                              1,
+                                                              0,
+                                                              1};
                 auto latest = older;
                 latest.location = FinalSound;
                 staged_ = {{{allowed.Value(), listener_, older, Accept},
@@ -137,8 +147,8 @@ namespace Horo::Application {
         };
 
         /** @brief Selects the real standalone fixed lifecycle with no Audio presentation factory. */
-        std::unique_ptr<Network::NetworkModeComposition> CreateSilentHearingHost(
-            Network::NetworkModeFactories factories, Network::INetworkModeService *&worldScene) {
+        std::unique_ptr<Network::NetworkModeComposition> CreateSilentHearingHost(Network::NetworkModeFactories factories,
+                                                                                 Network::INetworkModeService *&worldScene) {
             using namespace Network;
             using AI::TestSupport::MakeIdentity;
             auto &sceneFactory = factories.services[static_cast<std::size_t>(NetworkModeServiceKind::Scene)];
@@ -243,20 +253,26 @@ namespace Horo::Application {
             const std::array catalog{controller.descriptor};
             auto generation = AI::PerceptionSenseGeneration::Capture({}, std::make_shared<const std::atomic_bool>(true));
             REQUIRE(generation.HasValue());
-            auto composed = Internal::ComposeHeadlessSceneNetworkServices(
-                std::make_shared<const Runtime::RuntimeSceneDefinition>(std::move(definition).Value()),
-                {.mode = Physics::PhysicsRuntimeMode::Canonical,
-                 .settings = Physics::Settings(),
-                 .registry = registry,
-                 .loads = loader,
-                 .load = load,
-                 .aiControllers = catalog,
-                 .perceptionPositions = HearingPositions,
-                 .perceptionExecution = AI::AiScenePerceptionExecution{
-                     .generation = std::move(generation).Value(), .visibleLayers = 1, .workUnitsPerTick = 1},
-                 .perceptionEvents = [producer = producer.get()](const auto &scene, const auto &ai, const auto &spatial, const auto tick) {
-                     return producer->Capture(scene, ai, spatial, tick);
-                 }});
+            auto composed =
+                Internal::ComposeHeadlessSceneNetworkServices(std::make_shared<const Runtime::RuntimeSceneDefinition>(
+                                                                  std::move(definition).Value()),
+                                                              {.mode = Physics::PhysicsRuntimeMode::Canonical,
+                                                               .settings = Physics::Settings(),
+                                                               .registry = registry,
+                                                               .loads = loader,
+                                                               .load = load,
+                                                               .aiControllers = catalog,
+                                                               .perceptionPositions = HearingPositions,
+                                                               .perceptionExecution =
+                                                                   AI::AiScenePerceptionExecution{.generation =
+                                                                                                      std::move(generation).Value(),
+                                                                                                  .visibleLayers = 1,
+                                                                                                  .workUnitsPerTick = 1},
+                                                               .perceptionEvents =
+                                                                   [producer = producer.get()](const auto &scene, const auto &ai,
+                                                                                               const auto &spatial, const auto tick) {
+                return producer->Capture(scene, ai, spatial, tick);
+            }});
             REQUIRE(composed.HasValue());
 
             INetworkModeService *worldScene{};

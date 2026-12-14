@@ -3,8 +3,8 @@
 /** @file RuntimeSceneCellPayload.h
  * @brief Scene-owned immutable flattened cell baseline and fenced RuntimeScene admission.
  */
-#include "Horo/Runtime/Scene/SceneInstances.h"
 #include "Horo/Runtime/Scene/SceneCellSchemas.h"
+#include "Horo/Runtime/Scene/SceneInstances.h"
 #include "Horo/WorldStreaming/WorldPartitionDescriptor.h"
 
 #include <array>

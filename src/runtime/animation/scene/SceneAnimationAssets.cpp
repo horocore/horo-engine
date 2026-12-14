@@ -239,8 +239,8 @@ namespace Horo::Runtime::AnimationSceneInternal {
 
     /** @copydoc DiscoverAssets */
     Result<std::vector<Assets::AssetDependency>> DiscoverAssets(const RuntimeSceneAssetView &asset, const AssetCookTargetId &target,
-                                                             const CancellationToken &cancellation,
-                                                             std::size_t maximumReturnedDependencies) {
+                                                                const CancellationToken &cancellation,
+                                                                std::size_t maximumReturnedDependencies) {
         using Return = Result<std::vector<Assets::AssetDependency>>;
         if (!asset.type)
             return Return::Failure(MakeError(A::AnimationAssetErrors::Malformed));

@@ -1,6 +1,6 @@
 #include "../CollisionProjectSettingsSessionState.h"
-#include "Horo/Assets/AssetSourcePublication.h"
 #include "CollisionSourceInventory.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 
 namespace Horo::Editor {
     /** @copydoc CollisionProjectSettingsSession::State::Fresh */

@@ -12,8 +12,7 @@ namespace Horo::Audio {
             AudioNegotiatedDeviceFormat format;
             AudioOutputCandidate candidate;
 
-            OutputFixture(const std::uint64_t token, const std::uint32_t rate)
-                : candidate{probe, devices, request, format, {}, {}, token} {
+            OutputFixture(const std::uint64_t token, const std::uint32_t rate) : candidate{probe, devices, request, format, {}, {}, token} {
                 const auto owner = AudioRuntimeId::Create(token).Value();
                 const AudioDeviceId id{owner, 1, 1};
                 probe.compiled = true;
@@ -41,14 +40,18 @@ namespace Horo::Audio {
             AudioOutputClockWindow Window(const std::uint64_t startFrame, const std::uint64_t frames) const {
                 const auto &clock = candidate.clock;
                 const auto observation = [&](const std::uint64_t frame, const std::uint64_t producerTime) {
-                    return AudioClockCorrelationSnapshot{
-                        .clock = {clock.owner, clock.epoch, clock.clockGeneration, clock.discontinuityRevision, frame,
-                                  format.effective.sampleRate, {candidate.endpoint, producerTime + candidate.endpoint * 100}},
-                        .producerClockDomain = clock.producerClockDomain,
-                        .producerGeneration = clock.producerGeneration,
-                        .producerNanoseconds = producerTime,
-                        .validFromNanoseconds = producerTime,
-                        .validThroughNanoseconds = producerTime};
+                    return AudioClockCorrelationSnapshot{.clock = {clock.owner,
+                                                                   clock.epoch,
+                                                                   clock.clockGeneration,
+                                                                   clock.discontinuityRevision,
+                                                                   frame,
+                                                                   format.effective.sampleRate,
+                                                                   {candidate.endpoint, producerTime + candidate.endpoint * 100}},
+                                                         .producerClockDomain = clock.producerClockDomain,
+                                                         .producerGeneration = clock.producerGeneration,
+                                                         .producerNanoseconds = producerTime,
+                                                         .validFromNanoseconds = producerTime,
+                                                         .validThroughNanoseconds = producerTime};
                 };
                 return {observation(startFrame, 0), observation(startFrame + frames, 1'000'000'000)};
             }
@@ -71,8 +74,12 @@ namespace Horo::Audio {
         auto stale = preview.candidate.epoch;
         ++stale.callbackEpoch;
         REQUIRE_FALSE(plan.RoutesTo(AudioOutputRole::Preview, stale));
-        SECTION("block ceiling") { --policy.limits.callbackBytes; }
-        SECTION("nominal signal ceiling") { --policy.limits.samplesPerSecond; }
+        SECTION("block ceiling") {
+            --policy.limits.callbackBytes;
+        }
+        SECTION("nominal signal ceiling") {
+            --policy.limits.samplesPerSecond;
+        }
         const auto over = PlanAudioOutputs(policy, game.candidate, &preview.candidate);
         REQUIRE(over.status == AudioOutputStatus::BudgetExceeded);
         REQUIRE_FALSE(over.game);
@@ -118,10 +125,18 @@ namespace Horo::Audio {
             preview.candidate.endpoint = game.candidate.endpoint;
             expected = AudioOutputStatus::DuplicateEndpoint;
         }
-        SECTION("unknown endpoint") { preview.candidate.endpoint = 0; }
-        SECTION("stale discovery") { ++preview.devices.revision; }
-        SECTION("stale generation") { ++preview.candidate.epoch.device.generation; }
-        SECTION("callback mismatch") { ++preview.candidate.clock.epoch; }
+        SECTION("unknown endpoint") {
+            preview.candidate.endpoint = 0;
+        }
+        SECTION("stale discovery") {
+            ++preview.devices.revision;
+        }
+        SECTION("stale generation") {
+            ++preview.candidate.epoch.device.generation;
+        }
+        SECTION("callback mismatch") {
+            ++preview.candidate.clock.epoch;
+        }
         SECTION("invalid game") {
             ++game.candidate.epoch.formatRevision;
             expected = AudioOutputStatus::InvalidGame;
@@ -183,13 +198,27 @@ namespace Horo::Audio {
         const auto plan = PlanAudioOutputs(Pair, game.candidate, &preview.candidate);
         const auto primary = game.Window(48'000, 48'000);
         auto secondary = preview.Window(9'000'000, 44'100);
-        SECTION("pause") { secondary.last.clock.state = AudioSampleClockState::Paused; }
-        SECTION("discontinuity") { ++secondary.last.clock.discontinuityRevision; }
-        SECTION("clock reset") { ++secondary.first.clock.generation; }
-        SECTION("epoch change") { ++secondary.last.clock.epoch; }
-        SECTION("rate change") { ++secondary.last.clock.sampleRate; }
-        SECTION("backward cursor") { secondary.last.clock.sampleFrame = 0; }
-        SECTION("different local clock") { ++secondary.last.clock.observedAt.clockDomain; }
+        SECTION("pause") {
+            secondary.last.clock.state = AudioSampleClockState::Paused;
+        }
+        SECTION("discontinuity") {
+            ++secondary.last.clock.discontinuityRevision;
+        }
+        SECTION("clock reset") {
+            ++secondary.first.clock.generation;
+        }
+        SECTION("epoch change") {
+            ++secondary.last.clock.epoch;
+        }
+        SECTION("rate change") {
+            ++secondary.last.clock.sampleRate;
+        }
+        SECTION("backward cursor") {
+            secondary.last.clock.sampleFrame = 0;
+        }
+        SECTION("different local clock") {
+            ++secondary.last.clock.observedAt.clockDomain;
+        }
         SECTION("different interval") {
             ++secondary.last.producerNanoseconds;
             ++secondary.last.validThroughNanoseconds;

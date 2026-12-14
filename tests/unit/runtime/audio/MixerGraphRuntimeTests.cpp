@@ -316,8 +316,8 @@ TEST_CASE("Mixer rejects incompatible reload before staging and preserves last u
 
 TEST_CASE("Reload cannot migrate a larger route reservation under a smaller retained-byte charge", "[audio][mixer][reload]") {
     auto asset = Asset();
-    asset.routes.push_back({IdOf<AudioRouteId>(99), asset.buses[1].id, asset.buses[2].id, MixerRouteKind::Send,
-                            MixerSendTap::PostFader, 0, false});
+    asset.routes.push_back(
+        {IdOf<AudioRouteId>(99), asset.buses[1].id, asset.buses[2].id, MixerRouteKind::Send, MixerSendTap::PostFader, 0, false});
     auto live = Plan(asset);
     auto replacement = Plan(Asset(), 2);
     REQUIRE(std::ranges::equal(live->Routes(), replacement->Routes()));

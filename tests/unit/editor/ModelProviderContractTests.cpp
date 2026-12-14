@@ -56,8 +56,7 @@ namespace {
         Horo::Result<Horo::Security::SecureBytes> Resolve(const Horo::CredentialReference &reference, std::uint64_t nowMillis) override {
             references.emplace_back(reference.Value());
             times.push_back(nowMillis);
-            return Horo::Result<Horo::Security::SecureBytes>::Failure(
-                Horo::MakeError(failure_, "private vault detail"));
+            return Horo::Result<Horo::Security::SecureBytes>::Failure(Horo::MakeError(failure_, "private vault detail"));
         }
 
         std::vector<std::string> references;

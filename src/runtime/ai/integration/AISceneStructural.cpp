@@ -341,7 +341,8 @@ namespace Horo::AI::Detail {
                 return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(prepared.ErrorValue());
             candidate->additions = std::move(prepared).Value();
             if (reduced_)
-                if (auto transfer = PrepareReducedTransfer(*candidate, *reduced_, positions_, reduced_->TransitionLimit()); transfer.HasError())
+                if (auto transfer = PrepareReducedTransfer(*candidate, *reduced_, positions_, reduced_->TransitionLimit());
+                    transfer.HasError())
                     return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(transfer.ErrorValue());
             if (auto capacity = ValidatePerceptionCapacity(state.agents, candidate->additions, candidate->removals); capacity.HasError())
                 return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(capacity.ErrorValue());
@@ -514,7 +515,7 @@ namespace Horo::AI {
             return Output::Failure(MakeError(AIErrors::RuntimeUnavailable));
         if (!population || !population->OwnerRevision() || !positions || controllerCatalog_)
             return Output::Failure(MakeError(AIErrors::SceneActivationInvalid, "Reduced transfers require a population and world poses."));
-        return Output::Success(std::make_unique<Detail::AiSceneStructuralParticipant>(
-            *this, descriptors, std::move(perception), std::move(population), std::move(positions)));
+        return Output::Success(std::make_unique<Detail::AiSceneStructuralParticipant>(*this, descriptors, std::move(perception),
+                                                                                      std::move(population), std::move(positions)));
     }
 }  // namespace Horo::AI

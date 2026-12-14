@@ -1,5 +1,4 @@
 #include "SourceDocumentCloseActions.h"
-#include "editor/screens/workspace/ai/queries/EnvironmentQueryDocumentFence.h"
 
 #include "Horo/Editor/BlackboardReferenceEdit.h"
 #include "Horo/Editor/EditorModalHost.h"
@@ -7,6 +6,7 @@
 #include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Editor/SourceSaveRequest.h"
 #include "Horo/Editor/UiCanvasEditTypes.h"
+#include "WorkspaceSourceDocumentCommands.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
@@ -14,9 +14,9 @@
 #include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentFence.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryDocumentFence.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
-#include "WorkspaceSourceDocumentCommands.h"
 
 #include <algorithm>
 #include <utility>
@@ -30,7 +30,7 @@ namespace Horo::Editor {
                 return (controller.*Resolve)(request, decision);
             };
         }
-    } // namespace
+    }  // namespace
 
     /** @copydoc BindSourceDocumentClose(EditorWorkspaceController&,SourceSaveRequest) */
     SourceDocumentCloseModal::Close BindSourceDocumentClose(EditorWorkspaceController &controller, SourceSaveRequest request) {
@@ -75,8 +75,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             return false;
         const auto instance = *command.documentInstance;
         const auto open = [&](SourceDocumentCloseModal::Close close, const std::string &name) {
-            static_cast<void>(modalHost.OpenRoot(
-                std::make_unique<SourceDocumentCloseModal>(context, closeLifetime_, std::move(close), name)));
+            static_cast<void>(
+                modalHost.OpenRoot(std::make_unique<SourceDocumentCloseModal>(context, closeLifetime_, std::move(close), name)));
             return true;
         };
         const auto snapshot = controller.SourceDocuments().Snapshot(instance);

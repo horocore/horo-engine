@@ -11,7 +11,11 @@
 
 namespace Horo::VirtualTexture {
     /** @brief Host-admitted feature tier. Atlas and Sparse require independent qualification. */
-    enum class TextureTier : std::uint8_t { Unavailable = 0, Atlas = 1, Sparse = 2 };
+    enum class TextureTier : std::uint8_t {
+        Unavailable = 0,
+        Atlas = 1,
+        Sparse = 2
+    };
 
     /** @brief A required logical slot. The owning material chooses any separate fallback variant. */
     struct TextureReference final {
@@ -50,6 +54,6 @@ namespace Horo::VirtualTexture {
      * @return Detached validated import plan or a failure naming the offending reference.
      */
     [[nodiscard]] Result<ImportPlan> ResolveTextureReference(const TextureReference &reference, const ImportRequest *source,
-                                                            std::uint64_t currentSourceRevision, const TargetProfile &profile,
-                                                            TextureTier admitted);
+                                                             std::uint64_t currentSourceRevision, const TargetProfile &profile,
+                                                             TextureTier admitted);
 }  // namespace Horo::VirtualTexture

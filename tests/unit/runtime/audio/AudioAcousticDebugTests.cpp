@@ -54,8 +54,14 @@ namespace Horo::Audio {
                 for (std::size_t i = 0; i < count; ++i) {
                     const auto &query = report.control.queries[i].query;
                     auto &response = responses[i];
-                    response.occlusion = {query.id, provider, 2, query.input.source, listener, AudioAcousticFeature::Occlusion,
-                                          AudioAcousticResultState::Value, 0.25F};
+                    response.occlusion = {query.id,
+                                          provider,
+                                          2,
+                                          query.input.source,
+                                          listener,
+                                          AudioAcousticFeature::Occlusion,
+                                          AudioAcousticResultState::Value,
+                                          0.25F};
                     if (i == 0) {
                         response.state = AudioAcousticPathState::Ready;
                         response.arrivals.count = 1;
@@ -159,9 +165,15 @@ namespace Horo::Audio {
             REQUIRE(f.geometry.Retire(f.stamp));
             expected = AudioAcousticDebugStatus::StaleGeometry;
         }
-        SECTION("Provider superseded") { ++f.report.results[0].providerGeneration; }
-        SECTION("Malformed prefix") { f.report.resultCount = MaximumAudioAcousticSources + 1; }
-        SECTION("Invalid path count") { f.report.results[0].arrivals.count = MaximumAudioAcousticPaths + 1; }
+        SECTION("Provider superseded") {
+            ++f.report.results[0].providerGeneration;
+        }
+        SECTION("Malformed prefix") {
+            f.report.resultCount = MaximumAudioAcousticSources + 1;
+        }
+        SECTION("Invalid path count") {
+            f.report.results[0].arrivals.count = MaximumAudioAcousticPaths + 1;
+        }
         SECTION("Future sample") {
             f.reading.sampledMilliseconds = f.report.elapsedMilliseconds + 1;
             expected = AudioAcousticDebugStatus::InvalidProbe;

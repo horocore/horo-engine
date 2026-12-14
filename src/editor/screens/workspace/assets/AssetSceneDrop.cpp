@@ -57,7 +57,8 @@ namespace Horo::Editor {
         return {true, None};
     }
 
-    HierarchyAssetDropPlacement ResolveHierarchyAssetDropPlacement(const float normalizedRowY, const SceneSource::SceneObjectId hoveredObject,
+    HierarchyAssetDropPlacement ResolveHierarchyAssetDropPlacement(const float normalizedRowY,
+                                                                   const SceneSource::SceneObjectId hoveredObject,
                                                                    const std::optional<SceneSource::SceneObjectId> hoveredParent) noexcept {
         constexpr float siblingEdgeRatio = 0.25F;
         using enum AssetSceneDropTarget;

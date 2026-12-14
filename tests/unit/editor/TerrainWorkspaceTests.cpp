@@ -1,24 +1,24 @@
 #include "../../helpers/editor_ui/HeadlessEditorGuiFixture.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
-#include "Horo/Application/TerrainAuthoringAssets.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
-#include "Horo/Assets/AssetRegistry.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "Horo/Assets/AssetSourcePublication.h"
 #include "../runtime/terrain/FoliageAuthoringTestSupport.h"
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
-#include "Horo/Foundation/Platform.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
+#include "Horo/Application/TerrainAuthoringAssets.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "OwnedTestDirectory.h"
 #include "TerrainWorkspaceTestAsset.h"
 #include "editor/core/project_model/EditorViewportAxisView.h"
-#include "terrain/foliage/FoliagePaletteTab.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/terrain/TerrainToolSelection.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "editor/screens/workspace/terrain/assets/TerrainAssetCreationModal.h"
 #include "editor/screens/workspace/terrain/document/TerrainDocumentHost.h"
-#include "editor/screens/workspace/terrain/TerrainToolSelection.h"
+#include "terrain/foliage/FoliagePaletteTab.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -377,9 +377,8 @@ TEST_CASE("Actual foliage palette and resource modal render localized bounded dr
     REQUIRE(choices.Value().size() == 2);
     EditorModalHost host{gui.editorEvents, gui.input};
     std::size_t submissions{};
-    REQUIRE(
-        host.OpenRoot(std::make_unique<TerrainAssetCreationModal>(gui.context, mode, project.directory.Path(), std::move(choices).Value(),
-                                                                  [&](TerrainAssetCreationDraft) {
+    REQUIRE(host.OpenRoot(std::make_unique<TerrainAssetCreationModal>(gui.context, mode, project.directory.Path(),
+                                                                      std::move(choices).Value(), [&](TerrainAssetCreationDraft) {
         ++submissions;
         return Result<TerrainAssetCreationResult>::Failure(MakeError(TerrainEditErrors::Invalid));
     })).HasValue());

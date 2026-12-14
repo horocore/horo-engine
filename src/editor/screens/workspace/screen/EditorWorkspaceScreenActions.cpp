@@ -1,20 +1,13 @@
-#include "../EditorWorkspaceScreen.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../EditorWorkspaceController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "EditorPlayState.h"
-#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
-#include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
-#include "editor/screens/workspace/commands/WorkspaceAiHistoryTarget.h"
-#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
-#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
+#include "../EditorWorkspaceScreen.h"
 #include "../docking/WorkspacePathText.h"
+#include "EditorPlayState.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/EditorServiceRegistry.h"
+#include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
 #include "Horo/Editor/SourceDocumentSnapshot.h"
-#include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Foundation/Paths.h"
@@ -27,10 +20,17 @@
 #include "editor/modals/save_load/SaveLoadManagerModalFactory.h"
 #include "editor/modals/scene_compare/SceneConflictCompareModalFactory.h"
 #include "editor/modals/world_layer/CreateWorldLayerModal.h"
+#include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/commands/WorkspaceAiHistoryTarget.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorDestination.h"
+#include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 #include "editor/screens/workspace/prefab/assets/PrefabApplyRecovery.h"
 #include "editor/screens/workspace/prefab/assets/PrefabCreation.h"
 #include "editor/screens/workspace/prefab/workspace/PrefabWorkspaceDocumentRequest.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 
 #include <algorithm>
 #include <format>
@@ -317,8 +317,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
                 {.command = EditorWorkspaceViewCommand::RestorePrefabApplyRecovery, .prefabApplyRecovery = candidate});
             return controller_->ViewModel().prefabApplyRecoveryNotice;
         };
-        const auto opened = modalHost_.OpenRoot(
-            MakePrefabApplyRecoveryModal(context_, std::move(paths), candidate->action, std::move(confirm)));
+        const auto opened =
+            modalHost_.OpenRoot(MakePrefabApplyRecoveryModal(context_, std::move(paths), candidate->action, std::move(confirm)));
         if (opened.HasError())
             LOG_WARN("editor.prefab", "Paired Prefab recovery review could not open: %s", opened.ErrorValue().message.c_str());
     }
@@ -335,9 +335,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         auto keep = [this, fence, comparison, lifetime = std::weak_ptr<const void>{workspaceControllerLifetime_}] {
             if (lifetime.expired())
                 return;
-            controller_->ProcessCommand(MakePrefabDocumentCommand({.fence = fence,
-                                                                  .action = PrefabDocumentAction::KeepExternalDraft,
-                                                                  .externalComparison = comparison}));
+            controller_->ProcessCommand(MakePrefabDocumentCommand(
+                {.fence = fence, .action = PrefabDocumentAction::KeepExternalDraft, .externalComparison = comparison}));
         };
         const std::shared_ptr<const PrefabExternalDifferences> differences{comparison, &comparison->differences};
         const auto opened = modalHost_.OpenRoot(MakePrefabExternalComparisonModal(context_, differences, std::move(keep)));
@@ -363,9 +362,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         auto destination = WorkspaceNativePath(selected);
         if (destination.extension().empty())
             destination += ".prefab";
-        controller_->ProcessCommand(MakePrefabDocumentCommand({.fence = fence,
-                                                              .action = PrefabDocumentAction::SaveAs,
-                                                              .saveDestination = destination.lexically_normal()}));
+        controller_->ProcessCommand(MakePrefabDocumentCommand(
+            {.fence = fence, .action = PrefabDocumentAction::SaveAs, .saveDestination = destination.lexically_normal()}));
     }
 
     /** @copydoc EditorWorkspaceScreen::OpenWorldLayerCreation */

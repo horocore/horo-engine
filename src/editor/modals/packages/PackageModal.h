@@ -14,8 +14,9 @@ namespace Horo::Editor {
         static constexpr GuiLocalizationScope kTextScope{"workspace.packages"};
 
         /** @brief Binds presentation and an explicit project application capability. */
-        PackageModal(const EditorGuiContext &context, std::function<Result<std::shared_ptr<Application::IPackageOperationAccess>>()> acquire,
-                     bool gameplayModuleOwner, std::function<bool()> removalAllowed = {}, bool importerModuleOwner = false);
+        PackageModal(const EditorGuiContext &context,
+                     std::function<Result<std::shared_ptr<Application::IPackageOperationAccess>>()> acquire, bool gameplayModuleOwner,
+                     std::function<bool()> removalAllowed = {}, bool importerModuleOwner = false);
         [[nodiscard]] ModalId Id() const override;
         [[nodiscard]] ModalPresentation Presentation() const override;
         [[nodiscard]] ModalClosePolicy ClosePolicy() const override;

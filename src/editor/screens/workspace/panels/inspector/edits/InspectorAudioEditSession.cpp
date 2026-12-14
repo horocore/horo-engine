@@ -49,6 +49,6 @@ namespace Horo::Editor {
             return {};
 
         return InspectorActions::UpdateAudioListener{object.id,
-                                                      std::make_shared<const Runtime::AudioListenerComponent>(*m_draft.audioListener)};
+                                                     std::make_shared<const Runtime::AudioListenerComponent>(*m_draft.audioListener)};
     }
 }  // namespace Horo::Editor

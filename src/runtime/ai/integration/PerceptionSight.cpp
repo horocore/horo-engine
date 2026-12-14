@@ -111,7 +111,7 @@ namespace Horo::AI {
 
         /** @brief Refreshes confirmed evidence and preserves memory when the sample is inconclusive. */
         [[nodiscard]] Result<void> ApplySightObservation(AIPerceptionMemory &memory, PerceptionListenerTypeId listener,
-                                                          const PerceptionSightObservation &entry, std::uint64_t tick) {
+                                                         const PerceptionSightObservation &entry, std::uint64_t tick) {
             using enum PerceptionSightEvidence;
             const PerceptionMemoryKey key{listener, SenseTypeIds::Sight, StimulusTypeIds::Visual, ProjectPerceptionSource(entry.source)};
             if (entry.evidence == Clear && entry.visible)
@@ -435,9 +435,8 @@ namespace Horo::AI {
     bool PerceptionSight::PublicationCurrent(const std::uint64_t spatialRevision, const PerceptionSightPhysicsPublication &physics) const {
         const auto &authorization = result_.spatialAuthorization;
         return authorization && authorization->IsCurrent() && spatialRevision == result_.spatialRevision &&
-               physics.publicationRevision == frame_.physicsPublicationRevision &&
-               physics.completedTick == frame_.physicsCompletedTick && physics.sceneGeneration == frame_.physicsSceneGeneration &&
-               physics.identity.world == physicsIdentity_.world &&
+               physics.publicationRevision == frame_.physicsPublicationRevision && physics.completedTick == frame_.physicsCompletedTick &&
+               physics.sceneGeneration == frame_.physicsSceneGeneration && physics.identity.world == physicsIdentity_.world &&
                physics.identity.capabilityGeneration == physicsIdentity_.capabilityGeneration;
     }
 

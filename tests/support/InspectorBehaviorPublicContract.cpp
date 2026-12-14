@@ -1,5 +1,5 @@
-#include "Horo/Editor/InspectorBehaviorTarget.h"
 #include "Horo/Editor/InspectorBehaviorBinding.h"
+#include "Horo/Editor/InspectorBehaviorTarget.h"
 #include "Horo/Editor/SceneDocumentTransaction.h"
 
 #include <type_traits>

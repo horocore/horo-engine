@@ -1,6 +1,6 @@
 #include "../runtime/world_streaming/WorldArtifactCodecTestSupport.h"
-#include "Horo/Editor/WorldStreamingPreviewRuntime.h"
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
+#include "Horo/Editor/WorldStreamingPreviewRuntime.h"
 
 #include <catch2/catch_test_macros.hpp>
 

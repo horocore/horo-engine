@@ -53,8 +53,8 @@ namespace Horo::Runtime {
         /** @brief Validates the caller's exact prior pair and one in-place cloud revision step. */
         bool CanPublish(const SaveCloudRevisionSnapshot &current, const SaveCloudRevisionSnapshot &expected,
                         const SaveCloudRevisionSnapshot &candidate) {
-            if (!SamePair(current, expected) ||
-                !SameIndex(current.Index(), candidate.Index()) || candidate.Metadata().scope != current.Metadata().scope)
+            if (!SamePair(current, expected) || !SameIndex(current.Index(), candidate.Index()) ||
+                candidate.Metadata().scope != current.Metadata().scope)
                 return false;
             if (candidate.Metadata() == current.Metadata())
                 return true;
@@ -161,7 +161,8 @@ namespace Horo::Runtime {
             if (relation.HasError())
                 return Result<void>::Failure(relation.ErrorValue());
             if (relation.Value() == SaveCloudHeadRelation::IntegrityMismatch)
-                return Result<void>::Failure(WrapError(SaveErrors::CloudArchiveRejected, MakeError(SaveErrors::ArchiveContentHashMismatch)));
+                return Result<void>::Failure(
+                    WrapError(SaveErrors::CloudArchiveRejected, MakeError(SaveErrors::ArchiveContentHashMismatch)));
             if (relation.Value() != SaveCloudHeadRelation::RemoteAhead)
                 return Result<void>::Failure(MakeError(SaveErrors::SlotCommitGenerationStale));
             return Result<void>::Success();
@@ -187,11 +188,11 @@ namespace Horo::Runtime {
             catalog.cloud = std::move(next);
             return Result<void>::Success();
         }
-    }
+    }  // namespace
 
     /** @copydoc SaveSlotLifecycle::ReadCloudRevision */
     Result<SaveCloudRevisionSnapshot> SaveSlotLifecycle::ReadCloudRevision(const SaveNamespaceAccessRequest &access,
-                                                                         const SaveCloudMetadataScope &scope) const {
+                                                                           const SaveCloudMetadataScope &scope) const {
         using Response = Result<SaveCloudRevisionSnapshot>;
         if (!state_ || !CloudAllowed(state_->policy))
             return Response::Failure(MakeError(SaveErrors::StoragePermissionDenied));
@@ -211,8 +212,8 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveSlotLifecycle::PublishCloudRevision */
     Result<void> SaveSlotLifecycle::PublishCloudRevision(const SaveNamespaceAccessRequest &access,
-                                                        const SaveCloudRevisionSnapshot &expected,
-                                                        const SaveCloudRevisionSnapshot &candidate) {
+                                                         const SaveCloudRevisionSnapshot &expected,
+                                                         const SaveCloudRevisionSnapshot &candidate) {
         if (!state_ || !CloudAllowed(state_->policy))
             return Result<void>::Failure(MakeError(SaveErrors::StoragePermissionDenied));
         // The binding callback may recycle the caller's snapshot handles. Retain the immutable data through publication.
@@ -243,16 +244,19 @@ namespace Horo::Runtime {
     }
 
     /** @copydoc SaveSlotLifecycle::ApplyCloudDescendant */
-    Result<SaveSlotLifecycleResult> SaveSlotLifecycle::ApplyCloudDescendant(
-        const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &expected, SaveCloudObjectRef object,
-        const ImmutableSaveArchive &archive, const CancellationToken &cancellation) {
+    Result<SaveSlotLifecycleResult> SaveSlotLifecycle::ApplyCloudDescendant(const SaveSlotLifecycleTarget &target,
+                                                                            const SaveCloudRevisionSnapshot &expected,
+                                                                            SaveCloudObjectRef object, const ImmutableSaveArchive &archive,
+                                                                            const CancellationToken &cancellation) {
         return ApplyCloudDescendant(target, expected, std::move(object), archive, cancellation, {});
     }
 
     /** @copydoc SaveSlotLifecycle::ApplyCloudDescendant */
-    Result<SaveSlotLifecycleResult> SaveSlotLifecycle::ApplyCloudDescendant(
-        const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &expected, SaveCloudObjectRef object,
-        const ImmutableSaveArchive &archive, const CancellationToken &cancellation, const std::span<const ImmutableSaveArchive> ancestors) {
+    Result<SaveSlotLifecycleResult> SaveSlotLifecycle::ApplyCloudDescendant(const SaveSlotLifecycleTarget &target,
+                                                                            const SaveCloudRevisionSnapshot &expected,
+                                                                            SaveCloudObjectRef object, const ImmutableSaveArchive &archive,
+                                                                            const CancellationToken &cancellation,
+                                                                            const std::span<const ImmutableSaveArchive> ancestors) {
         using Response = Result<SaveSlotLifecycleResult>;
         if (!state_ || !CloudAllowed(state_->policy))
             return Response::Failure(MakeError(SaveErrors::StoragePermissionDenied));
@@ -283,16 +287,19 @@ namespace Horo::Runtime {
     }
 
     /** @copydoc SaveSlotLifecycle::InspectCloudDownload */
-    Result<SaveCloudConflictSnapshot> SaveSlotLifecycle::InspectCloudDownload(
-        const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &expected, const ImmutableSaveArchive &archive,
-        const CancellationToken &cancellation) const {
+    Result<SaveCloudConflictSnapshot> SaveSlotLifecycle::InspectCloudDownload(const SaveSlotLifecycleTarget &target,
+                                                                              const SaveCloudRevisionSnapshot &expected,
+                                                                              const ImmutableSaveArchive &archive,
+                                                                              const CancellationToken &cancellation) const {
         return InspectCloudDownload(target, expected, archive, cancellation, {});
     }
 
     /** @copydoc SaveSlotLifecycle::InspectCloudDownload */
-    Result<SaveCloudConflictSnapshot> SaveSlotLifecycle::InspectCloudDownload(
-        const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &expected, const ImmutableSaveArchive &archive,
-        const CancellationToken &cancellation, const std::span<const ImmutableSaveArchive> ancestors) const {
+    Result<SaveCloudConflictSnapshot> SaveSlotLifecycle::InspectCloudDownload(const SaveSlotLifecycleTarget &target,
+                                                                              const SaveCloudRevisionSnapshot &expected,
+                                                                              const ImmutableSaveArchive &archive,
+                                                                              const CancellationToken &cancellation,
+                                                                              const std::span<const ImmutableSaveArchive> ancestors) const {
         using Response = Result<SaveCloudConflictSnapshot>;
         if (!state_ || !CloudAllowed(state_->policy))
             return Response::Failure(MakeError(SaveErrors::StoragePermissionDenied));
@@ -380,9 +387,8 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveSlotLifecycle::ApplyCloudDescendantLocked */
     Result<SaveSlotLifecycleResult> SaveSlotLifecycle::ApplyCloudDescendantLocked(
-        Operation &operation, const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &expected,
-        SaveCloudObjectRef object, const ImmutableSaveArchive &archive, const CancellationToken &cancellation,
-        const std::span<const ImmutableSaveArchive> ancestors) {
+        Operation &operation, const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &expected, SaveCloudObjectRef object,
+        const ImmutableSaveArchive &archive, const CancellationToken &cancellation, const std::span<const ImmutableSaveArchive> ancestors) {
         using Response = Result<SaveSlotLifecycleResult>;
         auto &catalog = operation.catalog;
         const auto current = ReadPair(catalog, expected.Metadata().scope);
@@ -407,8 +413,8 @@ namespace Horo::Runtime {
         const auto localHead = ReadCloudPublication(selected->entry);
         if (localHead.HasError())
             return Response::Failure(localHead.ErrorValue());
-        if (auto compared = CheckCloudDescendant(localHead.Value(), verified.Value(), ancestors, state_->policy, *state_->host,
-                                                 cancellation);
+        if (auto compared =
+                CheckCloudDescendant(localHead.Value(), verified.Value(), ancestors, state_->policy, *state_->host, cancellation);
             compared.HasError())
             return Response::Failure(compared.ErrorValue());
         if (auto pending = CheckCancellation(cancellation); pending.HasError())
@@ -433,4 +439,4 @@ namespace Horo::Runtime {
         result.cleanupDeferred = CleanupAfterPublication(operation);
         return Response::Success(std::move(result));
     }
-}
+}  // namespace Horo::Runtime

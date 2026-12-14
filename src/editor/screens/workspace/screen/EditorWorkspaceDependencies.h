@@ -22,7 +22,7 @@ namespace Horo {
     class DurableFileSystem;
     class EngineDataBus;
     class JobSystem;
-}
+}  // namespace Horo
 
 namespace Horo::AI {
     class QuerySchemaRegistry;
@@ -32,12 +32,12 @@ namespace Horo::Application {
     class GameplayBuildService;
     class GameplayTestService;
     class NetworkDebuggerService;
-}
+}  // namespace Horo::Application
 
 namespace Horo::Extensions {
     class EditorInspectorHost;
     class ScriptModuleHostServices;
-}
+}  // namespace Horo::Extensions
 
 namespace Horo::Gameplay {
     class GameModuleRetirementQueue;
@@ -110,7 +110,8 @@ namespace Horo::Editor {
         IAudioComponentPreview *audioPreview{};           /**< Explicit output capability. Null means unavailable. */
         EditorWorkspacePrefabServices prefab;             /**< Explicit authoring composition supplied by the host. */
         EditorWorkspaceProceduralServices procedural;
-        std::optional<SceneSource::TriggerVolumeConversionContext> triggerBinding; /**< Immutable project capture. Null composition may omit it. */
+        std::optional<SceneSource::TriggerVolumeConversionContext>
+            triggerBinding; /**< Immutable project capture. Null composition may omit it. */
         const Application::TerrainAuthoringCookFactory *terrainCook{};
         const Application::TerrainAuthoringAssetFactory *terrainAssets{};
         AI::LatticeQueryAuthoringFactory latticeQueryFactory{};

@@ -1,18 +1,18 @@
 #include "AddComponentMenu.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Foundation/Paths.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 
 #include <type_traits>
 
 namespace Horo::Editor {
     /** @copydoc MakeAddComponentContext */
-    AddComponentContext MakeAddComponentContext(const SceneObject &object, const PhysicsInspectorDraft &physics,
-                                                const bool physicsEditable, const bool hasProject, const bool canIssueCommand) {
+    AddComponentContext MakeAddComponentContext(const SceneObject &object, const PhysicsInspectorDraft &physics, const bool physicsEditable,
+                                                const bool hasProject, const bool canIssueCommand) {
         const auto &components = object.components;
         return {
             .behaviors = components.behaviors,

@@ -247,7 +247,7 @@ namespace Horo::Editor::Theme {
                 ImVec4{0.376F, 0.373F, 0.365F, 1.0F},   // textDim
                 ImVec4{0.016F, 0.647F, 0.988F, 1.0F},   // actionPrimary
                 ImVec4{0.180F, 0.706F, 0.992F, 1.0F},   // actionPrimaryHover
-                tokens.colors.actionPrimaryActive,        // Same pressed blue as Horo Dark.
+                tokens.colors.actionPrimaryActive,      // Same pressed blue as Horo Dark.
                 ImVec4{0.016F, 0.647F, 0.988F, 0.15F},  // actionPrimarySoft
                 ImVec4{0.373F, 0.722F, 0.541F, 1.0F},   // statusOk
                 ImVec4{0.910F, 0.639F, 0.239F, 1.0F},   // statusWarn

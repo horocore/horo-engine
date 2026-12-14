@@ -34,22 +34,21 @@ namespace Horo::Application::Internal {
         Result<void> RemoveSavedPackage(const PackageProjectPolicy &policy, const PreparedPackageProject &expected,
                                         const Packages::HoroPackageId &package, DurableFileSystem &files,
                                         PackageRemovalReadAuthorities reads,
-                                        std::shared_ptr<const Packages::PackageRemovalLease> reservation,
-                                        const RemovalEvidence &evidence,
+                                        std::shared_ptr<const Packages::PackageRemovalLease> reservation, const RemovalEvidence &evidence,
                                         const CancellationToken &token) {
             const Platform::ProjectReadContext context{.projectIdentity = "editor-package-removal",
-                                                      .projectGeneration = 1,
-                                                      .cancellation = token,
-                                                      .deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30}};
+                                                       .projectGeneration = 1,
+                                                       .cancellation = token,
+                                                       .deadline = std::chrono::steady_clock::now() + std::chrono::seconds{30}};
             const auto read = reads.openFiles(policy.projectRoot, context.projectIdentity, context.projectGeneration);
             if (read.HasError())
                 return Result<void>::Failure(read.ErrorValue());
             const auto assets = reads.openAssets(read.Value(), context, {});
             if (assets.HasError())
                 return Result<void>::Failure(assets.ErrorValue());
-            const std::span<const Registration> registrations =
-                evidence.HasValue() && evidence.Value() ? std::span<const Registration>{evidence.Value()->registrations}
-                                                        : std::span<const Registration>{};
+            const std::span<const Registration> registrations = evidence.HasValue() && evidence.Value()
+                                                                    ? std::span<const Registration>{evidence.Value()->registrations}
+                                                                    : std::span<const Registration>{};
             const PackageRemovalSources sources{.assets = *assets.Value(),
                                                 .files = *read.Value(),
                                                 .context = context,
@@ -65,18 +64,18 @@ namespace Horo::Application::Internal {
 
         /** @brief Captures only the approved project and metadata digests in the worker's immutable policy. */
         auto MakeRemovalPreparation(const PackageProjectPolicy &policy, const PreparedPackageProject &prepared,
-                                    const PackageProjectHostServices &services,
-                                    std::function<RemovalEvidence()> snapshot) {
+                                    const PackageProjectHostServices &services, std::function<RemovalEvidence()> snapshot) {
             PackageProjectPolicy removalPolicy{.projectRoot = policy.projectRoot, .limits = policy.limits};
             PreparedPackageProject removalBase{.application = {.restore = {.projectRoot = policy.projectRoot}},
                                                .lockDigest = prepared.lockDigest,
                                                .requestDocumentDigest = prepared.requestDocumentDigest};
-            return [removalPolicy = std::move(removalPolicy), removalBase = std::move(removalBase),
-                    &files = services.files, reads = services.removal, snapshot = std::move(snapshot)](
-                       const Packages::HoroPackageId &package, std::shared_ptr<const Packages::PackageRemovalLease> reservation) {
+            return [removalPolicy = std::move(removalPolicy), removalBase = std::move(removalBase), &files = services.files,
+                    reads = services.removal,
+                    snapshot = std::move(snapshot)](const Packages::HoroPackageId &package,
+                                                    std::shared_ptr<const Packages::PackageRemovalLease> reservation) {
                 return Result<PackageRemovalWork>::Success([removalPolicy, removalBase, package, &files, reads,
-                                                           reservation = std::move(reservation), evidence = snapshot()](
-                                                               const CancellationToken &cancellation) {
+                                                            reservation = std::move(reservation),
+                                                            evidence = snapshot()](const CancellationToken &cancellation) {
                     return RemoveSavedPackage(removalPolicy, removalBase, package, files, reads, reservation, evidence, cancellation);
                 });
             };
@@ -105,7 +104,9 @@ namespace Horo::Application::Internal {
 
         /** @brief Caps the aggregate service and system history before publishing the observation. */
         bool FitsServiceEvidence(const Registration &observed) {
-            constexpr auto fits = [](const auto &dependencies) { return dependencies.size() <= Gameplay::MaximumGameplayDependencies; };
+            constexpr auto fits = [](const auto &dependencies) {
+                return dependencies.size() <= Gameplay::MaximumGameplayDependencies;
+            };
             return observed.services.size() <= Gameplay::MaximumGameplayServices &&
                    observed.systems.size() <= Gameplay::MaximumGameplaySystems &&
                    std::ranges::all_of(observed.services, fits, &Gameplay::GameplayServiceDescriptor::dependencies) &&

@@ -30,7 +30,7 @@ namespace Horo::Audio {
          * @return Prepared group or a typed preparation failure. A missing stem rejects the group.
          */
         [[nodiscard]] static Result<AudioMusicStemGroup> Create(std::shared_ptr<AudioStreamingService> service,
-                                                               const AudioMusicTimeline &timeline, std::span<const AudioMusicStem> stems);
+                                                                const AudioMusicTimeline &timeline, std::span<const AudioMusicStem> stems);
         /** @brief Release stream pins after callback detachment. */
         ~AudioMusicStemGroup();
         /** @brief Transfer quiescent ownership. @param other Detached group. */

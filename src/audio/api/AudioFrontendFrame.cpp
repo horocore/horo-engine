@@ -34,11 +34,10 @@ namespace Horo::Audio {
         using enum AudioFrontendOperation;
         const auto owner = frame.scene.owner;
         if (frame.version != 1 || frame.operation > Cancel || !frame.scene.IsValid() ||
-            !MatchesAudioDeviceEpoch(frame.epoch, frame.epoch) ||
-            frame.epoch.device.owner != owner || !frame.contentGeneration || !frame.requestId || !frame.instance.IsValid() ||
-            frame.instance.owner != owner || frame.instance.slot > MaximumMiddlewareInstances || !frame.event.IsValid() ||
-            !frame.bus.IsValid() || frame.priority > MaximumAudioPriority || !ValidPose(frame.emitter, frame.scene) ||
-            !ValidPose(frame.listener, frame.scene))
+            !MatchesAudioDeviceEpoch(frame.epoch, frame.epoch) || frame.epoch.device.owner != owner || !frame.contentGeneration ||
+            !frame.requestId || !frame.instance.IsValid() || frame.instance.owner != owner ||
+            frame.instance.slot > MaximumMiddlewareInstances || !frame.event.IsValid() || !frame.bus.IsValid() ||
+            frame.priority > MaximumAudioPriority || !ValidPose(frame.emitter, frame.scene) || !ValidPose(frame.listener, frame.scene))
             return false;
         if (model == AudioMiddlewareModel::EventBridge) {
             if (!frame.proxy.IsValid() || frame.proxy.owner != owner || frame.proxy.slot > MaximumAudioVoiceSlots)
@@ -56,7 +55,7 @@ namespace Horo::Audio {
 
     /** @copydoc PrepareAudioFrontendFrame */
     std::optional<AudioFrontendFrame> PrepareAudioFrontendFrame(AudioFrontendFrame intent, const AudioSpatialFrame &spatial,
-                                                              const AudioMiddlewareModel model) noexcept {
+                                                                const AudioMiddlewareModel model) noexcept {
         if (!spatial.sequence || spatial.context != intent.scene || spatial.sourceCount > spatial.sources.size() ||
             spatial.listenerCount > spatial.listeners.size() || !CopyPose(intent.emitter, spatial.Sources()) ||
             !CopyPose(intent.listener, spatial.Listeners()) || !ValidateAudioFrontendFrame(intent, model))

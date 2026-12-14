@@ -2,13 +2,13 @@
 
 /** @file PCGWorkspaceTypes.h @brief PCG document and immutable catalog projections. */
 
-#include "PCGEditorRequest.h"
 #include "Horo/Editor/PCGDocumentTypes.h"
 #include "Horo/Editor/PCGPreviewSnapshot.h"
 #include "Horo/Foundation/ErrorCode.h"
 #include "Horo/Math/SceneMath.h"
 #include "Horo/PCG/PCGGraphAsset.h"
 #include "Horo/PCG/PCGNodeCatalog.h"
+#include "PCGEditorRequest.h"
 
 #include <optional>
 #include <string>

@@ -5,13 +5,13 @@
  * @brief Editor-session authority for backend-neutral viewport camera navigation.
  */
 
+#include "EditorViewportNavigationTypes.h"
+#include "EditorViewportRevision.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Foundation/Result.h"
 #include "editor/core/project_model/EditorViewportCamera.h"
 #include "editor/core/project_model/SceneObjectLightPreview.h"
 #include "editor/core/project_model/SceneObjectTransformPreview.h"
-#include "EditorViewportNavigationTypes.h"
-#include "EditorViewportRevision.h"
 
 #include <cstdint>
 #include <optional>

@@ -9,10 +9,22 @@ namespace {
     public:
         TestPane() : IGlobalDockPane(Horo::Editor::GuiLocalizationScope{"workspace.global_dock"}) {}
 
-        [[nodiscard]] std::string_view Id() const noexcept override { return "test.dock"; }
-        [[nodiscard]] std::string_view LabelKey() const noexcept override { return "workspace.global_dock.tab.console"; }
-        void Attach(Horo::Editor::PanelContext &) override { ++attached; }
-        void Detach() override { ++detached; }
+        [[nodiscard]] std::string_view Id() const noexcept override {
+            return "test.dock";
+        }
+
+        [[nodiscard]] std::string_view LabelKey() const noexcept override {
+            return "workspace.global_dock.tab.console";
+        }
+
+        void Attach(Horo::Editor::PanelContext &) override {
+            ++attached;
+        }
+
+        void Detach() override {
+            ++detached;
+        }
+
         void Draw(const Horo::Editor::GlobalDockPaneDrawContext &) override {}
 
         unsigned attached{};

@@ -1,6 +1,5 @@
-#include "MixerTestFixture.h"
-
 #include "Horo/Audio/SidechainDuckNode.h"
+#include "MixerTestFixture.h"
 
 using namespace Horo::Tests::MixerFixture;
 

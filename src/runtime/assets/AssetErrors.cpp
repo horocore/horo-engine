@@ -1,8 +1,7 @@
-#include <AssetErrors.h>
-
 #include "Horo/Assets/AssetErrorDomain.h"
 #include "Horo/Assets/AssetRegistrySource.h"
 
+#include <AssetErrors.h>
 #include <array>
 
 namespace Horo::Assets::AssetErrors {
@@ -155,8 +154,7 @@ namespace Horo::Assets::ImportErrors {
                                              "The asset importer threw before preparing a result.",
                                              "Check or replace the selected importer and retry."};
     const ErrorCodeDescriptor Superseded{kImportDomain, ErrorCode{"asset.import.superseded"}, kImportError,
-                                         "The import item was replaced during preparation.",
-                                         "Use the latest queue snapshot and settings."};
+                                         "The import item was replaced during preparation.", "Use the latest queue snapshot and settings."};
     const ErrorCodeDescriptor ObjNoVertices{kImportDomain, ErrorCode{"asset.import.obj.no_vertices"}, kImportError,
                                             "OBJ file contains no vertex positions.", "Ensure the file has valid vertex data."};
     const ErrorCodeDescriptor FbxMalformed{kImportDomain, ErrorCode{"asset.import.fbx.malformed"}, kImportError,

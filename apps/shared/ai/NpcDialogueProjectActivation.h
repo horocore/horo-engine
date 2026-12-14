@@ -27,8 +27,9 @@ namespace Horo::App {
          * @param approval Explicit host grant, or null to activate offline without a provider.
          * @return No value when dialogue is absent, an offline/online activation, or a typed project or generation error.
          */
-        [[nodiscard]] static Result<std::optional<NpcDialogueProjectActivation>> Create(
-            const std::filesystem::path &projectRoot, std::uint64_t generation, const NpcDialogueEndpointApproval *approval);
+        [[nodiscard]] static Result<std::optional<NpcDialogueProjectActivation>> Create(const std::filesystem::path &projectRoot,
+                                                                                        std::uint64_t generation,
+                                                                                        const NpcDialogueEndpointApproval *approval);
 
         /** @brief Borrows the activation's bounded disclosure grant on the host owner lane. */
         [[nodiscard]] AI::NpcDialogueGrant Grant() const noexcept;

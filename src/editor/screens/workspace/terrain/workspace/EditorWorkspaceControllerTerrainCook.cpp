@@ -1,9 +1,9 @@
 #include "../../EditorWorkspaceController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "../document/TerrainDocumentHost.h"
 #include "EditorWorkspaceTerrainAuthoringState.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 
 #include <algorithm>
 #include <limits>
@@ -58,8 +58,8 @@ namespace Horo::Editor {
                                                      capture.fence.capabilityRevision,
                                                      capture.sourceDigest,
                                                      capture.layerDigest};
-        Application::TerrainAuthoringCookRequest request{capture.root, session.cookedRoot, capture.asset, fence, capture.metadataDigest,
-                                                         session.profile};
+        Application::TerrainAuthoringCookRequest request{capture.root, session.cookedRoot,     capture.asset,
+                                                         fence,        capture.metadataDigest, session.profile};
         auto receipt =
             std::make_shared<Application::TerrainAuthoringCookCompletion>(fence, Result<Assets::AssetCookReport>::Failure(MakeError(
                                                                                      Application::TerrainAuthoringCookErrors::Failed)));
@@ -133,7 +133,8 @@ namespace Horo::Editor {
         *terrain.cookReceipt = std::move(*completed);
         m_viewModel->Terrain().terrainCookOutcome = terrain.cookReceipt;
         m_viewModel->Terrain().terrainCookCurrent = terrain.cookAdoption && TerrainCookFenceMatches() &&
-                                         terrain.cookReceipt->fence == *terrain.cookFence && terrain.cookReceipt->result.HasValue();
+                                                    terrain.cookReceipt->fence == *terrain.cookFence &&
+                                                    terrain.cookReceipt->result.HasValue();
     }
 
     /** @copydoc EditorWorkspaceController::ShutdownTerrainCook */

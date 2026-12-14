@@ -1,9 +1,9 @@
-#include "editor/widgets/controls/EditorUiFormRows.h"
 #include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Foundation/Paths.h"
 #include "editor/modals/gameplay_behavior/GameplayBehaviorFilenameModal.h"
-#include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
+#include "editor/widgets/controls/EditorUiFormRows.h"
 #include "helpers/editor_ui/ComponentImGuiFixture.h"
+#include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 #include "support/OwnedTestDirectory.h"
 
 #include <catch2/catch_approx.hpp>
@@ -53,8 +53,8 @@ TEST_CASE("Shared suffix row keeps the text field and suffix within wide and nar
             const Ui::ScopedContentRegion host({.id = "suffix_host", .size = {hostWidth, 190.0F}});
             origin = ImGui::GetCursorScreenPos();
             contentRight = origin.x + ImGui::GetContentRegionAvail().x;
-            static_cast<void>(Ui::InputTextWithSuffix({.id = "##name", .suffixId = "suffix_test_label", .suffix = ".horoasset"},
-                                                      name, 64, gui.fonts));
+            static_cast<void>(
+                Ui::InputTextWithSuffix({.id = "##name", .suffixId = "suffix_test_label", .suffix = ".horoasset"}, name, 64, gui.fonts));
         }
         ImGui::End();
     };
@@ -88,8 +88,10 @@ TEST_CASE("Shared read-only field keeps its action usable in wide and stacked la
         ImGui::Begin("Action row test");
         {
             const Ui::ScopedContentRegion host({.id = "action_host", .size = {hostWidth, 190.0F}});
-            if (Ui::ReadOnlyTextWithAction({.id = "action_test_path", .text = "assets / scripts",
-                                            .actionLabel = "Browse##action", .actionEnabled = enabled},
+            if (Ui::ReadOnlyTextWithAction({.id = "action_test_path",
+                                            .text = "assets / scripts",
+                                            .actionLabel = "Browse##action",
+                                            .actionEnabled = enabled},
                                            gui.fonts))
                 ++clicks;
         }

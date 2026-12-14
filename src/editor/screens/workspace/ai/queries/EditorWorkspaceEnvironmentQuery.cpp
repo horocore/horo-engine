@@ -1,10 +1,6 @@
 #include "../../docking/WorkspacePathText.h"
-#include "Horo/Assets/AssetRegistry.h"
-#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
-#include "Horo/Runtime/Scene/RuntimeSceneView.h"
-
-#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "../AuthoredAiSourceInventory.h"
+#include "EditorPlayState.h"
 #include "EnvironmentQueryChannelChoice.h"
 #include "EnvironmentQueryWorkspaceSource.h"
 #include "EnvironmentQueryWorkspaceState.h"
@@ -17,23 +13,26 @@
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
 #include "Horo/Assets/AssetCookInputSnapshot.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/WorldSourceGeometry.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/project_model/EditorViewportModel.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
+#include "editor/project_model/EditorViewportModel.h"
+#include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
-#include "EditorPlayState.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
+#include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
-#include "editor/screens/workspace/EditorWorkspaceView.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "preview/EnvironmentQueryPreviewNavigation.h"
 #include "preview/EnvironmentQueryPreviewPhysics.h"
 
@@ -1146,25 +1145,25 @@ namespace Horo::Editor {
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, value, color, m_context.theme.fonts);
         };
         const auto &query = *opened->query;
-        auto authoring = m_environmentQueryAuthoring.Draw(
-            {.fence = {opened->identity.instance, opened->revision},
-             .query = query,
-             .channels = viewModel.physicsQueryChannels,
-             .point = opened->settings ? &*opened->settings : nullptr,
-             .perception = opened->perception ? &*opened->perception : nullptr,
-             .schema = opened->authoringSchema.get(),
-             .recovery = opened->recovery,
-             .dirty = opened->dirty,
-             .canUndo = opened->canUndo,
-             .canRedo = opened->canRedo,
-             .conflict = opened->conflict,
-             .hasDiagnostic = opened->diagnostic.has_value()});
+        auto authoring = m_environmentQueryAuthoring.Draw({.fence = {opened->identity.instance, opened->revision},
+                                                           .query = query,
+                                                           .channels = viewModel.physicsQueryChannels,
+                                                           .point = opened->settings ? &*opened->settings : nullptr,
+                                                           .perception = opened->perception ? &*opened->perception : nullptr,
+                                                           .schema = opened->authoringSchema.get(),
+                                                           .recovery = opened->recovery,
+                                                           .dirty = opened->dirty,
+                                                           .canUndo = opened->canUndo,
+                                                           .canRedo = opened->canRedo,
+                                                           .conflict = opened->conflict,
+                                                           .hasDiagnostic = opened->diagnostic.has_value()});
         if (authoring.edit)
             outCommand = {.command = EditorWorkspaceViewCommand::EditEnvironmentQuery,
                           .ai = WorkspaceAiAuthoringRequests{.environmentQueryEdit = std::move(authoring.edit)}};
         if (authoring.skipPreview)
             return true;
-        const bool liveSource = viewModel.PlayInspection().queryDocument == opened->identity.instance && !opened->dirty && !opened->conflict;
+        const bool liveSource =
+            viewModel.PlayInspection().queryDocument == opened->identity.instance && !opened->dirty && !opened->conflict;
         label(text(DescriptorLabel(liveSource ? QueryDescriptorAvailability::Validated : opened->descriptors)), Theme::Muted());
         if ((liveSource || opened->settings || opened->perception) &&
             (viewModel.playState == EditorPlayState::Playing || viewModel.playState == EditorPlayState::Paused)) {

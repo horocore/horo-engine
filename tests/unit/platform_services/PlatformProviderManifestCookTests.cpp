@@ -218,7 +218,7 @@ namespace Horo::PlatformServices {
                                                             .definitions = {fixture.leaderboards.Definitions().front()}};
         const auto replaceStats = [&] {
             fixture.stats = Unwrap(BuildStatDefinitionRegistry(fixture.ids, {.stableIdRegistryFingerprint = fixture.ids.Fingerprint(),
-                                                                            .definitions = {stat}}));
+                                                                             .definitions = {stat}}));
         };
         SECTION("source range no longer covers the leaderboard") {
             stat.range.maximum = 99;

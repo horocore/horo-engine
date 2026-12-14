@@ -280,9 +280,9 @@ namespace Horo::Runtime::Ui::LayoutInternal {
 
         /** @brief Recover a clipped target from spare flexible tracks within its own span. */
         [[nodiscard]] Result<void> RestoreGridTarget(std::array<std::int32_t, MaximumUiGridTracks> &sizes,
-                                                     const std::array<UiGridTrack, MaximumUiGridTracks> &tracks,
-                                                     const std::uint32_t count, const std::uint32_t start, const std::uint32_t span,
-                                                     const std::int32_t gap, const std::int32_t available, const std::int64_t target) {
+                                                     const std::array<UiGridTrack, MaximumUiGridTracks> &tracks, const std::uint32_t count,
+                                                     const std::uint32_t start, const std::uint32_t span, const std::int32_t gap,
+                                                     const std::int32_t available, const std::int64_t target) {
             if (span < 2)
                 return Result<void>::Success();
             auto remaining = std::min(target - GridSpanExtent(sizes, start, span, gap), available - GridSpanExtent(sizes, 0, count, gap));

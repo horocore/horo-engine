@@ -23,13 +23,14 @@ namespace Horo::Editor {
 
     /** @copydoc ReadWorkspaceInputShortcut */
     WorkspaceInputShortcut ReadWorkspaceInputShortcut(Input::InputRouter &router, const Input::InputContextToken &context,
-                                                       const WorkspaceShortcutContext &focus) {
+                                                      const WorkspaceShortcutContext &focus) {
         const bool allowWorkspaceEditing = !focus.textInputOwned && !focus.popupOpen;
         if (const auto history = ReadHistory(router, context, allowWorkspaceEditing))
             return *history;
         if (!allowWorkspaceEditing || !focus.sceneTarget)
             return {};
-        return std::visit([](const auto action) -> WorkspaceInputShortcut { return action; },
-                          ReadWorkspaceSceneShortcut(router, context, *focus.sceneTarget));
+        return std::visit([](const auto action) -> WorkspaceInputShortcut {
+            return action;
+        }, ReadWorkspaceSceneShortcut(router, context, *focus.sceneTarget));
     }
 }  // namespace Horo::Editor

@@ -218,7 +218,8 @@ namespace Horo::Editor {
         std::shared_ptr<const PrefabCreationOutcome> prefabCreationOutcome;
         std::optional<Error> prefabPostCommitError;
         bool prefabHierarchyUnavailable{}; /**< Preparation failed; retained rows are inspection-only, never a fresh publication. */
-        std::shared_ptr<const ReplicationInspectorProjection> replicationInspector; /**< Detached schema evidence for the active registry. */
+        std::shared_ptr<const ReplicationInspectorProjection>
+            replicationInspector; /**< Detached schema evidence for the active registry. */
         std::vector<Gameplay::BehaviorDescriptor> availableBehaviors;
         std::uint64_t availableBehaviorsRevision{}; /**< Owner publication fence for menu/schema projections. */
         std::optional<SceneSource::SceneObjectId> hierarchyRevealObject;
@@ -243,7 +244,7 @@ namespace Horo::Editor {
         bool canRedo = false;
         EditorPlayState playState;
         EditorPlayViewSource playViewSource; /**< Actual host-selected private projection. */
-        bool simulatorPreviewAvailable{}; /**< Actual current consumed simulator view; false forbids stale texture display. */
+        bool simulatorPreviewAvailable{};    /**< Actual current consumed simulator view; false forbids stale texture display. */
         std::string playError;
         float fps = 0.0F;
 

@@ -130,8 +130,8 @@ namespace Horo::Editor {
     }
 
     Result<void> TransformGizmoController::TryBeginDrag(const TransformGizmoFrameGeometry &geometry, const Math::Mat4 &worldTransform,
-                                                        const TransformGizmoTarget &selectedObject, const TransformGizmoDrawContext &context,
-                                                        ViewportInteractionCapture &capture) {
+                                                        const TransformGizmoTarget &selectedObject,
+                                                        const TransformGizmoDrawContext &context, ViewportInteractionCapture &capture) {
         const Input::RawInputSnapshot &input = context.input;
         const auto &viewModel = context.viewModel;
         if (drag_.has_value() || !geometry.hoveredAxis.has_value() || !input.State(Input::PointerButton::Primary).pressed ||

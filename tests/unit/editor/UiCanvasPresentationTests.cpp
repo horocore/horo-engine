@@ -564,7 +564,7 @@ TEST_CASE("Canvas preview input controls publish combined capabilities and resto
     CHECK(state.inputCapabilities == UiCanvasPreviewState{}.AvailableInput());
     activate("workspace.ui_canvas.preview.gamepad");
     CHECK(state.inputCapabilities == static_cast<Input>(static_cast<unsigned>(Input::Keyboard) | static_cast<unsigned>(Input::Pointer) |
-                                                       static_cast<unsigned>(Input::Gamepad)));
+                                                        static_cast<unsigned>(Input::Gamepad)));
     activate("workspace.ui_canvas.preview.reset_inputs");
     CHECK_FALSE(state.inputCapabilities.has_value());
     CHECK(state.AvailableInput() == Input::Touch);

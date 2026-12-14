@@ -27,8 +27,10 @@ namespace Horo::Audio {
 
         /** @brief Reject a late result without consuming another query's identity. */
         AudioAcousticPathResult Cancel(const AudioAcousticQuery &query) noexcept {
-            return {{query.id, query.provider, query.providerGeneration, query.input.source, query.input.listener,
-                     query.input.feature, AudioAcousticResultState::Cancelled, 0.0F}, AudioAcousticPathState::Unavailable, {}};
+            return {{query.id, query.provider, query.providerGeneration, query.input.source, query.input.listener, query.input.feature,
+                     AudioAcousticResultState::Cancelled, 0.0F},
+                    AudioAcousticPathState::Unavailable,
+                    {}};
         }
     }  // namespace
 
@@ -73,7 +75,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioAcousticGeometry::Reconcile */
     AudioGeometryStatus AudioAcousticGeometry::Reconcile(const AudioAcousticGeometryStamp &stamp,
-                                                          const std::span<const AudioAcousticRegionBinding> regions) noexcept {
+                                                         const std::span<const AudioAcousticRegionBinding> regions) noexcept {
         using enum AudioGeometryStatus;
         const bool active = Active();
         if (!topology_.IsCurrent(stamp.scene, stamp.topologyRevision) || stamp.geometryRevision <= lastRevision_ ||
@@ -128,8 +130,7 @@ namespace Horo::Audio {
     }
 
     /** @copydoc AudioAcousticGeometry::Begin */
-    std::optional<AudioGeometryJob> AudioAcousticGeometry::Begin(const AudioAcousticRegionId id,
-                                                               const AudioAcousticQuery &query) noexcept {
+    std::optional<AudioGeometryJob> AudioAcousticGeometry::Begin(const AudioAcousticRegionId id, const AudioAcousticQuery &query) noexcept {
         const auto owner = current_.scene.owner;
         if (!Active() || !query.id.IsValid() || query.id.owner != owner || query.provider != current_.provider ||
             query.providerGeneration != current_.providerGeneration || query.input.feature != AudioAcousticFeature::Occlusion ||

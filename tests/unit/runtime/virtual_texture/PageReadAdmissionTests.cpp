@@ -1,5 +1,5 @@
-#include "Horo/VirtualTexture/PageReadAdmission.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/VirtualTexture/PageReadAdmission.h"
 #include "PageProviderFixture.h"
 
 #include <limits>
@@ -75,14 +75,30 @@ namespace Horo::VirtualTexture {
         AdmissionFixture f;
         const auto original = f.pending;
         const auto allowance = f.allowance;
-        SECTION("one excess queue entry") { --f.allowance.maximumCandidates; }
-        SECTION("no completion storage") { f.allowance.maximumConsumers = 0; }
-        SECTION("insufficient decoded bytes") { --f.allowance.decodedBytes; }
-        SECTION("invalid aging policy") { f.allowance.ticksPerPriorityStep = 0; }
-        SECTION("future tick in the last entry") { ++f.pending.back().queuedAt; }
-        SECTION("duplicate page") { f.pending.back() = f.pending[1]; }
-        SECTION("unsorted inventory") { std::swap(f.pending[0], f.pending[2]); }
-        SECTION("expired reservation") { ++f.pending.back().scope.reservationGeneration; }
+        SECTION("one excess queue entry") {
+            --f.allowance.maximumCandidates;
+        }
+        SECTION("no completion storage") {
+            f.allowance.maximumConsumers = 0;
+        }
+        SECTION("insufficient decoded bytes") {
+            --f.allowance.decodedBytes;
+        }
+        SECTION("invalid aging policy") {
+            f.allowance.ticksPerPriorityStep = 0;
+        }
+        SECTION("future tick in the last entry") {
+            ++f.pending.back().queuedAt;
+        }
+        SECTION("duplicate page") {
+            f.pending.back() = f.pending[1];
+        }
+        SECTION("unsorted inventory") {
+            std::swap(f.pending[0], f.pending[2]);
+        }
+        SECTION("expired reservation") {
+            ++f.pending.back().scope.reservationGeneration;
+        }
         SECTION("reopened provider") {
             f.pending.back().scope.request.generation = f.texture.Create()->Identity();
         }
@@ -111,7 +127,8 @@ namespace Horo::VirtualTexture {
         f.pending[0].required = true;
         f.pending[1].consumer.cancellation = {};
         JobSystem full{{.workerCount = 0, .maxQueuedJobs = 1}};
-        auto busy = full.Submit(JobDescriptor{.priority = JobPriority::Background}, [](const CancellationToken &) {});
+        auto busy = full.Submit(JobDescriptor{.priority = JobPriority::Background}, [](const CancellationToken &) {
+        });
         REQUIRE(busy.HasValue());
         const auto blocked = DispatchPageRead(*f.provider, full, f.allowance, f.pending);
         REQUIRE(blocked.HasError());

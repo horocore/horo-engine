@@ -70,10 +70,9 @@ namespace Horo::Editor {
         const float viewportHeight = std::max(context.height, 1.0F);
         const auto &camera = context.camera;
         const float targetDistance = Math::Length(camera.target - camera.position);
-        const float worldUnitsPerPixel =
-            camera.projection == Runtime::CameraProjection::Perspective
-                ? 2.0F * targetDistance * std::tan(camera.verticalFovRadians * 0.5F) / viewportHeight
-                : camera.orthographicHeight / viewportHeight;
+        const float worldUnitsPerPixel = camera.projection == Runtime::CameraProjection::Perspective
+                                             ? 2.0F * targetDistance * std::tan(camera.verticalFovRadians * 0.5F) / viewportHeight
+                                             : camera.orthographicHeight / viewportHeight;
         navigation.moveRight = -input.pointer.deltaX * worldUnitsPerPixel * panSensitivity;
         navigation.moveUp = input.pointer.deltaY * worldUnitsPerPixel * panSensitivity;
     }
@@ -96,10 +95,8 @@ namespace Horo::Editor {
         using enum Mode;
         EditorViewportNavigationDelta navigation;
         if (mode_ != None) {
-            const float orbitSensitivity =
-                std::clamp(static_cast<float>(context.preferences.orbitSensitivity) / 100.0F, 0.1F, 3.0F);
-            const float panSensitivity =
-                std::clamp(static_cast<float>(context.preferences.panSensitivity) / 100.0F, 0.1F, 3.0F);
+            const float orbitSensitivity = std::clamp(static_cast<float>(context.preferences.orbitSensitivity) / 100.0F, 0.1F, 3.0F);
+            const float panSensitivity = std::clamp(static_cast<float>(context.preferences.panSensitivity) / 100.0F, 0.1F, 3.0F);
             ApplyPointerNavigation(context, orbitSensitivity, panSensitivity, navigation);
             ApplyFlyNavigation(context, navigation);
         }
@@ -110,16 +107,15 @@ namespace Horo::Editor {
 
     /** @copydoc ViewportNavigationController::ResolveIntent */
     ViewportNavigationIntent ViewportNavigationController::ResolveIntent(const ViewportNavigationUpdateContext &context,
-                                                                        const EditorViewportNavigationDelta &navigation,
-                                                                        const ViewportInteractionCapture &capture) const {
+                                                                         const EditorViewportNavigationDelta &navigation,
+                                                                         const ViewportInteractionCapture &capture) const {
         using enum Mode;
         using enum Input::PointerButton;
         const Input::RawInputSnapshot &input = context.input;
         const auto *workspaceContext = capture.WorkspaceContext();
         auto *router = capture.Router();
         if (mode_ == None && context.hovered && workspaceContext != nullptr && router != nullptr &&
-            router->ReadAction(*workspaceContext, Input::ActionId{kActionViewportFocusSelected}).pressed &&
-            context.hasSelectionBounds)
+            router->ReadAction(*workspaceContext, Input::ActionId{kActionViewportFocusSelected}).pressed && context.hasSelectionBounds)
             return ViewportFocusSelection{.aspect = context.width / context.height};
         if (HasNavigation(navigation))
             return navigation;

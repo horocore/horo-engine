@@ -28,10 +28,9 @@ namespace Horo::Audio::Internal {
         struct Package final {
             std::array<MiddlewareBankId, 1> init{Bank(1)};
             std::array<MiddlewareBankId, 1> media{Bank(2)};
-            std::array<CookedMiddlewareBank, 3> banks{{
-                {{Bank(3), Role::Events, Language, Profile, 7, {3}, {11}, 128}, media},
-                {{Bank(2), Role::StreamedMedia, Language, Profile, 7, {2}, {11}, 64}, init},
-                {{Bank(1), Role::Initialization, {}, Profile, 7, {1}, {11}, 64}, {}}}};
+            std::array<CookedMiddlewareBank, 3> banks{{{{Bank(3), Role::Events, Language, Profile, 7, {3}, {11}, 128}, media},
+                                                       {{Bank(2), Role::StreamedMedia, Language, Profile, 7, {2}, {11}, 64}, init},
+                                                       {{Bank(1), Role::Initialization, {}, Profile, 7, {1}, {11}, 64}, {}}}};
             std::array<MiddlewareBankLease, 3> leases{};
             MiddlewareEventBinding event{Cue, 17, Bus, 2, 1, true};
             MiddlewareEventBank owner{Cue, Bank(3)};
@@ -50,8 +49,14 @@ namespace Horo::Audio::Internal {
             std::uint32_t calls{};
             std::uint32_t token{};
 
-            bool Ready(const MiddlewareBridgeConfig &) const noexcept override { return ready; }
-            bool Quiescent(const std::uint64_t generation) const noexcept override { return generation && quiet; }
+            bool Ready(const MiddlewareBridgeConfig &) const noexcept override {
+                return ready;
+            }
+
+            bool Quiescent(const std::uint64_t generation) const noexcept override {
+                return generation && quiet;
+            }
+
             bool Submit(const MiddlewareDispatch &dispatch) noexcept override {
                 ++calls;
                 token = dispatch.eventToken;
@@ -65,9 +70,18 @@ namespace Horo::Audio::Internal {
             Adapter adapter;
             AudioMiddlewareBanks banks{budget, adapter, Profile, 512};
             AudioVoiceAdmissionRequest request{Owner, 4, AudioConcurrencyMode::Allow, {3, 10}, {}, {}, 3};
-            AudioFrontendFrame frame{.scene = Scene, .epoch = Epoch, .contentGeneration = 1, .requestId = 1, .sampleFrame = 100,
-                                     .instance = {Owner, 1, 1}, .event = Cue, .proxy = {Owner, 1, 1}, .priority = 30,
-                                     .bus = Bus, .emitter = {{Scene, 1, 1}, {}}, .listener = {{Scene, 2, 1}, {}}};
+            AudioFrontendFrame frame{.scene = Scene,
+                                     .epoch = Epoch,
+                                     .contentGeneration = 1,
+                                     .requestId = 1,
+                                     .sampleFrame = 100,
+                                     .instance = {Owner, 1, 1},
+                                     .event = Cue,
+                                     .proxy = {Owner, 1, 1},
+                                     .priority = 30,
+                                     .bus = Bus,
+                                     .emitter = {{Scene, 1, 1}, {}},
+                                     .listener = {{Scene, 2, 1}, {}}};
 
             ~Rig() {
                 adapter.quiet = true;
@@ -111,17 +125,39 @@ namespace Horo::Audio::Internal {
             replacement.event.token = 22;
             REQUIRE(rig.banks.Load(first.load) == Status::Loaded);
             auto expected = Status::Incompatible;
-            SECTION("target adapter") { ++replacement.banks[1].identity.profile.adapterVersion; }
-            SECTION("architecture") { ++replacement.banks[0].identity.profile.architecture; }
-            SECTION("bank format") { ++replacement.banks[1].identity.profile.bankFormat; }
-            SECTION("SDK") { ++replacement.banks[0].identity.profile.sdkVersion; }
-            SECTION("project") { ++replacement.load.projectRevision; }
-            SECTION("language") { replacement.load.language = MiddlewareLanguageId::Create(22).Value(); }
-            SECTION("localized init") { replacement.banks[2].identity.language = Language; }
-            SECTION("manifest") { ++replacement.load.manifest[0]; }
-            SECTION("content") { ++replacement.leases[1].identity.content[0]; }
-            SECTION("unapproved") { replacement.leases[0].approved = false; }
-            SECTION("stale lease") { --replacement.leases[2].contentGeneration; }
+            SECTION("target adapter") {
+                ++replacement.banks[1].identity.profile.adapterVersion;
+            }
+            SECTION("architecture") {
+                ++replacement.banks[0].identity.profile.architecture;
+            }
+            SECTION("bank format") {
+                ++replacement.banks[1].identity.profile.bankFormat;
+            }
+            SECTION("SDK") {
+                ++replacement.banks[0].identity.profile.sdkVersion;
+            }
+            SECTION("project") {
+                ++replacement.load.projectRevision;
+            }
+            SECTION("language") {
+                replacement.load.language = MiddlewareLanguageId::Create(22).Value();
+            }
+            SECTION("localized init") {
+                replacement.banks[2].identity.language = Language;
+            }
+            SECTION("manifest") {
+                ++replacement.load.manifest[0];
+            }
+            SECTION("content") {
+                ++replacement.leases[1].identity.content[0];
+            }
+            SECTION("unapproved") {
+                replacement.leases[0].approved = false;
+            }
+            SECTION("stale lease") {
+                --replacement.leases[2].contentGeneration;
+            }
             SECTION("missing owner") {
                 replacement.load.owners = {};
                 expected = Status::InvalidRegistry;

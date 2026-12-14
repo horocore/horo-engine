@@ -18,8 +18,7 @@ namespace Horo::AI {
 
     private:
         /** @brief Copies diagnostic evidence while the provider generation is still current. */
-        static void ObserveFailure(const DecisionGraphInstance &owner, std::size_t index, DecisionNodeId node,
-                                   const Error &error) noexcept;
+        static void ObserveFailure(const DecisionGraphInstance &owner, std::size_t index, DecisionNodeId node, const Error &error) noexcept;
     };
 
     struct DecisionGraphInstance::OccurrenceState final {

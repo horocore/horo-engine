@@ -344,8 +344,7 @@ namespace Horo::Runtime {
         service.Shutdown();
     }
 
-    TEST_CASE("Projected canvas documents require verified dependency closure on cache hits and misses",
-              "[scene][incremental_cell_cook]") {
+    TEST_CASE("Projected canvas documents require verified dependency closure on cache hits and misses", "[scene][incremental_cell_cook]") {
         const auto manifest = W::CandidateTestSupport::Manifest();
         IncrementalSceneCellCook cache{CacheLimits()};
         Ui::SerializedUiId id{};

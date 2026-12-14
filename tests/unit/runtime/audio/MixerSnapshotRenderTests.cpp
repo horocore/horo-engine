@@ -247,8 +247,8 @@ TEST_CASE("A snapshot for another graph cannot steal a live transition through e
     REQUIRE(fixture.Render(20, 13).status == MixerRenderStatus::Rendered);
     const auto t = (32.0F - 4.0F) / 160;
     const auto curve = t * t * (3 - 2 * t);
-    const auto expected = 1.032F * std::lerp(1.0F, 0.5F, curve) * std::lerp(fixture.initialEffect, 0.5F, curve) *
-                          (1 + std::lerp(1.0F, 0.25F, curve));
+    const auto expected =
+        1.032F * std::lerp(1.0F, 0.5F, curve) * std::lerp(fixture.initialEffect, 0.5F, curve) * (1 + std::lerp(1.0F, 0.25F, curve));
     CHECK(fixture.output.left[12] == Catch::Approx(expected).margin(3e-6));
     auto retry = fixture.Prepare(2, 4, 33);
     CHECK(fixture.Render(33, 1, &retry).snapshotStatus == MixerSnapshotStatus::Ok);

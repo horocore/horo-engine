@@ -87,8 +87,10 @@ namespace Horo::Accessibility {
         const SettingKey last{"accessibility.colorblind.custom.m22"};
         const auto custom = static_cast<std::int64_t>(ColorblindMode::CustomMatrix);
         ConfigurationDraft draft{.baseRevision = initial.Revision(),
-                                 .proposedValues = {{mode, custom}, {severity, std::int64_t{1000}},
-                                                    {first, std::int64_t{-4000000}}, {last, std::int64_t{4000000}}},
+                                 .proposedValues = {{mode, custom},
+                                                    {severity, std::int64_t{1000}},
+                                                    {first, std::int64_t{-4000000}},
+                                                    {last, std::int64_t{4000000}}},
                                  .source = ConfigurationSource::User};
         const auto reject = [&](const SettingKey &key, const std::int64_t value) {
             auto invalid = draft;

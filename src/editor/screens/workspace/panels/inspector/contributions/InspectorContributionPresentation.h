@@ -52,7 +52,11 @@ namespace Horo::Editor {
     using InspectorContributionIntent = std::variant<InspectorContributionApprovalIntent, InspectorContributionEditIntent>;
 
     /** @brief Adapter response to a gesture, used to retain or update visible validation feedback. */
-    enum class InspectorContributionResult { Ignored, Accepted, InvalidValue };
+    enum class InspectorContributionResult {
+        Ignored,
+        Accepted,
+        InvalidValue
+    };
 
     /** @brief Receives a gesture within the draw without keeping its borrowed node. */
     using InspectorContributionIntentSink = std::function<InspectorContributionResult(InspectorContributionIntent)>;

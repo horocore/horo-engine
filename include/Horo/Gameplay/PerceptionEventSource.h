@@ -124,9 +124,9 @@ namespace Horo::Gameplay {
         };
 
         PerceptionEventSource(const Runtime::RuntimeSceneView &scene, const AI::AiSceneRuntime &ai,
-                              const Network::NetworkModeComposition &host,
-                              const CapturedAuthority &authority, const AI::PerceptionDescriptorRegistry &registry,
-                              const AI::PerceptionSpatialBroadphase &filtering, std::span<const CommittedPerceptionDelivery> deliveries);
+                              const Network::NetworkModeComposition &host, const CapturedAuthority &authority,
+                              const AI::PerceptionDescriptorRegistry &registry, const AI::PerceptionSpatialBroadphase &filtering,
+                              std::span<const CommittedPerceptionDelivery> deliveries);
         /** @brief Indexes the newest audible emission for each exact listener, source and tick before any delivery. */
         void CoalesceHearing();
         /** @brief Rejects retained windows after authority revocation, travel, AI replacement or source closure. */
@@ -205,7 +205,7 @@ namespace Horo::Gameplay {
          * The values may be borrowed until the next publication.
          */
         [[nodiscard]] Result<std::span<const CommittedPerceptionDelivery>> Read(const Runtime::RuntimeSceneView &scene,
-                                                                               std::uint64_t tick) const;
+                                                                                std::uint64_t tick) const;
 
     private:
         /** @brief Checks real scheduler authority and stages a batch on the host's selected tick domain. */
@@ -227,8 +227,9 @@ namespace Horo::Gameplay {
     };
 
     /** @brief Explicit host-selected producer of a committed Gameplay window. An empty result supplies no events for the tick. */
-    using PerceptionEventSourceFactory = std::function<Result<std::optional<PerceptionEventSource>>(
-        const Runtime::RuntimeSceneView &, const AI::AiSceneRuntime &, const AI::PerceptionSpatialBroadphase &, std::uint64_t)>;
+    using PerceptionEventSourceFactory =
+        std::function<Result<std::optional<PerceptionEventSource>>(const Runtime::RuntimeSceneView &, const AI::AiSceneRuntime &,
+                                                                   const AI::PerceptionSpatialBroadphase &, std::uint64_t)>;
 
     /** @brief Polls native senses and committed Gameplay events together before the host publishes Blackboard values.
      * @param ai Current Scene runtime. @param scene Current structural view. @param spatial Current Spatial publication owner.
@@ -238,6 +239,6 @@ namespace Horo::Gameplay {
      * @return Success or original producer or sensing failure. An absent producer retains the existing native path.
      */
     [[nodiscard]] Result<void> PollPerceptionWithGameplay(AI::AiSceneRuntime &ai, const Runtime::RuntimeSceneView &scene,
-                                                           const AI::PerceptionSpatialBroadphase &spatial, std::uint64_t tick,
-                                                           Duration fixedStep, const PerceptionEventSourceFactory &producer);
+                                                          const AI::PerceptionSpatialBroadphase &spatial, std::uint64_t tick,
+                                                          Duration fixedStep, const PerceptionEventSourceFactory &producer);
 }  // namespace Horo::Gameplay
