@@ -2733,6 +2733,62 @@ does not replace concrete source/history owners or imply multi-voice runtime
 composition, device recovery, middleware authoring or the later audio inspector
 surfaces. See [Audio editor preview](../../guides/audio-editor-preview.md).
 
+## Future output adapters (AUD-007.12)
+
+[ADR-067](../../adr/067-platform-audio-backend-strategy.md) keeps Android, Web
+and XR-specific outputs outside the 1.0 desktop matrix. These are design paths.
+Each needs an approved backend identity, a private build target, deployment
+rules and its own qualification evidence before selection can offer it.
+
+Every adapter consumes the common planar mix. Control negotiates the actual
+rate, layout and maximum callback size before activation and reserves all
+conversion, buffering and resampling storage. A callback processes bounded
+blocks, zeroes missing output and reports counters through the existing
+real-time path. It must never wait, allocate, log, invoke host lifecycle
+code or open a device. On route loss, control quiesces callbacks before
+releasing storage, renegotiates and advances the stream epoch. Reject late
+commands and timestamps from the retired epoch.
+
+### Android
+
+Package Oboe privately per supported ABI and pin the minimum Android API
+level. Probe AAudio and the negotiated sharing mode, burst size and sample
+rate on the device. A low-latency request alone provides no latency evidence.
+Forward audio focus, background suspension and disconnect notifications to
+control. Apply the host pause policy on focus loss and recheck the route
+before resuming. Qualify wired and wireless route changes, denied exclusive
+access and resume with a different burst size.
+
+### Web
+
+Package the Web Audio (WebAudio) AudioWorklet module and its WebAssembly
+dependencies with the application. Check secure context, module loading
+policy and user activation before starting the AudioContext. Where a shared
+ring is required, verify cross-origin isolation and SharedArrayBuffer support
+before activation. Report an unavailable path if those prerequisites fail.
+The processor uses the actual render quantum and channel count within
+prepared bounds. A suspended context pauses sample-clock mapping. Resume
+only after a fresh correlation. Test blocked autoplay, context interruption
+and output without enumeration permission. Request microphone permission
+only for an explicit capture operation.
+
+### XR audio endpoints
+
+Keep runtime libraries and endpoint handles inside the platform adapter.
+The host supplies an opaque route and time correlation. Probe hardware
+spatial output independently of headset presence. Choose one spatialization
+owner per route to avoid applying headset processing twice. If the endpoint
+lacks object support, use a negotiated stereo mix only when policy allows it.
+On endpoint replacement, invalidate the old correlation and repeat channel
+and latency negotiation. Qualify route loss, stale timing and unavailable
+spatial output using synthetic endpoint changes before device testing.
+Ship runtime-specific libraries only for approved target packages.
+
+For all three paths, an available output may still have unavailable physical
+enumeration, unknown hardware latency or unsupported spatial output. Query
+each feature independently. A headless run can verify these decisions and
+bounded silence. Hardware timing and route behavior require target evidence.
+
 ## Device Lifecycle
 
 [AUD-007](https://github.com/HoroCore/horo-engine/issues/594) delivers the

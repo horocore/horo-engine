@@ -60,6 +60,24 @@ namespace Horo::Audio {
             REQUIRE(ValidateAudioBackendProbe(probe));
         }
 
+        TEST_CASE("Output availability does not imply enumeration, measured latency or spatial support", "[audio][device]") {
+            using enum AudioBackendCapability;
+            using enum AudioCapabilitySupport;
+            auto probe = Probe(AudioBackendKind::SDL3Audio);
+            probe.features[static_cast<std::size_t>(PhysicalEnumeration)] = Unavailable;
+            probe.features[static_cast<std::size_t>(HardwareLatency)] = Unknown;
+            REQUIRE(ValidateAudioBackendProbe(probe));
+            CHECK(QueryAudioBackendCapability(probe, PhysicalEnumeration) == Unavailable);
+            CHECK(QueryAudioBackendCapability(probe, HardwareLatency) == Unknown);
+            CHECK(QueryAudioBackendCapability(probe, HardwareSpatialOutput) == Unsupported);
+
+            // A proposed adapter cannot inherit the reference peer's capabilities before admission.
+            probe.backend = AudioBackendKind{};
+            probe.features[static_cast<std::size_t>(HardwareSpatialOutput)] = Available;
+            CHECK_FALSE(ValidateAudioBackendProbe(probe));
+            CHECK(QueryAudioBackendCapability(probe, HardwareSpatialOutput) == Unknown);
+        }
+
         TEST_CASE("Audio Null capability probes cannot claim physical or native support", "[audio][device]") {
             for (const auto backend : {AudioBackendKind::WASAPI, AudioBackendKind::CoreAudio, AudioBackendKind::PipeWire,
                                        AudioBackendKind::SDL3Audio, AudioBackendKind::NullAudio}) {
