@@ -134,6 +134,43 @@ namespace Horo::Audio {
         REQUIRE(f.registry.Register(f.offer, f.profile).HasValue());
     }
 
+    TEST_CASE("Spatial activation pins only the selected processor bank alongside acoustic jobs", "[audio][spatial][registration]") {
+        SpatialFixture f;
+        f.RequireAcoustics();
+        std::weak_ptr<const HrtfBank> bank = f.offer.bank;
+        std::weak_ptr<const void> owner = f.offer.acousticOwner;
+        auto selected = CoreStereoProviderId();
+        SECTION("Direct stereo") {
+            f.profile.voice.requested = CoreStereoProviderId();
+            f.profile.voice.required = SpatialVoiceCapability::StereoPanning;
+        }
+        SECTION("Incompatible HRTF profile falls back to stereo") {
+            f.profile.voice.required = SpatialVoiceCapability::StereoPanning;
+            f.profile.voice.policy = SpatialVoicePolicy::AllowCoreStereoFallback;
+            ++f.profile.bankRevision;
+        }
+        SECTION("Selected HRTF remains available for later preparations") {
+            selected = HrtfProviderId();
+        }
+        {
+            auto voice = f.registry.Register(f.offer, f.profile);
+            REQUIRE(voice.HasValue());
+            REQUIRE(voice.Value().Selected() == selected);
+            auto job = f.registry.PinAcoustics(1);
+            REQUIRE(job.HasValue());
+            f.offer.bank.reset();
+            f.offer.acousticOwner.reset();
+            CHECK(bank.expired() == (selected == CoreStereoProviderId()));
+            CHECK_FALSE(owner.expired());
+            REQUIRE(f.registry.Prepare(1).HasValue());
+            REQUIRE(f.registry.Remove(1) == SpatialRemoval::Pending);
+            CHECK_FALSE(job.Value().Capabilities());
+        }
+        REQUIRE(f.registry.Remove(1) == SpatialRemoval::Removed);
+        CHECK(bank.expired());
+        CHECK(owner.expired());
+    }
+
     TEST_CASE("Registry teardown leaves only inert core voice pins", "[audio][spatial][registration]") {
         SpatialFixture f;
         f.profile.voice.requested = CoreStereoProviderId();

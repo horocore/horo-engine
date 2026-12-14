@@ -138,6 +138,8 @@ namespace Horo::Audio {
             const auto &descriptor = plan.Value().Descriptor();
             snapshot->selected = descriptor.selected;
             snapshot->fallback = descriptor.fallback ? reason : SpatialFallbackReason::None;
+            // Stereo selection is final for this generation. Its voices and acoustic jobs never need the offered HRTF bank.
+            snapshot->registration.bank.reset();
         }
         return Result<PreparedSpatialVoice>::Success(PreparedSpatialVoice{snapshot, std::move(renderer).Value()});
     }
