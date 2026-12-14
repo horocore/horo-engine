@@ -132,7 +132,7 @@ namespace Horo::Audio {
     AudioVoiceMixRenderResult AudioVoiceRenderRuntime::State::FinishVirtualStream() noexcept {
         (void)registry->TryTransition(voice, AudioVoiceState::Finished);
         stream->SuspendFills(true);
-        streamPlayback.terminalReported = true;
+        callback.terminalReported = true;
         return {.terminal = true};
     }
 
@@ -182,8 +182,8 @@ namespace Horo::Audio {
         if (const auto *error = registry->CheckState(voice, callback.streamState))
             return {.error = error};
         if (IsTerminalAudioVoiceState(callback.streamState)) {
-            const bool first = !streamPlayback.terminalReported;
-            streamPlayback.terminalReported = true;
+            const bool first = !callback.terminalReported;
+            callback.terminalReported = true;
             return {.terminal = first};
         }
         // Paused voices and buffered playback can skip ring reads, so observe stop before dispatch.
@@ -204,7 +204,7 @@ namespace Horo::Audio {
         callback.streamState = AudioVoiceState::Cancelled;
         callback.buffered = 0;
         callback.sourceEnded = true;
-        streamPlayback.terminalReported = true;
+        callback.terminalReported = true;
         for (auto &plane : scratch.output)
             std::fill_n(plane.samples.begin(), frames, 0.0F);
         return {.terminal = true};
@@ -229,7 +229,7 @@ namespace Horo::Audio {
             if (progress.status == Complete) {
                 (void)registry->TryTransition(voice, AudioVoiceState::Finished);
                 callback.streamState = AudioVoiceState::Finished;
-                streamPlayback.terminalReported = true;
+                callback.terminalReported = true;
                 return {.terminal = true};
             }
             if (produced < frames && progress.status == InputNeeded) {
@@ -255,7 +255,7 @@ namespace Horo::Audio {
             return false;
         (void)registry->TryCancel(voice);
         callback.streamState = AudioVoiceState::Cancelled;
-        streamPlayback.terminalReported = true;
+        callback.terminalReported = true;
         return true;
     }
 

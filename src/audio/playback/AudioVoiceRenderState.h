@@ -67,6 +67,7 @@ namespace Horo::Audio {
             AudioVoiceState streamState{AudioVoiceState::Ready};
             std::uint32_t buffered{};
             bool sourceEnded{};
+            bool terminalReported{}; /**< Once-only evidence for streams and voices interrupted before routing. */
         };
 
         CallbackState callback;
@@ -86,7 +87,6 @@ namespace Horo::Audio {
             AudioVoiceLoop loop;
             bool virtualMode{};
             bool realizing{};
-            bool terminalReported{};
             std::uint64_t catchupFrames{};
         };
 

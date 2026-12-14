@@ -88,6 +88,49 @@ namespace Horo::Tests::VoiceRenderFixture {
         }
     };
 
+    TEST_CASE("An interruption before route publication reports cancellation once without a mixer input",
+              "[audio][voice_render][lifecycle][unrouted]") {
+        const auto reset = GENERATE(false, true);
+        const auto interrupt = [reset](AudioVoiceRenderRuntime &runtime, AudioCommandStaging &staging) {
+            REQUIRE_FALSE(runtime.Render(1).terminal);
+            const auto barrier = reset ? staging.StageReset() : staging.StageSceneUnload(Scope.scene);
+            REQUIRE(barrier.status == AudioCommandStagingStatus::Ok);
+            REQUIRE(runtime.Apply(ConsumePublished(staging)) == nullptr);
+            CHECK_FALSE(runtime.Render(0).terminal);
+            const auto allocations = AllocationProbe::Count();
+            const auto first = runtime.Render(7);
+            const auto next = runtime.Render(3);
+            const auto after = AllocationProbe::Count();
+            CHECK(after == allocations);
+            CHECK(first.error == nullptr);
+            CHECK(first.terminal);
+            CHECK(first.input.samples.planes.empty());
+            CHECK_FALSE(next.terminal);
+            CHECK(next.input.samples.planes.empty());
+            runtime.EndBlock();
+        };
+        SECTION("resident") {
+            Rig rig;
+            interrupt(*rig.voice, rig.staging);
+            rig.voice->Close();
+            REQUIRE(rig.voice->CompleteShutdown(true));
+            REQUIRE(rig.voice->TerminalSnapshot().has_value());
+            CHECK(rig.voice->TerminalSnapshot()->state == AudioVoiceState::Cancelled);
+            CHECK_FALSE(rig.voice->Render(1).terminal);
+        }
+        SECTION("stream") {
+            StreamRig rig;
+            auto staging = Staging();
+            auto runtime = rig.Create();
+            interrupt(*runtime, staging);
+            CHECK(rig.service->Retire(rig.stream).HasError());
+            rig.Finish(*runtime, 0);
+            REQUIRE(runtime->TerminalSnapshot().has_value());
+            CHECK(runtime->TerminalSnapshot()->state == AudioVoiceState::Cancelled);
+            CHECK_FALSE(runtime->Render(1).terminal);
+        }
+    }
+
     TEST_CASE("Live PCM uses an ordinary scene-bound voice with spatial routing", "[audio][voice_render][stream][live-pcm]") {
         JobSystem jobs({.workerCount = 1});
         auto created = AudioStreamingService::CreateLive(jobs);

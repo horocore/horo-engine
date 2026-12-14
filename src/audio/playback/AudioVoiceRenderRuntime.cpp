@@ -449,8 +449,16 @@ namespace Horo::Audio {
             return {.error = &AudioErrors::ResamplerInvalid};
         for (auto &plane : s.scratch.output)
             std::fill_n(plane.samples.begin(), frames, 0.0F);
-        if (!s.callback.active)
-            return {};
+        if (!s.callback.active) {
+            // Unload or reset can cancel a prepared voice before it owns any mixer route.
+            if (s.released || s.callback.terminalReported)
+                return {};
+            AudioVoiceState state{};
+            if (const auto *error = s.registry->CheckState(s.voice, state))
+                return {.error = error};
+            s.callback.terminalReported = IsTerminalAudioVoiceState(state);
+            return {.terminal = s.callback.terminalReported};
+        }
         AudioVoiceMixRenderResult result;
         if (!s.publications.closed.load())
             result = s.resident ? s.RenderResident(frames) : s.RenderStream(frames);
