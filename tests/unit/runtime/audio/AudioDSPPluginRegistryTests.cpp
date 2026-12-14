@@ -136,6 +136,23 @@ namespace {
         CHECK(moved.TryUnload(1) == AudioExtensionUnload::Retired);
     }
 
+    TEST_CASE("Extension unload stays in use during synchronous module cleanup", "[audio][plugin][unload]") {
+        AudioExtensionLifetime *owner{};
+        AudioExtensionUnload nested{};
+        bool admissionClosed{};
+        std::shared_ptr<const void> module{new int(17), [&](const int *token) {
+            admissionClosed = owner->Pin(1).HasError();
+            nested = owner->TryUnload(1);
+            delete token;
+        }};
+        auto lifetime = AudioExtensionLifetime::Create(1, std::move(module)).Value();
+        owner = &lifetime;
+        REQUIRE(lifetime.TryUnload(1) == AudioExtensionUnload::Retired);
+        CHECK(admissionClosed);
+        CHECK(nested == AudioExtensionUnload::InUse);
+        CHECK(lifetime.TryUnload(1) == AudioExtensionUnload::Retired);
+    }
+
     TEST_CASE("DSP reload holds the old module through graph swap acknowledgement and control retirement", "[audio][plugin][unload]") {
         Candidate candidate;
         auto lifetime = AudioExtensionLifetime::Create(2, std::move(candidate.approval.moduleLease)).Value();
