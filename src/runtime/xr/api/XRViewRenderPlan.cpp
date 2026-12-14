@@ -241,6 +241,10 @@ namespace Horo::XR {
                 const auto viewOrder = FindViewOrder(descriptor.views, target.view);
                 if (viewOrder == descriptor.views.size())
                     return Reject<void>(XRErrors::ExternalTargetInvalid);
+                // A shared image may be larger than an individual inset. Its offset is allocation-relative.
+                const auto maximum = descriptor.views[viewOrder].maximumExtent;
+                if (target.renderRectangle.width > maximum.width || target.renderRectangle.height > maximum.height)
+                    return Reject<void>(XRErrors::ExternalTargetInvalid);
                 if (!AdvanceTargetOrder(viewOrder, target.role, orderCursor) || !RecordColorBinding(viewOrder, target.role, hasColor) ||
                     InvalidImageAliasing(descriptor.targets.first(index), target))
                     return Reject<void>(XRErrors::ExternalTargetInvalid);

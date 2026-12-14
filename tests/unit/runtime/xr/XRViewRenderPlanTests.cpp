@@ -165,6 +165,28 @@ namespace Horo::XR {
             }
         }
 
+        TEST_CASE("Quad views constrain active rectangles to each runtime view even on a larger shared image", "[unit][xr][targets]") {
+            PlanFixture fixture{4};
+            constexpr XRViewAdmissionPolicy policy{.mode = XRViewAdmissionMode::BoundedNView, .maximumViews = 4};
+            std::swap(fixture.views[0].role, fixture.views[3].role);
+            fixture.views[0].recommendedExtent = {512, 384};
+            fixture.views[0].maximumExtent = {640, 480};
+            auto &rectangle = fixture.targets[0].renderRectangle;
+            rectangle = {16, 32, 640, 480};
+            const auto plan = fixture.Create(policy);
+            CHECK(plan.Targets()[0].renderRectangle == rectangle);
+            CHECK(plan.Targets()[3].renderRectangle.width == 1024);
+
+            SECTION("Width exceeds the inset maximum") {
+                ++rectangle.width;
+            }
+            SECTION("Height exceeds the inset maximum") {
+                ++rectangle.height;
+            }
+            REQUIRE(rectangle.FitsWithin(fixture.targets[0].allocationExtent));
+            RequireFailureIdentity(fixture.TryCreate(policy), XRErrors::ExternalTargetInvalid);
+        }
+
         TEST_CASE("Quad view plans admit only one live generation of each view slot", "[unit][xr][views][generation]") {
             PlanFixture fixture{4};
             const XRViewAdmissionPolicy policy{.mode = XRViewAdmissionMode::BoundedNView, .maximumViews = 4};
