@@ -113,6 +113,12 @@ namespace Horo::Audio {
         return revision_ && scene == scene_ && revision == revision_;
     }
 
+    /** @copydoc AudioRoomTopology::ContainsRoom */
+    bool AudioRoomTopology::ContainsRoom(const AudioSceneContextHandle scene, const std::uint64_t revision,
+                                         const AudioRoomId room) const noexcept {
+        return IsCurrent(scene, revision) && Index(std::span(rooms_).first(count_), room) != count_;
+    }
+
     /** @copydoc AudioRoomTopology::Resolve */
     AudioRoomPath AudioRoomTopology::Resolve(const AudioAcousticQueryInput &query, const AudioRoomObservation &observation) const noexcept {
         using enum AudioRoomStatus;

@@ -126,7 +126,10 @@ namespace Horo::Audio {
                                                        std::shared_ptr<const void> resource) {
         if (Pending(ticket.region) != ticket)
             return AudioGeometryStatus::Stale;
-        if (!resource || resource.use_count() == 0 || !ReadAudioAcousticProbe(bytes, ticket.bake, ticket.region))
+        if (!resource || resource.use_count() == 0)
+            return AudioGeometryStatus::InvalidResource;
+        const auto probe = ReadAudioAcousticProbe(bytes, ticket.bake, ticket.region);
+        if (!probe || !topology_.ContainsRoom(current_.scene, current_.topologyRevision, probe->room))
             return AudioGeometryStatus::InvalidResource;
         entries_[Index(ticket.region)].resource = std::move(resource);
         return AudioGeometryStatus::Ok;

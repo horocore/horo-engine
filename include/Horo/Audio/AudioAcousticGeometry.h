@@ -101,7 +101,8 @@ namespace Horo::Audio {
                                                     std::span<const AudioAcousticRegionBinding> regions) noexcept;
         /** @brief Inspect a missing static resource. @param id Region identity. @return Exact work ticket if dirty. */
         [[nodiscard]] std::optional<AudioAcousticRebake> Pending(AudioAcousticRegionId id) noexcept;
-        /** @brief Publish one validated host-owned bake. @param ticket Exact pending work. @param bytes Cooked evidence.
+        /** @brief Publish one validated host-owned bake for a room in the current topology.
+         * @param ticket Exact pending work. @param bytes Cooked evidence.
          * @param resource Owning lease for the corresponding prepared provider resource.
          * @return Admission outcome. Stale and duplicate completions never replace current resources.
          */

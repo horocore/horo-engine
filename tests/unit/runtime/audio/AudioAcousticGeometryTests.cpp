@@ -118,6 +118,30 @@ namespace Horo::Audio {
         REQUIRE(lease.expired());
     }
 
+    TEST_CASE("A fresh geometry ticket cannot reinstall a probe for a removed room", "[audio][geometry][rooms]") {
+        GeometryFixture f;
+        const auto lease = f.Install();
+        const AudioRoom replacement{AudioRoomId::Create(12).Value()};
+        ++f.stamp.topologyRevision;
+        ++f.stamp.geometryRevision;
+        REQUIRE(f.topology.Update({f.scene, f.stamp.topologyRevision, {&replacement, 1}, {}}) == AudioRoomStatus::Ok);
+        REQUIRE(f.geometry.Reconcile(f.stamp, f.regions) == AudioGeometryStatus::Ok);
+        REQUIRE(lease.expired());
+        const auto pending = f.geometry.Pending(f.first);
+        REQUIRE(pending);
+        const auto resource = std::make_shared<int>(42);
+        CHECK(f.geometry.Install(*pending, f.original.bytes, resource) == AudioGeometryStatus::InvalidResource);
+        CHECK(f.geometry.Pending(f.first) == pending);
+        const auto query = f.Issue();
+        const auto job = f.geometry.Begin(f.first, query);
+        REQUIRE(job);
+        CHECK(job->Mode() == AudioGeometryMode::PendingBake);
+        CHECK_FALSE(job->Resource());
+        const auto fallback = f.geometry.Project(*job, Reply(query));
+        CHECK(fallback.occlusion.value == 0.5F);
+        CHECK(fallback.arrivals.count == 0);
+    }
+
     TEST_CASE("Partial acoustic rebake keeps unchanged work and rejects replay after removal and re-add", "[audio][geometry]") {
         GeometryFixture f;
         const auto initial = f.geometry.Pending(f.first);
