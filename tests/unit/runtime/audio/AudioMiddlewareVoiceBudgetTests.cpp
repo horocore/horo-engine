@@ -2,6 +2,7 @@
 #include "Horo/Audio/AudioMiddlewareVoiceBudget.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <limits>
 
 namespace Horo::Audio {
     namespace {
@@ -111,6 +112,29 @@ namespace Horo::Audio {
             CHECK(rig.budget.Usage().blocked);
             CHECK(rig.budget.Reconcile({next.instance, 1, Phase::Retired, next.priority}) == Status::Stale);
             CHECK(rig.budget.Reconcile({next.instance, 2, Phase::Retired, next.priority}) == Status::Released);
+        }
+
+        TEST_CASE("Middleware reserves the final report sequence for releasing the event", "[audio][middleware][budget]") {
+            constexpr auto last = std::numeric_limits<std::uint64_t>::max();
+            Rig rig;
+            SECTION("An active tail cannot consume its own retirement sequence") {
+                REQUIRE(rig.budget.Reserve(rig.Request(1), Event).status == Status::Reserved);
+                REQUIRE(rig.Report(Phase::Admitted, last - 1, 1) == Status::Reported);
+                CHECK(rig.Report(Phase::Tail, last, 1) == Status::Invalid);
+                CHECK(rig.budget.Usage().reservedPhysical == Event.physical);
+                CHECK(rig.Report(Phase::Retired, last) == Status::Released);
+                CHECK(rig.budget.Usage().active == 0);
+            }
+            SECTION("Replacement cannot open an instance with no retirement sequence left") {
+                auto limits = Limits;
+                limits.model = AudioMiddlewareModel::BackendReplacement;
+                AudioMiddlewareVoiceBudget budget{limits};
+                const auto event = Event.instance;
+                CHECK(budget.Reconcile({event, last, Phase::Admitted, Event.priority, 1}) == Status::Invalid);
+                CHECK(budget.Usage().active == 0);
+                CHECK(budget.Reconcile({event, last, Phase::Rejected, Event.priority}) == Status::Released);
+                CHECK(budget.Reconcile({event, last, Phase::Rejected, Event.priority}) == Status::Stale);
+            }
         }
 
         TEST_CASE("A victim nomination cannot double-spend an event proxy or its fan-out", "[audio][middleware][budget]") {

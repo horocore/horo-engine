@@ -1,6 +1,7 @@
 #include "Horo/Audio/AudioMiddlewareVoiceBudget.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace Horo::Audio {
     namespace {
@@ -63,6 +64,9 @@ namespace Horo::Audio {
                 return false;
             if (report.phase == Phase::Rejected || report.phase == Phase::Retired)
                 return !report.physical && !report.virtualVoices;
+            // Every live report must leave a strictly later sequence for retirement.
+            if (report.sequence == std::numeric_limits<std::uint64_t>::max())
+                return false;
             return report.phase != Phase::Virtualized || (!report.physical && report.virtualVoices);
         }
 

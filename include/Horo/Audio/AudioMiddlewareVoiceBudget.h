@@ -51,7 +51,7 @@ namespace Horo::Audio {
     /** @brief Strictly sequenced counts for one exact event incarnation. Private vendor IDs never leave the adapter. */
     struct AudioMiddlewareVoiceReport final {
         AudioEventInstanceId instance;
-        std::uint64_t sequence{};
+        std::uint64_t sequence{}; /**< The maximum value is reserved for Rejected or Retired. */
         AudioMiddlewareVoicePhase phase{};
         AudioPriority priority{};
         std::uint32_t physical{};
