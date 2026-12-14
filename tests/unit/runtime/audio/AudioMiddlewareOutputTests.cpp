@@ -169,6 +169,23 @@ namespace Horo::Audio::Backend {
         REQUIRE(f.peer.starts == 1);
     }
 
+    TEST_CASE("An unrecognized loss cause faults only the matching replacement session", "[middleware][output]") {
+        OutputFixture f;
+        AudioMiddlewareOutput output(f.config, f.peer);
+        REQUIRE(output.Open(f.caps) == Status::Ok);
+        DeviceLost loss{f.epoch, static_cast<DeviceLossCause>(255)};
+        ++loss.epoch.callbackEpoch;
+        REQUIRE(output.Observe(loss) == Status::Stale);
+        REQUIRE(output.Phase() == Phase::Active);
+        --loss.epoch.callbackEpoch;
+        REQUIRE(output.Observe(loss) == Status::HostPolicyRequired);
+        CHECK(output.Phase() == Phase::Failed);
+        CHECK(output.Submit(f.frame) == Status::Busy);
+        CHECK(output.Resume() == Status::Busy);
+        REQUIRE(output.Close() == Status::Ok);
+        CHECK(f.peer.stops == 1);
+    }
+
     TEST_CASE("Faulted replacement requires shutdown even after partial initialization", "[middleware][output]") {
         OutputFixture f;
         AudioMiddlewareOutput output(f.config, f.peer);

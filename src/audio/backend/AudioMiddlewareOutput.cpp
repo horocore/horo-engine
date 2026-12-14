@@ -92,6 +92,9 @@ namespace Horo::Audio::Backend {
             return Status::Stale;
         if (phase_ != Phase::Active && phase_ != Phase::Interrupted && phase_ != Phase::AwaitingResume)
             return Status::Busy;
+        // An unknown cause is an adapter fault. Keep output fenced until the host confirms detachment.
+        if (loss.cause > DeviceLossCause::BackendFailure)
+            return Fail();
         phase_ = Phase::Lost;
         return Status::HostPolicyRequired;
     }
