@@ -245,7 +245,7 @@ namespace Horo::Audio {
                 const auto &cost = plan.Costs();
                 Word(0x474E5348);  // HSNG
                 Word(source.schema);
-                Word(2);  // Compiler, built-in kernel and deterministic stream policy revision.
+                Word(3);  // Compiler, built-in kernel and deterministic stream policy revision.
                 for (auto byte : source.asset.Asset().Bytes())
                     Word(byte, 1);
                 Word(source.revision, 8);

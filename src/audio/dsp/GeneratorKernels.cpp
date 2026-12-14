@@ -15,8 +15,10 @@ namespace Horo::Audio {
 
     /** @copydoc GeneratorOscillator::Reset */
     void GeneratorOscillator::Reset(const double phase) noexcept {
-        if (phase >= 0.0 && phase < 1.0)
+        if (phase >= 0.0 && phase < 1.0) {
             m_Phase = phase;
+            m_PhaseError = 0.0;
+        }
     }
 
     /** @copydoc GeneratorOscillator::Next */
@@ -40,9 +42,15 @@ namespace Horo::Audio {
             default:
                 return 0.0F;
         }
-        m_Phase += cyclesPerFrame;
-        if (m_Phase >= 1.0)
-            m_Phase -= 1.0;
+        // Compensate addition roundoff so a square or saw edge does not slip a full sample.
+        if (cyclesPerFrame > 0.0) {
+            const double increment = cyclesPerFrame - m_PhaseError;
+            const double next = m_Phase + increment;
+            m_PhaseError = (next - m_Phase) - increment;
+            m_Phase = next >= 1.0 ? next - 1.0 : next;
+            if (m_Phase == 0.0)
+                m_PhaseError = 0.0;
+        }
         return Canonical(sample);
     }
 

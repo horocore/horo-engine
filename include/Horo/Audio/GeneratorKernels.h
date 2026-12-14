@@ -50,6 +50,7 @@ namespace Horo::Audio {
 
     private:
         double m_Phase{};
+        double m_PhaseError{};
     };
 
     /** @brief Explicitly seeded PCG RXS-M-XS 64/64 stream, with no global entropy. */

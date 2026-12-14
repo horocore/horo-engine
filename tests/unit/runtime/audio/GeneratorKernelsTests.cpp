@@ -30,6 +30,19 @@ namespace Horo::Audio {
             }
         }
 
+        TEST_CASE("Oscillator half cycles and wraps stay on the reference sample at 48 kHz", "[audio][generator][kernels]") {
+            for (const unsigned period : {24U, 48U, 96U}) {
+                GeneratorOscillator square, saw;
+                const double step = 1.0 / period;
+                for (unsigned frame = 0; frame < 8 * period; ++frame) {
+                    const unsigned offset = frame % period;
+                    CAPTURE(period, frame);
+                    REQUIRE(square.Next(GeneratorWaveform::Square, step) == (offset < period / 2 ? 1.0F : -1.0F));
+                    REQUIRE(saw.Next(GeneratorWaveform::Saw, step) == Catch::Approx(2.0 * offset / period - 1.0).margin(1e-6));
+                }
+            }
+        }
+
         TEST_CASE("Oscillator phase survives parameter changes and rejected controls", "[audio][generator][kernels]") {
             using enum GeneratorWaveform;
             GeneratorOscillator oscillator;
