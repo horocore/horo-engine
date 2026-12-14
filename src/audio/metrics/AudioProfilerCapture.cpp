@@ -32,8 +32,14 @@ namespace Horo::Audio {
         const auto uncertainty = anchor.uncertaintyNanoseconds;
         if (!engine || uncertainty > *engine || uncertainty > std::numeric_limits<std::uint64_t>::max() - *engine)
             return std::nullopt;
-        const auto first = MapAudioProducerTimeToSampleFrame(snapshot, anchor.expected, *engine - uncertainty);
-        const auto last = MapAudioProducerTimeToSampleFrame(snapshot, anchor.expected, *engine + uncertainty);
+        const auto earliest = *engine - uncertainty;
+        const auto latest = *engine + uncertainty;
+        // On a shared clock the callback already provides an independent engine timestamp.
+        if (event.timestamp.clockDomain == snapshot.producerClockDomain &&
+            (event.timestamp.nanoseconds < earliest || event.timestamp.nanoseconds > latest))
+            return std::nullopt;
+        const auto first = MapAudioProducerTimeToSampleFrame(snapshot, anchor.expected, earliest);
+        const auto last = MapAudioProducerTimeToSampleFrame(snapshot, anchor.expected, latest);
         if (first.status != AudioClockMappingStatus::Mapped || last.status != AudioClockMappingStatus::Mapped)
             return std::nullopt;
         return AudioProfilerPoint{event,       anchor.expected,   {snapshot.producerClockDomain, *engine},

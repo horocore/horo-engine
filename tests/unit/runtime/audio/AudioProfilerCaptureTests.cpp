@@ -54,6 +54,27 @@ namespace Horo::Audio {
         CHECK(std::get<AudioCallbackFault>(late->event.fact).code == AudioCallbackFaultCode::DeadlineExceeded);
     }
 
+    TEST_CASE("A shared profiler clock must include the recorded callback timestamp in its uncertainty", "[audio][profiler]") {
+        auto anchor = Anchor();
+        auto &snapshot = anchor.correlation;
+        snapshot.producerClockDomain = snapshot.clock.observedAt.clockDomain;
+        anchor.expected.producerClockDomain = snapshot.producerClockDomain;
+        snapshot.validFromNanoseconds = 1'000'000'000;
+        const AudioCallbackEvent event{anchor.device, 96'000, snapshot.clock.observedAt, AudioCallbackUnderrun{}};
+        const auto observed = event.timestamp.nanoseconds;
+        SECTION("Engine observation leads") {
+            snapshot.producerNanoseconds = observed + anchor.uncertaintyNanoseconds;
+            REQUIRE(CaptureAudioProfilerPoint(anchor, event));
+            ++snapshot.producerNanoseconds;
+        }
+        SECTION("Engine observation trails") {
+            snapshot.producerNanoseconds = observed - anchor.uncertaintyNanoseconds;
+            REQUIRE(CaptureAudioProfilerPoint(anchor, event));
+            --snapshot.producerNanoseconds;
+        }
+        CHECK_FALSE(CaptureAudioProfilerPoint(anchor, event));
+    }
+
     TEST_CASE("Profiler rejects stale identities and incomplete uncertainty intervals", "[audio][profiler]") {
         auto anchor = Anchor();
         AudioCallbackEvent event{anchor.device, 96'000, {11, 2'000'000'000}, AudioCallbackUnderrun{}};
