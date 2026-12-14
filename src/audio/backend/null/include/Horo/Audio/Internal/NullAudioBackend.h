@@ -80,7 +80,7 @@ namespace Horo::Audio::Backend {
         [[nodiscard]] Result<AudioClockCorrelationSnapshot> AdvanceCallback() noexcept;
 
         /**
-         * @brief Queue a synthetic device-loss fact for deterministic recovery tests.
+         * @brief Queue device loss and fence start and rendering admission for the current epoch.
          * @param cause Explicit backend-neutral loss cause.
          * @return Success or a lifecycle/capacity error; no runtime transition is committed.
          */
@@ -142,6 +142,7 @@ namespace Horo::Audio::Backend {
         RenderPort render_;
         AudioCallbackWatchdog watchdog_;
         bool ready_{};
+        bool lost_{}; /**< Control retains loss after event delivery until a successful Open admits a fresh epoch. */
         ClockCursor clock_;
         std::vector<AudioSample> samples_;
         std::vector<AudioSample *> planes_;

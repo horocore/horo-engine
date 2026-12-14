@@ -1,4 +1,5 @@
 #include "Horo/Audio/AudioCommandStaging.h"
+#include "Horo/Audio/AudioErrors.h"
 #include "Horo/Audio/AudioMemory.h"
 #include "Horo/Audio/Internal/NullAudioBackend.h"
 
@@ -298,6 +299,51 @@ namespace Horo::Audio::Backend {
             CHECK(fact.epoch == next.plannedEpoch);
             CHECK(fact.timestamp.nanoseconds == ready.Value().producerNanoseconds);
             CHECK(backend->Begin(Probe{}, {Config().clockDomain, stoppedAt}).HasError());
+        }
+
+        TEST_CASE("Null output cannot attach or commit a lost device epoch", "[unit][audio][null_backend][recovery]") {
+            auto backend = Backend();
+            auto trace = Trace();
+            REQUIRE(std::holds_alternative<Opened>(Complete(*backend, OpenRequest()).outcome));
+            const Start start{Epoch(), {&trace, Render}};
+            std::array<Event, 2> events;
+            SECTION("Loss between admission and attachment produces a single failed completion") {
+                const auto operation = Begin(*backend, start);
+                REQUIRE(backend->InjectDeviceLoss(DeviceLossCause::Disconnected).HasValue());
+                REQUIRE(backend->DrainEvents(events) == 1);
+                REQUIRE(backend->AdvanceControl().HasValue());
+                const auto result = backend->Poll(operation);
+                REQUIRE(result.HasValue());
+                REQUIRE(result.Value().has_value());
+                REQUIRE(std::holds_alternative<Failed>(result.Value()->outcome));
+                const auto &failure = std::get<Failed>(result.Value()->outcome);
+                CHECK(failure.error.code.Value() == AudioErrors::DeviceLost.code.Value());
+                CHECK(failure.resources == ResourceDisposition::Unchanged);
+                CHECK(backend->Cancel(operation).Value() == CancelDisposition::AlreadyTerminal);
+                REQUIRE(backend->AcknowledgeCompletion(operation).HasValue());
+                CHECK(backend->Poll(operation).HasError());
+                CHECK(backend->Begin(start, {Config().clockDomain, 1'000'000'000}).HasError());
+                CHECK(trace.count == 0);
+                CHECK(std::holds_alternative<Closed>(Complete(*backend, Close{}).outcome));
+            }
+            SECTION("Readiness does not override a loss after priming") {
+                REQUIRE(std::holds_alternative<Started>(Complete(*backend, start).outcome));
+                REQUIRE(backend->AdvanceCallback().HasValue());
+                REQUIRE(backend->InjectDeviceLoss(DeviceLossCause::Disconnected).HasValue());
+                REQUIRE(backend->DrainEvents(events) == 2);
+                CHECK(backend->CommitRendering(Epoch()).HasError());
+                CHECK(backend->State() == NullAudioBackendState::Priming);
+
+                const auto quiesce = Begin(*backend, Quiesce{Epoch()});
+                REQUIRE(backend->AdvanceControl().HasValue());
+                REQUIRE(backend->AdvanceCallback().HasValue());
+                CHECK(trace.phases[1] == RenderPhase::Quiescing);
+                REQUIRE(std::holds_alternative<Quiesced>(backend->Poll(quiesce).Value()->outcome));
+                REQUIRE(backend->AcknowledgeCompletion(quiesce).HasValue());
+                REQUIRE(backend->DrainEvents(events) == 1);
+                REQUIRE(std::holds_alternative<Stopped>(Complete(*backend, Stop{Epoch()}).outcome));
+                CHECK(std::holds_alternative<Closed>(Complete(*backend, Close{}).outcome));
+            }
         }
 
         TEST_CASE("Null recovery drains loss and admits a fresh callback epoch once", "[unit][audio][null_backend][recovery]") {
