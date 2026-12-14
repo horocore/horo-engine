@@ -649,6 +649,46 @@ namespace Horo::Tests::VoiceRenderFixture {
         REQUIRE(rig.service->Shutdown().HasValue());
     }
 
+    TEST_CASE("Short stream renders charge starvation only when the converter needs another source frame",
+              "[audio][voice_render][stream][starvation]") {
+        const auto stop = GENERATE(false, true);
+        CAPTURE(stop);
+        auto request = Audio::StreamingTests::Request();
+        request.decoder.outputFormat.sampleRate = 24'000;
+        if (stop)
+            request.underrunPolicy = AudioStreamUnderrunPolicy::StopWithSilence;
+        StreamRig rig{true, request};
+        auto conversion = StreamRig::Conversion();
+        conversion.inputRate = request.decoder.outputFormat.sampleRate;
+        auto created =
+            AudioVoiceRenderRuntime::CreateStream(Registry(), rig.service, rig.stream, conversion, CoefficientBytes, Descriptor());
+        REQUIRE(created.HasValue());
+        auto runtime = std::move(created).Value();
+        auto plan = Plan(Asset());
+        auto staging = Staging();
+        StreamRig::Publish(*runtime, *plan, staging);
+        REQUIRE(Audio::StreamingTests::PumpUntil(*rig.service, rig.stream, 4));
+        StreamRig::Start(*runtime, staging);
+
+        // A four-frame ring covers six output frames with linear lookahead, including the last interpolated sample.
+        for (std::uint32_t i = 0; i < 6; ++i) {
+            const auto rendered = runtime->Render(1);
+            REQUIRE(rendered.error == nullptr);
+            REQUIRE_FALSE(rendered.terminal);
+            CHECK(rendered.input.samples.planes[0][0] == 1.0F + 0.5F * static_cast<float>(i));
+        }
+        const auto satisfied = rig.service->Snapshot(rig.stream).Value();
+        CHECK(satisfied.underrunFrames == 0);
+        CHECK(satisfied.underrunCallbacks == 0);
+        const auto missing = runtime->Render(1);
+        CHECK(missing.terminal == stop);
+        const auto starved = rig.service->Snapshot(rig.stream).Value();
+        CHECK(starved.underrunFrames == 1);
+        CHECK(starved.underrunCallbacks == 1);
+        CHECK(starved.stopped == stop);
+        rig.Finish(*runtime);
+    }
+
     TEST_CASE("Stream starvation renders bounded silence and callback cancellation leaves worker ownership on control",
               "[audio][voice_render][stream]") {
         StreamRig rig;
