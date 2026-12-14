@@ -138,6 +138,30 @@ namespace Horo::Audio {
             REQUIRE(field.samples[3][0] == 0);
         }
 
+        TEST_CASE("Quiet low-band reflections accumulate across short blocks before reaching normal output", "[audio][dsp][reflection]") {
+            AudioAcousticPathSet paths;
+            paths.count = 1;
+            paths.paths[0] = {0, {1, 0, 0}, {0, 0, -1}};
+            auto renderer = AcousticReflectionRenderer::Create(paths, Profile).Value();
+            Block mono(renderer.InputFormat());
+            Block field(renderer.OutputFormat());
+            constexpr float level = 2 * std::numeric_limits<float>::min();
+            mono.samples[0].fill(level);
+
+            // The first three responses are below binary32 normal range. Their history still drives the fourth.
+            mono.view.validFrames = 3;
+            CHECK(Render(renderer, mono, field).remainingTailFrames == renderer.Cost().tailFrames);
+            CHECK(field.samples[0][2] == 0.0F);
+            mono.view.validFrames = 5;
+            CHECK(Render(renderer, mono, field).sanitizedSamples == 0);
+            const double pole = std::exp(-2 * std::numbers::pi * 250 / Rate);
+            for (std::uint32_t frame = 0; frame < mono.view.validFrames; ++frame) {
+                const double expected = 1.0 - std::pow(pole, frame + 4);
+                CHECK(field.samples[0][frame] / level == Catch::Approx(expected).margin(1e-7));
+                CHECK(field.samples[3][frame] == field.samples[0][frame]);
+            }
+        }
+
         TEST_CASE("Full path count and maximum delay require the declared resources without truncation", "[audio][dsp][reflection]") {
             AudioAcousticPathSet paths;
             paths.count = paths.paths.size();

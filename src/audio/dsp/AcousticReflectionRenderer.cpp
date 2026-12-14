@@ -114,7 +114,8 @@ namespace Horo::Audio {
             return;
         for (std::size_t band = 0; band < m_Filter.size(); ++band) {
             const double filtered = sample * (1.0 - m_Poles[band]) + m_Filter[band] * m_Poles[band];
-            m_Filter[band] = std::abs(filtered) < std::numeric_limits<float>::min() ? 0.0 : filtered;
+            // Preserve normal double history below the binary32 output floor so quiet arrivals can accumulate.
+            m_Filter[band] = std::abs(filtered) < std::numeric_limits<double>::min() ? 0.0 : filtered;
             slot[band + 1] = m_Filter[band];
         }
     }
