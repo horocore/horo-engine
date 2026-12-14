@@ -88,6 +88,27 @@ namespace Horo::Audio {
             }
         }
 
+        TEST_CASE("AmbiX 7.1 sides reject front signals without losing omnidirectional content", "[audio][dsp][ambisonic]") {
+            const auto request = Request(SevenPointOne);
+            auto prepared = AmbisonicDecoder::CreateSpeakers(request);
+            REQUIRE(prepared.HasValue());
+            auto decoder = std::move(prepared).Value();
+            Block input(request.input);
+            Block output(request.output);
+            input.view.validFrames = 2;
+            // Pure front is orthogonal to both sides. A small W signal must survive even a large X component.
+            input.samples[3][0] = 1.0F;
+            input.samples[3][1] = 0x1p60F;
+            input.samples[0][1] = 0.5F;
+            const auto result = decoder.Process(input.view, output.view);
+            REQUIRE(result.accepted);
+            REQUIRE(result.sanitizedSamples == 0);
+            for (const auto side : {4, 5}) {
+                CHECK(output.samples[side][0] == 0.0F);
+                CHECK(output.samples[side][1] == 0.25F);
+            }
+        }
+
         TEST_CASE("World front moves right on listener yaw and world up moves forward on pitch", "[audio][dsp][ambisonic]") {
             const auto request = Request();
             auto prepared = AmbisonicDecoder::CreateSpeakers(request);

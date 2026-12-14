@@ -119,8 +119,11 @@ namespace Horo::Audio {
             const auto role = std::get<AudioSpeakerRole>(channels[channel]);
             if (role == AudioSpeakerRole::LowFrequency)
                 continue;
-            const double angle = Azimuth(role, channels.size() == 8) * std::numbers::pi / 180.0;
-            rows_[channel] = {0.5, 0.5 * std::sin(angle), 0.0, 0.5 * std::cos(angle)};
+            const double degrees = Azimuth(role, channels.size() == 8);
+            const double angle = degrees * std::numbers::pi / 180.0;
+            // Keep the 7.1 side speakers exactly orthogonal to X even for over-range fields.
+            const double front = std::abs(degrees) == 90.0 ? 0.0 : 0.5 * std::cos(angle);
+            rows_[channel] = {0.5, 0.5 * std::sin(angle), 0.0, front};
         }
     }
 
