@@ -160,6 +160,27 @@ ctest --test-dir "$build" -R "$selection" --no-tests=error --timeout 60 --output
 python3 scripts/dev.py qualify-xr-mixed-reality --discovery "$build/xr-mixed-reality-cases.json" --output-junit "$build/xr-mixed-reality-results.xml"
 ```
 
+## Rendering without a device
+
+[XRA-004.9](https://github.com/horocore/horo-engine/issues/2146) exercises
+the frame transaction, unsupported profiles, quad routing, color and depth
+ownership, release obligations and recovery after view loss. The renderer
+owner still needs to record GPU synchronization, measured timing and image
+quality per backend, refresh rate and extent. The runtime owner must verify
+loss and restart on the declared runtime and device.
+
+Use the XR-disabled build configured above. Keep the two reports together.
+
+```sh
+set -e
+build=build/xr-foundation-off
+cmake --build "$build" --target HoroXRApiTests HoroXRRuntimeTests
+selection='^HoroXR(Api|Runtime)Tests::'
+ctest --test-dir "$build" -R "$selection" --show-only=json-v1 > "$build/xr-rendering-cases.json"
+ctest --test-dir "$build" -R "$selection" --no-tests=error --timeout 60 --output-on-failure --output-junit xr-rendering-results.xml
+python3 scripts/dev.py qualify-xr-rendering --discovery "$build/xr-rendering-cases.json" --output-junit "$build/xr-rendering-results.xml"
+```
+
 ## Open release evidence
 
 These rows record evidence outside this foundation run. The release qualification owner

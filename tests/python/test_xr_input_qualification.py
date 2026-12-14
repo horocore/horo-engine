@@ -14,7 +14,8 @@ def workspace(tmp_path, monkeypatch):
 
 
 def reports(required):
-    names = [*required.values(), "HoroXRCoreTests::Additional case"]
+    suite_name = next(name.split("::")[0] for name in required.values() if "::" in name)
+    names = [*required.values(), f"{suite_name}::Additional case"]
     discovery = {"tests": [
         {"name": name, "command": name.replace(",", r"\,").split("::", 1),
          "properties": [{"name": "LABELS", "value": ["headless", "xr"]}]}
@@ -211,6 +212,7 @@ def test_headless_evidence_requires_a_successful_process_exit(evidence, prop):
 
 @pytest.mark.parametrize("command,required", [
     ("qualify-xr-mixed-reality", dev.XR_MIXED_REALITY_EVIDENCE),
+    ("qualify-xr-rendering", dev.XR_RENDERING_EVIDENCE),
 ])
 def test_specialized_matrix_requires_every_scenario_and_successful_execution(command, required, capsys):
     assert verify(*reports(required), command) == 0

@@ -1668,6 +1668,22 @@ XR_MIXED_REALITY_EVIDENCE = {
 }
 
 
+XR_RENDERING_EVIDENCE = {
+    "frame transaction": "HoroXRRuntimeTests::XR frame contract completes a bounded predicted rendering transaction",
+    "unsupported projection": "HoroXRRuntimeTests::XR negotiation rejects each missing required projection feature with exact evidence",
+    "quad admission": "HoroXRRuntimeTests::XR foveated inset projection admits exactly four views without stereo fallback",
+    "quad routing": "HoroXRApiTests::Quad extraction keeps all projections and requires exact layer routing for instancing",
+    "quad order": "HoroXRApiTests::Quad views require one peripheral and one inset per eye in runtime order",
+    "image roles": "HoroXRApiTests::XR external targets preserve typed format usage extent and color depth roles",
+    "image reuse": "HoroXRApiTests::XR view plans rebind an image only after release and reacquisition",
+    "image loss": "HoroXRRuntimeTests::XR loss between image releases fences late completion until quiescent recovery",
+    "release debt": "HoroXRRuntimeTests::XR frame image and submission failures retain release obligations",
+    "empty frame": "HoroXRRuntimeTests::XR should-render false still begins and ends with zero layers and no image work",
+    "recovery": "HoroXRRuntimeTests::Fake XR recovers from an end failure after view loss already aborted rendering",
+    "reprojection fallback": "HoroXRRuntimeTests::XR project space-warp requests resolve to ordinary projection without provider evidence",
+}
+
+
 def require_xr_labels(name, labels):
     """Match complete labels in CTest discovery and any label metadata recorded during execution."""
     if not isinstance(labels, list) or "headless" not in labels or "xr" not in labels:
@@ -5572,6 +5588,7 @@ TOOL_COMMANDS = {
     "qualify-xr-input": partial(xr_headless_main, "input", XR_INPUT_EVIDENCE),
     "qualify-xr-foundation": partial(xr_headless_main, "foundation", XR_FOUNDATION_EVIDENCE),
     "qualify-xr-mixed-reality": partial(xr_headless_main, "mixed-reality", XR_MIXED_REALITY_EVIDENCE),
+    "qualify-xr-rendering": partial(xr_headless_main, "rendering", XR_RENDERING_EVIDENCE),
     "qualify-scene": scene_main,
     "qualify-character": character_main,
     "qualify-extension": extension_main,
