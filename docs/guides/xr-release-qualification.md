@@ -12,7 +12,15 @@ Start with the [XR simulator sample](../../examples/xr-simulator/README.md).
 Use its normal Play path, the focus and session-loss scenario, a fresh session
 reset, and Stop Play. The simulator evidence covers synthetic Input and owner
 lifecycle. The headless `HoroXRSimulatorSampleContract` checks the integrated
-CLI on live controls, a maximum-length replay, and terminal session loss.
+CLI on live controls, a maximum-length replay, hand tracking and terminal
+session loss. It checks that an invalid joint radius cannot replace the last
+successful capture and that the next valid session can run.
+
+```sh
+cmake --build build/xr-foundation-off --target HoroXRSimulatorSample
+ctest --test-dir build/xr-foundation-off -R '^HoroXRSimulatorSampleContract$' --no-tests=error --output-on-failure
+```
+
 Use the focused examples below to observe capability boundaries.
 Run them from a build configured with `BUILD_TESTING=ON`.
 

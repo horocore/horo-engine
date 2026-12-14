@@ -73,12 +73,15 @@ Lua gameplay composition. It reports the actual cube position and writes a
 synthetic capture to the same derived namespace. Live controls run for 32
 opportunities. With a scenario, the runner consumes the bounded replay through
 its end and commits the neutral Input cutoff. A terminal session-loss step
-ends playback immediately and produces a partial capture.
+ends playback immediately. When this is the last authored step and all steps
+were captured, a complete source produces a complete recording. A partial
+source stays partial even if every available step was replayed.
 
 With testing enabled, `HoroXRSimulatorSampleContract` runs the executable on a
 temporary project copy. It checks live controls, a replay at the 256-step
-scenario limit, and the shipped focus/session-loss scenario against both the
-cube position and the exported capture.
+scenario limit, and the shipped hand and focus/session-loss scenarios against
+both the cube position and the exported capture. A malformed hand import must
+leave the previous capture intact.
 
 ## World Canvas example
 
