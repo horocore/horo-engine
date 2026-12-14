@@ -96,7 +96,8 @@ namespace Horo::Audio {
             const auto &actual = *evidence.positioned;
             const auto &expected = music_->progress;
             if (actual.timeline != music_->timeline || actual.timeline.scope.owner != epoch.device.owner ||
-                actual.binding != expected.binding || actual.loopOrdinal != expected.loopOrdinal || actual.frame != expected.frame)
+                actual.timeline.scope.epoch != epoch.callbackEpoch || actual.binding != expected.binding ||
+                actual.loopOrdinal != expected.loopOrdinal || actual.frame != expected.frame)
                 return Status::Incompatible;
         }
         return Status::Ready;
@@ -113,10 +114,12 @@ namespace Horo::Audio {
             return {Status::Incompatible};
         auto &accepted = submitted_[static_cast<std::size_t>(found - ambience.begin())];
         const auto voice = binding.voice.voice;
+        const auto live = frontend.Snapshot();
+        if (voice != live.voice || live.device != evidence.device)
+            return {Status::Incompatible};
         if (accepted.IsValid())
             return {accepted == voice ? Status::Duplicate : Status::Incompatible};
-        const auto live = frontend.Snapshot();
-        if (voice != live.voice || live.device != evidence.device || std::ranges::find(submitted_, voice) != submitted_.end())
+        if (std::ranges::find(submitted_, voice) != submitted_.end())
             return {Status::Incompatible};
         if (live.phase != AudioFrontendPhase::Active || live.failure || live.terminalVoice || live.pendingOperations ||
             binding.voice.state != AudioVoiceState::Ready || binding.voice.terminalReason)

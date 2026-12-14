@@ -112,6 +112,9 @@ namespace Horo::Tests::VoiceRenderFixture {
             evidence.device.device.owner = IdOf<AudioRuntimeId>(99);
             CHECK(session.Check(evidence) == Status::Incompatible);
             evidence.device.device.owner = Owner;
+            ++evidence.device.callbackEpoch;
+            CHECK(session.Check(evidence) == Status::Incompatible);
+            evidence.device.callbackEpoch = timeline.scope.epoch;
             CHECK(session.Check(evidence) == Status::Ready);
             std::swap(state.snapshots[0], state.snapshots[1]);
             CHECK(session.Check(evidence) == Status::Incompatible);
@@ -154,6 +157,9 @@ namespace Horo::Tests::VoiceRenderFixture {
             const auto accepted = start();
             REQUIRE(accepted.status == Status::Submitted);
             REQUIRE(accepted.admission.status == AudioCommandStagingStatus::Ok);
+            ++evidence.device.callbackEpoch;
+            CHECK(start().status == Status::Incompatible);
+            evidence.device = live.device;
             CHECK(start().status == Status::Duplicate);
             CHECK(rig.frontend->Snapshot().pendingOperations == 1);
             REQUIRE(rig.frontend->Pump({1, 1'000'000'000}).HasValue());
