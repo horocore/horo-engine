@@ -242,7 +242,7 @@ namespace Horo::Audio {
         std::size_t nextCount{};
         for (const auto &source : sources) {
             if (source.sourceGeneration == 0 || source.sourceGeneration <= priorInputGeneration ||
-                source.stats.usedBytes > source.stats.reservedBytes || source.stats.peakBytes > source.stats.reservedBytes)
+                source.stats.usedBytes > source.stats.peakBytes || source.stats.peakBytes > source.stats.reservedBytes)
                 return Invalid();
             priorInputGeneration = source.sourceGeneration;
             const auto delta = FailureDeltaForSource(source);
