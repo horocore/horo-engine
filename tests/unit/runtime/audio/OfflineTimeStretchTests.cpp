@@ -111,6 +111,27 @@ namespace Horo::Audio {
         CHECK(output.front() == -0.75F);
     }
 
+    TEST_CASE("Offline stretch crossfades preserve normal endpoints and emit canonical silence below them", "[audio][dsp][stretch]") {
+        constexpr auto rate = 8'000U;
+        constexpr auto hop = rate / 100;
+        constexpr float quiet = std::numeric_limits<float>::min();
+        Plane source, destination;
+        auto input = source.Frames(8 * hop);
+        auto output = destination.Frames(4 * hop);
+        std::ranges::fill(input, quiet);
+        std::ranges::fill(input.last(2 * hop), -quiet);
+        const auto plan = OfflineTimeStretch::Prepare({rate, Mono, 8 * hop, 4 * hop}, Budget).Value();
+        REQUIRE(plan.Render({rate, input, {}}, {rate, output, {}}).status == OfflineStretchStatus::Complete);
+
+        // Only the final grain reverses polarity. Every interior sample of that overlap is below binary32 normal range.
+        const auto overlap = output.subspan(2 * hop, hop);
+        CHECK(overlap.front() == quiet);
+        CHECK(overlap.back() == -quiet);
+        CHECK(std::ranges::all_of(overlap.subspan(1, hop - 2), [](float value) {
+            return std::fpclassify(value) == FP_ZERO && !std::signbit(value);
+        }));
+    }
+
     TEST_CASE("Offline time stretch rejects unsafe planes before changing any sample", "[audio][dsp][stretch]") {
         alignas(64) std::array<float, 8192> a{}, b{}, c{}, d{};
         c.fill(9.0F);

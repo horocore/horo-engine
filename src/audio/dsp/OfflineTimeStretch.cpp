@@ -107,7 +107,9 @@ namespace Horo::Audio {
         void Join(std::span<const float> source, std::span<float> destination, const std::uint32_t overlap) noexcept {
             for (std::uint32_t i = 0; i < overlap; ++i) {
                 const double mix = static_cast<double>(i) / (overlap - 1);
-                destination[i] = static_cast<float>(std::lerp(static_cast<double>(destination[i]), static_cast<double>(source[i]), mix));
+                const auto sample = static_cast<float>(std::lerp(static_cast<double>(destination[i]), static_cast<double>(source[i]), mix));
+                // Opposite normal samples can cancel into the subnormal range on workers without flush-to-zero.
+                destination[i] = std::abs(sample) < std::numeric_limits<float>::min() ? 0.0F : sample;
             }
             std::copy(source.begin() + overlap, source.end(), destination.begin() + overlap);
         }
