@@ -140,11 +140,13 @@ namespace Horo::Editor {
 
         /** @brief Preserves runtime view order and rejects an incomplete or invalid set as a whole. */
         std::span<const EditorXrDisplayObservation::ViewExtent> DisplayViews(const EditorXrDisplayObservation &display) noexcept {
-            if (display.viewCount == 0 || display.viewCount > display.viewExtents.size())
+            // The packaged preflight reports complete stereo or quad inventories only.
+            if (display.viewCount != 2 && display.viewCount != 4)
                 return {};
             const auto views = std::span{display.viewExtents}.first(display.viewCount);
             if (std::ranges::any_of(views, [](const auto &extent) {
-                return extent.width == 0 || extent.height == 0;
+                constexpr std::uint32_t maximumDimension = 65'536;
+                return !extent.width || !extent.height || extent.width > maximumDimension || extent.height > maximumDimension;
             }))
                 return {};
             return views;

@@ -897,6 +897,19 @@ namespace {
         SECTION("a refresh rate outside the runtime evidence range is not shown") {
             display.refreshMilliHertz[1] = 1'000'001;
         }
+        SECTION("a partial stereo measurement cannot stand in for the session") {
+            refreshInvalid = false;
+            display.viewCount = 1;
+        }
+        SECTION("a partial quad inventory is withdrawn even with three valid extents") {
+            refreshInvalid = false;
+            display.viewCount = 3;
+            display.viewExtents[2] = {512, 512};
+        }
+        SECTION("an extent outside the packaged preflight range is unavailable") {
+            refreshInvalid = false;
+            display.viewExtents[1].width = 65'537;
+        }
         SECTION("a view inventory exceeding its capacity is rejected as a whole") {
             refreshInvalid = false;
             display.viewCount = static_cast<std::uint32_t>(display.viewExtents.size() + 1);
@@ -910,6 +923,18 @@ namespace {
         CHECK((invalid.find(fixture.Label("display_views_unavailable")) != std::string::npos) == !refreshInvalid);
         CHECK((invalid.find("72.000") == std::string::npos) == refreshInvalid);
         CHECK((invalid.find("1024×768") != std::string::npos) == refreshInvalid);
+    }
+
+    TEST_CASE("XR Setup recovers a complete quad measurement without a refresh inventory", "[editor][xr][setup]") {
+        SetupFixture fixture;
+        fixture.setup.report.test = EditorXrSetupTestState::Passed;
+        fixture.setup.report.display = EditorXrDisplayObservation{.viewExtents = {{{1024, 768}, {1100, 800}, {512, 512}, {640, 0}}},
+                                                                  .viewCount = 4};
+        CHECK(fixture.Draw().find("1024×768") == std::string::npos);
+        fixture.setup.report.display->viewExtents[3].height = 65'536;
+        const auto recovered = fixture.Draw();
+        CHECK(recovered.find("1024×768 1100×800 512×512 640×65536") != std::string::npos);
+        CHECK(recovered.find(fixture.Label("display_refresh_unavailable")) != std::string::npos);
     }
 
     TEST_CASE("XR Setup shows both the completed failure and the next request rejection", "[editor][xr][setup]") {
