@@ -61,6 +61,24 @@ namespace Horo::Audio {
         REQUIRE(blocks.left[1] == 0.5F);
     }
 
+    TEST_CASE("Equivalent HRTF directions preserve the original ramp endpoint across blocks", "[audio][hrtf]") {
+        for (const auto equivalent : {HrtfDirection{-180, 0}, HrtfDirection{180, 75}}) {
+            CAPTURE(equivalent.azimuth, equivalent.elevation);
+            auto voice = Prepare();
+            Blocks blocks;
+            blocks.input.fill(1);
+            REQUIRE(voice.Process(blocks.in, blocks.out, {}).accepted);
+            REQUIRE(voice.Process(blocks.in, blocks.out, {180, 0}).accepted);
+            REQUIRE(blocks.left[0] == 0.4375F);
+            blocks.in.validFrames = 3;
+            REQUIRE(voice.Process(blocks.in, blocks.out, equivalent).accepted);
+            CHECK(blocks.left[0] == 0.375F);
+            CHECK(blocks.left[1] == 0.3125F);
+            CHECK(blocks.left[2] == 0.25F);
+            CHECK(blocks.right[2] == 0.25F);
+        }
+    }
+
     TEST_CASE("HRTF interpolation wraps the seam and blends elevation using copied coefficients", "[audio][hrtf]") {
         auto grid = Grid;
         grid.elevations = 2;

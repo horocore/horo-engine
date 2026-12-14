@@ -92,10 +92,15 @@ namespace Horo::Audio {
     }
 
     /** @brief Periodic azimuth interpolation and clamped elevation in the pinned measurement grid. */
-    void HrtfVoice::Aim(const HrtfDirection direction) noexcept {
+    void HrtfVoice::Aim(HrtfDirection direction) noexcept {
+        const auto &grid = bank_->grid_;
+        // Equivalent grid coordinates must not restart a ramp at a block boundary.
+        if (direction.azimuth == -180.0F)
+            direction.azimuth = 180.0F;
+        if (grid.elevations == 1)
+            direction.elevation = 0.0F;
         if (initialized_ && direction == direction_)
             return;
-        const auto &grid = bank_->grid_;
         const double x = (direction.azimuth < 0 ? direction.azimuth + 360.0 : direction.azimuth) * grid.azimuths / 360.0;
         const double y = (direction.elevation + 90.0) * (grid.elevations - 1) / 180.0;
         const auto column = static_cast<std::uint32_t>(x);
