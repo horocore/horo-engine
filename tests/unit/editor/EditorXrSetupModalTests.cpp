@@ -594,6 +594,38 @@ namespace {
         CHECK(withdrawn.find("Near the play-area edge") == std::string::npos);
     }
 
+    TEST_CASE("XR Setup refuses oversized tracking summaries and accepts a fresh bounded sample",
+              "[editor][xr][setup][inspection]") {
+        using Limits = XR::XRTrackingSnapshotHardLimits;
+        SetupFixture fixture;
+        auto &inspection = fixture.setup.inspection;
+        SetCurrentInspection(inspection);
+        inspection.deviceCount = Limits::MaximumDevices;
+        inspection.poses.position[2] = Limits::MaximumPoses;
+        inspection.poses.orientation[2] = Limits::MaximumPoses;
+        inspection.poses.confidence[2] = Limits::MaximumPoses;
+        inspection.spaces[0] = Limits::MaximumPoses;
+        const auto valid = inspection;
+        REQUIRE(fixture.Draw().find(fixture.Label("inspect_poses")) != std::string::npos);
+        SECTION("device inventory") {
+            ++inspection.deviceCount;
+        }
+        SECTION("combined pose bins") {
+            inspection.poses.orientation[1] = 1;
+        }
+        SECTION("combined space references") {
+            inspection.spaces[1] = 1;
+        }
+        const auto refused = fixture.Draw();
+        CHECK(refused.find(fixture.Label("inspect_waiting")) != std::string::npos);
+        CHECK(refused.find(fixture.Label("inspect_devices")) == std::string::npos);
+        CHECK(refused.find(fixture.Label("inspect_poses")) == std::string::npos);
+        CHECK(refused.find(fixture.Label("inspect_capability_revision")) != std::string::npos);
+        inspection = valid;
+        ++inspection.trackingRevision;
+        CHECK(fixture.Draw().find(fixture.Label("inspect_poses")) != std::string::npos);
+    }
+
     TEST_CASE("XR Setup hides retained tracking observations outside the current inspection", "[editor][xr][setup][inspection]") {
         SetupFixture fixture;
         auto &inspection = fixture.setup.inspection;
@@ -621,6 +653,21 @@ namespace {
             hand.generation = 0;
             CHECK(fixture.Draw().find("23 / 0 / 0") == std::string::npos);
             hand.generation = 9;
+            CHECK(fixture.Draw().find("23 / 0 / 0") != std::string::npos);
+        }
+        SECTION("an oversized joint histogram withdraws only that hand's validity") {
+            auto &hand = inspection.hands.front();
+            hand.state = XR::XRTrackedDeviceState::Tracked;
+            hand.generation = 8;
+            hand.validity.position[2] = 23;
+            hand.validity.confidence[2] = XR::XRHandTrackingHardLimits::JointsPerHand;
+            REQUIRE(fixture.Draw().find("23 / 0 / 0") != std::string::npos);
+            hand.validity.confidence[1] = 1;
+            const auto refused = fixture.Draw();
+            CHECK(refused.find("23 / 0 / 0") == std::string::npos);
+            CHECK(refused.find(fixture.Label("inspect_poses")) != std::string::npos);
+            CHECK(refused.find(fixture.Label("inspect_hand_generation")) != std::string::npos);
+            hand.validity.confidence[1] = 0;
             CHECK(fixture.Draw().find("23 / 0 / 0") != std::string::npos);
         }
         SECTION("invalid action evidence is withdrawn independently of current tracking") {

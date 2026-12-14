@@ -10,6 +10,7 @@
 #include <format>
 #include <functional>
 #include <iterator>
+#include <numeric>
 #include <utility>
 
 namespace Horo::Editor {
@@ -79,6 +80,14 @@ namespace Horo::Editor {
                    report.capabilityRevision != 0;
         }
 
+        /** @brief Rejects a complete validity summary if any of its histograms exceeds the source inventory. */
+        bool ValidityWithinLimit(const EditorXrInspectionValidity &validity, const std::uint32_t limit) noexcept {
+            const auto admitted = [limit](const auto &bins) {
+                return std::accumulate(bins.begin(), bins.end(), std::uint32_t{}) <= limit;
+            };
+            return admitted(validity.position) && admitted(validity.orientation) && admitted(validity.confidence);
+        }
+
         /** @brief Uses the same evidence gate for the inspector heading and its tracking rows. */
         EditorXrInspectionStatus InspectionStatus(const EditorXrInspectionSnapshot &report, const bool hasPlan) noexcept {
             using enum EditorXrInspectionStatus;
@@ -88,6 +97,10 @@ namespace Horo::Editor {
                 return Stale;
             if (report.session != XR::XRSessionState::Focused || !report.focused)
                 return Unfocused;
+            using Limits = XR::XRTrackingSnapshotHardLimits;
+            if (report.deviceCount > Limits::MaximumDevices || !ValidityWithinLimit(report.poses, Limits::MaximumPoses) ||
+                std::accumulate(report.spaces.begin(), report.spaces.end(), std::uint32_t{}) > Limits::MaximumPoses)
+                return WaitingForSample;
             const bool hasSample =
                 report.tracking && report.trackingRevision != 0 && report.originRevision != 0 && report.sampleNanoseconds > 0;
             return hasSample && report.tracking == XR::XRTrackingState::Active ? Current : WaitingForSample;
@@ -277,8 +290,12 @@ namespace Horo::Editor {
             rows.Cell(Text(InspectionKey(*hand.state, DeviceKeys)));
             rows.Cell(Text("inspect_hand_generation"));
             rows.Numbers("{}", hand.generation);
-            if (*hand.state == XR::XRTrackedDeviceState::Tracked)
-                validity(hand.validity);
+            if (*hand.state == XR::XRTrackedDeviceState::Tracked) {
+                if (ValidityWithinLimit(hand.validity, XR::XRHandTrackingHardLimits::JointsPerHand))
+                    validity(hand.validity);
+                else
+                    rows.Cell(Text("inspect_not_available"));
+            }
         }
         for (std::size_t index = 0; index < report.spaces.size(); ++index) {
             if (report.spaces[index] == 0)
