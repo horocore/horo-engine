@@ -296,6 +296,15 @@ TEST_CASE("Mixer rejects incompatible reload before staging and preserves last u
     SECTION("no provider guarantee") {
         factory.migrationKey = 0;
     }
+    SECTION("same provider key with changed parameter identity") {
+        factory.parameterOverride = AudioDSPParameterDescriptor{IdOf<AudioParameterId>(2), 0, 16, 2};
+    }
+    SECTION("same provider key with changed parameter range") {
+        factory.parameterOverride = AudioDSPParameterDescriptor{IdOf<AudioParameterId>(1), 0, 8, 2};
+    }
+    SECTION("same provider key with changed prepared gain") {
+        factory.parameterOverride = AudioDSPParameterDescriptor{IdOf<AudioParameterId>(1), 0, 16, 1};
+    }
     SECTION("removed insert") {
         asset.buses[1].effects.clear();
     }
