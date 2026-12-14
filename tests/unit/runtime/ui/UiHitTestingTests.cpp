@@ -5,6 +5,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 #include <optional>
 #include <string_view>
@@ -286,8 +287,14 @@ namespace Horo::Runtime::Ui {
         TEST_CASE_METHOD(HitTestFixture, "World rays retain both logical coordinates on a skewed panel", "[runtime_ui][hit_test][world]") {
             auto store = HitStore(UiRenderMode::WorldSpace);
             const auto snapshot = std::move(store.Publish(layout, projection)).Value();
-            constexpr float height = 3.0F / 8192.0F;
-            constexpr UiWorldCanvasProjection plane{{}, {1, 0, 0}, {1, -height, 0}};
+            const float height = GENERATE(3.0F / 8192.0F, 1.0F / 8192.0F, 0.0F);
+            CAPTURE(height);
+            const UiWorldCanvasProjection plane{{}, {1, 0, 0}, {1, -height, 0}};
+            if (height == 0) {
+                CHECK_FALSE(plane.IsValid());
+                return;
+            }
+            REQUIRE(plane.IsValid());
             const auto canvas = layout.Descriptor().canvas;
             const auto presented = Presented(canvas, layout.Descriptor().interaction, 1, plane);
             const UiWorldRayQuery query{View(), canvas, {{0.5F, -height / 4, 1}, {0, 0, -1}, 0, 2}};
