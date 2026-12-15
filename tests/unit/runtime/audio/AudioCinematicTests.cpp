@@ -19,7 +19,8 @@ namespace Horo::Tests::VoiceRenderFixture {
         struct Cinema {
             PreviewRig rig;
 
-            Cinema() {
+            explicit Cinema(const AudioCinematicClip *clip = nullptr)
+                : rig(16, AudioLatencyProfile::Balanced, 1, AudioBackendKind::NullAudio, std::nullopt, clip) {
                 REQUIRE(rig.frontend->BindCinematic(dialogue, Expected()).HasValue());
                 rig.Activate();
             }
@@ -61,6 +62,25 @@ namespace Horo::Tests::VoiceRenderFixture {
                 Expect(id);
             }
         };
+
+        TEST_CASE("Cinematic clip preroll wraps the authored loop without advancing the device clock", "[audio][frontend][cinematic]") {
+            AudioCinematicClip clip{dialogue, 7, 100, 2'000'000, 0.5F, 1.0F, true};
+            Cinema c(&clip);
+            std::fill_n(c.rig.samples.pcm.begin(), 48, 0.125F);
+            c.Run({dialogue, 7, 2, 1, Intent::Scrub});
+            const auto clock = Clock(2, c.rig.output->null->SampleFrame());
+            CHECK(c.rig.frontend->PrerollClip(clip, 99, 2, clock).HasError());
+            auto stale = clip;
+            stale.pitch = 2;
+            CHECK(c.rig.frontend->PrerollClip(stale, 100, 2, clock).HasError());
+            const auto position = c.rig.frontend->PrerollClip(clip, 3'000'100, 2, clock);
+            REQUIRE(position.HasValue());
+            REQUIRE(position.Value().status == AudioCommandStagingStatus::Ok);
+            c.Render();
+            c.Expect(position.Value().sequence);
+            c.Run({dialogue, 7, 2, 3, Intent::Play});
+            CHECK(c.rig.output->left[8] == Catch::Approx(0.5F * std::sqrt(0.5F)));
+        }
 
         TEST_CASE("Cinematic scrub cancels a callback-retained start and gates dialogue until acknowledged preroll",
                   "[audio][frontend][cinematic]") {

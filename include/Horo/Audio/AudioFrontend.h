@@ -146,6 +146,12 @@ namespace Horo::Audio {
                                                                                const AudioClockCorrelationSnapshot &correlation,
                                                                                const AudioClockExpectation &expected,
                                                                                std::uint32_t sourceRate);
+        /** @brief Schedule a held clip at an absolute timeline position following a confirmed seek or scrub.
+         * @param clip Resolved key. @param timelineNanoseconds Random-access timeline position.
+         * @param occurrence Ordered receipt identity. @param correlation Current monotonic producer clock.
+         * @return Audio-owned preroll admission, or a typed stale, invalid or unsupported position. */
+        [[nodiscard]] Result<AudioCommandAdmission> PrerollClip(const AudioCinematicClip &clip, std::uint64_t timelineNanoseconds,
+                                                                std::uint64_t occurrence, const AudioClockCorrelationSnapshot &correlation);
         /** @brief Schedule one stable-ordered key through ordinary frontend staging and receipts.
          * @param request Resolved lane intent. A Seek or Scrub advances the producer generation and holds at the next boundary.
          * @param correlation Exact current epoch with a nondecreasing device frame across seeks. Regular events require a callback boundary

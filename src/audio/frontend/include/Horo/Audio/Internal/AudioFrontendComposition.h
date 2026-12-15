@@ -20,6 +20,7 @@ namespace Horo::Audio::Internal {
         std::shared_ptr<AudioStreamingService> streams;
         AudioStreamHandle stream;
         std::shared_ptr<const void> hostLease; /**< Retains jobs/provider/code dependencies through stream retirement. */
+        std::optional<AudioCinematicClip> clip;
     };
 
     /** @brief Explicit output policy captured before acquisition, never selected by document/feature code. */
@@ -32,6 +33,10 @@ namespace Horo::Audio::Internal {
 
     /** @brief Factory authority at the application/process composition root. */
     struct AudioFrontendComposition final {
+        /** @brief Resolve a clip into the ordinary voice preparation before publishing its initial state.
+         * @param resources Detached owner matching the resolved cue. @param clip Exact authored key.
+         * @return Typed validation result. Rejection preserves all voice settings. */
+        [[nodiscard]] static Result<void> PrepareClip(AudioFrontendResources &resources, const AudioCinematicClip &clip);
         /** @brief Adopts detached prepared owners and stages their initial immutable publications.
          * @param resources Exclusive prepared voice/mixer/transport ownership; passed by reference and consumed on success.
          * @param output Selected inert backend and pinned discovery/request facts; consumed on success.

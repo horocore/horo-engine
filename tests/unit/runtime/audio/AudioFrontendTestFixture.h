@@ -158,7 +158,7 @@ namespace Horo::Tests::VoiceRenderFixture {
 
             explicit PreviewRig(const std::uint32_t period = 16, const AudioLatencyProfile profile = AudioLatencyProfile::Balanced,
                                 const std::uint64_t formatRevision = 1, const AudioBackendKind reportedKind = AudioBackendKind::NullAudio,
-                                const std::optional<MixerMeterTap> meter = std::nullopt) {
+                                const std::optional<MixerMeterTap> meter = std::nullopt, const AudioCinematicClip *clip = nullptr) {
                 auto backend = std::make_unique<CapturingOutput>();
                 output = backend.get();
                 output->reportedKind = reportedKind;
@@ -173,6 +173,8 @@ namespace Horo::Tests::VoiceRenderFixture {
                                                            Runtime(mixer),
                                                            Plan(Asset(), 1, nullptr, mixer),
                                                            Request()};
+                if (clip)
+                    REQUIRE(Internal::AudioFrontendComposition::PrepareClip(resources, *clip).HasValue());
                 auto created = Internal::AudioFrontendComposition::Create(resources, candidate);
                 REQUIRE(created.HasValue());
                 frontend = std::move(created).Value();
