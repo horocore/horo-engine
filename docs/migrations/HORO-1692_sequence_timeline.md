@@ -21,6 +21,15 @@ and exact SHA-256 revision. Equivalent paths focus the same session; equal asset
 IDs reuse it only for the same revision. If the source changes, the workspace keeps the draft open and offers reload.
 Invalid sources do not leave ghost tabs.
 
+## Project cook
+
+The project cooker processes registered `core.sequence` assets using the
+Standard profile. It checks each embedded asset ID against its sidecar, resolves
+typed dependencies in the pinned input snapshot and validates nested playback
+before cache reuse. Each artifact contains canonical sequence JSON. The host
+retains the previous generation if a reference is missing, cyclic or mistyped.
+Media assets still require a producer for the selected target.
+
 ## Edit and record
 
 1. In a writable Assets folder, choose **Create Sequence** from the background

@@ -3260,6 +3260,7 @@ target_include_directories(HoroBuiltinAssetCookerHostInternal INTERFACE "${HORO_
 target_link_libraries(HoroBuiltinAssetCookerHostInternal INTERFACE HoroEngine::AssetCore)
 
 add_library(HoroPrefabCookHost STATIC
+        application/assets/SequenceCooker.cpp
         application/assets/UiDocumentCooker.cpp
         application/assets/PrefabCookSchemaContext.cpp
         application/assets/PrefabCookSemanticInputs.cpp
@@ -3272,7 +3273,7 @@ add_library(HoroPrefabCookHost STATIC
 add_library(HoroEngine::PrefabCookHost ALIAS HoroPrefabCookHost)
 target_compile_features(HoroPrefabCookHost PUBLIC cxx_std_20)
 target_link_libraries(HoroPrefabCookHost PRIVATE HoroEngine::PrefabProjectSettings HoroEngine::ProjectAiSettings)
-target_link_libraries(HoroPrefabCookHost PRIVATE HoroEngine::AnimationAssetCook HoroUiCanvasSourceHostInternal)
+target_link_libraries(HoroPrefabCookHost PRIVATE HoroEngine::AnimationAssetCook HoroUiCanvasSourceHostInternal HoroEngine::CinematicSequenceAsset)
 target_link_libraries(HoroPrefabCookHost
         PUBLIC HoroEngine::ProjectCompatibility HoroEngine::ReleaseBuild HoroEngine::AssetCore HoroEngine::ProjectMigrations
                HoroPackageSecurity HoroEngine::PrefabAuthoring HoroEngine::SceneCook HoroEngine::SceneRuntimeConversion
