@@ -195,6 +195,7 @@ namespace Horo::Editor {
         TransferContentBrowserAsset,
         CancelContentBrowserClipboard,
         CreateContentBrowserFolder,
+        CreateSequenceAsset,
         CreateEnvironmentQuery,
         CreateBlackboardSchema,
         CreateStateMachine,

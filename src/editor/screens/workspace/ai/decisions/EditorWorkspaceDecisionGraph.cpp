@@ -1327,7 +1327,7 @@ namespace Horo::Editor {
             Application::ProjectAssetImportCommitter writer{*m_mutations, *m_durableFiles, m_mutableAssetRegistry};
             const auto written = WriteInitialDecision(writer, root, path.Value(), newId, request.schema, AI::DecisionPlanKind::StateMachine,
                                                       candidate, std::move(saved).Value(), providers.Value());
-            if (FinishAuthoredAiPublication(writer.LastReceipt(), written, Failed))
+            if (FinishAuthoredAssetPublication(writer.LastReceipt(), written, Failed))
                 OpenSourceFile({.path = destination, .origin = SourceOpenOrigin::Command, .mode = SourceOpenMode::EmbeddedOnly});
         } catch (...) {
             // The shared authored publisher contains native failures and retains its durable receipt.
@@ -1478,7 +1478,7 @@ namespace Horo::Editor {
             Application::ProjectAssetImportCommitter writer{*m_mutations, *m_durableFiles, m_mutableAssetRegistry};
             const auto written = WriteInitialDecision(writer, root, path.Value(), newId, request.schema, request.family, candidate,
                                                       std::move(saved).Value(), generation.Value(), queryInput ? &*queryInput : nullptr);
-            if (FinishAuthoredAiPublication(writer.LastReceipt(), written, Failed))
+            if (FinishAuthoredAssetPublication(writer.LastReceipt(), written, Failed))
                 OpenSourceFile({.path = destination, .origin = SourceOpenOrigin::Command, .mode = SourceOpenMode::EmbeddedOnly});
         } catch (...) {
             // The shared authored publisher contains native failures and retains its durable receipt.

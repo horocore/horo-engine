@@ -23,7 +23,12 @@ Invalid sources do not leave ghost tabs.
 
 ## Edit and record
 
-1. Open a project `.hsequence` asset. Zoom and scroll, then select a lane.
+1. In a writable Assets folder, choose **Create Sequence** from the background
+   menu and enter a name without the extension. The new tab starts with ten
+   seconds at 24 fps. The project registers the source and its identity
+   sidecar together. Duplicate issues fresh asset and sequence identities
+   while retaining the existing track data. To edit an existing take, open
+   its `.hsequence` asset. Zoom and scroll, then select a lane.
    Arrow keys move by whole frames. Home and End reach the boundaries.
 2. Add a property track or select an existing scalar channel. Use the value
    input and Set key. Drag a key to another frame or move it numerically.

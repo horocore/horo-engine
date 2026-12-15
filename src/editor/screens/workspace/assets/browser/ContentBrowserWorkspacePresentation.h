@@ -16,5 +16,6 @@ namespace Horo::Editor {
         ContentBrowserClipboardState clipboard;
         bool canNavigateBack{};
         bool canNavigateForward{};
+        bool canCreateSequence{};
     };
 }  // namespace Horo::Editor

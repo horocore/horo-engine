@@ -128,7 +128,7 @@ namespace Horo::Editor {
             const auto written = writer.CommitAuthored(batch, {}, [&] {
                 return AdmitBlackboardIdentity(root, identity.Value());
             });
-            if (FinishAuthoredAiPublication(writer.LastReceipt(), written, Failed))
+            if (FinishAuthoredAssetPublication(writer.LastReceipt(), written, Failed))
                 OpenSourceFile({.path = destination, .origin = SourceOpenOrigin::Command, .mode = SourceOpenMode::EmbeddedOnly});
         } catch (...) {
             // The shared authored publisher contains native failures and retains the existing receipt.

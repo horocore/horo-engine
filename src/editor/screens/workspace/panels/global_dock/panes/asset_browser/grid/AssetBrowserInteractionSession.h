@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Horo::Editor {
@@ -57,11 +58,20 @@ namespace Horo::Editor {
         AssetBrowserBrowseState browse;
         AssetBrowserViewMode viewMode{AssetBrowserViewMode::Grid};
         std::array<char, 256> renameBuffer{};
-        std::array<char, 256> createFolderBuffer{};
+        std::array<char, 256> entryNameBuffer{};
         bool openAssetInfo{false};
         bool openRename{false};
         bool openDeleteConfirmation{false};
-        bool openCreateFolder{false};
+        bool openCreateEntry{false};
+        std::optional<std::string> sequenceDirectory;
+
+        /** @brief Clear the previous name and pin a directory only for sequence creation. */
+        void BeginEntry(std::optional<std::string> sequenceTarget = {}) {
+            sequenceDirectory = std::move(sequenceTarget);
+            entryNameBuffer.fill('\0');
+            openCreateEntry = true;
+        }
+
         EnvironmentQueryCreationDraft createQuery;
         bool openCreateQuery{};
         BlackboardCreationDraft createBlackboard;
@@ -101,6 +111,8 @@ namespace Horo::Editor {
 
         /** @brief Prepares the create-folder workflow. */
         void OpenCreateFolder();
+        /** @brief Pin the target directory when opening the sequence creation prompt. */
+        void OpenCreateSequence(std::string_view directory);
 
         /** @brief Captures the selected folder and exact task catalog publication for first source creation. */
         void OpenCreateTaskDecision(std::string_view directory, AI::DecisionPlanKind family, std::uint64_t catalogRevision);
@@ -143,6 +155,9 @@ namespace Horo::Editor {
 
         /** @brief Creates a delete command. */
         [[nodiscard]] static AssetBrowserCommand Delete(std::string_view absolutePath);
+
+        /** @brief Confirm a sequence name in the directory captured when opening the dialog. */
+        [[nodiscard]] static AssetBrowserCommand CreateSequence(std::string_view directory, std::string_view name);
 
         /** @brief Creates a create-folder command. */
         [[nodiscard]] static AssetBrowserCommand CreateFolder(std::string_view absoluteDirectory, std::string_view name);

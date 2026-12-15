@@ -1055,7 +1055,7 @@ namespace Horo::Editor {
                                                                  {{newId, type.Value(), path.Value(), {bytes.begin(), bytes.end()}}}};
             Application::ProjectAssetImportCommitter writer{*m_mutations, *m_durableFiles, m_mutableAssetRegistry};
             const auto written = writer.CommitAuthored(batch);
-            return FinishAuthoredAiPublication(writer.LastReceipt(), written, "workspace.environment_query.copy_failed");
+            return FinishAuthoredAssetPublication(writer.LastReceipt(), written, "workspace.environment_query.copy_failed");
         } catch (...) {
             return fail("workspace.environment_query.copy_failed");
         }
@@ -1123,7 +1123,7 @@ namespace Horo::Editor {
             const auto written = writer.CommitAuthored(batch, {}, [&] {
                 return AdmitInitialQueryNamespace(root, id.Value(), result.Value());
             });
-            if (FinishAuthoredAiPublication(writer.LastReceipt(), written, "workspace.environment_query.create_failed"))
+            if (FinishAuthoredAssetPublication(writer.LastReceipt(), written, "workspace.environment_query.create_failed"))
                 OpenSourceFile({.path = destination, .origin = SourceOpenOrigin::Command, .mode = SourceOpenMode::EmbeddedOnly});
         } catch (...) {
             // The publisher contains native and admission failures and returns its durable receipt.

@@ -1,10 +1,16 @@
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SequenceDocument.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "SequenceDocumentTestSupport.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
+#include "editor/screens/workspace/docking/WorkspacePathText.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.h"
+#include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
 #include "editor/screens/workspace/sequence/SequenceWorkspaceDocument.h"
 
 #include <chrono>
@@ -210,4 +216,72 @@ TEST_CASE("Sequence save all and autosave preserve the draft on external replace
     controller.ProcessCommand(command);
     CHECK(controller.HasDirtySourceDocuments());
     CHECK(session().source->asset.Data() == draft->asset.Data());
+}
+
+namespace {
+    void VerifySequenceDuplicate(EditorWorkspaceController &controller, const Horo::Assets::AssetRegistry &registry,
+                                 const std::filesystem::path &assets, const SequenceDocument &original) {
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::DuplicateContentBrowserAsset,
+                                   .stringPayload = WorkspacePathText(assets / "Opening.hsequence")});
+        INFO(controller.ViewModel().contentBrowserOperationError);
+        const auto snapshot = registry.Snapshot();
+        const auto *record = snapshot.FindByPath("assets/Opening (1).hsequence");
+        REQUIRE(record);
+        REQUIRE(record->id != original.asset.Data().asset);
+        controller.ProcessCommand(Open("assets/Opening (1).hsequence"));
+        REQUIRE(controller.ViewModel().sequenceDocuments.size() == 2);
+        const auto &copy = controller.ViewModel().sequenceDocuments.back().source->asset.Data();
+        CHECK(copy.asset == record->id);
+        CHECK(copy.sequence != original.asset.Data().sequence);
+        CHECK(copy.tracks == original.asset.Data().tracks);
+    }
+}  // namespace
+
+TEST_CASE("Sequence creation publishes one registered source and opens the new document", "[unit][editor][sequence]") {
+    using namespace Horo;
+    SequenceProject project;
+    const auto assets = project.root / "assets";
+    std::filesystem::create_directories(assets);
+    std::filesystem::create_directories(project.root / ".horo/local");
+    project.Write("assets/legacy.hsequence", SequenceDocumentTests::Source());
+    Assets::AssetRegistry registry;
+    const auto loaded = Assets::RebuildAssetRegistry(registry, project.root, Assets::AssetRegistryOpenMode::Edit);
+    REQUIRE(loaded.HasValue());
+    REQUIRE(loaded.Value().status == Assets::AssetRegistryBuildStatus::Complete);
+    CHECK(loaded.Value().registeredAssets == 0);
+    NativeDurableFileSystem files;
+    ProjectMutationCoordinator mutations{files};
+    Runtime::RuntimeSceneService runtime;
+    CancellationSource cancellation;
+    REQUIRE(runtime.Startup(cancellation.Token()).HasValue());
+    EditorWorkspaceController controller{project.root,
+                                         runtime,
+                                         registry.Snapshot(),
+                                         {.assets = {.mutableAssetRegistry = &registry}, .mutations = &mutations, .durableFiles = &files}};
+    REQUIRE(controller.ViewModel().ContentBrowser().canCreateSequence);
+    AssetBrowserInteractionSession session;
+    session.OpenCreateSequence(WorkspacePathText(assets));
+    const auto create = ToWorkspaceCommand(session.CreateSequence(*session.State().sequenceDirectory, "Opening"));
+    REQUIRE(create.command == EditorWorkspaceViewCommand::CreateSequenceAsset);
+    session.OpenCreateFolder();
+    CHECK_FALSE(session.State().sequenceDirectory);
+    controller.ProcessCommand(create);
+    INFO(controller.ViewModel().contentBrowserOperationError);
+    REQUIRE(controller.ViewModel().sequenceDocuments.size() == 1);
+    const auto document = controller.ViewModel().sequenceDocuments.front().source;
+    CHECK(controller.ViewModel().ActiveDocument() == document->identity.instance);
+    const auto snapshot = registry.Snapshot();
+    const auto *record = snapshot.FindByPath("assets/Opening.hsequence");
+    REQUIRE(record);
+    CHECK(record->type.Value() == "core.sequence");
+    CHECK(record->id == document->asset.Data().asset);
+    CHECK(document->asset.Data().name == "Opening");
+    CHECK(std::filesystem::is_regular_file(assets / "Opening.hsequence.horo"));
+    controller.ProcessCommand(create);
+    CHECK(controller.ViewModel().contentBrowserOperationError == "workspace.content_browser.operation.name_exists");
+    CHECK(registry.Snapshot().Revision() == snapshot.Revision());
+    CHECK(controller.ViewModel().sequenceDocuments.size() == 1);
+    controller.ProcessCommand(ToWorkspaceCommand(session.CreateSequence(WorkspacePathText(project.root), "Outside")));
+    CHECK_FALSE(std::filesystem::exists(project.root / "Outside.hsequence"));
+    VerifySequenceDuplicate(controller, registry, assets, *document);
 }

@@ -43,6 +43,7 @@ namespace Horo::Editor {
                     .canNavigateForward = browser.canNavigateForward,
                     .canCreateQuery = isAssetRoot && model.Ai().environmentQueryCreationAvailable,
                     .canCreateBlackboard = canCreateBlackboard,
+                    .canCreateSequence = isAssetRoot && browser.canCreateSequence,
                     .canCreateStateMachine = canCreateStateMachine,
                     .canCreateTask = canCreateStateMachine && !model.Ai().decisionTaskChoices.empty(),
                     .canCreateQueryTree = canCreateQueryTree};

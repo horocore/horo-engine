@@ -67,8 +67,17 @@ namespace Horo::Editor {
 
     /** @copydoc AssetBrowserInteractionSession::OpenCreateFolder */
     void AssetBrowserInteractionSession::OpenCreateFolder() {
-        m_state.createFolderBuffer.fill('\0');
-        m_state.openCreateFolder = true;
+        m_state.BeginEntry();
+    }
+
+    /** @copydoc AssetBrowserInteractionSession::OpenCreateSequence */
+    void AssetBrowserInteractionSession::OpenCreateSequence(std::string_view directory) {
+        m_state.BeginEntry(std::string{directory});
+    }
+
+    /** @copydoc AssetBrowserInteractionSession::CreateSequence */
+    AssetBrowserCommand AssetBrowserInteractionSession::CreateSequence(std::string_view directory, std::string_view name) {
+        return NameCommand(AssetBrowserNameRequest::Action::CreateSequence, directory, name);
     }
 
     /** @copydoc AssetBrowserInteractionSession::OpenCreateTaskDecision */

@@ -2925,6 +2925,7 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/screens/workspace/assets/browser/commands/EditorWorkspaceControllerContentBrowserSourceOperations.cpp
             editor/screens/workspace/sequence/EditorWorkspaceControllerSequence.cpp
             editor/screens/workspace/sequence/SequenceSceneRecording.cpp
+            editor/screens/workspace/sequence/SequenceAssetPublication.cpp
             editor/screens/workspace/ai/queries/EditorWorkspaceEnvironmentQuery.cpp
             editor/screens/workspace/ai/queries/EditorWorkspaceEnvironmentQueryDocument.cpp
             editor/screens/workspace/ai/queries/EditorWorkspaceEnvironmentQueryExternal.cpp
