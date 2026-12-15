@@ -2161,13 +2161,18 @@ namespace Horo::Application::CharacterSceneProductTest {
         const auto actor = scene->Find({3});
         REQUIRE(actor);
         goal.y = scene->Get(*actor).Value().localTransform->translation.y;
+        // Best-effort navigation jobs need a scheduling opportunity before the next synthetic tick.
+        const auto awaitMovement = [&] {
+            for (std::size_t frame = 0; frame < 64 && std::hypot(velocity.x, velocity.z) == 0; ++frame) {
+                product.RunFrame();
+                if (std::hypot(velocity.x, velocity.z) == 0)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        };
         if (failingCapture) {
             CAPTURE(static_cast<int>(scenario));
             REQUIRE(product.scheduled);
-            for (std::size_t frame = 0; frame < 64 && std::hypot(velocity.x, velocity.z) == 0; ++frame) {
-                product.RunFrame();
-                std::this_thread::yield();
-            }
+            awaitMovement();
             REQUIRE(staged);
             REQUIRE(std::hypot(velocity.x, velocity.z) > 0);
             REQUIRE(decision.probe.cleanups == 0);
@@ -2265,10 +2270,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             return;
         }
         if (failingRelevance) {
-            for (std::size_t frame = 0; frame < 64 && std::hypot(velocity.x, velocity.z) == 0; ++frame) {
-                product.RunFrame();
-                std::this_thread::yield();
-            }
+            awaitMovement();
             REQUIRE(staged);
             REQUIRE(observedAgent);
             REQUIRE(std::hypot(velocity.x, velocity.z) > 0);
