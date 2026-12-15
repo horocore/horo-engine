@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cfloat>
 #include <format>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -63,7 +62,43 @@ namespace Horo::Editor::Ui {
             state.cubic = !state.compact && key->interpolation == Cinematic::CurveInterpolation::CubicBezier;
         }
 
-        /** @brief Draw a fixed-cost preview with the same random-access sampler used for runtime playback. */
+        /** @brief Use the same horizontal hit area for a point and its timeline marker. */
+        std::uint64_t PickKey(const SequenceTimelineState &state, std::uint64_t duration, std::span<const Cinematic::ScalarCurveKey> keys,
+                              float left, float width) {
+            return PickTimelineFrame(state, duration, keys, (ImGui::GetIO().MousePos.x - left) / width,
+                                     5.0F * Theme::GetActiveTokens().sizes.uiScale / width);
+        }
+
+        float CurveHeight(float value, float low, float high) {
+            if (high == low)
+                return 0.5F;
+            return static_cast<float>((static_cast<double>(value) - low) / (static_cast<double>(high) - low));
+        }
+
+        void DrawCurvePoints(const Cinematic::ScalarCurveView &curve, const SequenceTimelineState &state, std::uint64_t duration,
+                             ImRect bounds, float low, float high) {
+            const auto span = state.VisibleFrames(duration);
+            const auto keys = curve.Keys();
+            auto it = std::ranges::lower_bound(keys, state.firstFrame, {}, &Cinematic::ScalarCurveKey::time);
+            auto *draw = ImGui::GetWindowDrawList();
+            float previous = bounds.Min.x - 2;
+            for (; it != keys.end(); ++it) {
+                const auto time = static_cast<std::uint64_t>(it->time);
+                if (time - state.firstFrame >= span)
+                    break;
+                const auto x =
+                    bounds.Min.x + bounds.GetWidth() * static_cast<float>(time - state.firstFrame) / std::max<std::uint64_t>(1, span - 1);
+                const bool selected = time == state.selectedFrame;
+                if (x < previous + 1 && !selected)
+                    continue;
+                previous = x;
+                const float y = bounds.Max.y - bounds.GetHeight() * CurveHeight(it->value, low, high);
+                draw->AddCircleFilled({x, y}, (selected ? 4.0F : 2.5F) * Theme::GetActiveTokens().sizes.uiScale,
+                                      Theme::U32(selected ? Theme::Accent() : Theme::Text()));
+            }
+        }
+
+        /** @brief Draw a bounded preview with the same random-access sampler used for runtime playback. */
         bool CurvePreview(const Cinematic::ScalarCurveView &curve, std::uint64_t duration, SequenceTimelineState &state) {
             std::array<float, 128> samples{};
             for (std::size_t i = 0; i < samples.size(); ++i) {
@@ -76,12 +111,30 @@ namespace Horo::Editor::Ui {
                 samples[i] = sample.Value().value;
             }
             const float width = std::max(1.0F, ImGui::GetContentRegionAvail().x);
-            const auto origin = ImGui::GetCursorScreenPos();
-            ImGui::PlotLines("##curve", samples.data(), static_cast<int>(samples.size()), 0, nullptr, FLT_MAX, FLT_MAX,
+            auto [low, high] = std::ranges::minmax(samples);
+            const auto keys = curve.Keys();
+            const auto first = std::ranges::lower_bound(keys, state.firstFrame, {}, &Cinematic::ScalarCurveKey::time);
+            const auto end = std::ranges::upper_bound(keys, state.FrameAt(duration, 1), {}, &Cinematic::ScalarCurveKey::time);
+            for (auto key = first; key != end; ++key) {
+                low = std::min(low, key->value);
+                high = std::max(high, key->value);
+            }
+            for (auto &value : samples)
+                value = CurveHeight(value, low, high);
+            const auto padding = ImGui::GetStyle().FramePadding;
+            ImGui::PlotLines("##curve", samples.data(), static_cast<int>(samples.size()), 0, nullptr, 0.0F, 1.0F,
                              {width, ImGui::GetFrameHeight() * 3});
+            ImRect bounds(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+            bounds.Min.x += padding.x;
+            bounds.Max.x -= padding.x;
+            bounds.Min.y += padding.y;
+            bounds.Max.y -= padding.y;
+            if (bounds.GetWidth() < 1)
+                return false;
+            DrawCurvePoints(curve, state, duration, bounds, low, high);
             if (!ImGui::IsItemClicked())
                 return false;
-            state.playhead = state.FrameAt(duration, (ImGui::GetIO().MousePos.x - origin.x) / width);
+            state.playhead = PickKey(state, duration, curve.Keys(), bounds.Min.x, bounds.GetWidth());
             return true;
         }
 
@@ -198,10 +251,12 @@ namespace Horo::Editor::Ui {
                 return true;
             }
             if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                state.playhead = state.FrameAt(duration, (ImGui::GetIO().MousePos.x - origin.x) / width);
                 if (ImGui::IsItemActivated()) {
+                    state.playhead = PickKey(state, duration, track.keys, origin.x, width);
                     SelectKey(track, state);
                     state.draggingKey = std::ranges::binary_search(track.keys, state.playhead, {}, &Cinematic::ScalarCurveKey::time);
+                } else if (!state.draggingKey || ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                    state.playhead = state.FrameAt(duration, (ImGui::GetIO().MousePos.x - origin.x) / width);
                 }
                 return true;
             }

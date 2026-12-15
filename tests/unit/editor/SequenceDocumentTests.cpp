@@ -301,3 +301,15 @@ TEST_CASE("Bound scene channels remain distinct across reload and failed record 
     state.compact = true;
     CHECK(history.Record(source, state, samples).HasError());
 }
+
+TEST_CASE("Curve points and lane markers snap within the same visible radius", "[unit][editor][sequence]") {
+    using Horo::Cinematic::ScalarCurveKey;
+    const std::array keys{ScalarCurveKey{99}, ScalarCurveKey{150}, ScalarCurveKey{153}, ScalarCurveKey{200}};
+    const SequenceTimelineState state{.firstFrame = 100, .zoom = 2};
+    CHECK(PickTimelineFrame(state, 400, keys, 49.5 / 199, 0.01) == 150);
+    CHECK(PickTimelineFrame(state, 400, keys, 52.4 / 199, 0.02) == 153);
+    CHECK(PickTimelineFrame(state, 400, keys, 51.25 / 199, 0.001) == 151);
+    CHECK(PickTimelineFrame(state, 400, keys, 0, 0.02) == 100);
+    CHECK(PickTimelineFrame(state, 400, keys, 1, 0.02) == 299);
+    CHECK(PickTimelineFrame(state, 400, keys, std::numeric_limits<double>::quiet_NaN(), 0.01) == 100);
+}

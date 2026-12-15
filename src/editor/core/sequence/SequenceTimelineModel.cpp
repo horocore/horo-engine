@@ -66,6 +66,33 @@ namespace Horo::Editor {
         return bounded.firstFrame + frame;
     }
 
+    /** @copydoc PickTimelineFrame */
+    std::uint64_t PickTimelineFrame(const SequenceTimelineState &state, std::uint64_t duration,
+                                    std::span<const Cinematic::ScalarCurveKey> keys, double position, double radius) noexcept {
+        const auto frame = state.FrameAt(duration, position);
+        const auto first = state.FrameAt(duration, 0);
+        const auto last = state.FrameAt(duration, 1);
+        if (first == last || keys.empty() || !std::isfinite(position) || !std::isfinite(radius) || radius <= 0)
+            return frame;
+        const auto right = std::ranges::upper_bound(keys, frame, {}, &Cinematic::ScalarCurveKey::time);
+        auto picked = frame;
+        const auto consider = [&](const Cinematic::ScalarCurveKey &key) {
+            const auto time = static_cast<std::uint64_t>(key.time);
+            if (time < first || time > last)
+                return;
+            const auto distance = std::abs(static_cast<double>(time - first) / static_cast<double>(last - first) - position);
+            if (distance <= radius) {
+                picked = time;
+                radius = distance;
+            }
+        };
+        if (right != keys.end())
+            consider(*right);
+        if (right != keys.begin())
+            consider(*std::prev(right));
+        return picked;
+    }
+
     /** @copydoc IsTimelineTrackAvailable */
     bool IsTimelineTrackAvailable(const Cinematic::SequenceTrackType type) noexcept {
         using enum Cinematic::SequenceTrackType;
