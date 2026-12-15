@@ -1017,6 +1017,21 @@ def test_windows_multiview_consumer_shares_build_and_execution_closure() -> None
     assert "ci-windows" in registration.group(1).split(";")
 
 
+@pytest.mark.parametrize("gui", ["ON", "OFF"])
+def test_windows_suite_matches_editor_capabilities(tmp_path: Path, gui: str) -> None:
+    script = tmp_path / "windows-targets.cmake"
+    script.write_text(
+        'include("tests/cmake/HoroCiSuites.cmake")\n'
+        'file(WRITE "${CMAKE_CURRENT_LIST_DIR}/targets.txt" "${HORO_CI_WINDOWS_TARGETS}")\n',
+        encoding="utf-8",
+    )
+    subprocess.run(["cmake", f"-DHORO_BUILD_EDITOR_GUI={gui}", "-P", str(script)], cwd=ROOT, check=True)
+    selected = set((tmp_path / "targets.txt").read_text(encoding="utf-8").split(";"))
+    assert "HoroEditorBlackboardUsageReviewTests" in selected
+    for target in ("HoroGameInspectionTests", "HoroAssetBrowserViewTests", "HoroEditorAiAuthoringWidgetsTests"):
+        assert (target in selected) == (gui == "ON")
+
+
 def test_windows_group_preserves_every_previously_built_target() -> None:
     assert targets("HORO_CI_WINDOWS_TARGETS") == (targets("HORO_CI_AUDIO_TARGETS") | WINDOWS_NON_AUDIO_TARGETS
         | TERRAIN_RENDER_TARGETS | GAMEPLAY_CHARACTER_TARGETS)

@@ -404,6 +404,15 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroEditorNavigationBakeHostTests
 )
 
+# The headless preset has no dock or game panel. Their isolated profiles still
+# register these tests for focused runs without the full editor.
+if(NOT HORO_BUILD_EDITOR_GUI AND NOT HORO_EDITOR_DOCK_ONLY)
+    list(REMOVE_ITEM HORO_CI_WINDOWS_TARGETS HoroAssetBrowserViewTests HoroEditorAiAuthoringWidgetsTests)
+endif()
+if(NOT HORO_BUILD_EDITOR_GUI AND NOT HORO_EDITOR_GAME_INSPECTION_ONLY)
+    list(REMOVE_ITEM HORO_CI_WINDOWS_TARGETS HoroGameInspectionTests)
+endif()
+
 if(HORO_BUILD_EDITOR_GUI OR HORO_EDITOR_WORLD_COMPOSITION_ONLY)
     list(APPEND HORO_CI_WINDOWS_TARGETS HoroWorldSourceViewportTests)
 endif()

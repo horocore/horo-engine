@@ -102,14 +102,14 @@ namespace {
         }
 
         void Open() {
-            std::function<Result<std::shared_ptr<PackageApplication>>()> acquire;
+            using AccessResult = Result<std::shared_ptr<IPackageOperationAccess>>;
+            std::function<AccessResult()> acquire;
             if (!missingFactory)
                 acquire = [this] {
                     ++acquisitions;
                     if (unavailable)
-                        return Result<std::shared_ptr<PackageApplication>>::Failure(
-                            Error{ErrorCode{"fixture.package.preparing"}, ErrorDomainId{"fixture.package"}});
-                    return Result<std::shared_ptr<PackageApplication>>::Success({application.application.get(), [](PackageApplication *) {
+                        return AccessResult::Failure(Error{ErrorCode{"fixture.package.preparing"}, ErrorDomainId{"fixture.package"}});
+                    return AccessResult::Success({application.application.get(), [](PackageApplication *) {
                         // The enclosing fixture retains ownership until the modal and its callbacks have retired.
                     }});
                 };

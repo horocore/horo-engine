@@ -10,7 +10,8 @@
 #include "Horo/VirtualTexture/PageStore.h"
 #include "Horo/VirtualTexture/TextureReference.h"
 
-#include <atomic>
+#include <memory>
+#include <mutex>
 #include <optional>
 
 namespace Horo {
@@ -244,6 +245,9 @@ namespace Horo::VirtualTexture {
         static Result<std::shared_ptr<PageProvider>> Admit(PageGenerationLease generation, PageProviderLimits limits,
                                                            const CancellationToken &cancellation, const Assets::IAssetProvider *compare);
         explicit PageProvider(std::shared_ptr<State> state) noexcept;
-        std::atomic<std::shared_ptr<State>> state_;
+        /** @brief Pins the active generation without holding the provider lock during reads. */
+        [[nodiscard]] std::shared_ptr<State> AcquireState() const noexcept;
+        mutable std::mutex stateMutex_;
+        std::shared_ptr<State> state_;
     };
 }  // namespace Horo::VirtualTexture
