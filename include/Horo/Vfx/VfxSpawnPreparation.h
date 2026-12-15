@@ -7,6 +7,7 @@
 #include "Horo/Runtime/Render/StandardPbrMaterial.h"
 #include "Horo/Vfx/CpuParticleSimulator.h"
 #include "Horo/Vfx/EffectInstancePool.h"
+#include "Horo/Vfx/ParticleSystemDescriptor.h"
 #include "Horo/Vfx/VfxSpawnRequest.h"
 
 #include <cstddef>
@@ -35,7 +36,15 @@ namespace Horo::Vfx {
         std::uint32_t maximumInstances{};
         std::uint32_t maximumDrawCalls{};
         std::uint32_t frameSlots{};
-        std::size_t maximumBytes{}; /**< Includes all prepared immutable frame payload copies. */
+        std::size_t maximumBytes{};                                /**< Includes all prepared immutable frame payload copies. */
+        ParticleCookTier materialTier{ParticleCookTier::Standard}; /**< Host-selected visual profile for CPU particle draws. */
+
+        /** @brief Compact keeps authored opacity without sampling scene depth.
+         * @param range Validated material fade range. @return Effective range stored in the prepared recipe.
+         */
+        [[nodiscard]] constexpr float ResolveSoftDepthRange(float range) const noexcept {
+            return materialTier == ParticleCookTier::Compact ? 0.0F : range;
+        }
     };
 
     /** @brief Scalar schema entry copied from the genuine prepared CPU GameplayInput declaration. */

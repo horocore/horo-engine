@@ -982,6 +982,14 @@ to right then top to bottom over normalized lifetime and clamp to the last
 frame at expiry. Keep both dimensions at one and bind the ordinary material
 for a static texture. Mesh draws require the original full 3D transform.
 
+Select the target particle cook tier in `VfxExtractionBudget::materialTier`
+when preparing the world. The default is Standard for existing hosts. Direct
+and spawned CPU emitters apply this profile once, after validating the
+original material and before publishing any particles. Unknown tiers fail
+world preparation. Color modulation and atlas animation work on all three
+tiers. Compact preserves the original alpha even with depth available.
+Standard and Large use the fade when a capture is available.
+
 For translucent particles set `softDepthRange` in projected depth units. Pass
 an immutable top-left-origin depth image with the same clip convention and
 camera in `VfxDrawView`. Specify dimensions and set `reverseDepth` when needed.
@@ -1038,22 +1046,24 @@ and ModernGL. Install the Python vulkan package and a Vulkan graphics ICD
 for the second path. The C++ fixture packs instances using the production renderer.
 The test compiles both stages of the instanced HLSL shader offline, draws to
 RGBA8, then compares every pixel against independent coverage and color
-expectations with a one-byte tolerance per channel. The four images cover
+expectations with a one-byte tolerance per channel. The five images cover
 a tinted mesh quad, a depth-faded billboard selecting the third atlas cell,
-a fully discarded masked billboard and a horizontal ribbon.
+a fully discarded masked billboard, the Compact version of the same atlas
+billboard and a horizontal ribbon. The depth-faded blue billboard has
+alpha 128. Compact keeps the same blue cell at alpha 255.
 
 Vulkan consumes the SPIR-V stages directly. OpenGL uses the GLSL translation
 of those same stages. Both use the same matrix, color, material, texture and
 vertex inputs. The Vulkan path copies the color attachment to host-coherent
 memory after the render pass. On Linux x86-64, Mesa llvmpipe 25.0.7 passed
-all four 32 × 32 Vulkan images with the Khronos validation layer enabled.
+all five 32 × 32 Vulkan images with the Khronos validation layer enabled.
 This covers shader output before compositing. It does not measure native
 GPU timings or exercise platform swapchains.
 
 ### OpenGL draw timings
 
 On the same Linux machine, OpenGL llvmpipe with LLVM 19.1.7 and ModernGL 5.13
-passed all four image comparisons. The following median / p95 times are
+passed all five image comparisons. The following median / p95 times are
 microseconds per 128 × 128 frame. Each frame clears, draws batches of 128
 instances on the same grid, then waits for completion. The measurement
 includes Python submission overhead and software rasterization. Each row

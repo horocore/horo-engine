@@ -73,7 +73,7 @@ namespace Horo::Vfx {
 
     /** @copydoc VfxRenderExtractor::Prepare */
     Result<VfxRenderExtractor> VfxRenderExtractor::Prepare(const VfxExtractionBudget budget, std::uint32_t gpuBatchCapacity) {
-        if (!ValidExtractionBounds(budget, gpuBatchCapacity))
+        if (budget.materialTier >= ParticleCookTier::Count || !ValidExtractionBounds(budget, gpuBatchCapacity))
             return Result<VfxRenderExtractor>::Failure(MakeError(VfxErrors::LimitExceeded));
         if (const auto bytes =
                 static_cast<std::uint64_t>(budget.frameSlots) *
@@ -132,7 +132,8 @@ namespace Horo::Vfx {
             auto buffer = CpuParticleBuffer::Create(binding.particles);
             if (buffer.HasError())
                 return Result<void>::Failure(buffer.ErrorValue());
-            emitters_.emplace_back(binding, std::move(buffer).Value(), false);
+            auto &emitter = emitters_.emplace_back(binding, std::move(buffer).Value(), false);
+            emitter.binding.softDepthRange = extractor_.budget_.ResolveSoftDepthRange(binding.softDepthRange);
         }
         return Result<void>::Success();
     }

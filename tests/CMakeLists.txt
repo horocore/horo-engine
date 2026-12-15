@@ -1488,7 +1488,7 @@ horo_register_catch_test(HoroRuntimeSceneVfxBoundaryTests LABELS "unit;scene;vfx
 
 add_executable(HoroVfxRasterInputs EXCLUDE_FROM_ALL integration/renderer/VfxRasterInputs.cpp)
 target_compile_features(HoroVfxRasterInputs PRIVATE cxx_std_20)
-target_link_libraries(HoroVfxRasterInputs PRIVATE HoroEngine::RenderApi)
+target_link_libraries(HoroVfxRasterInputs PRIVATE HoroEngine::RenderApi HoroEngine::VfxApi)
 
 add_executable(HoroVfxDrawPackingBenchmark EXCLUDE_FROM_ALL benchmarks/vfx/DrawPackingBenchmark.cpp)
 target_compile_features(HoroVfxDrawPackingBenchmark PRIVATE cxx_std_20)

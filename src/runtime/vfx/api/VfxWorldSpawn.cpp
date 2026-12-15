@@ -54,6 +54,8 @@ namespace Horo::Vfx {
         auto prepared = SpawnDetail::Prepare(scene_, assets, budget);
         if (prepared.HasError())
             return Result<void>::Failure(prepared.ErrorValue());
+        for (auto &asset : prepared.Value()->assets)
+            asset.softDepthRange = extractor_.budget_.ResolveSoftDepthRange(asset.softDepthRange);
         spawn_ = std::move(prepared).Value();
         return Result<void>::Success();
     }

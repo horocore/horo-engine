@@ -14,6 +14,7 @@ from vfx_raster_cases import (
     assert_frame,
     cases,
     instance_block,
+    uses_atlas,
 )
 
 gl = pytest.importorskip("moderngl")
@@ -37,7 +38,7 @@ def prepare(raster, index, masked, grid=False):
     instances = instance_block(root, index, grid)
     ctx.buffer(instances).bind_to_uniform_block(0)
     ctx.buffer(struct.pack("8f", 1, 1, 1, 1, 0.75, 0, 0, 0)).bind_to_uniform_block(1)
-    vertex = "atlas.glsl" if index == 1 else "mesh.glsl"
+    vertex = "atlas.glsl" if uses_atlas(index) else "mesh.glsl"
     fragment = "mask.glsl" if masked else "color.glsl"
     program = ctx.program(
         vertex_shader=(root / vertex).read_text(),
@@ -45,7 +46,7 @@ def prepare(raster, index, masked, grid=False):
     )
     vertices = ctx.buffer(struct.pack("20f", *QUAD))
     array = ctx.vertex_array(program, [(vertices, "3f 2f", "input_position", "input_uv")])
-    texture = ctx.texture((2, 2), 4, ATLAS if index == 1 else WHITE)
+    texture = ctx.texture((2, 2), 4, ATLAS if uses_atlas(index) else WHITE)
     texture.filter = (gl.NEAREST, gl.NEAREST)
     side = 128 if grid else SIZE
     target = ctx.simple_framebuffer((side, side), components=4)

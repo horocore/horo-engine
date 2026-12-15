@@ -14,6 +14,7 @@ from vfx_raster_cases import (
     assert_frame,
     cases,
     instance_block,
+    uses_atlas,
 )
 from vfx_vk_support import (
     BUFFER_BYTES,
@@ -296,7 +297,7 @@ def upload(command, texture, staging):
 def shader_stages(raster, root, index, masked):
     return [
         raster.stage(
-            root / ("atlas.spv" if index == 1 else "mesh.spv"),
+            root / ("atlas.spv" if uses_atlas(index) else "mesh.spv"),
             vk.VK_SHADER_STAGE_VERTEX_BIT,
             "VSMain",
         ),
@@ -316,7 +317,7 @@ def draw(raster, root, index, masked):
     vertices, mapped = host_buffer(*args, vk.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)
     mapped[:80] = struct.pack("20f", *QUAD)
     staging, pixels = host_buffer(*args, vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
-    pixels[:16] = ATLAS if index == 1 else WHITE
+    pixels[:16] = ATLAS if uses_atlas(index) else WHITE
     readback, result = host_buffer(*args, vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
     texture, view = raster.image(2, vk.VK_IMAGE_USAGE_TRANSFER_DST_BIT | vk.VK_IMAGE_USAGE_SAMPLED_BIT)
     image, target = raster.image(

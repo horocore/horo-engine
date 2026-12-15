@@ -547,7 +547,9 @@ TEST_CASE("Atlas extraction snapshots normalized particle age and rejects invali
     binding.atlasRows = 2;
     binding.softDepthRange = 0.125F;
     const std::array bindings{binding};
-    auto world = World(bindings);
+    auto budget = Budget();
+    budget.materialTier = GENERATE(ParticleCookTier::Compact, ParticleCookTier::Standard, ParticleCookTier::Large);
+    auto world = World(bindings, budget);
     Populate(*world, binding, 1);
     auto particles = world->Particles(binding.effect, binding.emitter);
     REQUIRE(particles.HasValue());
@@ -561,7 +563,15 @@ TEST_CASE("Atlas extraction snapshots normalized particle age and rejects invali
     CHECK(instance.lifetimeFraction == 0.75F);
     CHECK(instance.atlasColumns == 4);
     CHECK(instance.atlasRows == 2);
-    CHECK(instance.softDepthRange == 0.125F);
+    CHECK(instance.softDepthRange == (budget.materialTier == ParticleCookTier::Compact ? 0.0F : 0.125F));
+    CHECK(bindings.front().softDepthRange == 0.125F);
     view.Value().maximumAge[0] = 0;
     CHECK(world->Extract(2, {}, 1).report.status == VfxExtractionStatus::InvalidParticleData);
+}
+
+TEST_CASE("Unknown particle material profiles fail before world activation", "[vfx][extraction]") {
+    auto budget = Budget();
+    budget.materialTier = ParticleCookTier::Count;
+    const std::array bindings{Binding(0)};
+    CHECK(VfxWorld::Prepare(Scope(), bindings, budget).HasError());
 }

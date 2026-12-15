@@ -10,12 +10,17 @@ WHITE = bytes([255] * 16)
 ATLAS = bytes.fromhex("ff0000ff 00ff00ff 0000ffff ffffffff")
 
 
+def uses_atlas(index):
+    return index in (1, 3)
+
+
 cases = pytest.mark.parametrize(
     "index,masked,width,height,rgba",
     [
         pytest.param(0, False, 16, 16, (128, 64, 32, 255), id="mesh-color"),
         pytest.param(1, False, 16, 16, (0, 0, 32, 128), id="billboard-flipbook-depth"),
         pytest.param(1, True, 0, 0, (0, 0, 0, 0), id="alpha-cutoff"),
+        pytest.param(3, False, 16, 16, (0, 0, 32, 255), id="compact-billboard-preserves-alpha"),
         pytest.param(2, False, 24, 4, (128, 64, 32, 255), id="horizontal-ribbon"),
     ],
 )

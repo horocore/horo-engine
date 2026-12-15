@@ -575,7 +575,9 @@ namespace Horo::Vfx {
         recipe.softDepthRange = 0.25F;
         const bool discontinuity = GENERATE(false, true);
         recipe.ribbonBreakDistance = discontinuity ? 0.0001F : 10.0F;
-        auto world = SpawnWorld(std::span{&recipe, 1});
+        auto extraction = SpawnExtraction();
+        extraction.materialTier = GENERATE(ParticleCookTier::Compact, ParticleCookTier::Standard, ParticleCookTier::Large);
+        auto world = SpawnWorld(std::span{&recipe, 1}, SpawnBudget(), extraction);
         REQUIRE(Enqueue(*world, SpawnCommand()).status == VfxSpawnStatus::Accepted);
         REQUIRE(world->UpdateSpawns(1, 0.125F).live == 1);
         REQUIRE(world->UpdateSpawns(2, 0.25F).live == 1);
@@ -602,7 +604,7 @@ namespace Horo::Vfx {
         CHECK(Math::Length(segment.ribbonAxis) > 0);
         CHECK(segment.atlasColumns == 4);
         CHECK(segment.atlasRows == 2);
-        CHECK(segment.softDepthRange == 0.25F);
+        CHECK(segment.softDepthRange == (extraction.materialTier == ParticleCookTier::Compact ? 0.0F : 0.25F));
         CHECK(segment.lifetimeFraction > 0);
         CHECK(segment.lifetimeFraction < 1);
     }
