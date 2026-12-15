@@ -76,14 +76,15 @@ namespace Horo::Editor {
             return frame;
         const auto right = std::ranges::upper_bound(keys, frame, {}, &Cinematic::ScalarCurveKey::time);
         auto picked = frame;
+        auto nearest = radius;
         const auto consider = [&](const Cinematic::ScalarCurveKey &key) {
             const auto time = static_cast<std::uint64_t>(key.time);
             if (time < first || time > last)
                 return;
             const auto distance = std::abs(static_cast<double>(time - first) / static_cast<double>(last - first) - position);
-            if (distance <= radius) {
+            if (distance <= nearest) {
                 picked = time;
-                radius = distance;
+                nearest = distance;
             }
         };
         if (right != keys.end())
