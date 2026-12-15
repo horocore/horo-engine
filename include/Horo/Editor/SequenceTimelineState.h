@@ -8,6 +8,9 @@ namespace Horo::Editor {
     /** @brief A single request consumed by the owning document. */
     enum class SequenceEdit : std::uint8_t {
         None,
+        AddProperty,
+        RecordKey,
+        Reload,
         SetKey,
         MoveKey,
         DeleteKey,
@@ -32,9 +35,17 @@ namespace Horo::Editor {
         float incoming{};
         float outgoing{};
         bool cubic{};
+        bool compact{}; /**< Preview the Compact cook tier's linear authoring limits. */
+        bool recording{};
+        bool playing{};
+        bool conflict{};
+        double subframe{};
         bool draggingKey{}; /**< Current frame is a preview until the pointer gesture ends. */
         bool dirty{};       /**< Projected by the workspace on every presentation. */
         SequenceEdit edit{SequenceEdit::None};
+
+        /** @brief Advance the editor transport in source frames, retaining fractional elapsed time. */
+        void Advance(std::uint64_t duration, double frames) noexcept;
 
         /** @brief Clamps presentation to the validated sequence range. @param duration Sequence frame count. */
         void Clamp(std::uint64_t duration) noexcept;

@@ -22,7 +22,8 @@ namespace Horo::Editor {
                 return true;
             auto next = std::make_shared<SequenceDocument>(*source);
             auto result = source->Save(root, path, files);
-            if (result.HasError())
+            timeline.conflict = result.HasError();
+            if (timeline.conflict)
                 return false;
             next->revision = result.Value();
             source = std::move(next);

@@ -8,7 +8,23 @@ namespace Horo::Editor {
     namespace {
         using namespace Cinematic;
 
+        /** @brief Choose the lowest unused stable track identity. */
+        Result<void> AddProperty(SequenceAssetData &data) {
+            if (data.tracks.size() >= SequenceSchemaHardLimits::Tracks)
+                return Result<void>::Failure(MakeError(CinematicErrors::CurveLimitExceeded));
+            std::uint64_t id = 1;
+            while (std::ranges::any_of(data.tracks, [id](const auto &item) {
+                return item.id.stableValue == id;
+            }))
+                ++id;
+            data.tracks.push_back({{id, 1}, SequenceTrackType::Property, 0, {}, {}});
+            return Result<void>::Success();
+        }
+
+        /** @brief Edit only explicit property data. Legacy count-only lanes remain intact. */
         Result<void> ChangeKey(SequenceAssetData &data, const SequenceTimelineState &edit) {
+            if (edit.edit == SequenceEdit::AddProperty)
+                return AddProperty(data);
             const auto track = std::ranges::find_if(data.tracks, [&](const auto &item) {
                 return item.id.stableValue == edit.selectedTrack && item.type == SequenceTrackType::Property;
             });
@@ -18,7 +34,9 @@ namespace Horo::Editor {
             auto &keys = track->keys;
             const auto time = static_cast<CurveTime>(edit.playhead);
             auto key = std::ranges::lower_bound(keys, time, {}, &ScalarCurveKey::time);
-            if (edit.edit == SequenceEdit::SetKey) {
+            if (edit.edit == SequenceEdit::SetKey || edit.edit == SequenceEdit::RecordKey) {
+                if (edit.compact && (edit.cubic || edit.edit == SequenceEdit::RecordKey))
+                    return Result<void>::Failure(MakeError(CinematicErrors::SequenceCookTierExceeded));
                 ScalarCurveKey replacement{time,
                                            edit.value,
                                            edit.cubic ? CurveInterpolation::CubicBezier : CurveInterpolation::Linear,
@@ -71,15 +89,44 @@ namespace Horo::Editor {
         auto asset = SequenceAsset::Create(std::move(data));
         if (asset.HasError())
             return Return::Failure(asset.ErrorValue());
+        if (const auto encoded = SerializeSequenceAsset(asset.Value()); encoded.HasError())
+            return Return::Failure(encoded.ErrorValue());
         auto next =
             std::make_shared<const SequenceDocument>(SequenceDocument{source->identity, std::move(asset).Value(), source->revision});
+        return Commit(source, std::move(next), edits.size() == 1 && edits.front().edit == SequenceEdit::RecordKey);
+    }
+
+    /** @copydoc SequenceHistory::Reload */
+    Result<SequenceHistory::Snapshot> SequenceHistory::Reload(const Snapshot &source, const std::filesystem::path &path) {
+        using Return = Result<Snapshot>;
+        if (!source || (!history_.empty() && history_[cursor_] != source))
+            return Return::Failure(MakeError(CinematicErrors::CurveMalformed));
+        auto loaded = SequenceDocument::Open(source->identity, path);
+        if (loaded.HasError())
+            return Return::Failure(loaded.ErrorValue());
+        if (loaded.Value().asset.Data().asset != source->asset.Data().asset)
+            return Return::Failure(MakeError(CinematicErrors::SequenceSchemaMalformed));
+        auto result = Commit(source, std::make_shared<const SequenceDocument>(std::move(loaded).Value()), false);
+        if (result.HasValue())
+            MarkSaved(result.Value());
+        return result;
+    }
+
+    /** @brief Store one bounded gesture. Recording replaces its last sample snapshot without losing the pre-recording state. */
+    Result<SequenceHistory::Snapshot> SequenceHistory::Commit(const Snapshot &source, Snapshot next, bool record) {
+        using Return = Result<Snapshot>;
         constexpr std::size_t capacity = 32;
         constexpr std::size_t budget = 32 * 1024 * 1024;
-        if (RetainedBytes(*source) + RetainedBytes(*next) > budget)
+        const bool merge = record && recording_ && cursor_ > 0;
+        const auto &previous = merge ? history_[cursor_ - 1] : source;
+        if (RetainedBytes(*previous) + RetainedBytes(*next) > budget)
             return Return::Failure(MakeError(CinematicErrors::CurveLimitExceeded));
         history_.reserve(capacity + 1);
         if (history_.empty())
             history_.push_back(source);
+        recording_ = record;
+        if (merge)
+            --cursor_;
         if (saved_ > cursor_)
             saved_ = std::dynamic_extent;
         history_.resize(cursor_ + 1);
@@ -99,6 +146,7 @@ namespace Horo::Editor {
 
     /** @copydoc SequenceHistory::Step */
     SequenceHistory::Snapshot SequenceHistory::Step(const Snapshot &current, const bool redo) {
+        EndRecording();
         if (history_.empty() || history_[cursor_] != current || (redo ? cursor_ + 1 == history_.size() : cursor_ == 0))
             return current;
         const auto index = redo ? cursor_ + 1 : cursor_ - 1;

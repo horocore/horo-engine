@@ -40,6 +40,13 @@ namespace Horo::Editor {
             .solo = text("workspace.sequence.solo"),
             .mute = text("workspace.sequence.mute"),
             .sample = text("workspace.sequence.sample"),
+            .record = text("workspace.sequence.record"),
+            .compact = text("workspace.sequence.compact"),
+            .linear_only = text("workspace.sequence.linear_only"),
+            .add_property = text("workspace.sequence.add_property"),
+            .play = text("workspace.sequence.play"),
+            .pause = text("workspace.sequence.pause"),
+            .reload = text("workspace.sequence.reload"),
             .trackTypes = {text("workspace.sequence.transform"), text("workspace.sequence.property"), text("workspace.sequence.camera_cut"),
                            text("workspace.sequence.event"), text("workspace.sequence.audio"), text("workspace.sequence.sub_sequence")},
         };

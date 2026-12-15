@@ -16,6 +16,44 @@ namespace Horo::Editor {
             using enum EditorWorkspaceViewCommand;
             return command == FocusSequenceDocument || command == CloseSequenceDocument || command == UpdateSequenceTimeline;
         }
+
+        /** @brief Apply one active document intent, keeping failures attached to the original draft. */
+        const char *ApplyTimeline(SequenceWorkspaceDocument &session, SequenceTimelineState request, const std::filesystem::path &root,
+                                  DurableFileSystem *files) {
+            if (!request.recording || request.compact)
+                session.history.EndRecording();
+            if (request.edit == SequenceEdit::Reload) {
+                auto loaded = session.history.Reload(session.source, session.path);
+                if (loaded.HasError()) {
+                    return "workspace.sequence.invalid";
+                }
+                session.source = std::move(loaded).Value();
+                session.timeline = {};
+                return nullptr;
+            }
+            if (request.edit == SequenceEdit::Undo || request.edit == SequenceEdit::Redo)
+                session.source = session.history.Step(session.source, request.edit == SequenceEdit::Redo);
+            else if (request.edit == SequenceEdit::Save) {
+                if (!files || !session.Save(root, *files))
+                    return "workspace.sequence.conflict";
+            } else if (request.edit != SequenceEdit::None) {
+                auto edited = session.history.Apply(session.source, std::span(&request, 1));
+                if (edited.HasError()) {
+                    session.timeline.draggingKey = false;
+                    return "workspace.sequence.invalid";
+                }
+                session.source = std::move(edited).Value();
+            }
+            request.conflict = session.timeline.conflict;
+            if (request.edit == SequenceEdit::AddProperty)
+                request.selectedTrack = session.source->asset.Data().tracks.back().id.stableValue;
+            session.timeline = request;
+            if (request.edit == SequenceEdit::SetKey || request.edit == SequenceEdit::MoveKey || request.edit == SequenceEdit::RecordKey)
+                session.timeline.selectedFrame = request.playhead;
+            session.timeline.edit = SequenceEdit::None;
+            session.timeline.Clamp(session.source->asset.Data().durationFrames);
+            return nullptr;
+        }
     }  // namespace
 
     /** @copydoc EditorWorkspaceController::OpenEmbeddedSequenceSource */
@@ -38,6 +76,7 @@ namespace Horo::Editor {
             if (sameAsset->source->identity.instance != opened.identity.instance)
                 static_cast<void>(m_documentRegistry.Close(opened.identity.instance));
             if (sameAsset->source->revision != loaded.Value().revision) {
+                sameAsset->timeline.conflict = true;
                 m_viewModel->contentBrowserOperationError = "workspace.sequence.conflict";
                 return;
             }
@@ -113,26 +152,8 @@ namespace Horo::Editor {
             if (!m_workspacePanelHost->CloseDocument(*cmd.documentInstance).HasError())
                 sessions.erase(found);
         } else if (cmd.sequenceTimeline && m_viewModel->ActiveDocument() == cmd.documentInstance) {
-            const auto &request = *cmd.sequenceTimeline;
-            if (request.edit == SequenceEdit::Undo || request.edit == SequenceEdit::Redo)
-                found->source = found->history.Step(found->source, request.edit == SequenceEdit::Redo);
-            else if (request.edit == SequenceEdit::Save) {
-                if (!m_durableFiles || !found->Save(ValidatedDocumentProjectRoot(), *m_durableFiles))
-                    m_viewModel->contentBrowserOperationError = "workspace.sequence.conflict";
-            } else if (request.edit != SequenceEdit::None) {
-                auto edited = found->history.Apply(found->source, std::span(&request, 1));
-                if (edited.HasError()) {
-                    found->timeline.draggingKey = false;
-                    m_viewModel->contentBrowserOperationError = "workspace.sequence.invalid";
-                    return true;
-                }
-                found->source = std::move(edited).Value();
-            }
-            found->timeline = request;
-            if (request.edit == SequenceEdit::SetKey || request.edit == SequenceEdit::MoveKey)
-                found->timeline.selectedFrame = request.playhead;
-            found->timeline.edit = SequenceEdit::None;
-            found->timeline.Clamp(found->source->asset.Data().durationFrames);
+            if (const auto *error = ApplyTimeline(*found, *cmd.sequenceTimeline, ValidatedDocumentProjectRoot(), m_durableFiles))
+                m_viewModel->contentBrowserOperationError = error;
         }
         return true;
     }

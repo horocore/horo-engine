@@ -176,6 +176,13 @@ TEST_CASE("Sequence recording, timeline edits and file replacement retain one ex
         const auto disk = SequenceDocument::Open(identity, path);
         REQUIRE(disk.HasValue());
         CHECK(disk.Value().asset.Data() == SequenceDocumentTests::Asset().Data());
+        const auto refreshed = history.Reload(moved, path);
+        REQUIRE(refreshed.HasValue());
+        CHECK_FALSE(history.Dirty());
+        const auto restored = history.Step(refreshed.Value(), false);
+        CHECK(history.Dirty());
+        CHECK(restored->asset.Data() == moved->asset.Data());
+        CHECK(restored->revision == disk.Value().revision);
     }
     SECTION("Reopened curve and preview agree after moving the first key") {
         REQUIRE(moved->Save(opener.ProjectRoot(), path, files).HasValue());
@@ -187,4 +194,51 @@ TEST_CASE("Sequence recording, timeline edits and file replacement retain one ex
         CHECK(curve.Value().Sample(15).Value().value == 3);
         CHECK(curve.Value().Sample(10).Value().value == 1);
     }
+}
+
+TEST_CASE("A property recording session coalesces changes across frames but never across sessions", "[editor][sequence]") {
+    SequenceHistory history;
+    const auto initial = std::make_shared<const SequenceDocument>(SequenceDocument{{}, SequenceDocumentTests::Asset(), {}});
+    SequenceTimelineState edit{.edit = SequenceEdit::AddProperty};
+    const auto added = history.Apply(initial, std::span(&edit, 1));
+    REQUIRE(added.HasValue());
+    edit.selectedTrack = added.Value()->asset.Data().tracks.back().id.stableValue;
+    edit.edit = SequenceEdit::RecordKey;
+    edit.compact = true;
+    CHECK(history.Apply(added.Value(), std::span(&edit, 1)).HasError());
+    edit.compact = false;
+    auto current = added.Value();
+    for (const auto frame : {2, 4, 4, 6}) {
+        edit.playhead = frame;
+        edit.value += 1;
+        const auto result = history.Apply(current, std::span(&edit, 1));
+        REQUIRE(result.HasValue());
+        current = result.Value();
+    }
+    const auto &keys = current->asset.Data().tracks.back().keys;
+    REQUIRE(keys.size() == 3);
+    CHECK(keys[1].time == 4);
+    CHECK(keys[1].value == 3);
+    history.EndRecording();
+    edit.playhead = 10;
+    const auto next = history.Apply(current, std::span(&edit, 1));
+    REQUIRE(next.HasValue());
+    CHECK(history.Step(next.Value(), false) == current);
+    CHECK(history.Step(current, false) == added.Value());
+    CHECK(history.Step(added.Value(), false) == initial);
+}
+
+TEST_CASE("Timeline transport retains subframes and stops at the last source frame", "[editor][sequence]") {
+    SequenceTimelineState state{.zoom = 4, .playing = true};
+    state.Advance(10, 0.75);
+    CHECK(state.playhead == 0);
+    state.Advance(10, 1.5);
+    CHECK(state.playhead == 2);
+    CHECK(state.firstFrame == 2);
+    state.Advance(10, std::numeric_limits<double>::infinity());
+    CHECK(state.playhead == 2);
+    state.Advance(10, 10.0);
+    CHECK(state.playhead == 9);
+    CHECK_FALSE(state.playing);
+    CHECK(state.subframe == 0);
 }

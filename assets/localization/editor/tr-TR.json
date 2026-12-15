@@ -1856,6 +1856,13 @@
     "workspace.sequence.delete_key": {"text": "Anahtarı sil"},
     "workspace.sequence.undo": {"text": "Geri al"},
     "workspace.sequence.redo": {"text": "Yinele"},
+    "workspace.sequence.record": {"text": "Değer değişikliklerini kaydet"},
+    "workspace.sequence.compact": {"text": "Kompakt katman önizlemesi"},
+    "workspace.sequence.linear_only": {"text": "Kompakt katmanda yalnızca doğrusal düzenleme yapılabilir. Kayıt kullanılamaz."},
+    "workspace.sequence.add_property": {"text": "Özellik kanalı ekle"},
+    "workspace.sequence.play": {"text": "Önizlemeyi oynat"},
+    "workspace.sequence.pause": {"text": "Önizlemeyi duraklat"},
+    "workspace.sequence.reload": {"text": "Diskten yükle (geri alarak taslağı kurtarabilirsiniz)"},
     "workspace.sequence.save": {"text": "Sekansı kaydet"},
     "workspace.sequence.solo": {"text": "Tek dinle"},
     "workspace.sequence.mute": {"text": "Sustur"},
@@ -1882,7 +1889,7 @@
       "text": "Sekans okunamadı veya doğrulanamadı. Kaynak şemasını ve dosya erişimini kontrol edin."
     },
     "workspace.sequence.conflict": {
-      "text": "Bu varlık farklı bir kaynak sürümünden açık. Değişen kaynağı açmadan önce kapatın."
+      "text": "Kaynak sürümü doğrulanamadı. Taslağınız açık kaldı. Kaydetmeyi yeniden deneyin veya diskten yükleyin."
     },
     "workspace.sequence.transform": {
       "text": "Dönüşüm"

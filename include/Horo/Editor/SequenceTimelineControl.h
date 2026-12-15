@@ -31,6 +31,13 @@ namespace Horo::Editor::Ui {
         std::string solo;
         std::string mute;
         std::string sample;
+        std::string record;
+        std::string compact;
+        std::string linear_only;
+        std::string add_property;
+        std::string play;
+        std::string pause;
+        std::string reload;
         std::array<std::string, static_cast<std::size_t>(Cinematic::SequenceTrackType::Count)> trackTypes;
     };
 

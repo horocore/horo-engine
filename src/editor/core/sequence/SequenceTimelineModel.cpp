@@ -22,6 +22,28 @@ namespace Horo::Editor {
         return std::max<std::uint64_t>(1, static_cast<std::uint64_t>(static_cast<long double>(duration) / boundedZoom));
     }
 
+    /** @copydoc SequenceTimelineState::Advance */
+    void SequenceTimelineState::Advance(std::uint64_t duration, double frames) noexcept {
+        if (!playing || !std::isfinite(frames) || frames <= 0)
+            return;
+        Clamp(duration);
+        const auto remaining = duration ? duration - 1 - playhead : 0;
+        const double elapsed = frames + subframe;
+        if (!std::isfinite(elapsed) || elapsed < 0 || elapsed >= static_cast<double>(remaining)) {
+            playhead += remaining;
+            playing = false;
+            subframe = 0;
+        } else {
+            const auto whole = static_cast<std::uint64_t>(elapsed);
+            playhead += std::min(whole, remaining);
+            subframe = elapsed - static_cast<double>(whole);
+        }
+        const auto span = VisibleFrames(duration);
+        if (playhead < firstFrame || playhead - firstFrame >= span)
+            firstFrame = playhead;
+        Clamp(duration);
+    }
+
     /** @copydoc SequenceTimelineState::Clamp */
     void SequenceTimelineState::Clamp(const std::uint64_t duration) noexcept {
         zoom = BoundedZoom(zoom);

@@ -46,6 +46,15 @@ namespace Horo::Editor {
         /** @brief Commit captured samples as one validated gesture.
          * @param source Current lease. @param edits Ordered property operations. @return New lease or typed error. */
         [[nodiscard]] Result<Snapshot> Apply(const Snapshot &source, std::span<const SequenceTimelineState> edits);
+
+        /** @brief End a recording gesture without changing its last committed sample. */
+        void EndRecording() noexcept {
+            recording_ = false;
+        }
+
+        /** @brief Load an external revision as the save point and retain the draft as one undo step. */
+        [[nodiscard]] Result<Snapshot> Reload(const Snapshot &source, const std::filesystem::path &path);
+
         /** @brief Traverse a committed gesture. @param current Current lease. @param redo Forward direction.
          * @return Restored lease retaining current disk identity. */
         [[nodiscard]] Snapshot Step(const Snapshot &current, bool redo);
@@ -63,6 +72,8 @@ namespace Horo::Editor {
         }
 
     private:
+        [[nodiscard]] Result<Snapshot> Commit(const Snapshot &source, Snapshot next, bool record);
+        bool recording_{};
         std::vector<Snapshot> history_;
         std::size_t cursor_{};
         std::size_t saved_{};

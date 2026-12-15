@@ -56,7 +56,7 @@ namespace Horo::Editor::Ui {
             state.value = key->value;
             state.incoming = key->tangentIn.valueOffset;
             state.outgoing = key->tangentOut.valueOffset;
-            state.cubic = key->interpolation == Cinematic::CurveInterpolation::CubicBezier;
+            state.cubic = !state.compact && key->interpolation == Cinematic::CurveInterpolation::CubicBezier;
         }
 
         /** @brief Draw a fixed-cost preview with the same random-access sampler used for runtime playback. */
@@ -84,8 +84,11 @@ namespace Horo::Editor::Ui {
         bool KeyControls(const Cinematic::SequenceTrackSchema &track, std::uint64_t duration, SequenceTimelineState &state,
                          const SequenceTimelineLabels &labels) {
             bool changed = ImGui::InputFloat(labels.value.c_str(), &state.value);
-            changed |= ImGui::Checkbox(labels.cubic.c_str(), &state.cubic);
-            if (state.cubic) {
+            if (changed && state.recording && !state.compact)
+                state.edit = SequenceEdit::RecordKey;
+            if (!state.compact)
+                changed |= ImGui::Checkbox(labels.cubic.c_str(), &state.cubic);
+            if (!state.compact && state.cubic) {
                 changed |= ImGui::InputFloat(labels.incoming.c_str(), &state.incoming);
                 changed |= ImGui::InputFloat(labels.outgoing.c_str(), &state.outgoing);
             }
@@ -183,6 +186,34 @@ namespace Horo::Editor::Ui {
             return changed;
         }
 
+        /** @brief Playback runs only while this document is presented. Recording is local to this tab. */
+        bool Transport(const Cinematic::SequenceAssetData &data, SequenceTimelineState &state, const SequenceTimelineLabels &labels) {
+            bool changed = state.playing;
+            if (ImGui::Button(state.playing ? labels.pause.c_str() : labels.play.c_str())) {
+                state.playing = !state.playing;
+                if (state.playing && state.playhead == data.durationFrames - 1)
+                    state.playhead = 0;
+                state.subframe = 0;
+                changed = true;
+            }
+            if (state.playing && !state.draggingKey)
+                state.Advance(data.durationFrames,
+                              static_cast<double>(ImGui::GetIO().DeltaTime) * data.frameRate.numerator / data.frameRate.denominator);
+            changed |= ImGui::Checkbox(labels.compact.c_str(), &state.compact);
+            if (state.compact) {
+                state.recording = false;
+                state.cubic = false;
+                ImGui::TextWrapped("%s", labels.linear_only.c_str());
+            } else {
+                changed |= ImGui::Checkbox(labels.record.c_str(), &state.recording);
+            }
+            if (ImGui::Button(labels.add_property.c_str()))
+                state.edit = SequenceEdit::AddProperty;
+            if (state.conflict && ImGui::Button(labels.reload.c_str()))
+                state.edit = SequenceEdit::Reload;
+            return changed || state.edit != SequenceEdit::None;
+        }
+
         /** @brief Draws only delivered track types with vertically scrollable, width-constrained labels. */
         bool DrawTracks(const Cinematic::SequenceAssetData &data, SequenceTimelineState &state, const SequenceTimelineLabels &labels) {
             bool changed = false;
@@ -240,6 +271,7 @@ namespace Horo::Editor::Ui {
         changed = ImGui::InputScalar("##playhead", ImGuiDataType_U64, &state.playhead) || changed;
         state.Clamp(data.durationFrames);
         if (!labels.save.empty()) {
+            changed |= Transport(data, state, labels);
             if (ImGui::Button(labels.undo.c_str()))
                 state.edit = SequenceEdit::Undo;
             ImGui::SameLine();
