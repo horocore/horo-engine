@@ -71,6 +71,12 @@ namespace Horo::Animation {
         if (!Request(*state_, request, action, section))
             return {GraphActionFailure::BindingMismatch};
         auto &work = state_->actions;
+        if (request.timelineOffset) {
+            const auto &region = work.definitions[action].sections[section].region;
+            if (request.queue != GraphActionQueuePolicy::IfIdle || request.timelineOffset->ticks < 0 ||
+                request.timelineOffset->ticks > region.end.ticks - region.begin.ticks)
+                return {GraphActionFailure::Malformed};
+        }
         const auto index = Free(*state_);
         if (index == NoActionIndex || work.nextOrdinal == 0 || work.admissions.size() >= work.limits.transitionsPerTick)
             return {GraphActionFailure::CapacityExceeded};
@@ -80,6 +86,7 @@ namespace Horo::Animation {
         record.action = action;
         record.start = section;
         record.queue = request.queue;
+        record.timelineOffset = request.timelineOffset;
         record.cancellation = request.cancellation;
         const auto &definition = state_->program->Actions()[action];
         record.observation = {.handle = handle,
@@ -88,6 +95,23 @@ namespace Horo::Animation {
                               .section = definition.sequence.sections[section].id};
         work.admissions.push_back(index);
         work.nextOrdinal = work.nextOrdinal == std::numeric_limits<std::uint64_t>::max() ? 0 : work.nextOrdinal + 1;
+        return {GraphActionFailure::None, handle};
+    }
+
+    /** @copydoc AnimationGraphInstance::SeekTimelineAction */
+    GraphActionCommandOutcome AnimationGraphInstance::SeekTimelineAction(const GraphActionHandle handle, const AnimationTime offset) {
+        if (const auto gate = Gate(state_.get()); gate != GraphActionFailure::None)
+            return {gate};
+        const auto index = Record(*state_, handle);
+        if (index == NoActionIndex)
+            return {GraphActionFailure::HandleStale};
+        auto &record = state_->actions.records[index];
+        if (!record.timelineOffset || record.cancelIntent || record.observation.phase == GraphActionPhase::Terminal)
+            return {GraphActionFailure::BindingMismatch};
+        const auto &region = state_->actions.definitions[record.action].sections[record.start].region;
+        if (offset.ticks < 0 || offset.ticks > region.end.ticks - region.begin.ticks)
+            return {GraphActionFailure::Malformed};
+        record.timelineOffset = offset;
         return {GraphActionFailure::None, handle};
     }
 
@@ -312,6 +336,11 @@ namespace Horo::Animation::Detail {
             }
             if (DirectStart(slot, record.queue)) {
                 StartAction(state, index, false);
+                return;
+            }
+            if (slot.active != NoActionIndex && work.candidateRecords[slot.active].timelineOffset &&
+                record.queue == GraphActionQueuePolicy::Interrupt) {
+                FinishAction(state, index, GraphActionCompletionReason::Rejected, tick);
                 return;
             }
             if (record.queue == GraphActionQueuePolicy::Queue) {

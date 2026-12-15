@@ -323,6 +323,11 @@ namespace Horo::Animation {
          * survives Abort.
          */
         [[nodiscard]] GraphActionCommandOutcome QueueAction(const GraphActionRequest &request);
+        /** @brief Set a cinematic action's absolute section offset for the next evaluation.
+         * @param handle Issued timeline action. @param offset Nonnegative time within its admitted section.
+         * @return Typed stale, authority, bounds or lifecycle rejection before changing the requested sample.
+         * @details Owner thread only. Sampling never traverses intervening notifies or gameplay root motion. */
+        [[nodiscard]] GraphActionCommandOutcome SeekTimelineAction(GraphActionHandle handle, AnimationTime offset);
         /** @brief Records cancellation intent; consumption becomes durable only at
          * Commit.
          * @param handle Exact registered request. @param policy Cut or bounded

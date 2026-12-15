@@ -423,3 +423,31 @@ namespace Horo::Animation::Test {
     }
 
 }  // namespace Horo::Animation::Test
+
+namespace Horo::Animation::Test {
+    TEST_CASE("Cinematic action slots seek absolute poses and reject conflicting interruptions", "[animation][actions][cinematic]") {
+        using namespace Actions;
+        Prepared prepared;
+        auto instance = prepared.Create();
+        auto request = Request(10, GraphActionQueuePolicy::IfIdle);
+        request.timelineOffset = AnimationTime{10};
+        auto action = instance.QueueAction(request);
+        REQUIRE(action.HasValue());
+        Tick first(instance, 1, 25);
+        CHECK(first.pose[0].translation.x == 130);
+        CHECK(first.slots[0].sampleTime.ticks == 30);
+        REQUIRE(instance.SeekTimelineAction(action.handle, {40}).HasValue());
+        const auto other = instance.QueueAction(Request(10, GraphActionQueuePolicy::Interrupt));
+        REQUIRE(other.HasValue());
+        Tick later(instance, 2, 1);
+        CHECK(later.slots[0].sampleTime.ticks == 60);
+        CHECK(instance.QueryAction(other.handle).observation.reason == GraphActionCompletionReason::Rejected);
+        REQUIRE(instance.SeekTimelineAction(action.handle, {10}).HasValue());
+        CHECK(instance.SeekTimelineAction(action.handle, {61}).failure == GraphActionFailure::Malformed);
+        Tick reverse(instance, 3, 5);
+        CHECK(reverse.pose[0].translation.x == first.pose[0].translation.x);
+        REQUIRE(instance.CancelAction(action.handle, GraphActionStopPolicy::Cut).HasValue());
+        Tick stopped(instance, 4, 1);
+        CHECK(instance.SeekTimelineAction(action.handle, {0}).failure == GraphActionFailure::BindingMismatch);
+    }
+}  // namespace Horo::Animation::Test

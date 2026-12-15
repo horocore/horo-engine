@@ -44,6 +44,7 @@ namespace Horo::Animation::Detail {
         GraphActionQueuePolicy queue{};
         CancellationToken cancellation;
         GraphActionStopPolicy stop{GraphActionStopPolicy::BlendOut};
+        std::optional<AnimationTime> timelineOffset;
         bool cancelIntent{};
         bool releaseIntent{};
     };
