@@ -1,14 +1,13 @@
 """Optional Vulkan probe for the production billboard vertex function.
 
-Run this module with pytest, glslangValidator and the Python vulkan package.
+Run via RunVfxShaderProbes.cmake with pytest and the Python vulkan package.
 A compute wrapper captures vertex colors without a swapchain or rasterizer.
 """
 
 from contextlib import ExitStack
 from pathlib import Path
-import shutil
+import os
 import struct
-import subprocess
 
 import pytest
 
@@ -18,43 +17,11 @@ UNIFORM = vk.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
 BUFFER_BYTES = 10240
 
 
-SORT_PROBE = r"""
-RWStructuredBuffer<uint> Output : register(u2, space0);
-[numthreads(16, 1, 1)]
-void Check(uint3 id : SV_DispatchThreadID) {
-    if (id.x < ParticleLayout.x) {
-        VertexOutput value = VfxGpuVSMain(0, id.x);
-        Output[id.x] = uint(round(value.color.r * 255));
-    }
-}
-"""
-
-ATLAS_PROBE = r"""
-RWStructuredBuffer<float4> Output : register(u2, space0);
-[numthreads(8, 1, 1)]
-void Check(uint3 id : SV_DispatchThreadID) {
-    VertexInput v = (VertexInput)0;
-    v.position = float3(0.5, 0.5, 0);
-    v.uv = float2(0.5, 0.5);
-    VertexOutput value = VSMain(v, id.x);
-    Output[3 * id.x] = float4(value.uv, 0, 0);
-    Output[3 * id.x + 1] = value.position;
-    Output[3 * id.x + 2] = value.color;
-}
-"""
-
-
-def compile_probe(tmp_path, source_name, probe):
-    compiler = shutil.which("glslangValidator")
-    if not compiler:
-        pytest.skip("glslangValidator unavailable")
-    source = Path(__file__).resolve().parents[3] / "assets/shaders/runtime" / source_name
-    shader = "#define HORO_VFX_PLANAR_ATLAS 1\n" + source.read_text(encoding="utf-8") + probe
-    wrapper = tmp_path / "probe.hlsl"
-    binary = tmp_path / "probe.spv"
-    wrapper.write_text(shader, encoding="utf-8")
-    subprocess.run([compiler, "-D", "-V", "-S", "comp", "-e", "Check", str(wrapper), "-o", str(binary)], check=True)
-    return binary.read_bytes()
+def read_probe(name):
+    directory = os.environ.get("HORO_VFX_PROBE_DIR")
+    if not directory:
+        pytest.skip("Compile the vertex probes with RunVfxShaderProbes.cmake")
+    return (Path(directory) / (name + ".spv")).read_bytes()
 
 
 def make_device(cleanup):
@@ -165,13 +132,13 @@ def run_probe(code, kinds, verify):
         verify(queue, cb, memory)
 
 
-def test_view_local_sort(tmp_path):
-    code = compile_probe(tmp_path, "vfx_gpu_draw.hlsl", SORT_PROBE)
+def test_view_local_sort():
+    code = read_probe("vfx_gpu_draw")
     run_probe(code, (STORAGE, UNIFORM, STORAGE), compare_orders)
 
 
-def test_flipbook_and_color(tmp_path):
-    code = compile_probe(tmp_path, "vfx_instanced.hlsl", ATLAS_PROBE)
+def test_flipbook_and_color():
+    code = read_probe("vfx_instanced")
     run_probe(code, (UNIFORM, UNIFORM, STORAGE), compare_atlas)
 
 
