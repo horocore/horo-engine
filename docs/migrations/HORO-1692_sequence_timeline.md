@@ -87,6 +87,15 @@ to use the scheduling boundary described in
 [the sequencer architecture](../architecture/runtime/cinematic-sequencer-architecture.md)
 under #525, #537 and #607.
 
+On a discontinuity, submit Scrub or Seek with a new producer generation.
+Wait for the hold acknowledgement before calling `PrerollSequenceAudio`.
+Wait for the preroll acknowledgement before submitting Play with the next
+occurrence. Audio fades the last held sample to zero, repositions the
+resident voice while silent and ramps the new samples in. The callback
+uses the prepared voice ramp length. A duplicate occurrence is stale.
+The reverse-seek regression checks both ramps against the output PCM at
+48 kHz with an eight-frame ramp, double pitch and a change of polarity.
+
 ## Qualification and remaining coverage
 
 On Linux x86-64, run `tests/cmake/RunM3Qualification.cmake` from the configured
@@ -101,6 +110,13 @@ directory. It resolves a 48 fps parent and its recorded 24 fps child.
 The loader must fail when the byte budget is one byte short and succeed
 at the exact combined envelope size. The harness compares both transcripts and the expected pose
 at every frame, including reverse seeks. This covers the headless target.
+
+The test runs independently of the GUI build option. On Linux x86-64
+with GCC 14 Release, both GUI-enabled and GUI-disabled builds returned
+the same (frame, translation X, intensity) samples: (0, 0, 3), (5, 5, 3),
+(10, 10, 3), (3, 3, 3), (0, 0, 3). It is also included in the Windows
+CI build and test selection. Run `ctest -R '^HoroSequenceReplay$' -V`
+to capture the host platform and both transcripts.
 
 - Editor preview (#1736) applies light intensity tracks as one set keyed by
   object identity. Solo isolates one lane and closing the document restores
