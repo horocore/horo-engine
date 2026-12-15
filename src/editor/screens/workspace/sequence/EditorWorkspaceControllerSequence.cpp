@@ -5,6 +5,7 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceCameraPreviewState.h"
 
 #include <algorithm>
 #include <memory>
@@ -15,6 +16,21 @@ namespace Horo::Editor {
         bool IsSequenceCommand(const EditorWorkspaceViewCommand command) noexcept {
             using enum EditorWorkspaceViewCommand;
             return command == FocusSequenceDocument || command == CloseSequenceDocument || command == UpdateSequenceTimeline;
+        }
+
+        /** @brief Acquire camera authority only for a deliberate preview gesture in the active scene. */
+        bool StartTimelineCamera(EditorWorkspaceController &controller, const SequenceWorkspaceDocument &session, std::uint64_t frame) {
+            const auto instance = session.source->identity.instance.Value();
+            auto built = Cinematic::BuildSequenceCameraPlan(session.source->asset, {{instance, 1}, {instance, 1}}, frame);
+            if (built.HasError())
+                return false;
+            auto owned = std::move(built).Value();
+            const Cinematic::CameraCutActivation cuts{owned.bindings,
+                                                      owned.activation.player.duration,
+                                                      Cinematic::CameraCutEndPolicy::HoldLastUntilPlayerEnd,
+                                                      1,
+                                                      {instance, 1}};
+            return controller.StartCameraCutPreview(std::move(owned.activation), cuts, {instance, 1}).HasValue();
         }
 
         /** @brief Apply one active document intent, keeping failures attached to the original draft. */
@@ -36,7 +52,7 @@ namespace Horo::Editor {
             else if (request.edit == SequenceEdit::Save) {
                 if (!files || !session.Save(root, *files))
                     return "workspace.sequence.conflict";
-            } else if (request.edit != SequenceEdit::None) {
+            } else if (request.edit != SequenceEdit::None && request.edit != SequenceEdit::ToggleCamera) {
                 auto edited = session.history.Apply(session.source, std::span(&request, 1));
                 if (edited.HasError()) {
                     session.timeline.draggingKey = false;
@@ -44,6 +60,9 @@ namespace Horo::Editor {
                 }
                 session.source = std::move(edited).Value();
             }
+            if (request.edit == SequenceEdit::SetCamera || request.edit == SequenceEdit::DeleteCamera ||
+                request.edit == SequenceEdit::Undo || request.edit == SequenceEdit::Redo)
+                request.cameraPreview = false;
             request.conflict = session.timeline.conflict;
             if (request.edit == SequenceEdit::AddProperty)
                 request.selectedTrack = session.source->asset.Data().tracks.back().id.stableValue;
@@ -129,6 +148,29 @@ namespace Horo::Editor {
         }
     }
 
+    /** @copydoc EditorWorkspaceController::UpdateTimelineCamera */
+    void EditorWorkspaceController::UpdateTimelineCamera(SequenceWorkspaceDocument &session, std::uint64_t previous, bool toggle) {
+        auto &state = session.timeline;
+        const bool ownsView = m_cameraPreview && m_cameraPreview->document == session.source->identity.instance;
+        if (state.cameraPreview && toggle) {
+            if (m_cameraPreview || !StartTimelineCamera(*this, session, state.playhead)) {
+                state.cameraPreview = false;
+                m_viewModel->contentBrowserOperationError = "workspace.sequence.camera_error";
+            } else {
+                m_cameraPreview->document = session.source->identity.instance;
+            }
+        } else if (ownsView && !state.cameraPreview) {
+            StopCameraCutPreview();
+        } else if (state.cameraPreview &&
+                   (!ownsView || (previous != state.playhead &&
+                                  SeekCameraCutPreview(static_cast<Cinematic::SequenceTime>(state.playhead)).HasError()))) {
+            state.cameraPreview = false;
+            if (ownsView && m_cameraPreview)
+                StopCameraCutPreview();
+            m_viewModel->contentBrowserOperationError = "workspace.sequence.camera_error";
+        }
+    }
+
     /** @copydoc EditorWorkspaceController::ProcessSequenceDocumentCommand */
     bool EditorWorkspaceController::ProcessSequenceDocumentCommand(const EditorWorkspaceViewCommandData &cmd) {
         using enum EditorWorkspaceViewCommand;
@@ -149,11 +191,17 @@ namespace Horo::Editor {
                 m_viewModel->contentBrowserOperationError = "workspace.sequence.conflict";
                 return true;
             }
+            if (m_cameraPreview && m_cameraPreview->document == cmd.documentInstance)
+                StopCameraCutPreview();
             if (!m_workspacePanelHost->CloseDocument(*cmd.documentInstance).HasError())
                 sessions.erase(found);
         } else if (cmd.sequenceTimeline && m_viewModel->ActiveDocument() == cmd.documentInstance) {
-            if (const auto *error = ApplyTimeline(*found, *cmd.sequenceTimeline, ValidatedDocumentProjectRoot(), m_durableFiles))
+            const auto previous = found->timeline.playhead;
+            if (const auto *error = ApplyTimeline(*found, *cmd.sequenceTimeline, ValidatedDocumentProjectRoot(), m_durableFiles)) {
                 m_viewModel->contentBrowserOperationError = error;
+                return true;
+            }
+            UpdateTimelineCamera(*found, previous, cmd.sequenceTimeline->edit == SequenceEdit::ToggleCamera);
         }
         return true;
     }

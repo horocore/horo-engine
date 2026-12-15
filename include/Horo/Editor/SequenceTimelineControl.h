@@ -35,6 +35,8 @@ namespace Horo::Editor::Ui {
         std::string compact;
         std::string linear_only;
         std::string add_property;
+        std::string camera_object;
+        std::string preview_camera;
         std::string play;
         std::string pause;
         std::string reload;

@@ -44,6 +44,8 @@ namespace Horo::Editor {
             .compact = text("workspace.sequence.compact"),
             .linear_only = text("workspace.sequence.linear_only"),
             .add_property = text("workspace.sequence.add_property"),
+            .camera_object = text("workspace.sequence.camera_object"),
+            .preview_camera = text("workspace.sequence.preview_camera"),
             .play = text("workspace.sequence.play"),
             .pause = text("workspace.sequence.pause"),
             .reload = text("workspace.sequence.reload"),

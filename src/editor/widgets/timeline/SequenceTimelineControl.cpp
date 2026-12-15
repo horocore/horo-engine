@@ -49,6 +49,9 @@ namespace Horo::Editor::Ui {
                 state.selectedFrame = state.playhead;
                 state.selectedTrack = track.id.stableValue;
             }
+            const auto cut = std::ranges::find(track.cuts, state.playhead, &Cinematic::SequenceCameraKey::frame);
+            if (cut != track.cuts.end())
+                state.cameraObject = cut->object;
             const auto key = std::ranges::lower_bound(track.keys, state.playhead, {}, &Cinematic::ScalarCurveKey::time);
             if (key == track.keys.end() || static_cast<std::uint64_t>(key->time) != state.playhead)
                 return;
@@ -141,6 +144,13 @@ namespace Horo::Editor::Ui {
                 draw->AddRectFilled({origin.x + width * left / visible, origin.y + height * 0.25F},
                                     {origin.x + width * right / visible, origin.y + height * 0.75F}, Theme::U32(Theme::Accent()));
             }
+            for (const auto &cut : track.cuts) {
+                if (cut.frame < state.firstFrame || cut.frame - state.firstFrame >= visible)
+                    continue;
+                const auto x = origin.x + width * (cut.frame - state.firstFrame) / std::max<std::uint64_t>(visible - 1, 1);
+                draw->AddLine({x, origin.y}, {x, origin.y + height}, Theme::U32(Theme::Accent()),
+                              Theme::GetActiveTokens().sizes.uiScale * 2);
+            }
             float lastX = origin.x - 2;
             while (it != track.keys.end()) {
                 const auto offset = static_cast<std::uint64_t>(it->time) - state.firstFrame;
@@ -206,6 +216,30 @@ namespace Horo::Editor::Ui {
                 ImGui::SameLine();
         }
 
+        /** @brief Do not offer destructive edits on metadata-only camera lanes. */
+        bool CameraControls(const Cinematic::SequenceAssetData &data, SequenceTimelineState &state, const SequenceTimelineLabels &labels) {
+            const auto lane =
+                std::ranges::find(data.tracks, Cinematic::SequenceTrackType::CameraCut, &Cinematic::SequenceTrackSchema::type);
+            if (lane != data.tracks.end() && lane->cuts.size() != lane->keyframeCount)
+                return false;
+            bool changed = false;
+            if (ImGui::TreeNodeEx("##camera", ImGuiTreeNodeFlags_SpanAvailWidth, "%s",
+                                  labels.trackTypes[static_cast<std::size_t>(Cinematic::SequenceTrackType::CameraCut)].c_str())) {
+                changed |= ImGui::InputScalar(labels.camera_object.c_str(), ImGuiDataType_U64, &state.cameraObject);
+                ImGui::BeginDisabled(state.cameraObject == 0);
+                if (ImGui::Button(labels.set_key.c_str()))
+                    state.edit = SequenceEdit::SetCamera;
+                ImGui::EndDisabled();
+                ContinueRow(labels.delete_key);
+                if (ImGui::Button(labels.delete_key.c_str()))
+                    state.edit = SequenceEdit::DeleteCamera;
+                ImGui::TreePop();
+            }
+            if (lane != data.tracks.end() && !lane->cuts.empty() && ImGui::Checkbox(labels.preview_camera.c_str(), &state.cameraPreview))
+                state.edit = SequenceEdit::ToggleCamera;
+            return changed || state.edit != SequenceEdit::None;
+        }
+
         /** @brief Playback runs only while this document is presented. Recording is local to this tab. */
         bool Transport(const Cinematic::SequenceAssetData &data, SequenceTimelineState &state, const SequenceTimelineLabels &labels) {
             bool changed = state.playing;
@@ -235,6 +269,7 @@ namespace Horo::Editor::Ui {
                 }
                 ImGui::TreePop();
             }
+            changed |= CameraControls(data, state, labels);
             if (state.conflict && ImGui::Button(labels.reload.c_str()))
                 state.edit = SequenceEdit::Reload;
             return changed || state.edit != SequenceEdit::None;
@@ -284,7 +319,8 @@ namespace Horo::Editor::Ui {
             std::format("{} – {} / {}", state.firstFrame, state.FrameAt(data.durationFrames, 1.0), data.durationFrames);
         ImGui::TextWrapped("%s", range.c_str());
         ImGui::TextWrapped("%s%s", data.name.c_str(), state.dirty ? " *" : "");
-        ImGui::TextWrapped("%s", labels.noContext.c_str());
+        if (!state.cameraPreview)
+            ImGui::TextWrapped("%s", labels.noContext.c_str());
         ImGui::TextWrapped("%s", labels.zoom.c_str());
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
         bool changed = ImGui::SliderScalar("##zoom", ImGuiDataType_Double, &state.zoom, &SequenceTimelineState::MinimumZoom,

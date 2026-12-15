@@ -9,7 +9,7 @@ namespace Horo::Editor {
         using namespace Cinematic;
 
         /** @brief Choose the lowest unused stable track identity. */
-        Result<void> AddProperty(SequenceAssetData &data) {
+        Result<void> AddTrack(SequenceAssetData &data, SequenceTrackType type) {
             if (data.tracks.size() >= SequenceSchemaHardLimits::Tracks)
                 return Result<void>::Failure(MakeError(CinematicErrors::CurveLimitExceeded));
             std::uint64_t id = 1;
@@ -17,14 +17,43 @@ namespace Horo::Editor {
                 return item.id.stableValue == id;
             }))
                 ++id;
-            data.tracks.push_back({{id, 1}, SequenceTrackType::Property, 0, {}, {}});
+            data.tracks.push_back({{id, 1}, type, 0, {}, {}});
+            return Result<void>::Success();
+        }
+
+        /** @brief Author one hard cut. Never replace a legacy lane whose positions are unknown. */
+        Result<void> ChangeCamera(SequenceAssetData &data, const SequenceTimelineState &edit) {
+            auto lane = std::ranges::find(data.tracks, SequenceTrackType::CameraCut, &SequenceTrackSchema::type);
+            if (lane == data.tracks.end()) {
+                if (edit.edit == SequenceEdit::DeleteCamera)
+                    return Result<void>::Failure(MakeError(CinematicErrors::SequenceSchemaMalformed));
+                if (const auto added = AddTrack(data, SequenceTrackType::CameraCut); added.HasError())
+                    return added;
+                lane = data.tracks.end() - 1;
+            }
+            if (lane->cuts.size() != lane->keyframeCount || edit.playhead >= data.durationFrames)
+                return Result<void>::Failure(MakeError(CinematicErrors::SequenceSchemaMalformed));
+            auto at = std::ranges::lower_bound(lane->cuts, edit.playhead, {}, &SequenceCameraKey::frame);
+            const bool exists = at != lane->cuts.end() && at->frame == edit.playhead;
+            if (edit.edit == SequenceEdit::DeleteCamera) {
+                if (!exists)
+                    return Result<void>::Failure(MakeError(CinematicErrors::SequenceSchemaMalformed));
+                lane->cuts.erase(at);
+            } else if (exists) {
+                at->object = edit.cameraObject;
+            } else {
+                lane->cuts.insert(at, {edit.playhead, edit.cameraObject});
+            }
+            lane->keyframeCount = static_cast<std::uint32_t>(lane->cuts.size());
             return Result<void>::Success();
         }
 
         /** @brief Edit only explicit property data. Legacy count-only lanes remain intact. */
         Result<void> ChangeKey(SequenceAssetData &data, const SequenceTimelineState &edit) {
             if (edit.edit == SequenceEdit::AddProperty)
-                return AddProperty(data);
+                return AddTrack(data, SequenceTrackType::Property);
+            if (edit.edit == SequenceEdit::SetCamera || edit.edit == SequenceEdit::DeleteCamera)
+                return ChangeCamera(data, edit);
             const auto track = std::ranges::find_if(data.tracks, [&](const auto &item) {
                 return item.id.stableValue == edit.selectedTrack && item.type == SequenceTrackType::Property;
             });
@@ -71,8 +100,8 @@ namespace Horo::Editor {
             const auto &data = document.asset.Data();
             auto bytes = sizeof(document) + data.name.capacity() + data.tracks.capacity() * sizeof(SequenceTrackSchema);
             for (const auto &track : data.tracks)
-                bytes += track.windows.capacity() * sizeof(SubSequenceWindow) + track.keys.capacity() * sizeof(ScalarCurveKey) +
-                         track.references.capacity() * sizeof(SequenceAssetReference);
+                bytes += track.cuts.capacity() * sizeof(SequenceCameraKey) + track.windows.capacity() * sizeof(SubSequenceWindow) +
+                         track.keys.capacity() * sizeof(ScalarCurveKey) + track.references.capacity() * sizeof(SequenceAssetReference);
             return bytes;
         }
     }  // namespace

@@ -248,3 +248,26 @@ TEST_CASE("Timeline transport retains subframes and stops at the last source fra
     CHECK_FALSE(state.playing);
     CHECK(state.subframe == 0);
 }
+
+TEST_CASE("Camera key edits preserve count-only tracks and undo explicit replacements", "[editor][sequence]") {
+    using namespace Horo::Cinematic;
+    SequenceHistory history;
+    auto data = SequenceDocumentTests::Asset().Data();
+    const auto legacy = std::make_shared<const SequenceDocument>(SequenceDocument{{}, SequenceDocumentTests::Asset(), {}});
+    SequenceTimelineState edit{.playhead = 20, .cameraObject = 7, .edit = SequenceEdit::SetCamera};
+    CHECK(history.Apply(legacy, std::span(&edit, 1)).HasError());
+    data.tracks[2].keyframeCount = 0;
+    const auto source = std::make_shared<const SequenceDocument>(SequenceDocument{{}, SequenceAsset::Create(data).Value(), {}});
+    const auto first = history.Apply(source, std::span(&edit, 1));
+    REQUIRE(first.HasValue());
+    edit.cameraObject = 9;
+    const auto second = history.Apply(first.Value(), std::span(&edit, 1));
+    REQUIRE(second.HasValue());
+    CHECK(second.Value()->asset.Data().tracks[2].cuts == std::vector<SequenceCameraKey>{{20, 9}});
+    edit.edit = SequenceEdit::DeleteCamera;
+    const auto removed = history.Apply(second.Value(), std::span(&edit, 1));
+    REQUIRE(removed.HasValue());
+    CHECK(removed.Value()->asset.Data().tracks[2].cuts.empty());
+    CHECK(history.Step(removed.Value(), false) == second.Value());
+    CHECK(history.Step(second.Value(), false) == first.Value());
+}

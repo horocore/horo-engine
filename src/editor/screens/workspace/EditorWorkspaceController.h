@@ -1912,6 +1912,8 @@ namespace Horo::Editor {
         bool OpenEmbeddedAuthoredDocument(const SourceOpenResult &result);
         /** @brief Handles transient sequence presentation and explicit document lifecycle commands. */
         bool ProcessSequenceDocumentCommand(const EditorWorkspaceViewCommandData &cmd);
+        /** @brief Synchronize an explicitly enabled camera preview with its owning active document. */
+        void UpdateTimelineCamera(struct SequenceWorkspaceDocument &session, std::uint64_t previous, bool toggle);
         /** @brief Loads and focuses one validated embedded UI Canvas source result. */
         void OpenEmbeddedUiCanvasSource(const SourceOpenResult &result);
         void OpenSourceFile(const SourceOpenRequest &request);

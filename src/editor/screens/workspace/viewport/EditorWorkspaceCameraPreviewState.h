@@ -27,6 +27,7 @@ namespace Horo::Editor {
         std::vector<Cinematic::SequenceFrameCameraCutRequest> crossings;
         Math::Vec3 shakeOffset{};
         std::uint64_t frame{};
+        std::optional<DocumentInstanceId> document;
 
         /** @brief Retains the exact owners and reserves crossing scratch once at preview admission.
          * @param runtimeValue Prepared cinematic runtime.

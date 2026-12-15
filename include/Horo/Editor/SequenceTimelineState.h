@@ -8,6 +8,9 @@ namespace Horo::Editor {
     /** @brief A single request consumed by the owning document. */
     enum class SequenceEdit : std::uint8_t {
         None,
+        SetCamera,
+        DeleteCamera,
+        ToggleCamera,
         AddProperty,
         RecordKey,
         Reload,
@@ -38,6 +41,8 @@ namespace Horo::Editor {
         bool compact{}; /**< Preview the Compact cook tier's linear authoring limits. */
         bool recording{};
         bool playing{};
+        bool cameraPreview{};
+        std::uint64_t cameraObject{};
         bool conflict{};
         double subframe{};
         bool draggingKey{}; /**< Current frame is a preview until the pointer gesture ends. */

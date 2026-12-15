@@ -160,7 +160,8 @@ namespace Horo::Editor {
         const auto &base = m_viewport.Current().camera;
         if (!m_cameraPreview)
             return Result<CameraPreviewFrame>::Success({base, std::nullopt});
-        if (scene.RuntimeId() != m_cameraPreview->camera.Context().scene) {
+        if (scene.RuntimeId() != m_cameraPreview->camera.Context().scene ||
+            (m_cameraPreview->document && m_cameraPreview->document != m_viewModel->ActiveDocument())) {
             m_cameraPreview.reset();
             return Result<CameraPreviewFrame>::Success({base, std::nullopt});
         }

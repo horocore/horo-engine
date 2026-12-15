@@ -144,6 +144,13 @@ namespace Horo::Cinematic {
         bool operator==(const SequenceClipSample &) const = default;
     };
 
+    /** @brief One hard cut to a stable authored camera object, resolved against the active scene at activation. */
+    struct SequenceCameraKey final {
+        std::uint64_t frame{};
+        std::uint64_t object{};
+        constexpr auto operator<=>(const SequenceCameraKey &) const noexcept = default;
+    };
+
     /** @brief Bounded track metadata with optional frame-indexed scalar property data. */
     struct SequenceTrackSchema final {
         TrackId id;
@@ -152,6 +159,7 @@ namespace Horo::Cinematic {
         std::vector<SequenceAssetReference> references;
         std::vector<ScalarCurveKey> keys;       /**< Empty for metadata-only tracks. Times are zero-based source frames. */
         std::vector<SubSequenceWindow> windows; /**< Non-overlapping windows into one stable external clip. */
+        std::vector<SequenceCameraKey> cuts;
         bool operator==(const SequenceTrackSchema &) const = default;
     };
 

@@ -43,6 +43,28 @@ namespace Horo::Editor {
         };
     }  // namespace
 
+    TEST_CASE("Saved sequence cuts drive the active editor camera on forward and backward seeks", "[unit][cinematic][camera][editor]") {
+        using namespace Cinematic;
+        PreviewFixture fixture;
+        const auto asset = Take(Assets::AssetId::Parse("00000000-0000-0000-0000-000000000001"));
+        SequenceAssetData data{CurrentSequenceSchemaVersion, asset, {1, 1}, "Two angles", 10, {24, 1}};
+        data.tracks.push_back({{2, 1}, SequenceTrackType::CameraCut, 3, {}, {}, {}, {{0, 1}, {5, 2}, {8, 1}}});
+        const auto source = Take(ParseSequenceAsset(Take(SerializeSequenceAsset(Take(SequenceAsset::Create(data))))));
+        auto plan = Take(BuildSequenceCameraPlan(source, {{1, 1}, {1, 1}}, 0));
+        REQUIRE(plan.bindings.size() == 2);
+        const CameraCutActivation cuts{plan.bindings, 10, CameraCutEndPolicy::HoldLastUntilPlayerEnd, 1, {1, 1}};
+        REQUIRE(fixture.controller.StartCameraCutPreview(std::move(plan.activation), cuts, {1, 1}).HasValue());
+        for (const auto time : {0, 5, 8, 7, 1}) {
+            REQUIRE(fixture.controller.SeekCameraCutPreview(time).HasValue());
+            CHECK(fixture.controller.ViewportScene().camera.position.x == (time >= 5 && time < 8 ? 20.0F : 10.0F));
+        }
+        fixture.controller.StopCameraCutPreview();
+        data.tracks.front().cuts.back().frame = 5;
+        CHECK(SequenceAsset::Create(data).HasError());
+        data.tracks.front().cuts.back() = {9, 0};
+        CHECK(SequenceAsset::Create(data).HasError());
+    }
+
     TEST_CASE("Controller scrubbing and runtime blend evaluation publish matching camera values", "[unit][cinematic][camera][editor]") {
         const auto curve = GENERATE(Cinematic::CameraBlendCurve::Linear, Cinematic::CameraBlendCurve::SmoothStep);
         PreviewFixture fixture;

@@ -169,6 +169,22 @@ namespace Horo::Cinematic {
             return Result<void>::Success();
         }
 
+        /** @brief Read camera identities without passing through floating point. */
+        Result<void> DecodeCuts(const Json &cuts, SequenceTrackSchema &track) {
+            if (!cuts.is_array() || cuts.empty() || cuts.size() > 64 || cuts.size() != track.keyframeCount)
+                return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Invalid camera key count.");
+            for (const auto &item : cuts) {
+                if (!HasAllowedFields(item, {"frame", "object"}))
+                    return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Invalid camera key.");
+                const auto frame = ReadUnsigned<std::uint64_t>(item.at("frame"), "frame");
+                const auto object = ReadUnsigned<std::uint64_t>(item.at("object"), "object");
+                if (frame.HasError() || object.HasError())
+                    return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Invalid camera identity or frame.");
+                track.cuts.push_back({frame.Value(), object.Value()});
+            }
+            return Result<void>::Success();
+        }
+
         /** @brief Decode bounded integer clip windows without accepting implicit narrowing. */
         Result<void> DecodeWindows(const Json &windows, SequenceTrackSchema &track, const SequenceSchemaLimits &limits) {
             if (!windows.is_array() || windows.empty() || windows.size() != track.keyframeCount ||
@@ -198,7 +214,7 @@ namespace Horo::Cinematic {
         [[nodiscard]] Result<SequenceTrackSchema> DecodeTrack(const Json &value, const SequenceSchemaLimits &limits,
                                                               std::size_t &referenceCount) {
             using enum SequenceTrackType;
-            if (!HasAllowedFields(value, {"id", "type", "keyframeCount", "references"}, {"keys", "windows"}) ||
+            if (!HasAllowedFields(value, {"id", "type", "keyframeCount", "references"}, {"keys", "windows", "cuts"}) ||
                 !value.at("references").is_array())
                 return Failed<SequenceTrackSchema>(CinematicErrors::SequenceSchemaMalformed, "track has an invalid shape.");
             constexpr std::array types{std::pair{"transform"sv, Transform}, std::pair{"property"sv, Property},
@@ -220,6 +236,11 @@ namespace Horo::Cinematic {
                 auto curve = DecodeCurve(value.at("keys"), track, limits);
                 if (curve.HasError())
                     return Result<SequenceTrackSchema>::Failure(curve.ErrorValue());
+            }
+            if (value.contains("cuts")) {
+                auto decoded = DecodeCuts(value.at("cuts"), track);
+                if (decoded.HasError())
+                    return Result<SequenceTrackSchema>::Failure(decoded.ErrorValue());
             }
             if (value.contains("windows")) {
                 auto decoded = DecodeWindows(value.at("windows"), track, limits);
@@ -417,10 +438,23 @@ namespace Horo::Cinematic {
         [[nodiscard]] Result<void> ValidateTracks(const SequenceAssetData &data, const SequenceSchemaLimits &limits) {
             std::size_t referenceCount{};
             const std::span tracks{data.tracks};
+            bool cameraBound{};
             for (std::size_t index = 0; index < tracks.size(); ++index) {
                 if (auto validated = ValidateTrack(tracks, index, limits, referenceCount); validated.HasError())
                     return validated;
                 const auto &track = tracks[index];
+                if (!track.cuts.empty()) {
+                    if (cameraBound || track.type != SequenceTrackType::CameraCut || track.cuts.size() != track.keyframeCount ||
+                        track.cuts.size() > 64 || !std::in_range<SequenceTime>(data.durationFrames))
+                        return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Expected one bounded camera track.");
+                    cameraBound = true;
+                    std::uint64_t next{};
+                    for (const auto &cut : track.cuts) {
+                        if (!cut.object || cut.frame < next || cut.frame >= data.durationFrames)
+                            return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Invalid or duplicate camera cut.");
+                        next = cut.frame + 1;
+                    }
+                }
                 if (!ValidWindows(track, data.durationFrames))
                     return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Invalid or overlapping clip windows.");
                 if (!track.keys.empty()) {

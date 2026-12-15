@@ -7,6 +7,32 @@
 #include <utility>
 
 namespace Horo::Cinematic {
+    /** @copydoc BuildSequenceCameraPlan */
+    Result<SequenceCameraPlan> BuildSequenceCameraPlan(const SequenceAsset &source, SequencePlayerHandle player, std::uint64_t frame) {
+        using Return = Result<SequenceCameraPlan>;
+        const auto &data = source.Data();
+        const auto track = std::ranges::find_if(data.tracks, [](const auto &item) {
+            return !item.cuts.empty();
+        });
+        if (track == data.tracks.end() || frame >= data.durationFrames || !player.IsValid())
+            return Return::Failure(MakeError(Runtime::CameraErrors::InvalidTarget));
+        std::vector<SequenceFrameCameraCutKey> keys;
+        std::vector<CameraCutBinding> bindings;
+        keys.reserve(track->cuts.size());
+        bindings.reserve(track->cuts.size());
+        for (const auto &cut : track->cuts) {
+            const SequenceCameraTargetId target{cut.object, 1};
+            if (std::ranges::find(bindings, target, &CameraCutBinding::target) == bindings.end())
+                bindings.push_back({target, {cut.object}});
+            keys.push_back({track->id, {cut.frame + 1, 1}, target, static_cast<SequenceTime>(cut.frame)});
+        }
+        const auto duration = static_cast<SequenceTime>(data.durationFrames);
+        auto plan = SequenceFrameEvaluationPlan::Create(duration, data.playback.loopMode, MaximumFrameLoopCrossings, {}, {}, keys);
+        if (plan.HasError())
+            return Return::Failure(plan.ErrorValue());
+        return Return::Success({{{player, duration, static_cast<SequenceTime>(frame)}, std::move(plan).Value()}, std::move(bindings)});
+    }
+
     namespace {
         /** @brief Terminal and pre-play states cannot retain camera authority. */
         bool CanPropose(const SequencePlaybackState state) noexcept {
