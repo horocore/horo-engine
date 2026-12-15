@@ -238,6 +238,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroRuntimeSceneCorePublicHeaderConsumer
     HoroAudioSceneExtractionPublicHeaderConsumer
     HoroCinematicModelTests
+    HoroSequenceReplay
     HoroFractureDocumentTests
     HoroFractureDocumentPublicHeaderConsumer
     HoroCinematicRuntimeTests

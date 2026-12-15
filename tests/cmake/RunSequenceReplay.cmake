@@ -6,6 +6,9 @@ execute_process(COMMAND "${AUTHOR}" "${root}/package/assets.horo" WORKING_DIRECT
                 OUTPUT_VARIABLE preview COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${PLAYER}" WORKING_DIRECTORY "${root}/package"
                 OUTPUT_VARIABLE playback COMMAND_ERROR_IS_FATAL ANY)
+message(STATUS "Sequence replay on ${CMAKE_HOST_SYSTEM_NAME} (headless-null), frame / translation X / intensity")
+message(STATUS "Author preview\n${preview}")
+message(STATUS "Mounted playback\n${playback}")
 if(preview STREQUAL "" OR NOT preview STREQUAL playback)
     message(FATAL_ERROR "Preview and mounted scene diverged in ${root}")
 endif()
