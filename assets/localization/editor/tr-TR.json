@@ -1891,6 +1891,8 @@
     "workspace.sequence.invalid": {
       "text": "Sekans okunamadı veya doğrulanamadı. Kaynak şemasını ve dosya erişimini kontrol edin."
     },
+    "workspace.sequence.save_failed": {"text": "Sekans kaydedilemedi. Taslağınız açık. Dosya erişimini kontrol edip yeniden deneyin."},
+    "workspace.sequence.unconfirmed": {"text": "Sekans dosyası değişmiş olabilir. Yeniden yüklemeden önce diskteki dosyayı kontrol edin. Geri Al ile taslağınızı geri getirebilirsiniz."},
     "workspace.sequence.conflict": {
       "text": "Kaynak sürümü doğrulanamadı. Taslağınız açık kaldı. Kaydetmeyi yeniden deneyin veya diskten yükleyin."
     },

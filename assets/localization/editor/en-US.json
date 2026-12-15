@@ -1891,6 +1891,8 @@
     "workspace.sequence.invalid": {
       "text": "The sequence could not be read or validated. Check the source schema and file access."
     },
+    "workspace.sequence.save_failed": {"text": "Sequence save failed. Your draft is open. Check file access and retry."},
+    "workspace.sequence.unconfirmed": {"text": "The sequence may have been replaced. Check the file on disk before reloading. Undo restores your draft."},
     "workspace.sequence.conflict": {
       "text": "Could not confirm the source revision. Your draft is still open. Retry saving or reload from disk."
     },

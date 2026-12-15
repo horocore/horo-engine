@@ -285,3 +285,32 @@ TEST_CASE("Sequence creation publishes one registered source and opens the new d
     CHECK_FALSE(std::filesystem::exists(project.root / "Outside.hsequence"));
     VerifySequenceDuplicate(controller, registry, assets, *document);
 }
+
+TEST_CASE("A conflicting sequence does not delay a second draft due on the same frame", "[unit][editor][sequence]") {
+    SequenceProject project;
+    project.Write("intro.hsequence", SequenceDocumentTests::Source());
+    auto second = SequenceDocumentTests::Source();
+    second.replace(second.find("000000000001"), 12, "000000000002");
+    project.Write("outro.hsequence", second);
+    HoroEditorWorkspaceControllerPolicyTests::FocusedWorkspaceController controller(project.root);
+    for (const auto *path : {"intro.hsequence", "outro.hsequence"}) {
+        controller.ProcessCommand(Open(path));
+        EditorWorkspaceViewCommandData command;
+        command.command = EditorWorkspaceViewCommand::UpdateSequenceTimeline;
+        command.documentInstance = controller.ViewModel().ActiveDocument();
+        command.sequenceTimeline = SequenceTimelineState{.edit = SequenceEdit::AddProperty};
+        controller.ProcessCommand(command);
+    }
+    const auto &sessions = controller.ViewModel().sequenceDocuments;
+    REQUIRE(sessions.size() == 2);
+    project.Write("intro.hsequence", SequenceDocumentTests::Source() + "\n");
+    controller.Controller().UpdateSourceAutosave(2.0F, 2);
+    REQUIRE(sessions.front().timeline.conflict);
+    CHECK(sessions.back().history.Dirty());
+    controller.Controller().UpdateSourceAutosave(0.01F, 2);
+    CHECK(sessions.front().history.Dirty());
+    CHECK_FALSE(sessions.back().history.Dirty());
+    const auto disk = SequenceDocument::Open(sessions.back().source->identity, sessions.back().path);
+    REQUIRE(disk.HasValue());
+    CHECK(disk.Value().asset.Data() == sessions.back().source->asset.Data());
+}

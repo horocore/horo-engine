@@ -91,8 +91,8 @@ namespace Horo::Editor {
             if (request.edit == SequenceEdit::Undo || request.edit == SequenceEdit::Redo)
                 session.source = session.history.Step(session.source, request.edit == SequenceEdit::Redo);
             else if (request.edit == SequenceEdit::Save) {
-                if (session.Save(root, files).HasError())
-                    return "workspace.sequence.conflict";
+                if (auto saved = session.Save(root, files); saved.HasError())
+                    return SequenceSaveMessage(saved.ErrorValue());
             } else if (request.edit != SequenceEdit::None && request.edit != SequenceEdit::ToggleCamera) {
                 auto edited = session.history.Apply(session.source, std::span(&request, 1));
                 if (edited.HasError()) {
@@ -230,8 +230,8 @@ namespace Horo::Editor {
         if (cmd.command == FocusSequenceDocument) {
             static_cast<void>(m_workspacePanelHost->FocusDocument(*cmd.documentInstance));
         } else if (cmd.command == CloseSequenceDocument) {
-            if (found->Save(ValidatedDocumentProjectRoot(), files).HasError()) {
-                m_viewModel->contentBrowserOperationError = "workspace.sequence.conflict";
+            if (auto saved = found->Save(ValidatedDocumentProjectRoot(), files); saved.HasError()) {
+                m_viewModel->contentBrowserOperationError = SequenceSaveMessage(saved.ErrorValue());
                 return true;
             }
             static_cast<void>(m_workspacePanelHost->SetDocumentDirty(*cmd.documentInstance, false));

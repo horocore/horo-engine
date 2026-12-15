@@ -51,21 +51,25 @@ namespace Horo::Editor {
             RefreshSourceDocumentProjection();
         }
         NativeDurableFileSystem files;
+        // Advance every draft, but publish at most one sequence per frame.
+        SequenceWorkspaceDocument *due = nullptr;
         for (auto &session : m_viewModel->sequenceDocuments) {
-            if (!session.history.Dirty() || delaySeconds <= 0) {
+            if (!session.history.Dirty() || session.timeline.conflict || delaySeconds <= 0) {
                 session.autosaveElapsed = 0;
                 continue;
             }
             if (std::isfinite(elapsedSeconds) && elapsedSeconds > 0)
                 session.autosaveElapsed += elapsedSeconds;
-            if (session.autosaveElapsed >= delaySeconds) {
-                session.autosaveElapsed = 0;
-                if (session.Save(ValidatedDocumentProjectRoot(), m_durableFiles ? *m_durableFiles : files).HasError())
-                    m_viewModel->contentBrowserOperationError = "workspace.sequence.conflict";
-                else
-                    static_cast<void>(m_workspacePanelHost->SetDocumentDirty(session.source->identity.instance, false));
-                break;
-            }
+            if (session.autosaveElapsed >= delaySeconds && (!due || session.autosaveElapsed > due->autosaveElapsed))
+                due = &session;
+        }
+        if (due) {
+            due->autosaveElapsed = 0;
+            auto saved = due->Save(ValidatedDocumentProjectRoot(), m_durableFiles ? *m_durableFiles : files);
+            if (saved.HasError())
+                m_viewModel->contentBrowserOperationError = SequenceSaveMessage(saved.ErrorValue());
+            else
+                static_cast<void>(m_workspacePanelHost->SetDocumentDirty(due->source->identity.instance, false));
         }
         if (auto outcome = SourceDocuments().UpdateAutosave(elapsedSeconds, delaySeconds, files)) {
             m_sourceState->saveOutcome = std::move(*outcome);
