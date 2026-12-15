@@ -95,17 +95,17 @@ namespace Horo::Render::DirectionalShadowDetail {
                 return Result<Math::Mat4>::Failure(projection.ErrorValue());
             return Result<Math::Mat4>::Success(Math::Multiply(projection.Value(), view.Value()));
         }
-
-        void Atlas(DirectionalShadowCascade &cascade, std::uint32_t index, const DirectionalShadowProfile &profile,
-                   DirectionalShadowAtlasExtent atlas) noexcept {
-            const auto inner = profile.tileResolution - DirectionalShadowGuardPixels * 2U;
-            cascade.viewport = {(index % 2U) * profile.tileResolution + DirectionalShadowGuardPixels,
-                                (index / 2U) * profile.tileResolution + DirectionalShadowGuardPixels, inner, inner};
-            cascade.atlasScaleBias = {static_cast<float>(inner) / atlas.width, static_cast<float>(inner) / atlas.height,
-                                      static_cast<float>(cascade.viewport.x) / atlas.width,
-                                      static_cast<float>(cascade.viewport.y) / atlas.height};
-        }
     }  // namespace
+
+    void SetAtlasTile(DirectionalShadowCascade &cascade, std::uint32_t index, const DirectionalShadowProfile &profile,
+                      DirectionalShadowAtlasExtent atlas) noexcept {
+        const auto inner = profile.tileResolution - DirectionalShadowGuardPixels * 2U;
+        cascade.viewport = {(index % 2U) * profile.tileResolution + DirectionalShadowGuardPixels,
+                            (index / 2U) * profile.tileResolution + DirectionalShadowGuardPixels, inner, inner};
+        cascade.atlasScaleBias = {static_cast<float>(inner) / atlas.width, static_cast<float>(inner) / atlas.height,
+                                  static_cast<float>(cascade.viewport.x) / atlas.width,
+                                  static_cast<float>(cascade.viewport.y) / atlas.height};
+    }
 
     Result<Basis> CameraBasis(const RenderCameraView &camera) {
         const auto forward = Math::TryNormalize(camera.target - camera.position);
@@ -169,7 +169,7 @@ namespace Horo::Render::DirectionalShadowDetail {
         cascade.viewProjection = Math::Multiply(cascade.cameraRelativeViewProjection, Math::TranslationMatrix(-scene.camera.position));
         if (!Math::IsFinite(cascade.viewProjection))
             return Outcome::Failure(MakeError(DirectionalShadowErrors::InvalidCoordinates));
-        Atlas(cascade, index, profile, atlas);
+        SetAtlasTile(cascade, index, profile, atlas);
         return Outcome::Success(cascade);
     }
 }  // namespace Horo::Render::DirectionalShadowDetail

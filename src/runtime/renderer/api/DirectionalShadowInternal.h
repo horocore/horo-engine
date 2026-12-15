@@ -14,6 +14,8 @@ namespace Horo::Render::DirectionalShadowDetail {
         float maximum{};
     };
 
+    void SetAtlasTile(DirectionalShadowCascade &cascade, std::uint32_t index, const DirectionalShadowProfile &profile,
+                      DirectionalShadowAtlasExtent atlas) noexcept;
     [[nodiscard]] Result<Basis> CameraBasis(const RenderCameraView &camera);
     [[nodiscard]] Result<DepthBounds> CasterDepth(const RenderSceneView &scene, Math::Vec3 lightDirection);
     [[nodiscard]] float SplitDistance(const RenderProjectionDescriptor &projection, const DirectionalShadowProfile &profile,
