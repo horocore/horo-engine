@@ -3,6 +3,7 @@
 #include "Horo/Editor/EditorUiComponents.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <format>
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -42,9 +43,12 @@ namespace Horo::Editor::Ui {
             return state.playhead != previous || state.firstFrame != start;
         }
 
-        /** @brief Draws one bounded lane; source metadata does not contain key times, so none are invented. */
+        /** @brief Keep the curve and lane on the same captured key while the playhead moves. */
         void SelectKey(const Cinematic::SequenceTrackSchema &track, SequenceTimelineState &state) {
-            state.selectedTrack = track.id.stableValue;
+            if (state.selectedTrack != track.id.stableValue) {
+                state.selectedFrame = state.playhead;
+                state.selectedTrack = track.id.stableValue;
+            }
             const auto key = std::ranges::lower_bound(track.keys, state.playhead, {}, &Cinematic::ScalarCurveKey::time);
             if (key == track.keys.end() || static_cast<std::uint64_t>(key->time) != state.playhead)
                 return;
@@ -55,7 +59,30 @@ namespace Horo::Editor::Ui {
             state.cubic = key->interpolation == Cinematic::CurveInterpolation::CubicBezier;
         }
 
-        bool KeyControls(const Cinematic::SequenceTrackSchema &track, SequenceTimelineState &state, const SequenceTimelineLabels &labels) {
+        /** @brief Draw a fixed-cost preview with the same random-access sampler used for runtime playback. */
+        bool CurvePreview(const Cinematic::ScalarCurveView &curve, std::uint64_t duration, SequenceTimelineState &state) {
+            std::array<float, 128> samples{};
+            for (std::size_t i = 0; i < samples.size(); ++i) {
+                const auto frame = state.FrameAt(duration, static_cast<double>(i) / (samples.size() - 1));
+                if (!std::in_range<Cinematic::CurveTime>(frame))
+                    return false;
+                const auto sample = curve.Sample(static_cast<Cinematic::CurveTime>(frame));
+                if (sample.HasError())
+                    return false;
+                samples[i] = sample.Value().value;
+            }
+            const float width = std::max(1.0F, ImGui::GetContentRegionAvail().x);
+            const auto origin = ImGui::GetCursorScreenPos();
+            ImGui::PlotLines("##curve", samples.data(), static_cast<int>(samples.size()), 0, nullptr, FLT_MAX, FLT_MAX,
+                             {width, ImGui::GetFrameHeight() * 3});
+            if (!ImGui::IsItemClicked())
+                return false;
+            state.playhead = state.FrameAt(duration, (ImGui::GetIO().MousePos.x - origin.x) / width);
+            return true;
+        }
+
+        bool KeyControls(const Cinematic::SequenceTrackSchema &track, std::uint64_t duration, SequenceTimelineState &state,
+                         const SequenceTimelineLabels &labels) {
             bool changed = ImGui::InputFloat(labels.value.c_str(), &state.value);
             changed |= ImGui::Checkbox(labels.cubic.c_str(), &state.cubic);
             if (state.cubic) {
@@ -82,6 +109,10 @@ namespace Horo::Editor::Ui {
                 std::in_range<Cinematic::CurveTime>(state.playhead)) {
                 const auto curve = Cinematic::ScalarCurveView::Create(track.keys);
                 if (curve.HasValue()) {
+                    if (CurvePreview(curve.Value(), duration, state)) {
+                        SelectKey(track, state);
+                        changed = true;
+                    }
                     auto sample = curve.Value().Sample(static_cast<Cinematic::CurveTime>(state.playhead));
                     if (sample.HasValue())
                         ImGui::TextWrapped("%s %.6g", labels.sample.c_str(), sample.Value().value);
@@ -128,8 +159,18 @@ namespace Horo::Editor::Ui {
             if (ImGui::IsItemFocused())
                 draw->AddRect(origin, {origin.x + width, origin.y + height}, Theme::U32(Theme::Accent()),
                               Theme::GetActiveTokens().radii.control, 0, Theme::GetActiveTokens().sizes.uiScale);
+            if (ImGui::IsItemDeactivated() && state.draggingKey && state.selectedTrack == track.id.stableValue) {
+                state.draggingKey = false;
+                if (state.selectedFrame != state.playhead)
+                    state.edit = SequenceEdit::MoveKey;
+                return true;
+            }
             if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
                 state.playhead = state.FrameAt(duration, (ImGui::GetIO().MousePos.x - origin.x) / width);
+                if (ImGui::IsItemActivated()) {
+                    SelectKey(track, state);
+                    state.draggingKey = std::ranges::binary_search(track.keys, state.playhead, {}, &Cinematic::ScalarCurveKey::time);
+                }
                 return true;
             }
             return changed;
@@ -154,12 +195,13 @@ namespace Horo::Editor::Ui {
                                        track.keyframeCount);
                     ImGui::TableSetColumnIndex(1);
                     if (DrawLane(track, data.durationFrames, state, height)) {
-                        SelectKey(track, state);
+                        if (!state.draggingKey && state.edit == SequenceEdit::None)
+                            SelectKey(track, state);
                         changed = true;
                     }
                     if (track.id.stableValue == state.selectedTrack && track.type == Cinematic::SequenceTrackType::Property &&
                         (!track.keys.empty() || track.keyframeCount == 0))
-                        changed |= KeyControls(track, state, labels);
+                        changed |= KeyControls(track, data.durationFrames, state, labels);
                     ImGui::PopID();
                 }
                 ImGui::EndTable();
@@ -177,7 +219,7 @@ namespace Horo::Editor::Ui {
         const std::string range =
             std::format("{} – {} / {}", state.firstFrame, state.FrameAt(data.durationFrames, 1.0), data.durationFrames);
         ImGui::TextWrapped("%s", range.c_str());
-        ImGui::TextWrapped("%s", data.name.c_str());
+        ImGui::TextWrapped("%s%s", data.name.c_str(), state.dirty ? " *" : "");
         ImGui::TextWrapped("%s", labels.noContext.c_str());
         ImGui::TextWrapped("%s", labels.zoom.c_str());
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);

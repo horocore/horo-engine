@@ -35,7 +35,8 @@ namespace Horo::Editor::Detail {
                                                                            CancellationToken cancellation);
     /** @brief Verifies exact UTF-8 canonical key and native project containment without granting file authority. */
     [[nodiscard]] Result<std::filesystem::path> SourcePath(const std::filesystem::path &projectRoot, const DocumentIdentity &identity,
-                                                           const std::filesystem::path &path);
+                                                           const std::filesystem::path &path,
+                                                           const DocumentKind expectedKind = DocumentKind::Source);
     /** @brief Prepares the next immutable-root revision without changing the old publication. */
     [[nodiscard]] Result<std::shared_ptr<SourceDocumentRoot>> NextRoot(const SourceDocumentRoot &previous);
 }  // namespace Horo::Editor::Detail

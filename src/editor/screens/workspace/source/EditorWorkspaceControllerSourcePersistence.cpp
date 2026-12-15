@@ -60,7 +60,7 @@ namespace Horo::Editor {
                 session.autosaveElapsed += elapsedSeconds;
             if (session.autosaveElapsed >= delaySeconds) {
                 session.autosaveElapsed = 0;
-                if (!session.Save(files))
+                if (!session.Save(ValidatedDocumentProjectRoot(), files))
                     m_viewModel->contentBrowserOperationError = "workspace.sequence.conflict";
                 break;
             }

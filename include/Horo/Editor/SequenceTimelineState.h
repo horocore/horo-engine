@@ -32,6 +32,8 @@ namespace Horo::Editor {
         float incoming{};
         float outgoing{};
         bool cubic{};
+        bool draggingKey{}; /**< Current frame is a preview until the pointer gesture ends. */
+        bool dirty{};       /**< Projected by the workspace on every presentation. */
         SequenceEdit edit{SequenceEdit::None};
 
         /** @brief Clamps presentation to the validated sequence range. @param duration Sequence frame count. */

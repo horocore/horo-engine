@@ -157,16 +157,22 @@ TEST_CASE("Sequence recording, timeline edits and file replacement retain one ex
     auto moved = history.Apply(recorded.Value(), std::span(&move, 1));
     REQUIRE(moved.HasValue());
     Horo::NativeDurableFileSystem files;
+    SECTION("A matching file in a different project cannot acquire the draft") {
+        Project other;
+        other.Write(bytes.Value());
+        CHECK(moved.Value()->Save(opener.ProjectRoot(), other.root / path.filename(), files).HasError());
+        CHECK(history.Dirty());
+    }
     SECTION("External modifications retain the dirty draft") {
         project.Write(SequenceDocumentTests::Source());
-        CHECK(moved.Value()->Save(path, files).HasError());
+        CHECK(moved.Value()->Save(opener.ProjectRoot(), path, files).HasError());
         REQUIRE(history.Dirty());
         const auto disk = SequenceDocument::Open(identity, path);
         REQUIRE(disk.HasValue());
         CHECK(disk.Value().asset.Data() == SequenceDocumentTests::Asset().Data());
     }
     SECTION("Reopened curve and preview agree after moving the first key") {
-        REQUIRE(moved.Value()->Save(path, files).HasValue());
+        REQUIRE(moved.Value()->Save(opener.ProjectRoot(), path, files).HasValue());
         const auto disk = SequenceDocument::Open(identity, path);
         REQUIRE(disk.HasValue());
         CHECK(disk.Value().asset.Data() == moved.Value()->asset.Data());

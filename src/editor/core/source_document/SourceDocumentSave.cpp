@@ -222,10 +222,13 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc SequenceDocument::Save */
-    Result<Sha256Digest> SequenceDocument::Save(const std::filesystem::path &path, DurableFileSystem &files) const {
+    Result<Sha256Digest> SequenceDocument::Save(const std::filesystem::path &root, const std::filesystem::path &sourcePath,
+                                                DurableFileSystem &files) const {
         using Return = Result<Sha256Digest>;
-        if (!identity.IsValid() || identity.key.kind != DocumentKind::Sequence || !path.is_absolute())
-            return Return::Failure(MakeError(SourceDocumentErrors::Invalid));
+        auto checked = Detail::SourcePath(root, identity, sourcePath, DocumentKind::Sequence);
+        if (checked.HasError())
+            return Return::Failure(checked.ErrorValue());
+        const auto &path = checked.Value();
         const auto encoded = Cinematic::SerializeSequenceAsset(asset);
         if (encoded.HasError())
             return Return::Failure(encoded.ErrorValue());

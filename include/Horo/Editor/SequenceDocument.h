@@ -33,8 +33,10 @@ namespace Horo::Editor {
          * @return Immutable document or the original typed source/schema error. */
         [[nodiscard]] static Result<SequenceDocument> Open(const DocumentIdentity &identity, const std::filesystem::path &absolutePath);
         /** @brief Publish at the admitted path if its disk revision is still current.
-         * @param path Original source. @param files Host storage. @return Updated revision or conflict/storage failure. */
-        [[nodiscard]] Result<Sha256Digest> Save(const std::filesystem::path &path, DurableFileSystem &files) const;
+         * @param root Validated project root. @param path Original source. @param files Host storage. @return Updated revision or
+         * conflict/storage failure. */
+        [[nodiscard]] Result<Sha256Digest> Save(const std::filesystem::path &root, const std::filesystem::path &path,
+                                                DurableFileSystem &files) const;
     };
 
     /** @brief Immutable sequence history owned by a single workspace tab. */

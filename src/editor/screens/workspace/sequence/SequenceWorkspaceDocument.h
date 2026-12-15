@@ -17,11 +17,11 @@ namespace Horo::Editor {
         float autosaveElapsed{};
 
         /** @brief Retain dirty history on a conflict or unconfirmed replacement. */
-        [[nodiscard]] bool Save(DurableFileSystem &files) {
+        [[nodiscard]] bool Save(const std::filesystem::path &root, DurableFileSystem &files) {
             if (!history.Dirty())
                 return true;
             auto next = std::make_shared<SequenceDocument>(*source);
-            auto result = source->Save(path, files);
+            auto result = source->Save(root, path, files);
             if (result.HasError())
                 return false;
             next->revision = result.Value();
