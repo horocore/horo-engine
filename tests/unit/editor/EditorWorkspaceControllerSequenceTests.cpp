@@ -134,8 +134,10 @@ TEST_CASE("Sequence recording follows committed inspector and gizmo changes acro
     REQUIRE(light.components.light);
     controller.ProcessCommand(Open("intro.hsequence"));
     REQUIRE(controller.ViewModel().sequenceDocuments.size() == 1);
-    const auto &session = controller.ViewModel().sequenceDocuments.front();
-    const auto original = session.source;
+    const auto session = [&]() -> const SequenceWorkspaceDocument & {
+        return controller.ViewModel().sequenceDocuments.at(0);
+    };
+    const auto original = session().source;
     EditorWorkspaceViewCommandData arm;
     arm.command = EditorWorkspaceViewCommand::UpdateSequenceTimeline;
     arm.documentInstance = original->identity.instance;
@@ -150,14 +152,14 @@ TEST_CASE("Sequence recording follows committed inspector and gizmo changes acro
     transform.translation.x = 42;
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::PreviewObjectTransform, .objectPayload = light.id, .transformPayload = transform});
-    CHECK(session.source == original);
+    CHECK(session().source == original);
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::CommitObjectTransform, .objectPayload = light.id, .transformPayload = transform});
     auto value = *light.components.light;
     value.intensity += 2;
     controller.ProcessCommand(
         {.command = EditorWorkspaceViewCommand::UpdateLightComponent, .objectPayload = light.id, .lightPayload = value});
-    const auto &tracks = session.source->asset.Data().tracks;
+    const auto &tracks = session().source->asset.Data().tracks;
     const auto first = original->asset.Data().tracks.size();
     REQUIRE(tracks.size() == first + 11);
     CHECK(tracks[first].binding == SequenceChannelBinding{light.id.value, SequenceChannel::TranslationX});
@@ -168,7 +170,7 @@ TEST_CASE("Sequence recording follows committed inspector and gizmo changes acro
     controller.ProcessCommand({.command = EditorWorkspaceViewCommand::FocusWorkspaceDocument, .documentInstance = arm.documentInstance});
     arm.sequenceTimeline->edit = SequenceEdit::Undo;
     controller.ProcessCommand(arm);
-    CHECK(session.source == original);
+    CHECK(session().source == original);
 }
 
 TEST_CASE("Sequence save all and autosave preserve the draft on external replacement", "[unit][editor][sequence]") {
@@ -177,10 +179,12 @@ TEST_CASE("Sequence save all and autosave preserve the draft on external replace
     HoroEditorWorkspaceControllerPolicyTests::FocusedWorkspaceController controller(project.root);
     controller.ProcessCommand(Open("intro.hsequence"));
     REQUIRE(controller.ViewModel().sequenceDocuments.size() == 1);
-    const auto &session = controller.ViewModel().sequenceDocuments.front();
+    const auto session = [&]() -> const SequenceWorkspaceDocument & {
+        return controller.ViewModel().sequenceDocuments.at(0);
+    };
     EditorWorkspaceViewCommandData command;
     command.command = EditorWorkspaceViewCommand::UpdateSequenceTimeline;
-    command.documentInstance = session.source->identity.instance;
+    command.documentInstance = session().source->identity.instance;
     command.sequenceTimeline = SequenceTimelineState{.edit = SequenceEdit::AddProperty};
     controller.ProcessCommand(command);
     REQUIRE(controller.HasDirtySourceDocuments());
@@ -189,21 +193,21 @@ TEST_CASE("Sequence save all and autosave preserve the draft on external replace
     controller.ProcessCommand(command);
     controller.Controller().UpdateSourceAutosave(3.0F, 2);
     CHECK_FALSE(controller.HasDirtySourceDocuments());
-    auto disk = SequenceDocument::Open(session.source->identity, session.path);
+    auto disk = SequenceDocument::Open(session().source->identity, session().path);
     REQUIRE(disk.HasValue());
-    CHECK(disk.Value().asset.Data() == session.source->asset.Data());
+    CHECK(disk.Value().asset.Data() == session().source->asset.Data());
     controller.ProcessCommand(command);
-    const auto draft = session.source;
+    const auto draft = session().source;
     project.Write("intro.hsequence", SequenceDocumentTests::Source());
     CHECK(controller.SaveSourceDocuments().HasError());
     CHECK(controller.HasDirtySourceDocuments());
-    CHECK(session.timeline.conflict);
-    CHECK(session.source == draft);
+    CHECK(session().timeline.conflict);
+    CHECK(session().source == draft);
     command.sequenceTimeline->edit = SequenceEdit::Reload;
     controller.ProcessCommand(command);
     CHECK_FALSE(controller.HasDirtySourceDocuments());
     command.sequenceTimeline->edit = SequenceEdit::Undo;
     controller.ProcessCommand(command);
     CHECK(controller.HasDirtySourceDocuments());
-    CHECK(session.source->asset.Data() == draft->asset.Data());
+    CHECK(session().source->asset.Data() == draft->asset.Data());
 }
