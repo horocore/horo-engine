@@ -59,7 +59,9 @@ namespace Horo::Editor::Ui {
             state.value = key->value;
             state.incoming = key->tangentIn.valueOffset;
             state.outgoing = key->tangentOut.valueOffset;
-            state.cubic = !state.compact && key->interpolation == Cinematic::CurveInterpolation::CubicBezier;
+            state.incomingFrames = key->tangentIn.timeOffset;
+            state.outgoingFrames = key->tangentOut.timeOffset;
+            state.interpolation = state.compact ? Cinematic::CurveInterpolation::Linear : key->interpolation;
         }
 
         /** @brief Use the same horizontal hit area for a point and its timeline marker. */
@@ -138,17 +140,53 @@ namespace Horo::Editor::Ui {
             return true;
         }
 
+        /** @brief Use the full lane for numeric entry and keep translated labels inside narrow columns. */
+        void CurveField(const std::string &label) {
+            ImGui::TextWrapped("%s", label.c_str());
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+        }
+
+        /** @brief The left key controls the outgoing segment. Its right neighbour owns the incoming handle. */
+        bool CurveControls(SequenceTimelineState &state, const SequenceTimelineLabels &labels) {
+            using Mode = Cinematic::CurveInterpolation;
+            if (state.compact)
+                return false;
+            bool changed = false;
+            const auto current = static_cast<std::size_t>(state.interpolation);
+            if (current >= labels.modes.size())
+                return false;
+            CurveField(labels.interpolation);
+            if (ImGui::BeginCombo("##interpolation", labels.modes[current].c_str())) {
+                for (std::size_t i = 0; i < labels.modes.size(); ++i) {
+                    if (ImGui::Selectable(labels.modes[i].c_str(), current == i)) {
+                        state.interpolation = static_cast<Mode>(i);
+                        changed = true;
+                    }
+                    if (current == i)
+                        ImGui::SetItemDefaultFocus();
+                }
+                ImGui::EndCombo();
+            }
+            CurveField(labels.incomingFrames);
+            changed |= ImGui::InputScalar("##incomingFrames", ImGuiDataType_S64, &state.incomingFrames);
+            CurveField(labels.incoming);
+            changed |= ImGui::InputFloat("##incoming", &state.incoming);
+            if (state.interpolation == Mode::CubicBezier || state.interpolation == Mode::HermiteSpline) {
+                CurveField(labels.outgoingFrames);
+                changed |= ImGui::InputScalar("##outgoingFrames", ImGuiDataType_S64, &state.outgoingFrames);
+                CurveField(labels.outgoing);
+                changed |= ImGui::InputFloat("##outgoing", &state.outgoing);
+            }
+            return changed;
+        }
+
         bool KeyControls(const Cinematic::SequenceTrackSchema &track, std::uint64_t duration, SequenceTimelineState &state,
                          const SequenceTimelineLabels &labels) {
-            bool changed = ImGui::InputFloat(labels.value.c_str(), &state.value);
+            CurveField(labels.value);
+            bool changed = ImGui::InputFloat("##value", &state.value);
             if (changed && state.recording && !state.compact)
                 state.edit = SequenceEdit::RecordKey;
-            if (!state.compact)
-                changed |= ImGui::Checkbox(labels.cubic.c_str(), &state.cubic);
-            if (!state.compact && state.cubic) {
-                changed |= ImGui::InputFloat(labels.incoming.c_str(), &state.incoming);
-                changed |= ImGui::InputFloat(labels.outgoing.c_str(), &state.outgoing);
-            }
+            changed |= CurveControls(state, labels);
             if (ImGui::Button(labels.set_key.c_str()))
                 state.edit = SequenceEdit::SetKey;
             if (ImGui::Button(labels.move_key.c_str()))
@@ -314,10 +352,17 @@ namespace Horo::Editor::Ui {
                 state.edit = SequenceEdit::AddProperty;
             if (ImGui::TreeNodeEx("##recording", ImGuiTreeNodeFlags_SpanAvailWidth, "%s%s", labels.record.c_str(),
                                   state.recording ? " *" : "")) {
-                changed |= ImGui::Checkbox(labels.compact.c_str(), &state.compact);
+                if (ImGui::Checkbox(labels.compact.c_str(), &state.compact)) {
+                    changed = true;
+                    state.interpolation = Cinematic::CurveInterpolation::Linear;
+                    const auto lane = std::ranges::find_if(data.tracks, [&](const auto &track) {
+                        return track.id.stableValue == state.selectedTrack;
+                    });
+                    if (lane != data.tracks.end())
+                        SelectKey(*lane, state);
+                }
                 if (state.compact) {
                     state.recording = false;
-                    state.cubic = false;
                     ImGui::TextWrapped("%s", labels.linear_only.c_str());
                 } else {
                     ContinueRow(labels.record, true);

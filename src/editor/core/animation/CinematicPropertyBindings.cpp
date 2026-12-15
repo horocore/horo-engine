@@ -104,7 +104,8 @@ namespace Horo::Editor {
         edit.selectedTrack = track.track.stableValue;
         edit.selectedFrame = state.playhead;
         edit.value = *value;
-        edit.cubic = false;
+        edit.interpolation = Cinematic::CurveInterpolation::Linear;
+        edit.incomingFrames = edit.outgoingFrames = 0;
         edit.incoming = edit.outgoing = 0;
         return Return::Success(edit);
     }

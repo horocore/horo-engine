@@ -48,6 +48,28 @@ namespace Horo::Editor {
             return Result<void>::Success();
         }
 
+        /** @brief A live sample and Compact value edit both leave existing interpolation and handles intact. */
+        Result<void> WriteKey(std::vector<ScalarCurveKey> &keys, std::vector<ScalarCurveKey>::iterator key, CurveTime time,
+                              const SequenceTimelineState &edit) {
+            if (edit.compact && (edit.interpolation != CurveInterpolation::Linear || edit.edit == SequenceEdit::RecordKey))
+                return Result<void>::Failure(MakeError(CinematicErrors::SequenceCookTierExceeded));
+            ScalarCurveKey replacement{time, edit.value, edit.interpolation};
+            if (!edit.compact) {
+                replacement.tangentIn = {edit.incomingFrames, edit.incoming};
+                replacement.tangentOut = {edit.outgoingFrames, edit.outgoing};
+            }
+            if (key != keys.end() && key->time == time) {
+                if (edit.edit == SequenceEdit::RecordKey || edit.compact)
+                    key->value = edit.value;
+                else
+                    *key = replacement;
+            } else if (keys.size() < MaximumScalarCurveKeys)
+                keys.insert(key, replacement);
+            else
+                return Result<void>::Failure(MakeError(CinematicErrors::CurveLimitExceeded));
+            return Result<void>::Success();
+        }
+
         /** @brief Edit only explicit property data. Legacy count-only lanes remain intact. */
         Result<void> ChangeKey(SequenceAssetData &data, const SequenceTimelineState &edit) {
             if (edit.edit == SequenceEdit::AddProperty)
@@ -64,19 +86,8 @@ namespace Horo::Editor {
             const auto time = static_cast<CurveTime>(edit.playhead);
             auto key = std::ranges::lower_bound(keys, time, {}, &ScalarCurveKey::time);
             if (edit.edit == SequenceEdit::SetKey || edit.edit == SequenceEdit::RecordKey) {
-                if (edit.compact && (edit.cubic || edit.edit == SequenceEdit::RecordKey))
-                    return Result<void>::Failure(MakeError(CinematicErrors::SequenceCookTierExceeded));
-                ScalarCurveKey replacement{time,
-                                           edit.value,
-                                           edit.cubic ? CurveInterpolation::CubicBezier : CurveInterpolation::Linear,
-                                           {0, edit.incoming},
-                                           {0, edit.outgoing}};
-                if (key != keys.end() && key->time == time)
-                    *key = replacement;
-                else if (keys.size() < MaximumScalarCurveKeys)
-                    keys.insert(key, replacement);
-                else
-                    return Result<void>::Failure(MakeError(CinematicErrors::CurveLimitExceeded));
+                if (const auto result = WriteKey(keys, key, time, edit); result.HasError())
+                    return result;
             } else if (edit.edit == SequenceEdit::DeleteKey && key != keys.end() && key->time == time) {
                 keys.erase(key);
             } else if (edit.edit == SequenceEdit::MoveKey && std::in_range<CurveTime>(edit.selectedFrame)) {

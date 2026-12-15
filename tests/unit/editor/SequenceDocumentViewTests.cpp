@@ -74,7 +74,17 @@ TEST_CASE("Sequence document view emits scrub intent for the displayed instance"
 
 TEST_CASE("Localized sequence controls keep selectable lanes at desktop display scales", "[unit][editor][sequence][render]") {
     using namespace Horo::Editor;
-    const auto source = SequenceDocumentTests::Asset();
+    using namespace Horo::Cinematic;
+    auto data = SequenceDocumentTests::Asset().Data();
+    data.tracks[1].keys = {{0, 2, CurveInterpolation::CubicBezier, {}, {2, 3}}, {10, 4, CurveInterpolation::Linear, {-2, -3}}};
+    data.tracks[1].keyframeCount = 2;
+    const auto source = SequenceAsset::Create(std::move(data));
+    REQUIRE(source.HasValue());
+    const SequenceTimelineState selection{.selectedTrack = 11,
+                                          .value = 2,
+                                          .outgoing = 3,
+                                          .outgoingFrames = 2,
+                                          .interpolation = CurveInterpolation::CubicBezier};
     const auto instance = DocumentInstanceId::Create(42).Value();
     for (const auto locale : {"en-US", "tr-TR"}) {
         LocalizationService localization{LocaleTag{locale}};
@@ -90,6 +100,7 @@ TEST_CASE("Localized sequence controls keep selectable lanes at desktop display 
             Theme::ApplyUiScale(percent, 1.0F);
             Theme::ApplyCurrentTheme();
             ImGuiID tracksId{};
+            SequenceTimelineState timeline;
             const auto render = [&] {
                 ImGui::SetNextWindowPos({0, 0});
                 ImGui::SetNextWindowSize({540 * scale, 900 * scale});
@@ -97,7 +108,7 @@ TEST_CASE("Localized sequence controls keep selectable lanes at desktop display 
                 ImGui::PushID("42");
                 tracksId = ImGui::GetID("##tracks");
                 ImGui::PopID();
-                CHECK_FALSE(DrawSequenceDocumentView({instance, source, {}}, localization, imgui.fonts));
+                CHECK_FALSE(DrawSequenceDocumentView({instance, source.Value(), timeline}, localization, imgui.fonts));
                 ImGui::End();
             };
             Tests::RenderImGuiFrame(render);
@@ -109,6 +120,14 @@ TEST_CASE("Localized sequence controls keep selectable lanes at desktop display 
             CHECK(lane.ClipRect.GetWidth() >= 120 * scale);
             CHECK(tracks->RowPosY2 - tracks->RowPosY1 >= Theme::TextPx::Label());
             CHECK(tracks->RowPosY1 < lane.ClipRect.Max.y);
+            const auto collapsed = tracks->InnerWindow->ContentSize.y;
+            timeline = selection;
+            Tests::RenderImGuiFrame(render);
+            Tests::RenderImGuiFrame(render);
+            const auto *expanded = ImGui::TableFindByID(tracksId);
+            REQUIRE(expanded);
+            CHECK(expanded->InnerWindow->ContentSize.y > collapsed + 6 * Theme::TextPx::Label());
+            CHECK(expanded->Columns[1].ClipRect.GetWidth() >= 120 * scale);
             Theme::ApplyUiScale(100, 1.0F);
         }
     }

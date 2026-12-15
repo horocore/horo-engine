@@ -19,7 +19,10 @@ namespace Horo::Editor::Ui {
         std::string empty;
         std::string keys;
         std::string value;
-        std::string cubic;
+        std::string interpolation;
+        std::array<std::string, static_cast<std::size_t>(Cinematic::CurveInterpolation::Count)> modes;
+        std::string incomingFrames;
+        std::string outgoingFrames;
         std::string incoming;
         std::string outgoing;
         std::string set_key;

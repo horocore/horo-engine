@@ -42,14 +42,21 @@ Media assets still require a producer for the selected target.
 2. Add a property track or select an existing scalar channel. Use the value
    input and Set key. Drag a key to another frame or move it numerically.
    A collision leaves both keys in place. The curve plot and timeline share
-   the selection. Cubic tangent offsets use the same sampler as playback.
+   the selection. Choose Constant, Linear, Cubic Bézier or Hermite spline
+   on the left key to set interpolation for the next segment. For a Hermite
+   segment, set a negative incoming frame offset on the right key first,
+   then a positive outgoing offset on the left key. Tangent values are
+   relative to the corresponding key. Bézier handles cannot cross in time.
+   The editor and playback use the same curve sampler. Invalid handle edits
+   leave the previous curve and undo history intact.
 3. Arm recording on one tab. Commit a local transform from the inspector or
    viewport, or edit a light. The editor records translation, quaternion,
    scale and light intensity against the authored object ID. A preview drag
    writes nothing until committed. Returning to a native panel keeps the
    recording armed. Arming a second tab or starting play ends the first take.
    Disarm to finish the undo group. Compact preview disables recording and
-   cubic editing.
+   advanced interpolation controls. Updating an existing value in Compact
+   or recording over a key preserves its interpolation and tangent handles.
 4. Scrub with recording off. Solo and mute filter the sampled channels
    without altering source bytes. Camera cuts use the scene camera object ID.
    Enable camera preview explicitly to give the timeline viewport authority.

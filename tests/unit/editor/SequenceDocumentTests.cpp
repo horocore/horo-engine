@@ -313,3 +313,77 @@ TEST_CASE("Curve points and lane markers snap within the same visible radius", "
     CHECK(PickTimelineFrame(state, 400, keys, 1, 0.02) == 299);
     CHECK(PickTimelineFrame(state, 400, keys, std::numeric_limits<double>::quiet_NaN(), 0.01) == 100);
 }
+
+TEST_CASE("Curve edits preserve authored interpolation and signed time handles through recording and Compact", "[editor][sequence]") {
+    using namespace Horo::Cinematic;
+    auto source = ParseSequenceAsset(EmptyPropertySource());
+    REQUIRE(source.HasValue());
+    const auto initial = std::make_shared<const SequenceDocument>(SequenceDocument{{}, std::move(source).Value(), {}});
+    SequenceHistory history;
+    const std::array edits{SequenceTimelineState{.selectedTrack = 11,
+                                                 .value = 0,
+                                                 .outgoing = 2,
+                                                 .outgoingFrames = 2,
+                                                 .interpolation = CurveInterpolation::HermiteSpline,
+                                                 .edit = SequenceEdit::SetKey},
+                           SequenceTimelineState{.playhead = 10,
+                                                 .selectedTrack = 11,
+                                                 .value = 10,
+                                                 .incomingFrames = -2,
+                                                 .interpolation = CurveInterpolation::Constant,
+                                                 .edit = SequenceEdit::SetKey},
+                           SequenceTimelineState{.playhead = 20, .selectedTrack = 11, .value = 20, .edit = SequenceEdit::SetKey}};
+    const auto edited = history.Apply(initial, edits);
+    REQUIRE(edited.HasValue());
+    const auto bytes = SerializeSequenceAsset(edited.Value()->asset);
+    REQUIRE(bytes.HasValue());
+    const auto disk = ParseSequenceAsset(bytes.Value());
+    REQUIRE(disk.HasValue());
+    const auto &keys = disk.Value().Data().tracks[1].keys;
+    REQUIRE(keys.size() == 3);
+    const auto curve = ScalarCurveView::Create(keys);
+    REQUIRE(curve.HasValue());
+    CHECK(curve.Value().Sample(5).Value().value == 6.25F);
+    CHECK(curve.Value().Sample(15).Value().value == 10);
+    SequenceTimelineState update{.selectedTrack = 11, .value = 4, .edit = SequenceEdit::RecordKey};
+    SECTION("Compact edits only the value of an advanced key") {
+        update.compact = true;
+        update.edit = SequenceEdit::SetKey;
+    }
+    SECTION("Recording does not reset an existing outgoing handle") {
+        update.recording = true;
+    }
+    auto expected = keys.front();
+    expected.value = update.value;
+    const auto updated = history.Apply(edited.Value(), std::span(&update, 1));
+    REQUIRE(updated.HasValue());
+    CHECK(updated.Value()->asset.Data().tracks[1].keys.front() == expected);
+    CHECK(history.Step(updated.Value(), false) == edited.Value());
+}
+
+TEST_CASE("Crossing cubic time handles reject the gesture without consuming the previous undo step", "[editor][sequence]") {
+    using namespace Horo::Cinematic;
+    auto source = ParseSequenceAsset(EmptyPropertySource());
+    REQUIRE(source.HasValue());
+    const auto initial = std::make_shared<const SequenceDocument>(SequenceDocument{{}, std::move(source).Value(), {}});
+    SequenceHistory history;
+    std::array edits{SequenceTimelineState{.selectedTrack = 11,
+                                           .outgoing = 4,
+                                           .outgoingFrames = 3,
+                                           .interpolation = CurveInterpolation::CubicBezier,
+                                           .edit = SequenceEdit::SetKey},
+                     SequenceTimelineState{.playhead = 10,
+                                           .selectedTrack = 11,
+                                           .value = 8,
+                                           .incoming = -4,
+                                           .incomingFrames = -3,
+                                           .edit = SequenceEdit::SetKey}};
+    const auto edited = history.Apply(initial, edits);
+    REQUIRE(edited.HasValue());
+    const auto curve = ScalarCurveView::Create(edited.Value()->asset.Data().tracks[1].keys);
+    REQUIRE(curve.HasValue());
+    CHECK(curve.Value().Sample(5).Value().value == 4);
+    edits[0].outgoingFrames = 8;
+    CHECK(history.Apply(edited.Value(), edits).HasError());
+    CHECK(history.Step(edited.Value(), false) == initial);
+}

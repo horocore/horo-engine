@@ -2,6 +2,8 @@
 
 /** @file SequenceTimelineState.h @brief Transient Sequence timeline presentation state. */
 
+#include "Horo/Cinematic/CurveSampling.h"
+
 #include <cstdint>
 
 namespace Horo::Editor {
@@ -37,7 +39,9 @@ namespace Horo::Editor {
         float value{};
         float incoming{};
         float outgoing{};
-        bool cubic{};
+        Cinematic::CurveTime incomingFrames{};
+        Cinematic::CurveTime outgoingFrames{};
+        Cinematic::CurveInterpolation interpolation{Cinematic::CurveInterpolation::Linear};
         bool compact{}; /**< Preview the Compact cook tier's linear authoring limits. */
         bool recording{};
         bool playing{};
