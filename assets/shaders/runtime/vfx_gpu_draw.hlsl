@@ -18,8 +18,47 @@ uint ParticleWord(uint stream, uint slot) {
     return ParticleWords.Load((stream * ParticleLayout.y + slot) * 4u);
 }
 
+// Direct draws admit at most 16 sorted slots. The network never mutates
+// simulation storage. Slot order is stable ID order for the prepared seed.
+uint SortedSlot(uint rank) {
+    float depth[16];
+    uint order[16];
+    float3 forward = cross(CameraUpAndHeight.xyz, CameraRightAndWidth.xyz);
+    [unroll] for (uint lane = 0; lane < 16; ++lane) {
+        order[lane] = lane;
+        depth[lane] = -3.402823466e+38f;
+        if (lane < ParticleLayout.x) {
+            if (ParticleWord(16u, lane) != 0u) {
+                float3 center = float3(asfloat(ParticleWord(0u, lane)), asfloat(ParticleWord(1u, lane)), asfloat(ParticleWord(2u, lane)));
+                depth[lane] = dot(center, forward);
+            }
+        }
+    }
+    [unroll] for (uint width = 2; width <= 16; width <<= 1) {
+        [unroll] for (uint stride = width >> 1; stride > 0; stride >>= 1) {
+            [unroll] for (uint a = 0; a < 16; ++a) {
+                uint b = a ^ stride;
+                if (b > a) {
+                    bool before = depth[a] > depth[b] || (depth[a] == depth[b] && order[a] < order[b]);
+                    if (before != ((a & width) == 0)) {
+                        float tempDepth = depth[a];
+                        depth[a] = depth[b];
+                        depth[b] = tempDepth;
+                        uint tempSlot = order[a];
+                        order[a] = order[b];
+                        order[b] = tempSlot;
+                    }
+                }
+            }
+        }
+    }
+    return order[rank];
+}
+
 VertexOutput VfxGpuVSMain(uint vertex : SV_VertexID, uint slot : SV_InstanceID) {
     VertexOutput output;
+    if (OriginDelta.w != 0 && slot < ParticleLayout.x && slot < 16)
+        slot = SortedSlot(slot);
     if (slot >= ParticleLayout.x || ParticleWord(16u, slot) == 0u) {
         output.position = float4(2, 2, 2, 1);
         output.color = float4(0, 0, 0, 0);

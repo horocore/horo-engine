@@ -149,7 +149,7 @@ namespace Horo::Render::Detail {
             }
         };
 
-        Result<void> Pipelines(VulkanVfxGpuKernel &kernel, const Modules &modules) {
+        Result<void> Pipelines(VulkanVfxGpuKernel &kernel, const Modules &modules, bool supportsSorting) {
             auto &owner = *kernel.owner;
             const VkComputePipelineCreateInfo compute{.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
                                                       .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -170,13 +170,21 @@ namespace Horo::Render::Detail {
                                                                           .module = modules.values[2],
                                                                           .pName = "VfxGpuPSMain"}}};
             DrawState state;
-            for (const auto depth : {false, true}) {
-                auto info = state.Info(kernel.drawLayout, stages, depth);
-                if (const auto made = Check(owner.native.createGraphics(owner.device, VK_NULL_HANDLE, 1, &info, nullptr,
-                                                                        depth ? &kernel.drawDepth : &kernel.drawColor),
-                                            "vkCreateGraphicsPipelines particle");
-                    made.HasError())
-                    return made;
+            for (const auto sorted : {false, true}) {
+                if (sorted && !supportsSorting)
+                    continue;
+                state.attachment.srcColorBlendFactor = sorted ? VK_BLEND_FACTOR_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
+                state.attachment.dstColorBlendFactor = sorted ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
+                state.attachment.dstAlphaBlendFactor = state.attachment.dstColorBlendFactor;
+                for (const auto depth : {false, true}) {
+                    auto &pipeline =
+                        sorted ? (depth ? kernel.sortedDepth : kernel.sortedColor) : (depth ? kernel.drawDepth : kernel.drawColor);
+                    auto info = state.Info(kernel.drawLayout, stages, depth);
+                    if (const auto made = Check(owner.native.createGraphics(owner.device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline),
+                                                "vkCreateGraphicsPipelines particle");
+                        made.HasError())
+                        return made;
+                }
             }
             return Result<void>::Success();
         }
@@ -190,7 +198,7 @@ namespace Horo::Render::Detail {
                 return ready;
             if (auto ready = Layout(kernel, false); ready.HasError())
                 return ready;
-            return Pipelines(kernel, modules);
+            return Pipelines(kernel, modules, programs.draw.manifest.sourceRevision >= 2);
         }
     }  // namespace
 
@@ -201,7 +209,7 @@ namespace Horo::Render::Detail {
     void VulkanVfxGpuKernel::Reset() noexcept {
         if (!owner)
             return;
-        for (auto *pipeline : {&compute, &drawColor, &drawDepth})
+        for (auto *pipeline : {&compute, &drawColor, &drawDepth, &sortedColor, &sortedDepth})
             if (*pipeline) {
                 owner->native.destroyPipeline(owner->device, *pipeline, nullptr);
                 *pipeline = {};

@@ -14,9 +14,12 @@ namespace Horo::Vfx {
                    emitter.scope.Value() == id.scene && emitter.slot == id.emitter.slot && emitter.generation == id.emitter.generation;
         }
 
-        /** @brief Requires real admitted initialization and the implemented additive recipe before ownership can move. */
+        /** @brief Requires real admitted initialization and the exact prepared blend recipe before ownership can move. */
         bool ValidGpuBinding(VfxIdentityScope scene, const VfxGpuEmitterPreparation &binding) noexcept {
-            if (!binding.simulator || binding.blend != Render::VfxParticlePass::Additive)
+            if (!binding.simulator)
+                return false;
+            const auto sorted = binding.simulator->Preparation().descriptor.sortedTransparency;
+            if (binding.blend != (sorted ? Render::VfxParticlePass::Translucent : Render::VfxParticlePass::Additive))
                 return false;
             const auto state = binding.simulator->RenderState();
             return scene == binding.effect.scope && state.active && state.nextTick == 0 && state.preparation.IsLive() &&

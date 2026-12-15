@@ -136,17 +136,17 @@ namespace Horo::Render::Detail {
             return ComputeBindings(reflection, normalized.Value(), kernel);
         }
 
-        MTLRenderPipelineDescriptor *DrawDescriptor(id<MTLFunction> vertex, id<MTLFunction> fragment, const bool depth) {
+        MTLRenderPipelineDescriptor *DrawDescriptor(id<MTLFunction> vertex, id<MTLFunction> fragment, const bool depth, bool sorted) {
             auto *descriptor = [[MTLRenderPipelineDescriptor alloc] init];
             descriptor.vertexFunction = vertex;
             descriptor.fragmentFunction = fragment;
             descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
             auto *color = descriptor.colorAttachments[0];
             color.blendingEnabled = YES;
-            color.sourceRGBBlendFactor = MTLBlendFactorOne;
-            color.destinationRGBBlendFactor = MTLBlendFactorOne;
+            color.sourceRGBBlendFactor = sorted ? MTLBlendFactorSourceAlpha : MTLBlendFactorOne;
+            color.destinationRGBBlendFactor = sorted ? MTLBlendFactorOneMinusSourceAlpha : MTLBlendFactorOne;
             color.sourceAlphaBlendFactor = MTLBlendFactorOne;
-            color.destinationAlphaBlendFactor = MTLBlendFactorOne;
+            color.destinationAlphaBlendFactor = color.destinationRGBBlendFactor;
             if (depth)
                 descriptor.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
             return descriptor;
@@ -194,22 +194,32 @@ namespace Horo::Render::Detail {
                 return Result<void>::Failure(vertex.ErrorValue());
             if (fragment.HasError())
                 return Result<void>::Failure(fragment.ErrorValue());
-            for (const bool depth : {false, true}) {
-                MTLRenderPipelineReflection *reflection = nil;
-                NSError *error = nil;
-                const auto pipeline =
-                    [device newRenderPipelineStateWithDescriptor:DrawDescriptor(vertex.Value().function, fragment.Value().function, depth)
-                                                         options:MTLPipelineOptionArgumentInfo | MTLPipelineOptionBufferTypeInfo
-                                                      reflection:&reflection
-                                                           error:&error];
-                if (!pipeline)
-                    return Result<void>::Failure(MakeError(MetalBackendErrors::ResourceCreationFailed));
-                if (const auto valid = DrawAbi(reflection, normalized.Value(), kernel); valid.HasError())
-                    return valid;
-                if (depth)
-                    kernel.drawDepth = pipeline;
-                else
-                    kernel.drawColor = pipeline;
+            for (const bool sorted : {false, true}) {
+                if (sorted && program.manifest.sourceRevision < 2)
+                    continue;
+                for (const bool depth : {false, true}) {
+                    MTLRenderPipelineReflection *reflection = nil;
+                    NSError *error = nil;
+                    const auto pipeline =
+                        [device newRenderPipelineStateWithDescriptor:DrawDescriptor(vertex.Value().function, fragment.Value().function,
+                                                                                    depth, sorted)
+                                                             options:MTLPipelineOptionArgumentInfo | MTLPipelineOptionBufferTypeInfo
+                                                          reflection:&reflection
+                                                               error:&error];
+                    if (!pipeline)
+                        return Result<void>::Failure(MakeError(MetalBackendErrors::ResourceCreationFailed));
+                    if (const auto valid = DrawAbi(reflection, normalized.Value(), kernel); valid.HasError())
+                        return valid;
+                    if (sorted) {
+                        if (depth)
+                            kernel.sortedDepth = pipeline;
+                        else
+                            kernel.sortedColor = pipeline;
+                    } else if (depth)
+                        kernel.drawDepth = pipeline;
+                    else
+                        kernel.drawColor = pipeline;
+                }
             }
             return PrepareDrawDepthStates(device, kernel);
         }

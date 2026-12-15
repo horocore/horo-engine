@@ -38,7 +38,7 @@ namespace Horo::Vfx {
     };
 
     /** @brief Cold ownership binding. Prepare moves the simulator only after all world admission and allocation succeeds.
-     * @details Only the actual supported additive, unsorted billboard direct-draw recipe is admitted.
+     * @details The blend must match the prepared additive or bounded sorted billboard recipe.
      */
     struct VfxGpuEmitterPreparation final {
         EffectSystemId effect;

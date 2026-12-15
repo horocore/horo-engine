@@ -19,6 +19,7 @@ namespace Horo::Render::Detail {
         std::uint64_t incarnation{};
         __strong id<MTLComputePipelineState> compute{nil};
         __strong id<MTLRenderPipelineState> drawColor{nil}, drawDepth{nil};
+        __strong id<MTLRenderPipelineState> sortedColor{nil}, sortedDepth{nil};
         __strong id<MTLDepthStencilState> depthRead{nil}, depthDisabled{nil};
         std::array<NSUInteger, 5> computeBindings{};
         NSUInteger particlesBinding{}, viewBinding{};

@@ -135,3 +135,29 @@ TEST_CASE("GPU runtime capacity cannot exceed its immutable cook admission", "[v
     CHECK(admission.Descriptor().Data().maximumParticles == 2);
     CHECK(GpuParticleSimulator::Create(admission, input.Info()).HasValue());
 }
+
+TEST_CASE("Sorted GPU billboards require explicit feature admission and a bounded network", "[vfx][gpu-logical]") {
+    Vfx::Tests::GpuSeedFixture input;
+    auto source = input.Source();
+    source.sortMode = ParticleSortMode::ByDistance;
+    auto info = input.Info();
+    info.requiredFeatures = GpuParticleRequiredFeature::SortedTransparency;
+    const auto admission = Vfx::Tests::CookGpuParticleSource(source);
+    auto created = GpuParticleSimulator::Create(admission, info);
+    REQUIRE(created.HasValue());
+    const auto &prepared = created.Value()->Preparation();
+    REQUIRE(prepared.descriptor.sortedTransparency);
+    CHECK(Render::ValidateVfxGpuSimulationPreparation(prepared).HasValue());
+    auto changed = prepared.descriptor;
+    changed.sortedTransparency = false;
+    CHECK_FALSE(Render::SameVfxGpuDescriptor(changed, prepared.descriptor));
+    Render::VfxGpuDrawView view;
+    view.extent = {32, 32};
+    std::array<std::uint32_t, Render::VfxGpuDrawWords::Count> words{};
+    REQUIRE(Render::PackVfxGpuDrawParameters(prepared.descriptor, view, words));
+    CHECK(words[Render::VfxGpuDrawWords::OriginDelta + 3] == std::bit_cast<std::uint32_t>(1.0F));
+    view.cameraUp = view.cameraRight;
+    CHECK_FALSE(Render::PackVfxGpuDrawParameters(prepared.descriptor, view, words));
+    info.resolution.selectedCount = Render::MaximumSortedGpuParticles + 1;
+    Horo::Tests::RequireActionableError(GpuParticleSimulator::Create(admission, info), VfxErrors::GpuSimulationUnsupported);
+}

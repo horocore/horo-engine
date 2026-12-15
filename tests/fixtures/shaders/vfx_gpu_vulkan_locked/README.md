@@ -17,3 +17,8 @@ and trust configuration; see `docs/guides/vfx-gpu-vulkan-offline-cook.md`.
 definition. `HORO_VFX_GPU_COOKED_ROOT` may select another complete family with the
 same pinned identities. The test never cooks at runtime or substitutes CPU
 simulation for native GPU output. Missing fixtures are explicitly skipped.
+
+The revision 1 draw source is preserved here as `vfx_gpu_draw_v1.hlsl` with
+its original SHA-256. It exercises the additive pipeline. Sorted transparency
+requires a new revision 2 cook. Both native owners reject a sorted simulation
+when only the original additive pipelines are present.

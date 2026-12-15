@@ -52,6 +52,10 @@ namespace Horo::Render {
                 return std::isfinite(x);
             }))
                 return false;
+            if (d.sortedTransparency && (!Math::NearlyEqual(Math::Length(v.cameraRight), 1.0F, 0.001F) ||
+                                         !Math::NearlyEqual(Math::Length(v.cameraUp), 1.0F, 0.001F) ||
+                                         !Math::NearlyEqual(Math::Dot(v.cameraRight, v.cameraUp), 0.0F, 0.001F)))
+                return false;
             double matrix{};
             for (const auto x : v.viewProjection.values)
                 matrix = std::max(matrix, std::abs(double{x}));
@@ -112,7 +116,7 @@ namespace Horo::Render {
             words[i] = std::bit_cast<std::uint32_t>(v.viewProjection.values[i]);
         Vector(words, CameraRight, v.cameraRight, static_cast<float>(v.extent.width));
         Vector(words, CameraUp, v.cameraUp, static_cast<float>(v.extent.height));
-        Vector(words, OriginDelta, v.originDelta, 0);
+        Vector(words, OriginDelta, v.originDelta, d.sortedTransparency ? 1.0F : 0.0F);
         words[Layout] = d.layout.capacity;
         words[Layout + 1] = d.layout.streamStrideWords;
         words[Layout + 2] = d.layout.streamCount;

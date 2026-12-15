@@ -17,10 +17,15 @@ namespace Horo::Vfx::GpuParticleDetail {
         /** @brief Rejects unimplemented source behavior instead of silently narrowing a complete emitter. */
         bool SupportedSource(const ParticleSystemDescriptorData &d, const GpuParticleSimulatorCreateInfo &info) noexcept {
             if (info.initialization != GpuParticleInitialization::PreparedParticles ||
-                info.resolution.domain != ResolvedSimulationDomain::GPU || info.requiredFeatures != GpuParticleRequiredFeature::None)
+                info.resolution.domain != ResolvedSimulationDomain::GPU)
                 return false;
-            return d.simulationPreference != SimulationPreference::RequireCPU && MotionSubset(d) &&
-                   d.renderMode == ParticleRenderMode::Billboard && d.sortMode == ParticleSortMode::None;
+            if (d.simulationPreference == SimulationPreference::RequireCPU || !MotionSubset(d) ||
+                d.renderMode != ParticleRenderMode::Billboard)
+                return false;
+            if (d.sortMode == ParticleSortMode::ByDistance)
+                return info.requiredFeatures == GpuParticleRequiredFeature::SortedTransparency &&
+                       info.resolution.selectedCount <= Render::MaximumSortedGpuParticles;
+            return d.sortMode == ParticleSortMode::None && info.requiredFeatures == GpuParticleRequiredFeature::None;
         }
 
         /** @brief Checks seed representation before any source storage is allocated. */
@@ -106,6 +111,7 @@ namespace Horo::Vfx::GpuParticleDetail {
             d.arithmetic.maximumSteps = i.maximumSteps;
             d.arithmetic.maximumDeltaSeconds = i.maximumDeltaSeconds;
             d.readback = admission.Plan().gpuReadback;
+            d.sortedTransparency = source.sortMode == ParticleSortMode::ByDistance;
             return d;
         }
 

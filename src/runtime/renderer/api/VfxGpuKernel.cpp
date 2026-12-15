@@ -70,7 +70,10 @@ namespace Horo::Render {
 
         /** @brief Binds the canonical source identity, revision and portable interface together. */
         bool ManifestMatches(const CookedVfxGpuProgram &p, VfxGpuProgramRole role) {
-            const auto expected = MakeVfxGpuShaderManifest(role, p.target);
+            auto expected = MakeVfxGpuShaderManifest(role, p.target);
+            // Revision 1 remains usable only for additive draws. Native admission checks the requested pipeline.
+            if (role == VfxGpuProgramRole::Draw && p.manifest.sourceRevision == 1)
+                expected.sourceRevision = 1;
             if (p.manifest.sourceIdentity != expected.sourceIdentity || p.manifest.sourceRevision != expected.sourceRevision)
                 return false;
             const auto wanted = ComputeShaderInterfaceCompatibilityId(expected);
@@ -138,7 +141,7 @@ namespace Horo::Render {
         ShaderManifest manifest{.schemaVersion = 1,
                                 .sourceIdentity =
                                     role == Simulation ? "horo/runtime/vfx_simulation.hlsl" : "horo/runtime/vfx_gpu_draw.hlsl",
-                                .sourceRevision = 1};
+                                .sourceRevision = role == Draw ? 2U : 1U};
         if (role == Simulation)
             SimulationInterface(manifest);
         if (role == Draw)

@@ -93,6 +93,9 @@ namespace Horo::Render {
         double maximumSizeMagnitude{};
     };
 
+    /** @brief Upper bound for the direct billboard shader's per-view bitonic sorting network. */
+    inline constexpr std::uint32_t MaximumSortedGpuParticles = 16;
+
     /** @brief Span-free immutable admission metadata retained independently of initialization source buffers. */
     struct VfxGpuSimulationDescriptor final {
         VfxGpuSimulationIdentity identity;
@@ -108,6 +111,7 @@ namespace Horo::Render {
         Sha256Digest initializationDigest;
         VfxGpuArithmeticEnvelope arithmetic;
         VfxGpuReadbackDescriptor readback;
+        bool sortedTransparency{}; /**< Selects the revision 2 alpha pipeline and view-local ordering. */
     };
 
     /** @brief Non-forgeable metadata receipt issued only after real frontend/native resource and kernel admission.

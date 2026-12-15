@@ -54,7 +54,8 @@ namespace Horo::Render::Detail {
         bool KernelMatches(const NativeVfxGpuSimulationPreparation &preparation, const std::shared_ptr<MetalVfxGpuKernel> &kernel,
                            const std::shared_ptr<const MetalVfxGpuOwner> &owner, const std::uint64_t incarnation) noexcept {
             return preparation.id.IsValid() && preparation.resourceLease && kernel && kernel->owner == owner &&
-                   kernel->incarnation == incarnation;
+                   kernel->incarnation == incarnation &&
+                   (!preparation.preparation.descriptor.sortedTransparency || (kernel->sortedDepth && kernel->sortedColor));
         }
 
         /** @brief One issued simulation identifier has one native inventory in this runtime. */

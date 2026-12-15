@@ -50,6 +50,8 @@ namespace Horo::Render::Detail {
         VkPipeline compute{};
         VkPipeline drawColor{};
         VkPipeline drawDepth{};
+        VkPipeline sortedColor{};
+        VkPipeline sortedDepth{};
         VkPipelineLayout computeLayout{};
         VkPipelineLayout drawLayout{};
         VkDescriptorSetLayout computeSet{};

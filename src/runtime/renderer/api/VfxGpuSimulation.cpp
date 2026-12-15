@@ -79,7 +79,8 @@ namespace Horo::Render::VfxGpuDetail {
 
     /** @brief Checks immutable source representation before trusting its semantic metadata. */
     bool SourceShape(const VfxGpuSimulationDescriptor &d) noexcept {
-        return ValidIdentity(d.identity) && d.layout.IsValid() && d.initialParticleCount && d.initialParticleCount <= d.layout.capacity &&
+        return (!d.sortedTransparency || d.layout.capacity <= MaximumSortedGpuParticles) && ValidIdentity(d.identity) &&
+               d.layout.IsValid() && d.initialParticleCount && d.initialParticleCount <= d.layout.capacity &&
                d.forceCount <= Vfx::ParticleSimulationDataLimits::ForceModules;
     }
 
@@ -264,7 +265,8 @@ namespace Horo::Render {
                               descriptor.policyRevision,
                               descriptor.initializationDigest,
                               VfxArithmeticIdentity(descriptor.arithmetic),
-                              VfxReadbackIdentity(descriptor.readback)};
+                              VfxReadbackIdentity(descriptor.readback),
+                              descriptor.sortedTransparency};
         }
 
     }  // namespace
@@ -293,6 +295,8 @@ namespace Horo::Render {
         HashDimensions(hash, p.descriptor);
         HashArithmetic(hash, p.descriptor.arithmetic);
         HashReadback(hash, p.descriptor.readback);
+        if (p.descriptor.sortedTransparency)
+            HashWord(hash, 1U);
         for (const auto word : p.initialWords)
             HashWord(hash, word);
         for (const auto word : p.forceWords)

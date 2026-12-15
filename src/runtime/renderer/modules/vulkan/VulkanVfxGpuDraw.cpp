@@ -70,8 +70,11 @@ namespace Horo::Render::Detail {
                                             .pDepthAttachment = draw.depth.IsValid() ? &depth : nullptr};
             const auto &native = simulation.owner->native;
             native.beginRendering(command, &rendering);
-            native.bindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                draw.depth.IsValid() ? simulation.kernel->drawDepth : simulation.kernel->drawColor);
+            const auto &kernel = *simulation.kernel;
+            const auto pipeline = simulation.descriptor.sortedTransparency
+                                      ? (draw.depth.IsValid() ? kernel.sortedDepth : kernel.sortedColor)
+                                      : (draw.depth.IsValid() ? kernel.drawDepth : kernel.drawColor);
+            native.bindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
             const VkViewport viewport{0, 0, static_cast<float>(draw.view.extent.width), static_cast<float>(draw.view.extent.height), 0, 1};
             const VkRect2D scissor{{0, 0}, {draw.view.extent.width, draw.view.extent.height}};
             native.viewport(command, 0, 1, &viewport);

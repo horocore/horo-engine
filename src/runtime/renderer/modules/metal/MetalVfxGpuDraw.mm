@@ -134,7 +134,10 @@ namespace Horo::Render::Detail {
         scope.encoder = [(__bridge id<MTLCommandBuffer>)nativeCommands renderCommandEncoderWithDescriptor:scope.pass];
         if (!scope.encoder)
             return Result<void>::Failure(MakeError(MetalBackendErrors::CommandSubmissionFailed));
-        [scope.encoder setRenderPipelineState:attachments.depth ? simulation->kernel->drawDepth : simulation->kernel->drawColor];
+        const auto &kernel = *simulation->kernel;
+        const auto pipeline = simulation->descriptor.sortedTransparency ? (attachments.depth ? kernel.sortedDepth : kernel.sortedColor)
+                                                                        : (attachments.depth ? kernel.drawDepth : kernel.drawColor);
+        [scope.encoder setRenderPipelineState:pipeline];
         [scope.encoder setDepthStencilState:attachments.depth ? simulation->kernel->depthRead : simulation->kernel->depthDisabled];
         [scope.encoder setCullMode:MTLCullModeNone];
         [scope.encoder
