@@ -29,6 +29,7 @@ set(suites
     HoroWorldStreamingTests HoroRuntimeSceneCellPayloadTests         # WST-003/005
     HoroCinematicModelTests HoroSequenceReplay HoroCinematicPropertyIntegrationTests HoroCinematicVfxIntegrationTests HoroCameraCutEditorIntegrationTests
     HoroSourceFileOpenServiceTests HoroEditorSequenceDocumentViewTests HoroEditorWorkspaceControllerTests
+    HoroEditorViewportModelTests HoroSceneDocumentTests
     HoroAssetRegistryTests HoroAssetBrowserInteractionSessionTests HoroAssetBrowserViewTests
     HoroEditorLocalizationServiceTests HoroEditorLocalizationIntegrationTests
     HoroCameraCutRuntimeTests HoroCinematicRuntimeTests HoroEditorSequenceTimelineTests # CIN-003/004/005

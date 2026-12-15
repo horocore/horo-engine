@@ -206,6 +206,7 @@ namespace Horo::Editor {
     struct AgentSceneObjectRemoval;
     struct AgentSceneObjectCreation;
     struct AgentSceneLightUpdate;
+    class SceneLightPreviewSet;
     struct EditorBuildCommandEndpoint;
     struct EditorTestCommandEndpoint;
     struct EditorWorkspaceBlackboardState;
@@ -1728,6 +1729,7 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> StageAgentSceneLights(std::span<const AgentSceneLightUpdate> lights,
                                                          std::vector<SceneObjectReplacement> &changes) const;
         void PreviewLightComponent(SceneObjectId object, const Runtime::LightComponent &light);
+        void PreviewLightComponents(const SceneLightPreviewSet &lights);
         void CancelLightComponentPreview();
         void RefreshViewportLightProjection();
         void RefreshSelectionProjection();

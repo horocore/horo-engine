@@ -11,8 +11,11 @@
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserInteractionSession.h"
+#include "editor/screens/workspace/panels/viewport/visualizers/light/ViewportLightPresentation.h"
 #include "editor/screens/workspace/sequence/SequenceWorkspaceDocument.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -46,6 +49,12 @@ namespace {
         command.command = EditorWorkspaceViewCommand::OpenSourceFile;
         command.sourceOpenRequest = SourceOpenRequest{.path = name, .origin = SourceOpenOrigin::AssetActivation};
         return command;
+    }
+
+    float PreviewIntensity(const EditorWorkspaceViewModel &view, SceneObjectId id) {
+        const auto found = std::ranges::find(view.viewportLights, id, &ViewportLightPresentation::object);
+        REQUIRE(found != view.viewportLights.end());
+        return found->light.intensity;
     }
 
     void VerifyNativeFocusHandoff(HoroEditorWorkspaceControllerPolicyTests::FocusedWorkspaceController &controller,
@@ -313,4 +322,51 @@ TEST_CASE("A conflicting sequence does not delay a second draft due on the same 
     const auto disk = SequenceDocument::Open(sessions.back().source->identity, sessions.back().path);
     REQUIRE(disk.HasValue());
     CHECK(disk.Value().asset.Data() == sessions.back().source->asset.Data());
+}
+
+TEST_CASE("Timeline scrubbing previews multiple lights together and restores authored intensities", "[unit][editor][sequence]") {
+    using namespace Horo;
+    using namespace Cinematic;
+    SequenceProject project;
+    HoroEditorWorkspaceControllerPolicyTests::FocusedWorkspaceController controller(project.root);
+    auto data = SequenceDocumentTests::Asset().Data();
+    data.tracks.clear();
+    std::array<SceneObjectId, 2> ids{};
+    std::array<float, 2> original{};
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CreatePrimitive,
+                                   .primitivePayload = Runtime::PrimitiveId{"primitive.object.light_point"}});
+        const auto &light = controller.ViewModel().objects.back();
+        REQUIRE(light.components.light);
+        ids[i] = light.id;
+        original[i] = light.components.light->intensity;
+        const float start = i == 0 ? 4.0F : 15.0F;
+        data.tracks.push_back({.id = {i + 1, 1},
+                               .type = SequenceTrackType::Property,
+                               .keyframeCount = 2,
+                               .keys = {{0, start}, {10, start + 10}},
+                               .binding = {light.id.value, SequenceChannel::LightIntensity}});
+    }
+    std::ranges::reverse(data.tracks);
+    const auto source = SequenceAsset::Create(std::move(data));
+    REQUIRE(source.HasValue());
+    const auto bytes = SerializeSequenceAsset(source.Value());
+    REQUIRE(bytes.HasValue());
+    project.Write("lighting.hsequence", bytes.Value());
+    controller.ProcessCommand(Open("lighting.hsequence"));
+    EditorWorkspaceViewCommandData scrub;
+    scrub.command = EditorWorkspaceViewCommand::UpdateSequenceTimeline;
+    scrub.documentInstance = controller.ViewModel().ActiveDocument();
+    REQUIRE(scrub.documentInstance);
+    scrub.sequenceTimeline = SequenceTimelineState{.playhead = 5};
+    controller.ProcessCommand(scrub);
+    CHECK(PreviewIntensity(controller.ViewModel(), ids[0]) == 9);
+    CHECK(PreviewIntensity(controller.ViewModel(), ids[1]) == 20);
+    scrub.sequenceTimeline->soloTrack = 1;
+    controller.ProcessCommand(scrub);
+    CHECK(PreviewIntensity(controller.ViewModel(), ids[0]) == 9);
+    CHECK(PreviewIntensity(controller.ViewModel(), ids[1]) == original[1]);
+    controller.ProcessCommand({.command = EditorWorkspaceViewCommand::CloseSequenceDocument, .documentInstance = scrub.documentInstance});
+    CHECK(PreviewIntensity(controller.ViewModel(), ids[0]) == original[0]);
+    CHECK(PreviewIntensity(controller.ViewModel(), ids[1]) == original[1]);
 }

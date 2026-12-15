@@ -632,10 +632,15 @@ namespace Horo::Editor {
     }
 
     void EditorWorkspaceController::PreviewLightComponent(const SceneObjectId object, const Runtime::LightComponent &light) {
-        if (const std::optional<ResolvedSceneObjectEditorState> editorState =
-                ResolveSceneObjectEditorState(SceneState().document.Objects(), object);
-            !editorState.has_value() || editorState->effectivelyLocked)
-            return;
+        PreviewLightComponents(SceneLightPreviewSet{SceneObjectLightPreview{object, light}});
+    }
+
+    void EditorWorkspaceController::PreviewLightComponents(const SceneLightPreviewSet &preview) {
+        for (const auto &item : preview.Values()) {
+            const auto state = ResolveSceneObjectEditorState(SceneState().document.Objects(), item.object);
+            if (!state || state->effectivelyLocked)
+                return;
+        }
         if (SceneState().agentReview)
             CancelObjectTransformPreview();
         auto &viewportScene = m_viewportPublication->scene;
@@ -643,15 +648,14 @@ namespace Horo::Editor {
         if (!active || viewportScene.runtimeSceneId != active->RuntimeId())
             return;
 
-        const SceneObjectLightPreview preview{object, light};
-        const std::optional<SceneObjectLightPreview> previousPreview = m_viewport.Current().lightPreview;
-        if (Result<void> applied = ApplyEditorViewportLightPreview(*active, &preview, viewportScene); applied.HasError()) {
+        const auto previousPreview = m_viewport.Current().lightPreview;
+        if (Result<void> applied = ApplyEditorViewportLightPreviews(*active, &preview, viewportScene); applied.HasError()) {
             LOG_ERROR("editor.viewport", "Light preview failed: %s", applied.ErrorValue().message.c_str());
             return;
         }
-        if (Result<void> committed = m_viewport.SetLightPreview(preview); committed.HasError()) {
-            const SceneObjectLightPreview *previous = previousPreview.has_value() ? &*previousPreview : nullptr;
-            if (const Result<void> restored = ApplyEditorViewportLightPreview(*active, previous, viewportScene); restored.HasError())
+        if (Result<void> committed = m_viewport.SetLightPreviews(preview); committed.HasError()) {
+            const auto *previous = previousPreview.has_value() ? &*previousPreview : nullptr;
+            if (const Result<void> restored = ApplyEditorViewportLightPreviews(*active, previous, viewportScene); restored.HasError())
                 LOG_ERROR("editor.viewport", "Light preview rollback failed: %s", restored.ErrorValue().message.c_str());
             LOG_ERROR("editor.viewport", "Light preview state failed: %s", committed.ErrorValue().message.c_str());
         }

@@ -102,8 +102,9 @@ The loader must fail when the byte budget is one byte short and succeed
 at the exact combined envelope size. The harness compares both transcripts and the expected pose
 at every frame, including reverse seeks. This covers the headless target.
 
-- Editor preview (#1736) supports one simultaneous intensity override through
-  the viewport's single light preview slot. Solo a light lane to isolate it.
+- Editor preview (#1736) applies light intensity tracks as one set keyed by
+  object identity. Solo isolates one lane and closing the document restores
+  the authored values. Duplicate and missing light targets reject the set.
 - Cinematic tools (#1735) capture the built-in channels above. Custom scalar
   inspectors must supply their resolved binding to `RecordScalar`.
 - Editor persistence (#1738) updates the tracked source on autosave. The

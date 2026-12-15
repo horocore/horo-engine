@@ -208,6 +208,12 @@ namespace {
         SceneObjectLightPreview invalid = preview;
         invalid.light.intensity = -1.0F;
         REQUIRE((viewport.SetLightPreview(invalid).HasError()));
+        const SceneLightPreviewSet duplicate{std::vector{preview, preview}};
+        REQUIRE(viewport.SetLightPreviews(duplicate).HasError());
+        invalid.object = SceneObjectId{44};
+        const SceneLightPreviewSet partial{std::vector{preview, invalid}};
+        REQUIRE(viewport.SetLightPreviews(partial).HasError());
+        CHECK_FALSE(viewport.Current().lightPreview);
         REQUIRE((viewport.Current().revision == ViewportRevision{2}));
         static_cast<void>(subscription);
     }

@@ -4,6 +4,7 @@
 #include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/Platform.h"
 #include "SequenceWorkspaceDocument.h"
+#include "editor/core/project_model/SceneObjectLightPreview.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
@@ -40,7 +41,7 @@ namespace Horo::Editor {
 
         struct ScenePreview {
             std::vector<SceneObjectTransformUpdate> transforms;
-            std::optional<std::pair<SceneObjectId, Runtime::LightComponent>> light;
+            std::vector<SceneObjectLightPreview> lights;
         };
 
         /** @brief Resolve only bound objects against their unmodified scene values. */
@@ -64,11 +65,11 @@ namespace Horo::Editor {
                 if (sample.Value().local)
                     preview.transforms.push_back({object->id, *sample.Value().local});
                 if (sample.Value().lightIntensity) {
-                    if (!object->components.light || preview.light)
+                    if (!object->components.light)
                         return std::nullopt;
                     auto light = *object->components.light;
                     light.intensity = *sample.Value().lightIntensity;
-                    preview.light.emplace(object->id, light);
+                    preview.lights.push_back({object->id, light});
                 }
             }
             return preview;
@@ -250,14 +251,14 @@ namespace Horo::Editor {
             static_cast<void>(m_workspacePanelHost->SetDocumentDirty(*cmd.documentInstance, found->history.Dirty()));
             UpdateTimelineCamera(*found, previous, cmd.sequenceTimeline->edit == SequenceEdit::ToggleCamera);
             if (!found->timeline.recording && !m_viewModel->SceneReview()) {
-                const auto preview = SampleScene(*found, *m_viewModel);
+                auto preview = SampleScene(*found, *m_viewModel);
                 if (!preview)
                     m_viewModel->contentBrowserOperationError = "workspace.sequence.invalid";
                 else {
                     if (!preview->transforms.empty())
                         PreviewObjectTransforms(preview->transforms);
-                    if (preview->light)
-                        this->PreviewLightComponent(preview->light->first, preview->light->second);
+                    if (!preview->lights.empty())
+                        PreviewLightComponents(SceneLightPreviewSet{std::move(preview->lights)});
                 }
             }
         }
