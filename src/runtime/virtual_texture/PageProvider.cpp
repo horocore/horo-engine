@@ -301,8 +301,7 @@ namespace Horo::VirtualTexture {
         const auto state = AcquireState();
         if (!state || !expected.operation || expected != result.request)
             return false;
-        const auto owner = expected.generation.owner_.lock();
-        return owner == state && result.bytes.size() == state->generation->encoding.PageBytes() &&
+        return expected.generation.SharesOwner(state) && result.bytes.size() == state->generation->encoding.PageBytes() &&
                result.bytes.size() <= expected.maximumResultBytes && !state->closed.load();
     }
 
@@ -336,7 +335,7 @@ namespace Horo::VirtualTexture {
         if (cancellation.IsCancellationRequested())
             return Return::Failure(MakeError(ExtractionCancelled));
         const auto &generation = *state->generation;
-        if (!request.operation || request.generation.owner_.lock() != state)
+        if (!request.operation || !request.generation.SharesOwner(state))
             return Return::Failure(MakeError(ImportErrors::Stale, "Check the operation ID and live provider identity."));
         if (generation.encoding.PageBytes() > request.maximumResultBytes)
             return Return::Failure(MakeError(ImportErrors::Capacity));

@@ -37,12 +37,16 @@ namespace Horo::VirtualTexture {
 
         /** @brief Includes the original ownership identity even after its last page lease expires. */
         [[nodiscard]] bool operator==(const PageGenerationId &other) const noexcept {
-            return asset_ == other.asset_ && manifest_ == other.manifest_ && !owner_.owner_before(other.owner_) &&
-                   !other.owner_.owner_before(owner_);
+            return asset_ == other.asset_ && manifest_ == other.manifest_ && SharesOwner(other.owner_);
         }
 
     private:
         friend class PageProvider;
+
+        /** @brief Compares ownership without acquiring another generation lease. */
+        template <typename Owner> [[nodiscard]] bool SharesOwner(const Owner &other) const noexcept {
+            return !owner_.owner_before(other) && !other.owner_before(owner_);
+        }
 
         PageGenerationId(Assets::AssetId asset, Sha256Digest manifest, const std::shared_ptr<const void> &owner) noexcept
             : asset_(asset), manifest_(manifest), owner_(owner) {}
