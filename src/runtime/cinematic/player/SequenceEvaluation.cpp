@@ -413,6 +413,31 @@ namespace Horo::Cinematic {
         return Result<std::size_t>::Success(unordered.size());
     }
 
+    /** @copydoc SequencePropertyBinding::Create */
+    Result<SequencePropertyBinding> SequencePropertyBinding::Create(const SequenceTrackSchema &track, void *target,
+                                                                    SequenceTrackApplyFunction apply) {
+        if (!track.id.IsValid() || track.type != SequenceTrackType::Property || track.keys.size() != track.keyframeCount ||
+            track.keys.empty() || track.keys.front().time < 0 || !target || !apply)
+            return Failed<SequencePropertyBinding>(SequenceEvaluationErrors::Malformed);
+        const auto curve = ScalarCurveView::Create(track.keys);
+        if (curve.HasError())
+            return Result<SequencePropertyBinding>::Failure(curve.ErrorValue());
+        return Result<SequencePropertyBinding>::Success(SequencePropertyBinding(track.id, curve.Value(), target, apply));
+    }
+
+    /** @copydoc SequencePropertyBinding::Descriptor */
+    SequenceFrameTrackDescriptor SequencePropertyBinding::Descriptor() & noexcept {
+        return {track_, SequenceApplyStage::Property, this, [](const void *context, SequenceTime time) {
+            const auto sample = static_cast<const SequencePropertyBinding *>(context)->curve_.Sample(time);
+            if (sample.HasError())
+                return Result<float>::Failure(sample.ErrorValue());
+            return Result<float>::Success(sample.Value().value);
+        }, [](void *context, float value) noexcept {
+            const auto &binding = *static_cast<const SequencePropertyBinding *>(context);
+            binding.apply_(binding.target_, value);
+        }};
+    }
+
     /** @copydoc SequenceFrameEvaluationPlan::Create */
     Result<SequenceFrameEvaluationPlan> SequenceFrameEvaluationPlan::Create(const SequenceTime duration, const SequenceLoopMode loopMode,
                                                                             const std::size_t maximumLoopCrossings,
