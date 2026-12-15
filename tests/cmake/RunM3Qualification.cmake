@@ -8,11 +8,15 @@ endif()
 # Keep ownership with the existing binaries. Several issues exercise different cases in one suite.
 set(suites
     HoroBackendOperationRegistryTests HoroBackendServiceRegistryTests # EXT-002
+    HoroRenderBackendRegistryTests HoroShaderHotReloadHostTests
     HoroShaderHotReloadServiceTests HoroDirectionalShadowTests       # RND-011.8, RND-012.6
     HoroAnimationApiTests HoroSceneAnimationRuntimeTests HoroSceneAnimationRuntimeBindingTests # ANI-004.5
+    HoroAudioMixerTests
     HoroAudioApiTests HoroAudioPlaybackTests HoroAudioVoiceRenderTests HoroAudioEditorPreviewTests HoroAudioCommandTests HoroMixerDocumentTests    # AUD-001, AUD-009.4
     HoroRuntimeUiDocumentTests HoroRuntimeUiElementTreeTests         # RUI-001
     HoroPhysicsTests HoroPhysicsStateCodecTests HoroPhysicsStateWorldTests # PHY-001, PHY-007.3, CHR-001/002/007.6/007.7
+    HoroPhysicsStateHostLifecycleTests HoroPhysicsStateNativeTests
+    HoroCharacterInputTests HoroCharacterSceneProductTests HoroCharacterSetupJourneyTests HoroSceneSourceTests
     HoroPrefabTests HoroPrefabSceneExpansionTests                     # PFB-001/002/003.9/008.3
     HoroPrefabTemplateCookGenerationTests HoroPrefabSceneCookHostTests # PFB-007.4
     HoroPrefabMetricsTests HoroPrefabReferenceCorpusTests HoroPrefabParserFuzzTests # PFB-008.2/5/6
@@ -21,12 +25,14 @@ set(suites
     HoroNavigationDataQualificationTests HoroNavigationBakeServiceTests HoroNavigationRuntimeQualificationTests # NAV-002/003/004
     HoroAIFoundationQualificationTests                                # GAI-001
     HoroRuntimeSaveOperationTests HoroRuntimeSaveStorageQualificationTests HoroRuntimeSaveTelemetryTests # SAV-001/003/007.11
+    HoroNavigationCharacterAdapterTests HoroWorldStreamingPreviewTests
     HoroWorldStreamingTests HoroRuntimeSceneCellPayloadTests         # WST-003/005
     HoroCinematicModelTests HoroSequenceReplay HoroCinematicPropertyIntegrationTests HoroCinematicVfxIntegrationTests HoroCameraCutEditorIntegrationTests
     HoroSourceFileOpenServiceTests HoroEditorSequenceDocumentViewTests HoroEditorWorkspaceControllerTests
     HoroAssetRegistryTests HoroAssetBrowserInteractionSessionTests HoroAssetBrowserViewTests
     HoroEditorLocalizationServiceTests HoroEditorLocalizationIntegrationTests
     HoroCameraCutRuntimeTests HoroCinematicRuntimeTests HoroEditorSequenceTimelineTests # CIN-003/004/005
+    HoroVfxGpuReflectionTests
     HoroVfxApiTests HoroGpuParticleSimulatorTests HoroVfxGpuGraphTests HoroVfxGpuSimulationTests HoroVfxRenderExtractionTests HoroVfxRenderFrontendIntegrationTests # VFX-003/004/004.3
     HoroTerrainSculptProducerTests                                   # TRF-006.3
 )
