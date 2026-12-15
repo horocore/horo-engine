@@ -256,9 +256,7 @@ namespace VulkanVfxGpuSmoke {
         /** @brief Prepares real Vulkan execution exclusively from the validated asset's authored observation policy. */
         void Prepare(bool observe = true, bool photosensitiveFlash = false) {
             auto &frontend = *owner_.frontend;
-            const auto bytes = count_ * VfxGpuObservationWords::Bytes;
-            if (observe)
-                Value(frontend.PrepareVfxGpuReadbackStorage({bytes, bytes, bytes, 16, 1}, {1, bytes, 16}, 1024U * 1024U, 5s));
+            const auto policy = observe ? PrepareObservation() : VfxGpuReadbackDescriptor{};
             auto seed = Cpu(forces_, count_);
             Value(seed.Advance({.deltaSeconds = 0, .burstCount = count_, .tick = 0}));
             const auto view = Value(seed.Extract());
@@ -280,11 +278,7 @@ namespace VulkanVfxGpuSmoke {
             info.maximumPendingSteps = 2;
             info.maximumSteps = 128;
             info.maximumDeltaSeconds = Delta;
-            const VfxGpuReadbackDescriptor
-                policy{true, 1,      VfxGpuReadbackPurpose::DiagnosticsCapture, VfxGpuReadbackRequirement::RequiredForVisualEffect,
-                       1,    count_, count_ * VfxGpuObservationWords::Bytes,    1};
-            const auto source =
-                Source(SimulationPreference::RequireGPU, observe ? policy : VfxGpuReadbackDescriptor{}, count_, photosensitiveFlash);
+            const auto source = Source(SimulationPreference::RequireGPU, policy, count_, photosensitiveFlash);
             const auto admission = CookAdmission(source);
             auto logical = Value(GpuParticleSimulator::Create(admission, info));
             CheckReadbackPolicy(logical->Preparation().descriptor.readback, source.Data().gpuReadback);
@@ -525,6 +519,19 @@ namespace VulkanVfxGpuSmoke {
         }
 
     private:
+        /** @brief Reserve storage and declare the same checked byte count in the authored observation policy. */
+        VfxGpuReadbackDescriptor PrepareObservation() {
+            REQUIRE(count_ <= std::numeric_limits<std::uint32_t>::max() / VfxGpuObservationWords::Bytes);
+            const auto bytes = static_cast<std::uint32_t>(count_ * VfxGpuObservationWords::Bytes);
+            Value(owner_.frontend->PrepareVfxGpuReadbackStorage({bytes, bytes, bytes, 16, 1}, {1, bytes, 16}, 1024U * 1024U, 5s));
+            return {.enabled = true,
+                    .purpose = VfxGpuReadbackPurpose::DiagnosticsCapture,
+                    .requirement = VfxGpuReadbackRequirement::RequiredForVisualEffect,
+                    .maximumRecords = count_,
+                    .maximumBytesPerResult = bytes,
+                    .maximumPendingResults = 1};
+        }
+
         NativeOwner &owner_;
         CookedVfxGpuPrograms family_;
         std::span<const CpuParticleForceModule> forces_;
