@@ -75,7 +75,12 @@ On Linux x86-64, run `tests/cmake/RunM3Qualification.cmake` from the configured
 build directory. The controller tests exercise real viewport and inspector
 commands, dirty projections and file replacement. Camera integration tests
 edit and mount an archive in memory and compare seeks with editor preview.
-The package tests use a runtime service in the test process.
+The separate `HoroSequenceReplay` test starts an author process that creates
+the asset, records a transform channel and light intensity, samples five
+frames, saves the source and cooks `assets.horo`. After the author exits,
+a runtime-only executable reads the package from a separate working
+directory. The harness compares both transcripts and the expected pose
+at every frame, including reverse seeks. This covers the headless target.
 
 - Editor preview (#1736) supports one simultaneous intensity override through
   the viewport's single light preview slot. Solo a light lane to isolate it.

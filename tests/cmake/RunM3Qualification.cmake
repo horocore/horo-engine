@@ -22,7 +22,7 @@ set(suites
     HoroAIFoundationQualificationTests                                # GAI-001
     HoroRuntimeSaveOperationTests HoroRuntimeSaveStorageQualificationTests HoroRuntimeSaveTelemetryTests # SAV-001/003/007.11
     HoroWorldStreamingTests HoroRuntimeSceneCellPayloadTests         # WST-003/005
-    HoroCinematicModelTests HoroCinematicPropertyIntegrationTests HoroCinematicVfxIntegrationTests HoroCameraCutEditorIntegrationTests
+    HoroCinematicModelTests HoroSequenceReplay HoroCinematicPropertyIntegrationTests HoroCinematicVfxIntegrationTests HoroCameraCutEditorIntegrationTests
     HoroSourceFileOpenServiceTests HoroEditorSequenceDocumentViewTests HoroEditorWorkspaceControllerTests
     HoroEditorLocalizationServiceTests HoroEditorLocalizationIntegrationTests
     HoroCameraCutRuntimeTests HoroCinematicRuntimeTests HoroEditorSequenceTimelineTests # CIN-003/004/005

@@ -3814,6 +3814,17 @@ if (HORO_BUILD_EDITOR_GUI)
     else()
         add_dependencies(HoroEditorWorkspaceControllerTests HoroTestGameModule HoroTestAiGameModule)
     endif()
+    add_executable(HoroSequenceAuthor integration/cinematic/SequenceAuthor.cpp)
+    target_link_libraries(HoroSequenceAuthor PRIVATE HoroEngine::CinematicPackage HoroEngine::CinematicModel
+        HoroEngine::EditorSourceDocuments HoroEngine::EditorWorkspaceLayout HoroEngine::PlatformFileStorage)
+    add_executable(HoroSequenceReplay integration/cinematic/SequencePlayer.cpp)
+    target_link_libraries(HoroSequenceReplay PRIVATE HoroEngine::CinematicPackage HoroEngine::CinematicModel)
+    add_dependencies(HoroSequenceReplay HoroSequenceAuthor)
+    add_test(NAME HoroSequenceReplay COMMAND "${CMAKE_COMMAND}"
+        "-DAUTHOR=$<TARGET_FILE:HoroSequenceAuthor>" "-DPLAYER=$<TARGET_FILE:HoroSequenceReplay>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunSequenceReplay.cmake")
+    set_tests_properties(HoroSequenceReplay PROPERTIES LABELS "integration;cinematic;headless" TIMEOUT 30)
+
     add_executable(HoroCameraCutEditorIntegrationTests unit/runtime/cinematic/CameraCutEditorIntegrationTests.cpp)
     target_compile_features(HoroCameraCutEditorIntegrationTests PRIVATE cxx_std_20)
     target_include_directories(HoroCameraCutEditorIntegrationTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
