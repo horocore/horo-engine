@@ -400,3 +400,40 @@ namespace Horo::Cinematic {
         CHECK(CinematicErrors::SequenceReferenceCycle.code.Value() == "cinematic.sequence_reference.cycle");
     }
 }  // namespace Horo::Cinematic
+
+namespace Horo::Cinematic {
+    TEST_CASE("Sequence graph cook derives actual depths and rejects back edges before publication", "[cinematic][cook]") {
+        auto nested = [](char id, char child) {
+            auto data = ValidData();
+            data.asset = Asset(id);
+            auto track = Track(2, SequenceTrackType::SubSequence);
+            track.references.push_back({Asset(child), SequenceReferenceKind::SubSequence});
+            data.tracks.push_back(track);
+            return ValidAsset(data);
+        };
+        auto root = nested('1', '2');
+        auto leaf = ValidData();
+        leaf.asset = Asset('3');
+        const std::array children{nested('2', '3'), ValidAsset(leaf)};
+        const auto plan = BuildSequenceGraphCookPlan(root, SequenceCookTier::Standard, children);
+        REQUIRE(plan.HasValue());
+        CHECK(plan.Value().rootInclusiveNestingDepth == 3);
+        RequireError(BuildSequenceGraphCookPlan(root, SequenceCookTier::Compact, children), CinematicErrors::SequenceCookTierExceeded);
+        RequireError(BuildSequenceGraphCookPlan(root, SequenceCookTier::Large, {}), CinematicErrors::SequenceReferenceMissing);
+        const std::array cycle{nested('2', '1')};
+        RequireError(BuildSequenceGraphCookPlan(root, SequenceCookTier::Large, cycle), CinematicErrors::SequenceReferenceCycle);
+    }
+
+    TEST_CASE("Nested frame mapping is independent of seek direction and supports rational speeds", "[cinematic][sequence]") {
+        SubSequenceWindow window{10, 5, 11, {3, 2}, true};
+        CHECK(window.Sample(14).Value() == 10);
+        CHECK(window.Sample(10).Value() == 0);
+        CHECK(window.Sample(12).Value() == 5);
+        CHECK(window.Sample(9).HasError());
+        CHECK(window.Sample(15).HasError());
+        window.syncToParent = false;
+        CHECK(window.Sample(12).Value() == 3);
+        window.speed.denominator = 0;
+        CHECK(window.Sample(12).HasError());
+    }
+}  // namespace Horo::Cinematic

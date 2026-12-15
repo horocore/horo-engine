@@ -1289,11 +1289,11 @@ horo_configure_target_header_boundary(HoroFractureDocument PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroCinematicSequenceAsset PUBLIC_HEADERS
     Horo/Cinematic/CinematicErrors.h
     Horo/Cinematic/CinematicIdentity.h
+    Horo/Cinematic/CinematicTime.h
+    Horo/Cinematic/CurveSampling.h
     Horo/Cinematic/SequenceAsset.h
 )
 horo_configure_target_header_boundary(HoroCinematicModel PUBLIC_HEADERS
-    Horo/Cinematic/CinematicTime.h
-    Horo/Cinematic/CurveSampling.h
     Horo/Cinematic/EventTrack.h
     Horo/Cinematic/EventTrackErrors.h
     Horo/Cinematic/PropertyTrack.h

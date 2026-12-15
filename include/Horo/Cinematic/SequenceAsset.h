@@ -7,6 +7,7 @@
 
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Cinematic/CinematicIdentity.h"
+#include "Horo/Cinematic/CurveSampling.h"
 #include "Horo/Foundation/Result.h"
 
 #include <compare>
@@ -120,12 +121,13 @@ namespace Horo::Cinematic {
         constexpr auto operator<=>(const SequenceAssetReference &) const noexcept = default;
     };
 
-    /** @brief Bounded track metadata required before curve payload delivery in CIN-001.4. */
+    /** @brief Bounded track metadata with optional frame-indexed scalar property data. */
     struct SequenceTrackSchema final {
         TrackId id;
         SequenceTrackType type{SequenceTrackType::Transform};
         std::uint32_t keyframeCount{};
         std::vector<SequenceAssetReference> references;
+        std::vector<ScalarCurveKey> keys; /**< Empty for metadata-only tracks. Times are zero-based source frames. */
         bool operator==(const SequenceTrackSchema &) const = default;
     };
 
@@ -168,6 +170,11 @@ namespace Horo::Cinematic {
      * @return Immutable asset or a typed malformed, duplicate, version, or limit error.
      */
     [[nodiscard]] Result<SequenceAsset> ParseSequenceAsset(std::string_view source, const SequenceSchemaLimits &limits = {});
+
+    /** @brief Encode a validated sequence in deterministic source order.
+     * @param asset Immutable admitted source.
+     * @return UTF-8 JSON or a typed encoding or size error. */
+    [[nodiscard]] Result<std::string> SerializeSequenceAsset(const SequenceAsset &asset);
 
     /** @brief Provider-neutral sequence cook tier. */
     enum class SequenceCookTier : std::uint8_t {
@@ -250,4 +257,24 @@ namespace Horo::Cinematic {
      */
     [[nodiscard]] Result<SequenceCookPlan> BuildSequenceCookPlan(const SequenceAsset &asset, const SequenceCookProfile &profile,
                                                                  std::span<const SequenceResolvedReference> references);
+
+    /** @brief Validate a captured sequence dependency graph and derive nesting depths before publication.
+     * @param root Source to cook. @param tier Active capability profile.
+     * @param children Immutable child sources. @param media Resolved non-sequence references.
+     * @return Root plan or a typed missing, cyclic, incompatible or over-budget dependency. */
+    [[nodiscard]] Result<SequenceCookPlan> BuildSequenceGraphCookPlan(const SequenceAsset &root, SequenceCookTier tier,
+                                                                      std::span<const SequenceAsset> children,
+                                                                      std::span<const SequenceResolvedReference> media = {});
+
+    /** @brief Closed frame interval mapping for random-access nested playback. */
+    struct SubSequenceWindow final {
+        std::uint64_t firstFrame{};
+        std::uint32_t duration{};
+        std::uint32_t childDuration{};
+        SequenceFrameRate speed{1, 1}; /**< Positive playback multiplier when syncToParent is false. */
+        bool syncToParent{};
+        /** @brief Map a parent frame without retaining a playback cursor.
+         * @param parentFrame Frame inside this window. @return Child frame or typed range error. */
+        [[nodiscard]] Result<std::uint32_t> Sample(std::uint64_t parentFrame) const;
+    };
 }  // namespace Horo::Cinematic

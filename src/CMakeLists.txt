@@ -1589,7 +1589,6 @@ target_compile_features(HoroFractureDocument PUBLIC cxx_std_20)
 target_link_libraries(HoroFractureDocument PUBLIC HoroEngine::DestructionApi)
 
 add_library(HoroCinematicModel STATIC
-        runtime/cinematic/model/CurveSampling.cpp
         runtime/cinematic/model/EventTrack.cpp
         runtime/cinematic/model/EventTrackErrors.cpp
         runtime/cinematic/model/PropertyTrack.cpp

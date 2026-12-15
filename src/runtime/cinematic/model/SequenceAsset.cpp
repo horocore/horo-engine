@@ -138,10 +138,41 @@ namespace Horo::Cinematic {
             return Result<SequenceAssetReference>::Success({std::move(asset).Value(), kind.Value()});
         }
 
+        bool DecodeTangent(const Json &value, CurveTangent &out) {
+            if (!HasAllowedFields(value, {"frames", "value"}) || !value.at("frames").is_number_integer() || !value.at("value").is_number())
+                return false;
+            const auto &frames = value.at("frames");
+            if (frames.is_number_unsigned() && frames.get<std::uint64_t>() > std::numeric_limits<CurveTime>::max())
+                return false;
+            out = {frames.get<CurveTime>(), value.at("value").get<float>()};
+            return true;
+        }
+
+        Result<void> DecodeCurve(const Json &keys, SequenceTrackSchema &track, const SequenceSchemaLimits &limits) {
+            if (!keys.is_array() || keys.empty() || keys.size() != track.keyframeCount || keys.size() > limits.maximumKeysPerTrack)
+                return Failed<void>(CinematicErrors::CurveMalformed, "Invalid property key count.");
+            track.keys.reserve(keys.size());
+            for (const auto &encoded : keys) {
+                ScalarCurveKey key;
+                if (!HasAllowedFields(encoded, {"frame", "value", "interpolation", "in", "out"}) || !encoded.at("value").is_number() ||
+                    !DecodeTangent(encoded.at("in"), key.tangentIn) || !DecodeTangent(encoded.at("out"), key.tangentOut))
+                    return Failed<void>(CinematicErrors::CurveMalformed, "Invalid property key.");
+                auto frame = ReadUnsigned<CurveTime>(encoded.at("frame"), "frame");
+                auto mode = ReadUnsigned<std::uint8_t>(encoded.at("interpolation"), "interpolation");
+                if (frame.HasError() || mode.HasError())
+                    return Failed<void>(CinematicErrors::CurveMalformed, "Invalid frame or interpolation.");
+                key.time = frame.Value();
+                key.value = encoded.at("value").get<float>();
+                key.interpolation = static_cast<CurveInterpolation>(mode.Value());
+                track.keys.push_back(key);
+            }
+            return Result<void>::Success();
+        }
+
         [[nodiscard]] Result<SequenceTrackSchema> DecodeTrack(const Json &value, const SequenceSchemaLimits &limits,
                                                               std::size_t &referenceCount) {
             using enum SequenceTrackType;
-            if (!HasAllowedFields(value, {"id", "type", "keyframeCount", "references"}) || !value.at("references").is_array())
+            if (!HasAllowedFields(value, {"id", "type", "keyframeCount", "references"}, {"keys"}) || !value.at("references").is_array())
                 return Failed<SequenceTrackSchema>(CinematicErrors::SequenceSchemaMalformed, "track has an invalid shape.");
             constexpr std::array types{std::pair{"transform"sv, Transform}, std::pair{"property"sv, Property},
                                        std::pair{"cameraCut"sv, CameraCut}, std::pair{"event"sv, Event},
@@ -157,6 +188,11 @@ namespace Horo::Cinematic {
                                                    "Sequence dependency count exceeds the parser limit.");
 
             SequenceTrackSchema track{std::move(identity).Value(), type.Value(), keys.Value(), {}};
+            if (value.contains("keys")) {
+                auto curve = DecodeCurve(value.at("keys"), track, limits);
+                if (curve.HasError())
+                    return Result<SequenceTrackSchema>::Failure(curve.ErrorValue());
+            }
             track.references.reserve(encodedReferences.size());
             for (const Json &encoded : encodedReferences) {
                 auto reference = DecodeReference(encoded);
@@ -333,7 +369,17 @@ namespace Horo::Cinematic {
             for (std::size_t index = 0; index < tracks.size(); ++index) {
                 if (auto validated = ValidateTrack(tracks, index, limits, referenceCount); validated.HasError())
                     return validated;
-                referenceCount += tracks[index].references.size();
+                const auto &track = tracks[index];
+                if (!track.keys.empty()) {
+                    if (track.type != SequenceTrackType::Property || track.keys.size() != track.keyframeCount ||
+                        track.keys.front().time < 0 || static_cast<std::uint64_t>(track.keys.back().time) >= data.durationFrames)
+                        return Failed<void>(CinematicErrors::CurveMalformed,
+                                            "Property keys must match the declared count and frame range.");
+                    const auto curve = ScalarCurveView::Create(track.keys);
+                    if (curve.HasError())
+                        return Result<void>::Failure(curve.ErrorValue());
+                }
+                referenceCount += track.references.size();
             }
             return Result<void>::Success();
         }

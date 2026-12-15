@@ -146,3 +146,82 @@ namespace Horo::Cinematic {
         return Result<SequenceCookPlan>::Success(plan);
     }
 }  // namespace Horo::Cinematic
+
+namespace Horo::Cinematic {
+    namespace {
+        struct SequenceGraph {
+            SequenceCookProfile profile;
+            std::span<const SequenceAsset> children;
+            std::vector<SequenceResolvedReference> resolved;
+            std::vector<bool> visiting;
+            std::size_t edges{};
+
+            Result<SequenceCookPlan> Visit(const SequenceAsset &asset, std::uint32_t depth) {
+                using Return = Result<SequenceCookPlan>;
+                if (depth > profile.limits.maximumNestingDepth)
+                    return Failed<SequenceCookPlan>(CinematicErrors::SequenceCookTierExceeded, "Sub-sequence depth exceeded.");
+                for (const auto &track : asset.Data().tracks) {
+                    for (const auto &dependency : track.references) {
+                        if (++edges > SequenceSchemaHardLimits::References)
+                            return Failed<SequenceCookPlan>(CinematicErrors::SequenceSchemaLimitExceeded,
+                                                            "Sequence graph edge limit exceeded.");
+                        if (dependency.kind != SequenceReferenceKind::SubSequence)
+                            continue;
+                        const auto found = std::ranges::find(resolved, dependency.asset, &SequenceResolvedReference::asset);
+                        const auto index = static_cast<std::size_t>(found - resolved.begin());
+                        if (index >= children.size() + 1)
+                            return Failed<SequenceCookPlan>(CinematicErrors::SequenceReferenceMissing, dependency.asset.ToString());
+                        if (visiting[index])
+                            return Failed<SequenceCookPlan>(CinematicErrors::SequenceReferenceCycle,
+                                                            std::format("Track {} re-enters sequence {}.", track.id.stableValue,
+                                                                        dependency.asset.ToString()));
+                        if (found->rootInclusiveNestingDepth != 0)
+                            continue;
+                        visiting[index] = true;
+                        auto child = Visit(children[index - 1], depth + 1);
+                        if (child.HasError())
+                            return Return::Failure(child.ErrorValue());
+                        visiting[index] = false;
+                        found->rootInclusiveNestingDepth = child.Value().rootInclusiveNestingDepth;
+                    }
+                }
+                return BuildSequenceCookPlan(asset, profile, resolved);
+            }
+        };
+    }  // namespace
+
+    /** @copydoc BuildSequenceGraphCookPlan */
+    Result<SequenceCookPlan> BuildSequenceGraphCookPlan(const SequenceAsset &root, const SequenceCookTier tier,
+                                                        std::span<const SequenceAsset> children,
+                                                        std::span<const SequenceResolvedReference> media) {
+        auto profile = GetSequenceCookProfile(tier);
+        if (profile.HasError())
+            return Result<SequenceCookPlan>::Failure(profile.ErrorValue());
+        constexpr auto limit = SequenceSchemaHardLimits::References;
+        if (children.size() > limit || media.size() > limit - children.size())
+            return Failed<SequenceCookPlan>(CinematicErrors::SequenceSchemaLimitExceeded);
+        SequenceGraph graph{profile.Value(), children, {}, std::vector<bool>(children.size() + 1)};
+        graph.visiting.front() = true;
+        graph.resolved.reserve(1 + children.size() + media.size());
+        for (std::size_t index = 0; index <= children.size(); ++index) {
+            const auto id = index == 0 ? root.Data().asset : children[index - 1].Data().asset;
+            if (std::ranges::find(graph.resolved, id, &SequenceResolvedReference::asset) != graph.resolved.end())
+                return Failed<SequenceCookPlan>(CinematicErrors::SequenceSchemaDuplicate, id.ToString());
+            graph.resolved.push_back({id, SequenceReferenceKind::SubSequence, SequenceReferenceAvailability::Available, 0});
+        }
+        graph.resolved.insert(graph.resolved.end(), media.begin(), media.end());
+        return graph.Visit(root, 1);
+    }
+
+    /** @copydoc SubSequenceWindow::Sample */
+    Result<std::uint32_t> SubSequenceWindow::Sample(const std::uint64_t parentFrame) const {
+        if (!duration || !childDuration || !speed.numerator || !speed.denominator || parentFrame < firstFrame ||
+            parentFrame - firstFrame >= duration)
+            return Failed<std::uint32_t>(CinematicErrors::SequenceSchemaMalformed, "Invalid nested playback window or frame.");
+        const auto elapsed = parentFrame - firstFrame;
+        // Both factors fit in 32 bits. Match the first and last visible samples when stretching.
+        const auto scaled =
+            syncToParent ? elapsed * (childDuration - 1) / std::max(1U, duration - 1) : elapsed * speed.numerator / speed.denominator;
+        return Result<std::uint32_t>::Success(static_cast<std::uint32_t>(std::min<std::uint64_t>(scaled, childDuration - 1)));
+    }
+}  // namespace Horo::Cinematic
