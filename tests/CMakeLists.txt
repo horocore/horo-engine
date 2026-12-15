@@ -1486,6 +1486,10 @@ target_include_directories(HoroRuntimeSceneVfxBoundaryTests PRIVATE ${CMAKE_CURR
 target_link_libraries(HoroRuntimeSceneVfxBoundaryTests PRIVATE HoroEngine::RuntimeSceneCore)
 horo_register_catch_test(HoroRuntimeSceneVfxBoundaryTests LABELS "unit;scene;vfx;headless")
 
+add_executable(HoroVfxDrawPackingBenchmark EXCLUDE_FROM_ALL benchmarks/vfx/DrawPackingBenchmark.cpp)
+target_compile_features(HoroVfxDrawPackingBenchmark PRIVATE cxx_std_20)
+target_link_libraries(HoroVfxDrawPackingBenchmark PRIVATE HoroEngine::RenderApi)
+
 add_executable(HoroVfxCpuSimulationBenchmark EXCLUDE_FROM_ALL benchmarks/vfx/CpuSimulationBenchmark.cpp)
 target_compile_features(HoroVfxCpuSimulationBenchmark PRIVATE cxx_std_20)
 target_include_directories(HoroVfxCpuSimulationBenchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

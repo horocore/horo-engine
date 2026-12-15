@@ -963,3 +963,70 @@ including opaque/masked pixel-depth and reuse/abort checks now at 1080p. A fresh
 16,384-particle additive run also passed and matched all 79 previous cohort fields.
 The isolated manual target remains disabled/excluded by default and unregistered
 with CTest; neither the count sweep nor a throughput threshold runs on each build.
+
+## Trail, atlas and depth controls
+
+An emitter using `RibbonStrip` treats the live pool as a bounded history in
+stable particle ID order. Emit one particle per trail sample. Size X controls
+the full width and the end sample supplies the segment color and opacity.
+Retiring a sample breaks the strip. A gap in IDs, zero-length segment or jump
+past `ribbonBreakDistance` skips the connection. Clear the pool at a reset.
+Extraction compacts the copied frame in place and leaves live particles intact.
+
+For a planar billboard or ribbon, set `atlasColumns` and `atlasRows` to 1–256
+and bind the atlas variant produced by the offline instanced cook. The shader
+uses local Z equal to zero and the third transform column for UV scale and
+offset. The writer preserves the 10,240-byte reflected buffer. Cells run left
+to right then top to bottom over normalized lifetime and clamp to the last
+frame at expiry. Keep both dimensions at one and bind the ordinary material
+for a static texture. Mesh draws require the original full 3D transform.
+
+For translucent particles set `softDepthRange` in projected depth units. Pass
+an immutable top-left-origin depth image with the same clip convention and
+camera in `VfxDrawView`. Specify dimensions and set `reverseDepth` when needed.
+The fade uses the particle centre and scales the authored alpha. It approximates
+large intersections. An absent capture or nonfinite texel preserves opacity.
+The caller owns the capture for the duration of preparation. No GPU readback
+is initiated. A host without depth capture uses the ordinary opacity path.
+
+## Direct GPU draw sorting
+
+The revision 2 GPU shader supports one bounded translucent emitter per draw.
+Use `ByDistance`, require `SortedTransparency`, and prepare a translucent world
+binding with up to 16 slots. A fixed bitonic network compares view-space depth
+and stable seed slot, placing retired slots last. View forward is up cross right.
+The direct draw does not reorder simulation storage. Separate emitters are
+ordered independently. Larger sorted effects need the CPU radix path. Additive
+draws bypass the network. A revision 1 kernel can still draw additive particles
+and rejects sorted activation. Recook for both Vulkan and Metal before using
+translucency. The GPU bound limits work per draw and does not measure GPU time.
+
+## Reproducible checks
+
+Run these commands from a configured Release build. The optional shader probes
+require glslangValidator, a Vulkan compute queue, pytest and the Python vulkan
+package. They compile test wrappers offline and read back the production vertex
+functions' output. This checks ordering, UVs, position and color before rasterization.
+
+```sh
+cmake --build . --target HoroVfxDrawPackingBenchmark
+./bin/HoroVfxDrawPackingBenchmark
+cmake -P ../../tests/cmake/RunVfxShaderProbes.cmake
+```
+
+On Linux x86-64, GCC 14 Release, AMD EPYC 9V74, a sample run after 20 warm-up
+frames measured the following microseconds per batch across 120 iterations.
+The table reports median and p95 CPU packing time. It excludes simulation,
+sorting, upload, submission and GPU execution. Recheck on the target machine
+before setting a frame budget.
+
+| Instances | Mesh | Billboard with atlas and depth | Ribbon |
+| ---: | ---: | ---: | ---: |
+| 128 | 6.39 / 6.42 | 8.40 / 8.42 | 8.88 / 8.90 |
+| 1,024 | 51.01 / 69.99 | 67.03 / 80.90 | 71.04 / 84.69 |
+| 8,192 | 413.32 / 441.30 | 551.98 / 567.97 | 630.74 / 656.21 |
+
+Mesa 25.0.7 llvmpipe with LLVM 19.1.7 passed 48 ordering cases and the eight-cell
+atlas probe. Hardware rasterization, visual comparisons and GPU timing remain
+open under #1781 and #1782. The shader probes do not exercise Metal or the
+production signed cook toolchain.
