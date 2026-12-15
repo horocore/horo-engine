@@ -5,6 +5,17 @@
 #include <cstdint>
 
 namespace Horo::Editor {
+    /** @brief A single request consumed by the owning document. */
+    enum class SequenceEdit : std::uint8_t {
+        None,
+        SetKey,
+        MoveKey,
+        DeleteKey,
+        Undo,
+        Redo,
+        Save
+    };
+
     /** @brief Presentation state, never serialized into a Sequence asset or source history. */
     struct SequenceTimelineState final {
         static constexpr double MinimumZoom = 1.0;    /**< Fits the entire sequence. */
@@ -13,6 +24,15 @@ namespace Horo::Editor {
         std::uint64_t firstFrame{};
         std::uint64_t playhead{};
         double zoom{MinimumZoom};
+        std::uint64_t selectedTrack{};
+        std::uint64_t selectedFrame{};
+        std::uint64_t soloTrack{};
+        std::uint64_t mutedTrack{};
+        float value{};
+        float incoming{};
+        float outgoing{};
+        bool cubic{};
+        SequenceEdit edit{SequenceEdit::None};
 
         /** @brief Clamps presentation to the validated sequence range. @param duration Sequence frame count. */
         void Clamp(std::uint64_t duration) noexcept;

@@ -18,6 +18,19 @@ namespace Horo::Editor::Ui {
         std::string unavailable;
         std::string empty;
         std::string keys;
+        std::string value;
+        std::string cubic;
+        std::string incoming;
+        std::string outgoing;
+        std::string set_key;
+        std::string move_key;
+        std::string delete_key;
+        std::string undo;
+        std::string redo;
+        std::string save;
+        std::string solo;
+        std::string mute;
+        std::string sample;
         std::array<std::string, static_cast<std::size_t>(Cinematic::SequenceTrackType::Count)> trackTypes;
     };
 

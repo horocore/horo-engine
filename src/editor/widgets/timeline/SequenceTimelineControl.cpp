@@ -7,6 +7,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <string>
+#include <utility>
 
 namespace Horo::Editor::Ui {
     namespace {
@@ -42,7 +43,55 @@ namespace Horo::Editor::Ui {
         }
 
         /** @brief Draws one bounded lane; source metadata does not contain key times, so none are invented. */
-        bool DrawLane(const std::uint64_t duration, SequenceTimelineState &state, const float height) {
+        void SelectKey(const Cinematic::SequenceTrackSchema &track, SequenceTimelineState &state) {
+            state.selectedTrack = track.id.stableValue;
+            const auto key = std::ranges::lower_bound(track.keys, state.playhead, {}, &Cinematic::ScalarCurveKey::time);
+            if (key == track.keys.end() || static_cast<std::uint64_t>(key->time) != state.playhead)
+                return;
+            state.selectedFrame = state.playhead;
+            state.value = key->value;
+            state.incoming = key->tangentIn.valueOffset;
+            state.outgoing = key->tangentOut.valueOffset;
+            state.cubic = key->interpolation == Cinematic::CurveInterpolation::CubicBezier;
+        }
+
+        bool KeyControls(const Cinematic::SequenceTrackSchema &track, SequenceTimelineState &state, const SequenceTimelineLabels &labels) {
+            bool changed = ImGui::InputFloat(labels.value.c_str(), &state.value);
+            changed |= ImGui::Checkbox(labels.cubic.c_str(), &state.cubic);
+            if (state.cubic) {
+                changed |= ImGui::InputFloat(labels.incoming.c_str(), &state.incoming);
+                changed |= ImGui::InputFloat(labels.outgoing.c_str(), &state.outgoing);
+            }
+            if (ImGui::Button(labels.set_key.c_str()))
+                state.edit = SequenceEdit::SetKey;
+            if (ImGui::Button(labels.move_key.c_str()))
+                state.edit = SequenceEdit::MoveKey;
+            if (ImGui::Button(labels.delete_key.c_str()))
+                state.edit = SequenceEdit::DeleteKey;
+            const auto id = track.id.stableValue;
+            const auto toggle = [&](const std::string &label, std::uint64_t &selection) {
+                bool enabled = selection == id;
+                if (!ImGui::Checkbox(label.c_str(), &enabled))
+                    return false;
+                selection = enabled ? id : 0;
+                return true;
+            };
+            changed |= toggle(labels.solo, state.soloTrack);
+            changed |= toggle(labels.mute, state.mutedTrack);
+            if (!track.keys.empty() && state.mutedTrack != id && (!state.soloTrack || state.soloTrack == id) &&
+                std::in_range<Cinematic::CurveTime>(state.playhead)) {
+                const auto curve = Cinematic::ScalarCurveView::Create(track.keys);
+                if (curve.HasValue()) {
+                    auto sample = curve.Value().Sample(static_cast<Cinematic::CurveTime>(state.playhead));
+                    if (sample.HasValue())
+                        ImGui::TextWrapped("%s %.6g", labels.sample.c_str(), sample.Value().value);
+                }
+            }
+            return changed || state.edit != SequenceEdit::None;
+        }
+
+        bool DrawLane(const Cinematic::SequenceTrackSchema &track, const std::uint64_t duration, SequenceTimelineState &state,
+                      const float height) {
             const ImVec2 origin = ImGui::GetCursorScreenPos();
             const float width = std::max(1.0F, ImGui::GetContentRegionAvail().x);
             ImGui::InvisibleButton("##lane", {width, height}, ImGuiButtonFlags_EnableNav);
@@ -54,6 +103,20 @@ namespace Horo::Editor::Ui {
             for (int tick = 0; tick <= divisions; ++tick) {
                 const float x = origin.x + width * static_cast<float>(tick) / divisions;
                 draw->AddLine({x, origin.y}, {x, origin.y + height}, Theme::U32(Theme::Border()));
+            }
+            const auto visible = state.VisibleFrames(duration);
+            auto it = std::ranges::lower_bound(track.keys, state.firstFrame, {}, &Cinematic::ScalarCurveKey::time);
+            float lastX = origin.x - 2;
+            while (it != track.keys.end()) {
+                const auto offset = static_cast<std::uint64_t>(it->time) - state.firstFrame;
+                if (offset >= visible)
+                    break;
+                const auto x = origin.x + width * static_cast<float>(offset) / std::max<std::uint64_t>(visible - 1, 1);
+                if (x >= lastX + 1) {
+                    draw->AddCircleFilled({x, origin.y + height * 0.5F}, height * 0.16F, Theme::U32(Theme::Accent()));
+                    lastX = x;
+                }
+                ++it;
             }
             if (const auto span = state.VisibleFrames(duration);
                 state.playhead >= state.firstFrame && state.playhead - state.firstFrame < span) {
@@ -90,7 +153,13 @@ namespace Horo::Editor::Ui {
                     ImGui::TextWrapped("%s · %s: %u", labels.trackTypes[static_cast<std::size_t>(track.type)].c_str(), labels.keys.c_str(),
                                        track.keyframeCount);
                     ImGui::TableSetColumnIndex(1);
-                    changed = DrawLane(data.durationFrames, state, height) || changed;
+                    if (DrawLane(track, data.durationFrames, state, height)) {
+                        SelectKey(track, state);
+                        changed = true;
+                    }
+                    if (track.id.stableValue == state.selectedTrack && track.type == Cinematic::SequenceTrackType::Property &&
+                        (!track.keys.empty() || track.keyframeCount == 0))
+                        changed |= KeyControls(track, state, labels);
                     ImGui::PopID();
                 }
                 ImGui::EndTable();
@@ -121,6 +190,16 @@ namespace Horo::Editor::Ui {
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
         changed = ImGui::InputScalar("##playhead", ImGuiDataType_U64, &state.playhead) || changed;
         state.Clamp(data.durationFrames);
+        if (!labels.save.empty()) {
+            if (ImGui::Button(labels.undo.c_str()))
+                state.edit = SequenceEdit::Undo;
+            ImGui::SameLine();
+            if (ImGui::Button(labels.redo.c_str()))
+                state.edit = SequenceEdit::Redo;
+            if (ImGui::Button(labels.save.c_str()))
+                state.edit = SequenceEdit::Save;
+            changed |= state.edit != SequenceEdit::None;
+        }
         if (const bool unavailable = std::ranges::any_of(data.tracks,
                                                          [](const auto &track) {
             return !IsTimelineTrackAvailable(track.type);

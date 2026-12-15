@@ -2,16 +2,33 @@
 
 /** @file SequenceWorkspaceDocument.h @brief Published Sequence source and transient workspace timeline. */
 
-#include "Horo/Editor/SequenceTimelineState.h"
+#include "Horo/Editor/SequenceDocument.h"
 
 #include <memory>
 
 namespace Horo::Editor {
-    struct SequenceDocument;
 
     /** @brief Immutable source lease paired with the current transient timeline. */
     struct SequenceWorkspaceDocument {
         std::shared_ptr<const SequenceDocument> source;
         SequenceTimelineState timeline;
+        std::filesystem::path path;
+        SequenceHistory history;
+        float autosaveElapsed{};
+
+        /** @brief Retain dirty history on a conflict or unconfirmed replacement. */
+        [[nodiscard]] bool Save(DurableFileSystem &files) {
+            if (!history.Dirty())
+                return true;
+            auto next = std::make_shared<SequenceDocument>(*source);
+            auto result = source->Save(path, files);
+            if (result.HasError())
+                return false;
+            next->revision = result.Value();
+            source = std::move(next);
+            history.MarkSaved(source);
+            autosaveElapsed = 0;
+            return true;
+        }
     };
 }  // namespace Horo::Editor

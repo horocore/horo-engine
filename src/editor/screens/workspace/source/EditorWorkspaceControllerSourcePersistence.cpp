@@ -24,6 +24,7 @@
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::SourceSaveOutcome */
@@ -50,6 +51,20 @@ namespace Horo::Editor {
             RefreshSourceDocumentProjection();
         }
         NativeDurableFileSystem files;
+        for (auto &session : m_viewModel->sequenceDocuments) {
+            if (!session.history.Dirty() || delaySeconds <= 0) {
+                session.autosaveElapsed = 0;
+                continue;
+            }
+            if (std::isfinite(elapsedSeconds) && elapsedSeconds > 0)
+                session.autosaveElapsed += elapsedSeconds;
+            if (session.autosaveElapsed >= delaySeconds) {
+                session.autosaveElapsed = 0;
+                if (!session.Save(files))
+                    m_viewModel->contentBrowserOperationError = "workspace.sequence.conflict";
+                break;
+            }
+        }
         if (auto outcome = SourceDocuments().UpdateAutosave(elapsedSeconds, delaySeconds, files)) {
             m_sourceState->saveOutcome = std::move(*outcome);
             if (m_sourceState->saveOutcome->HasError())

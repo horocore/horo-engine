@@ -1,8 +1,10 @@
 #include "Horo/Editor/SequenceDocument.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Foundation/Platform.h"
 #include "SequenceDocumentTestSupport.h"
 
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -113,4 +115,64 @@ TEST_CASE("Timeline navigation is bounded for empty enormous and invalid ranges"
         CHECK(IsTimelineTrackAvailable(type));
     for (const auto type : {Audio, SubSequence, Count})
         CHECK_FALSE(IsTimelineTrackAvailable(type));
+}
+
+TEST_CASE("Sequence recording, timeline edits and file replacement retain one exact undo boundary", "[editor][sequence]") {
+    using namespace Horo::Cinematic;
+    Project project;
+    auto data = SequenceDocumentTests::Asset().Data();
+    data.tracks[1].keyframeCount = 0;
+    const auto asset = SequenceAsset::Create(data);
+    REQUIRE(asset.HasValue());
+    auto bytes = SerializeSequenceAsset(asset.Value());
+    REQUIRE(bytes.HasValue());
+    project.Write(bytes.Value());
+    DocumentIdentityRegistry registry;
+    SourceFileOpenService opener(project.root, registry);
+    const auto opened = opener.Open({.path = "Başlangıç sequence.hsequence"});
+    REQUIRE(opened.HasValue());
+    REQUIRE(opened.Value().document);
+    const auto identity = opened.Value().document->identity;
+    const auto path = opened.Value().location.absolutePath;
+    auto document = SequenceDocument::Open(identity, path);
+    REQUIRE(document.HasValue());
+    SequenceHistory history;
+    const auto initial = std::make_shared<const SequenceDocument>(std::move(document).Value());
+    SequenceTimelineState first{.selectedTrack = 11, .value = 1, .edit = SequenceEdit::SetKey};
+    auto last = first;
+    last.playhead = 20;
+    last.value = 5;
+    const std::array recording{first, last};
+    const auto recorded = history.Apply(initial, recording);
+    REQUIRE(recorded.HasValue());
+    CHECK(history.Dirty());
+    CHECK(history.Step(recorded.Value(), false) == initial);
+    CHECK_FALSE(history.Dirty());
+    CHECK(history.Step(initial, true) == recorded.Value());
+    auto move = last;
+    move.edit = SequenceEdit::MoveKey;
+    move.selectedFrame = 0;
+    CHECK(history.Apply(recorded.Value(), std::span(&move, 1)).HasError());
+    move.playhead = 10;
+    auto moved = history.Apply(recorded.Value(), std::span(&move, 1));
+    REQUIRE(moved.HasValue());
+    Horo::NativeDurableFileSystem files;
+    SECTION("External modifications retain the dirty draft") {
+        project.Write(SequenceDocumentTests::Source());
+        CHECK(moved.Value()->Save(path, files).HasError());
+        REQUIRE(history.Dirty());
+        const auto disk = SequenceDocument::Open(identity, path);
+        REQUIRE(disk.HasValue());
+        CHECK(disk.Value().asset.Data() == SequenceDocumentTests::Asset().Data());
+    }
+    SECTION("Reopened curve and preview agree after moving the first key") {
+        REQUIRE(moved.Value()->Save(path, files).HasValue());
+        const auto disk = SequenceDocument::Open(identity, path);
+        REQUIRE(disk.HasValue());
+        CHECK(disk.Value().asset.Data() == moved.Value()->asset.Data());
+        const auto curve = ScalarCurveView::Create(disk.Value().asset.Data().tracks[1].keys);
+        REQUIRE(curve.HasValue());
+        CHECK(curve.Value().Sample(15).Value().value == 3);
+        CHECK(curve.Value().Sample(10).Value().value == 1);
+    }
 }

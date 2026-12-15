@@ -1,3 +1,4 @@
+#include "Horo/Editor/SequenceDocument.h"
 #include "Horo/Foundation/Platform.h"
 #include "SourceDocumentInternal.h"
 
@@ -219,6 +220,50 @@ namespace Horo::Editor {
             }
         }
     }  // namespace
+
+    /** @copydoc SequenceDocument::Save */
+    Result<Sha256Digest> SequenceDocument::Save(const std::filesystem::path &path, DurableFileSystem &files) const {
+        using Return = Result<Sha256Digest>;
+        if (!identity.IsValid() || identity.key.kind != DocumentKind::Sequence || !path.is_absolute())
+            return Return::Failure(MakeError(SourceDocumentErrors::Invalid));
+        const auto encoded = Cinematic::SerializeSequenceAsset(asset);
+        if (encoded.HasError())
+            return Return::Failure(encoded.ErrorValue());
+        const auto &bytes = encoded.Value();
+        const auto digest = ComputeSha256(std::as_bytes(std::span(bytes)));
+        auto lockPath = path;
+        lockPath += ".horo-source.lock";
+        auto lock = files.TryAcquireExclusive(lockPath, "horo.source_document");
+        if (lock.HasError())
+            return Return::Failure(lock.ErrorValue());
+        constexpr auto maximum = Cinematic::SequenceSchemaHardLimits::SourceBytes;
+        const auto base = Detail::LoadSourceText(path, maximum, {});
+        if (base.HasError())
+            return Return::Failure(base.ErrorValue());
+        const auto &expected = base.Value()->bytes;
+        if (ComputeSha256(std::as_bytes(std::span(expected))) != revision)
+            return Return::Failure(MakeError(SourceDocumentErrors::SaveConflict));
+        auto temporary = path;
+        temporary += ".horo-source.temporary";
+        TemporaryGuard cleanup{files, temporary};
+        auto prepared = PrepareBytes(files, path, cleanup, {bytes, expected}, false, maximum, {});
+        if (prepared.HasError())
+            return Return::Failure(prepared.ErrorValue());
+        AtomicFileReplacementReceipt receipt;
+        try {
+            auto replaced = files.AtomicReplaceTracked(temporary, path, receipt);
+            if (!receipt.WasCommitted())
+                return Return::Failure(replaced.HasError() ? replaced.ErrorValue() : MakeError(SourceDocumentErrors::Invalid));
+            cleanup.created = false;
+            if (replaced.HasValue())
+                return Return::Success(digest);
+        } catch (...) {
+            if (!receipt.WasCommitted())
+                throw;
+            cleanup.created = false;
+        }
+        return Return::Failure(MakeError(SourceDocumentErrors::SaveOutcomeUnknown));
+    }
 
     /** @copydoc SourceDocumentService::Save */
     Result<SourceSaveResult> SourceDocumentService::Save(const SourceSaveRequest &request, DurableFileSystem &files,

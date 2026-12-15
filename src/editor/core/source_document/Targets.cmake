@@ -10,6 +10,7 @@ add_library(HoroEditorSourceDocuments STATIC
     editor/core/source_document/SourceDocumentBatchDisk.cpp
     editor/core/source_document/SourceDocumentSave.cpp
     editor/core/source_document/SourceDocumentText.cpp
+    editor/core/sequence/SequenceHistory.cpp
     editor/core/sequence/SequenceDocument.cpp)
 add_library(HoroEngine::EditorSourceDocuments ALIAS HoroEditorSourceDocuments)
 target_compile_features(HoroEditorSourceDocuments PUBLIC cxx_std_20)

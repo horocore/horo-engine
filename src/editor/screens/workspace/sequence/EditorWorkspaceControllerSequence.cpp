@@ -55,7 +55,7 @@ namespace Horo::Editor {
             m_viewModel->contentBrowserOperationError = "workspace.source_open.unavailable";
             return;
         }
-        sessions.push_back({std::make_shared<const SequenceDocument>(std::move(loaded).Value()), {}});
+        sessions.push_back({std::make_shared<const SequenceDocument>(std::move(loaded).Value()), {}, result.location.absolutePath});
     }
 
     /** @copydoc EditorWorkspaceController::OpenEmbeddedAuthoredDocument */
@@ -106,10 +106,29 @@ namespace Horo::Editor {
         if (cmd.command == FocusSequenceDocument) {
             static_cast<void>(m_workspacePanelHost->FocusDocument(*cmd.documentInstance));
         } else if (cmd.command == CloseSequenceDocument) {
+            if (found->history.Dirty() && (!m_durableFiles || !found->Save(*m_durableFiles))) {
+                m_viewModel->contentBrowserOperationError = "workspace.sequence.conflict";
+                return true;
+            }
             if (!m_workspacePanelHost->CloseDocument(*cmd.documentInstance).HasError())
                 sessions.erase(found);
         } else if (cmd.sequenceTimeline && m_viewModel->ActiveDocument() == cmd.documentInstance) {
-            found->timeline = *cmd.sequenceTimeline;
+            const auto &request = *cmd.sequenceTimeline;
+            if (request.edit == SequenceEdit::Undo || request.edit == SequenceEdit::Redo)
+                found->source = found->history.Step(found->source, request.edit == SequenceEdit::Redo);
+            else if (request.edit == SequenceEdit::Save) {
+                if (!m_durableFiles || !found->Save(*m_durableFiles))
+                    m_viewModel->contentBrowserOperationError = "workspace.sequence.conflict";
+            } else if (request.edit != SequenceEdit::None) {
+                auto edited = found->history.Apply(found->source, std::span(&request, 1));
+                if (edited.HasError()) {
+                    m_viewModel->contentBrowserOperationError = "workspace.sequence.invalid";
+                    return true;
+                }
+                found->source = std::move(edited).Value();
+            }
+            found->timeline = request;
+            found->timeline.edit = SequenceEdit::None;
             found->timeline.Clamp(found->source->asset.Data().durationFrames);
         }
         return true;
