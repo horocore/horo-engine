@@ -40,6 +40,8 @@ namespace Horo::Vfx::SpawnDetail {
 
         /** @brief Projects only admitted blend classes into the existing immutable renderer pass contract. */
         [[nodiscard]] Render::VfxParticlePass SpawnPass(Render::MaterialAlphaMode blend) noexcept {
+            if (blend == Render::MaterialAlphaMode::Translucent)
+                return Render::VfxParticlePass::Translucent;
             if (blend == Render::MaterialAlphaMode::Opaque)
                 return Render::VfxParticlePass::Opaque;
             if (blend == Render::MaterialAlphaMode::Masked)

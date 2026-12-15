@@ -31,7 +31,7 @@ namespace Horo::Vfx {
         Render::VfxPrimitiveTopology topology{Render::VfxPrimitiveTopology::CameraFacingBillboard};
         bool deferredCompatible{};
         bool shadowCaster{};
-        bool photosensitiveFlash{}; /**< Host-prepared classification from the authored emitter. */
+        bool photosensitiveFlash{};       /**< Host-prepared classification from the authored emitter. */
         float ribbonBreakDistance{10.0F}; /**< World-space teleport threshold between consecutive trail sample IDs. */
     };
 
