@@ -55,7 +55,7 @@ namespace Horo::Editor {
             if (edit.edit == SequenceEdit::SetCamera || edit.edit == SequenceEdit::DeleteCamera)
                 return ChangeCamera(data, edit);
             const auto track = std::ranges::find_if(data.tracks, [&](const auto &item) {
-                return item.id.stableValue == edit.selectedTrack && item.type == SequenceTrackType::Property;
+                return item.id.stableValue == edit.selectedTrack && (item.type == SequenceTrackType::Property || item.binding.object);
             });
             if (track == data.tracks.end() || edit.playhead >= data.durationFrames || !std::in_range<CurveTime>(edit.playhead) ||
                 (track->keys.empty() && track->keyframeCount != 0))
@@ -116,6 +116,41 @@ namespace Horo::Editor {
             if (auto result = ChangeKey(data, edit); result.HasError())
                 return Return::Failure(result.ErrorValue());
         }
+        return Publish(source, std::move(data), edits.size() == 1 && edits.front().edit == SequenceEdit::RecordKey);
+    }
+
+    /** @copydoc SequenceHistory::Record */
+    Result<SequenceHistory::Snapshot> SequenceHistory::Record(const Snapshot &source, const SequenceTimelineState &state,
+                                                              std::span<const Sample> samples) {
+        using Return = Result<Snapshot>;
+        if (!source || !state.recording || state.compact || samples.empty() || samples.size() > SequenceSchemaHardLimits::Tracks ||
+            (!history_.empty() && history_[cursor_] != source))
+            return Return::Failure(MakeError(CinematicErrors::CurveMalformed));
+        auto data = source->asset.Data();
+        for (const auto &[binding, value] : samples) {
+            if (!binding.object)
+                return Return::Failure(MakeError(CinematicErrors::CurveMalformed));
+            auto lane = std::ranges::find(data.tracks, binding, &SequenceTrackSchema::binding);
+            if (lane == data.tracks.end()) {
+                const auto type =
+                    binding.channel == SequenceChannel::LightIntensity ? SequenceTrackType::Property : SequenceTrackType::Transform;
+                if (auto added = AddTrack(data, type); added.HasError())
+                    return Return::Failure(added.ErrorValue());
+                lane = data.tracks.end() - 1;
+                lane->binding = binding;
+            }
+            const SequenceTimelineState edit{.playhead = state.playhead,
+                                             .selectedTrack = lane->id.stableValue,
+                                             .value = value,
+                                             .edit = SequenceEdit::RecordKey};
+            if (auto changed = ChangeKey(data, edit); changed.HasError())
+                return Return::Failure(changed.ErrorValue());
+        }
+        return Publish(source, std::move(data), true);
+    }
+
+    Result<SequenceHistory::Snapshot> SequenceHistory::Publish(const Snapshot &source, SequenceAssetData data, bool record) {
+        using Return = Result<Snapshot>;
         auto asset = SequenceAsset::Create(std::move(data));
         if (asset.HasError())
             return Return::Failure(asset.ErrorValue());
@@ -123,7 +158,7 @@ namespace Horo::Editor {
             return Return::Failure(encoded.ErrorValue());
         auto next =
             std::make_shared<const SequenceDocument>(SequenceDocument{source->identity, std::move(asset).Value(), source->revision});
-        return Commit(source, std::move(next), edits.size() == 1 && edits.front().edit == SequenceEdit::RecordKey);
+        return Commit(source, std::move(next), record);
     }
 
     /** @copydoc SequenceHistory::Reload */

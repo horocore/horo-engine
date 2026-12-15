@@ -151,6 +151,30 @@ namespace Horo::Cinematic {
         constexpr auto operator<=>(const SequenceCameraKey &) const noexcept = default;
     };
 
+    /** @brief Stable component channels captured from committed scene edits. Persisted values are append-only. */
+    enum class SequenceChannel : std::uint8_t {
+        Unbound,
+        TranslationX,
+        TranslationY,
+        TranslationZ,
+        RotationX,
+        RotationY,
+        RotationZ,
+        RotationW,
+        ScaleX,
+        ScaleY,
+        ScaleZ,
+        LightIntensity,
+        Count
+    };
+
+    /** @brief A scalar channel resolved against one authored scene object. */
+    struct SequenceChannelBinding final {
+        std::uint64_t object{};
+        SequenceChannel channel{};
+        bool operator==(const SequenceChannelBinding &) const = default;
+    };
+
     /** @brief Bounded track metadata with optional frame-indexed scalar property data. */
     struct SequenceTrackSchema final {
         TrackId id;
@@ -160,6 +184,7 @@ namespace Horo::Cinematic {
         std::vector<ScalarCurveKey> keys;       /**< Empty for metadata-only tracks. Times are zero-based source frames. */
         std::vector<SubSequenceWindow> windows; /**< Non-overlapping windows into one stable external clip. */
         std::vector<SequenceCameraKey> cuts;
+        SequenceChannelBinding binding;
         bool operator==(const SequenceTrackSchema &) const = default;
     };
 

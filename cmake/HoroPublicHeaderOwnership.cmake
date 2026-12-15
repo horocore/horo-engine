@@ -1298,6 +1298,7 @@ horo_configure_target_header_boundary(HoroCinematicModel PUBLIC_HEADERS
     Horo/Cinematic/EventTrackErrors.h
     Horo/Cinematic/PropertyTrack.h
     Horo/Cinematic/TransformTrack.h
+    Horo/Cinematic/SequenceScene.h
 )
 horo_configure_target_header_boundary(HoroCinematicRuntime PUBLIC_HEADERS
     Horo/Cinematic/EventDispatcher.h

@@ -1880,7 +1880,7 @@
       "text": "Oynatma kafası karesi"
     },
     "workspace.sequence.no_context": {
-      "text": "Sahne düzenleme bağlamı yok. Gezinme sekansı veya sahneyi değiştirmez."
+      "text": "Kayıt, dönüşümleri ve ışık şiddetini seçili kareye yazar."
     },
     "workspace.sequence.unavailable": {
       "text": "Bazı izler henüz sunulmayan yetenekler gerektirir; kaynak verileri korunur."

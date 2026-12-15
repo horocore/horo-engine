@@ -8,6 +8,7 @@
 #include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 #include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/sequence/SequenceSceneRecording.h"
 
 #include <algorithm>
 #include <utility>
@@ -107,6 +108,7 @@ namespace Horo::Editor {
             LOG_ERROR("editor.scene_document", "External scene validation failed: %s", installed.ErrorValue().message.c_str());
             return false;
         }
+        StopSequenceRecording(*m_viewModel);
         m_sceneFingerprint = std::move(scene.fingerprint);
         return true;
     }

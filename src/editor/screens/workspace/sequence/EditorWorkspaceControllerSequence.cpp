@@ -1,14 +1,19 @@
+#include "Horo/Cinematic/SequenceScene.h"
 #include "Horo/Editor/SequenceDocument.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Foundation/Platform.h"
 #include "SequenceWorkspaceDocument.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/sequence/SequenceSceneRecording.h"
 #include "editor/screens/workspace/viewport/EditorWorkspaceCameraPreviewState.h"
 
 #include <algorithm>
 #include <memory>
+#include <set>
 
 namespace Horo::Editor {
     namespace {
@@ -33,9 +38,45 @@ namespace Horo::Editor {
             return controller.StartCameraCutPreview(std::move(owned.activation), cuts, {instance, 1}).HasValue();
         }
 
+        struct ScenePreview {
+            std::vector<SceneObjectTransformUpdate> transforms;
+            std::optional<std::pair<SceneObjectId, Runtime::LightComponent>> light;
+        };
+
+        /** @brief Resolve only bound objects against their unmodified scene values. */
+        std::optional<ScenePreview> SampleScene(const SequenceWorkspaceDocument &session, const EditorWorkspaceViewModel &view) {
+            ScenePreview preview;
+            std::set<std::uint64_t> seen;
+            const auto &state = session.timeline;
+            const auto &asset = session.source->asset;
+            for (const auto &track : asset.Data().tracks) {
+                const auto id = track.binding.object;
+                if (!id || track.keys.empty() || track.id.stableValue == state.mutedTrack ||
+                    (state.soloTrack && state.soloTrack != track.id.stableValue) || !seen.insert(id).second)
+                    continue;
+                const auto object = std::ranges::find(view.objects, SceneObjectId{id}, &SceneObject::id);
+                if (object == view.objects.end())
+                    return std::nullopt;
+                const auto sample =
+                    Cinematic::SampleSequenceObject(asset, id, object->localTransform, state.playhead, {state.soloTrack, state.mutedTrack});
+                if (sample.HasError())
+                    return std::nullopt;
+                if (sample.Value().local)
+                    preview.transforms.push_back({object->id, *sample.Value().local});
+                if (sample.Value().lightIntensity) {
+                    if (!object->components.light || preview.light)
+                        return std::nullopt;
+                    auto light = *object->components.light;
+                    light.intensity = *sample.Value().lightIntensity;
+                    preview.light.emplace(object->id, light);
+                }
+            }
+            return preview;
+        }
+
         /** @brief Apply one active document intent, keeping failures attached to the original draft. */
         const char *ApplyTimeline(SequenceWorkspaceDocument &session, SequenceTimelineState request, const std::filesystem::path &root,
-                                  DurableFileSystem *files) {
+                                  DurableFileSystem &files) {
             if (!request.recording || request.compact)
                 session.history.EndRecording();
             if (request.edit == SequenceEdit::Reload) {
@@ -50,7 +91,7 @@ namespace Horo::Editor {
             if (request.edit == SequenceEdit::Undo || request.edit == SequenceEdit::Redo)
                 session.source = session.history.Step(session.source, request.edit == SequenceEdit::Redo);
             else if (request.edit == SequenceEdit::Save) {
-                if (!files || !session.Save(root, *files))
+                if (session.Save(root, files).HasError())
                     return "workspace.sequence.conflict";
             } else if (request.edit != SequenceEdit::None && request.edit != SequenceEdit::ToggleCamera) {
                 auto edited = session.history.Apply(session.source, std::span(&request, 1));
@@ -184,24 +225,41 @@ namespace Horo::Editor {
         });
         if (found == sessions.end())
             return true;
+        NativeDurableFileSystem native;
+        DurableFileSystem &files = m_durableFiles ? *m_durableFiles : native;
         if (cmd.command == FocusSequenceDocument) {
             static_cast<void>(m_workspacePanelHost->FocusDocument(*cmd.documentInstance));
         } else if (cmd.command == CloseSequenceDocument) {
-            if (found->history.Dirty() && (!m_durableFiles || !found->Save(ValidatedDocumentProjectRoot(), *m_durableFiles))) {
+            if (found->Save(ValidatedDocumentProjectRoot(), files).HasError()) {
                 m_viewModel->contentBrowserOperationError = "workspace.sequence.conflict";
                 return true;
             }
+            static_cast<void>(m_workspacePanelHost->SetDocumentDirty(*cmd.documentInstance, false));
             if (m_cameraPreview && m_cameraPreview->document == cmd.documentInstance)
                 StopCameraCutPreview();
             if (!m_workspacePanelHost->CloseDocument(*cmd.documentInstance).HasError())
                 sessions.erase(found);
         } else if (cmd.sequenceTimeline && m_viewModel->ActiveDocument() == cmd.documentInstance) {
+            if (cmd.sequenceTimeline->recording && !found->timeline.recording)
+                StopSequenceRecording(*m_viewModel);
             const auto previous = found->timeline.playhead;
-            if (const auto *error = ApplyTimeline(*found, *cmd.sequenceTimeline, ValidatedDocumentProjectRoot(), m_durableFiles)) {
+            if (const auto *error = ApplyTimeline(*found, *cmd.sequenceTimeline, ValidatedDocumentProjectRoot(), files)) {
                 m_viewModel->contentBrowserOperationError = error;
                 return true;
             }
+            static_cast<void>(m_workspacePanelHost->SetDocumentDirty(*cmd.documentInstance, found->history.Dirty()));
             UpdateTimelineCamera(*found, previous, cmd.sequenceTimeline->edit == SequenceEdit::ToggleCamera);
+            if (!found->timeline.recording && !m_viewModel->SceneReview()) {
+                const auto preview = SampleScene(*found, *m_viewModel);
+                if (!preview)
+                    m_viewModel->contentBrowserOperationError = "workspace.sequence.invalid";
+                else {
+                    if (!preview->transforms.empty())
+                        PreviewObjectTransforms(preview->transforms);
+                    if (preview->light)
+                        this->PreviewLightComponent(preview->light->first, preview->light->second);
+                }
+            }
         }
         return true;
     }

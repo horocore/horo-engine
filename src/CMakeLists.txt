@@ -1593,6 +1593,7 @@ add_library(HoroCinematicModel STATIC
         runtime/cinematic/model/EventTrackErrors.cpp
         runtime/cinematic/model/PropertyTrack.cpp
         runtime/cinematic/model/TransformTrack.cpp
+        runtime/cinematic/model/SequenceScene.cpp
 )
 add_library(HoroEngine::CinematicModel ALIAS HoroCinematicModel)
 target_compile_features(HoroCinematicModel PUBLIC cxx_std_20)
@@ -2923,6 +2924,7 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/screens/workspace/assets/browser/commands/EditorWorkspaceControllerContentBrowserAssetOperations.cpp
             editor/screens/workspace/assets/browser/commands/EditorWorkspaceControllerContentBrowserSourceOperations.cpp
             editor/screens/workspace/sequence/EditorWorkspaceControllerSequence.cpp
+            editor/screens/workspace/sequence/SequenceSceneRecording.cpp
             editor/screens/workspace/ai/queries/EditorWorkspaceEnvironmentQuery.cpp
             editor/screens/workspace/ai/queries/EditorWorkspaceEnvironmentQueryDocument.cpp
             editor/screens/workspace/ai/queries/EditorWorkspaceEnvironmentQueryExternal.cpp

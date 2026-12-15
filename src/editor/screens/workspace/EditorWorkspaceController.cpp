@@ -38,6 +38,7 @@
 #include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 #include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
 #include "editor/screens/workspace/project_settings/WorkspaceAudioPreviewPresentation.h"
+#include "editor/screens/workspace/sequence/SequenceSceneRecording.h"
 #include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "extensions/InspectorProviderApproval.h"
 #include "gameplay/EditorWorkspaceGameplayToolingState.h"
@@ -310,6 +311,7 @@ namespace Horo::Editor {
             LOG_ERROR("editor.scene_document", "Default scene validation failed: %s", installed.ErrorValue().message.c_str());
             return false;
         }
+        StopSequenceRecording(*m_viewModel);
         m_defaultScenePath = std::move(projectScene.absolutePath);
         m_sceneFingerprint = std::move(projectScene.fingerprint);
         SceneState().history.Clear();

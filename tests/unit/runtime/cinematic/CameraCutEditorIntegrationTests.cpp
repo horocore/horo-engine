@@ -1,4 +1,5 @@
 #include "Horo/Cinematic/SequencePackage.h"
+#include "Horo/Cinematic/SequenceScene.h"
 #include "Horo/Editor/SequenceDocument.h"
 #include "Horo/Runtime/Camera/CameraErrors.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
@@ -347,5 +348,37 @@ namespace Horo::Editor {
         CHECK(fixture.controller.ViewportScene().camera.position.x == 0.0F);
         CHECK(fixture.controller.ViewportScene().camera.IsValid());
         CHECK(fixture.controller.AdvanceCameraCutPreview(1).HasError());
+    }
+}  // namespace Horo::Editor
+
+namespace Horo::Editor {
+    TEST_CASE("Mounted recorded scene channels sample in both directions and ignore transient lane masks", "[unit][cinematic][package]") {
+        using namespace Cinematic;
+        using namespace Tests::CameraCuts;
+        const auto id = Take(Assets::AssetId::Parse("00000000-0000-0000-0000-000000000001"));
+        SequenceAssetData data{CurrentSequenceSchemaVersion, id, {1, 1}, "Recorded", 30, {24, 1}};
+        auto document = std::make_shared<const SequenceDocument>(SequenceDocument{{}, Take(SequenceAsset::Create(data)), {}});
+        SequenceHistory history;
+        for (const auto time : {0U, 10U}) {
+            const std::array samples{SequenceHistory::Sample{{1, SequenceChannel::TranslationX}, static_cast<float>(time)},
+                                     SequenceHistory::Sample{{1, SequenceChannel::LightIntensity}, 2.0F}};
+            document = Take(history.Record(document, SequenceTimelineState{.playhead = time, .recording = true}, samples));
+        }
+        const auto mounted = PackageSequence(document->asset);
+        for (const auto time : {0U, 7U, 10U, 5U, 0U}) {
+            const auto preview = Take(SampleSequenceObject(document->asset, 1, {}, time));
+            const auto runtime = Take(SampleSequenceObject(mounted, 1, {}, time));
+            REQUIRE(runtime.local);
+            CHECK(runtime.local == preview.local);
+            CHECK(runtime.local->translation.x == Catch::Approx(time));
+            CHECK(runtime.lightIntensity == 2.0F);
+        }
+        const auto solo = Take(SampleSequenceObject(mounted, 1, {}, 5, {.solo = 1}));
+        CHECK(solo.local);
+        CHECK_FALSE(solo.lightIntensity);
+        const auto mute = Take(SampleSequenceObject(mounted, 1, {}, 5, {.mute = 1}));
+        CHECK_FALSE(mute.local);
+        CHECK(mute.lightIntensity == 2.0F);
+        CHECK(SampleSequenceObject(mounted, 1, {}, 30).HasError());
     }
 }  // namespace Horo::Editor

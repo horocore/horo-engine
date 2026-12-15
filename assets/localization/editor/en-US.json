@@ -1880,7 +1880,7 @@
       "text": "Playhead frame"
     },
     "workspace.sequence.no_context": {
-      "text": "No scene authoring context. Navigation does not modify the sequence or scene."
+      "text": "Record captures transforms and light intensity at the playhead."
     },
     "workspace.sequence.unavailable": {
       "text": "Some tracks require capabilities not delivered yet; their source data is retained."

@@ -2,6 +2,7 @@
 #include "Horo/Editor/SequenceDocument.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "SequenceDocumentTestSupport.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/sequence/SequenceWorkspaceDocument.h"
@@ -119,4 +120,90 @@ TEST_CASE("Malformed sequence activation rolls back its identity and leaves othe
     project.Write("bad.hsequence", SequenceDocumentTests::Source());
     controller.ProcessCommand(Open("bad.hsequence"));
     REQUIRE(controller.ViewModel().sequenceDocuments.size() == 1);
+}
+
+TEST_CASE("Sequence recording follows committed inspector and gizmo changes across viewport focus", "[unit][editor][sequence]") {
+    using namespace Horo;
+    using namespace Cinematic;
+    SequenceProject project;
+    project.Write("intro.hsequence", SequenceDocumentTests::Source());
+    HoroEditorWorkspaceControllerPolicyTests::FocusedWorkspaceController controller(project.root);
+    controller.ProcessCommand(
+        {.command = EditorWorkspaceViewCommand::CreatePrimitive, .primitivePayload = Runtime::PrimitiveId{"primitive.object.light_point"}});
+    const auto light = controller.ViewModel().objects.back();
+    REQUIRE(light.components.light);
+    controller.ProcessCommand(Open("intro.hsequence"));
+    REQUIRE(controller.ViewModel().sequenceDocuments.size() == 1);
+    const auto &session = controller.ViewModel().sequenceDocuments.front();
+    const auto original = session.source;
+    EditorWorkspaceViewCommandData arm;
+    arm.command = EditorWorkspaceViewCommand::UpdateSequenceTimeline;
+    arm.documentInstance = original->identity.instance;
+    arm.sequenceTimeline = SequenceTimelineState{.playhead = 37, .recording = true};
+    controller.ProcessCommand(arm);
+    EditorWorkspaceViewCommandData viewport;
+    viewport.command = EditorWorkspaceViewCommand::ChangeActivePanel;
+    viewport.targetIndex = 3;
+    viewport.stringPayload = "horo.viewport";
+    controller.ProcessCommand(viewport);
+    auto transform = light.localTransform;
+    transform.translation.x = 42;
+    controller.ProcessCommand(
+        {.command = EditorWorkspaceViewCommand::PreviewObjectTransform, .objectPayload = light.id, .transformPayload = transform});
+    CHECK(session.source == original);
+    controller.ProcessCommand(
+        {.command = EditorWorkspaceViewCommand::CommitObjectTransform, .objectPayload = light.id, .transformPayload = transform});
+    auto value = *light.components.light;
+    value.intensity += 2;
+    controller.ProcessCommand(
+        {.command = EditorWorkspaceViewCommand::UpdateLightComponent, .objectPayload = light.id, .lightPayload = value});
+    const auto &tracks = session.source->asset.Data().tracks;
+    const auto first = original->asset.Data().tracks.size();
+    REQUIRE(tracks.size() == first + 11);
+    CHECK(tracks[first].binding == SequenceChannelBinding{light.id.value, SequenceChannel::TranslationX});
+    CHECK(tracks[first].keys.front().value == 42);
+    CHECK(tracks.back().binding == SequenceChannelBinding{light.id.value, SequenceChannel::LightIntensity});
+    CHECK(tracks.back().keys.front().time == 37);
+    CHECK(tracks.back().keys.front().value == value.intensity);
+    controller.ProcessCommand({.command = EditorWorkspaceViewCommand::FocusWorkspaceDocument, .documentInstance = arm.documentInstance});
+    arm.sequenceTimeline->edit = SequenceEdit::Undo;
+    controller.ProcessCommand(arm);
+    CHECK(session.source == original);
+}
+
+TEST_CASE("Sequence save all and autosave preserve the draft on external replacement", "[unit][editor][sequence]") {
+    SequenceProject project;
+    project.Write("intro.hsequence", SequenceDocumentTests::Source());
+    HoroEditorWorkspaceControllerPolicyTests::FocusedWorkspaceController controller(project.root);
+    controller.ProcessCommand(Open("intro.hsequence"));
+    REQUIRE(controller.ViewModel().sequenceDocuments.size() == 1);
+    const auto &session = controller.ViewModel().sequenceDocuments.front();
+    EditorWorkspaceViewCommandData command;
+    command.command = EditorWorkspaceViewCommand::UpdateSequenceTimeline;
+    command.documentInstance = session.source->identity.instance;
+    command.sequenceTimeline = SequenceTimelineState{.edit = SequenceEdit::AddProperty};
+    controller.ProcessCommand(command);
+    REQUIRE(controller.HasDirtySourceDocuments());
+    REQUIRE(controller.SaveSourceDocuments().HasValue());
+    CHECK_FALSE(controller.HasDirtySourceDocuments());
+    controller.ProcessCommand(command);
+    controller.Controller().UpdateSourceAutosave(3.0F, 2);
+    CHECK_FALSE(controller.HasDirtySourceDocuments());
+    auto disk = SequenceDocument::Open(session.source->identity, session.path);
+    REQUIRE(disk.HasValue());
+    CHECK(disk.Value().asset.Data() == session.source->asset.Data());
+    controller.ProcessCommand(command);
+    const auto draft = session.source;
+    project.Write("intro.hsequence", SequenceDocumentTests::Source());
+    CHECK(controller.SaveSourceDocuments().HasError());
+    CHECK(controller.HasDirtySourceDocuments());
+    CHECK(session.timeline.conflict);
+    CHECK(session.source == draft);
+    command.sequenceTimeline->edit = SequenceEdit::Reload;
+    controller.ProcessCommand(command);
+    CHECK_FALSE(controller.HasDirtySourceDocuments());
+    command.sequenceTimeline->edit = SequenceEdit::Undo;
+    controller.ProcessCommand(command);
+    CHECK(controller.HasDirtySourceDocuments());
+    CHECK(session.source->asset.Data() == draft->asset.Data());
 }

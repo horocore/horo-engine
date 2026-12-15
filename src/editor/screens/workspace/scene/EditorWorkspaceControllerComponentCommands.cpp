@@ -7,6 +7,7 @@
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/sequence/SequenceSceneRecording.h"
 
 #include <utility>
 #include <vector>
@@ -63,13 +64,15 @@ namespace Horo::Editor {
                                                 "Update camera");
                 }
                 break;
-            case EditorWorkspaceViewCommand::UpdateLightComponent:
-                if (cmd.objectPayload.has_value() && cmd.lightPayload.has_value()) {
-                    HandleDocumentCommandResult(SceneState().commands.Execute(
-                                                    SetSceneObjectLightCommand{*cmd.objectPayload, *cmd.lightPayload}),
-                                                "Update light");
-                }
+            case EditorWorkspaceViewCommand::UpdateLightComponent: {
+                if (!cmd.objectPayload || !cmd.lightPayload)
+                    break;
+                const auto result = SceneState().commands.Execute(SetSceneObjectLightCommand{*cmd.objectPayload, *cmd.lightPayload});
+                if (result.HasValue() && result.Value().committed)
+                    RecordSequenceSceneCommand(*m_viewModel, *m_workspacePanelHost, cmd);
+                HandleDocumentCommandResult(result, "Update light");
                 break;
+            }
             case EditorWorkspaceViewCommand::UpdateTriggerVolumeComponent:
                 if (cmd.objectPayload && cmd.triggerVolumePayload) {
                     HandleDocumentCommandResult(SceneState().commands.Execute(

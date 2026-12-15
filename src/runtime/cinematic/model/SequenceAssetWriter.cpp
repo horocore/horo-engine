@@ -30,6 +30,8 @@ namespace Horo::Cinematic {
             for (const auto &reference : track.references)
                 result["references"].push_back(
                     {{"assetId", reference.asset.ToString()}, {"kind", kinds.at(static_cast<std::size_t>(reference.kind))}});
+            if (track.binding.object)
+                result["channelBinding"] = {{"object", track.binding.object}, {"channel", static_cast<unsigned>(track.binding.channel)}};
             for (const auto &cut : track.cuts)
                 result["cuts"].push_back({{"frame", cut.frame}, {"object", cut.object}});
             for (const auto &window : track.windows)

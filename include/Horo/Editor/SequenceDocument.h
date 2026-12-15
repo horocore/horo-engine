@@ -47,6 +47,17 @@ namespace Horo::Editor {
          * @param source Current lease. @param edits Ordered property operations. @return New lease or typed error. */
         [[nodiscard]] Result<Snapshot> Apply(const Snapshot &source, std::span<const SequenceTimelineState> edits);
 
+        /** @brief One scalar from a successful scene command. */
+        struct Sample final {
+            Cinematic::SequenceChannelBinding binding;
+            float value{};
+        };
+
+        /** @brief Record all affected channels atomically at the active playhead.
+         * @param source Current document. @param state Armed timeline. @param samples Committed scene values.
+         * @return Updated snapshot with one lane per object and channel. */
+        [[nodiscard]] Result<Snapshot> Record(const Snapshot &source, const SequenceTimelineState &state, std::span<const Sample> samples);
+
         /** @brief End a recording gesture without changing its last committed sample. */
         void EndRecording() noexcept {
             recording_ = false;
@@ -72,6 +83,7 @@ namespace Horo::Editor {
         }
 
     private:
+        [[nodiscard]] Result<Snapshot> Publish(const Snapshot &source, Cinematic::SequenceAssetData data, bool record);
         [[nodiscard]] Result<Snapshot> Commit(const Snapshot &source, Snapshot next, bool record);
         bool recording_{};
         std::vector<Snapshot> history_;

@@ -60,8 +60,10 @@ namespace Horo::Editor {
                 session.autosaveElapsed += elapsedSeconds;
             if (session.autosaveElapsed >= delaySeconds) {
                 session.autosaveElapsed = 0;
-                if (!session.Save(ValidatedDocumentProjectRoot(), files))
+                if (session.Save(ValidatedDocumentProjectRoot(), m_durableFiles ? *m_durableFiles : files).HasError())
                     m_viewModel->contentBrowserOperationError = "workspace.sequence.conflict";
+                else
+                    static_cast<void>(m_workspacePanelHost->SetDocumentDirty(session.source->identity.instance, false));
                 break;
             }
         }
@@ -85,8 +87,9 @@ namespace Horo::Editor {
         }
         return std::ranges::any_of(m_viewModel->DocumentTabs(), [](const WorkspaceDocumentTab &tab) {
             const auto kind = tab.identity.key.kind;
-            return tab.dirty && (kind == DocumentKind::Source || kind == DocumentKind::UiCanvas || kind == DocumentKind::BlackboardSchema ||
-                                 kind == DocumentKind::DecisionGraph || kind == DocumentKind::EnvironmentQuery);
+            return tab.dirty && (kind == DocumentKind::Source || kind == DocumentKind::Sequence || kind == DocumentKind::UiCanvas ||
+                                 kind == DocumentKind::BlackboardSchema || kind == DocumentKind::DecisionGraph ||
+                                 kind == DocumentKind::EnvironmentQuery);
         });
     }
 
@@ -106,6 +109,11 @@ namespace Horo::Editor {
                 return Result<void>::Failure(item.result.ErrorValue());
             if (item.result.Value().disposition != SourceSaveDisposition::Durable)
                 return Result<void>::Failure(*item.result.Value().diagnostic);
+        }
+        for (auto &session : m_viewModel->sequenceDocuments) {
+            if (auto saved = session.Save(ValidatedDocumentProjectRoot(), m_durableFiles ? *m_durableFiles : files); saved.HasError())
+                return saved;
+            static_cast<void>(m_workspacePanelHost->SetDocumentDirty(session.source->identity.instance, false));
         }
         for (auto &canvas : m_uiCanvasDocuments) {
             if (!canvas.IsDirty())
@@ -136,6 +144,8 @@ namespace Horo::Editor {
     void EditorWorkspaceController::RefreshSourceDocumentProjection() {
         auto &host = *m_workspacePanelHost;
         host.RefreshDocuments();
+        for (const auto &session : m_viewModel->sequenceDocuments)
+            static_cast<void>(host.SetDocumentDirty(session.source->identity.instance, session.history.Dirty()));
         RefreshUiCanvasProjection();
         auto &presentation = m_viewModel->Source();
         auto active = RefreshSourceTabProjection(host, SourceDocuments(), presentation.documents, presentation.history);

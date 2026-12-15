@@ -3,6 +3,7 @@
 #include "Horo/Editor/EditorUiComponents.h"
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <format>
 #include <imgui.h>
@@ -292,13 +293,20 @@ namespace Horo::Editor::Ui {
                     ImGui::TableSetColumnIndex(0);
                     ImGui::TextWrapped("%s · %s: %u", labels.trackTypes[static_cast<std::size_t>(track.type)].c_str(), labels.keys.c_str(),
                                        track.keyframeCount);
+                    if (track.binding.object) {
+                        constexpr std::array channels{"", "T.x", "T.y", "T.z", "Q.x", "Q.y", "Q.z", "Q.w", "S.x", "S.y", "S.z", "I"};
+                        const auto label =
+                            std::format("#{} · {}", track.binding.object, channels.at(static_cast<std::size_t>(track.binding.channel)));
+                        ImGui::TextUnformatted(label.c_str());
+                    }
                     ImGui::TableSetColumnIndex(1);
                     if (DrawLane(track, data.durationFrames, state, height)) {
                         if (!state.draggingKey && state.edit == SequenceEdit::None)
                             SelectKey(track, state);
                         changed = true;
                     }
-                    if (track.id.stableValue == state.selectedTrack && track.type == Cinematic::SequenceTrackType::Property &&
+                    if (track.id.stableValue == state.selectedTrack &&
+                        (track.type == Cinematic::SequenceTrackType::Property || track.binding.object) &&
                         (!track.keys.empty() || track.keyframeCount == 0))
                         changed |= KeyControls(track, data.durationFrames, state, labels);
                     ImGui::PopID();

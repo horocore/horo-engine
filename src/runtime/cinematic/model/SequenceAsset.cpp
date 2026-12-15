@@ -214,7 +214,7 @@ namespace Horo::Cinematic {
         [[nodiscard]] Result<SequenceTrackSchema> DecodeTrack(const Json &value, const SequenceSchemaLimits &limits,
                                                               std::size_t &referenceCount) {
             using enum SequenceTrackType;
-            if (!HasAllowedFields(value, {"id", "type", "keyframeCount", "references"}, {"keys", "windows", "cuts"}) ||
+            if (!HasAllowedFields(value, {"id", "type", "keyframeCount", "references"}, {"keys", "windows", "cuts", "channelBinding"}) ||
                 !value.at("references").is_array())
                 return Failed<SequenceTrackSchema>(CinematicErrors::SequenceSchemaMalformed, "track has an invalid shape.");
             constexpr std::array types{std::pair{"transform"sv, Transform}, std::pair{"property"sv, Property},
@@ -232,6 +232,16 @@ namespace Horo::Cinematic {
                                                    "Sequence dependency count exceeds the parser limit.");
 
             SequenceTrackSchema track{std::move(identity).Value(), type.Value(), keys.Value(), {}};
+            if (value.contains("channelBinding")) {
+                const auto &binding = value.at("channelBinding");
+                if (!HasAllowedFields(binding, {"object", "channel"}))
+                    return Failed<SequenceTrackSchema>(CinematicErrors::SequenceSchemaMalformed);
+                auto object = ReadUnsigned<std::uint64_t>(binding.at("object"), "object");
+                auto channel = ReadUnsigned<std::uint8_t>(binding.at("channel"), "channel");
+                if (object.HasError() || channel.HasError() || !object.Value() || !channel.Value())
+                    return Failed<SequenceTrackSchema>(CinematicErrors::SequenceSchemaMalformed);
+                track.binding = {object.Value(), static_cast<SequenceChannel>(channel.Value())};
+            }
             if (value.contains("keys")) {
                 auto curve = DecodeCurve(value.at("keys"), track, limits);
                 if (curve.HasError())
@@ -435,6 +445,15 @@ namespace Horo::Cinematic {
             return true;
         }
 
+        bool ValidChannel(const SequenceTrackSchema &track, std::span<const SequenceTrackSchema> previous) {
+            const auto [object, channel] = track.binding;
+            if (channel == SequenceChannel::Unbound)
+                return object == 0;
+            const auto required = channel == SequenceChannel::LightIntensity ? SequenceTrackType::Property : SequenceTrackType::Transform;
+            return object && channel < SequenceChannel::Count && track.type == required && track.keys.size() == track.keyframeCount &&
+                   std::ranges::find(previous, track.binding, &SequenceTrackSchema::binding) == previous.end();
+        }
+
         [[nodiscard]] Result<void> ValidateTracks(const SequenceAssetData &data, const SequenceSchemaLimits &limits) {
             std::size_t referenceCount{};
             const std::span tracks{data.tracks};
@@ -443,6 +462,8 @@ namespace Horo::Cinematic {
                 if (auto validated = ValidateTrack(tracks, index, limits, referenceCount); validated.HasError())
                     return validated;
                 const auto &track = tracks[index];
+                if (!ValidChannel(track, tracks.first(index)))
+                    return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Invalid or duplicate object channel.");
                 if (!track.cuts.empty()) {
                     if (cameraBound || track.type != SequenceTrackType::CameraCut || track.cuts.size() != track.keyframeCount ||
                         track.cuts.size() > 64 || !std::in_range<SequenceTime>(data.durationFrames))
@@ -458,7 +479,7 @@ namespace Horo::Cinematic {
                 if (!ValidWindows(track, data.durationFrames))
                     return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Invalid or overlapping clip windows.");
                 if (!track.keys.empty()) {
-                    if (track.type != SequenceTrackType::Property || track.keys.size() != track.keyframeCount ||
+                    if ((track.type != SequenceTrackType::Property && !track.binding.object) || track.keys.size() != track.keyframeCount ||
                         track.keys.front().time < 0 || static_cast<std::uint64_t>(track.keys.back().time) >= data.durationFrames)
                         return Failed<void>(CinematicErrors::CurveMalformed,
                                             "Property keys must match the declared count and frame range.");

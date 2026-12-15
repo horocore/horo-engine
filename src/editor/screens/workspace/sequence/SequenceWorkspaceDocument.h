@@ -17,19 +17,19 @@ namespace Horo::Editor {
         float autosaveElapsed{};
 
         /** @brief Retain dirty history on a conflict or unconfirmed replacement. */
-        [[nodiscard]] bool Save(const std::filesystem::path &root, DurableFileSystem &files) {
+        [[nodiscard]] Result<void> Save(const std::filesystem::path &root, DurableFileSystem &files) {
             if (!history.Dirty())
-                return true;
+                return Result<void>::Success();
             auto next = std::make_shared<SequenceDocument>(*source);
             auto result = source->Save(root, path, files);
             timeline.conflict = result.HasError();
             if (timeline.conflict)
-                return false;
+                return Result<void>::Failure(result.ErrorValue());
             next->revision = result.Value();
             source = std::move(next);
             history.MarkSaved(source);
             autosaveElapsed = 0;
-            return true;
+            return Result<void>::Success();
         }
     };
 }  // namespace Horo::Editor

@@ -271,3 +271,33 @@ TEST_CASE("Camera key edits preserve count-only tracks and undo explicit replace
     CHECK(history.Step(removed.Value(), false) == second.Value());
     CHECK(history.Step(second.Value(), false) == first.Value());
 }
+
+TEST_CASE("Bound scene channels remain distinct across reload and failed record batches", "[editor][sequence]") {
+    using namespace Horo::Cinematic;
+    SequenceHistory history;
+    const auto source = std::make_shared<const SequenceDocument>(SequenceDocument{{}, SequenceDocumentTests::Asset(), {}});
+    SequenceTimelineState state{.playhead = 3, .recording = true};
+    std::array samples{SequenceHistory::Sample{{7, SequenceChannel::TranslationX}, 2},
+                       SequenceHistory::Sample{{9, SequenceChannel::TranslationX}, 3}};
+    const auto first = history.Record(source, state, samples);
+    REQUIRE(first.HasValue());
+    state.playhead = 6;
+    samples.back().value = std::numeric_limits<float>::infinity();
+    CHECK(history.Record(first.Value(), state, samples).HasError());
+    samples.back().value = 11;
+    const auto second = history.Record(first.Value(), state, samples);
+    REQUIRE(second.HasValue());
+    const auto encoded = SerializeSequenceAsset(second.Value()->asset);
+    REQUIRE(encoded.HasValue());
+    const auto loaded = ParseSequenceAsset(encoded.Value());
+    REQUIRE(loaded.HasValue());
+    auto data = loaded.Value().Data();
+    CHECK(data == second.Value()->asset.Data());
+    REQUIRE(data.tracks.back().keys.size() == 2);
+    CHECK(data.tracks.back().keys.back().value == 11);
+    data.tracks.back().binding.object = 7;
+    CHECK(SequenceAsset::Create(data).HasError());
+    CHECK(history.Step(second.Value(), false) == source);
+    state.compact = true;
+    CHECK(history.Record(source, state, samples).HasError());
+}
