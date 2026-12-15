@@ -31,6 +31,9 @@ namespace Horo::Vfx::Detail {
         Render::RenderMeshHandle mesh;
         Render::VfxParticlePass blend{Render::VfxParticlePass::Additive};
         Render::VfxPrimitiveTopology topology{Render::VfxPrimitiveTopology::CameraFacingBillboard};
+        float ribbonBreakDistance{};
+        std::uint16_t atlasColumns{1}, atlasRows{1};
+        float softDepthRange{};
         std::vector<VfxSpawnInstance> instances;
         std::uint32_t firstSlot{};
         std::uint32_t initialBurst{};

@@ -1,5 +1,6 @@
 #include "Horo/Vfx/VfxWorld.h"
 
+#include "VfxParticleVisual.h"
 #include "VfxWorldCoordinates.h"
 #include "VfxWorldSpawnInternal.h"
 
@@ -19,13 +20,7 @@ namespace Horo::Vfx {
         bool ValidBinding(const VfxEmitterPreparation &binding, VfxIdentityScope scene) noexcept {
             using enum Render::VfxParticlePass;
             const bool solid = binding.blend == Opaque || binding.blend == Masked;
-            if (!binding.atlasColumns || !binding.atlasRows || binding.atlasColumns > 256 || binding.atlasRows > 256 ||
-                (binding.topology == Render::VfxPrimitiveTopology::InstancedMesh && (binding.atlasColumns > 1 || binding.atlasRows > 1)) ||
-                !std::isfinite(binding.softDepthRange) || binding.softDepthRange < 0 || binding.softDepthRange > 1 ||
-                (binding.softDepthRange > 0 && binding.blend != Translucent))
-                return false;
-            if (binding.topology == Render::VfxPrimitiveTopology::RibbonStrip &&
-                (!std::isfinite(binding.ribbonBreakDistance) || binding.ribbonBreakDistance <= 0 || binding.mesh.IsValid()))
+            if (!Detail::ValidVisual(binding, binding.topology, binding.blend == Translucent))
                 return false;
             return binding.effect.IsValid() && binding.effect.scope == scene && binding.emitter.IsValid() &&
                    binding.emitter.scope == scene && binding.particles.buffer.IsValid() && binding.particles.buffer.scope == scene &&
@@ -51,30 +46,6 @@ namespace Horo::Vfx {
         Render::VfxBatchId BatchId(const VfxEmitterPreparation &binding) noexcept {
             return {binding.effect.scope.Value(), binding.effect.slot, binding.effect.generation, binding.emitter.slot,
                     binding.emitter.generation};
-        }
-
-        /** @brief Compact the frame-owned sample copy in place. Dense pool indices may change after retirement.
-         * Consecutive IDs form a strip. Missing samples, resets and teleports start a new strip.
-         */
-        std::uint32_t BuildRibbon(std::span<Render::VfxRenderInstance> samples, float breakDistance) noexcept {
-            std::ranges::sort(samples, {}, &Render::VfxRenderInstance::particle);
-            std::uint32_t written{};
-            for (std::size_t index = 1; index < samples.size(); ++index) {
-                const auto &start = samples[index - 1];
-                const auto &end = samples[index];
-                if (end.particle - start.particle != 1)
-                    continue;
-                const auto axis = end.position - start.position;
-                const float length = Math::Length(axis);
-                if (!std::isfinite(length) || length <= Math::DefaultEpsilon || length > breakDistance)
-                    continue;
-                auto segment = end;
-                segment.position = start.position + axis * 0.5F;
-                segment.ribbonAxis = axis;
-                segment.size.y = length;
-                samples[written++] = segment;
-            }
-            return written;
         }
 
         /** @brief Keeps overload evidence bounded while accumulating every omitted complete batch. */
@@ -270,13 +241,8 @@ namespace Horo::Vfx {
                 return false;
             }
             float lifetime{};
-            if (binding.atlasColumns > 1 || binding.atlasRows > 1) {
-                const auto age = source.age[particle];
-                const auto limit = source.maximumAge[particle];
-                if (!std::isfinite(age) || !std::isfinite(limit) || age < 0 || limit <= 0)
-                    return false;
-                lifetime = std::min(age, limit) / limit;
-            }
+            if (!Detail::SampleLifetime(binding, source, particle, lifetime))
+                return false;
             data.instances_.emplace_back(identity.particle.Value(), relative, Math::Vec2{source.sizeX[particle], source.sizeY[particle]},
                                          source.rotation[particle], source.packedColor[particle], Math::Vec3{}, binding.atlasColumns,
                                          binding.atlasRows, lifetime, binding.softDepthRange);
@@ -309,7 +275,7 @@ namespace Horo::Vfx {
         }
         auto emitted = count;
         if (binding.topology == Render::VfxPrimitiveTopology::RibbonStrip) {
-            emitted = BuildRibbon(std::span(data.instances_).subspan(first), binding.ribbonBreakDistance);
+            emitted = Detail::BuildRibbon(std::span(data.instances_).subspan(first), binding.ribbonBreakDistance);
             data.instances_.resize(first + emitted);
             if (!emitted)
                 return true;

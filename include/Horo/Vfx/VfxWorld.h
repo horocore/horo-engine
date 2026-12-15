@@ -106,8 +106,9 @@ namespace Horo::Vfx {
                                          VfxExtractionReport &report) const noexcept;
         [[nodiscard]] bool AppendSpawnEmitter(Detail::VfxSpawnAsset &, Detail::VfxSpawnInstance &, Render::RenderWorldFrameData &,
                                               const Math::WorldCoordinate64 &, VfxExtractionReport &) const noexcept;
-        [[nodiscard]] static bool CopySpawnParticles(Detail::VfxSpawnInstance &, const CpuParticleExtractView &,
-                                                     Render::RenderWorldFrameData &, const Math::WorldCoordinate64 &) noexcept;
+        [[nodiscard]] static bool CopySpawnParticles(const Detail::VfxSpawnAsset &, const Detail::VfxSpawnInstance &,
+                                                     const CpuParticleExtractView &, Render::RenderWorldFrameData &,
+                                                     const Math::WorldCoordinate64 &) noexcept;
 
     private:
         friend class VfxWorld;

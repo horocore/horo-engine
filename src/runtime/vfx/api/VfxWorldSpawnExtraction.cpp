@@ -1,3 +1,4 @@
+#include "VfxParticleVisual.h"
 #include "VfxWorldCoordinates.h"
 #include "VfxWorldSpawnInternal.h"
 
@@ -23,8 +24,9 @@ namespace Horo::Vfx {
         }
     }  // namespace
 
-    bool VfxRenderExtractor::CopySpawnParticles(Detail::VfxSpawnInstance &instance, const CpuParticleExtractView &source,
-                                                Render::RenderWorldFrameData &data, const Math::WorldCoordinate64 &origin) noexcept {
+    bool VfxRenderExtractor::CopySpawnParticles(const Detail::VfxSpawnAsset &asset, const Detail::VfxSpawnInstance &instance,
+                                                const CpuParticleExtractView &source, Render::RenderWorldFrameData &data,
+                                                const Math::WorldCoordinate64 &origin) noexcept {
         if (source.handles.size() != source.positionX.size())
             return false;
         const auto scale = instance.request.transform.scale * instance.request.scale;
@@ -32,10 +34,12 @@ namespace Horo::Vfx {
             const auto position = Position(instance.request, scale,
                                            {source.positionX[particle], source.positionY[particle], source.positionZ[particle]}, origin);
             const Math::Vec2 size{source.sizeX[particle] * scale.x, source.sizeY[particle] * scale.y};
-            if (!ValidInstance(position, size, source.rotation[particle]))
+            float lifetime{};
+            if (!ValidInstance(position, size, source.rotation[particle]) || !Detail::SampleLifetime(asset, source, particle, lifetime))
                 return false;
             data.instances_.emplace_back(source.handles[particle].particle.Value(), position, size, source.rotation[particle],
-                                         source.packedColor[particle]);
+                                         source.packedColor[particle], Math::Vec3{}, asset.atlasColumns, asset.atlasRows, lifetime,
+                                         asset.softDepthRange);
         }
         return true;
     }
@@ -63,13 +67,20 @@ namespace Horo::Vfx {
             return true;
         }
         const auto first = static_cast<std::uint32_t>(data.instances_.size());
-        if (!CopySpawnParticles(instance, source.Value(), data, origin))
+        if (!CopySpawnParticles(asset, instance, source.Value(), data, origin))
             return false;
+        auto emitted = count;
+        if (asset.topology == Render::VfxPrimitiveTopology::RibbonStrip) {
+            emitted = Detail::BuildRibbon(std::span(data.instances_).subspan(first), asset.ribbonBreakDistance);
+            data.instances_.resize(first + emitted);
+            if (!emitted)
+                return true;
+        }
         data.batches_.emplace_back(Batch(asset, instance), asset.material, asset.mesh, asset.blend, asset.topology, false, false, first,
-                                   count);
+                                   emitted);
         ++report.admittedBatches;
-        report.admittedInstances += count;
-        report.reservedDrawCalls += draws;
+        report.admittedInstances += emitted;
+        report.reservedDrawCalls += asset.blend == Render::VfxParticlePass::Translucent ? emitted : draws;
         return true;
     }
 

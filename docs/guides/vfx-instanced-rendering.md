@@ -874,19 +874,20 @@ same assertion-inclusive scope and do not establish normal-engine FPS or a
 reference-engine performance acceptance budget.
 
 
-#### Prepared mesh spawn recipes
+#### Prepared CPU spawn recipes
 
-CPU `PrepareSpawns` recipes may now supply a host-admitted logical `mesh` handle
-for Mesh descriptors with opaque, masked or additive materials. Additive billboards
-retain an exactly empty mesh handle. Ribbon, translucent, unsupported sorting and
-callback/collision combinations still reject explicitly; no recipe falls back to
-billboards or a different blend class. Cold preparation captures the exact mesh,
-material, topology and pass by value. A structural handle is not native admission
-or ownership: the host retains resources, and frontend draw preparation still
-checks the actual registry generation and geometry/material compatibility.
+`PrepareSpawns` accepts a host-admitted mesh handle for opaque, masked,
+translucent and additive meshes. Billboard and ribbon recipes require an
+empty mesh handle and a translucent or additive material. Translucent
+recipes require `ByDistance`. All other admitted recipes require `None`.
+Cold preparation copies material, topology, pass, atlas grid, fade range
+and ribbon break distance. The host retains the resources. Frontend draw
+preparation checks the actual registry generation and compatibility.
 
-Solid mesh batches reserve two logical extraction credits, additive batches one,
-matching the existing fixed-emitter policy. Insufficient credits omit the whole
+Solid mesh batches reserve two logical extraction credits and additive
+batches reserve one. Translucent batches reserve one credit per potential
+instance to cover interleaved draws. Only connected ribbon segments
+consume final credits. Insufficient credits omit the whole
 batch before copying particles. Native 128-instance draw chunk admission remains
 a separate renderer scheduling budget. Deferred and shadow flags stay false.
 The ADR-128 aggregate CPU ceiling remains 16,384; neither these recipes nor the

@@ -62,7 +62,10 @@ namespace Horo::Vfx {
         std::uint64_t parameterSchema{};
         Render::MaterialRuntimeId material;
         Render::MaterialAlphaMode materialBlend{Render::MaterialAlphaMode::Additive};
-        Render::RenderMeshHandle mesh{}; /**< Host-admitted geometry for Mesh output; empty for additive billboards. */
+        Render::RenderMeshHandle mesh{};             /**< Host-admitted geometry for Mesh output; empty for planar draws. */
+        float ribbonBreakDistance{10.0F};            /**< World-space discontinuity threshold for trail samples. */
+        std::uint16_t atlasColumns{1}, atlasRows{1}; /**< Planar material grid in row-major order. */
+        float softDepthRange{};                      /**< Translucent fade range in projected depth units. */
     };
 
     /** @brief Immutable copied recipe availability; sufficient for cold mapping validation without exposing storage. */
