@@ -3,6 +3,7 @@
 #include "Horo/Cinematic/CinematicErrors.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <utility>
 
@@ -73,5 +74,38 @@ namespace Horo::Editor {
         if (target.componentType != descriptor->componentType)
             return Result<Runtime::PropertyBindingValue>::Failure(MakeError(Cinematic::CinematicErrors::PropertyComponentMismatch));
         return descriptor->getter(target.component);
+    }
+
+    /** @copydoc InspectorPropertyBindings::RecordScalar */
+    Result<SequenceTimelineState> InspectorPropertyBindings::RecordScalar(const SequenceTimelineState &state,
+                                                                          const Cinematic::PropertyTrackDescriptor &track,
+                                                                          const Cinematic::PropertyBindingTargetSnapshot &target) const {
+        using Return = Result<SequenceTimelineState>;
+        using namespace Cinematic::CinematicErrors;
+        if (state.compact)
+            return Return::Failure(MakeError(SequenceCookTierExceeded));
+        if (!state.recording || !track.track.IsValid() || track.binding != target.binding || track.targetObject != target.targetObject)
+            return Return::Failure(MakeError(PropertyBindingTargetMissing));
+        if (!registry_.IsFrozen())
+            return Return::Failure(MakeError(PropertyRegistryUnfrozen));
+        const auto *descriptor = registry_.Find(target.binding);
+        if (!descriptor || descriptor->writePolicy == Runtime::PropertyWritePolicy::ReadOnly)
+            return Return::Failure(MakeError(PropertyBindingMissing));
+        if (descriptor->type != Runtime::PropertyBindingType::Float || track.curves.type != descriptor->type)
+            return Return::Failure(MakeError(PropertyTypeMismatch));
+        auto read = Read(target);
+        if (read.HasError())
+            return Return::Failure(read.ErrorValue());
+        const auto *value = std::get_if<float>(&read.Value());
+        if (!value || !std::isfinite(*value))
+            return Return::Failure(MakeError(PropertySampleInvalid));
+        auto edit = state;
+        edit.edit = SequenceEdit::RecordKey;
+        edit.selectedTrack = track.track.stableValue;
+        edit.selectedFrame = state.playhead;
+        edit.value = *value;
+        edit.cubic = false;
+        edit.incoming = edit.outgoing = 0;
+        return Return::Success(edit);
     }
 }  // namespace Horo::Editor

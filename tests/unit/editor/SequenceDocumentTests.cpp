@@ -34,6 +34,17 @@ namespace {
         }
     };
 
+    std::string EmptyPropertySource() {
+        using namespace Horo::Cinematic;
+        auto data = SequenceDocumentTests::Asset().Data();
+        data.tracks[1].keyframeCount = 0;
+        const auto asset = SequenceAsset::Create(data);
+        REQUIRE(asset.HasValue());
+        auto bytes = SerializeSequenceAsset(asset.Value());
+        REQUIRE(bytes.HasValue());
+        return bytes.Value();
+    }
+
     /** @brief Record one gesture, traverse it in both directions and move a key. */
     SequenceHistory::Snapshot RecordAndMove(SequenceHistory &history, const SequenceHistory::Snapshot &initial) {
         SequenceTimelineState first{.selectedTrack = 11, .value = 1, .edit = SequenceEdit::SetKey};
@@ -143,13 +154,8 @@ TEST_CASE("Timeline navigation is bounded for empty enormous and invalid ranges"
 TEST_CASE("Sequence recording, timeline edits and file replacement retain one exact undo boundary", "[editor][sequence]") {
     using namespace Horo::Cinematic;
     Project project;
-    auto data = SequenceDocumentTests::Asset().Data();
-    data.tracks[1].keyframeCount = 0;
-    const auto asset = SequenceAsset::Create(data);
-    REQUIRE(asset.HasValue());
-    auto bytes = SerializeSequenceAsset(asset.Value());
-    REQUIRE(bytes.HasValue());
-    project.Write(bytes.Value());
+    const auto bytes = EmptyPropertySource();
+    project.Write(bytes);
     DocumentIdentityRegistry registry;
     SourceFileOpenService opener(project.root, registry);
     const auto opened = opener.Open({.path = "Başlangıç sequence.hsequence"});
@@ -165,7 +171,7 @@ TEST_CASE("Sequence recording, timeline edits and file replacement retain one ex
     Horo::NativeDurableFileSystem files;
     SECTION("A matching file in a different project cannot acquire the draft") {
         Project other;
-        other.Write(bytes.Value());
+        other.Write(bytes);
         CHECK(moved->Save(opener.ProjectRoot(), other.root / path.filename(), files).HasError());
         CHECK(history.Dirty());
     }
