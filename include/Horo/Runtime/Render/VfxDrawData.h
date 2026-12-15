@@ -53,7 +53,7 @@ namespace Horo::Render {
     /**
      * @brief Packs one immutable snapshot instance for a real indexed instanced geometry draw.
      * @param instance Captured render-origin-relative particle data.
-     * @param topology Billboard or existing instanced mesh; ribbons remain a separate rendering contract.
+     * @param topology Billboard, instanced mesh or a camera-facing ribbon segment.
      * @param view Captured view projection and orthonormal camera basis.
      * @return Exact uniform record, or typed invalid/unsupported input before any native mutation.
      * @details Allocation-free on success. Packed input color is RGBA8 in most-to-least-significant byte order,

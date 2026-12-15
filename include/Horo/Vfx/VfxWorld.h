@@ -32,6 +32,7 @@ namespace Horo::Vfx {
         bool deferredCompatible{};
         bool shadowCaster{};
         bool photosensitiveFlash{}; /**< Host-prepared classification from the authored emitter. */
+        float ribbonBreakDistance{10.0F}; /**< World-space teleport threshold between consecutive trail sample IDs. */
     };
 
     /** @brief Cold ownership binding. Prepare moves the simulator only after all world admission and allocation succeeds.

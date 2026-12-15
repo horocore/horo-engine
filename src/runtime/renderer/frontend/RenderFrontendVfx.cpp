@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <new>
@@ -55,7 +56,10 @@ namespace Horo::Render {
         }
 
         /** @brief Stable LSD radix sort over depth, batch identity, and stable particle identity; never touches simulation. */
-        void SortAlpha(VfxDrawOrder &order, const RenderWorldSnapshot &snapshot, std::vector<VfxDrawReference> &scratch) {
+        bool SortAlpha(VfxDrawOrder &order, const RenderWorldSnapshot &snapshot, std::vector<VfxDrawReference> &scratch,
+                       std::optional<std::uint64_t> budget) {
+            using namespace std::chrono;
+            const auto start = budget ? steady_clock::now() : steady_clock::time_point{};
             scratch.resize(order.instances.size());
             for (unsigned byte = 0; byte < 28; ++byte) {
                 std::array<std::size_t, 256> offsets{};
@@ -70,7 +74,10 @@ namespace Horo::Render {
                 for (const auto &reference : order.instances)
                     scratch[offsets[KeyByte(reference, snapshot, byte)]++] = reference;
                 order.instances.swap(scratch);
+                if (budget && static_cast<std::uint64_t>(duration_cast<nanoseconds>(steady_clock::now() - start).count()) >= *budget)
+                    return false;
             }
+            return true;
         }
 
         /** @brief Determines exact recipe membership from the cooked semantic class. */
@@ -157,8 +164,7 @@ namespace Horo::Render {
         }
 
         /** @brief Builds one complete per-view stage order using retained source values only. */
-        bool PrepareOrder(VfxDrawOrder &order, VfxGraphStage stage, const RenderWorldSnapshot &snapshot, const VfxGraphRequest &request,
-                          std::vector<VfxDrawReference> &scratch) {
+        bool PrepareOrder(VfxDrawOrder &order, VfxGraphStage stage, const RenderWorldSnapshot &snapshot, const VfxGraphRequest &request) {
             order.draws.clear();
             order.nativePrepared = false;
             order.instances.clear();
@@ -176,8 +182,6 @@ namespace Horo::Render {
                     order.instances.push_back({batchIndex, instance, DepthKey(depth)});
                 }
             }
-            if (stage == VfxGraphStage::TranslucentForward)
-                SortAlpha(order, snapshot, scratch);
             return true;
         }
 
@@ -191,11 +195,22 @@ namespace Horo::Render {
             for (std::size_t index = 0; index < stages.size(); ++index) {
                 const auto stage = stages[index];
                 auto &order = slot->orders[index];
-                if (!PrepareOrder(order, stage, snapshot, request, slot->scratch))
+                if (!PrepareOrder(order, stage, snapshot, request))
                     return VfxGraphSchedulingOutcome::Failure(RenderGraphExecutionErrors::InvalidGraph,
                                                               "VFX canonical view depth is nonfinite; no partial batch can be submitted.");
                 if (order.instances.empty())
                     continue;
+                if (stage == TranslucentForward) {
+                    const auto denied = [&](std::size_t index) {
+                        return VfxGraphSchedulingOutcome::SortFailure(RenderGraphExecutionErrors::VfxSortBudgetExceeded,
+                                                                      snapshot.Batches()[order.instances[index].batch].id);
+                    };
+                    if (order.instances.size() > request.maximumSortInstances)
+                        return denied(request.maximumSortInstances);
+                    schedule.sortedInstances = static_cast<std::uint32_t>(order.instances.size());
+                    if (schedule.sortedInstances > 1 && !SortAlpha(order, snapshot, slot->scratch, request.sortBudgetNanoseconds))
+                        return denied(order.instances.size() - 1);
+                }
                 schedule.drawCalls += Detail::CountVfxDrawRuns(order);
                 const auto color = stage == GBuffer ? request.gBuffer : request.sceneColor;
                 const auto depth = stage == Shadow ? request.shadowDepth : request.sceneDepth;

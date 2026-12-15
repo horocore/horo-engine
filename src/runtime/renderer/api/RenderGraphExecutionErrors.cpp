@@ -36,6 +36,10 @@ namespace Horo::Render::RenderGraphExecutionErrors {
                                     "Typed VFX graph scheduling is available, but native particle encoding is not implemented.",
                                     "Provide a qualified particle encoder before submitting VFX workloads; no empty-pass substitution is "
                                     "permitted.");
+    const ErrorCodeDescriptor VfxSortBudgetExceeded =
+        Detail::MakeErrorDescriptor(Domain, "render.graph.execution.vfx_sort_budget_exceeded", ErrorSeverity::Error,
+                                    "Translucent particles exceed the view sorting allowance.",
+                                    "Reduce the visible translucent particle count or raise the view sort budget.");
     const ErrorCodeDescriptor VfxDrawBudgetExceeded =
         Detail::MakeErrorDescriptor(Domain, "render.graph.execution.vfx_draw_budget_exceeded", ErrorSeverity::Error,
                                     "Complete VFX sorted draw runs exceed the remaining global draw-call allowance.",

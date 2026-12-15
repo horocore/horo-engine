@@ -87,3 +87,12 @@ TEST_CASE("VFX instance uniform preparation does not allocate routine frame stor
     CHECK(valid);
     CHECK(requests == 0);
 }
+
+TEST_CASE("Ribbon segments pack actual trail length and camera-facing width", "[vfx][ribbon]") {
+    const VfxRenderInstance segment{.particle = 2, .position = {2, 0, 0}, .size = {0.5F, 4}, .ribbonAxis = {0, 4, 0}};
+    const auto packed = PackVfxDrawInstance(segment, VfxPrimitiveTopology::RibbonStrip, {});
+    REQUIRE(packed.HasValue());
+    CHECK(packed.Value().clipFromLocal[0] == 0.5F);
+    CHECK(packed.Value().clipFromLocal[5] == 4);
+    CHECK(packed.Value().clipFromLocal[12] == 2);
+}

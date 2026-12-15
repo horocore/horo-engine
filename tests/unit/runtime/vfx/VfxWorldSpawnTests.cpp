@@ -47,6 +47,8 @@ namespace Horo::Vfx {
             auto recipe = SpawnRecipe();
             auto data = recipe.particles->Data();
             data.renderMode = ParticleRenderMode::Mesh;
+            if (blend == Render::MaterialAlphaMode::Translucent)
+                data.sortMode = ParticleSortMode::ByDistance;
             recipe.particles = std::make_shared<const ParticleSystemDescriptor>(Tests::ParticleDescriptor(data));
             recipe.materialBlend = blend;
             recipe.mesh = {.owner = {1}, .slot = 37, .generation = 1};
@@ -415,6 +417,7 @@ namespace Horo::Vfx {
     TEST_CASE("World mesh spawns preserve captured topology material and blend without hot allocations", "[unit][vfx][spawn-world]") {
         const auto mode = GENERATE(std::pair{Render::MaterialAlphaMode::Opaque, Render::VfxParticlePass::Opaque},
                                    std::pair{Render::MaterialAlphaMode::Masked, Render::VfxParticlePass::Masked},
+                                   std::pair{Render::MaterialAlphaMode::Translucent, Render::VfxParticlePass::Translucent},
                                    std::pair{Render::MaterialAlphaMode::Additive, Render::VfxParticlePass::Additive});
         auto recipe = MeshSpawnRecipe(mode.first);
         const auto mesh = recipe.mesh;

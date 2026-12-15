@@ -19,7 +19,7 @@ namespace Horo::Render {
         if (!view.IsValid() || instance.particle == 0 || !Math::IsFinite(instance.position) || !Math::IsFinite(instance.size) ||
             instance.size.x < 0 || instance.size.y < 0 || !std::isfinite(instance.rotation))
             return Packed::Failure(MakeError(RenderGraphExecutionErrors::InvalidGraph));
-        if (topology != VfxPrimitiveTopology::CameraFacingBillboard && topology != VfxPrimitiveTopology::InstancedMesh)
+        if (topology >= VfxPrimitiveTopology::Count)
             return Packed::Failure(MakeError(RenderGraphExecutionErrors::UnsupportedWorkload));
         const bool billboard = topology == VfxPrimitiveTopology::CameraFacingBillboard;
         const Math::Vec3 right = billboard ? view.right : Math::Vec3{1, 0, 0};
@@ -27,8 +27,17 @@ namespace Horo::Render {
         const Math::Vec3 normal = billboard ? Math::Cross(right, up) : Math::Vec3{0, 0, 1};
         const float cosine = std::cos(instance.rotation);
         const float sine = std::sin(instance.rotation);
-        const Math::Vec3 x = (right * cosine + up * sine) * instance.size.x;
-        const Math::Vec3 y = (up * cosine - right * sine) * instance.size.y;
+        Math::Vec3 x = (right * cosine + up * sine) * instance.size.x;
+        Math::Vec3 y = (up * cosine - right * sine) * instance.size.y;
+        if (topology == VfxPrimitiveTopology::RibbonStrip) {
+            const float length = Math::Length(instance.ribbonAxis);
+            if (!std::isfinite(length) || length <= Math::DefaultEpsilon)
+                return Packed::Failure(MakeError(RenderGraphExecutionErrors::InvalidGraph));
+            y = instance.ribbonAxis;
+            const auto across = Math::Cross(y / length, Math::Cross(view.right, view.up));
+            // An end-on strip has no projected direction. Keep its width finite in the camera basis.
+            x = (Math::Length(across) > Math::DefaultEpsilon ? Math::Normalize(across) : view.right) * instance.size.x;
+        }
         const auto &position = instance.position;
         const Math::Mat4 model{
             {x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, normal.x, normal.y, normal.z, 0, position.x, position.y, position.z, 1}};

@@ -49,7 +49,10 @@ namespace Horo::Vfx {
         const auto count = static_cast<std::uint32_t>(source.Value().positionX.size());
         if (count == 0)
             return true;
-        const std::uint32_t draws = asset.blend == Render::VfxParticlePass::Additive ? 1U : 2U;
+        // Interleaving by depth can split every particle into its own draw run.
+        const std::uint32_t draws = asset.blend == Render::VfxParticlePass::Translucent ? count
+                                    : asset.blend == Render::VfxParticlePass::Additive  ? 1U
+                                                                                        : 2U;
         if (report.admittedBatches == budget_.maximumBatches || count > budget_.maximumInstances - report.admittedInstances ||
             draws > budget_.maximumDrawCalls - report.reservedDrawCalls) {
             ++report.omittedBatches;

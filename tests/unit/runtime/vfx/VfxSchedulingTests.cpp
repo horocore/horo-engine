@@ -173,3 +173,31 @@ TEST_CASE("Closed or moved live particle buffers reject extraction without alloc
     CHECK(projectedView.ErrorValue().code.Value() == VfxErrors::ParticleBufferShutDown.code.Value());
     CHECK(projectedHandle.ErrorValue().code.Value() == VfxErrors::ParticleBufferShutDown.code.Value());
 }
+
+TEST_CASE("Translucent sort budget rejects the whole view and permits an exact retry", "[vfx][graph]") {
+    const std::array bindings{Binding(0, VfxParticlePass::Translucent), Binding(1)};
+    auto world = World(bindings);
+    for (const auto &binding : bindings)
+        Populate(*world, binding);
+    const auto snapshot = world->Extract(1, {}, 1).snapshot;
+    auto frontend = Frontend();
+    auto builder = Builder();
+    auto request = Request(*frontend, builder);
+    SECTION("Per-view instance cap") {
+        request.maximumSortInstances = 1;
+    }
+    SECTION("Exhausted wall time") {
+        request.sortBudgetNanoseconds = 0;
+    }
+    const auto rejected = frontend->ScheduleVfx(builder, snapshot, request);
+    REQUIRE(rejected.FailureDescriptor() == &RenderGraphExecutionErrors::VfxSortBudgetExceeded);
+    REQUIRE(rejected.SortBudgetBatch());
+    CHECK(rejected.SortBudgetBatch()->effectSlot == bindings[0].effect.slot);
+    request.sortBudgetNanoseconds.reset();
+    request.maximumSortInstances = 2;
+    const auto admitted = frontend->ScheduleVfx(builder, snapshot, request);
+    REQUIRE(admitted.HasValue());
+    CHECK(admitted.Value().instances == 4);
+    CHECK(admitted.Value().sortedInstances == 2);
+    CHECK(admitted.Value().drawCalls == 2);
+}

@@ -52,6 +52,7 @@ namespace Horo::Render {
         Math::Vec2 size{};
         float rotation{};
         std::uint32_t packedColor{};
+        Math::Vec3 ribbonAxis{}; /**< End minus start for a trail segment. Zero for mesh and billboard draws. */
     };
 
     /** @brief Contiguous complete-emitter slice, validated before snapshot publication. */

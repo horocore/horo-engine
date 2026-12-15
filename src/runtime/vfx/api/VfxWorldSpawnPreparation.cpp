@@ -20,11 +20,14 @@ namespace Horo::Vfx::SpawnDetail {
         [[nodiscard]] bool SupportedVisual(const VfxSpawnAssetPreparation &source) noexcept {
             using enum Horo::Render::MaterialAlphaMode;
             const auto mode = source.particles->Data().renderMode;
+            const bool sorted = source.materialBlend == Translucent;
+            if (source.particles->Data().sortMode != (sorted ? ParticleSortMode::ByDistance : ParticleSortMode::None))
+                return false;
             if (mode == ParticleRenderMode::Billboard)
-                return source.mesh == Render::RenderMeshHandle{} && source.materialBlend == Additive;
+                return source.mesh == Render::RenderMeshHandle{} && (sorted || source.materialBlend == Additive);
             if (mode != ParticleRenderMode::Mesh || !source.mesh.IsValid())
                 return false;
-            return source.materialBlend == Opaque || source.materialBlend == Masked || source.materialBlend == Additive;
+            return sorted || source.materialBlend == Opaque || source.materialBlend == Masked || source.materialBlend == Additive;
         }
 
         /** @brief Rejects unprepared native/collision/sort paths while preserving the CPU kernel and callback boundary. */
@@ -32,7 +35,7 @@ namespace Horo::Vfx::SpawnDetail {
             const auto &data = source.particles->Data();
             return data.simulationPreference == SimulationPreference::RequireCPU &&
                    data.collisionMode != ParticleCollisionMode::PhysicsWorld && data.collisionMode != ParticleCollisionMode::SceneDepth &&
-                   data.sortMode == ParticleSortMode::None && source.simulation.stageObserver == nullptr && SupportedVisual(source);
+                   source.simulation.stageObserver == nullptr && SupportedVisual(source);
         }
 
         /** @brief Projects only admitted blend classes into the existing immutable renderer pass contract. */

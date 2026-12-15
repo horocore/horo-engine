@@ -512,3 +512,31 @@ TEST_CASE("Exhausted effect generation stops permanently without wrapping or inv
     CHECK(world->Extract(2, {}, 1).snapshot.Instances().empty());
     CHECK(retained.Instances().size() == 2);
 }
+
+TEST_CASE("Ribbon history breaks at teleports and survives extraction into a new frame", "[vfx][ribbon]") {
+    auto binding = Binding(0);
+    binding.mesh = {};
+    binding.topology = VfxPrimitiveTopology::RibbonStrip;
+    binding.ribbonBreakDistance = 2.0F;
+    const std::array bindings{binding};
+    auto world = World(bindings);
+    Populate(*world, binding, 4);
+    auto particles = world->Particles(binding.effect, binding.emitter);
+    REQUIRE(particles.HasValue());
+    auto view = particles.Value()->View();
+    REQUIRE(view.HasValue());
+    view.Value().positionX[2] = 100;
+    view.Value().positionX[3] = 100;
+    const auto first = world->Extract(1, {}, 1);
+    REQUIRE(first.report.status == VfxExtractionStatus::Complete);
+    REQUIRE(first.snapshot.Instances().size() == 2);
+    CHECK(first.snapshot.Instances()[0].particle == 2);
+    CHECK(first.snapshot.Instances()[1].particle == 4);
+    CHECK(first.snapshot.Instances()[0].position.z == -1.5F);
+    CHECK(first.snapshot.Instances()[0].ribbonAxis.z == -1);
+    view.Value().positionX[2] = 0;
+    view.Value().positionX[3] = 0;
+    const auto second = world->Extract(2, {}, 1);
+    REQUIRE(second.snapshot.Instances().size() == 3);
+    CHECK(first.snapshot.Instances()[1].position.x == 100);
+}
