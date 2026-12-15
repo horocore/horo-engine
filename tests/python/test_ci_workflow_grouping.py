@@ -193,7 +193,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroRenderFrontendPublicHeaderConsumer", "HoroRuntimeScenePublicHeaderConsumer", "HoroAudioSceneExtractionPublicHeaderConsumer",
     "HoroRuntimeSceneCorePublicHeaderConsumer",
     "HoroAudioSceneExtractionTests",
-    "HoroCinematicModelTests", "HoroCinematicRuntimeTests",
+    "HoroCinematicModelTests", "HoroCinematicRuntimeTests", "HoroSequenceReplay",
     "HoroFractureDocumentTests", "HoroFractureDocumentPublicHeaderConsumer",
     "HoroCinematicPropertyIntegrationTests", "HoroCinematicModelPublicHeaderConsumer",
     "HoroCinematicRuntimePublicHeaderConsumer", "HoroEditorServiceRegistryPublicHeaderConsumer",
