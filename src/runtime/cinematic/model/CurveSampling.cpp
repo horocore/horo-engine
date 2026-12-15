@@ -64,15 +64,22 @@ namespace Horo::Cinematic {
         }
 
         [[nodiscard]] float SampleBezier(const ScalarCurveKey &left, const ScalarCurveKey &right, const CurveTime time) noexcept {
-            const auto x0 = static_cast<double>(left.time);
-            const auto x1 = static_cast<double>(left.time + left.tangentOut.timeOffset);
-            const auto x2 = static_cast<double>(right.time + right.tangentIn.timeOffset);
-            const auto x3 = static_cast<double>(right.time);
+            // Subtract the origin in integer ticks before converting long timelines to floating point.
+            const auto duration = right.time - left.time;
+            const auto target = static_cast<double>(time - left.time);
+            const auto x1 = static_cast<double>(left.tangentOut.timeOffset);
+            const auto x2 = static_cast<double>(duration + right.tangentIn.timeOffset);
+            const auto x3 = static_cast<double>(duration);
             double lower = 0.0;
             double upper = 1.0;
             for (std::size_t iteration = 0; iteration < CubicIterations; ++iteration) {
                 const double middle = std::midpoint(lower, upper);
-                if (Bezier(x0, x1, x2, x3, middle) < static_cast<double>(time))
+                const auto position = Bezier(0.0, x1, x2, x3, middle);
+                if (position == target) {
+                    lower = upper = middle;
+                    break;
+                }
+                if (position < target)
                     lower = middle;
                 else
                     upper = middle;
