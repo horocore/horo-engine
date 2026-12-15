@@ -53,6 +53,8 @@ namespace Horo::Editor {
                                  std::span<const TerrainSculptStamp> stamps, const CancellationToken &cancellation) {
             if (cancellation.IsCancellationRequested())
                 return Result<void>::Failure(MakeError(TerrainEditErrors::Cancelled));
+            if (!source.dataset.IsValid() || !source.sourceAsset.IsValid() || !source.revision.IsValid() || !source.capability.IsValid())
+                return Result<void>::Failure(MakeError(TerrainEditErrors::Invalid));
             if (!MatchesFence(source, fence))
                 return Result<void>::Failure(MakeError(TerrainEditErrors::StaleRevision));
             if (!operation.IsValid() || !fence.session.IsValid() || !ValidBrush(brush) || !ValidGrid(source) ||
@@ -124,13 +126,25 @@ namespace Horo::Editor {
             return Result<void>::Success();
         }
 
-        TerrainRasterPatch CopyPatch(const Terrain::TerrainCanonicalSource &source, const SculptRegion &region) {
+        /** @brief Validate every retained sample, including unchanged corners outside the circular brush. */
+        Result<TerrainRasterPatch> CopyPatch(const Terrain::TerrainCanonicalSource &source, const SculptRegion &region,
+                                             const CancellationToken &cancellation) {
+            using Return = Result<TerrainRasterPatch>;
+            if (cancellation.IsCancellationRequested())
+                return Return::Failure(MakeError(TerrainEditErrors::Cancelled));
             TerrainRasterPatch patch{.rect = {region.minX, region.minZ, region.Width(), region.Height()}};
-            patch.heightsMeters.resize(static_cast<std::size_t>(region.Samples()));
-            for (std::uint32_t z = region.minZ; z <= region.maxZ; ++z)
-                for (std::uint32_t x = region.minX; x <= region.maxX; ++x)
-                    patch.heightsMeters[region.Offset(x, z)] = source.heightsMeters[std::size_t{z} * source.width + x];
-            return patch;
+            patch.heightsMeters.reserve(static_cast<std::size_t>(region.Samples()));
+            for (std::uint32_t z = region.minZ; z <= region.maxZ; ++z) {
+                if (cancellation.IsCancellationRequested())
+                    return Return::Failure(MakeError(TerrainEditErrors::Cancelled));
+                for (std::uint32_t x = region.minX; x <= region.maxX; ++x) {
+                    const float sample = source.heightsMeters[std::size_t{z} * source.width + x];
+                    if (!std::isfinite(sample))
+                        return Return::Failure(MakeError(TerrainEditErrors::Invalid));
+                    patch.heightsMeters.push_back(sample);
+                }
+            }
+            return Return::Success(std::move(patch));
         }
 
         /** @brief Read the previous stamp inside the patch and unchanged canonical samples outside it. */
@@ -181,8 +195,6 @@ namespace Horo::Editor {
                 return Result<void>::Success();
             const auto index = region.Offset(x, z);
             const float before = patch.heightsMeters[index];
-            if (!std::isfinite(before))
-                return Result<void>::Failure(MakeError(TerrainEditErrors::Invalid));
             const auto t = static_cast<float>(1.0 - distance / brush.radiusMeters);
             const float falloff = t * t * (3.0F - 2.0F * t);
             auto value = SculptHeight(source, region, brush, previous, x, z, before, falloff);
@@ -212,7 +224,10 @@ namespace Horo::Editor {
         Result<TerrainRasterPatch> BuildPatch(const Terrain::TerrainCanonicalSource &source, const SculptRegion &region,
                                               const TerrainSculptBrush &brush, std::span<const TerrainSculptStamp> stamps,
                                               const CancellationToken &cancellation) {
-            auto patch = CopyPatch(source, region);
+            auto captured = CopyPatch(source, region, cancellation);
+            if (captured.HasError())
+                return captured;
+            auto patch = std::move(captured).Value();
             std::vector<float> previous;
             if (brush.mode == TerrainSculptMode::Smooth)
                 previous.resize(patch.heightsMeters.size());
