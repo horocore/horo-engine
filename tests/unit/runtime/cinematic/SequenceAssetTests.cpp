@@ -484,28 +484,38 @@ namespace Horo::Cinematic {
 }  // namespace Horo::Cinematic
 
 namespace Horo::Cinematic {
-    TEST_CASE("Repeated child occurrences retain distinct clocks and clear inactive media on reverse seeks", "[cinematic][composite]") {
-        auto root = ValidData();
-        root.tracks = {{{1, 1}, SequenceTrackType::SubSequence, 1, {{Asset('2'), SequenceReferenceKind::SubSequence}}, {}, {{0, 11, 11}}},
-                       {{2, 1},
-                        SequenceTrackType::SubSequence,
-                        1,
-                        {{Asset('2'), SequenceReferenceKind::SubSequence}},
-                        {},
-                        {{5, 6, 11, {1, 1}, true}}}};
-        auto child = ValidData();
-        child.asset = Asset('2');
-        child.durationFrames = 11;
-        child.tracks = {{{1, 1}, SequenceTrackType::Audio, 1, {{Asset('3'), SequenceReferenceKind::AudioClip}}, {}, {{0, 11, 11}}},
-                        {{2, 1}, SequenceTrackType::Animation, 1, {{Asset('4'), SequenceReferenceKind::AnimationClip}}, {}, {{0, 11, 11}}}};
-        const std::array media{SequenceResolvedReference{Asset('3'), SequenceReferenceKind::AudioClip,
-                                                         SequenceReferenceAvailability::Available},
-                               SequenceResolvedReference{Asset('4'), SequenceReferenceKind::AnimationClip,
-                                                         SequenceReferenceAvailability::Available}};
-        const auto build = [&] {
+    namespace {
+        Result<CompositeClipPlan> RepeatedChildPlan(std::uint64_t occurrences) {
+            auto root = ValidData();
+            root.tracks =
+                {{{1, 1}, SequenceTrackType::SubSequence, 1, {{Asset('2'), SequenceReferenceKind::SubSequence}}, {}, {{0, 11, 11}}},
+                 {{2, 1},
+                  SequenceTrackType::SubSequence,
+                  1,
+                  {{Asset('2'), SequenceReferenceKind::SubSequence}},
+                  {},
+                  {{5, 6, 11, {1, 1}, true}}}};
+            auto child = ValidData();
+            child.asset = Asset('2');
+            child.durationFrames = 11;
+            child.tracks =
+                {{{1, 1}, SequenceTrackType::Audio, 1, {{Asset('3'), SequenceReferenceKind::AudioClip}}, {}, {{0, 11, 11}}},
+                 {{2, 1}, SequenceTrackType::Animation, 1, {{Asset('4'), SequenceReferenceKind::AnimationClip}}, {}, {{0, 11, 11}}}};
+            const std::array media{SequenceResolvedReference{Asset('3'), SequenceReferenceKind::AudioClip,
+                                                             SequenceReferenceAvailability::Available},
+                                   SequenceResolvedReference{Asset('4'), SequenceReferenceKind::AnimationClip,
+                                                             SequenceReferenceAvailability::Available}};
+            for (std::uint64_t id = 3; id <= occurrences; ++id) {
+                auto lane = root.tracks.front();
+                lane.id = {id, 1};
+                root.tracks.push_back(lane);
+            }
             return CompositeClipPlan::Create(ValidAsset(root), SequenceCookTier::Standard, std::array{ValidAsset(child)}, media);
-        };
-        const auto plan = build();
+        }
+    }  // namespace
+
+    TEST_CASE("Repeated child occurrences retain distinct clocks and clear inactive media on reverse seeks", "[cinematic][composite]") {
+        const auto plan = RepeatedChildPlan(2);
         REQUIRE(plan.HasValue());
         REQUIRE(plan.Value().Size() == 6);
         std::array<CompositeClipSlot, 6> slots{};
@@ -529,11 +539,10 @@ namespace Horo::Cinematic {
         REQUIRE(plan.Value().Sample(4, slots).HasValue());
         CHECK(slots[1].sample);
         CHECK_FALSE(slots[4].sample);
-        for (std::uint64_t id = 3; id <= 90; ++id) {
-            auto lane = root.tracks.front();
-            lane.id = {id, 1};
-            root.tracks.push_back(lane);
-        }
-        RequireError(build(), CinematicErrors::SequenceCookTierExceeded);
+    }
+
+    TEST_CASE("Expanded child occurrences respect the tier track ceiling", "[cinematic][composite]") {
+        REQUIRE(RepeatedChildPlan(85).HasValue());
+        RequireError(RepeatedChildPlan(86), CinematicErrors::SequenceCookTierExceeded);
     }
 }  // namespace Horo::Cinematic
