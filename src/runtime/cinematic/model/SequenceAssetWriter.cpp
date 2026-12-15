@@ -21,8 +21,8 @@ namespace Horo::Cinematic {
         }
 
         Json EncodeTrack(const SequenceTrackSchema &track) {
-            constexpr std::array types{"transform", "property", "cameraCut", "event", "audio", "subSequence"};
-            constexpr std::array kinds{"audioClip", "subSequence", "bindingDescriptor"};
+            constexpr std::array types{"transform", "property", "cameraCut", "event", "audio", "subSequence", "animation"};
+            constexpr std::array kinds{"audioClip", "subSequence", "bindingDescriptor", "animationClip"};
             Json result{{"id", {{"stableValue", track.id.stableValue}, {"generation", track.id.generation}}},
                         {"type", types.at(static_cast<std::size_t>(track.type))},
                         {"keyframeCount", track.keyframeCount},
@@ -30,6 +30,13 @@ namespace Horo::Cinematic {
             for (const auto &reference : track.references)
                 result["references"].push_back(
                     {{"assetId", reference.asset.ToString()}, {"kind", kinds.at(static_cast<std::size_t>(reference.kind))}});
+            for (const auto &window : track.windows)
+                result["windows"].push_back({{"firstFrame", window.firstFrame},
+                                             {"duration", window.duration},
+                                             {"childDuration", window.childDuration},
+                                             {"numerator", window.speed.numerator},
+                                             {"denominator", window.speed.denominator},
+                                             {"syncToParent", window.syncToParent}});
             for (const auto &key : track.keys)
                 result["keys"].push_back({{"frame", key.time},
                                           {"value", key.value},

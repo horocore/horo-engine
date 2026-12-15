@@ -175,6 +175,12 @@ namespace Horo::Cinematic {
                             return Failed<SequenceCookPlan>(CinematicErrors::SequenceReferenceCycle,
                                                             std::format("Track {} re-enters sequence {}.", track.id.stableValue,
                                                                         dependency.asset.ToString()));
+                        const auto childFrames = children[index - 1].Data().durationFrames;
+                        if (std::ranges::any_of(track.windows, [childFrames](const auto &window) {
+                            return window.childDuration != childFrames;
+                        }))
+                            return Failed<SequenceCookPlan>(CinematicErrors::SequenceSchemaMalformed,
+                                                            std::format("Track {} has stale child duration.", track.id.stableValue));
                         if (found->rootInclusiveNestingDepth != 0)
                             continue;
                         visiting[index] = true;
@@ -211,6 +217,29 @@ namespace Horo::Cinematic {
         }
         graph.resolved.insert(graph.resolved.end(), media.begin(), media.end());
         return graph.Visit(root, 1);
+    }
+
+    /** @copydoc SequenceAsset::SampleClips */
+    Result<std::size_t> SequenceAsset::SampleClips(std::uint64_t frame, std::span<SequenceClipSample> output) const {
+        if (frame >= Data().durationFrames)
+            return Failed<std::size_t>(CinematicErrors::SequenceSchemaMalformed);
+        const auto required = std::ranges::count_if(Data().tracks, [](const auto &track) {
+            return !track.windows.empty();
+        });
+        if (static_cast<std::size_t>(required) > output.size())
+            return Failed<std::size_t>(CinematicErrors::SequenceSchemaLimitExceeded);
+        std::size_t written{};
+        for (const auto &track : Data().tracks) {
+            if (track.windows.empty())
+                continue;
+            const auto upper = std::ranges::upper_bound(track.windows, frame, {}, &SubSequenceWindow::firstFrame);
+            if (upper == track.windows.begin())
+                continue;
+            const auto &window = *(upper - 1);
+            if (frame - window.firstFrame < window.duration)
+                output[written++] = {track.id, track.references.front(), window.Sample(frame).Value()};
+        }
+        return Result<std::size_t>::Success(written);
     }
 
     /** @copydoc SubSequenceWindow::Sample */

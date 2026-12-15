@@ -437,3 +437,47 @@ namespace Horo::Cinematic {
         CHECK(window.Sample(12).HasError());
     }
 }  // namespace Horo::Cinematic
+
+namespace Horo::Cinematic {
+    TEST_CASE("Saved composite windows seek audio animation and nested sources together", "[cinematic][composite]") {
+        auto data = ValidData();
+        const SubSequenceWindow window{10, 5, 11, {3, 2}, true};
+        data.tracks = {{{1, 1}, SequenceTrackType::Audio, 1, {{Asset('2'), SequenceReferenceKind::AudioClip}}, {}, {window}},
+                       {{2, 1}, SequenceTrackType::Animation, 1, {{Asset('3'), SequenceReferenceKind::AnimationClip}}, {}, {window}},
+                       {{3, 1}, SequenceTrackType::SubSequence, 1, {{Asset('4'), SequenceReferenceKind::SubSequence}}, {}, {window}}};
+        const auto serialized = SerializeSequenceAsset(ValidAsset(data));
+        REQUIRE(serialized.HasValue());
+        const auto parsed = ParseSequenceAsset(serialized.Value());
+        REQUIRE(parsed.HasValue());
+        CHECK(parsed.Value().Data() == data);
+        auto child = ValidData();
+        child.asset = Asset('4');
+        const std::array media{SequenceResolvedReference{Asset('2'), SequenceReferenceKind::AudioClip,
+                                                         SequenceReferenceAvailability::Available},
+                               SequenceResolvedReference{Asset('3'), SequenceReferenceKind::AnimationClip,
+                                                         SequenceReferenceAvailability::Available}};
+        const auto cook = [&] {
+            return BuildSequenceGraphCookPlan(parsed.Value(), SequenceCookTier::Standard, std::array{ValidAsset(child)}, media);
+        };
+        RequireError(cook(), CinematicErrors::SequenceSchemaMalformed);
+        child.durationFrames = 11;
+        REQUIRE(cook().HasValue());
+        std::array<SequenceClipSample, 3> samples{};
+        for (const auto frame : {10, 12, 14, 12, 10}) {
+            REQUIRE(parsed.Value().SampleClips(frame, samples).Value() == 3);
+            for (std::size_t i = 0; i < samples.size(); ++i) {
+                CHECK(samples[i].track == data.tracks[i].id);
+                CHECK(samples[i].reference == data.tracks[i].references.front());
+                CHECK(samples[i].frame == (frame - 10) * 5U / 2U);
+            }
+        }
+        const auto before = samples;
+        CHECK(parsed.Value().SampleClips(12, std::span(samples).first(2)).HasError());
+        CHECK(samples == before);
+        CHECK(parsed.Value().SampleClips(9, samples).Value() == 0);
+        CHECK(parsed.Value().SampleClips(15, samples).Value() == 0);
+        data.tracks.front().windows.push_back(window);
+        data.tracks.front().keyframeCount = 2;
+        RequireError(SequenceAsset::Create(data), CinematicErrors::SequenceSchemaMalformed);
+    }
+}  // namespace Horo::Cinematic

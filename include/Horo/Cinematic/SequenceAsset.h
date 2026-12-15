@@ -105,12 +105,14 @@ namespace Horo::Cinematic {
         Event,
         Audio,
         SubSequence,
+        Animation,
         Count
     };
     enum class SequenceReferenceKind : std::uint8_t {
         AudioClip,
         SubSequence,
         BindingDescriptor,
+        AnimationClip,
         Count
     };
 
@@ -121,13 +123,35 @@ namespace Horo::Cinematic {
         constexpr auto operator<=>(const SequenceAssetReference &) const noexcept = default;
     };
 
+    /** @brief Closed frame interval mapping for random-access nested playback. */
+    struct SubSequenceWindow final {
+        std::uint64_t firstFrame{};
+        std::uint32_t duration{};
+        std::uint32_t childDuration{};
+        SequenceFrameRate speed{1, 1}; /**< Positive playback multiplier when syncToParent is false. */
+        bool syncToParent{};
+        constexpr auto operator<=>(const SubSequenceWindow &) const noexcept = default;
+        /** @brief Map a parent frame without retaining a playback cursor.
+         * @param parentFrame Frame inside this window. @return Child frame or typed range error. */
+        [[nodiscard]] Result<std::uint32_t> Sample(std::uint64_t parentFrame) const;
+    };
+
+    /** @brief Active frame in a nested, audio or skeletal clip. The track ID selects the host-owned playback slot. */
+    struct SequenceClipSample final {
+        TrackId track;
+        SequenceAssetReference reference;
+        std::uint32_t frame{};
+        bool operator==(const SequenceClipSample &) const = default;
+    };
+
     /** @brief Bounded track metadata with optional frame-indexed scalar property data. */
     struct SequenceTrackSchema final {
         TrackId id;
         SequenceTrackType type{SequenceTrackType::Transform};
         std::uint32_t keyframeCount{};
         std::vector<SequenceAssetReference> references;
-        std::vector<ScalarCurveKey> keys; /**< Empty for metadata-only tracks. Times are zero-based source frames. */
+        std::vector<ScalarCurveKey> keys;       /**< Empty for metadata-only tracks. Times are zero-based source frames. */
+        std::vector<SubSequenceWindow> windows; /**< Non-overlapping windows into one stable external clip. */
         bool operator==(const SequenceTrackSchema &) const = default;
     };
 
@@ -154,6 +178,11 @@ namespace Horo::Cinematic {
          * @return Immutable asset or a typed version, duplicate, malformed, or limit error.
          */
         [[nodiscard]] static Result<SequenceAsset> Create(SequenceAssetData data, const SequenceSchemaLimits &limits = {});
+
+        /** @brief Sample active media in authored order, without retaining seek history or allocating on success.
+         * @param frame Absolute source frame. @param output Caller scratch with room for one sample per windowed track.
+         * @return Number written or a typed frame/capacity error before any modification. */
+        [[nodiscard]] Result<std::size_t> SampleClips(std::uint64_t frame, std::span<SequenceClipSample> output) const;
 
         /** @brief Returns immutable validated data. @return Borrowed data owned by this asset. */
         [[nodiscard]] const SequenceAssetData &Data() const noexcept;
@@ -266,15 +295,4 @@ namespace Horo::Cinematic {
                                                                       std::span<const SequenceAsset> children,
                                                                       std::span<const SequenceResolvedReference> media = {});
 
-    /** @brief Closed frame interval mapping for random-access nested playback. */
-    struct SubSequenceWindow final {
-        std::uint64_t firstFrame{};
-        std::uint32_t duration{};
-        std::uint32_t childDuration{};
-        SequenceFrameRate speed{1, 1}; /**< Positive playback multiplier when syncToParent is false. */
-        bool syncToParent{};
-        /** @brief Map a parent frame without retaining a playback cursor.
-         * @param parentFrame Frame inside this window. @return Child frame or typed range error. */
-        [[nodiscard]] Result<std::uint32_t> Sample(std::uint64_t parentFrame) const;
-    };
 }  // namespace Horo::Cinematic

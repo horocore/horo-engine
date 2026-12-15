@@ -48,7 +48,8 @@ namespace Horo::Editor {
             .pause = text("workspace.sequence.pause"),
             .reload = text("workspace.sequence.reload"),
             .trackTypes = {text("workspace.sequence.transform"), text("workspace.sequence.property"), text("workspace.sequence.camera_cut"),
-                           text("workspace.sequence.event"), text("workspace.sequence.audio"), text("workspace.sequence.sub_sequence")},
+                           text("workspace.sequence.event"), text("workspace.sequence.audio"), text("workspace.sequence.sub_sequence"),
+                           text("workspace.sequence.animation")},
         };
         // Keep the active controls attached to the document that owns the interaction.
         std::array<char, std::numeric_limits<std::uint64_t>::digits10 + 1> id{};

@@ -130,7 +130,7 @@ namespace Horo::Cinematic {
             if (!HasAllowedFields(value, {"assetId", "kind"}))
                 return Failed<SequenceAssetReference>(CinematicErrors::SequenceSchemaMalformed, "track reference has an invalid shape.");
             constexpr std::array kinds{std::pair{"audioClip"sv, AudioClip}, std::pair{"subSequence"sv, SubSequence},
-                                       std::pair{"bindingDescriptor"sv, BindingDescriptor}};
+                                       std::pair{"bindingDescriptor"sv, BindingDescriptor}, std::pair{"animationClip"sv, AnimationClip}};
             auto asset = DecodeAssetId(value.at("assetId"), "tracks[].references[].assetId");
             auto kind = DecodeEnum(value.at("kind"), "tracks[].references[].kind", std::span{kinds});
             if (asset.HasError() || kind.HasError())
@@ -169,14 +169,42 @@ namespace Horo::Cinematic {
             return Result<void>::Success();
         }
 
+        /** @brief Decode bounded integer clip windows without accepting implicit narrowing. */
+        Result<void> DecodeWindows(const Json &windows, SequenceTrackSchema &track, const SequenceSchemaLimits &limits) {
+            if (!windows.is_array() || windows.empty() || windows.size() != track.keyframeCount ||
+                windows.size() > limits.maximumKeysPerTrack)
+                return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Invalid clip window count.");
+            track.windows.reserve(windows.size());
+            for (const auto &value : windows) {
+                if (!HasAllowedFields(value, {"firstFrame", "duration", "childDuration", "numerator", "denominator", "syncToParent"}) ||
+                    !value.at("syncToParent").is_boolean())
+                    return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Invalid clip window fields.");
+                auto first = ReadUnsigned<std::uint64_t>(value.at("firstFrame"), "firstFrame");
+                auto duration = ReadUnsigned<std::uint32_t>(value.at("duration"), "duration");
+                auto child = ReadUnsigned<std::uint32_t>(value.at("childDuration"), "childDuration");
+                auto numerator = ReadUnsigned<std::uint32_t>(value.at("numerator"), "numerator");
+                auto denominator = ReadUnsigned<std::uint32_t>(value.at("denominator"), "denominator");
+                if (first.HasError() || duration.HasError() || child.HasError() || numerator.HasError() || denominator.HasError())
+                    return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Invalid clip window times.");
+                track.windows.push_back({first.Value(),
+                                         duration.Value(),
+                                         child.Value(),
+                                         {numerator.Value(), denominator.Value()},
+                                         value.at("syncToParent").get<bool>()});
+            }
+            return Result<void>::Success();
+        }
+
         [[nodiscard]] Result<SequenceTrackSchema> DecodeTrack(const Json &value, const SequenceSchemaLimits &limits,
                                                               std::size_t &referenceCount) {
             using enum SequenceTrackType;
-            if (!HasAllowedFields(value, {"id", "type", "keyframeCount", "references"}, {"keys"}) || !value.at("references").is_array())
+            if (!HasAllowedFields(value, {"id", "type", "keyframeCount", "references"}, {"keys", "windows"}) ||
+                !value.at("references").is_array())
                 return Failed<SequenceTrackSchema>(CinematicErrors::SequenceSchemaMalformed, "track has an invalid shape.");
             constexpr std::array types{std::pair{"transform"sv, Transform}, std::pair{"property"sv, Property},
                                        std::pair{"cameraCut"sv, CameraCut}, std::pair{"event"sv, Event},
-                                       std::pair{"audio"sv, Audio},         std::pair{"subSequence"sv, SubSequence}};
+                                       std::pair{"audio"sv, Audio},         std::pair{"subSequence"sv, SubSequence},
+                                       std::pair{"animation"sv, Animation}};
             auto identity = DecodeIdentity<TrackId>(value.at("id"), "tracks[].id");
             auto type = DecodeEnum(value.at("type"), "tracks[].type", std::span{types});
             auto keys = ReadUnsigned<std::uint32_t>(value.at("keyframeCount"), "tracks[].keyframeCount");
@@ -192,6 +220,11 @@ namespace Horo::Cinematic {
                 auto curve = DecodeCurve(value.at("keys"), track, limits);
                 if (curve.HasError())
                     return Result<SequenceTrackSchema>::Failure(curve.ErrorValue());
+            }
+            if (value.contains("windows")) {
+                auto decoded = DecodeWindows(value.at("windows"), track, limits);
+                if (decoded.HasError())
+                    return Result<SequenceTrackSchema>::Failure(decoded.ErrorValue());
             }
             track.references.reserve(encodedReferences.size());
             for (const Json &encoded : encodedReferences) {
@@ -284,7 +317,8 @@ namespace Horo::Cinematic {
         }
 
         [[nodiscard]] bool IsReferenceAllowed(const SequenceTrackType track, const SequenceReferenceKind reference) noexcept {
-            return (track == SequenceTrackType::Audio && reference == SequenceReferenceKind::AudioClip) ||
+            return (track == SequenceTrackType::Animation && reference == SequenceReferenceKind::AnimationClip) ||
+                   (track == SequenceTrackType::Audio && reference == SequenceReferenceKind::AudioClip) ||
                    (track == SequenceTrackType::SubSequence && reference == SequenceReferenceKind::SubSequence) ||
                    (track == SequenceTrackType::Property && reference == SequenceReferenceKind::BindingDescriptor);
         }
@@ -363,6 +397,23 @@ namespace Horo::Cinematic {
             return ValidateReferences(track);
         }
 
+        bool ValidWindows(const SequenceTrackSchema &track, std::uint64_t duration) {
+            if (track.windows.empty())
+                return true;
+            if (track.references.size() != 1 || track.windows.size() != track.keyframeCount ||
+                (track.type != SequenceTrackType::SubSequence && track.type != SequenceTrackType::Audio &&
+                 track.type != SequenceTrackType::Animation))
+                return false;
+            std::uint64_t end{};
+            for (const auto &window : track.windows) {
+                if (window.firstFrame < end || window.firstFrame >= duration || window.duration > duration - window.firstFrame ||
+                    window.Sample(window.firstFrame).HasError())
+                    return false;
+                end = window.firstFrame + window.duration;
+            }
+            return true;
+        }
+
         [[nodiscard]] Result<void> ValidateTracks(const SequenceAssetData &data, const SequenceSchemaLimits &limits) {
             std::size_t referenceCount{};
             const std::span tracks{data.tracks};
@@ -370,6 +421,8 @@ namespace Horo::Cinematic {
                 if (auto validated = ValidateTrack(tracks, index, limits, referenceCount); validated.HasError())
                     return validated;
                 const auto &track = tracks[index];
+                if (!ValidWindows(track, data.durationFrames))
+                    return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Invalid or overlapping clip windows.");
                 if (!track.keys.empty()) {
                     if (track.type != SequenceTrackType::Property || track.keys.size() != track.keyframeCount ||
                         track.keys.front().time < 0 || static_cast<std::uint64_t>(track.keys.back().time) >= data.durationFrames)

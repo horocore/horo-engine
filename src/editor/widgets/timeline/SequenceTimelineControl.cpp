@@ -130,6 +130,17 @@ namespace Horo::Editor::Ui {
             auto *draw = ImGui::GetWindowDrawList();
             const auto visible = state.VisibleFrames(duration);
             auto it = std::ranges::lower_bound(track.keys, state.firstFrame, {}, &Cinematic::ScalarCurveKey::time);
+            for (const auto &window : track.windows) {
+                if (window.firstFrame >= state.firstFrame + visible)
+                    break;
+                const auto end = window.firstFrame + window.duration;
+                if (end <= state.firstFrame)
+                    continue;
+                const auto left = std::max(window.firstFrame, state.firstFrame) - state.firstFrame;
+                const auto right = std::min(end - state.firstFrame, visible);
+                draw->AddRectFilled({origin.x + width * left / visible, origin.y + height * 0.25F},
+                                    {origin.x + width * right / visible, origin.y + height * 0.75F}, Theme::U32(Theme::Accent()));
+            }
             float lastX = origin.x - 2;
             while (it != track.keys.end()) {
                 const auto offset = static_cast<std::uint64_t>(it->time) - state.firstFrame;
@@ -186,6 +197,15 @@ namespace Horo::Editor::Ui {
             return changed;
         }
 
+        /** @brief Wrap toolbar items at the themed text width instead of clipping the track table. */
+        void ContinueRow(const std::string &text, bool checkbox = false) {
+            const auto &style = ImGui::GetStyle();
+            const auto padding = checkbox ? ImGui::GetFrameHeight() + style.ItemInnerSpacing.x : 2 * style.FramePadding.x;
+            const auto required = ImGui::CalcTextSize(text.c_str()).x + padding + style.ItemSpacing.x;
+            if (ImGui::GetItemRectMax().x + required <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
+                ImGui::SameLine();
+        }
+
         /** @brief Playback runs only while this document is presented. Recording is local to this tab. */
         bool Transport(const Cinematic::SequenceAssetData &data, SequenceTimelineState &state, const SequenceTimelineLabels &labels) {
             bool changed = state.playing;
@@ -199,16 +219,22 @@ namespace Horo::Editor::Ui {
             if (state.playing && !state.draggingKey)
                 state.Advance(data.durationFrames,
                               static_cast<double>(ImGui::GetIO().DeltaTime) * data.frameRate.numerator / data.frameRate.denominator);
-            changed |= ImGui::Checkbox(labels.compact.c_str(), &state.compact);
-            if (state.compact) {
-                state.recording = false;
-                state.cubic = false;
-                ImGui::TextWrapped("%s", labels.linear_only.c_str());
-            } else {
-                changed |= ImGui::Checkbox(labels.record.c_str(), &state.recording);
-            }
+            ContinueRow(labels.add_property);
             if (ImGui::Button(labels.add_property.c_str()))
                 state.edit = SequenceEdit::AddProperty;
+            if (ImGui::TreeNodeEx("##recording", ImGuiTreeNodeFlags_SpanAvailWidth, "%s%s", labels.record.c_str(),
+                                  state.recording ? " *" : "")) {
+                changed |= ImGui::Checkbox(labels.compact.c_str(), &state.compact);
+                if (state.compact) {
+                    state.recording = false;
+                    state.cubic = false;
+                    ImGui::TextWrapped("%s", labels.linear_only.c_str());
+                } else {
+                    ContinueRow(labels.record, true);
+                    changed |= ImGui::Checkbox(labels.record.c_str(), &state.recording);
+                }
+                ImGui::TreePop();
+            }
             if (state.conflict && ImGui::Button(labels.reload.c_str()))
                 state.edit = SequenceEdit::Reload;
             return changed || state.edit != SequenceEdit::None;
@@ -220,10 +246,10 @@ namespace Horo::Editor::Ui {
             if (const float height = DesignSystem::MetricsFor(Theme::GetActiveTokens(), ComponentSize::Medium).minimumHeight;
                 ImGui::BeginTable("##tracks", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV,
                                   {0.0F, std::max(height, ImGui::GetContentRegionAvail().y)})) {
-                ImGui::TableSetupColumn("##track", ImGuiTableColumnFlags_WidthStretch, 1.0F);
+                ImGui::TableSetupColumn("##track", ImGuiTableColumnFlags_WidthStretch, 1.5F);
                 ImGui::TableSetupColumn("##timeline", ImGuiTableColumnFlags_WidthStretch, 2.0F);
                 for (const auto &track : data.tracks) {
-                    if (!IsTimelineTrackAvailable(track.type))
+                    if (!IsTimelineTrackAvailable(track.type) && track.windows.empty())
                         continue;
                     const std::string identity = std::format("{}:{}", track.id.stableValue, track.id.generation);
                     ImGui::PushID(identity.c_str());
@@ -271,19 +297,20 @@ namespace Horo::Editor::Ui {
         changed = ImGui::InputScalar("##playhead", ImGuiDataType_U64, &state.playhead) || changed;
         state.Clamp(data.durationFrames);
         if (!labels.save.empty()) {
-            changed |= Transport(data, state, labels);
             if (ImGui::Button(labels.undo.c_str()))
                 state.edit = SequenceEdit::Undo;
-            ImGui::SameLine();
+            ContinueRow(labels.redo);
             if (ImGui::Button(labels.redo.c_str()))
                 state.edit = SequenceEdit::Redo;
+            ContinueRow(labels.save);
             if (ImGui::Button(labels.save.c_str()))
                 state.edit = SequenceEdit::Save;
-            changed |= state.edit != SequenceEdit::None;
+            ContinueRow(state.playing ? labels.pause : labels.play);
+            changed |= Transport(data, state, labels);
         }
         if (const bool unavailable = std::ranges::any_of(data.tracks,
                                                          [](const auto &track) {
-            return !IsTimelineTrackAvailable(track.type);
+            return !IsTimelineTrackAvailable(track.type) && track.windows.empty();
         });
             unavailable)
             ImGui::TextWrapped("%s", labels.unavailable.c_str());

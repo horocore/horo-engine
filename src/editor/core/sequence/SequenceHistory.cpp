@@ -71,7 +71,8 @@ namespace Horo::Editor {
             const auto &data = document.asset.Data();
             auto bytes = sizeof(document) + data.name.capacity() + data.tracks.capacity() * sizeof(SequenceTrackSchema);
             for (const auto &track : data.tracks)
-                bytes += track.keys.capacity() * sizeof(ScalarCurveKey) + track.references.capacity() * sizeof(SequenceAssetReference);
+                bytes += track.windows.capacity() * sizeof(SubSequenceWindow) + track.keys.capacity() * sizeof(ScalarCurveKey) +
+                         track.references.capacity() * sizeof(SequenceAssetReference);
             return bytes;
         }
     }  // namespace
