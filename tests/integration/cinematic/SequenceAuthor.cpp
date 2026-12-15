@@ -47,8 +47,16 @@ int main(int argc, char **argv) {
         const auto source = Author();
         const auto target = Target();
         const auto id = Identity();
-        const std::array members{Require(CookSequenceMember(source, {id, target, ComputeSha256(std::as_bytes(std::span(source)))}))};
-        const std::array chunks{Assets::AssetChunkDefinition{.id = Require(Assets::AssetChunkId::Parse("core")), .assets = {id}}};
+        SequenceAssetData parent{CurrentSequenceSchemaVersion, ParentIdentity(), {2, 1}, "Intro", 21, {48, 1}};
+        parent.tracks = {
+            {{1, 1}, SequenceTrackType::SubSequence, 1, {{id, SequenceReferenceKind::SubSequence}}, {}, {{0, 21, 11, {1, 1}, true}}}};
+        const auto root = Require(SerializeSequenceAsset(Require(SequenceAsset::Create(std::move(parent)))));
+        const std::array children{Require(ParseSequenceAsset(source))};
+        const std::array members{Require(CookSequenceMember(source, {id, target, ComputeSha256(std::as_bytes(std::span(source)))})),
+                                 Require(CookSequenceMember(root, {ParentIdentity(), target, ComputeSha256(std::as_bytes(std::span(root))),
+                                                                   SequenceCookTier::Standard, children}))};
+        const std::array chunks{
+            Assets::AssetChunkDefinition{.id = Require(Assets::AssetChunkId::Parse("core")), .assets = {id, ParentIdentity()}}};
         const auto bytes = Require(Assets::BuildAssetArchive(Require(Assets::AssetChunkPlan::Create(chunks)), target, members));
         std::ofstream archive(argv[1], std::ios::binary);
         archive.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));

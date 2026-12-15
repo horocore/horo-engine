@@ -70,6 +70,10 @@ dependency snapshot to `CookSequenceMember`. The graph check rejects cycles,
 out-of-tier depth and unresolved references. Include the returned member in
 the normal chunk plan and archive. Use `LoadSequenceMember` on a mounted
 provider and retain the immutable asset while using borrowed curves.
+For nested playback, use `LoadSequenceGraph` with the selected tier and
+host-resolved media. The loader fetches each reachable sequence once, counts
+its stored envelope against the aggregate budget (64 MiB by default), and
+returns the owned sources and an occurrence-specific plan together.
 
 `SampleSequenceObject` applies local channels against an unmodified scene
 pose. `BuildSequenceCameraPlan` uses one tick per frame. `SampleClips`
@@ -93,7 +97,9 @@ The separate `HoroSequenceReplay` test starts an author process that creates
 the asset, records a transform channel and light intensity, samples five
 frames, saves the source and cooks `assets.horo`. After the author exits,
 a runtime-only executable reads the package from a separate working
-directory. The harness compares both transcripts and the expected pose
+directory. It resolves a 48 fps parent and its recorded 24 fps child.
+The loader must fail when the byte budget is one byte short and succeed
+at the exact combined envelope size. The harness compares both transcripts and the expected pose
 at every frame, including reverse seeks. This covers the headless target.
 
 - Editor preview (#1736) supports one simultaneous intensity override through
