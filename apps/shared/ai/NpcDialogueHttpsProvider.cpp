@@ -1,11 +1,10 @@
 #include "NpcDialogueHttpsProvider.h"
 
-#include <curl/curl.h>
-
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstring>
+#include <curl/curl.h>
 #include <limits>
 #include <memory>
 #include <new>
@@ -134,7 +133,7 @@ namespace Horo::App {
         /** @brief Owns curl resources through the complete exchange. */
         Cue Exchange(const NpcDialogueHttpsConfig &config, Transfer &transfer, const std::string &body, long timeout) {
             const std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers{curl_slist_append(nullptr, ContentType),
-                                                                                    &curl_slist_free_all};
+                                                                                      &curl_slist_free_all};
             const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl{curl_easy_init(), &curl_easy_cleanup};
             if (!headers || !curl || !curl_slist_append(headers.get(), Accept) || !ConfigureEndpoint(curl.get(), config) ||
                 !ConfigurePost(curl.get(), body, headers.get()) || !ConfigureTransfer(curl.get(), transfer, timeout))
@@ -148,7 +147,7 @@ namespace Horo::App {
             explicit Provider(NpcDialogueHttpsConfig config) : config_(std::move(config)) {}
 
             Result<NpcDialogueCueId> RequestCue(std::span<const NpcDialogueFact> facts, Clock::time_point deadline,
-                                               const CancellationToken &cancellation) const override {
+                                                const CancellationToken &cancellation) const override {
                 const auto now = Clock::now();
                 if (facts.size() > NpcDialogueTurn::MaximumFacts || now >= deadline || cancellation.IsCancellationRequested())
                     return Cue::Failure(MakeError(AIErrors::TaskContextInvalid));
@@ -169,8 +168,8 @@ namespace Horo::App {
         using Binding = Result<AI::NpcDialogueProviderBinding>;
         static const bool CurlReady = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
         if (!CurlReady || !config.route.provider.IsValid() || !config.route.destination.IsValid() ||
-            config.route.version != AI::NpcDialogueWireVersion ||
-            config.generation == 0 || !ValidEndpoint(config.endpoint) || config.caBundle.find('\0') != std::string::npos)
+            config.route.version != AI::NpcDialogueWireVersion || config.generation == 0 || !ValidEndpoint(config.endpoint) ||
+            config.caBundle.find('\0') != std::string::npos)
             return Binding::Failure(MakeError(AI::AIErrors::TaskContextInvalid));
         try {
             const auto route = config.route;

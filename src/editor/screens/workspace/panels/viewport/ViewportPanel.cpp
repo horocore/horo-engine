@@ -1,26 +1,26 @@
 #include "ViewportPanel.h"
+
+#include "EditorPlayState.h"
 #include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/EditorSettingsService.h"
+#include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/PartitionedWorldSnapshot.h"
+#include "Horo/Editor/SceneTransactionContext.h"
+#include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Foundation/Logging/Logger.h"
+#include "ViewportOverlay.h"
+#include "ViewportPlayCaptions.h"
+#include "ViewportStreamingPreview.h"
+#include "ViewportSurfacePresentation.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/core/workspace/ColliderViewportRequest.h"
 #include "editor/renderer/EditorViewportSurface.h"
 #include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/viewport/WorldSourceToolCommand.h"
-#include "EditorPlayState.h"
-#include "Horo/Editor/SceneTransactionContext.h"
-#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
-
-#include "Horo/Editor/EditorSettingsService.h"
-#include "Horo/Editor/EditorTheme.h"
-#include "Horo/Foundation/Logging/Logger.h"
-#include "Horo/Editor/WorkspacePanelContext.h"
-#include "ViewportOverlay.h"
-#include "ViewportPlayCaptions.h"
-#include "ViewportStreamingPreview.h"
-#include "ViewportSurfacePresentation.h"
 #include "editor/screens/workspace/terrain/viewport/TerrainViewportTool.h"
+#include "editor/screens/workspace/viewport/WorldSourceToolCommand.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "navigation/NavigationOverlayLayer.h"
 #include "visualizers/light/LightMarkerLayer.h"
 #include "visualizers/light/ViewportLightPresentation.h"
@@ -295,10 +295,10 @@ namespace Horo::Editor {
 
         if (DrawTerrainSource(drawList, surfaceLayout, viewModel, command, context))
             return;
-        const bool hasRenderedViewport = DrawBoundViewportSurface(
-            drawList, surfaceLayout, ImGui::GetIO().DisplayFramebufferScale, viewportSurface_,
-            gridOverride_.value_or(context.settings.settings.gridOverlay),
-            viewportSurface_ ? SelectedViewportLight(viewModel, prefabActive) : nullptr);
+        const bool hasRenderedViewport =
+            DrawBoundViewportSurface(drawList, surfaceLayout, ImGui::GetIO().DisplayFramebufferScale, viewportSurface_,
+                                     gridOverride_.value_or(context.settings.settings.gridOverlay),
+                                     viewportSurface_ ? SelectedViewportLight(viewModel, prefabActive) : nullptr);
 
         if (prefabActive) {
             OnPresentationHidden(command);
@@ -311,14 +311,14 @@ namespace Horo::Editor {
 
         if (navigationLayer_ && hasRenderedViewport)
             navigationLayer_->Draw(*navigationOverlays_, {.projectRoot = navigationProjectRoot_,
-                                                         .scenePath = viewModel.navigationScenePath,
-                                                         .camera = viewModel.viewportCamera,
-                                                         .origin = origin,
-                                                         .size = {width, height},
-                                                         .depthRange = viewportSurface_->ClipDepthRange(),
-                                                         .fonts = context.theme.fonts,
-                                                         .localization = context.localization,
-                                                         .dirty = viewModel.isDirty || viewModel.sceneExternalConflict});
+                                                          .scenePath = viewModel.navigationScenePath,
+                                                          .camera = viewModel.viewportCamera,
+                                                          .origin = origin,
+                                                          .size = {width, height},
+                                                          .depthRange = viewportSurface_->ClipDepthRange(),
+                                                          .fonts = context.theme.fonts,
+                                                          .localization = context.localization,
+                                                          .dirty = viewModel.isDirty || viewModel.sceneExternalConflict});
         if (activeContribution_ && (!hasRenderedViewport || width <= 0 || height <= 0)) {
             interaction_.CancelContribution();
             ConsumePendingInteractionCancellation(command);
@@ -444,16 +444,16 @@ namespace Horo::Editor {
             assetDragActive = active;
             EmitViewportAssetDropIntent(std::move(intent), command);
         }
-        const auto sourceSlot = ResolveViewportStatusRow(layout.origin, {layout.width, layout.height}, viewModel.objects.size(),
-                                                         context.localization);
-        const WorldSourceViewportTool::Frame sourceFrame{
-            .draw = drawList,
-            .origin = layout.origin,
-            .size = {layout.width, layout.height},
-            .view = MakeWorldSourceView(viewModel),
-            .toolbar = {sourceSlot.actionsPosition, sourceSlot.actionsWidth, sourceSlot.height},
-            .depth = depthRange,
-            .eligible = inputEligible && !interaction_.IsActive() && !assetDragActive};
+        const auto sourceSlot =
+            ResolveViewportStatusRow(layout.origin, {layout.width, layout.height}, viewModel.objects.size(), context.localization);
+        const WorldSourceViewportTool::Frame sourceFrame{.draw = drawList,
+                                                         .origin = layout.origin,
+                                                         .size = {layout.width, layout.height},
+                                                         .view = MakeWorldSourceView(viewModel),
+                                                         .toolbar = {sourceSlot.actionsPosition, sourceSlot.actionsWidth,
+                                                                     sourceSlot.height},
+                                                         .depth = depthRange,
+                                                         .eligible = inputEligible && !interaction_.IsActive() && !assetDragActive};
         std::optional<WorldSourceToolCommand> sourceIntent;
         const bool sourceToolActive = worldSourceTool_.Draw(sourceFrame, sourceIntent, context);
         if (sourceIntent) {
@@ -476,19 +476,19 @@ namespace Horo::Editor {
             !assetDragActive && !sourceToolActive) {
             const auto interactionView = MakeViewportInteractionView(viewModel);
             const auto &settings = context.settings.settings;
-            EmitInteractionIntent(
-                interaction_.Draw({.drawList = drawList,
-                                   .origin = layout.origin,
-                                   .width = layout.width,
-                                   .height = layout.height,
-                                   .hovered = surfaceHovered,
-                                   .view = interactionView,
-                                   .localization = context.localization,
-                                   .navigationPreferences = {settings.orbitSensitivity, settings.panSensitivity, settings.invertOrbitY},
-                                   .deltaSeconds = ImGui::GetIO().DeltaTime,
-                                   .contributedAxis = contributedPick ? std::optional{contributedPick.axis} : std::nullopt,
-                                   .depthRange = depthRange}),
-                command);
+            EmitInteractionIntent(interaction_.Draw(
+                                      {.drawList = drawList,
+                                       .origin = layout.origin,
+                                       .width = layout.width,
+                                       .height = layout.height,
+                                       .hovered = surfaceHovered,
+                                       .view = interactionView,
+                                       .localization = context.localization,
+                                       .navigationPreferences = {settings.orbitSensitivity, settings.panSensitivity, settings.invertOrbitY},
+                                       .deltaSeconds = ImGui::GetIO().DeltaTime,
+                                       .contributedAxis = contributedPick ? std::optional{contributedPick.axis} : std::nullopt,
+                                       .depthRange = depthRange}),
+                                  command);
             if (contributedPick && interaction_.IsActive() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
                 activeContribution_ = contributedPick;
             if (!interaction_.IsActive())

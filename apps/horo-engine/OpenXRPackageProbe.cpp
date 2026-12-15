@@ -357,7 +357,8 @@ namespace Horo::Application::Internal {
                                  "XR probe reported no current installed runtime/device receipt. Check the requested default runtime, HMD "
                                  "and package.");
             if (!identity.connection.empty()) {
-                const bool includeDisplay = finishedSuccess && receipt.HasDisplay() && identity.connection != OpenXRProbeWire::LocalConnection;
+                const bool includeDisplay =
+                    finishedSuccess && receipt.HasDisplay() && identity.connection != OpenXRProbeWire::LocalConnection;
                 WriteQualifiedReport(finishedSuccess ? output : errors, identity, finishedSuccess ? "preflight" : receipt.Facts(),
                                      finishedSuccess ? receipt.Facts(includeDisplay) : std::string_view{}, includeDisplay);
                 return finishedSuccess && output ? 0 : 1;

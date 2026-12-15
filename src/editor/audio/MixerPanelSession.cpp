@@ -33,7 +33,8 @@ namespace Horo::Editor {
         const auto exists = [&](const Audio::AudioBusId id) {
             return std::ranges::find(buses, id, &Audio::MixerBusDescriptor::id) != buses.end();
         };
-        if (document_ != source.Identity() || !exists(selection.selected) || (selection.solo && !exists(*selection.solo)))
+        if (document_ != source.Identity() || source.Revision() < revision_ || !exists(selection.selected) ||
+            (selection.solo && !exists(*selection.solo)))
             return false;
         inputs_ = PreviewInputs(source.Asset(), selection);
         selection_ = selection;

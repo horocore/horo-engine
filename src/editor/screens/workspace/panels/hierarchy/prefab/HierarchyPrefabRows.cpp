@@ -1,8 +1,7 @@
-#include "editor/screens/workspace/panels/hierarchy/HierarchyEditSession.h"
-
 #include "Horo/Scene/ScenePrefabProjectionModel.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/screens/workspace/panels/hierarchy/HierarchyEditSession.h"
 
 #include <algorithm>
 #include <limits>

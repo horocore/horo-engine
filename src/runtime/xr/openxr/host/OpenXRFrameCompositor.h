@@ -86,11 +86,13 @@ namespace Horo::XR::OpenXRInternal {
         static constexpr std::uint32_t StepPercent = 5;
         static constexpr std::uint32_t LateFrames = 3;
         static constexpr std::uint32_t HeadroomFrames = 10;
+
         struct Completion final {
             std::int64_t predictedPeriod;
             std::chrono::nanoseconds elapsed;
             NativeFrameDeadline deadline;
         };
+
         XRFrameId frame_;
         std::optional<Completion> completion_;
         std::uint64_t deviceIncarnation_{};
@@ -123,7 +125,7 @@ namespace Horo::XR::OpenXRInternal {
         XRFrameId frame;
         XRPassthroughScope scope;
         std::optional<XRPoseSample> referenceToWorld{}; /**< Same prediction's native-reference calibration, when eyes use that space. */
-        NativePassthroughAuthorization authorization; /**< Checked before submission and after an accepted native frame end. */
+        NativePassthroughAuthorization authorization;   /**< Checked before submission and after an accepted native frame end. */
     };
 
     /** @brief Explicit normalized depth range and matching metric clip planes used to render every submitted view. */

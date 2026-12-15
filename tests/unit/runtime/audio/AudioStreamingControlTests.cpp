@@ -596,8 +596,8 @@ namespace Horo::Audio::StreamingTests {
         const auto stream = service->Admit(Request()).Value();
         REQUIRE(PumpUntil(*service, stream, 4));
         auto lifetime = AudioExtensionLifetime::Create(8, std::make_shared<int>(18)).Value();
-        const auto staged = service->StageReplacement(stream, {BorrowedCallbackContext{&replacement}, &Open, lifetime.Pin(8).Value()},
-                                                      Request());
+        const auto staged =
+            service->StageReplacement(stream, {BorrowedCallbackContext{&replacement}, &Open, lifetime.Pin(8).Value()}, Request());
         REQUIRE(staged.HasValue());
         REQUIRE(PumpUntil(*service, staged.Value(), 4));
         REQUIRE(service->RenderPort(staged.Value()).HasError());

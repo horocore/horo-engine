@@ -1,6 +1,6 @@
 #include "../../../support/MalformedNativeFileTestSupport.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetCookInputSnapshot.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "NativeCacheFiles.h"
 #include "assets/AssetCookServiceFixture.h"
 

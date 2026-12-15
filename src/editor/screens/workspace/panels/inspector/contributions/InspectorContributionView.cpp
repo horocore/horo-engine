@@ -1,4 +1,8 @@
 #include "InspectorContributionView.h"
+
+#include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/EditorSettingsService.h"
+#include "Horo/Gameplay/BehaviorDescriptor.h"
 #include "InspectorContributionSnapshot.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/design_system/components/EditorUiCustomResources.h"
@@ -6,10 +10,6 @@
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/extensions/InspectorExtensionEdit.h"
 #include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
-
-#include "Horo/Editor/EditorGuiContext.h"
-#include "Horo/Editor/EditorSettingsService.h"
-#include "Horo/Gameplay/BehaviorDescriptor.h"
 
 #include <algorithm>
 #include <functional>
@@ -51,8 +51,7 @@ namespace Horo::Editor {
             return {};
         for (auto &entry : entries_) {
             if (entry.approved && entry.primaryAttachment == attachment &&
-                (!ObserveAvailability(entry) ||
-                 !PrepareInspectorContribution(entry.presentation, theme_, inputAdmitted_ && entry.enabled)))
+                (!ObserveAvailability(entry) || !PrepareInspectorContribution(entry.presentation, theme_, inputAdmitted_ && entry.enabled)))
                 return {};
         }
         return coverage->fields;
@@ -60,7 +59,7 @@ namespace Horo::Editor {
 
     /** @copydoc InspectorContributionView::Queue */
     InspectorContributionResult InspectorContributionView::Queue(const Entry &entry, InspectorContributionIntent intent,
-                                                               EditorWorkspaceViewCommandData &command) const {
+                                                                 EditorWorkspaceViewCommandData &command) const {
         using enum InspectorContributionResult;
         using enum EditorWorkspaceViewCommand;
         if (command.command != None || !inputAdmitted_ || !host_.IsAvailable(entry.contribution))
@@ -89,18 +88,18 @@ namespace Horo::Editor {
         } else if (entry.approved) {
             return Ignored;
         }
-        command.inspectorEdit = std::make_shared<const InspectorExtensionEdit>(InspectorExtensionEdit{
-            .provider = entry.contribution.context.Provider(),
-            .surface = entry.contribution.context.Surface().id,
-            .behavior = entry.behavior,
-            .schemaVersion = entry.schemaVersion,
-            .documentGeneration = documentGeneration_,
-            .behaviorRegistryRevision = behaviorRegistryRevision_,
-            .documentRevision = documentRevision_,
-            .selectionRevision = selectionRevision_,
-            .targets = entry.targets,
-            .field = std::move(fieldName),
-            .value = std::move(candidate)});
+        command.inspectorEdit =
+            std::make_shared<const InspectorExtensionEdit>(InspectorExtensionEdit{.provider = entry.contribution.context.Provider(),
+                                                                                  .surface = entry.contribution.context.Surface().id,
+                                                                                  .behavior = entry.behavior,
+                                                                                  .schemaVersion = entry.schemaVersion,
+                                                                                  .documentGeneration = documentGeneration_,
+                                                                                  .behaviorRegistryRevision = behaviorRegistryRevision_,
+                                                                                  .documentRevision = documentRevision_,
+                                                                                  .selectionRevision = selectionRevision_,
+                                                                                  .targets = entry.targets,
+                                                                                  .field = std::move(fieldName),
+                                                                                  .value = std::move(candidate)});
         command.command = action;
         return Accepted;
     }

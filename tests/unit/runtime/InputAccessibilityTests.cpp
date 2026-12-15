@@ -62,7 +62,8 @@ namespace Horo::Input {
                     latch.Observe(ModifierMask(previous));
                     latch.Observe(ModifierMask(held));
                     const auto active = [&](const InputBinding &binding) {
-                        return binding.requiredModifiers == (binding.accessibility.stickyModifiers ? latch.Effective() : ModifierMask(held));
+                        return binding.requiredModifiers ==
+                               (binding.accessibility.stickyModifiers ? latch.Effective() : ModifierMask(held));
                     };
                     if (active(first) && active(second))
                         return true;

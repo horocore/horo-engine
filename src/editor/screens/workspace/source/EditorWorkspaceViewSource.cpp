@@ -1,5 +1,5 @@
-#include "SourceDocumentView.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
+#include "SourceDocumentView.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
@@ -53,9 +53,9 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceView::DrawFocusedSourceDocument */
     bool EditorWorkspaceView::DrawFocusedSourceDocument(const EditorWorkspaceViewModel &viewModel,
                                                         EditorWorkspaceViewCommandData &outCommand) const {
-        auto output = Horo::Editor::DrawFocusedSourceDocument(*m_sourceSession, viewModel.DocumentTabs(), viewModel.ActiveDocument(),
-                                                              viewModel.Source(), m_context,
-                                                              outCommand.command != EditorWorkspaceViewCommand::None);
+        auto output =
+            Horo::Editor::DrawFocusedSourceDocument(*m_sourceSession, viewModel.DocumentTabs(), viewModel.ActiveDocument(),
+                                                    viewModel.Source(), m_context, outCommand.command != EditorWorkspaceViewCommand::None);
         if (!output)
             return false;
         if (output->textInputOwned)

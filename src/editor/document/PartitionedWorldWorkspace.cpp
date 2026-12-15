@@ -513,8 +513,7 @@ namespace Horo::Editor {
         auto rows = BuildWorldBrowserRows(source.document, source.openPages, query, cancellation);
         if (rows.HasError())
             return Result<WorldBrowserSnapshot>::Failure(rows.ErrorValue());
-        return Result<WorldBrowserSnapshot>::Success({.source = captured.Value(),
-                                                       .layers = std::move(rows.Value().layers),
-                                                       .cells = std::move(rows.Value().cells)});
+        return Result<WorldBrowserSnapshot>::Success(
+            {.source = captured.Value(), .layers = std::move(rows.Value().layers), .cells = std::move(rows.Value().cells)});
     }
 }  // namespace Horo::Editor

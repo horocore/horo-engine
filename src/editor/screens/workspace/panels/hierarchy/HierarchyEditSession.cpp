@@ -7,6 +7,7 @@
 
 namespace Horo::Editor {
     using SceneSource::SceneObjectId;
+
     /** @copydoc ResolveHierarchyNodeType */
     HierarchyNodeType ResolveHierarchyNodeType(const SceneObject &object) noexcept {
         if (object.components.light.has_value()) {

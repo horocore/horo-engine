@@ -1,7 +1,6 @@
-#include "Horo/Scene/SceneSource.h"
-
-#include "Horo/Foundation/Platform.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Scene/SceneSource.h"
 #include "SceneDocumentPersistenceTestSupport.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 
@@ -532,7 +531,8 @@ TEST_CASE("Retiring a Scene checkpoint preserves another writer's newer recovery
 
     // Distinct editor sessions can reuse the same document revision and state IDs.
     authored.objects.front().name = "Newer recovery";
-    const auto replacement = WriteProjectSceneRecovery(project.Root(), project.ScenePath(), authored, {}, {1}, mutations, files, std::nullopt);
+    const auto replacement =
+        WriteProjectSceneRecovery(project.Root(), project.ScenePath(), authored, {}, {1}, mutations, files, std::nullopt);
     REQUIRE(replacement.HasValue());
     REQUIRE(DiscardProjectSceneRecovery(project.Root(), mutations, files, &original.Value()).HasValue());
     const auto inspected = InspectProjectSceneRecovery(project.Root(), project.ScenePath());

@@ -68,7 +68,7 @@ namespace Horo::Audio {
         std::optional<AudioNotifyTraversal> traversal; /**< Present exactly for animation. */
         AudioPlaybackEventPhase phase{};
         std::uint64_t beginSerial{}; /**< Zero for Point, own serial for Begin, delivered Begin serial for End. */
-        AudioVoiceHandle voice;     /**< Exact prepared voice, retained by the host through completion. */
+        AudioVoiceHandle voice;      /**< Exact prepared voice, retained by the host through completion. */
         bool operator==(const AudioCommittedPlaybackEvent &) const = default;
     };
 
@@ -112,8 +112,8 @@ namespace Horo::Audio {
          * @param staging Control owner's staging object, kept alive and unmoved for this lane.
          * @param late Explicit missed-deadline policy.
          */
-        AudioPlaybackEventBridge(const AudioPlaybackEventSource &source, const AudioClockExpectation &clock,
-                                 AudioCommandStaging &staging, AudioPlaybackLatePolicy late = AudioPlaybackLatePolicy::Reject) noexcept;
+        AudioPlaybackEventBridge(const AudioPlaybackEventSource &source, const AudioClockExpectation &clock, AudioCommandStaging &staging,
+                                 AudioPlaybackLatePolicy late = AudioPlaybackLatePolicy::Reject) noexcept;
         AudioPlaybackEventBridge(const AudioPlaybackEventBridge &) = delete;
         AudioPlaybackEventBridge &operator=(const AudioPlaybackEventBridge &) = delete;
 
@@ -127,8 +127,8 @@ namespace Horo::Audio {
          * @pre The control owner serializes Pump with Schedule. No active batch may alias retained.
          */
         [[nodiscard]] AudioPlaybackEventResult Schedule(const AudioCommittedPlaybackEvent &event,
-                                                        const AudioClockCorrelationSnapshot &correlation,
-                                                        const AudioMemoryHandle &storage, ScheduledAudioCommandBatch &retained) noexcept;
+                                                        const AudioClockCorrelationSnapshot &correlation, const AudioMemoryHandle &storage,
+                                                        ScheduledAudioCommandBatch &retained) noexcept;
         /** @brief Revoke this source and stage the ordered scene barrier.
          * @param scope Exact closing scene generation. @return Staging outcome. Retry CriticalRetry until the barrier is staged.
          */

@@ -44,8 +44,7 @@ namespace Horo::Runtime::Ui {
     }
 
     /** @copydoc UiRenderSnapshot::Storage::Storage */
-    UiRenderSnapshot::Storage::Storage(const UiRenderSnapshotLimits &limits, const ReleaseSource release)
-        : releaseSource(release) {
+    UiRenderSnapshot::Storage::Storage(const UiRenderSnapshotLimits &limits, const ReleaseSource release) : releaseSource(release) {
         commands.reserve(limits.commands);
         textRuns.reserve(limits.textRuns);
         glyphs.reserve(limits.glyphs);

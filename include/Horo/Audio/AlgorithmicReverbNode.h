@@ -70,6 +70,7 @@ namespace Horo::Audio {
             std::uint32_t cursor{};
             double feedback{};
         };
+
         /** @brief Derive feedback once per changed decay value. */
         void SetDecay(double seconds) noexcept;
         /** @brief Read, scatter and write the active lines of one channel. */

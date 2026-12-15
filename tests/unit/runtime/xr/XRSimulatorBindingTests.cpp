@@ -133,8 +133,7 @@ namespace {
         REQUIRE(host.router.ReadAction(host.context, host.action.id).x == 0.5F);
     }
 
-    TEST_CASE("Fixed ticks receive only committed controller movement from a simulator replay",
-              "[xr][simulator][bindings][gameplay]") {
+    TEST_CASE("Fixed ticks receive only committed controller movement from a simulator replay", "[xr][simulator][bindings][gameplay]") {
         BoundHost host;
         enum class CutoffMode {
             Cancel,
@@ -282,7 +281,8 @@ namespace {
             auto opened = port.Value().Begin(host.collector.Commit());
             REQUIRE(opened.HasValue());
             auto frame = std::move(opened).Value();
-            REQUIRE(projection.Value().Append(*snapshot, session, snapshot->Revision(), snapshot->WorldOriginRevision(), revision, frame)
+            REQUIRE(projection.Value()
+                        .Append(*snapshot, session, snapshot->Revision(), snapshot->WorldOriginRevision(), revision, frame)
                         .HasValue());
             REQUIRE(frame.Commit().HasValue());
             const auto &action = host.router.ReadAction(host.context, host.action.id);
@@ -462,7 +462,7 @@ namespace {
             CHECK(action.device == controller);
             for (const auto kind : {XRTrackedPoseKind::Grip, XRTrackedPoseKind::Aim}) {
                 const auto pose = QueryXRTrackedPose(*snapshot, controller, kind, snapshot->Session(), snapshot->Revision(),
-                                                      snapshot->WorldOriginRevision());
+                                                     snapshot->WorldOriginRevision());
                 CHECK(pose.HasValue() == (index != 1 || kind != lost));
             }
         }
@@ -640,8 +640,7 @@ namespace {
         REQUIRE(host.runtime->Snapshot().cursor == 1);
     }
 
-    TEST_CASE("Simulator control admission withdraws retired bindings before staging new input",
-              "[xr][simulator][bindings][lifecycle]") {
+    TEST_CASE("Simulator control admission withdraws retired bindings before staging new input", "[xr][simulator][bindings][lifecycle]") {
         BoundHost host;
         REQUIRE(host.runtime->SetControls(host.Controls()).HasValue());
         REQUIRE(host.runtime->ArmCapture().HasValue());
@@ -676,8 +675,7 @@ namespace {
         CHECK(host.runtime->Tracking()->Actions().front().x == 0.75F);
     }
 
-    TEST_CASE("Simulator control admission snapshots the input before querying its binding owner",
-              "[xr][simulator][bindings][lifecycle]") {
+    TEST_CASE("Simulator control admission snapshots the input before querying its binding owner", "[xr][simulator][bindings][lifecycle]") {
         BoundHost host;
         auto controls = host.Controls();
         host.editedOnQuery = &controls;

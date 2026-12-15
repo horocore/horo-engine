@@ -45,7 +45,7 @@ namespace Horo::Audio {
 
         /** @brief Close issuance and release the barrier's own pin. No wait, cancellation or forced unload.
          * @param activation Exact activation generation.
-         * @return InUse while any owner remains, Retired on every call after the last release, or Stale.
+         * @return InUse while any owner remains or this barrier is releasing its lease, Retired after release, or Stale.
          */
         [[nodiscard]] AudioExtensionUnload TryUnload(std::uint64_t activation) noexcept;
 
@@ -54,5 +54,6 @@ namespace Horo::Audio {
         std::uint64_t activation_;
         std::shared_ptr<const void> admission_;
         std::weak_ptr<const void> retirement_;
+        bool releasing_{};
     };
 }  // namespace Horo::Audio

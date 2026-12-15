@@ -2,7 +2,6 @@
 /** @file GnsLiveSceneSupport.h @brief Test-only authored Scene and exact signed replication grants for the native pair. */
 
 #include "../../../fixtures/gameplay_module/ActionTagTestSchema.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "../../../helpers/GameplayModuleTestSupport.h"
 #include "../../../unit/runtime/physics/PhysicsSceneActivationTestSupport.h"
 #include "../NetworkAdmissionProductTestSupport.h"
@@ -11,6 +10,7 @@
 #include "GnsEvidenceAssertions.h"
 #include "GnsPresentationAnimationSupport.h"
 #include "HeadlessInitialStateAuthority.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Network/NetworkAuthoredScenePage.h"
 #include "Horo/Network/NetworkPrefabLifecycle.h"
 

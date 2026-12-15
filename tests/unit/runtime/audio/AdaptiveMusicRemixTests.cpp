@@ -39,8 +39,9 @@ namespace Horo::Audio {
                                                12,
                                                state,
                                                {{state, segment}},
-                                               {{segment, {{melody, Asset<AudioClipId>(2), 0, 60, 0.8F},
-                                                           {rhythm, Asset<AudioClipId>(3), 10, 70, 0.5F}}}},
+                                               {{segment,
+                                                 {{melody, Asset<AudioClipId>(2), 0, 60, 0.8F},
+                                                  {rhythm, Asset<AudioClipId>(3), 10, 70, 0.5F}}}},
                                                {{intensity, -1, 1, 0}, {tension, 0, 1, 0.5F}},
                                                {}};
             AdaptiveMusicRemix remix{definition.id,

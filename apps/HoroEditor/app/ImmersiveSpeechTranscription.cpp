@@ -494,7 +494,7 @@ namespace Horo::Editor {
 
     /** @copydoc ImmersiveSpeechTranscription::FitsWindow */
     bool ImmersiveSpeechTranscription::FitsWindow(const Audio::Backend::AudioCapturedBlock &block, const std::uint64_t origin,
-                                                   const std::uint64_t totalFrames) const noexcept {
+                                                  const std::uint64_t totalFrames) const noexcept {
         const auto reportedStart = std::max(origin, block.start.nanoseconds);
         return reportedStart - origin <= MaximumInputSeconds * NanosecondsPerSecond &&
                totalFrames <= MaximumInputSeconds * source_.format.sampleRate;

@@ -8,9 +8,10 @@
 
 namespace Horo::Editor {
     /** @copydoc DecisionGraphDocumentHistory::PrepareChange */
-    Result<DecisionGraphDocumentHistory::Prepared> DecisionGraphDocumentHistory::PrepareChange(
-        const DecisionGraphHistoryFence &current, DecisionGraphDocumentRoot candidate, std::size_t bytes,
-        std::uint64_t group) const {
+    Result<DecisionGraphDocumentHistory::Prepared> DecisionGraphDocumentHistory::PrepareChange(const DecisionGraphHistoryFence &current,
+                                                                                               DecisionGraphDocumentRoot candidate,
+                                                                                               std::size_t bytes,
+                                                                                               std::uint64_t group) const {
         if (!Valid(current) || !candidate.graph || !candidate.layout || (group != 0 && current.conflict))
             return Result<Prepared>::Failure(MakeError(Application::DecisionCookErrors::Stale));
         auto prepared = history_.Prepare({current.root, candidate, bytes, group});
@@ -20,8 +21,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc DecisionGraphDocumentHistory::PrepareReplay */
-    Result<DecisionGraphDocumentHistory::Prepared> DecisionGraphDocumentHistory::PrepareReplay(
-        const DecisionGraphHistoryFence &current, bool redo, std::uint64_t group) const {
+    Result<DecisionGraphDocumentHistory::Prepared> DecisionGraphDocumentHistory::PrepareReplay(const DecisionGraphHistoryFence &current,
+                                                                                               bool redo, std::uint64_t group) const {
         const auto *entry = history_.Next(redo);
         if (!Valid(current) || !entry || entry->group != group || current.root != (redo ? entry->before : entry->after) ||
             (group != 0 && current.conflict))

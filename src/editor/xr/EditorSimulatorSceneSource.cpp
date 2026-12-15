@@ -1,13 +1,13 @@
 #include "EditorSimulatorSceneSource.h"
 
+#include "EditorXrSceneGeometry.h"
 #include "Horo/Runtime/Scene/PrimitiveMesh.h"
 #include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
 #include "Horo/Scene/SceneSource.h"
 #include "Horo/XR/XRErrors.h"
+#include "editor/core/document/SceneDocument.h"
 #include "editor/document/EditorAssetMeshCache.h"
 #include "editor/document/RuntimeSceneConversion.h"
-#include "editor/core/document/SceneDocument.h"
-#include "EditorXrSceneGeometry.h"
 
 #include <algorithm>
 #include <optional>

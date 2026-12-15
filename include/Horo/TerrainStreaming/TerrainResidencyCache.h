@@ -104,9 +104,9 @@ namespace Horo::Terrain {
          * @return Exact worker token or typed admission error. Accepted loads exclusively claim their part of the WST peak.
          * @pre Host has verified manifest membership and reserved the full peak before allocating candidate bytes. */
         [[nodiscard]] Result<TerrainResidencyLoad> BeginLoad(const TerrainResidencyKey &key,
-                                                            const WorldStreaming::StreamingFeatureBudgetReservation &reservation,
-                                                            const WorldStreaming::SharedAssetKey &allocation,
-                                                            const WorldStreaming::StreamingBudgetAmounts &cost);
+                                                             const WorldStreaming::StreamingFeatureBudgetReservation &reservation,
+                                                             const WorldStreaming::SharedAssetKey &allocation,
+                                                             const WorldStreaming::StreamingBudgetAmounts &cost);
         /** @brief Accepts a worker completion privately, without exposing a hit or altering the prior generation.
          * @param load Exact request captured by this worker. @param payload Nonempty validated decoded bytes.
          * @return Success or typed failure leaving the caller's bytes and pending request intact.

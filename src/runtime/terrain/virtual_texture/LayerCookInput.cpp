@@ -53,10 +53,11 @@ namespace Horo::TerrainVirtualTexture {
         /** @brief Fixed-width V1 closure. Verified file digests cover dataset, revisions, binding order and material identities. */
         Sha256Digest Dependencies(const LayerCookInput &input) {
             constexpr std::string_view schema{"terrain.layer.mask.r8.exact.v1"};
-            const std::array<std::span<const std::byte>, 5> fields{
-                std::as_bytes(std::span{schema}), std::as_bytes(std::span{input.sourceDigest.bytes}),
-                std::as_bytes(std::span{input.layerSetDigest.bytes}), std::as_bytes(std::span{input.layer.Bytes()}),
-                std::as_bytes(std::span{input.materialDependencies.bytes})};
+            const std::array<std::span<const std::byte>, 5> fields{std::as_bytes(std::span{schema}),
+                                                                   std::as_bytes(std::span{input.sourceDigest.bytes}),
+                                                                   std::as_bytes(std::span{input.layerSetDigest.bytes}),
+                                                                   std::as_bytes(std::span{input.layer.Bytes()}),
+                                                                   std::as_bytes(std::span{input.materialDependencies.bytes})};
             return ComputeSha256Fragments(fields);
         }
 
@@ -74,18 +75,20 @@ namespace Horo::TerrainVirtualTexture {
                 const auto weight = source.weights[sample * source.layerCount + channel];
                 if (weight % units != 0)
                     return CaptureResult::Failure(MakeError(Vtx::ImportErrors::Unsupported,
-                        "The selected UNORM16 layer cannot be represented exactly by an R8 mask."));
+                                                            "The selected UNORM16 layer cannot be represented exactly by an R8 mask."));
                 mask[sample] = static_cast<std::byte>(weight / units);
             }
             const Vtx::TextureCookRevision revision{input.reference.asset, source.revision.Value(), input.operation, Dependencies(input)};
-            const Vtx::ImportRequest request{revision.asset, revision.sourceRevision, input.profile.target, input.profile.revision,
-                                             input.settings, source.width, source.height, Vtx::PixelFormat::R8, mask};
+            const Vtx::ImportRequest request{revision.asset,         revision.sourceRevision, input.profile.target,
+                                             input.profile.revision, input.settings,          source.width,
+                                             source.height,          Vtx::PixelFormat::R8,    mask};
             return Vtx::TextureCookInput::Capture(request, input.reference, input.admitted, input.profile, revision, stop);
         }
     }  // namespace
 
     /** @copydoc CaptureLayerMask */
-    Result<VirtualTexture::TextureCookInput::Lease> CaptureLayerMask(const LayerCookInput &input, const CancellationToken &cancellation) try {
+    Result<VirtualTexture::TextureCookInput::Lease> CaptureLayerMask(const LayerCookInput &input,
+                                                                     const CancellationToken &cancellation) try {
         if (cancellation.IsCancellationRequested())
             return CaptureResult::Failure(MakeError(Vtx::ExtractionCancelled));
         if (!input.operation || !input.layer.IsValid() || input.materialDependencies == Sha256Digest{})
@@ -93,7 +96,7 @@ namespace Horo::TerrainVirtualTexture {
         if (input.settings.semantic != Vtx::Semantic::Mask || input.reference.semantic != Vtx::Semantic::Mask)
             return CaptureResult::Failure(MakeError(Vtx::ImportErrors::Unsupported, "Terrain weights require a mask reference."));
         const auto decoded = Terrain::DecodeTerrainAuthoringSource(input.sourceBytes, input.sourceAsset,
-            input.configuration.Data().capability, input.limits, cancellation);
+                                                                   input.configuration.Data().capability, input.limits, cancellation);
         if (decoded.HasError())
             return CaptureResult::Failure(decoded.ErrorValue());
         const auto &source = decoded.Value().source;
@@ -105,7 +108,8 @@ namespace Horo::TerrainVirtualTexture {
         if (channel.HasError())
             return CaptureResult::Failure(channel.ErrorValue());
         return Project(input, source, channel.Value(), cancellation);
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc &) {  // Use the virtual texture import error domain.
+
         return CaptureResult::Failure(MakeError(Vtx::ImportErrors::Capacity));
     } catch (const std::length_error &) {
         return CaptureResult::Failure(MakeError(Vtx::ImportErrors::Capacity));

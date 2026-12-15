@@ -52,7 +52,11 @@ namespace Horo::Audio {
     };
 
     /** @brief Optional path solver outcome, independent of the basic occlusion result. */
-    enum class AudioAcousticPathState : std::uint8_t { Unavailable, Failed, Ready };
+    enum class AudioAcousticPathState : std::uint8_t {
+        Unavailable,
+        Failed,
+        Ready
+    };
 
     /** @brief One provider generation supplies both the direct occlusion and optional paths for the same query. */
     struct AudioAcousticPathResult final {

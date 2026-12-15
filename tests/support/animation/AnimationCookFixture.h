@@ -1,8 +1,8 @@
 #pragma once
 #include "AnimationGraphInstanceTestFixtures.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Animation/AnimationAssetCook.h"
 #include "Horo/Animation/AnimationGraphSource.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "NativeCacheFiles.h"
 #include "assets/AssetCookPublicationFixture.h"

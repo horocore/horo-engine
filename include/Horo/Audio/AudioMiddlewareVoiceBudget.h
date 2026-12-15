@@ -22,9 +22,8 @@ namespace Horo::Audio {
 
         /** @brief Validate immutable ceilings before activation. @return True for an admitted model and bounded slots. */
         [[nodiscard]] bool IsValid() const noexcept {
-            return runtime.IsValid() && model <= AudioMiddlewareModel::BackendReplacement &&
-                   instances && instances <= MaximumMiddlewareInstances &&
-                   physical <= MaximumAudioVoiceSlots && virtualVoices <= MaximumAudioVoiceSlots;
+            return runtime.IsValid() && model <= AudioMiddlewareModel::BackendReplacement && instances &&
+                   instances <= MaximumMiddlewareInstances && physical <= MaximumAudioVoiceSlots && virtualVoices <= MaximumAudioVoiceSlots;
         }
     };
 
@@ -35,7 +34,7 @@ namespace Horo::Audio {
         AudioPriority priority{};
         std::uint32_t physical{};      /**< Positive physical ceiling for a normal post. */
         std::uint32_t virtualVoices{}; /**< Zero disallows virtual work. */
-        bool supportsVirtualStart{};  /**< Capability to advance the complete event without physical voices. */
+        bool supportsVirtualStart{};   /**< Capability to advance the complete event without physical voices. */
     };
 
     /** @brief Adapter facts. Stolen and Tail retain ownership until a zero-count Retired acknowledgement. */
@@ -52,7 +51,7 @@ namespace Horo::Audio {
     /** @brief Strictly sequenced counts for one exact event incarnation. Private vendor IDs never leave the adapter. */
     struct AudioMiddlewareVoiceReport final {
         AudioEventInstanceId instance;
-        std::uint64_t sequence{};
+        std::uint64_t sequence{}; /**< The maximum value is reserved for Rejected or Retired. */
         AudioMiddlewareVoicePhase phase{};
         AudioPriority priority{};
         std::uint32_t physical{};
@@ -102,11 +101,14 @@ namespace Horo::Audio {
     public:
         /** @brief Bind immutable product limits. @param limits Exact runtime generation and adapter mode. */
         explicit AudioMiddlewareVoiceBudget(const AudioMiddlewareVoiceLimits &limits) noexcept : limits_(limits) {}
+
         AudioMiddlewareVoiceBudget(const AudioMiddlewareVoiceBudget &) = delete;
         AudioMiddlewareVoiceBudget &operator=(const AudioMiddlewareVoiceBudget &) = delete;
 
         /** @brief Get the immutable adapter contract. @return Configured limits by value. */
-        [[nodiscard]] AudioMiddlewareVoiceLimits Limits() const noexcept { return limits_; }
+        [[nodiscard]] AudioMiddlewareVoiceLimits Limits() const noexcept {
+            return limits_;
+        }
 
         /** @brief Inspect event reservations independently from actual vendor counts. @return Current aggregate evidence. */
         [[nodiscard]] AudioMiddlewareVoiceUsage Usage() const noexcept;

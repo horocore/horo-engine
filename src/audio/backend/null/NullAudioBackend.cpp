@@ -89,7 +89,7 @@ namespace Horo::Audio::Backend {
     }
 
     Result<void> NullAudioBackend::ValidateStartRequest(const Start &request) const {
-        return state_ == NullAudioBackendState::Opened && request.epoch == epoch_ && request.render.process != nullptr
+        return state_ == NullAudioBackendState::Opened && !lost_ && request.epoch == epoch_ && request.render.process != nullptr
                    ? Result<void>::Success()
                    : Failure(AudioErrors::RuntimeInactive);
     }
@@ -175,6 +175,7 @@ namespace Horo::Audio::Backend {
                                              .endToEndLatency = UnsupportedDuration()};
         clock_ = {.nanoseconds = clock_.nanoseconds};
         lastCallbackEpoch_ = epoch_.callbackEpoch;
+        lost_ = false;
         state_ = NullAudioBackendState::Opened;
         completion_ = Completion{operation, Opened{std::move(negotiated), timing, AccessMode::Shared}};
     }
@@ -191,6 +192,8 @@ namespace Horo::Audio::Backend {
                                                                     .defaults = {device_, device_, device_}}};
         } else if (const auto *open = std::get_if<Open>(&request)) {
             ApplyOpen(*open, operation);
+        } else if (lost_ && std::holds_alternative<Start>(request)) {
+            completion_ = Completion{operation, Failed{MakeError(AudioErrors::DeviceLost), ResourceDisposition::Unchanged}};
         } else if (const auto *start = std::get_if<Start>(&request)) {
             render_ = start->render;
             watchdog_.Configure(0, format_.sampleRate);
@@ -238,7 +241,7 @@ namespace Horo::Audio::Backend {
 
     /** @copydoc AudioBackend::CommitRendering */
     Result<void> NullAudioBackend::CommitRendering(const AudioDeviceEpoch &epoch) {
-        if (state_ != NullAudioBackendState::Priming || !ready_ || epoch != epoch_)
+        if (state_ != NullAudioBackendState::Priming || lost_ || !ready_ || epoch != epoch_)
             return Failure(AudioErrors::RuntimeInactive);
         state_ = NullAudioBackendState::Rendering;
         return Result<void>::Success();
@@ -396,6 +399,7 @@ namespace Horo::Audio::Backend {
             return Failure(AudioErrors::HandleCapacityExhausted);
         if (const auto result = PushEvent({config_.owner, DeviceLost{epoch_, cause}}); result.HasError())
             return result;
+        lost_ = true;
         return Result<void>::Success();
     }
 

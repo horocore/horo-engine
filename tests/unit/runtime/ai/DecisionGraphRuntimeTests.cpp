@@ -228,8 +228,9 @@ namespace Horo::AI {
             service.control.intervalTicks = 2;
             auto attached = Edge(3, 2, 4);
             attached.kind = BehaviorTreeEdgeKind::ServiceAttachment;
-            const std::array sources{Tree(1, {TreeNode(1, DecisionControlKind::Root), condition, TreeNode(3, DecisionControlKind::Task), service},
-                                          {Edge(1, 1, 2), Edge(2, 2, 3), attached})};
+            const std::array sources{
+                Tree(1, {TreeNode(1, DecisionControlKind::Root), condition, TreeNode(3, DecisionControlKind::Task), service},
+                     {Edge(1, 1, 2), Edge(2, 2, 3), attached})};
             const auto plan = fixture.Compile(sources, 1);
             auto instance = fixture.Instance(plan);
             const auto snapshot = fixture.blackboard->Snapshot().Value();
@@ -307,9 +308,9 @@ namespace Horo::AI {
             composite.pins.back().cardinality = BehaviorTreePinCardinality::Multiple;
             auto immediate = TreeNode(3, DecisionControlKind::Task);
             immediate.type = MakeIdentity<BehaviorTreeNodeTypeId>(502);
-            const std::array sources{Tree(1, {TreeNode(1, DecisionControlKind::Root), composite, immediate,
-                                              TreeNode(4, DecisionControlKind::Task)},
-                                          {Edge(1, 1, 2), Edge(2, 2, 3), Edge(3, 2, 4, 1)})};
+            const std::array sources{
+                Tree(1, {TreeNode(1, DecisionControlKind::Root), composite, immediate, TreeNode(4, DecisionControlKind::Task)},
+                     {Edge(1, 1, 2), Edge(2, 2, 3), Edge(3, 2, 4, 1)})};
             auto instance = fixture.Instance(fixture.Compile(sources, 1));
             const auto snapshot = fixture.blackboard->Snapshot().Value();
             DecisionStepTrace trace;
@@ -720,11 +721,13 @@ namespace Horo::AI {
 
         TEST_CASE("Decision binding stops after its graph owner cancels from a factory", "[ai][decision-graph-runtime]") {
             Fixture fixture;
+
             struct Factory final {
                 Probe &probe;
                 CancellationSource cancellation;
                 std::size_t destroyed{};
             } factory{fixture.probe};
+
             auto registration = Registration(fixture.probe);
             registration.factory.userData = &factory;
             registration.factory.create = [](void *value, std::span<const BehaviorTreeProperty>) -> IBehaviorTreeExecutor * {
@@ -740,8 +743,9 @@ namespace Horo::AI {
             auto generation = DecisionNodeGeneration::Capture({&registration, 1}, fixture.admission);
             REQUIRE(generation.HasValue());
             fixture.providers = std::move(generation).Value();
-            const auto tree = Tree(1, {TreeNode(1, DecisionControlKind::Root), TreeNode(2, DecisionControlKind::Parallel),
-                                       TreeNode(3, DecisionControlKind::Task), TreeNode(4, DecisionControlKind::Task)},
+            const auto tree = Tree(1,
+                                   {TreeNode(1, DecisionControlKind::Root), TreeNode(2, DecisionControlKind::Parallel),
+                                    TreeNode(3, DecisionControlKind::Task), TreeNode(4, DecisionControlKind::Task)},
                                    {Edge(1, 1, 2), Edge(2, 2, 3), Edge(3, 2, 4, 1)});
             const auto plan = fixture.Compile(std::span{&tree, 1}, 1);
             auto binding = fixture.RuntimeBinding();

@@ -20,8 +20,9 @@ namespace Horo::Packages {
         const ErrorCodeDescriptor WithdrawalBlocked{ErrorDomainId{"horo.packages.request"}, ErrorCode{"packages.request.removal_blocked"},
                                                     ErrorSeverity::Error, "A locked dependency cannot be removed directly.",
                                                     "Review its dependent packages."};
-        const ErrorCodeDescriptor Dependent{WithdrawalBlocked.domain, ErrorCode{"packages.request.removal_required_by"}, ErrorSeverity::Error,
-                                            "A locked package requires this dependency.", "Review the dependent package."};
+        const ErrorCodeDescriptor Dependent{WithdrawalBlocked.domain, ErrorCode{"packages.request.removal_required_by"},
+                                            ErrorSeverity::Error, "A locked package requires this dependency.",
+                                            "Review the dependent package."};
 
         /** @brief Coalesces large fan-in for the host error envelope while retaining each locked identity. */
         void AppendDependentGroups(Error &error, std::span<const LockedPackageReference> remaining, const HoroPackageId &package) {
@@ -54,7 +55,8 @@ namespace Horo::Packages {
             }
             for (const auto &dependent : dependents) {
                 error.diagnostics.emplace_back(DiagnosticCode{Dependent.code.Value()}, DiagnosticSeverity::Error,
-                                               dependent.package.Value() + " " + dependent.version.ToString() + " requires " + package.Value(),
+                                               dependent.package.Value() + " " + dependent.version.ToString() + " requires " +
+                                                   package.Value(),
                                                SourceLocation{"packages.lock"}, dependent.package.Value());
             }
             return error;

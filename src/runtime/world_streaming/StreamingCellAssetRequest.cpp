@@ -216,19 +216,18 @@ namespace Horo::WorldStreaming {
 
     /** @copydoc StreamingCellAssetRequest::TakeCurrentResult */
     Result<StreamingCellAssetBatch> StreamingCellAssetRequest::TakeCurrentResult(const StreamingCellAssetRequestId request,
-                                                                                const StreamingCellOperation &operation,
-                                                                                const Assets::AssetRegistrySnapshot &registry) {
+                                                                                 const StreamingCellOperation &operation,
+                                                                                 const Assets::AssetRegistrySnapshot &registry) {
         if (!state_)
             return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestLifecycleUnavailable);
         if (!request.IsValid() || registry.Revision().value == 0)
             return Internal::Failure<StreamingCellAssetBatch>(WorldStreamingErrors::CellAssetRequestInvalid);
         std::scoped_lock lock{state_->mutex};
         // Revision counters restart for a replacement registry. Both snapshots pin their nonempty record storage during comparison.
-        const bool current = request == state_->request && operation.Handle() == state_->operation &&
-                             operation.Kind() == StreamingCellOperationKind::Load &&
-                             operation.State() == StreamingCellOperationState::Preparing &&
-                             registry.Revision() == state_->registry.Revision() &&
-                             registry.Records().data() == state_->registry.Records().data();
+        const bool current =
+            request == state_->request && operation.Handle() == state_->operation && operation.Kind() == StreamingCellOperationKind::Load &&
+            operation.State() == StreamingCellOperationState::Preparing && registry.Revision() == state_->registry.Revision() &&
+            registry.Records().data() == state_->registry.Records().data();
         return state_->Consume(current);
     }
 

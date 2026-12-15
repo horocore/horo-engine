@@ -12,8 +12,8 @@ namespace Horo::Audio {
     /** @brief Constant-Q peaking biquad. Positive gain boosts the selected center frequency. */
     struct ParametricEQSettings final {
         float frequencyHz{1'000.0F}; /**< [20, 0.45 * sampleRate]. */
-        float q{1.0F};              /**< [0.1, 16]. */
-        float gainDb{};             /**< [-24, 24]. */
+        float q{1.0F};               /**< [0.1, 16]. */
+        float gainDb{};              /**< [-24, 24]. */
     };
 
     /** @brief Channel-linked downward expander or gate with exponential gain smoothing. */
@@ -47,18 +47,18 @@ namespace Horo::Audio {
     /** @brief Interpolated delay with signed feedback and fixed oscillator settings. */
     struct ModulatedDelaySettings final {
         ModulatedDelayKind kind{ModulatedDelayKind::Chorus};
-        float rateHz{0.5F};    /**< Oscillator frequency, [0.05, 10] Hz. */
-        float depth{0.5F};     /**< Fraction of the profile's maximum excursion, [0, 1]. */
-        float feedback{};      /**< Signed recirculation gain, [-0.95, 0.95]. */
-        float mix{0.5F};       /**< Linear wet fraction, [0, 1]. */
+        float rateHz{0.5F}; /**< Oscillator frequency, [0.05, 10] Hz. */
+        float depth{0.5F};  /**< Fraction of the profile's maximum excursion, [0, 1]. */
+        float feedback{};   /**< Signed recirculation gain, [-0.95, 0.95]. */
+        float mix{0.5F};    /**< Linear wet fraction, [0, 1]. */
     };
 
     /** @brief Four all-pass stages swept sinusoidally between two endpoint coefficients. */
     struct PhaserSettings final {
-        float minimumHz{350.0F};  /**< Lower break frequency, [20, maximumHz]. */
+        float minimumHz{350.0F};   /**< Lower break frequency, [20, maximumHz]. */
         float maximumHz{2'000.0F}; /**< Upper break frequency, [minimumHz, 0.45 * sampleRate]. */
-        float rateHz{0.5F};       /**< Oscillator frequency, [0.05, 10] Hz. */
-        float mix{0.5F};          /**< Linear wet fraction, [0, 1]. */
+        float rateHz{0.5F};        /**< Oscillator frequency, [0.05, 10] Hz. */
+        float mix{0.5F};           /**< Linear wet fraction, [0, 1]. */
     };
 
     /** @brief Exactly one fixed effect configuration, resolved on control before graph publication. */
@@ -112,22 +112,27 @@ namespace Horo::Audio {
         struct Biquad final {
             double b0{}, b1{}, b2{}, a2{};
         };
+
         struct Expander final {
             double threshold{}, slope{}, attack{}, release{};
             bool gate{};
         };
+
         struct Delay final {
             std::uint32_t length{};
             double center{}, excursion{}, feedback{}, mix{};
             bool dual{};
             double firstTap{}, secondTap{};
         };
+
         struct Distortion final {
             double drive{}, mix{};
         };
+
         struct Phaser final {
             double lower{}, upper{}, mix{}, coefficient{};
         };
+
         /** @brief Normalize the peaking biquad and derive its pole decay bound. */
         bool Configure(ParametricEQSettings settings) noexcept;
         /** @brief Prepare the linked detector threshold and smoothing poles. */

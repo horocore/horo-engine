@@ -51,6 +51,35 @@ namespace Horo::Audio {
             CHECK(first.gauges[Voices].state == Stale);
         }
 
+        TEST_CASE("A memory sample above its own peak leaves profiler gauges stale", "[audio][profiler][refresh]") {
+            constexpr auto Used = static_cast<std::size_t>(AudioMetricGauge::MemoryUsedBytes);
+            constexpr auto Failures = static_cast<std::size_t>(AudioMetricCounter::MemoryAllocationFailures);
+            AudioMetrics metrics{1, true};
+            AudioProfilerFrame frame;
+            std::array sources{AudioMetricMemorySource{1, {128, 64, 64, 1}}};
+            REQUIRE(metrics.ObserveMemory(sources));
+            REQUIRE(metrics.Publish());
+            REQUIRE(metrics.TryRefresh(frame));
+            REQUIRE(frame.gauges[Used].state == Current);
+
+            sources[0].stats = {128, 65, 64, 2};
+            CHECK_FALSE(metrics.ObserveMemory(sources));
+            REQUIRE(metrics.Publish());
+            REQUIRE(metrics.TryRefresh(frame));
+            CHECK(frame.invalidObservations == 1);
+            CHECK(frame.gauges[Used].state == Stale);
+            CHECK(frame.gauges[Used].value == 64);
+            CHECK(frame.counters[Failures] == 1);
+
+            sources[0].stats.peakBytes = 65;
+            REQUIRE(metrics.ObserveMemory(sources));
+            REQUIRE(metrics.Publish());
+            REQUIRE(metrics.TryRefresh(frame));
+            CHECK(frame.gauges[Used].state == Current);
+            CHECK(frame.gauges[Used].value == 65);
+            CHECK(frame.counters[Failures] == 2);
+        }
+
         TEST_CASE("Profiler reports source loss separately from skipped revisions and coalescing", "[audio][profiler][refresh]") {
             AudioMetrics metrics{7, true};
             AudioProfilerFrame frame;

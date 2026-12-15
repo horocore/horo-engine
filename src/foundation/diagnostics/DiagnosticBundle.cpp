@@ -169,7 +169,9 @@ namespace Horo::Diagnostics {
 
         /** @brief Identifies direct values that could repeat a sibling's private diagnostic data. */
         [[nodiscard]] bool HasInlineData(const Json &value) {
-            return std::ranges::any_of(value, [](const Json &child) { return child.is_primitive() && !child.is_null(); });
+            return std::ranges::any_of(value, [](const Json &child) {
+                return child.is_primitive() && !child.is_null();
+            });
         }
 
         /** @brief Reports whether the record belongs to a host-owned summary rather than the raw export. */
@@ -542,8 +544,8 @@ namespace Horo::Diagnostics {
             for (const auto &[key, val] : metadata) {
                 if (key.empty() || Detail::IsSensitiveKey(key) || FirstAbsolutePath(key) != std::string_view::npos ||
                     FirstAbsolutePath(val) != std::string_view::npos || !metadataKeys.insert(key).second)
-                    return Result<void>::Failure(
-                        MakeBundleError(ObservabilityErrors::InvalidBundleRequest, "Diagnostic bundle metadata must use unique, safe keys and values."));
+                    return Result<void>::Failure(MakeBundleError(ObservabilityErrors::InvalidBundleRequest,
+                                                                 "Diagnostic bundle metadata must use unique, safe keys and values."));
             }
             return Result<void>::Success();
         }

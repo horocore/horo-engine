@@ -1,5 +1,5 @@
-#include "Horo/Runtime/Render/ShaderManifestErrors.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Runtime/Render/ShaderManifestErrors.h"
 #include "ShaderHotReloadSourceInternal.h"
 
 #include <algorithm>

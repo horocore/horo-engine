@@ -75,7 +75,9 @@ namespace Horo::Tests::PackageApplicationService {
         struct AllowDrainOnExit {
             TestRoleHost &host;
 
-            ~AllowDrainOnExit() { host.drainAllowed = true; }
+            ~AllowDrainOnExit() {
+                host.drainAllowed = true;
+            }
         };
 
         /** @brief Selects a role explicitly declared in the same verified fixture archive. */

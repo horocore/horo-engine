@@ -241,6 +241,7 @@ namespace {
                 retired = session;
             }
         } neutralizer;
+
         auto &fixture = neutralizer.fixture;
         XRActionBindingCoordinator coordinator{fixture.Session(), neutralizer};
         neutralizer.owner = &coordinator;

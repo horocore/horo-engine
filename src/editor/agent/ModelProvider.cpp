@@ -63,8 +63,8 @@ namespace Horo::Agent {
             return {ModelError{UnsupportedCapability, "Selected model does not support required features", std::nullopt}};
         }
         if (request.model.empty() || request.model.size() > 256 || request.messages.empty() ||
-            request.messages.size() > ModelRequest::MaximumMessages ||
-            request.tools.size() > kMaximumTools || request.maximumOutputTokens == 0 || request.maximumOutputTokens > 131'072) {
+            request.messages.size() > ModelRequest::MaximumMessages || request.tools.size() > kMaximumTools ||
+            request.maximumOutputTokens == 0 || request.maximumOutputTokens > 131'072) {
             return {ModelError{InvalidRequest, "Model request exceeds shape or size limits", std::nullopt}};
         }
         if (const auto messages = AdmitMessages(request, supported); !messages.Succeeded())

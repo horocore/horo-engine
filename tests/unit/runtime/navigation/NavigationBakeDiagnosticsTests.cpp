@@ -1,5 +1,5 @@
-#include "Horo/Navigation/Backends/RecastDetourProvider.h"
 #include "Horo/Foundation/OperationStore.h"
+#include "Horo/Navigation/Backends/RecastDetourProvider.h"
 #include "NativeCacheFiles.h"
 #include "PublicationOperationId.h"
 #include "navigation/IncrementalBakeFixture.h"

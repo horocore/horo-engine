@@ -109,11 +109,11 @@ namespace Horo::Packages {
             std::vector<Gameplay::GameplayServiceDescriptor> services;
             std::string descriptorPath; /**< Canonical path of the declaring descriptor inside the verified archive. */
             std::vector<Gameplay::GameplaySystemDescriptor> systems; /**< Inert schedule metadata, including required service IDs. */
-            std::vector<AI::DecisionNodeTypeId> decisionNodes; /**< Inert IDs from the exact native decision registry. */
-            bool hasCustomSenses{}; /**< The role has a native Perception surface requiring saved-source review. */
+            std::vector<AI::DecisionNodeTypeId> decisionNodes;       /**< Inert IDs from the exact native decision registry. */
+            bool hasCustomSenses{};               /**< The role has a native Perception surface requiring saved-source review. */
             bool hasAdditionalReferenceClasses{}; /**< The role contributes assets, components, native queries, or persistent adapters. */
             std::vector<Gameplay::ComponentTypeId> components; /**< Stable IDs from the exact native component registry. */
-            std::vector<ComponentUse> componentUses; /**< Declared behavior and system reads or writes, in canonical order. */
+            std::vector<ComponentUse> componentUses;           /**< Declared behavior and system reads or writes, in canonical order. */
         };
 
         /** @brief Copies behavior, component and decision IDs and service and system descriptors from exact published runtime roles.

@@ -347,8 +347,8 @@ namespace Horo::Physics {
         auto prepared = participant_.Prepare(definition, scene);
         if (prepared.HasError())
             return Result<void>::Failure(prepared.ErrorValue());
-        pendingSource_ = {scene.RuntimeId(), definition.Id(), definition.Revision(), scene.AssetRegistryRevision(), scene.Identity(),
-                          scene.StructuralRevision()};
+        pendingSource_ = {scene.RuntimeId(), definition.Id(),           definition.Revision(), scene.AssetRegistryRevision(),
+                          scene.Identity(),  scene.StructuralRevision()};
         pending_ = std::move(prepared).Value();
         return Result<void>::Success();
     }
@@ -365,9 +365,9 @@ namespace Horo::Physics {
             source.AssetRegistryRevision() != pendingSource_.assets) {
             Retire(pending_);
             pendingSource_ = {};
-            return Result<void>::Failure(MakeError(
-                PhysicsErrors::QuerySnapshotStale,
-                "The play-world source owner, revision or assets changed before publication. Prepare the replacement again."));
+            return Result<void>::Failure(
+                MakeError(PhysicsErrors::QuerySnapshotStale,
+                          "The play-world source owner, revision or assets changed before publication. Prepare the replacement again."));
         }
         if (const Result<void> valid = pending_->ValidatePublication(); valid.HasError()) {
             Retire(pending_);

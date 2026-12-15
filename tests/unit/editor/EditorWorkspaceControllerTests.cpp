@@ -335,7 +335,9 @@ namespace {
         const std::array targets{original.id.value};
         const ObjectInspectionRequest query{.objects = {original.id.value}, .expected = revision};
         const std::array renames{AgentSceneObjectRename{original.id.value, "Reviewed name"}};
-        const auto allowed = [] { return true; };
+        const auto allowed = [] {
+            return true;
+        };
         REQUIRE(endpoint->readTransforms(query).HasValue());
         REQUIRE(endpoint->inspectEditTargets(revision, targets).HasValue());
         std::shared_ptr<const EditorInspectionCommandEndpoint> replacement;
@@ -672,10 +674,17 @@ namespace {
             auto invalid = creation;
             invalid.primitive = "missing";
             const std::array rejected{creation, invalid};
-            CHECK(endpoint->proposeEdits(revision, {}, {}, {}, {}, rejected, [] { return true; }).HasError());
+            CHECK(endpoint
+                      ->proposeEdits(revision, {}, {}, {}, {}, rejected, [] {
+                return true;
+            }).HasError());
             CHECK_FALSE(controller.ViewModel().SceneReview());
             CHECK(controller.ViewportScene().meshResources.size() == baselineResourceCount);
-            const auto stage = [&] { return endpoint->proposeEdits(revision, {}, {}, {}, {}, std::span{&creation, 1}, [] { return true; }); };
+            const auto stage = [&] {
+                return endpoint->proposeEdits(revision, {}, {}, {}, {}, std::span{&creation, 1}, [] {
+                    return true;
+                });
+            };
             const auto first = stage();
             REQUIRE(first.HasValue());
             const auto *details = controller.ViewModel().SceneReview();
@@ -695,7 +704,9 @@ namespace {
             REQUIRE(controller.CancelAgentSceneReview(first.Value()));
             CHECK(controller.ViewportScene().instances.size() == baselineDrawCount);
             CHECK(controller.ViewportScene().meshResources.size() == baselineResourceCount);
-            const auto review = endpoint->proposeEdits(revision, {}, renames, {}, {}, std::span{&creation, 1}, [] { return true; });
+            const auto review = endpoint->proposeEdits(revision, {}, renames, {}, {}, std::span{&creation, 1}, [] {
+                return true;
+            });
             REQUIRE(review.HasValue());
             CHECK(controller.ViewModel().SceneReview()->creations.front().object == proposed);
             REQUIRE(controller.ConfirmAgentSceneReviewImpact(review.Value()).HasValue());
@@ -784,7 +795,9 @@ namespace {
             const auto before = endpoint->readImageSource();
             REQUIRE(before);
             constexpr EditorViewportImageRegion region{2, 3, 24, 16};
-            const auto allowed = [] { return true; };
+            const auto allowed = [] {
+                return true;
+            };
             const auto capture = endpoint->startImage(*before, region, allowed);
             REQUIRE(capture.HasValue());
 
@@ -877,7 +890,9 @@ namespace {
         }
         SECTION("workspace command revocation during the final authority check prevents approval") {
             REQUIRE(controller.ConfirmAgentSceneReviewImpact(preview.Value()).HasValue());
-            afterReviewRetirement = [&] { controller.RevokeWorkspaceCommands(); };
+            afterReviewRetirement = [&] {
+                controller.RevokeWorkspaceCommands();
+            };
             const auto denied = controller.ApproveAgentSceneReview(preview.Value());
             REQUIRE(denied.HasError());
             CHECK(denied.ErrorValue().code.Value() == SceneTransactionError(SceneTransactionFailure::Stale).code.Value());
@@ -910,9 +925,13 @@ namespace {
             REQUIRE(endpoint);
             const auto source = endpoint->readImageSource();
             REQUIRE(source);
-            const auto capture = endpoint->startImage(*source, {2, 3, 24, 16}, [] { return true; });
+            const auto capture = endpoint->startImage(*source, {2, 3, 24, 16}, [] {
+                return true;
+            });
             REQUIRE(capture.HasValue());
-            viewport.onCancel = [&proposal] { proposal.RequestCancellation(); };
+            viewport.onCancel = [&proposal] {
+                proposal.RequestCancellation();
+            };
 
             const auto denied = controller.PreviewAgentSceneEdits(revision, updates, renames, proposal.Token());
             REQUIRE(denied.HasError());
@@ -1232,15 +1251,14 @@ namespace {
         const auto scenePath = project.Path() / "assets/scenes/main.horo";
         PrepareEmptyDefaultScene(project.Path(), scenePath);
         const Gameplay::SerializedComponent first{.typeId = Gameplay::ComponentTypeId::Parse("game.tests.first").Value(),
-                                                   .schemaVersion = 2,
-                                                   .payload = {std::byte{0x00}, std::byte{0xff}}};
+                                                  .schemaVersion = 2,
+                                                  .payload = {std::byte{0x00}, std::byte{0xff}}};
         const Gameplay::SerializedComponent second{.typeId = Gameplay::ComponentTypeId::Parse("game.tests.second").Value(),
-                                                    .payload = {std::byte{0x61}}};
+                                                   .payload = {std::byte{0x61}}};
         const Runtime::CameraComponent camera{};
         const std::array objects{SceneSource::SceneObjectSnapshot{.id = {1},
-                                                                 .name = "Camera",
-                                                                 .components = {.camera = camera,
-                                                                                .gameplayComponents = {first, second}}}};
+                                                                  .name = "Camera",
+                                                                  .components = {.camera = camera, .gameplayComponents = {first, second}}}};
         {
             std::ofstream scene{scenePath, std::ios::binary};
             scene << SceneSource::EncodeSceneSource({objects, {}});
@@ -1381,7 +1399,9 @@ namespace {
             const auto numeric = workspace.CaptureAgentViewport(AgentViewportComponents::None);
             REQUIRE(numeric);
             bool retiredBeforeRenderer = false;
-            viewport.onCancel = [&] { retiredBeforeRenderer = numeric->lifetime.IsCancellationRequested(); };
+            viewport.onCancel = [&] {
+                retiredBeforeRenderer = numeric->lifetime.IsCancellationRequested();
+            };
             EditorWorkspaceViewCommandData navigate;
             navigate.command = EditorWorkspaceViewCommand::NavigateViewport;
             navigate.viewportNavigationPayload = EditorViewportNavigationDelta{.yawRadians = 0.2F};

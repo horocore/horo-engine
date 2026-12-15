@@ -10,14 +10,16 @@ namespace Horo::Audio {
     namespace {
         /** @brief Bound the grid dimensions before multiplying the three axes. */
         bool ValidGrid(const HrtfGrid &grid, const std::size_t count) noexcept {
-            return grid.profile && grid.revision && grid.sampleRate >= MinimumAudioSampleRate && grid.sampleRate <= MaximumAudioSampleRate &&
-                   grid.azimuths >= 2 && grid.azimuths <= 360 && grid.elevations >= 1 && grid.elevations <= 181 &&
-                   grid.taps >= 1 && grid.taps <= 128 && count == grid.azimuths * grid.elevations * grid.taps;
+            return grid.profile && grid.revision && grid.sampleRate >= MinimumAudioSampleRate &&
+                   grid.sampleRate <= MaximumAudioSampleRate && grid.azimuths >= 2 && grid.azimuths <= 360 && grid.elevations >= 1 &&
+                   grid.elevations <= 181 && grid.taps >= 1 && grid.taps <= 128 && count == grid.azimuths * grid.elevations * grid.taps;
         }
 
         /** @brief Reject unstable ear coefficients before interpolation. */
         bool ValidTap(const HrtfTap &tap) noexcept {
-            return std::ranges::all_of(tap, [](float value) { return std::abs(value) <= 16.0F; });
+            return std::ranges::all_of(tap, [](float value) {
+                return std::abs(value) <= 16.0F;
+            });
         }
 
         /** @brief A hard binaural requirement cannot be silently replaced by the core panner. */
@@ -28,9 +30,8 @@ namespace Horo::Audio {
                    request.input == AudioSpeakerPreset::Mono && request.output == AudioSpeakerPreset::Stereo &&
                    rate.inputRate == grid.sampleRate && rate.outputRate == grid.sampleRate && rate.channels == 1 &&
                    rate.stage == AudioResamplerStage::ClipToMix && rate.quality == AudioResamplerQuality::Linear &&
-                   rate.maximumOutputFrames && rate.maximumOutputFrames <= MaximumAudioCallbackFrames &&
-                   rate.pitch == 1.0 && rate.playbackSpeed == 1.0 &&
-                   (quality == HrtfQuality::Full128 || (quality == HrtfQuality::Compact32 && grid.taps <= 32));
+                   rate.maximumOutputFrames && rate.maximumOutputFrames <= MaximumAudioCallbackFrames && rate.pitch == 1.0 &&
+                   rate.playbackSpeed == 1.0 && (quality == HrtfQuality::Full128 || (quality == HrtfQuality::Compact32 && grid.taps <= 32));
         }
 
         /** @brief Preserve finite mix headroom without poisoning history or downstream output. */
@@ -55,7 +56,7 @@ namespace Horo::Audio {
 
     /** @copydoc HrtfBank::Prepare */
     Result<std::shared_ptr<const HrtfBank>> HrtfBank::Prepare(const HrtfGrid grid, const std::span<const HrtfTap> taps,
-                                                             const std::uint64_t byteLimit) {
+                                                              const std::uint64_t byteLimit) {
         using Output = Result<std::shared_ptr<const HrtfBank>>;
         if (!ValidGrid(grid, taps.size()))
             return Output::Failure(MakeError(AudioErrors::CapabilityUnavailable));
@@ -77,8 +78,7 @@ namespace Horo::Audio {
 
     /** @copydoc HrtfVoice::Prepare */
     Result<HrtfVoice> HrtfVoice::Prepare(const SpatialVoiceRequest &request, std::shared_ptr<const HrtfBank> bank,
-                                         const HrtfQuality quality, const std::uint32_t smoothingFrames,
-                                         const std::uint64_t productLimit) {
+                                         const HrtfQuality quality, const std::uint32_t smoothingFrames, const std::uint64_t productLimit) {
         if (!bank || !Compatible(request, bank->Grid(), quality) || !smoothingFrames || smoothingFrames > MaximumAudioCallbackFrames)
             return Result<HrtfVoice>::Failure(MakeError(AudioErrors::CapabilityUnavailable));
         const auto frames = request.conversion.maximumOutputFrames;
@@ -92,10 +92,15 @@ namespace Horo::Audio {
     }
 
     /** @brief Periodic azimuth interpolation and clamped elevation in the pinned measurement grid. */
-    void HrtfVoice::Aim(const HrtfDirection direction) noexcept {
+    void HrtfVoice::Aim(HrtfDirection direction) noexcept {
+        const auto &grid = bank_->grid_;
+        // Equivalent grid coordinates must not restart a ramp at a block boundary.
+        if (direction.azimuth == -180.0F)
+            direction.azimuth = 180.0F;
+        if (grid.elevations == 1)
+            direction.elevation = 0.0F;
         if (initialized_ && direction == direction_)
             return;
-        const auto &grid = bank_->grid_;
         const double x = (direction.azimuth < 0 ? direction.azimuth + 360.0 : direction.azimuth) * grid.azimuths / 360.0;
         const double y = (direction.elevation + 90.0) * (grid.elevations - 1) / 180.0;
         const auto column = static_cast<std::uint32_t>(x);
@@ -120,11 +125,10 @@ namespace Horo::Audio {
     }
 
     /** @copydoc HrtfVoice::Process */
-    HrtfResult HrtfVoice::Process(const AudioPlanarBlockView &input, AudioPlanarBlockView &output,
-                                  const HrtfDirection direction) noexcept {
+    HrtfResult HrtfVoice::Process(const AudioPlanarBlockView &input, AudioPlanarBlockView &output, const HrtfDirection direction) noexcept {
         if (!bank_ || !(std::abs(direction.azimuth) <= 180 && std::abs(direction.elevation) <= 90) ||
-            !ValidateAudioPlanarBlock(input, bank_->mono_) || !ValidateAudioPlanarBlock(output, bank_->stereo_) ||
-            !input.validFrames || input.validFrames > maximumFrames_ || input.validFrames > output.capacityFrames ||
+            !ValidateAudioPlanarBlock(input, bank_->mono_) || !ValidateAudioPlanarBlock(output, bank_->stereo_) || !input.validFrames ||
+            input.validFrames > maximumFrames_ || input.validFrames > output.capacityFrames ||
             DspDetail::Overlaps(output, input.planes[0], input.capacityFrames * sizeof(float)))
             return {};
         Aim(direction);

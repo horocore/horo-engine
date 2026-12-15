@@ -239,7 +239,9 @@ namespace {
             };
             static_cast<void>(draw());
             static_cast<void>(draw("Save and send request##history_recovery_start"));
-            REQUIRE(Await([&] { return history.Poll(); }));
+            REQUIRE(Await([&] {
+                return history.Poll();
+            }));
 
             const auto release = std::make_shared<std::atomic_bool>();
             const auto started = std::make_shared<std::promise<void>>();
@@ -251,7 +253,8 @@ namespace {
             });
             REQUIRE(blocker.HasValue());
             REQUIRE(running.wait_for(std::chrono::seconds{5}) == std::future_status::ready);
-            auto queued = jobs.Submit({.resource = JobResource::Io}, [](const CancellationToken &) {});
+            auto queued = jobs.Submit({.resource = JobResource::Io}, [](const CancellationToken &) {
+            });
             REQUIRE(queued.HasValue());
 
             history.FinishRecovery(AgentHistoryMessageState::Cancelled);
@@ -1490,7 +1493,9 @@ namespace {
         bool current = true;
         bool playing = false;
         LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
-            context.canReviewAgentSceneContacts = [&] { return playing; };
+            context.canReviewAgentSceneContacts = [&] {
+                return playing;
+            };
             context.readAgentSceneContacts = [&] {
                 ++reads;
                 AgentSceneContactReview review{.object = 301, .completedTick = 405};
@@ -1793,26 +1798,24 @@ namespace {
         bool reviewCurrent{true};
         std::size_t starts{}, reviews{}, cancellations{};
         Pointing::Capture capture;
-        const Pointing pointing{
-            [&] { return available; },
-            [&](const CancellationToken lifetime) {
-                CHECK_FALSE(lifetime.IsCancellationRequested());
-                ++starts;
-                return std::optional<std::uint64_t>{8};
-            },
-            [&](const std::uint64_t id) -> std::optional<Pointing::Capture> {
-                CHECK(id == 8);
-                return sourceCurrent ? std::optional{capture} : std::nullopt;
-            },
-            [&](const std::uint64_t id) {
-                CHECK(id == 8);
-                ++cancellations;
-            }};
+        const Pointing pointing{[&] {
+            return available;
+        }, [&](const CancellationToken lifetime) {
+            CHECK_FALSE(lifetime.IsCancellationRequested());
+            ++starts;
+            return std::optional<std::uint64_t>{8};
+        }, [&](const std::uint64_t id) -> std::optional<Pointing::Capture> {
+            CHECK(id == 8);
+            return sourceCurrent ? std::optional{capture} : std::nullopt;
+        }, [&](const std::uint64_t id) {
+            CHECK(id == 8);
+            ++cancellations;
+        }};
         LocalAgentFixture fixture{"en-US", [&](PanelContext &context) {
             context.captureSceneSelection = [&](const AgentSceneSelectionPurpose purpose) {
                 CHECK(purpose == AgentSceneSelectionPurpose::ImmersivePlay);
-                return std::optional{AgentSceneSelectionSnapshot{.documentEpoch = 5, .documentRevision = 9,
-                                                                 .lifetime = selectionLifetime.Token()}};
+                return std::optional{
+                    AgentSceneSelectionSnapshot{.documentEpoch = 5, .documentRevision = 9, .lifetime = selectionLifetime.Token()}};
             };
             context.reviewAgentSceneReferences = [&](const AgentSceneReferenceRequest &request) {
                 ++reviews;
@@ -1902,13 +1905,16 @@ namespace {
     TEST_CASE("Cloud provider selection leaves local Play diagnostics available", "[editor][agent][gui][play]") {
         Horo::Tests::OwnedTestDirectory directory{"cloud-play-diagnostics"};
         const auto probe = std::make_shared<CloudCredentialProbe>();
-        auto profiles = std::make_shared<EditorCloudModelProfileStore>(
-            directory.Path() / "connection.profile",
-            std::make_shared<Security::PersistentCredentialStore>(probe, Platform::CreateNativeSecureRandomSource()));
+        auto profiles = std::make_shared<
+            EditorCloudModelProfileStore>(directory.Path() / "connection.profile",
+                                          std::make_shared<
+                                              Security::PersistentCredentialStore>(probe, Platform::CreateNativeSecureRandomSource()));
         unsigned reads{};
         bool current = true;
         LocalAgentFixture fixture{"tr-TR", [&](PanelContext &context) {
-            context.canReviewSelectedPlayReferences = [] { return true; };
+            context.canReviewSelectedPlayReferences = [] {
+                return true;
+            };
             context.readSelectedPlayReferences = [&] {
                 ++reads;
                 AgentSceneReferenceReview review{.documentRevision = 9};
@@ -1916,7 +1922,9 @@ namespace {
                 review.count = 1;
                 return std::optional{review};
             };
-            context.agentSceneReferencesCurrent = [&](const auto &) { return current; };
+            context.agentSceneReferencesCurrent = [&](const auto &) {
+                return current;
+            };
         }, std::move(profiles)};
         Theme::ApplyUiScale(150, 1.0F);
         fixture.Draw(420);
@@ -3052,12 +3060,16 @@ namespace {
         fixture.Enter("##Prompt", "Wait for the complete reply");
         fixture.Activate("###ask");
         constexpr std::string_view draft = "Pending local draft";
-        REQUIRE(Await([&] { return fixture.DrawnText().find(draft) != std::string::npos; }));
+        REQUIRE(Await([&] {
+            return fixture.DrawnText().find(draft) != std::string::npos;
+        }));
 
         fixture.Activate("###stop");
         CHECK(fixture.DrawnText().find(draft) == std::string::npos);
         const auto &cancelled = fixture.gui.localization.Get("editor", "workspace.local_agent.cancelled");
-        REQUIRE(Await([&] { return fixture.DrawnText().find(cancelled) != std::string::npos; }));
+        REQUIRE(Await([&] {
+            return fixture.DrawnText().find(cancelled) != std::string::npos;
+        }));
         CHECK(fixture.DrawnText().find(draft) == std::string::npos);
     }
 
@@ -3204,7 +3216,9 @@ namespace {
             ++microphoneStarts;
             return true;
         };
-        CHECK(budget.TryStart("project-a", [] { return false; }) == NotStarted);
+        CHECK(budget.TryStart("project-a", [] {
+            return false;
+        }) == NotStarted);
         CHECK(budget.ProjectOperations("project-a") == 0);
         CHECK(budget.SessionOperations() == 0);
         CHECK(budget.TryStart("project-a", startModel) == Started);
@@ -3241,12 +3255,19 @@ namespace {
     TEST_CASE("A failed provider start releases the admission slot without consuming quota", "[editor][agent][provider-budget]") {
         using enum EditorProviderAdmission;
         EditorProviderOperationBudget budget{{.session = 1, .project = 1}};
-        CHECK_THROWS_AS(budget.TryStart("project-a", []() -> bool { throw std::runtime_error("fixture start failed"); }),
+        CHECK_THROWS_AS(budget.TryStart("project-a",
+                                        []() -> bool {
+            throw std::runtime_error("fixture start failed");
+        }),
                         std::runtime_error);
-        CHECK(budget.TryStart("project-a", [] { return false; }) == NotStarted);
+        CHECK(budget.TryStart("project-a", [] {
+            return false;
+        }) == NotStarted);
         CHECK(budget.SessionOperations() == 0);
         CHECK(budget.ProjectOperations("project-a") == 0);
-        CHECK(budget.TryStart("project-a", [] { return true; }) == Started);
+        CHECK(budget.TryStart("project-a", [] {
+            return true;
+        }) == Started);
         CHECK(budget.SessionOperations() == 1);
         CHECK(budget.ProjectOperations("project-a") == 1);
     }
@@ -3254,8 +3275,10 @@ namespace {
     TEST_CASE("AI provider operation quotas survive project reattachment and include failed requests", "[.][chat-http]") {
         const auto *endpoint = std::getenv("HORO_MODEL_TEST_ENDPOINT");
         REQUIRE(endpoint);
-        LocalAgentFixture fixture{
-            "en-US", {}, {}, {.limits = {.session = 2, .project = 1}, .policy = EditorModelProviderPolicy::LocalOnly}};
+        LocalAgentFixture fixture{"en-US",
+                                  {},
+                                  {},
+                                  {.limits = {.session = 2, .project = 1}, .policy = EditorModelProviderPolicy::LocalOnly}};
         const auto attach = [&](const std::string_view project) {
             fixture.panels.DetachAll();
             PanelContext context{.dataBus = fixture.gui.editorEvents,
@@ -3273,7 +3296,9 @@ namespace {
         fixture.Enter("##Model", "limited");
         fixture.Enter("##Prompt", "Submit a request that the provider will throttle");
         fixture.Activate("###ask");
-        REQUIRE(Await([&] { return shows("The local provider limited requests."); }));
+        REQUIRE(Await([&] {
+            return shows("The local provider limited requests.");
+        }));
         CHECK(shows("Project AI operations 1/1"));
         CHECK(shows("Editor session AI operations 1/2"));
 
@@ -3285,7 +3310,9 @@ namespace {
         attach("other-project");
         CHECK(shows("Project AI operations 0/1"));
         fixture.Activate("###discover");
-        REQUIRE(Await([&] { return shows("Editor session AI operations 2/2") && !shows("Waiting for the local model service"); }));
+        REQUIRE(Await([&] {
+            return shows("Editor session AI operations 2/2") && !shows("Waiting for the local model service");
+        }));
         CHECK(shows("Project AI operations 1/1"));
 
         attach("third-project");
@@ -3306,7 +3333,9 @@ namespace {
         fixture.Enter("##Model", "limited-with-delay");
         fixture.Enter("##Prompt", "Ask the throttled model");
         fixture.Activate("###ask");
-        REQUIRE(Await([&] { return shows("The local provider limited requests."); }));
+        REQUIRE(Await([&] {
+            return shows("The local provider limited requests.");
+        }));
         REQUIRE(shows("Editor session AI operations 1/2"));
 
         const auto sameEndpoint = std::string{endpoint} + "/";
@@ -3318,7 +3347,9 @@ namespace {
         const auto otherEndpoint = std::string{endpoint} + "/other";
         fixture.Enter("##Endpoint", otherEndpoint.c_str());
         fixture.Activate("###discover");
-        REQUIRE(Await([&] { return shows("Editor session AI operations 2/2") && !shows("Waiting for the local model service"); }));
+        REQUIRE(Await([&] {
+            return shows("Editor session AI operations 2/2") && !shows("Waiting for the local model service");
+        }));
         CHECK_FALSE(shows("The local provider limited requests."));
     }
 
@@ -4024,16 +4055,22 @@ namespace {
         REQUIRE(prepared.HasValue());
         const auto &review = prepared.Value();
         NativeDurableFileSystem files;
-        REQUIRE(SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {})
-                    .HasValue());
+        REQUIRE(
+            SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
         LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
             panel.projectFileRoot = &project.directory;
-            panel.openSourceSnapshots = [&] { return std::span<const SourceDocumentSnapshot>{sources}; };
-            panel.requestSourceReview = [](const auto &, const auto &, auto, auto &) { return false; };
+            panel.openSourceSnapshots = [&] {
+                return std::span<const SourceDocumentSnapshot>{sources};
+            };
+            panel.requestSourceReview = [](const auto &, const auto &, auto, auto &) {
+                return false;
+            };
         }};
         fixture.Draw(420);
         fixture.Activate("###source_patch_checkpoint_load");
-        REQUIRE(Await([&] { return fixture.DrawnText().find("Saved source review restored.") != std::string::npos; }));
+        REQUIRE(Await([&] {
+            return fixture.DrawnText().find("Saved source review restored.") != std::string::npos;
+        }));
         fixture.Activate("###source_patch_hunks");
         const auto first = fixture.DrawnText();
         REQUIRE(first.find("Change 1/1") != std::string::npos);
@@ -4203,16 +4240,22 @@ namespace {
         REQUIRE(prepared.HasValue());
         const auto &review = prepared.Value();
         NativeDurableFileSystem files;
-        REQUIRE(SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {})
-                    .HasValue());
+        REQUIRE(
+            SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
         LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
             panel.projectFileRoot = &project.directory;
-            panel.openSourceSnapshots = [&] { return std::span<const SourceDocumentSnapshot>{sources}; };
-            panel.requestSourceReview = [](const auto &, const auto &, auto, auto &) { return false; };
+            panel.openSourceSnapshots = [&] {
+                return std::span<const SourceDocumentSnapshot>{sources};
+            };
+            panel.requestSourceReview = [](const auto &, const auto &, auto, auto &) {
+                return false;
+            };
         }};
         fixture.Draw(420);
         fixture.Activate("###source_patch_checkpoint_load");
-        REQUIRE(Await([&] { return fixture.DrawnText().find("Saved source review restored.") != std::string::npos; }));
+        REQUIRE(Await([&] {
+            return fixture.DrawnText().find("Saved source review restored.") != std::string::npos;
+        }));
         fixture.Activate("###source_patch_hunks");
         REQUIRE(fixture.DrawnText().find("Change 1/2") != std::string::npos);
         auto *chat = fixture.ChatWindow();
@@ -4242,7 +4285,9 @@ namespace {
         SourceDocumentService documents{project.directory};
         EditorLocalAgentPatchSource offered{{}, "test", 1};
         const auto count = Limits{}.maximumFiles;
-        const auto path = [](std::size_t index) { return "paged-source-" + std::to_string(index) + ".cpp"; };
+        const auto path = [](std::size_t index) {
+            return "paged-source-" + std::to_string(index) + ".cpp";
+        };
         std::string reply = R"({"version":1,"files":[)";
         for (std::size_t index = 0; index < count; ++index) {
             const auto name = path(index);
@@ -4259,13 +4304,16 @@ namespace {
         REQUIRE(prepared.HasValue());
         const auto &review = prepared.Value();
         NativeDurableFileSystem files;
-        REQUIRE(SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
+        REQUIRE(
+            SaveEditorPatchCheckpoint(files, project.directory, {review.proposal, review.decisions, review.offeredPaths}, {}).HasValue());
 
         std::optional<std::size_t> selected;
         std::size_t applyRequests{};
         LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
             panel.projectFileRoot = &project.directory;
-            panel.openSourceSnapshots = [&] { return std::span<const SourceDocumentSnapshot>{offered.sources}; };
+            panel.openSourceSnapshots = [&] {
+                return std::span<const SourceDocumentSnapshot>{offered.sources};
+            };
             panel.requestSourceReview = [&](const auto &, const auto &, const std::size_t index, auto &) {
                 selected = index;
                 return true;
@@ -4277,7 +4325,9 @@ namespace {
         }};
         fixture.Draw(350);
         fixture.Activate("###source_patch_checkpoint_load");
-        REQUIRE(Await([&] { return fixture.DrawnText().find("Saved source review restored.") != std::string::npos; }));
+        REQUIRE(Await([&] {
+            return fixture.DrawnText().find("Saved source review restored.") != std::string::npos;
+        }));
 
         constexpr std::size_t PageSize = 8;
         if (staleBulkAcceptance) {
@@ -4643,7 +4693,9 @@ namespace {
         Proposals::SourceTransactionStatus state{.canUndo = true, .audit = std::make_shared<const Proposals::SourceReviewAudit>()};
         unsigned requests{};
         LocalAgentFixture fixture{"en-US", [&](PanelContext &panel) {
-            panel.sourceReviewTransaction = [&] { return state; };
+            panel.sourceReviewTransaction = [&] {
+                return state;
+            };
             panel.requestSourceReviewUndo = [&](const auto &, auto &) {
                 ++requests;
                 return true;

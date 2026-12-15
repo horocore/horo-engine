@@ -46,7 +46,9 @@ namespace Horo::Editor::PrefabAssetMutation {
                 record = displayed.Find(id);
             return record && record->type.Value() == "core.prefab" && AffectsSource(entry, record->sourcePath.String());
         };
-        if (std::ranges::any_of(placements, [&](const auto &instance) { return refersToEntry(instance.sourcePrefab.Asset()); }))
+        if (std::ranges::any_of(placements, [&](const auto &instance) {
+            return refersToEntry(instance.sourcePrefab.Asset());
+        }))
             return true;
         return std::ranges::any_of(documents, [&](const auto &document) {
             return std::ranges::any_of(document->Snapshot().source->Data().referencedAssets, refersToEntry);

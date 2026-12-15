@@ -249,8 +249,8 @@ namespace Horo::Editor {
          * @param device Exact controller identity for ordering its other presses.
          * @param interval Measured Audio interval, or no value if the press could not be timed.
          * @return Recording result for the current capture. */
-        [[nodiscard]] ImmersiveSpatialCaptureStatus RecordUnlocatedPress(
-            const XR::XRInteractionCutoff &cutoff, XR::XRDeviceId device, const std::optional<ImmersiveControllerPress> &interval) noexcept;
+        [[nodiscard]] ImmersiveSpatialCaptureStatus RecordUnlocatedPress(const XR::XRInteractionCutoff &cutoff, XR::XRDeviceId device,
+                                                                         const std::optional<ImmersiveControllerPress> &interval) noexcept;
 
         /** @brief Withdraws recorded points from a retired source, including during final recognition or review. */
         void RetirePointingSource() noexcept;

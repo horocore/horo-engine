@@ -10,6 +10,10 @@
 #include <span>
 
 namespace Horo::Audio {
+    namespace Detail {
+        class AudioRatePhase;
+    }
+
     /** @brief Explicit preparation-time execution selection; unsupported SIMD never falls back silently. */
     enum class AudioResamplerExecution : std::uint8_t {
         Scalar,
@@ -106,6 +110,13 @@ namespace Horo::Audio {
         [[nodiscard]] bool IsFresh() const noexcept;
 
     private:
+        friend class CoreStereoSpatialRenderer;
+        /** @brief Seed a freshly reset linear converter on the exclusive owner before consuming the first source frame.
+         * @param phase Virtual clock from the same rate pair.
+         * @param fraction Logical source interpolation position in [0,1).
+         * @param exactRate True while the logical clock still follows the neutral pitch grid.
+         */
+        void RestoreLinearPhase(const Detail::AudioRatePhase &phase, double fraction, bool exactRate) noexcept;
         struct State;
         /** @brief Own one completely prepared processing state. */
         explicit AudioResampler(std::unique_ptr<State> state);

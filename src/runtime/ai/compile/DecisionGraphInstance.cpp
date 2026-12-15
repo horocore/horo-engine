@@ -493,8 +493,8 @@ namespace Horo::AI {
 
     /** @copydoc DecisionGraphInstance::StepBudgetedWithLocalPolicy */
     Result<std::optional<AiTaskState>> DecisionGraphInstance::StepBudgetedWithLocalPolicy(
-        const DecisionGraphStepInput &input, AiWorkBudget &budget, const LocalPolicyUtilityInput &policy,
-        DecisionStepTrace *trace, std::optional<DecisionProviderFailure> *providerFailure) {
+        const DecisionGraphStepInput &input, AiWorkBudget &budget, const LocalPolicyUtilityInput &policy, DecisionStepTrace *trace,
+        std::optional<DecisionProviderFailure> *providerFailure) {
         const auto *admitted = &policy.work == &budget ? nullptr : &policy;
         return StepBudgetedImpl(input, budget, trace, providerFailure, admitted);
     }

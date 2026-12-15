@@ -10,8 +10,8 @@ namespace Horo::Audio {
                        const std::span<const SpatialEnvironmentObservation> prefix) noexcept {
             const auto &pair = entry.request;
             if (entry.sequence != update.spatialSequence || !pair.source.IsValid() || !pair.listener.IsValid() ||
-                pair.source.context != update.scene || pair.listener.context != update.scene ||
-                !entry.provider.requested.IsValid() || !entry.provider.selected.IsValid())
+                pair.source.context != update.scene || pair.listener.context != update.scene || !entry.provider.requested.IsValid() ||
+                !entry.provider.selected.IsValid())
                 return false;
             return std::ranges::none_of(prefix, [&](const auto &prior) {
                 const auto &other = prior.spatial.request;
@@ -31,7 +31,8 @@ namespace Horo::Audio {
                     layer.subject > AudioZoneSubject::Listener || !(layer.coverage >= 0 && layer.coverage <= 1))
                     return false;
             for (const auto &[address, value] : std::span(zones.targets).first(zones.targetCount))
-                if (address.owner != update.scene.owner || address.bindingGeneration != update.graphGeneration ||
+                if (!IsValidAudioParameterAddress(address) || address.owner != update.scene.owner ||
+                    address.bindingGeneration != update.graphGeneration ||
                     (address.kind != AudioParameterTargetKind::Send && address.kind != AudioParameterTargetKind::DSP) ||
                     !std::isfinite(value))
                     return false;

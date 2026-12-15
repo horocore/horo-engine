@@ -1,10 +1,10 @@
 #include "editor/screens/workspace/panels/inspector/ui_canvas/UiCanvasInspectorPanel.h"
-#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
 
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
 #include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 
 #include <algorithm>
@@ -496,7 +496,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc UiCanvasInspectorPanel::QueueProblemFocus */
-    void UiCanvasInspectorPanel::QueueProblemFocus(const UiCanvasWorkspaceDocument &source, const Runtime::Ui::UiElementId element) noexcept {
+    void UiCanvasInspectorPanel::QueueProblemFocus(const UiCanvasWorkspaceDocument &source,
+                                                   const Runtime::Ui::UiElementId element) noexcept {
         const auto &preview = source.preview;
         problemFocus_.reset();
         if (preview.problemStyleProperty.IsValid() || (preview.problem && preview.problem->category == UiDiagnosticCategory::Accessibility))

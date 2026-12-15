@@ -2,10 +2,10 @@
  * @copydoc AssetImporter.h
  */
 
-#include <AssetErrors.h>
 #include "Horo/Assets/AssetImporter.h"
 #include "Horo/Foundation/Utf8.h"
 
+#include <AssetErrors.h>
 #include <algorithm>
 #include <cctype>
 #include <memory>
@@ -24,7 +24,9 @@ namespace Horo::Assets {
         /** @brief Validate every supplied route, including those after the primary extension. */
         [[nodiscard]] bool ValidRoutes(const AssetImporterContribution &entry) noexcept {
             return std::ranges::all_of(entry.fileExtensions, AssetImporterContribution::IsValidSourceExtension) &&
-                   std::ranges::all_of(entry.assetTypes, [](const AssetTypeId &type) { return !type.Value().empty(); });
+                   std::ranges::all_of(entry.assetTypes, [](const AssetTypeId &type) {
+                return !type.Value().empty();
+            });
         }
 
         [[nodiscard]] bool ValidateSemanticVersionCore(const std::string_view core) {
@@ -127,15 +129,18 @@ namespace Horo::Assets {
         }
         if (auto valid = candidate.ValidateBatch(entries); valid.HasError())
             return Snapshot::Failure(std::move(valid).ErrorValue());
+
         struct RetainedCatalog final {
             std::shared_ptr<const AssetImporterCatalogSnapshot> host;
             std::vector<std::shared_ptr<const AssetImporterCatalogSnapshot>> project;
             std::shared_ptr<const AssetImporterCatalogSnapshot> catalog;
         };
+
         // Retire the composed view before releasing its owning module snapshots.
-        auto retained = std::make_shared<RetainedCatalog>(RetainedCatalog{std::move(host), {project.begin(), project.end()},
-                                                                         std::make_shared<const AssetImporterCatalogSnapshot>(
-                                                                             std::move(entries))});
+        auto retained =
+            std::make_shared<RetainedCatalog>(RetainedCatalog{std::move(host),
+                                                              {project.begin(), project.end()},
+                                                              std::make_shared<const AssetImporterCatalogSnapshot>(std::move(entries))});
         const auto *catalog = retained->catalog.get();
         return Snapshot::Success({std::move(retained), catalog});
     }
@@ -210,8 +215,8 @@ namespace Horo::Assets {
             }
 
             if (!ValidRoutes(entry))
-                return Result<void>::Failure(MakeError(CookErrors::MalformedArtifact,
-                                                       "Importer routes require lowercase extensions and valid asset types."));
+                return Result<void>::Failure(
+                    MakeError(CookErrors::MalformedArtifact, "Importer routes require lowercase extensions and valid asset types."));
 
             if (std::ranges::any_of(state_->entries,
                                     [&entry](const AssetImporterContribution &existing) {

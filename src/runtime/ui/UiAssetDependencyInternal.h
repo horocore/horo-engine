@@ -21,8 +21,9 @@
 namespace Horo::Runtime::Ui::Internal {
     /** @brief Applies the declared fallback policy to an already validated locale chain and available asset set. */
     template <typename Available>
-    [[nodiscard]] Result<std::optional<UiLocalizedAssetSelection>> SelectLocalizedAsset(
-        const UiLocalizedAssetReference &reference, const std::span<const UiLocaleTag> chain, Available available) {
+    [[nodiscard]] Result<std::optional<UiLocalizedAssetSelection>> SelectLocalizedAsset(const UiLocalizedAssetReference &reference,
+                                                                                        const std::span<const UiLocaleTag> chain,
+                                                                                        Available available) {
         using Selection = Result<std::optional<UiLocalizedAssetSelection>>;
         const auto variants = reference.Variants();
         for (const UiLocaleTag &locale : chain) {

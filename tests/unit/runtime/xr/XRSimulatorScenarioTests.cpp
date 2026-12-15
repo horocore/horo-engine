@@ -126,8 +126,7 @@ namespace {
         CHECK(decoded.ErrorValue().code.Value() == XRSimulatorErrors::ArtifactInvalid.code.Value());
     }
 
-    TEST_CASE("Simulator hand joint radii cannot round negative artifact values into valid zeroes",
-              "[xr][simulator][codec][hands]") {
+    TEST_CASE("Simulator hand joint radii cannot round negative artifact values into valid zeroes", "[xr][simulator][codec][hands]") {
         auto runtime = Runtime();
         auto step = runtime->Controls();
         step.sources[step.sourceCount++] = {XRTrackedDeviceRole::LeftHand, XRTrackedPoseKind::Palm, XRTrackedDeviceState::Tracked, {}};

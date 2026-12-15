@@ -1,6 +1,6 @@
-#include "Horo/Editor/WorldStreamingPreview.h"
 #include "Horo/Editor/PartitionedWorldSnapshot.h"
 #include "Horo/Editor/WorldSourceGeometry.h"
+#include "Horo/Editor/WorldStreamingPreview.h"
 
 #include <algorithm>
 #include <limits>

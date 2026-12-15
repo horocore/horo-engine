@@ -1,7 +1,7 @@
 #include "../../support/OwnedTestDirectory.h"
 #include "../../support/project/ProjectMigrationFailingFilesystem.h"
-#include "Horo/Foundation/Platform.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/Platform.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>

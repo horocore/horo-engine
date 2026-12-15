@@ -34,10 +34,10 @@ namespace Horo::Audio {
     /** @brief Decimated numeric observations for handoff by the host. No sample storage escapes the callback. */
     struct MixerMeterReading final {
         MixerMeterTap tap;
-        std::uint64_t endFrame{}; /**< Exclusive frame in this uninterrupted generation, reset on render fault. */
-        double samplePeak{};      /**< Maximum magnitude across channels over the preceding 100 ms. */
-        double rms{};             /**< Unweighted RMS across all channel samples over the same interval. */
-        double truePeak{};        /**< Four-phase interpolated peak including sample peaks, with causal FIR delay. */
+        std::uint64_t endFrame{};            /**< Exclusive frame in this uninterrupted generation, reset on render fault. */
+        double samplePeak{};                 /**< Maximum magnitude across channels over the preceding 100 ms. */
+        double rms{};                        /**< Unweighted RMS across all channel samples over the same interval. */
+        double truePeak{};                   /**< Four-phase interpolated peak including sample peaks, with causal FIR delay. */
         std::optional<double> momentaryLufs; /**< Last 400 ms, absent during warmup or digital silence. */
         std::optional<double> shortTermLufs; /**< Last three seconds, absent during warmup or digital silence. */
     };
@@ -62,7 +62,7 @@ namespace Horo::Audio {
     /** @brief Owned DSP strategy and declared upper bound charged once per selected frame. */
     struct MixerDSPStrategy final {
         std::unique_ptr<IAudioDSPNode> node;
-        std::uint64_t maximumOperationsPerFrame{}; /**< Positive bound includes all channels and private DSP work. */
+        std::uint64_t maximumOperationsPerFrame{};   /**< Positive bound includes all channels and private DSP work. */
         std::optional<AudioBusId> sidechainSource{}; /**< Required second input reads this bus's current post-fader tap. */
         std::uint64_t migrationKey{}; /**< Zero disables reuse. Equal keys guarantee equivalent prepared strategies for equal effects. */
     };
@@ -92,7 +92,7 @@ namespace Horo::Audio {
         std::size_t preFaderOffset{};
         std::size_t postFaderOffset{};
         std::uint32_t latencyFrames{}; /**< Aligned direct-input to output delay, including inserts and detector dependencies. */
-        std::uint64_t tailFrames{}; /**< Conservative extra silent-input frames after latency for this signal path. */
+        std::uint64_t tailFrames{};    /**< Conservative extra silent-input frames after latency for this signal path. */
     };
 
     /** @brief Canonical incoming route; matching layouts are required until explicit conversion exists. */

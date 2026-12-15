@@ -14,7 +14,7 @@ namespace Horo::VirtualTexture {
         PageReadRequest request; /**< One owner-issued operation shared by all consumers. */
         std::uint64_t descriptorGeneration{};
         std::uint64_t deviceGeneration{}; /**< Opaque host realization epoch, independent of provider identity. */
-        std::uint64_t reservation{}; /**< Unique within the host's reservation generation. */
+        std::uint64_t reservation{};      /**< Unique within the host's reservation generation. */
         std::uint64_t reservationGeneration{};
         bool operator==(const PageReadScope &) const = default;
     };
@@ -30,14 +30,23 @@ namespace Horo::VirtualTexture {
     class DecodedPageSnapshot final {
     public:
         /** @brief Returns the original request and all host generations by value. */
-        [[nodiscard]] PageReadScope Scope() const noexcept { return scope_; }
+        [[nodiscard]] PageReadScope Scope() const noexcept {
+            return scope_;
+        }
+
         /** @brief Returns the exact decoded byte charge at delivery. */
-        [[nodiscard]] std::size_t DecodedBytes() const noexcept { return decodedBytes_; }
+        [[nodiscard]] std::size_t DecodedBytes() const noexcept {
+            return decodedBytes_;
+        }
+
         /** @brief Returns the number of admitted recipients at delivery, independent of later cancellation. */
-        [[nodiscard]] std::size_t ConsumerCount() const noexcept { return consumerCount_; }
+        [[nodiscard]] std::size_t ConsumerCount() const noexcept {
+            return consumerCount_;
+        }
 
     private:
         friend class DecodedPageDemand;
+
         DecodedPageSnapshot(const PageReadScope &scope, std::size_t decodedBytes, std::size_t consumerCount) noexcept
             : scope_(scope), decodedBytes_(decodedBytes), consumerCount_(consumerCount) {}
 
@@ -55,7 +64,9 @@ namespace Horo::VirtualTexture {
         DecodedPageDemand &operator=(DecodedPageDemand &&) noexcept = default;
 
         /** @brief Returns a detached CPU delivery record. This grants no residency or access authority. */
-        [[nodiscard]] DecodedPageSnapshot Snapshot() const noexcept { return {scope_, page_.bytes.size(), consumers_.size()}; }
+        [[nodiscard]] DecodedPageSnapshot Snapshot() const noexcept {
+            return {scope_, page_.bytes.size(), consumers_.size()};
+        }
 
         /**
          * @brief Identifies a recipient without disclosing its cancellation token.
@@ -73,11 +84,12 @@ namespace Horo::VirtualTexture {
          * @pre Serialize use with replacement. Discard the span before moving or destroying this owner or leaving the safe point.
          */
         [[nodiscard]] Result<std::span<const std::byte>> Borrow(const PageProvider &active, const PageReadScope &current,
-                                                               const PageConsumer &consumer) const &;
+                                                                const PageConsumer &consumer) const &;
         Result<std::span<const std::byte>> Borrow(const PageProvider &, const PageReadScope &, const PageConsumer &) const && = delete;
 
     private:
         friend class PageReadGroup;
+
         DecodedPageDemand(const PageReadScope &scope, PageReadResult &&page, std::vector<PageConsumer> &&consumers) noexcept
             : scope_(scope), page_(std::move(page)), consumers_(std::move(consumers)) {}
 

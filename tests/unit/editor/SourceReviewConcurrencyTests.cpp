@@ -280,10 +280,13 @@ namespace {
         CHECK(bytes == "approved text");
     }
 
-    TEST_CASE("Source review shutdown retries the first audit without duplicating the application",
-              "[editor][source][review][history]") {
+    TEST_CASE("Source review shutdown retries the first audit without duplicating the application", "[editor][source][review][history]") {
         struct Files final : TestSupport::NativePublicationFiles {
-            enum class Failure { None, BeforeCommit, AfterCommit };
+            enum class Failure {
+                None,
+                BeforeCommit,
+                AfterCommit
+            };
             Failure next{};
 
             Result<void> WritePrivateDurable(const std::filesystem::path &path, std::span<const std::byte> bytes, bool &created,
@@ -302,6 +305,7 @@ namespace {
                 return published;
             }
         } files;
+
         SourceReviewTestWorkspace workspace;
         ProjectMutationCoordinator mutations{files};
         const auto &root = workspace.project.directory;

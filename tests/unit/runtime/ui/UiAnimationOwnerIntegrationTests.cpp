@@ -137,8 +137,7 @@ TEST_CASE("Runtime flash suppression removes tagged styling and keeps timeline e
     CHECK(resumed.Markers().empty());
 }
 
-TEST_CASE("A suppressed paint-only flash preserves the retained layout endpoint",
-          "[runtime_ui][animation][integration][accessibility]") {
+TEST_CASE("A suppressed paint-only flash preserves the retained layout endpoint", "[runtime_ui][animation][integration][accessibility]") {
     HostFixture fixture{{.flashTrack = true}};
     auto &owner = *fixture.participant;
     REQUIRE(owner.Start(Stable<UiAnimationId>(1)).HasValue());

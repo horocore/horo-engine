@@ -2,8 +2,8 @@
 
 /** @file PCGGraphView.h @brief Graphical composition of the Editor PCG workspace model. */
 
-#include "PCGWorkspaceTypes.h"
 #include "Horo/PCG/PCGNodeCatalog.h"
+#include "PCGWorkspaceTypes.h"
 
 #include <memory>
 #include <optional>
@@ -28,8 +28,8 @@ namespace Horo::Editor {
      * @param schemas Optional exact host schemas. @param inspector Optional workspace presentation buffers.
      * @return Fenced input intent, or no change for an idle frame. */
     [[nodiscard]] std::optional<PCGEditorRequest> DrawPCGGraphEditor(const PCGWorkspaceDocument &document,
-                                                                    std::span<const PCGPaletteEntry> palette,
-                                                                    const ILocalizationService &localization, const Theme::Fonts &fonts,
-                                                                    const PCG::PCGNodeCatalogSnapshot *schemas = nullptr,
-                                                                    PCGAuthoringInspectorState *inspector = nullptr);
+                                                                     std::span<const PCGPaletteEntry> palette,
+                                                                     const ILocalizationService &localization, const Theme::Fonts &fonts,
+                                                                     const PCG::PCGNodeCatalogSnapshot *schemas = nullptr,
+                                                                     PCGAuthoringInspectorState *inspector = nullptr);
 }  // namespace Horo::Editor

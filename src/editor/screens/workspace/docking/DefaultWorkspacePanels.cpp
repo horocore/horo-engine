@@ -1,8 +1,8 @@
 #include "Horo/Editor/DefaultWorkspacePanels.h"
 
+#include "DefaultWorkspacePanelFactories.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Editor/XRSimulatorPanel.h"
-#include "DefaultWorkspacePanelFactories.h"
 #include "editor/navigation/NavigationTab.h"
 #include "editor/screens/workspace/panels/accessibility/AccessibilityContrastPanel.h"
 #include "editor/screens/workspace/panels/game/GamePanel.h"

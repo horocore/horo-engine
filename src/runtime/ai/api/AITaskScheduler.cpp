@@ -970,7 +970,8 @@ namespace Horo::AI {
 
     /** @copydoc AiTaskScheduler::EvaluateReadyEntry */
     void AiTaskScheduler::EvaluateReadyEntry(Entry &entry, const std::uint64_t tick, const AgentHandle pausedAgent) {
-        if (RetireIfCancelled(entry) || entry.agent == pausedAgent || CurrentTier(entry) == AiSimulationTier::Suspended || !entry.pending.Any())
+        if (RetireIfCancelled(entry) || entry.agent == pausedAgent || CurrentTier(entry) == AiSimulationTier::Suspended ||
+            !entry.pending.Any())
             return;
         if (tick - entry.waitingSince >= settings_.starvationTicks)
             ++report_.starved;

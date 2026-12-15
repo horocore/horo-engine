@@ -88,9 +88,13 @@ namespace Horo::Tests::OpenXR {
         metrics.Start();
         bool badWait{};
         bool discarded{};
-        SECTION("wait cannot admit a discarded result") { badWait = true; }
+        SECTION("wait cannot admit a discarded result") {
+            badWait = true;
+        }
         SECTION("begin cannot admit a timeout result") {}
-        SECTION("begin can report a discarded prior frame") { discarded = true; }
+        SECTION("begin can report a discarded prior frame") {
+            discarded = true;
+        }
         {
             CompositorFixture fixture;
             REQUIRE(fixture.compositor.Bind({&FrameScript::GetProc}, {}, NativeCompositorColorSpace::RuntimeDefault, metrics.handles)
@@ -372,9 +376,15 @@ namespace Horo::Tests::OpenXR {
         FrameMetricRecorder metrics;
         metrics.Start();
         std::string_view call;
-        SECTION("an unexpected acquire result cannot issue an image") { call = "acquire"; }
-        SECTION("an unexpected wait result cannot make the image ready") { call = "wait"; }
-        SECTION("an unexpected release result cannot issue release evidence") { call = "release"; }
+        SECTION("an unexpected acquire result cannot issue an image") {
+            call = "acquire";
+        }
+        SECTION("an unexpected wait result cannot make the image ready") {
+            call = "wait";
+        }
+        SECTION("an unexpected release result cannot issue release evidence") {
+            call = "release";
+        }
         {
             CompositorFixture fixture(false, false, false, NativeReprojectionRoute::SpaceWarpFb, false, 1,
                                       XRReprojectionCadenceMode::FixedInterval, metrics.handles.swapchain);

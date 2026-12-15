@@ -1,31 +1,30 @@
 #include "../../docking/WorkspacePathText.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
 #include "../AiAssetCreationRequests.h"
-#include "BlackboardDocumentIntent.h"
-#include "../decisions/EditorWorkspaceDecisionAuthoringState.h"
-#include "Horo/Assets/AssetRegistry.h"
-
-#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
-#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 #include "../AuthoredAiSourceInventory.h"
-#include "Horo/Editor/ProjectMutation.h"
+#include "../decisions/EditorWorkspaceDecisionAuthoringState.h"
+#include "BlackboardDocumentIntent.h"
 #include "Horo/AI/AiAssetTypes.h"
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/AI/EnvironmentQuerySchema.h"
 #include "Horo/Application/BlackboardUsageReview.h"
 #include "Horo/Application/DecisionAssetCookHost.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/BlackboardSchemaDocument.h"
-#include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/CollisionProjectSettingsSession.h"
-#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Foundation/Platform.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/ai/blackboard/EditorWorkspaceBlackboardState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/ai/blackboard/BlackboardWorkspaceDocument.h"
+#include "editor/screens/workspace/ai/blackboard/EditorWorkspaceBlackboardState.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocument.h"
 
 #include <algorithm>
 #include <array>
@@ -266,14 +265,15 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::HasPendingBlackboardReferenceEdit */
     bool EditorWorkspaceController::HasPendingBlackboardReferenceEdit(DocumentInstanceId instance) const {
-        return m_blackboardAuthoring->referenceGroup && m_blackboardAuthoring->referenceGroup->applied && InBlackboardReferenceEdit(instance);
+        return m_blackboardAuthoring->referenceGroup && m_blackboardAuthoring->referenceGroup->applied &&
+               InBlackboardReferenceEdit(instance);
     }
 
     /** @copydoc EditorWorkspaceController::InBlackboardReferenceEdit */
     bool EditorWorkspaceController::InBlackboardReferenceEdit(DocumentInstanceId instance) const {
-        return m_blackboardAuthoring->referenceGroup &&
-               (m_blackboardAuthoring->referenceGroup->schema == instance ||
-                std::ranges::find(m_blackboardAuthoring->referenceGroup->decisions, instance) != m_blackboardAuthoring->referenceGroup->decisions.end());
+        return m_blackboardAuthoring->referenceGroup && (m_blackboardAuthoring->referenceGroup->schema == instance ||
+                                                         std::ranges::find(m_blackboardAuthoring->referenceGroup->decisions, instance) !=
+                                                             m_blackboardAuthoring->referenceGroup->decisions.end());
     }
 
     /** @brief Exact reservations and participants of one owner-lane root publication. */
@@ -312,7 +312,8 @@ namespace Horo::Editor {
         });
         if (!m_mutations || !m_mutableAssetRegistry || !request.expectedReview || view == m_viewModel->Ai().blackboardDocuments.end() ||
             view->usageReview != request.expectedReview || view->snapshot.revision != request.fence.revision ||
-            !CanApplyBlackboardReferenceEdit(*view) || m_blackboardAuthoring->nextReferenceGroup == std::numeric_limits<std::uint64_t>::max())
+            !CanApplyBlackboardReferenceEdit(*view) ||
+            m_blackboardAuthoring->nextReferenceGroup == std::numeric_limits<std::uint64_t>::max())
             return Result<void>::Failure(MakeError(BlackboardDocumentErrors::StaleRevision));
         const auto &review = *request.expectedReview;
         const auto root = ProjectRoot();
@@ -332,8 +333,11 @@ namespace Horo::Editor {
         BlackboardSchemaEdit edit = RemoveBlackboardKey{key};
         if (descriptor != keys.end() && descriptor->key == key)
             edit = EditBlackboardKey{*descriptor};
-        EditorWorkspaceBlackboardState::ReferenceGroup group{
-            m_blackboardAuthoring->nextReferenceGroup, request.fence.instance, {}, request.expectedReview, nodes};
+        EditorWorkspaceBlackboardState::ReferenceGroup group{m_blackboardAuthoring->nextReferenceGroup,
+                                                             request.fence.instance,
+                                                             {},
+                                                             request.expectedReview,
+                                                             nodes};
         auto schema = document.PrepareReferenceChange(request.fence.revision, edit, group.identity);
         if (schema.HasError())
             return Result<void>::Failure(schema.ErrorValue());
@@ -370,8 +374,9 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ReplayBlackboardReferenceEdit */
     Result<void> EditorWorkspaceController::ReplayBlackboardReferenceEdit(std::uint64_t group, bool redo) {
-        if (!m_blackboardAuthoring->referenceGroup || m_blackboardAuthoring->referenceGroup->identity != group || m_blackboardAuthoring->referenceGroup->saving ||
-            m_blackboardAuthoring->referenceGroup->applied == redo || !m_mutations || !m_mutableAssetRegistry)
+        if (!m_blackboardAuthoring->referenceGroup || m_blackboardAuthoring->referenceGroup->identity != group ||
+            m_blackboardAuthoring->referenceGroup->saving || m_blackboardAuthoring->referenceGroup->applied == redo || !m_mutations ||
+            !m_mutableAssetRegistry)
             return Result<void>::Failure(MakeError(BlackboardDocumentErrors::HistoryUnavailable));
         auto &entry = *m_blackboardAuthoring->referenceGroup;
         auto *document = FindBlackboardDocument(entry.schema);
@@ -522,7 +527,8 @@ namespace Horo::Editor {
                         return Result<void>::Failure(MakeError(BlackboardDocumentErrors::ReferenceResolutionRequired));
                     if (request.edit) {
                         const auto result = document->Execute(request.fence.revision, *request.edit);
-                        if (result.HasValue() && m_blackboardAuthoring->referenceGroup && m_blackboardAuthoring->referenceGroup->schema == request.fence.instance)
+                        if (result.HasValue() && m_blackboardAuthoring->referenceGroup &&
+                            m_blackboardAuthoring->referenceGroup->schema == request.fence.instance)
                             RetireBlackboardReferenceEdit();
                         return result;
                     }
@@ -547,7 +553,8 @@ namespace Horo::Editor {
                     JoinAiDocumentRecovery(request.fence.instance);
                     const auto result = document->Reload(request.fence.revision, m_assetRegistry, discard);
                     if (result.HasValue()) {
-                        if (m_blackboardAuthoring->referenceGroup && m_blackboardAuthoring->referenceGroup->schema == request.fence.instance)
+                        if (m_blackboardAuthoring->referenceGroup &&
+                            m_blackboardAuthoring->referenceGroup->schema == request.fence.instance)
                             RetireBlackboardReferenceEdit();
                         if (const auto cleared = ClearBlackboardRecovery(snapshot.Value()); cleared.HasError())
                             LOG_ERROR("editor.ai_recovery", "Reloaded Blackboard recovery cleanup failed: %s",
@@ -565,7 +572,8 @@ namespace Horo::Editor {
                     JoinAiDocumentRecovery(request.fence.instance);
                     auto registry = m_mutableAssetRegistry ? m_mutableAssetRegistry->Snapshot() : m_assetRegistry;
                     const auto result = document->ResolveExternal(request.fence.revision, registry, request.operation == KeepLocal);
-                    if (result.HasValue() && m_blackboardAuthoring->referenceGroup && m_blackboardAuthoring->referenceGroup->schema == request.fence.instance)
+                    if (result.HasValue() && m_blackboardAuthoring->referenceGroup &&
+                        m_blackboardAuthoring->referenceGroup->schema == request.fence.instance)
                         RetireBlackboardReferenceEdit();
                     return result;
                 }
@@ -627,10 +635,11 @@ namespace Horo::Editor {
         auto validation = preview ? CaptureDecisionValidation(*preview, m_gameplayRegistry.get(), m_querySchema)
                                   : Application::BlackboardRetargetValidationInput{};
         BlackboardUsageReviewContext context{request.fence, std::move(preview), validation.nodes};
-        auto started = m_blackboardAuthoring->usageReview.Start(
-            *m_sourceRecoveryJobs, std::move(context),
-            [root = ValidatedDocumentProjectRoot(), assets = m_mutableAssetRegistry, mutations = m_mutations,
-             complete, selection, providerMetadata, validation = std::move(validation)](const CancellationToken &cancellation) {
+        auto started =
+            m_blackboardAuthoring->usageReview.Start(*m_sourceRecoveryJobs, std::move(context),
+                                                     [root = ValidatedDocumentProjectRoot(), assets = m_mutableAssetRegistry,
+                                                      mutations = m_mutations, complete, selection, providerMetadata,
+                                                      validation = std::move(validation)](const CancellationToken &cancellation) {
             using CaptureResult = Result<BlackboardUsageReviewSession::Review>;
             auto capture =
                 Application::CaptureBlackboardUsageReview(root, *assets, complete, *mutations, selection, providerMetadata, cancellation,

@@ -203,7 +203,11 @@ namespace Horo::Audio::Backend {
         }
 
         /** @brief Independently exercised reasons for stopping the bound live source. */
-        enum class MonitorRetirement { QuiesceOutput, WithdrawConsent, StopAfterPressure };
+        enum class MonitorRetirement {
+            QuiesceOutput,
+            WithdrawConsent,
+            StopAfterPressure
+        };
 
         /** @brief Waits for output to advance after capture is withdrawn. */
         bool OutputAdvances(const Trace &trace) {
@@ -216,11 +220,12 @@ namespace Horo::Audio::Backend {
 
         /** @brief Pipes real SDL capture through the sole live stream and proves both routes close together. */
         void VerifyMonitorStream(Sdl3AudioBackend &backend, Sdl3CaptureGrant grant, const AudioCaptureBufferDescriptor &capture,
-                                 const AudioDeviceEpoch &epoch, const MonitorRetirement retirement,
-                                 const AudioStreamRenderPort &port) {
+                                 const AudioDeviceEpoch &epoch, const MonitorRetirement retirement, const AudioStreamRenderPort &port) {
             AudioCapturedBlock raw;
             CHECK(backend.ReadMonitoring(capture.generation, grant, raw, {}).HasError());
-            RequireMonitorBlock(capture, [&](const std::span<AudioSample> pcm) { return backend.PumpMonitoringSource(grant, pcm); });
+            RequireMonitorBlock(capture, [&](const std::span<AudioSample> pcm) {
+                return backend.PumpMonitoringSource(grant, pcm);
+            });
             CHECK(port.AvailableFrames() > 0);
 
             if (retirement == MonitorRetirement::QuiesceOutput) {
@@ -294,7 +299,9 @@ namespace Horo::Audio::Backend {
             const auto buffered = port.AvailableFrames();
             REQUIRE(buffered > 0);
             REQUIRE(port.Discard(capture.maximumFrames) == buffered);
-            RequireMonitorBlock(capture, [&](const std::span<AudioSample> block) { return backend.PumpMonitoringSource(grant, block); });
+            RequireMonitorBlock(capture, [&](const std::span<AudioSample> block) {
+                return backend.PumpMonitoringSource(grant, block);
+            });
             CHECK(port.AvailableFrames() > 0);
             REQUIRE(backend.StopCapture(capture.generation).HasValue());
             CHECK(port.IsStopped());
@@ -363,8 +370,7 @@ namespace Horo::Audio::Backend {
         }
 
         /** @brief Waits for the authorized speech queue to publish one block without losing continuity. */
-        AudioCapturedBlock RequireSpeechBlock(Sdl3AudioBackend &backend, const Sdl3CaptureGrant &grant,
-                                              const std::span<AudioSample> pcm) {
+        AudioCapturedBlock RequireSpeechBlock(Sdl3AudioBackend &backend, const Sdl3CaptureGrant &grant, const std::span<AudioSample> pcm) {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
             AudioCapturedBlock block;
             while (std::chrono::steady_clock::now() < deadline) {

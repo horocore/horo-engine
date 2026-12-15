@@ -2,10 +2,10 @@
 #include "Horo/Editor/EditorSettingsService.h"
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "Horo/Editor/SceneTransactionContext.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
 
 #include <catch2/catch_test_macros.hpp>

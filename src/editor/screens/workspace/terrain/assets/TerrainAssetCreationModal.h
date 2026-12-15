@@ -31,7 +31,7 @@ namespace Horo::Editor {
     /** @brief Publication evidence needed to close the form or retain its typed failure. */
     struct TerrainAssetCreationResult final {
         bool publicationObserved{};   /**< Files were published or require reconciliation before another attempt. */
-        std::optional<Error> failure;  /**< Empty after successful registry publication. */
+        std::optional<Error> failure; /**< Empty after successful registry publication. */
     };
 
     /** @brief Owns only form state and submits typed drafts through the scoped callback. */
@@ -42,7 +42,8 @@ namespace Horo::Editor {
 
         /** @brief Captures the form defaults, real resource choices and owner callback.
          * @param context Borrowed GUI services. @param mode Selected resource form. @param root Project path used for draft defaults.
-         * @param choices Current project asset identities and display labels. @param submit Publishes the draft through the workspace owner. */
+         * @param choices Current project asset identities and display labels. @param submit Publishes the draft through the workspace
+         * owner. */
         TerrainAssetCreationModal(const EditorGuiContext &context, TerrainAssetCreationMode mode, const std::filesystem::path &root,
                                   std::vector<TerrainCreationAssetChoice> choices, Submit submit);
         /** @brief Identifies the selected workflow in the modal stack. @return Stable resource form identity. */

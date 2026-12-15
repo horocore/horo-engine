@@ -1,11 +1,11 @@
 #include "ProjectLoadingView.h"
 
+#include "EditorUiLabelWrap.h"
 #include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/GuiContentRegion.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "EditorUiLabelWrap.h"
 
 #include <algorithm>
 #include <format>

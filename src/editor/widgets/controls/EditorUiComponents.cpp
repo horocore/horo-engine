@@ -1,14 +1,14 @@
 /** @copydoc EditorUiComponents.h */
 
 #include "Horo/Editor/EditorUiComponents.h"
-#include "Horo/Editor/EditorUiLayout.h"
-#include "Horo/Editor/EditorUiModal.h"
 
 #include "EditorControlMetadata.h"
+#include "EditorUiLabelWrap.h"
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/EditorUiLayout.h"
+#include "Horo/Editor/EditorUiModal.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Runtime/InputPresentation.h"
-#include "EditorUiLabelWrap.h"
 
 #include <algorithm>
 #include <array>
@@ -2617,15 +2617,16 @@ namespace Horo::Editor::Ui {
         return DrawComboPropRow(label, id, value, static_cast<int>(entries.size()), source, fonts);
     }
 
-    /** @copydoc DrawComboPropRow(const char*,const char*,int&,int,const ComboItemSource&,const Theme::Fonts&,const std::function<std::string(int)>&) */
+    /** @copydoc DrawComboPropRow(const char*,const char*,int&,int,const ComboItemSource&,const Theme::Fonts&,const
+     * std::function<std::string(int)>&) */
     bool DrawComboPropRow(const char *label, const char *id, int &value, const int itemCount, const ComboItemSource &source,
                           const Theme::Fonts &fonts, const std::function<std::string(int)> &stableIdentity) {
         const PropertyRowLayout layout = BeginPropertyRow(label, fonts);
         ImGui::SetCursorScreenPos({layout.controlX, layout.controlY});
         ImGui::PushItemWidth(layout.controlWidth);
-        const bool changed = DrawComboControl(id, &value, itemCount, source, fonts,
-                                              {.height = 27.0F, .componentSize = ComponentSize::Medium},
-                                              {label, Detail::EditorControlLabelKind::ResolvedText}, stableIdentity);
+        const bool changed =
+            DrawComboControl(id, &value, itemCount, source, fonts, {.height = 27.0F, .componentSize = ComponentSize::Medium},
+                             {label, Detail::EditorControlLabelKind::ResolvedText}, stableIdentity);
         ImGui::PopItemWidth();
         EndPropertyRow(layout);
         return changed;
@@ -2648,8 +2649,9 @@ namespace Horo::Editor::Ui {
         std::array<char, std::numeric_limits<std::uint64_t>::digits10 + 1> digits{};
         const auto converted = std::to_chars(digits.data(), digits.data() + digits.size(), value);
         const std::string_view decimal{digits.data(), converted.ptr};
-        RecordScalarProperty(label, error, {.kind = UiAccessibilityValueKind::Text,
-                                            .text = {decimal, Runtime::Ui::UiAccessibilityTextSource::UserContent}});
+        RecordScalarProperty(label, error,
+                             {.kind = UiAccessibilityValueKind::Text,
+                              .text = {decimal, Runtime::Ui::UiAccessibilityTextSource::UserContent}});
     }
 
     /** @brief Draws one exact integer representation in the existing property-row surface. */

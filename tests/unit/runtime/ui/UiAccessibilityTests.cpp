@@ -155,12 +155,27 @@ namespace Horo::Runtime::Ui {
             using enum UiLayoutInlineDirection;
             using Case = SemanticReference;
             constexpr std::array cases{
-                Case{{{1280, 720}, {192, 96}, {}}, "Main menu", "Volume", {640 * 64, 360 * 64}, {1, 1}, LeftToRight,
+                Case{{{1280, 720}, {192, 96}, {}},
+                     "Main menu",
+                     "Volume",
+                     {640 * 64, 360 * 64},
+                     {1, 1},
+                     LeftToRight,
                      {{0, 16 * 64}, {120 * 64, 12 * 64}}},
-                Case{{{900, 1600}, {144, 96}, {30, 90, 30, 70}, {1, 1}, 24}, "Ana menü", "Ses", {560 * 64, 960 * 64}, {3, 2},
-                     LeftToRight, {{0, 24 * 64}, {120 * 64, 24 * 64}}},
-                Case{{{1200, 1920}, {192, 96}, {24, 36, 24, 84}, {3, 2}, 64}, "القائمة", "الصوت", {384 * 64, 600 * 64}, {2, 1},
-                     RightToLeft, {{264 * 64, 64 * 64}, {120 * 64, 64 * 64}}},
+                Case{{{900, 1600}, {144, 96}, {30, 90, 30, 70}, {1, 1}, 24},
+                     "Ana menü",
+                     "Ses",
+                     {560 * 64, 960 * 64},
+                     {3, 2},
+                     LeftToRight,
+                     {{0, 24 * 64}, {120 * 64, 24 * 64}}},
+                Case{{{1200, 1920}, {192, 96}, {24, 36, 24, 84}, {3, 2}, 64},
+                     "القائمة",
+                     "الصوت",
+                     {384 * 64, 600 * 64},
+                     {2, 1},
+                     RightToLeft,
+                     {{264 * 64, 64 * 64}, {120 * 64, 64 * 64}}},
             };
             UiCanvasDescriptor canvas{.id = Stable<UiCanvasId>(2),
                                       .rootElement = Stable<UiElementId>(1),
@@ -202,8 +217,10 @@ namespace Horo::Runtime::Ui {
                 const UiLogicalExtent logical{extent.width, extent.height};
                 const auto layout = UiLayoutEngine::Create({tree.Instance(), tree.Canvas(), tree.SourceDocument(), 8, 8, 2, interaction});
                 REQUIRE(layout.HasValue());
-                const auto arranged = layout.Value().Update(
-                    tree, {revisions, {{}, logical}, {{}, logical}, &evaluator.Value(), resolved.Value().fontScale, entry.direction});
+                const auto arranged =
+                    layout.Value()
+                        .Update(tree,
+                                {revisions, {{}, logical}, {{}, logical}, &evaluator.Value(), resolved.Value().fontScale, entry.direction});
                 REQUIRE(arranged.HasValue());
                 REQUIRE(arranged.Value().Descriptor().interaction == interaction);
                 const auto root = arranged.Value().Get(handles.front());
@@ -274,8 +291,7 @@ namespace Horo::Runtime::Ui {
             }
         }
 
-        TEST_CASE("Semantic focus cannot be assigned to disabled or inactive controls",
-                  "[runtime_ui][accessibility][validation][focus]") {
+        TEST_CASE("Semantic focus cannot be assigned to disabled or inactive controls", "[runtime_ui][accessibility][validation][focus]") {
             using enum UiAccessibilityStateFlag;
             using enum UiAccessibilityExposure;
             ProjectionFixture fixture;
@@ -525,9 +541,10 @@ namespace Horo::Runtime::Ui {
             const auto snapshot = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
             const auto &owner = snapshot.Descriptor();
             const auto validate = [&](const UiAccessibilityValueInput &argument) {
-                return ValidateUiAccessibilityActionRequest(snapshot, {owner.instance, owner.canvas, owner.document, owner.documentRevision,
-                                                                        owner.treeRevision, owner.interactionRevision, owner.semanticRevision,
-                                                                        snapshot.Find(slider.element).Value(), Action(3), argument});
+                return ValidateUiAccessibilityActionRequest(snapshot,
+                                                            {owner.instance, owner.canvas, owner.document, owner.documentRevision,
+                                                             owner.treeRevision, owner.interactionRevision, owner.semanticRevision,
+                                                             snapshot.Find(slider.element).Value(), Action(3), argument});
             };
             CHECK(validate(low).HasValue());
             CHECK(validate(high).HasValue());
@@ -580,8 +597,7 @@ namespace Horo::Runtime::Ui {
             REQUIRE(allocations == 0);
         }
 
-        TEST_CASE("Runtime UI rejects contradictory range and scalar readings before publication",
-                  "[runtime_ui][accessibility][range]") {
+        TEST_CASE("Runtime UI rejects contradictory range and scalar readings before publication", "[runtime_ui][accessibility][range]") {
             auto tree = MakeTree();
             auto extractor = MakeExtractor(tree);
             ProjectionFixture fixture;

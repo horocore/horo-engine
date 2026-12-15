@@ -13,15 +13,18 @@ namespace Horo::TerrainVirtualTexture {
         }
 
         struct Fixture {
-            TerrainConfigurationSnapshot configuration = TerrainConfigurationSnapshot::Create({
-                .configuration = TerrainConfigurationRevision::Create(1).Value(),
-                .capability = TerrainCapabilityRevision::Create(1).Value(),
-                .tier = TerrainFeatureTier::Baseline,
-                .limits = GetTerrainTierProfile(TerrainFeatureTier::Baseline).Value().limits}).Value();
+            TerrainConfigurationSnapshot configuration =
+                TerrainConfigurationSnapshot::Create({.configuration = TerrainConfigurationRevision::Create(1).Value(),
+                                                      .capability = TerrainCapabilityRevision::Create(1).Value(),
+                                                      .tier = TerrainFeatureTier::Baseline,
+                                                      .limits = GetTerrainTierProfile(TerrainFeatureTier::Baseline).Value().limits})
+                    .Value();
             TerrainAuthoringLayerSet layers{.asset = Assets::AssetId::FromBytes({2}),
-                .layers = {.id = Identity<TerrainLayerSetId>(3), .revision = TerrainContentRevision::Create(7).Value(),
-                           .layerCount = 2, .layers = {{{Identity<TerrainLayerId>(8), Identity<TerrainMaterialAssetId>(6)},
-                                                        {Identity<TerrainLayerId>(4), Identity<TerrainMaterialAssetId>(7)}}}}};
+                                            .layers = {.id = Identity<TerrainLayerSetId>(3),
+                                                       .revision = TerrainContentRevision::Create(7).Value(),
+                                                       .layerCount = 2,
+                                                       .layers = {{{Identity<TerrainLayerId>(8), Identity<TerrainMaterialAssetId>(6)},
+                                                                   {Identity<TerrainLayerId>(4), Identity<TerrainMaterialAssetId>(7)}}}}};
             std::vector<std::byte> layerBytes = EncodeTerrainAuthoringLayerSet(layers, configuration).Value();
             TerrainAuthoringSource terrain;
             std::vector<std::byte> bytes;
@@ -29,12 +32,20 @@ namespace Horo::TerrainVirtualTexture {
             Assets::AssetCookCache cache{files};
 
             Fixture() {
-                terrain.source = {.dataset = Identity<TerrainDatasetId>(9), .sourceAsset = Assets::AssetId::FromBytes({1}),
-                                  .revision = TerrainSourceRevision::Create(5).Value(), .capability = configuration.Data().capability,
-                                  .width = 66, .height = 2, .heightsMeters = std::vector<float>(132),
-                                  .weights = std::vector<std::uint16_t>(264), .layerCount = 2};
-                terrain.layers = TerrainAuthoringLayerBinding{layers.asset, layers.layers.id, layers.layers.revision,
-                    ComputeSha256(layerBytes), {layers.layers.layers[0].id, layers.layers.layers[1].id}};
+                terrain.source = {.dataset = Identity<TerrainDatasetId>(9),
+                                  .sourceAsset = Assets::AssetId::FromBytes({1}),
+                                  .revision = TerrainSourceRevision::Create(5).Value(),
+                                  .capability = configuration.Data().capability,
+                                  .width = 66,
+                                  .height = 2,
+                                  .heightsMeters = std::vector<float>(132),
+                                  .weights = std::vector<std::uint16_t>(264),
+                                  .layerCount = 2};
+                terrain.layers = TerrainAuthoringLayerBinding{layers.asset,
+                                                              layers.layers.id,
+                                                              layers.layers.revision,
+                                                              ComputeSha256(layerBytes),
+                                                              {layers.layers.layers[0].id, layers.layers.layers[1].id}};
                 for (std::size_t sample = 0; sample < 132; ++sample)
                     Paint(sample, 257);
             }
@@ -46,12 +57,23 @@ namespace Horo::TerrainVirtualTexture {
 
             LayerCookInput Input() {
                 bytes = EncodeTerrainAuthoringSource(terrain).Value();
-                return {bytes, terrain.source.sourceAsset, terrain.source.dataset, terrain.source.revision, ComputeSha256(bytes),
-                        layerBytes, ComputeSha256(layerBytes), Identity<TerrainLayerId>(4), ComputeSha256({}), configuration, {},
+                return {bytes,
+                        terrain.source.sourceAsset,
+                        terrain.source.dataset,
+                        terrain.source.revision,
+                        ComputeSha256(bytes),
+                        layerBytes,
+                        ComputeSha256(layerBytes),
+                        Identity<TerrainLayerId>(4),
+                        ComputeSha256({}),
+                        configuration,
+                        {},
                         {Assets::AssetId::FromBytes({3}), Vtx::Semantic::Mask, Vtx::AddressMode::Clamp, Vtx::MipPolicy::FullChain,
                          Vtx::TextureTier::Atlas},
                         {Vtx::ImportSchemaVersion, 64, 1, Vtx::MipPolicy::FullChain, Vtx::Compression::Raw, Vtx::Semantic::Mask},
-                        Vtx::TextureTier::Atlas, {AssetCookTargetId::Parse("linux-x64").Value(), 9, 66, 132, 8, false}, 10};
+                        Vtx::TextureTier::Atlas,
+                        {AssetCookTargetId::Parse("linux-x64").Value(), 9, 66, 132, 8, false},
+                        10};
             }
         };
     }  // namespace

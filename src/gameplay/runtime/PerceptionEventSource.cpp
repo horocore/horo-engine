@@ -64,7 +64,7 @@ namespace Horo::Gameplay {
 
         /** @brief Rejects malformed or stale proposals before touching the inactive batch. */
         [[nodiscard]] Result<void> ValidateHearingBatch(const Runtime::RuntimeSceneView &scene, const std::uint64_t tick,
-                                                       const std::span<const GameplayHearingDelivery> deliveries) {
+                                                        const std::span<const GameplayHearingDelivery> deliveries) {
             const EventValidation validation{scene, tick};
             for (const auto &delivery : deliveries) {
                 if (!delivery.recipient.IsValid() || !delivery.listener.IsValid() || !ValidHearing(delivery.sound))
@@ -128,8 +128,8 @@ namespace Horo::Gameplay {
         /** @brief Individual bad input is drops-only. Invalidating the authority still fails the sensing window. */
         [[nodiscard]] bool IsRejectedDelivery(const Error &failure) noexcept {
             const auto code = failure.code.Value();
-            return code == AI::AIErrors::PerceptionEventInvalid.code.Value() || code == AI::AIErrors::PerceptionEventFiltered.code.Value() ||
-                   code == AI::AIErrors::PerceptionEventStale.code.Value();
+            return code == AI::AIErrors::PerceptionEventInvalid.code.Value() ||
+                   code == AI::AIErrors::PerceptionEventFiltered.code.Value() || code == AI::AIErrors::PerceptionEventStale.code.Value();
         }
     }  // namespace
 
@@ -248,7 +248,8 @@ namespace Horo::Gameplay {
     }
 
     /** @copydoc PerceptionEventSource::DeliverRecord */
-    Result<void> PerceptionEventSource::DeliverRecord(const std::size_t index, AI::AIPerceptionMemory &memory, const DeliveryMode mode) const {
+    Result<void> PerceptionEventSource::DeliverRecord(const std::size_t index, AI::AIPerceptionMemory &memory,
+                                                      const DeliveryMode mode) const {
         if (index >= deliveries_.size())
             return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionEventInvalid));
         if (const auto current = ValidateCurrent(); current.HasError())
@@ -274,12 +275,11 @@ namespace Horo::Gameplay {
 
     /** @copydoc PerceptionEventSource::Feed */
     AI::PerceptionEventFeed PerceptionEventSource::Feed() const & noexcept {
-        return {this, *ai_, *filtering_,
-                [](const void *owner) { return static_cast<const PerceptionEventSource *>(owner)->ValidateCurrent(); },
-                [](const void *owner, std::uint64_t tick, const AI::AiControllerPerceptionEndpoints &endpoints,
-                   AI::AIPerceptionMemory &memory) {
-                    return static_cast<const PerceptionEventSource *>(owner)->DeliverSensingWindow(tick, endpoints, memory);
-                }};
+        return {this, *ai_, *filtering_, [](const void *owner) {
+            return static_cast<const PerceptionEventSource *>(owner)->ValidateCurrent();
+        }, [](const void *owner, std::uint64_t tick, const AI::AiControllerPerceptionEndpoints &endpoints, AI::AIPerceptionMemory &memory) {
+            return static_cast<const PerceptionEventSource *>(owner)->DeliverSensingWindow(tick, endpoints, memory);
+        }};
     }
 
     /** @copydoc PerceptionEventSource::DeliverSensingWindow */
@@ -322,23 +322,21 @@ namespace Horo::Gameplay {
         : source_(std::move(source)), scene_(scene) {}
 
     /** @copydoc GameplayHearingPublisher::Prepare */
-    Result<void> GameplayHearingPublisher::Prepare(const Runtime::RuntimeSceneView &scene,
-                                                    const Runtime::RuntimeDispatchEvidence &evidence,
-                                                    const std::span<const GameplayHearingDelivery> deliveries) {
+    Result<void> GameplayHearingPublisher::Prepare(const Runtime::RuntimeSceneView &scene, const Runtime::RuntimeDispatchEvidence &evidence,
+                                                   const std::span<const GameplayHearingDelivery> deliveries) {
         return Stage(scene, evidence, std::nullopt, deliveries);
     }
 
     /** @copydoc GameplayHearingPublisher::PrepareForSceneTick */
     Result<void> GameplayHearingPublisher::PrepareForSceneTick(const Runtime::RuntimeSceneView &scene,
-                                                                const Runtime::RuntimeDispatchEvidence &evidence,
-                                                                const std::uint64_t sceneTick,
-                                                                const std::span<const GameplayHearingDelivery> deliveries) {
+                                                               const Runtime::RuntimeDispatchEvidence &evidence,
+                                                               const std::uint64_t sceneTick,
+                                                               const std::span<const GameplayHearingDelivery> deliveries) {
         return Stage(scene, evidence, sceneTick, deliveries);
     }
 
     /** @copydoc GameplayHearingPublisher::Stage */
-    Result<void> GameplayHearingPublisher::Stage(const Runtime::RuntimeSceneView &scene,
-                                                 const Runtime::RuntimeDispatchEvidence &evidence,
+    Result<void> GameplayHearingPublisher::Stage(const Runtime::RuntimeSceneView &scene, const Runtime::RuntimeDispatchEvidence &evidence,
                                                  const std::optional<std::uint64_t> sceneTick,
                                                  const std::span<const GameplayHearingDelivery> deliveries) {
         Runtime::RuntimeDispatchFacts facts;
@@ -392,7 +390,7 @@ namespace Horo::Gameplay {
 
     /** @copydoc GameplayHearingPublisher::Read */
     Result<std::span<const CommittedPerceptionDelivery>> GameplayHearingPublisher::Read(const Runtime::RuntimeSceneView &scene,
-                                                                                       const std::uint64_t tick) const {
+                                                                                        const std::uint64_t tick) const {
         using Batch = Result<std::span<const CommittedPerceptionDelivery>>;
         const auto status = source_.BindingStatus();
         if (status != Runtime::RuntimeDispatchStatus::Valid && status != Runtime::RuntimeDispatchStatus::Reentrant)

@@ -92,6 +92,7 @@ TEST_CASE("Prefab cook rejects project limits replaced during compatibility insp
                           "settings":{"renderBackend":"opengl"},"compatibilityProof":{"release":"0.0.2","contractBaseline":"0.0.1",
                           "decisionHash":"sha256:3333333333333333333333333333333333333333333333333333333333333333",
                           "signature":"fixture"}})");
+
     struct Verifier final : Application::ICompatibilityProofVerifier {
         std::function<void()> inspect;
 
@@ -100,6 +101,7 @@ TEST_CASE("Prefab cook rejects project limits replaced during compatibility insp
             return Result<void>::Success();
         }
     } verifier;
+
     bool replaced{};
     verifier.inspect = [&] {
         if (!replaced) {

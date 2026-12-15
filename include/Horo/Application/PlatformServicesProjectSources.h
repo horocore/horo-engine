@@ -19,7 +19,7 @@
 namespace Horo {
     class DurableFileSystem;
     class ExclusiveFileLock;
-}
+}  // namespace Horo
 
 namespace Horo::Application {
     struct PlatformServicesProjectPolicyPublication;

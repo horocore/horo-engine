@@ -1,3 +1,4 @@
+#include "../../../../src/audio/backend/sdl3/Sdl3CaptureDefaults.h"
 #include "Horo/Application/Internal/AudioRecording.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Audio/Internal/Sdl3AudioBackend.h"
@@ -5,7 +6,6 @@
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Platform.h"
 #include "OwnedTestDirectory.h"
-#include "../../../../src/audio/backend/sdl3/Sdl3CaptureDefaults.h"
 
 #include <algorithm>
 #include <array>
@@ -542,7 +542,9 @@ namespace Horo::Audio::Backend {
                 REQUIRE(withdrawn.HasError());
                 CHECK(withdrawn.ErrorValue().code.Value() == AudioErrors::CapturePermissionDenied.code.Value());
                 CHECK(block.sequence == 1);
-                CHECK(std::ranges::all_of(pcm, [](AudioSample sample) { return sample == 1.0F; }));
+                CHECK(std::ranges::all_of(pcm, [](AudioSample sample) {
+                    return sample == 1.0F;
+                }));
                 CHECK(backend->CaptureActivity().state == Sdl3CaptureActivityState::Inactive);
             }
         }

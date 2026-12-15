@@ -1,29 +1,29 @@
 #include "../../support/AllocationProbe.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
-#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
-#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
-#include "Horo/Editor/DocumentRecoveryService.h"
-#include "Horo/Editor/UiCanvasDocument.h"
 #include "../../support/OwnedTestDirectory.h"
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
-#include "Horo/Foundation/Platform.h"
+#include "Horo/Assets/MeshEditorPayload.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/SourceEditingPlan.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/SourceSaveResult.h"
+#include "Horo/Editor/UiCanvasDocument.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
-#include "Horo/Assets/MeshEditorPayload.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
-#include "editor/screens/workspace/screen/SourceDocumentCloseActions.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceScreen.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
+#include "editor/screens/workspace/screen/SourceDocumentCloseActions.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceDocument.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 
 #include <algorithm>
@@ -322,9 +322,7 @@ namespace {
         REQUIRE(edited.HasValue());
         auto lifetime = std::make_shared<int>(0);
         const SourceSaveRequest request{source.Identity().instance, edited.Value().Revision(), {}};
-        SourceDocumentCloseModal modal{gui.context,
-                                       lifetime,
-                                       BindSourceDocumentClose(controller.Controller(), request),
+        SourceDocumentCloseModal modal{gui.context, lifetime, BindSourceDocumentClose(controller.Controller(), request),
                                        source.Identity().key.source.Value()};
         EditorModalHost host{gui.editorEvents, gui.input};
         EditorModalContext context{gui.editorEvents, host};
@@ -547,8 +545,7 @@ namespace {
         auto lifetime = std::make_shared<int>(0);
         const SourceSaveRequest request{source.Identity().instance, edited.Value().Revision(), {}};
         auto modal =
-            std::make_unique<SourceDocumentCloseModal>(gui.context, lifetime,
-                                                       BindSourceDocumentClose(controller.Controller(), request),
+            std::make_unique<SourceDocumentCloseModal>(gui.context, lifetime, BindSourceDocumentClose(controller.Controller(), request),
                                                        std::string(256, 'x') + "/code.cpp");
         auto *surface = modal.get();
         EditorModalHost host{gui.editorEvents, gui.input};

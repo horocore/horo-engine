@@ -188,7 +188,7 @@ namespace Horo::Application::Internal {
         /** @brief Resolves explicit asset selections before decision decoding, once per selected template. */
         /** @brief Checks selected controller declarations against the same authored identity. */
         Result<void> SelectAuthoredControllers(std::span<const Runtime::RuntimeEntityDefinition> entities, Selections &selections,
-                                                const CancellationToken &cancellation) {
+                                               const CancellationToken &cancellation) {
             for (const auto &entity : entities) {
                 if (cancellation.IsCancellationRequested())
                     return JobCancelled();
@@ -361,8 +361,8 @@ namespace Horo::Application::Internal {
                                                               selection.blackboard);
             if (model.HasError())
                 return Result<void>::Failure(std::move(model).ErrorValue());
-            AI::AiSceneLocalPolicyBinding binding{std::make_shared<const AI::LocalLearnedPolicy>(std::move(model).Value()),
-                                                  selection.tasks, selection.featureKeys};
+            AI::AiSceneLocalPolicyBinding binding{std::make_shared<const AI::LocalLearnedPolicy>(std::move(model).Value()), selection.tasks,
+                                                  selection.featureKeys};
             if (!binding.featureKeys.empty()) {
                 if (descriptor.decisionKind != AI::DecisionPlanKind::Utility || !descriptor.blackboardSchema)
                     return Result<void>::Failure(MakeError(AI::AIErrors::DecisionAssetSchemaInvalid));

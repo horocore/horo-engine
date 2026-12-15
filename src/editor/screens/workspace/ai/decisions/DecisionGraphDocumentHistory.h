@@ -113,9 +113,8 @@ namespace Horo::Editor {
         friend class DecisionGraphDocumentHistory;
 
         /** @brief Associates the reserved storage or replay cursor with its exact owner and original root. */
-        DecisionGraphHistoryReservation(const DecisionGraphDocumentHistory *owner, std::uint64_t serial,
-                                        DecisionGraphHistoryFence expected, DecisionGraphDocumentRoot candidate,
-                                        std::unique_ptr<DecisionGraphDocumentHistory::History> history,
+        DecisionGraphHistoryReservation(const DecisionGraphDocumentHistory *owner, std::uint64_t serial, DecisionGraphHistoryFence expected,
+                                        DecisionGraphDocumentRoot candidate, std::unique_ptr<DecisionGraphDocumentHistory::History> history,
                                         std::optional<bool> redo = {}) noexcept
             : owner_(owner), serial_(serial), expected_(std::move(expected)), candidate_(std::move(candidate)),
               history_(std::move(history)), redo_(redo) {}

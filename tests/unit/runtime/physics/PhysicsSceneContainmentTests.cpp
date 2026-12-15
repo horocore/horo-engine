@@ -44,10 +44,12 @@ namespace Horo::Physics {
             }
             SECTION("Owner observer cannot close the aggregate while the solver is stepping") {
                 candidate->Publish();
+
                 struct Probe {
                     PhysicsSceneActivationCandidate &candidate;
                     bool called{};
                 } probe{*candidate};
+
                 const auto observe = [](void *context, PhysicsTickPhase phase, std::uint64_t) noexcept {
                     if (phase == PhysicsTickPhase::ApplyDeferredPreStep) {
                         auto &request = *static_cast<Probe *>(context);
@@ -55,10 +57,11 @@ namespace Horo::Physics {
                         request.candidate.Shutdown();
                     }
                 };
-                REQUIRE(world.AdvanceFixedTick({.simulationTick = 1,
-                                                .sceneGeneration = view.RuntimeId().value,
-                                                .fixedDelta = Duration::FromNanoseconds(16'666'667),
-                                                .observer = {.context = &probe, .phase = observe}})
+                REQUIRE(world
+                            .AdvanceFixedTick({.simulationTick = 1,
+                                               .sceneGeneration = view.RuntimeId().value,
+                                               .fixedDelta = Duration::FromNanoseconds(16'666'667),
+                                               .observer = {.context = &probe, .phase = observe}})
                             .HasValue());
                 REQUIRE(probe.called);
                 REQUIRE(world.PublishedTick().completedTick == 1);

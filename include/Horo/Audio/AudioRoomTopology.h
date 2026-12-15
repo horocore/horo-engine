@@ -109,6 +109,11 @@ namespace Horo::Audio {
          * @return True for the active exact generation and revision.
          */
         [[nodiscard]] bool IsCurrent(AudioSceneContextHandle scene, std::uint64_t revision) const noexcept;
+        /** @brief Check a baked room association against the exact active model on control.
+         * @param scene Owning scene. @param revision Expected topology. @param room Stable baked room identity.
+         * @return True only for a room in the current scene and revision.
+         */
+        [[nodiscard]] bool ContainsRoom(AudioSceneContextHandle scene, std::uint64_t revision, AudioRoomId room) const noexcept;
         /** @brief Select memberships and copy the strongest precomputed path for a provider query on control.
          * @param query Current query inputs. @param observation Extracted membership at that control update.
          * @return Room pair and transmitted energy, outside status or rejection.

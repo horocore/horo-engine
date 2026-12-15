@@ -455,7 +455,8 @@ namespace Horo::AI {
             }
         };
 
-        TEST_CASE("EQS detached navigation rejects cancellation before dispatch and during path evaluation", "[unit][ai][navigation][eqs]") {
+        TEST_CASE("EQS detached navigation rejects cancellation before dispatch and during path evaluation",
+                  "[unit][ai][navigation][eqs]") {
             LocalQueryBackend backend;
             CancellationSource caller;
             const bool beforeDispatch = GENERATE(false, true);
@@ -752,6 +753,7 @@ namespace Horo::AI {
                     return provider.FindPath(request, token);
                 }
             };
+
             CancellationSource caller;
             auto backend = std::make_unique<AdmissionBackend>();
             auto &admission = *backend;

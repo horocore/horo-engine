@@ -7,7 +7,10 @@
 
 namespace Horo::Log::Internal {
     /** @brief Native origin of a bounded fault code. */
-    enum class ProcessFaultClass { WindowsException, PosixSignal };
+    enum class ProcessFaultClass {
+        WindowsException,
+        PosixSignal
+    };
 
     /** @brief Scalar fault evidence from an exact, completed process marker. */
     struct ProcessFault {
@@ -28,4 +31,4 @@ namespace Horo::Log::Internal {
 
     /** @brief Removes an unused marker and restores native handling, or yields ownership to the fault callback. */
     [[nodiscard]] bool DisarmProcessFaultMarker(const std::filesystem::path &path) noexcept;
-}
+}  // namespace Horo::Log::Internal

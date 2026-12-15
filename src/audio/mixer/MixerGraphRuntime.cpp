@@ -40,12 +40,18 @@ namespace Horo::Audio {
                    plan.profile == runtime.descriptor.profile;
         }
 
+        /** @brief Migration retains the live parameter array, so its ordered schema and prepared defaults must match. */
+        bool CompatibleParameter(const AudioDSPParameterDescriptor &a, const AudioDSPParameterDescriptor &b) noexcept {
+            return a.identity == b.identity && a.minimum == b.minimum && a.maximum == b.maximum && a.defaultValue == b.defaultValue;
+        }
+
         /** @brief Match immutable contracts only. Active gain, ring cursors and node internals belong to the callback. */
         bool CompatibleInsert(const MixerDetail::Insert &a, const MixerDetail::Insert &b) noexcept {
             return a.migrationKey != 0 && a.migrationKey == b.migrationKey && a.effect == b.effect && a.detectorBus == b.detectorBus &&
                    a.descriptor.latencyFrames == b.descriptor.latencyFrames && a.descriptor.tailFrames == b.descriptor.tailFrames &&
                    a.descriptor.memory.stateBytes == b.descriptor.memory.stateBytes &&
-                   a.descriptor.memory.scratchBytes == b.descriptor.memory.scratchBytes;
+                   a.descriptor.memory.scratchBytes == b.descriptor.memory.scratchBytes &&
+                   std::ranges::equal(a.descriptor.parameters, b.descriptor.parameters, CompatibleParameter);
         }
 
         /** @brief Preserve whole storage only for identical route, code and preparation contracts with independent faders. */

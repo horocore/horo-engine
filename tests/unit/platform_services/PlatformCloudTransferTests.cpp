@@ -55,7 +55,8 @@ namespace Horo::PlatformServices {
         const auto handle = std::move(admitted).Value();
         REQUIRE(store.MarkRunning(handle).HasValue());
         std::optional<Error> observed;
-        auto subscription = store.OnComplete<CloudMutationResult>(handle, [&observed](const PlatformRequestSnapshot<CloudMutationResult> &snapshot) {
+        auto subscription =
+            store.OnComplete<CloudMutationResult>(handle, [&observed](const PlatformRequestSnapshot<CloudMutationResult> &snapshot) {
             if (snapshot.terminal && snapshot.terminal->ErrorValue())
                 observed = *snapshot.terminal->ErrorValue();
         });

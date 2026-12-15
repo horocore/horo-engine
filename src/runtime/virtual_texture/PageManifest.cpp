@@ -20,9 +20,17 @@ namespace Horo::VirtualTexture::Detail {
         struct Writer final {
             std::vector<std::uint8_t> bytes;
 
-            void Append(std::span<const std::uint8_t> field) { bytes.insert(bytes.end(), field.begin(), field.end()); }
-            void U32(std::uint32_t value) { Append(LittleEndian(value)); }
-            void U64(std::uint64_t value) { Append(LittleEndian(value)); }
+            void Append(std::span<const std::uint8_t> field) {
+                bytes.insert(bytes.end(), field.begin(), field.end());
+            }
+
+            void U32(std::uint32_t value) {
+                Append(LittleEndian(value));
+            }
+
+            void U64(std::uint64_t value) {
+                Append(LittleEndian(value));
+            }
         };
     }  // namespace
 
@@ -54,7 +62,7 @@ namespace Horo::VirtualTexture::Detail {
         if (payload.size() < Magic.size() + version.size() || !std::ranges::equal(payload.first(Magic.size()), Magic))
             return PageCacheCondition::Corrupt;
         return std::ranges::equal(payload.subspan(Magic.size(), version.size()), version) ? PageCacheCondition::Corrupt
-                                                                                        : PageCacheCondition::IncompatibleManifest;
+                                                                                          : PageCacheCondition::IncompatibleManifest;
     }
 
     /** @copydoc ManifestBytes */
@@ -69,8 +77,9 @@ namespace Horo::VirtualTexture::Detail {
     Assets::AssetId PackId(const Assets::AssetId source, const std::uint64_t ordinal) noexcept {
         constexpr std::string_view domain = "horo.vtx.pack.v1";
         const auto index = LittleEndian(ordinal);
-        const std::array<std::span<const std::byte>, 3> fragments{
-            std::as_bytes(std::span{domain}), std::as_bytes(std::span{source.Bytes()}), std::as_bytes(std::span{index})};
+        const std::array<std::span<const std::byte>, 3> fragments{std::as_bytes(std::span{domain}),
+                                                                  std::as_bytes(std::span{source.Bytes()}),
+                                                                  std::as_bytes(std::span{index})};
         const auto digest = ComputeSha256Fragments(fragments);
         std::array<std::uint8_t, 16> bytes{};
         std::copy_n(digest.bytes.begin(), bytes.size(), bytes.begin());
@@ -91,8 +100,13 @@ namespace Horo::VirtualTexture::Detail {
         limits.maximumArtifactBytes = std::min(limits.maximumArtifactBytes, remaining);
         const auto size = payload.size();
         const auto digest = ComputeSha256(std::as_bytes(std::span{payload}));
-        const Assets::AssetCookArtifact artifact{id, std::move(type).Value(), inputs.profile.target, key.Value().digest,
-                                                 inputs.sourceDigest, digest, std::move(payload)};
+        const Assets::AssetCookArtifact artifact{id,
+                                                 std::move(type).Value(),
+                                                 inputs.profile.target,
+                                                 key.Value().digest,
+                                                 inputs.sourceDigest,
+                                                 digest,
+                                                 std::move(payload)};
         auto encoded = Assets::EncodeCookedArtifact(artifact, limits);
         if (encoded.HasError())
             return Return::Failure(encoded.ErrorValue());

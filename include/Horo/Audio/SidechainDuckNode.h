@@ -9,10 +9,10 @@
 namespace Horo::Audio {
     /** @brief Fixed control-side settings. All values must be finite. */
     struct SidechainDuckSettings final {
-        float thresholdDb{-12.0F};   /**< Detector threshold in dBFS, [-120, 0]. */
-        float duckAmountDb{6.0F};    /**< Positive attenuation in dB, [0, 120]. */
-        float attackMs{10.0F};       /**< Attack time constant in milliseconds, [0, 60000]. Zero is instant. */
-        float releaseMs{100.0F};     /**< Release time constant in milliseconds, [0, 60000]. Zero is instant. */
+        float thresholdDb{-12.0F}; /**< Detector threshold in dBFS, [-120, 0]. */
+        float duckAmountDb{6.0F};  /**< Positive attenuation in dB, [0, 120]. */
+        float attackMs{10.0F};     /**< Attack time constant in milliseconds, [0, 60000]. Zero is instant. */
+        float releaseMs{100.0F};   /**< Release time constant in milliseconds, [0, 60000]. Zero is instant. */
     };
 
     /**

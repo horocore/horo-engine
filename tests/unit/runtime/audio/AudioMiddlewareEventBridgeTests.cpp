@@ -17,7 +17,10 @@ namespace Horo::Audio::Internal {
             std::uint32_t calls{};
             MiddlewareDispatch last{};
 
-            bool Ready(const MiddlewareBridgeConfig &) const noexcept override { return ready; }
+            bool Ready(const MiddlewareBridgeConfig &) const noexcept override {
+                return ready;
+            }
+
             bool Submit(const MiddlewareDispatch &operation) noexcept override {
                 ++calls;
                 last = operation;
@@ -39,9 +42,18 @@ namespace Horo::Audio::Internal {
             MiddlewareParameterBinding schema{event, parameter, 42, -1.0F, 1.0F};
             MiddlewareBridgeConfig config{scene, epoch, 1, {&binding, 1}, {&schema, 1}};
             AudioVoiceAdmissionRequest request{owner, 4, AudioConcurrencyMode::Allow, {3, 10}, {}, {}, 3};
-            AudioFrontendFrame frame{.scene = scene, .epoch = epoch, .contentGeneration = 1, .requestId = 1, .sampleFrame = 100,
-                                     .instance = {owner, 1, 1}, .event = event, .proxy = {owner, 1, 1}, .priority = 30,
-                                     .bus = bus, .emitter = {{scene, 1, 1}, {}}, .listener = {{scene, 2, 1}, {}}};
+            AudioFrontendFrame frame{.scene = scene,
+                                     .epoch = epoch,
+                                     .contentGeneration = 1,
+                                     .requestId = 1,
+                                     .sampleFrame = 100,
+                                     .instance = {owner, 1, 1},
+                                     .event = event,
+                                     .proxy = {owner, 1, 1},
+                                     .priority = 30,
+                                     .bus = bus,
+                                     .emitter = {{scene, 1, 1}, {}},
+                                     .listener = {{scene, 2, 1}, {}}};
 
             void Post() {
                 REQUIRE(bridge.Activate(config) == Status::Activated);
@@ -82,13 +94,27 @@ namespace Horo::Audio::Internal {
             spatial.sourceCount = 2;
             spatial.sources[1] = spatial.sources[0];
         }
-        SECTION("missing listener") { spatial.listenerCount = 0; }
-        SECTION("capacity") { spatial.sourceCount = spatial.sources.size() + 1; }
-        SECTION("invalid rotation") { spatial.listeners[0].motion.current.orientation.w = 0; }
-        SECTION("nonfinite") { spatial.sources[0].motion.current.position.y = std::numeric_limits<float>::infinity(); }
-        SECTION("unsupported version") { ++f.frame.version; }
-        SECTION("invalid operation") { f.frame.operation = static_cast<Op>(255); }
-        SECTION("unexpected fade") { f.frame.fadeFrames = 1; }
+        SECTION("missing listener") {
+            spatial.listenerCount = 0;
+        }
+        SECTION("capacity") {
+            spatial.sourceCount = spatial.sources.size() + 1;
+        }
+        SECTION("invalid rotation") {
+            spatial.listeners[0].motion.current.orientation.w = 0;
+        }
+        SECTION("nonfinite") {
+            spatial.sources[0].motion.current.position.y = std::numeric_limits<float>::infinity();
+        }
+        SECTION("unsupported version") {
+            ++f.frame.version;
+        }
+        SECTION("invalid operation") {
+            f.frame.operation = static_cast<Op>(255);
+        }
+        SECTION("unexpected fade") {
+            f.frame.fadeFrames = 1;
+        }
         SECTION("unrepresentable fade end") {
             f.frame.operation = Op::Stop;
             f.frame.sampleFrame = std::numeric_limits<std::uint64_t>::max();
@@ -106,15 +132,25 @@ namespace Horo::Audio::Internal {
         std::array events{f.binding, f.binding};
         std::array parameters{f.schema, f.schema};
         auto expected = Status::InvalidRegistry;
-        SECTION("duplicate event") { f.config.events = events; }
+        SECTION("duplicate event") {
+            f.config.events = events;
+        }
         SECTION("alias event token") {
             events[1].event = StableEventId::Create(2).Value();
             f.config.events = events;
         }
-        SECTION("duplicate parameter") { f.config.parameters = parameters; }
-        SECTION("unknown event") { f.schema.event = StableEventId::Create(99).Value(); }
-        SECTION("schema type mismatch") { f.schema.maximum = 1; }
-        SECTION("reversed range") { f.schema.maximum = -2.0F; }
+        SECTION("duplicate parameter") {
+            f.config.parameters = parameters;
+        }
+        SECTION("unknown event") {
+            f.schema.event = StableEventId::Create(99).Value();
+        }
+        SECTION("schema type mismatch") {
+            f.schema.maximum = 1;
+        }
+        SECTION("reversed range") {
+            f.schema.maximum = -2.0F;
+        }
         SECTION("unacknowledged epoch") {
             ++f.config.epoch.callbackEpoch;
             f.adapter.ready = false;

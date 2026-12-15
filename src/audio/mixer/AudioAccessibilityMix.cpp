@@ -14,8 +14,9 @@ namespace Horo::Audio {
                 if (!bus.IsValid() || std::ranges::count(buses, bus) != 1)
                     return false;
             const std::array gains{mix.music, mix.effects, mix.dialogue};
-            return routing.mixer.IsValid() && mix.range <= AudioDynamicRange::Night &&
-                   std::ranges::all_of(gains, [](const float gain) { return gain >= 0.0F && gain <= 1.0F; });
+            return routing.mixer.IsValid() && mix.range <= AudioDynamicRange::Night && std::ranges::all_of(gains, [](const float gain) {
+                return gain >= 0.0F && gain <= 1.0F;
+            });
         }
 
         /** @brief Use the same threshold and ratio IDs as the prepared core compressor. */
@@ -25,16 +26,16 @@ namespace Horo::Audio {
             const std::array values{1.0F / ratio, ratio};
             for (std::size_t i = 0; i < values.size(); ++i)
                 snapshot.parameters[snapshot.parameterCount++] = {.kind = AudioParameterTargetKind::DSP,
-                                                                   .bus = routing.master,
-                                                                   .effect = routing.compressor,
-                                                                   .parameter = AudioParameterId::Create(i + 1).Value(),
-                                                                   .value = values[i]};
+                                                                  .bus = routing.master,
+                                                                  .effect = routing.compressor,
+                                                                  .parameter = AudioParameterId::Create(i + 1).Value(),
+                                                                  .value = values[i]};
         }
     }  // namespace
 
     /** @copydoc PrepareAccessibilityMix */
     Result<PreparedAccessibilityMix> PrepareAccessibilityMix(const AudioAccessibilityRouting &routing, const AudioAccessibilityMix &mix,
-                                                            const AudioProcessingFormat &format) {
+                                                             const AudioProcessingFormat &format) {
         using Output = Result<PreparedAccessibilityMix>;
         if (!ValidMix(routing, mix) || !ValidateAudioProcessingFormat(format))
             return Output::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));

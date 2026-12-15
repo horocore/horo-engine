@@ -35,8 +35,9 @@ namespace Horo::Audio {
 
         /** @brief Check endpoints and transport settings alongside the shared parameter contract. */
         bool ValidRule(const AdaptiveMusicDefinition &definition, const AdaptiveMusicRule &rule) noexcept {
-            return Find(definition.states, rule.from) && Find(definition.states, rule.to) && Detail::ValidMusicTarget(rule.target) &&
-                   rule.fallback <= AudioMusicFallback::NextBoundary && MusicPolicy::ValidConditions(definition, rule.conditions);
+            return rule.weight > 0 && Find(definition.states, rule.from) && Find(definition.states, rule.to) &&
+                   Detail::ValidMusicTarget(rule.target) && rule.fallback <= AudioMusicFallback::NextBoundary &&
+                   MusicPolicy::ValidConditions(definition, rule.conditions);
         }
     }  // namespace
 

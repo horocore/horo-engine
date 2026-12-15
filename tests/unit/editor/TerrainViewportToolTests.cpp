@@ -33,7 +33,7 @@ namespace {
             REQUIRE(identity.HasValue());
             const auto workspace = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000002").Value();
             auto opened = TerrainDocumentHost::Open(directory.Path(), path, Editor::Tests::TerrainWorkspaceAssetId(),
-                                                     identity.Value().identity, workspace, mutations);
+                                                    identity.Value().identity, workspace, mutations);
             REQUIRE(opened.HasValue());
             document = std::move(opened).Value();
             REQUIRE(document->BorrowSource() != nullptr);
@@ -136,9 +136,15 @@ TEST_CASE("Terrain controls render localized narrow popups at normal and enlarge
     ImGui::Begin("Terrain controls##localized", nullptr, ImGuiWindowFlags_NoDecoration);
     ImGui::OpenPopup("##terrain_tools");
     std::optional<TerrainToolCommand> command;
-    static_cast<void>(tool.Draw({*ImGui::GetWindowDrawList(), {0, 0}, {300, 600}, project.camera, Math::ClipDepthRange::ZeroToOne, {},
-                                *project.document, true},
-                               command, gui.context));
+    static_cast<void>(tool.Draw({*ImGui::GetWindowDrawList(),
+                                 {0, 0},
+                                 {300, 600},
+                                 project.camera,
+                                 Math::ClipDepthRange::ZeroToOne,
+                                 {},
+                                 *project.document,
+                                 true},
+                                command, gui.context));
     REQUIRE_FALSE(command.has_value());
     REQUIRE(ImGui::IsPopupOpen("##terrain_tools"));
     REQUIRE_FALSE(ImGui::GetCurrentContext()->OpenPopupStack.empty());

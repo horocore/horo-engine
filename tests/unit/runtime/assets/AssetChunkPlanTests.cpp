@@ -96,8 +96,12 @@ TEST_CASE("Release plan rejects oversized membership before copying nested input
     const auto core = Definition("core", "00000000-0000-0000-0000-000000000001");
     auto extra = Definition("extra", "00000000-0000-0000-0000-000000000002", AssetChunkKind::Optional);
     constexpr std::size_t count = 4096;
-    SECTION("aggregate assets exceed the budget by one") { extra.assets.resize(count, extra.assets.front()); }
-    SECTION("dependency count exceeds the per-chunk budget") { extra.dependencies.resize(count, core.id); }
+    SECTION("aggregate assets exceed the budget by one") {
+        extra.assets.resize(count, extra.assets.front());
+    }
+    SECTION("dependency count exceeds the per-chunk budget") {
+        extra.dependencies.resize(count, core.id);
+    }
     const std::array input{core, std::move(extra)};
     Horo::Tests::AllocationProbe::Measurement allocations;
     const auto rejected = [&] {

@@ -2,8 +2,8 @@
 
 #include <type_traits>
 
-#if __has_include("Horo/Application/WorldBakeApplication.h") || __has_include("Horo/Scene/SceneRuntimeConversion.h") ||                      \
-    __has_include("Horo/Runtime/Scene/RuntimeSceneCellPayload.h")
+#if __has_include("Horo/Application/WorldBakeApplication.h") ||                                                                            \
+                  __has_include("Horo/Scene/SceneRuntimeConversion.h") || __has_include("Horo/Runtime/Scene/RuntimeSceneCellPayload.h")
 #error The World Bake project capture must build independently of the bake service, Scene cell payloads and Scene conversion.
 #endif
 

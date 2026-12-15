@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <limits>
 #include <new>
+#include <string>
 #ifdef _WIN32
 #include <malloc.h>
 #endif
@@ -173,6 +174,11 @@ namespace Horo::Audio {
                 const auto tooSmall = AudioMemoryPool::Create(descriptor);
                 REQUIRE(tooSmall.HasError());
                 REQUIRE(tooSmall.ErrorValue().code.Value() == AudioErrors::MemoryBudgetExceeded.code.Value());
+                REQUIRE(tooSmall.ErrorValue().diagnostics.size() == 1);
+                const auto &reason = tooSmall.ErrorValue().diagnostics.front();
+                CHECK(reason.code.Value() == "audio.budget.pool_bytes");
+                CHECK(reason.message ==
+                      "Required " + std::to_string(reservation) + ", available " + std::to_string(descriptor.budgetBytes) + ".");
             }
             failAlignedAllocation = true;
             const auto failed = AudioMemoryPool::Create(Descriptor());
@@ -327,6 +333,8 @@ namespace Horo::Audio {
             const auto large = AudioScratchArena::Create(Owner(), MaximumAudioMemoryBytes + 64);
             REQUIRE(large.HasError());
             REQUIRE(large.ErrorValue().code.Value() == AudioErrors::MemoryBudgetExceeded.code.Value());
+            REQUIRE(large.ErrorValue().diagnostics.size() == 1);
+            CHECK(large.ErrorValue().diagnostics.front().code.Value() == "audio.budget.scratch_bytes");
             failAlignedAllocation = true;
             const auto unavailable = AudioScratchArena::Create(Owner(), 64);
             REQUIRE(unavailable.HasError());

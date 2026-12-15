@@ -29,7 +29,7 @@ namespace Horo::XR::OpenXRInternal {
     /** @brief Synchronous platform and operator authorization for one exact light-estimate scope. */
     struct NativeLightAuthorization final {
         void *context{};
-        bool (*allows)(void *, const XRLightEstimateScope &) noexcept{};
+        bool (*allows)(void *, const XRLightEstimateScope &) noexcept {};
     };
     class OpenXRSwapchain;
 
@@ -580,7 +580,7 @@ namespace Horo::XR::OpenXRInternal {
         void RevokeLightEstimation() noexcept;
         /** @brief Rechecks the native session and light grant after a foreign call. */
         [[nodiscard]] Result<void> RecheckLightObservation(const XRLightEstimateScope &scope,
-                                                            const NativeLightAuthorization &authorization);
+                                                           const NativeLightAuthorization &authorization);
         /** @brief Validates scope and owner lane before borrowing or changing light observations. */
         [[nodiscard]] Result<void> CheckLightAccess(const XRLightEstimateScope &scope) const;
         /** @brief Publishes only a fresh decoded observation, dropping absent lobes on repeated samples. */
@@ -597,10 +597,12 @@ namespace Horo::XR::OpenXRInternal {
         /** @brief Passes an otherwise unhandled OpenXR event to the linked passthrough provider.
          * @param buffer Exact native event borrowed during the owner-lane poll. */
         void ObservePassthroughEvent(const XrEventDataBuffer &buffer) noexcept;
+
         /** @brief Redacts a pending or active grant on a native event and defers pause while a native call owns the child. */
         void WithdrawPassthroughForEvent() noexcept {
             RevokePassthrough(preparingPassthrough_ ? *preparingPassthrough_ : passthrough_.scope);
         }
+
         /** @brief Cleans up the current passthrough child before native session retirement. */
         [[nodiscard]] Result<void> RetirePassthrough();
         /** @brief Redacts the layer and attempts native pause on consent/focus/origin/runtime loss. */

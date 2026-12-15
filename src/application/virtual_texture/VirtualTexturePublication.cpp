@@ -64,7 +64,8 @@ namespace Horo::Application {
                     ComputeSha256(std::as_bytes(std::span{artifact.envelope})) != artifact.digest)
                     return Result<void>::Failure(MakeError(PageIntegrityFailed));
                 remaining -= artifact.envelope.size();
-                Assets::AssetCookManifestEntry entry{artifact.id, decoded.Value().type, artifact.id.ToString() + ".cooked", artifact.digest};
+                Assets::AssetCookManifestEntry entry{artifact.id, decoded.Value().type, artifact.id.ToString() + ".cooked",
+                                                     artifact.digest};
                 merged.try_emplace(artifact.id, std::move(entry), artifact.envelope);
                 return Result<void>::Success();
             };
@@ -93,8 +94,8 @@ namespace Horo::Application {
                 if (auto current = policy.afterWriterAcquired(); current.HasError())
                     return Return::Failure(current.ErrorValue());
             }
-            const auto recovered = Assets::RecoverCookPublication(host.targetRoot, host.target, host.maximumGenerationBytes,
-                                                                   host.limits, policy);
+            const auto recovered =
+                Assets::RecoverCookPublication(host.targetRoot, host.target, host.maximumGenerationBytes, host.limits, policy);
             if (recovered.HasError())
                 return Return::Failure(recovered.ErrorValue());
             if (!recovered.Value())

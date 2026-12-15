@@ -1,7 +1,7 @@
 #include "../world_streaming/StreamingCellCandidateTestSupport.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetCook.h"
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Runtime/Scene/RuntimeSceneCellPayload.h"
 #include "Horo/Runtime/Scene/SceneCellAttachments.h"
@@ -171,8 +171,14 @@ namespace Horo::Runtime {
         for (const auto policy : {Optional, Required}) {
             AttachmentLifetime lifetime;
             AttachmentLifetime sibling;
-            const W::CellAttachmentReference reference{row.provider, fixture.dependency.id, IdentityFrom<W::CellAttachmentSubresource>(1),
-                                                        revision, row.version, policy, fixture.pin.Digest(), fixture.pin.Bytes().size()};
+            const W::CellAttachmentReference reference{row.provider,
+                                                       fixture.dependency.id,
+                                                       IdentityFrom<W::CellAttachmentSubresource>(1),
+                                                       revision,
+                                                       row.version,
+                                                       policy,
+                                                       fixture.pin.Digest(),
+                                                       fixture.pin.Bytes().size()};
             auto other = reference;
             other.subresource = IdentityFrom<W::CellAttachmentSubresource>(2);
             const std::array references{reference, other};
@@ -183,10 +189,9 @@ namespace Horo::Runtime {
                 return Result<std::unique_ptr<SceneActivationCandidate>>::Success(std::make_unique<FeatureCandidate>(state));
             };
             SceneCellAttachmentProvider provider{row.provider, IdentityFrom<W::StreamingRuntimeServiceId>(1),
-                                                   IdentityFrom<W::StreamingRuntimeServiceRevision>(1), row.version, prepare};
-            auto participant = SceneCellAttachmentParticipant::Create(context, std::move(manifest), {provider},
-                                                                       {{reference.asset, fixture.pin}})
-                                   .Value();
+                                                 IdentityFrom<W::StreamingRuntimeServiceRevision>(1), row.version, prepare};
+            auto participant =
+                SceneCellAttachmentParticipant::Create(context, std::move(manifest), {provider}, {{reference.asset, fixture.pin}}).Value();
             auto candidate = participant->Prepare(definition, *fixture.service.ActiveScene()).Value();
             lifetime.ready = false;
             const auto checked = candidate->ValidatePublication();
@@ -228,9 +233,14 @@ namespace Horo::Runtime {
         const auto revision = IdentityFrom<W::CellAttachmentRevision>(1);
         SceneCellAttachmentContext context{definition.Id(), definition.Revision(), cell.Operation(), revision, 1, 1};
         const auto manifest = [&](W::CellAttachmentRevision version) {
-            const W::CellAttachmentReference reference{row.provider, fixture.dependency.id, IdentityFrom<W::CellAttachmentSubresource>(1),
-                                                        version, row.version, W::StreamingCellPayloadRequirement::Required,
-                                                        fixture.digest, fixture.pin.Bytes().size()};
+            const W::CellAttachmentReference reference{row.provider,
+                                                       fixture.dependency.id,
+                                                       IdentityFrom<W::CellAttachmentSubresource>(1),
+                                                       version,
+                                                       row.version,
+                                                       W::StreamingCellPayloadRequirement::Required,
+                                                       fixture.digest,
+                                                       fixture.pin.Bytes().size()};
             return W::CellAttachmentManifest::Create(cell, version, std::span{&reference, 1}, {1, reference.bytes}).Value();
         };
         AttachmentLifetime lifetime;
@@ -239,9 +249,9 @@ namespace Horo::Runtime {
             return Result<std::unique_ptr<SceneActivationCandidate>>::Success(std::make_unique<FeatureCandidate>(lifetime));
         };
         const SceneCellAttachmentProvider provider{row.provider, IdentityFrom<W::StreamingRuntimeServiceId>(1),
-                                                    IdentityFrom<W::StreamingRuntimeServiceRevision>(1), row.version, prepare};
-        auto owner = SceneCellAttachmentParticipant::Create(context, manifest(revision), {provider}, {{fixture.dependency.id, fixture.pin}})
-                         .Value();
+                                                   IdentityFrom<W::StreamingRuntimeServiceRevision>(1), row.version, prepare};
+        auto owner =
+            SceneCellAttachmentParticipant::Create(context, manifest(revision), {provider}, {{fixture.dependency.id, fixture.pin}}).Value();
         auto active = owner->Prepare(definition, *fixture.service.ActiveScene()).Value();
         active->Publish();
         auto pending = owner->Prepare(definition, *fixture.service.ActiveScene()).Value();

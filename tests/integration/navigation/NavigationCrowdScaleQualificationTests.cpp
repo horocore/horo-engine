@@ -243,8 +243,8 @@ namespace Horo::Navigation {
             std::cout << "NAV-006.12 profile=CrowdSmall layout=" << workload << " mode=" << mode << " agents=" << CrowdAgents
                       << " build=" << HORO_QUALIFICATION_BUILD_TYPE << " platform=" << HORO_QUALIFICATION_PLATFORM
                       << " compiler=" << HORO_QUALIFICATION_COMPILER << " tracked_live_payload_peak_bytes=" << result.peakBytes
-                      << " tracked_live_usable_peak_bytes=" << result.peakUsableBytes
-                      << " detour_native_allocations=" << nativeAllocations << '\n';
+                      << " tracked_live_usable_peak_bytes=" << result.peakUsableBytes << " detour_native_allocations=" << nativeAllocations
+                      << '\n';
         }
 
         /** @brief Retires overlapping captures and queued work before the caller samples live storage. */

@@ -8,14 +8,14 @@ namespace Horo::AI {
     struct QueryContextProviderAccess;
     class QueryContextProviderRegistry;
     class QueryContextSnapshot;
-}
+}  // namespace Horo::AI
 
 namespace Horo::Assets {
     class AssetCookService;
     struct AssetSourceCapture;
     struct AssetSourceIdentity;
     struct AssetSourcePublication;
-}
+}  // namespace Horo::Assets
 
 namespace Horo::Application {
     struct GameplayBuildEnvironment;
@@ -26,12 +26,12 @@ namespace Horo::Application {
     class TerrainAuthoringCookSession;
     class WorldBakeApplication;
     struct WorldBakeDependencySource;
-}
+}  // namespace Horo::Application
 
 namespace Horo::Audio {
     class AudioFrontend;
     struct AudioFrontendSnapshot;
-}
+}  // namespace Horo::Audio
 
 namespace Horo::Gameplay {
     struct SerializedComponent;
@@ -66,13 +66,13 @@ namespace Horo::Editor {
     struct ProjectSceneSaveResult;
     struct SceneDocumentChangedEvent;
     struct SceneFileWatchUpdate;
-}
+}  // namespace Horo::Editor
 
 namespace Horo::Runtime {
     struct LightComponent;
     class PrimitiveMeshCache;
     struct SceneCellComponentSchema;
-}
+}  // namespace Horo::Runtime
 
 namespace Horo::SceneSource {
     struct SceneObjectComponentSet;

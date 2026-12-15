@@ -18,9 +18,15 @@ namespace Horo::VirtualTexture::Tests {
         Assets::AssetCookCache cache{files};
         std::array<std::byte, 129> pixels{};
         TargetProfile profile{AssetCookTargetId::Parse("linux-x64").Value(), 9, 129, pixels.size(), 10, true};
-        ImportRequest source{Assets::AssetId::FromBytes({4}), 3, profile.target, 9,
+        ImportRequest source{Assets::AssetId::FromBytes({4}),
+                             3,
+                             profile.target,
+                             9,
                              {ImportSchemaVersion, 64, 0, MipPolicy::FullChain, Compression::Lossless, Semantic::Mask},
-                             129, 1, PixelFormat::R8, pixels};
+                             129,
+                             1,
+                             PixelFormat::R8,
+                             pixels};
         PageCookOptions options{4, 40960, 65536, {}, ComputeSha256({})};
         PageGenerationLease generation;
         PageReadRequest request;

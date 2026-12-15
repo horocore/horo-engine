@@ -1,5 +1,4 @@
 #include "Horo/VirtualTexture/PageProvider.h"
-
 #include "PageManifest.h"
 #include "PageMetadata.h"
 #include "PublicationRead.h"
@@ -26,8 +25,13 @@ namespace Horo::VirtualTexture {
                 return value;
             }
 
-            std::uint32_t U32() noexcept { return Integer<std::uint32_t>(); }
-            std::uint64_t U64() noexcept { return Integer<std::uint64_t>(); }
+            std::uint32_t U32() noexcept {
+                return Integer<std::uint32_t>();
+            }
+
+            std::uint64_t U64() noexcept {
+                return Integer<std::uint64_t>();
+            }
 
             Sha256Digest Digest() noexcept {
                 Sha256Digest digest;
@@ -68,8 +72,7 @@ namespace Horo::VirtualTexture {
                 if (artifact.HasError())
                     return Return::Failure(artifact.ErrorValue());
                 const auto role = id == request.asset ? "core.vtx" : "core.vtx.pack";
-                if (artifact.Value().id != id || artifact.Value().type.Value() != role ||
-                    artifact.Value().target != request.profile.target)
+                if (artifact.Value().id != id || artifact.Value().type.Value() != role || artifact.Value().target != request.profile.target)
                     return Return::Failure(MakeError(PageIntegrityFailed));
                 remaining -= bytes.Value().size();
                 return Return::Success({std::move(bytes).Value(), std::move(artifact).Value()});
@@ -77,8 +80,8 @@ namespace Horo::VirtualTexture {
         };
 
         /** @brief Validates pack identities before using them to read from the selected provider. */
-        Result<void> LoadPacks(Publication &publication, const Detail::ManifestInputs &inputs, Reader &reader,
-                               PageGeneration &generation, const std::size_t count) {
+        Result<void> LoadPacks(Publication &publication, const Detail::ManifestInputs &inputs, Reader &reader, PageGeneration &generation,
+                               const std::size_t count) {
             for (std::size_t i = 0; i < count; ++i) {
                 const auto id = Detail::PackId(inputs.source.asset, i);
                 if (!id.IsValid() || id == inputs.source.asset || !std::ranges::equal(id.Bytes(), reader.bytes.first(16)))
@@ -105,8 +108,8 @@ namespace Horo::VirtualTexture {
         }
 
         /** @brief Verifies the exact canonical partition, including the final byte of every pack. */
-        Result<void> VerifyPages(const Detail::ManifestInputs &inputs, Reader &reader, PageGeneration &generation,
-                                 const ImportPlan &plan, const CancellationToken &stop) {
+        Result<void> VerifyPages(const Detail::ManifestInputs &inputs, Reader &reader, PageGeneration &generation, const ImportPlan &plan,
+                                 const CancellationToken &stop) {
             std::vector<std::byte> page(inputs.encoding.PageBytes());
             std::size_t offset{};
             return Detail::VisitPages(inputs.source, plan.mipCount, [&](const PageCoordinate expected) {
@@ -124,8 +127,7 @@ namespace Horo::VirtualTexture {
                 const PageReceipt receipt{inputs.encoding.SettingsDigest(), reader.Digest(), reader.Digest(),
                                           static_cast<std::size_t>(length)};
                 const auto payload = std::as_bytes(std::span{pack.envelope}).last(pack.payloadBytes);
-                if (auto decoded = inputs.encoding.Decode(receipt, payload.subspan(offset, receipt.storedBytes), page);
-                    decoded.HasError())
+                if (auto decoded = inputs.encoding.Decode(receipt, payload.subspan(offset, receipt.storedBytes), page); decoded.HasError())
                     return decoded;
                 generation.pages.push_back({coordinate, ordinal, offset, receipt});
                 offset += receipt.storedBytes;
@@ -166,8 +168,7 @@ namespace Horo::VirtualTexture {
                 const auto mips = reader.U32();
                 const auto codec = reader.U32();
                 if (semantic > static_cast<std::uint32_t>(Semantic::TangentNormal) ||
-                    address > static_cast<std::uint32_t>(AddressMode::Repeat) ||
-                    mips > static_cast<std::uint32_t>(MipPolicy::FullChain) ||
+                    address > static_cast<std::uint32_t>(AddressMode::Repeat) || mips > static_cast<std::uint32_t>(MipPolicy::FullChain) ||
                     (codec != static_cast<std::uint32_t>(PageCodec::Raw) && codec != static_cast<std::uint32_t>(PageCodec::Deflate)))
                     return Return::Failure(MakeError(ImportErrors::Unsupported));
                 source.settings.semantic = static_cast<Semantic>(semantic);
@@ -189,8 +190,8 @@ namespace Horo::VirtualTexture {
                 auto plan = Detail::ValidateMetadata(source, source.sourceRevision, request.profile);
                 if (plan.HasError())
                     return plan;
-                if (pages != plan.Value().pageCount || pageBytes != Detail::PageBytes(plan.Value()) ||
-                    !options.pagesPerPack || packs != 1 + (pages - 1) / options.pagesPerPack)
+                if (pages != plan.Value().pageCount || pageBytes != Detail::PageBytes(plan.Value()) || !options.pagesPerPack ||
+                    packs != 1 + (pages - 1) / options.pagesPerPack)
                     return Return::Failure(MakeError(PageIntegrityFailed));
                 if (packs >= request.limits.maximumAssets || pages > std::numeric_limits<std::size_t>::max())
                     return Return::Failure(MakeError(ImportErrors::Capacity));
@@ -216,8 +217,8 @@ namespace Horo::VirtualTexture {
                 return Generation::Failure(plan.ErrorValue());
             if (header.pageBytes > limits.maximumPageBytes)
                 return Generation::Failure(MakeError(ImportErrors::Capacity));
-            const auto encoding = Detail::GenerationBuilder::Restore(header.source, request.profile,
-                                                                      static_cast<std::size_t>(header.pageBytes));
+            const auto encoding =
+                Detail::GenerationBuilder::Restore(header.source, request.profile, static_cast<std::size_t>(header.pageBytes));
             if (encoding.SettingsDigest() != header.settings)
                 return Generation::Failure(MakeError(ImportErrors::Stale));
             const Detail::ManifestInputs inputs{header.source, request.profile, header.options, encoding, root.artifact.sourceDigest};
@@ -247,8 +248,8 @@ namespace Horo::VirtualTexture {
             return Result<void>::Failure(MakeError(ImportErrors::InvalidSource));
         if (!Configured(request.profile))
             return Result<void>::Failure(MakeError(ImportErrors::Unsupported, "Supply a complete target profile before activation."));
-        if (!limits.maximumOutstanding || !limits.maximumAssetBytes || !limits.maximumPageBytes ||
-            request.limits.maximumAssets < 2 || !request.maximumGenerationBytes || !request.limits.maximumArtifactBytes)
+        if (!limits.maximumOutstanding || !limits.maximumAssetBytes || !limits.maximumPageBytes || request.limits.maximumAssets < 2 ||
+            !request.maximumGenerationBytes || !request.limits.maximumArtifactBytes)
             return Result<void>::Failure(MakeError(ImportErrors::Capacity));
         return Result<void>::Success();
     }

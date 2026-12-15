@@ -52,7 +52,7 @@ namespace Horo::Editor {
         for (const auto &record : m_assetRegistry.Records())
             if (record.type.Value() == "core.physics_material")
                 m_viewModel->physicsMaterials.emplace_back(record.id,
-                                                          WorkspacePathText(WorkspaceNativePath(record.sourcePath.String()).stem()));
+                                                           WorkspacePathText(WorkspaceNativePath(record.sourcePath.String()).stem()));
     }
 
     /** @copydoc EditorWorkspaceController::RefreshPhysicsInspectorPort */
@@ -64,10 +64,10 @@ namespace Horo::Editor {
             return;
         const auto epoch = SceneState().document.ReplacementEpoch();
         m_viewModel->PhysicsContext() = {{m_physicsDocumentOwner, epoch},
-                                       SceneState().document.Revision().value,
-                                       SceneState().document.State().value,
-                                       false,
-                                       {}};
+                                         SceneState().document.Revision().value,
+                                         SceneState().document.State().value,
+                                         false,
+                                         {}};
         if (SceneState().physicsTransactions && m_physicsReplacementEpoch == epoch) {
             m_viewModel->PhysicsContext().canEdit = true;
             return;

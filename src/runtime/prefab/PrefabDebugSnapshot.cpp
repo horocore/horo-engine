@@ -31,8 +31,7 @@ namespace Horo::Prefab {
                                       ? std::get<PrefabObjectAddress>(value.target)
                                       : std::get<PrefabPropertyAddress>(value.target).Object();
             return std::ranges::any_of(candidate.Objects(), [&](const auto &object) {
-                return object.key.object == address && object.sourcePrefab == value.sourcePrefab &&
-                       object.originChain == value.originChain;
+                return object.key.object == address && object.sourcePrefab == value.sourcePrefab && object.originChain == value.originChain;
             });
         }
 

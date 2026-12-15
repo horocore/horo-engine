@@ -7,8 +7,8 @@
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/project_settings/WorkspaceAudioPreviewPresentation.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
+#include "editor/screens/workspace/project_settings/WorkspaceAudioPreviewPresentation.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>

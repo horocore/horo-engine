@@ -75,10 +75,12 @@ namespace Horo::Audio::MixerDetail {
 
         /** @brief Accept only known successful process dispositions with exact work and declared tail bounds. */
         bool ValidResult(const AudioDSPProcessResult &result, const AudioDSPNodeDescriptor &descriptor,
-                         const std::uint32_t frames) noexcept {
+                         const AudioDSPProcessContext &context) noexcept {
             using enum AudioDSPProcessStatus;
-            const bool disposition = result.status == Processed || result.status == Bypassed || result.status == Tail;
-            return disposition && result.fault == AudioDSPFault::None && result.processedFrames == frames &&
+            // Only a planned bypass has a host delay line. A mode mismatch skips or doubles the insert latency.
+            const bool disposition = context.bypass == AudioDSPBypassMode::Process ? result.status == Processed || result.status == Tail
+                                                                                   : result.status == Bypassed;
+            return disposition && result.fault == AudioDSPFault::None && result.processedFrames == context.frames &&
                    result.remainingTailFrames <= descriptor.tailFrames;
         }
 
@@ -129,7 +131,7 @@ namespace Horo::Audio::MixerDetail {
                                                      insert.effect.bypassed ? AudioDSPBypassMode::CopyMainInput
                                                                             : AudioDSPBypassMode::Process};
                 if (const AudioDSPProcessResult result = insert.node->Process(context);
-                    !ValidResult(result, insert.descriptor, frames) || !Normalize(output))
+                    !ValidResult(result, insert.descriptor, context) || !Normalize(output))
                     return false;
                 DelayBlock(s, insert.bypass, output, output);
                 std::swap(input, output);
@@ -180,7 +182,9 @@ namespace Horo::Audio::MixerDetail {
 
         /** @brief Clear all retained signal/history after a fault, leaving the complete generation owned. */
         void ResetAfterFault(MixerRenderPlan::State &s) noexcept {
-            const auto reset = [](Delay &delay) noexcept { delay.cursor = delay.primed = 0; };
+            const auto reset = [](Delay &delay) noexcept {
+                delay.cursor = delay.primed = 0;
+            };
             for (auto &route : s.routeState)
                 reset(route.compensation);
             for (BusState &bus : s.processing) {

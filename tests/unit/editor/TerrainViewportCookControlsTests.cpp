@@ -72,12 +72,14 @@ TEST_CASE("Terrain cook status distinguishes current stale and failed receipts",
 TEST_CASE("Terrain cook buttons emit only enabled actions", "[unit][editor][terrain][viewport]") {
     const Horo::Editor::Tests::HeadlessEditorGuiFixture gui;
     Horo::Tests::ViewportRenderLocalization localization;
+
     struct Buttons final {
         bool cook{};
         ImVec2 cookCenter;
         bool cancel{};
         ImVec2 cancelCenter;
     };
+
     const auto render = [&](const bool canCook, const bool canCancel) {
         gui.BeginFrame();
         BeginCookWindow();

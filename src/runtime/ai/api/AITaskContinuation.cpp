@@ -1,7 +1,7 @@
 #include "Horo/AI/AITaskContinuation.h"
-#include "Horo/AI/DecisionNodeRegistration.h"
 
 #include "AITaskMailbox.h"
+#include "Horo/AI/DecisionNodeRegistration.h"
 
 #include <utility>
 

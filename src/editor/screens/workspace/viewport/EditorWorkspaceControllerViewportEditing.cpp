@@ -127,7 +127,9 @@ namespace Horo::Editor {
         /** @brief Applies the same name rules to construction and rename proposals. */
         bool ValidAgentObjectName(const std::string_view name) {
             return IsValidSceneObjectName(name) && IsValidUtf8ScalarSequence(name) &&
-                   std::ranges::none_of(name, [](const unsigned char byte) { return byte < 0x20 || byte == 0x7f; });
+                   std::ranges::none_of(name, [](const unsigned char byte) {
+                return byte < 0x20 || byte == 0x7f;
+            });
         }
     }  // namespace
 
@@ -135,8 +137,8 @@ namespace Horo::Editor {
     bool EditorWorkspaceController::CanReviewAgentSceneEdits() const {
         const auto active = ReadAuthoredRuntimeScene();
         return InspectSceneRevision().HasValue() && active && HasCurrentInspectionGeometry(*active) && !m_cameraPreview &&
-               !m_activeTerrainDocument && !m_viewModel->recoveryAvailable && !m_playSession->IsActive() && !m_assetPlacementPreviewActive &&
-               !HasPrefabDrop();
+               !m_activeTerrainDocument && !m_viewModel->recoveryAvailable && !m_playSession->IsActive() &&
+               !m_assetPlacementPreviewActive && !HasPrefabDrop();
     }
 
     /** @copydoc EditorWorkspaceController::FindAgentSceneEditTarget */
@@ -245,8 +247,10 @@ namespace Horo::Editor {
                     return Result<void>::Failure(MakeError(SceneDocumentErrors::PrimitiveNotCreatable));
                 mesh = Runtime::PrimitiveMeshDescriptor::Defaults(*descriptor->meshType);
             }
-            changes.push_back({.object = id, .desired = SceneObjectSnapshot{.id = id, .name = creation.name,
-                                                                           .localTransform = creation.transform, .primitiveMesh = mesh}});
+            changes.push_back(
+                {.object = id,
+                 .desired =
+                     SceneObjectSnapshot{.id = id, .name = creation.name, .localTransform = creation.transform, .primitiveMesh = mesh}});
             ++id.value;
         }
         return Result<void>::Success();
@@ -277,21 +281,20 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorWorkspaceController::PreviewAgentSceneEdits */
-    Result<std::uint64_t> EditorWorkspaceController::PreviewAgentSceneEdits(const InspectionSceneRevision revision,
-                                                                            std::span<const SceneObjectTransformUpdate> updates,
-                                                                            std::span<const AgentSceneObjectRename> renames,
-                                                                            CancellationToken cancellation,
-                                                                            std::function<bool()> authorized,
-                                                                            std::span<const AgentSceneLightUpdate> lights,
-                                                                            std::span<const AgentSceneObjectRemoval> removals,
-                                                                            std::span<const AgentSceneObjectCreation> creations) {
+    Result<std::uint64_t> EditorWorkspaceController::PreviewAgentSceneEdits(
+        const InspectionSceneRevision revision, std::span<const SceneObjectTransformUpdate> updates,
+        std::span<const AgentSceneObjectRename> renames, CancellationToken cancellation, std::function<bool()> authorized,
+        std::span<const AgentSceneLightUpdate> lights, std::span<const AgentSceneObjectRemoval> removals,
+        std::span<const AgentSceneObjectCreation> creations) {
         using Output = Result<std::uint64_t>;
         if (cancellation.IsCancellationRequested())
             return Output::Failure(RejectReview(SceneTransactionFailure::Cancelled));
         const auto initialReviewSerial = m_agentSceneReviewSerial;
         ReconcileAgentSceneReview();
         const std::array counts{updates.size(), renames.size(), lights.size(), removals.size(), creations.size()};
-        if (std::ranges::any_of(counts, [](const auto size) { return size > MaximumProposalObjects; }))
+        if (std::ranges::any_of(counts, [](const auto size) {
+            return size > MaximumProposalObjects;
+        }))
             return Output::Failure(RejectReview(SceneTransactionFailure::Invalid));
         const auto count = std::accumulate(counts.begin(), counts.end(), std::size_t{});
         if (count == 0 || count > MaximumProposalObjects)
@@ -300,7 +303,9 @@ namespace Horo::Editor {
             auto check = std::make_shared<AgentSceneAuthorityCheck>(AgentSceneAuthorityCheck{std::move(authorized)});
             if (!check->Run())
                 return Output::Failure(RejectReview(SceneTransactionFailure::Unauthorized));
-            authorized = [check = std::move(check)] { return check->Run(); };
+            authorized = [check = std::move(check)] {
+                return check->Run();
+            };
         }
         if (cancellation.IsCancellationRequested())
             return Output::Failure(RejectReview(SceneTransactionFailure::Cancelled));
@@ -354,8 +359,7 @@ namespace Horo::Editor {
             }
             const auto firstGhost = m_viewportPublication->scene.instances.size();
             const auto ghosts = StageEditorViewportSceneReviewGhosts(*scene, projection.transforms, projection.creations,
-                                                                     m_viewportPublication->primitiveMeshes,
-                                                                     m_viewportPublication->scene);
+                                                                     m_viewportPublication->primitiveMeshes, m_viewportPublication->scene);
             if (ghosts.HasError())
                 return Output::Failure(ghosts.ErrorValue());
             view.hasSpatialPreview = ghosts.Value();
@@ -383,14 +387,14 @@ namespace Horo::Editor {
             }
         }
         SceneState().agentReview.emplace(review, std::move(lifetime), context, std::move(owner).Value(), std::move(preview).Value(),
-                                   std::move(authorized), kind);
+                                         std::move(authorized), kind);
         auto &published = m_viewModel->EditSceneReview();
         published = std::move(view);
         if (published->hasSpatialPreview)
             AdvanceViewportSceneRevision();
         if (!IsAgentSceneReviewCurrent(review)) {
-            const auto failure = context.cancellation.IsCancellationRequested() ? SceneTransactionFailure::Cancelled
-                                                                                 : SceneTransactionFailure::Stale;
+            const auto failure =
+                context.cancellation.IsCancellationRequested() ? SceneTransactionFailure::Cancelled : SceneTransactionFailure::Stale;
             static_cast<void>(CancelAgentSceneReview(review));
             return Output::Failure(RejectReview(failure));
         }
@@ -428,8 +432,11 @@ namespace Horo::Editor {
         if (result.HasError())
             return Result<void>::Failure(result.ErrorValue());
         if (result.Value().committed && m_defaultScenePath && m_mutations && m_durableFiles)
-            m_requestedSceneRecovery = SceneApprovalRecoveryReceipt{review, {proposal.context.revision}, {result.Value().state},
-                                                                   affected.size(), spatialImpactConfirmed};
+            m_requestedSceneRecovery = SceneApprovalRecoveryReceipt{review,
+                                                                    {proposal.context.revision},
+                                                                    {result.Value().state},
+                                                                    affected.size(),
+                                                                    spatialImpactConfirmed};
         HandleDocumentCommandResult(Result<SceneCommandResult>::Success({{},
                                                                          {result.Value().revision},
                                                                          {result.Value().state},
@@ -480,8 +487,7 @@ namespace Horo::Editor {
             return false;
         const auto &current = *SceneState().agentReview;
         return !current.context.cancellation.IsCancellationRequested() && current.owner.CheckCurrent().HasValue() &&
-               current.context.revision == SceneState().document.Revision().value &&
-               CanReviewAgentSceneEdits();
+               current.context.revision == SceneState().document.Revision().value && CanReviewAgentSceneEdits();
     }
 
     /** @copydoc EditorWorkspaceController::NotifyAgentSceneReviewWithdrawn */

@@ -51,11 +51,11 @@ namespace Horo::Audio {
         float occlusion{};
         float gain{1.0F};
         std::uint32_t remainingUpdates{};
-        AudioRaycastHit hit; /**< Latest accepted observation. Cleared immediately when fallback starts. */
-        AudioAcousticQuery ray; /**< Exact accepted segment for overlays. Invalid during neutral recovery. */
-        std::uint64_t ageUpdates{}; /**< Control ticks since sampling. Zero when no segment is retained. */
+        AudioRaycastHit hit;                                 /**< Latest accepted observation. Cleared immediately when fallback starts. */
+        AudioAcousticQuery ray;                              /**< Exact accepted segment for overlays. Invalid during neutral recovery. */
+        std::uint64_t ageUpdates{};                          /**< Control ticks since sampling. Zero when no segment is retained. */
         AudioAcousticStatus reason{AudioAcousticStatus::Ok}; /**< Ok for retained evidence, otherwise the neutral recovery cause. */
-        std::uint64_t controlUpdate{}; /**< Latest settled control tick, including neutral recovery without a ray. */
+        std::uint64_t controlUpdate{};                       /**< Latest settled control tick, including neutral recovery without a ray. */
     };
 
     /** @brief Single control owner. No provider, world or callback borrow is retained across calls. */
@@ -85,9 +85,9 @@ namespace Horo::Audio {
          */
         [[nodiscard]] AudioAcousticStatus Advance(const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept;
 
-        /** @brief Dispatch once after Advance on the same thread, only during the approved physics query phase.
+        /** @brief Dispatch once after Advance on the same thread. Only nonempty segment batches enter the approved query phase.
          * @param phase Synchronous host adapter. It must not reenter this owner.
-         * @return ModeMismatch off-owner, QueryStale after dispatch, ProviderUnavailable outside the phase, or Ok.
+         * @return ModeMismatch off-owner, QueryStale after dispatch, ProviderUnavailable for segments outside the phase, or Ok.
          */
         [[nodiscard]] AudioAcousticStatus QueryPhysics(IAudioOcclusionQueryPhase &phase) noexcept;
 

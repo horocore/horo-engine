@@ -125,10 +125,14 @@ namespace Horo::Audio {
         [[nodiscard]] AudioRestoreStatus Prepare(const AudioSaveState &state, const AudioRestoreMusic *music = nullptr) noexcept;
 
         /** @brief Obtain the resolved music seek/start plan. @return Empty when music was absent or preparation failed. */
-        [[nodiscard]] const std::optional<AdaptiveMusicResume> &Music() const noexcept { return music_; }
+        [[nodiscard]] const std::optional<AdaptiveMusicResume> &Music() const noexcept {
+            return music_;
+        }
 
         /** @brief Obtain the optional cue for the narrative owner. @return Empty for the default skip policy. */
-        [[nodiscard]] std::optional<SavedDialogueCue> Dialogue() const noexcept { return state_.dialogue; }
+        [[nodiscard]] std::optional<SavedDialogueCue> Dialogue() const noexcept {
+            return state_.dialogue;
+        }
 
         /** @brief Check the current restore barrier even for saves without ambience.
          * @param evidence Applied preset identities in saved order and exact positioned music if present.

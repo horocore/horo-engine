@@ -89,8 +89,10 @@ TEST_CASE("Retained prefab expansion must belong to the exact authored asset and
     const auto first = fixture.Resolver();
     const auto other = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000002").Value();
     const auto record = *fixture.registry.Snapshot().Find(fixture.asset);
-    REQUIRE(fixture.registry.Publish({record, {other, record.type, ProjectPath::Parse("assets/other.prefab").Value(),
-                                               ProjectPath::Parse("assets/other.prefab.horo").Value()}})
+    REQUIRE(fixture.registry
+                .Publish({record,
+                          {other, record.type, ProjectPath::Parse("assets/other.prefab").Value(),
+                           ProjectPath::Parse("assets/other.prefab.horo").Value()}})
                 .status == Assets::AssetRegistryBuildStatus::Complete);
     auto data = first.Sources().front().document.Data();
     data.assetId = other;
@@ -98,7 +100,7 @@ TEST_CASE("Retained prefab expansion must belong to the exact authored asset and
     const auto bytes = document.SerializeCanonical().Value();
     const PrefabSourceRevision revision{fixture.version, ComputeSha256(std::as_bytes(std::span{bytes}))};
     const auto resolver = BuildPrefabSourceResolverSnapshot(fixture.registry.Snapshot(),
-                                                             {first.Sources().front(), {std::move(document), revision}}, fixture.limits)
+                                                            {first.Sources().front(), {std::move(document), revision}}, fixture.limits)
                               .Value();
     const std::vector<SceneObjectSnapshot> objects{{.id = {900}, .name = "Containing scene"}};
     const std::vector<ScenePrefabInstance> placements{fixture.Placement(7)};

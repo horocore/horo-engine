@@ -18,25 +18,49 @@ namespace Horo::Audio {
             invalid.acoustics.reset();
             invalid.acousticOwner.reset();
         }
-        SECTION("stale callback epoch") { ++invalid.epoch.callbackEpoch; }
-        SECTION("missing activation owner") { invalid.acousticOwner.reset(); }
-        SECTION("unowned alias") { invalid.acousticOwner = std::shared_ptr<const void>(std::shared_ptr<const void>{}, &f); }
-        SECTION("stale acoustic binding") { --invalid.acoustics->generation; }
-        SECTION("wrong provider") { invalid.acoustics->provider = AudioAcousticProviderId::Create(2).Value(); }
-        SECTION("missing feature") { f.profile.requiredAcoustics->features[1] = true; }
-        SECTION("update rate") { ++invalid.acoustics->minimumUpdateInterval; }
-        SECTION("quota") { --invalid.acoustics->maximumOutstandingQueries; }
-        SECTION("smoothing") { --invalid.acoustics->maximumSmoothingUpdates; }
+        SECTION("stale callback epoch") {
+            ++invalid.epoch.callbackEpoch;
+        }
+        SECTION("missing activation owner") {
+            invalid.acousticOwner.reset();
+        }
+        SECTION("unowned alias") {
+            invalid.acousticOwner = std::shared_ptr<const void>(std::shared_ptr<const void>{}, &f);
+        }
+        SECTION("stale acoustic binding") {
+            --invalid.acoustics->generation;
+        }
+        SECTION("wrong provider") {
+            invalid.acoustics->provider = AudioAcousticProviderId::Create(2).Value();
+        }
+        SECTION("missing feature") {
+            f.profile.requiredAcoustics->features[1] = true;
+        }
+        SECTION("update rate") {
+            ++invalid.acoustics->minimumUpdateInterval;
+        }
+        SECTION("quota") {
+            --invalid.acoustics->maximumOutstandingQueries;
+        }
+        SECTION("smoothing") {
+            --invalid.acoustics->maximumSmoothingUpdates;
+        }
         SECTION("malformed optional contribution") {
             f.profile.requiredAcoustics.reset();
             invalid.acoustics->maximumOutstandingQueries = 0;
         }
-        SECTION("missing required bank") { invalid.bank.reset(); }
+        SECTION("missing required bank") {
+            invalid.bank.reset();
+        }
         SECTION("unowned bank") {
             invalid.bank = std::shared_ptr<const HrtfBank>(std::shared_ptr<const HrtfBank>{}, f.offer.bank.get());
         }
-        SECTION("wrong revision") { ++f.profile.bankRevision; }
-        SECTION("actual processor exceeds budget") { f.profile.productLimit = 0; }
+        SECTION("wrong revision") {
+            ++f.profile.bankRevision;
+        }
+        SECTION("actual processor exceeds budget") {
+            f.profile.productLimit = 0;
+        }
         REQUIRE(f.registry.Register(invalid, f.profile).HasError());
         REQUIRE(f.registry.Prepare(1).HasValue());
         REQUIRE(f.registry.PinAcoustics(1).HasError());
@@ -108,6 +132,43 @@ namespace Horo::Audio {
         ++f.offer.generation;
         f.RequireAcoustics();
         REQUIRE(f.registry.Register(f.offer, f.profile).HasValue());
+    }
+
+    TEST_CASE("Spatial activation pins only the selected processor bank alongside acoustic jobs", "[audio][spatial][registration]") {
+        SpatialFixture f;
+        f.RequireAcoustics();
+        std::weak_ptr<const HrtfBank> bank = f.offer.bank;
+        std::weak_ptr<const void> owner = f.offer.acousticOwner;
+        auto selected = CoreStereoProviderId();
+        SECTION("Direct stereo") {
+            f.profile.voice.requested = CoreStereoProviderId();
+            f.profile.voice.required = SpatialVoiceCapability::StereoPanning;
+        }
+        SECTION("Incompatible HRTF profile falls back to stereo") {
+            f.profile.voice.required = SpatialVoiceCapability::StereoPanning;
+            f.profile.voice.policy = SpatialVoicePolicy::AllowCoreStereoFallback;
+            ++f.profile.bankRevision;
+        }
+        SECTION("Selected HRTF remains available for later preparations") {
+            selected = HrtfProviderId();
+        }
+        {
+            auto voice = f.registry.Register(f.offer, f.profile);
+            REQUIRE(voice.HasValue());
+            REQUIRE(voice.Value().Selected() == selected);
+            auto job = f.registry.PinAcoustics(1);
+            REQUIRE(job.HasValue());
+            f.offer.bank.reset();
+            f.offer.acousticOwner.reset();
+            CHECK(bank.expired() == (selected == CoreStereoProviderId()));
+            CHECK_FALSE(owner.expired());
+            REQUIRE(f.registry.Prepare(1).HasValue());
+            REQUIRE(f.registry.Remove(1) == SpatialRemoval::Pending);
+            CHECK_FALSE(job.Value().Capabilities());
+        }
+        REQUIRE(f.registry.Remove(1) == SpatialRemoval::Removed);
+        CHECK(bank.expired());
+        CHECK(owner.expired());
     }
 
     TEST_CASE("Registry teardown leaves only inert core voice pins", "[audio][spatial][registration]") {

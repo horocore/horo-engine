@@ -460,7 +460,9 @@ namespace Horo::Runtime::Ui {
                 if (localeChain[previous] == localeChain[index])
                     return Failure<std::optional<UiLocalizedAssetSelection>>(UiErrors::LocaleFallbackChainInvalid);
 
-        return Internal::SelectLocalizedAsset(*this, localeChain, [](Assets::AssetId) { return true; });
+        return Internal::SelectLocalizedAsset(*this, localeChain, [](Assets::AssetId) {
+            return true;
+        });
     }
 
     /** @copydoc UiLocalizedAssetReference::Resolve */

@@ -1,6 +1,6 @@
+#include "Horo/Gameplay/BehaviorDescriptor.h"
 #include "InspectorContributionSnapshot.h"
 #include "InspectorContributionView.h"
-#include "Horo/Gameplay/BehaviorDescriptor.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/screens/workspace/extensions/InspectorProviderApproval.h"
 
@@ -142,11 +142,10 @@ namespace Horo::Editor {
     }
 
     /** @copydoc InspectorContributionView::Capture */
-    std::optional<InspectorContributionView::Entry> InspectorContributionView::Capture(const EditorInspectorContribution &contribution,
-                                                                                       const Gameplay::BehaviorDescriptor &descriptor,
-                                                                                       const Gameplay::BehaviorComponent &primary,
-                                                                                       const InspectorContributionSnapshot &snapshot,
-                                                                                       std::span<const SceneSource::SceneObjectId> selection) const {
+    std::optional<InspectorContributionView::Entry> InspectorContributionView::Capture(
+        const EditorInspectorContribution &contribution, const Gameplay::BehaviorDescriptor &descriptor,
+        const Gameplay::BehaviorComponent &primary, const InspectorContributionSnapshot &snapshot,
+        std::span<const SceneSource::SceneObjectId> selection) const {
         if (!contribution.context.IsUsable() || selection.empty() || selection.size() > MaximumInspectorBehaviorSelection)
             return std::nullopt;
         Entry entry{.contribution = contribution,

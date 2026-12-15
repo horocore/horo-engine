@@ -12,10 +12,9 @@ namespace Horo::Audio {
         bool ValidCapabilities(const SpatialObjectCapabilities &caps) {
             return caps.contractVersion == 1 && caps.provider.IsValid() && caps.provider != CoreStereoProviderId() &&
                    caps.provider != HrtfProviderId() && caps.epoch.device.IsValid() && caps.epoch.callbackEpoch &&
-                   caps.epoch.formatRevision && caps.revision &&
-                   caps.bed <= AudioSpeakerPreset::SevenPointOneFour && caps.sampleRate >= MinimumAudioSampleRate &&
-                   caps.sampleRate <= MaximumAudioSampleRate && caps.maximumFrames && caps.maximumFrames <= MaximumAudioCallbackFrames &&
-                   caps.dynamicCapacity <= MaximumSpatialObjectVoices;
+                   caps.epoch.formatRevision && caps.revision && caps.bed <= AudioSpeakerPreset::SevenPointOneFour &&
+                   caps.sampleRate >= MinimumAudioSampleRate && caps.sampleRate <= MaximumAudioSampleRate && caps.maximumFrames &&
+                   caps.maximumFrames <= MaximumAudioCallbackFrames && caps.dynamicCapacity <= MaximumSpatialObjectVoices;
         }
 
         /** @brief No conversion or implicit loss of a hard capability occurs at the endpoint. */
@@ -60,7 +59,9 @@ namespace Horo::Audio {
 
         /** @brief Preserve finite mix headroom. The private output adapter owns final sample coding and clipping. */
         bool Finite(const std::span<const AudioSample> samples) noexcept {
-            return std::ranges::all_of(samples, [](const auto value) { return std::isfinite(value); });
+            return std::ranges::all_of(samples, [](const auto value) {
+                return std::isfinite(value);
+            });
         }
     }  // namespace
 
@@ -113,8 +114,8 @@ namespace Horo::Audio {
 
     /** @copydoc SpatialObjectPlan::Project */
     SpatialObjectStatus SpatialObjectPlan::Project(const SpatialObjectCapabilities &current, const AudioPlanarBlockView &bed,
-                                                  const std::span<const SpatialObjectBuffer> objects,
-                                                  SpatialObjectPacket &packet) const noexcept {
+                                                   const std::span<const SpatialObjectBuffer> objects,
+                                                   SpatialObjectPacket &packet) const noexcept {
         using enum SpatialObjectStatus;
         packet = {};
         if (current != capabilities_)

@@ -88,6 +88,49 @@ namespace Horo::Tests::VoiceRenderFixture {
         }
     };
 
+    TEST_CASE("An interruption before route publication reports cancellation once without a mixer input",
+              "[audio][voice_render][lifecycle][unrouted]") {
+        const auto reset = GENERATE(false, true);
+        const auto interrupt = [reset](AudioVoiceRenderRuntime &runtime, AudioCommandStaging &staging) {
+            REQUIRE_FALSE(runtime.Render(1).terminal);
+            const auto barrier = reset ? staging.StageReset() : staging.StageSceneUnload(Scope.scene);
+            REQUIRE(barrier.status == AudioCommandStagingStatus::Ok);
+            REQUIRE(runtime.Apply(ConsumePublished(staging)) == nullptr);
+            CHECK_FALSE(runtime.Render(0).terminal);
+            const auto allocations = AllocationProbe::Count();
+            const auto first = runtime.Render(7);
+            const auto next = runtime.Render(3);
+            const auto after = AllocationProbe::Count();
+            CHECK(after == allocations);
+            CHECK(first.error == nullptr);
+            CHECK(first.terminal);
+            CHECK(first.input.samples.planes.empty());
+            CHECK_FALSE(next.terminal);
+            CHECK(next.input.samples.planes.empty());
+            runtime.EndBlock();
+        };
+        SECTION("resident") {
+            Rig rig;
+            interrupt(*rig.voice, rig.staging);
+            rig.voice->Close();
+            REQUIRE(rig.voice->CompleteShutdown(true));
+            REQUIRE(rig.voice->TerminalSnapshot().has_value());
+            CHECK(rig.voice->TerminalSnapshot()->state == AudioVoiceState::Cancelled);
+            CHECK_FALSE(rig.voice->Render(1).terminal);
+        }
+        SECTION("stream") {
+            StreamRig rig;
+            auto staging = Staging();
+            auto runtime = rig.Create();
+            interrupt(*runtime, staging);
+            CHECK(rig.service->Retire(rig.stream).HasError());
+            rig.Finish(*runtime, 0);
+            REQUIRE(runtime->TerminalSnapshot().has_value());
+            CHECK(runtime->TerminalSnapshot()->state == AudioVoiceState::Cancelled);
+            CHECK_FALSE(runtime->Render(1).terminal);
+        }
+    }
+
     TEST_CASE("Live PCM uses an ordinary scene-bound voice with spatial routing", "[audio][voice_render][stream][live-pcm]") {
         JobSystem jobs({.workerCount = 1});
         auto created = AudioStreamingService::CreateLive(jobs);
@@ -97,8 +140,8 @@ namespace Horo::Tests::VoiceRenderFixture {
         const auto admitted = service->AdmitLivePcm({format, 8});
         REQUIRE(admitted.HasValue());
         const auto stream = admitted.Value();
-        auto prepared = AudioVoiceRenderRuntime::CreateStream(Registry(), service, stream, StreamRig::Conversion(), CoefficientBytes,
-                                                               Descriptor());
+        auto prepared =
+            AudioVoiceRenderRuntime::CreateStream(Registry(), service, stream, StreamRig::Conversion(), CoefficientBytes, Descriptor());
         REQUIRE(prepared.HasValue());
         auto runtime = std::move(prepared).Value();
         auto plan = Plan(Asset());
@@ -209,8 +252,7 @@ namespace Horo::Tests::VoiceRenderFixture {
         rig.Finish(*runtime);
     }
 
-    TEST_CASE("A streamed loop edit resets the fractional rate clock at the decoder restart frame",
-              "[audio][stream][stream-rate][loop]") {
+    TEST_CASE("A streamed loop edit resets the fractional rate clock at the decoder restart frame", "[audio][stream][stream-rate][loop]") {
         const auto logical = GENERATE(false, true);
         CAPTURE(logical);
         auto request = Audio::StreamingTests::Request();
@@ -251,6 +293,40 @@ namespace Horo::Tests::VoiceRenderFixture {
         CHECK(runtime->Cursor().frame == 1);
         CHECK(runtime->Cursor().fraction == 0.0);
         rig.Finish(*runtime, logical ? 0 : 1);
+    }
+
+    TEST_CASE("Realizing halfway through a streamed loop wrap preserves interpolation phase", "[audio][stream][stream-rate][loop]") {
+        auto request = Audio::StreamingTests::Request();
+        request.decoder.outputFormat.sampleRate = 24'000;
+        StreamRig rig{true, request};
+        auto plan = Plan(Asset());
+        auto staging = Staging();
+        auto conversion = StreamRig::Conversion();
+        conversion.inputRate = request.decoder.outputFormat.sampleRate;
+        auto runtime =
+            AudioVoiceRenderRuntime::CreateStream(Registry(), rig.service, rig.stream, conversion, CoefficientBytes, Descriptor()).Value();
+        StreamRig::Publish(*runtime, *plan, staging);
+        StreamRig::Control(*runtime, staging, AudioVoiceControl::StartVirtual);
+        const AudioVoiceControlRequest loop{.voice = runtime->Voice(), .control = AudioVoiceControl::SetLoop, .loop = {true, 1, 3}};
+        REQUIRE(staging.Submit({Scope, loop}).status == AudioCommandStagingStatus::Ok);
+        REQUIRE(runtime->Apply(ConsumePublished(staging)) == nullptr);
+        const auto preparing = GENERATE(false, true);
+        REQUIRE(runtime->Render(preparing ? 4 : 5).error == nullptr);
+        StreamRig::Control(*runtime, staging, AudioVoiceControl::Realize);
+        if (preparing)
+            REQUIRE(runtime->Render(1).error == nullptr);
+        REQUIRE(runtime->Cursor().frame == 2);
+        REQUIRE(runtime->Cursor().fraction == 0.5);
+        REQUIRE(Audio::StreamingTests::PumpUntil(*rig.service, rig.stream, 4));
+        const auto first = runtime->Render(1);
+        REQUIRE(first.error == nullptr);
+        CHECK(first.input.samples.planes[0][0] == 2.5F);
+        CHECK(runtime->Cursor().frame == 1);
+        CHECK(runtime->Cursor().fraction == 0.0);
+        const auto second = runtime->Render(1);
+        REQUIRE(second.error == nullptr);
+        CHECK(second.input.samples.planes[0][0] == 2.0F);
+        rig.Finish(*runtime);
     }
 
     TEST_CASE("Stream voices agree on the ten millisecond boundary through virtual and physical execution",
@@ -294,8 +370,9 @@ namespace Horo::Tests::VoiceRenderFixture {
             rig.Finish(*runtime, 0);
         }
         SECTION("realization seeks to the first sample after an exact virtual wrap") {
-            const AudioVoiceControlRequest loop{
-                .voice = runtime->Voice(), .control = AudioVoiceControl::SetLoop, .loop = {true, 0, frames}};
+            const AudioVoiceControlRequest loop{.voice = runtime->Voice(),
+                                                .control = AudioVoiceControl::SetLoop,
+                                                .loop = {true, 0, frames}};
             REQUIRE(staging.Submit({Scope, loop}).status == AudioCommandStagingStatus::Ok);
             REQUIRE(runtime->Apply(ConsumePublished(staging)) == nullptr);
             prefix();
@@ -647,6 +724,46 @@ namespace Horo::Tests::VoiceRenderFixture {
         CHECK(stateFailure.ErrorValue().code.Value() == AudioErrors::PlaybackRequestInvalid.code.Value());
         CHECK(rig.service->Retire(rig.stream).HasValue());  // A failed factory never acquires a lasting render-port pin.
         REQUIRE(rig.service->Shutdown().HasValue());
+    }
+
+    TEST_CASE("Short stream renders charge starvation only when the converter needs another source frame",
+              "[audio][voice_render][stream][starvation]") {
+        const auto stop = GENERATE(false, true);
+        CAPTURE(stop);
+        auto request = Audio::StreamingTests::Request();
+        request.decoder.outputFormat.sampleRate = 24'000;
+        if (stop)
+            request.underrunPolicy = AudioStreamUnderrunPolicy::StopWithSilence;
+        StreamRig rig{true, request};
+        auto conversion = StreamRig::Conversion();
+        conversion.inputRate = request.decoder.outputFormat.sampleRate;
+        auto created =
+            AudioVoiceRenderRuntime::CreateStream(Registry(), rig.service, rig.stream, conversion, CoefficientBytes, Descriptor());
+        REQUIRE(created.HasValue());
+        auto runtime = std::move(created).Value();
+        auto plan = Plan(Asset());
+        auto staging = Staging();
+        StreamRig::Publish(*runtime, *plan, staging);
+        REQUIRE(Audio::StreamingTests::PumpUntil(*rig.service, rig.stream, 4));
+        StreamRig::Start(*runtime, staging);
+
+        // A four-frame ring covers six output frames with linear lookahead, including the last interpolated sample.
+        for (std::uint32_t i = 0; i < 6; ++i) {
+            const auto rendered = runtime->Render(1);
+            REQUIRE(rendered.error == nullptr);
+            REQUIRE_FALSE(rendered.terminal);
+            CHECK(rendered.input.samples.planes[0][0] == 1.0F + 0.5F * static_cast<float>(i));
+        }
+        const auto satisfied = rig.service->Snapshot(rig.stream).Value();
+        CHECK(satisfied.underrunFrames == 0);
+        CHECK(satisfied.underrunCallbacks == 0);
+        const auto missing = runtime->Render(1);
+        CHECK(missing.terminal == stop);
+        const auto starved = rig.service->Snapshot(rig.stream).Value();
+        CHECK(starved.underrunFrames == 1);
+        CHECK(starved.underrunCallbacks == 1);
+        CHECK(starved.stopped == stop);
+        rig.Finish(*runtime);
     }
 
     TEST_CASE("Stream starvation renders bounded silence and callback cancellation leaves worker ownership on control",

@@ -18,8 +18,8 @@ namespace Horo::Audio {
 
         /** @brief Reject non-unit rotations before using the validated scene math operations. */
         bool Unit(const Math::Quaternion q) noexcept {
-            const double norm = static_cast<double>(q.x) * q.x + static_cast<double>(q.y) * q.y +
-                                static_cast<double>(q.z) * q.z + static_cast<double>(q.w) * q.w;
+            const double norm = static_cast<double>(q.x) * q.x + static_cast<double>(q.y) * q.y + static_cast<double>(q.z) * q.z +
+                                static_cast<double>(q.w) * q.w;
             return std::isfinite(norm) && std::abs(norm - 1.0) <= 0.0001;
         }
 
@@ -85,15 +85,15 @@ namespace Horo::Audio {
     Result<AmbisonicDecoder> AmbisonicDecoder::CreateSpeakers(const AmbisonicDecodeRequest &request) {
         using enum AudioSpeakerPreset;
         const auto &layout = request.output.layout;
-        if (!ValidRequest(request) || !(Matches(layout, Mono) || Matches(layout, Stereo) || Matches(layout, FivePointOne) ||
-                                         Matches(layout, SevenPointOne)))
+        if (!ValidRequest(request) ||
+            !(Matches(layout, Mono) || Matches(layout, Stereo) || Matches(layout, FivePointOne) || Matches(layout, SevenPointOne)))
             return Result<AmbisonicDecoder>::Failure(MakeError(AudioErrors::DeviceFormatUnsupported));
         return Result<AmbisonicDecoder>::Success(AmbisonicDecoder{request, {}});
     }
 
     /** @copydoc AmbisonicDecoder::CreateBinaural */
     Result<AmbisonicDecoder> AmbisonicDecoder::CreateBinaural(const AmbisonicDecodeRequest &request, const std::uint32_t filterRate,
-                                                             const std::span<const AmbisonicBinauralTap> taps) {
+                                                              const std::span<const AmbisonicBinauralTap> taps) {
         if (!ValidRequest(request) || filterRate != request.input.sampleRate || !Matches(request.output.layout, AudioSpeakerPreset::Stereo))
             return Result<AmbisonicDecoder>::Failure(MakeError(AudioErrors::DeviceFormatUnsupported));
         if (taps.empty() || taps.size() > MaximumTaps || !std::ranges::all_of(taps, Finite))
@@ -119,8 +119,11 @@ namespace Horo::Audio {
             const auto role = std::get<AudioSpeakerRole>(channels[channel]);
             if (role == AudioSpeakerRole::LowFrequency)
                 continue;
-            const double angle = Azimuth(role, channels.size() == 8) * std::numbers::pi / 180.0;
-            rows_[channel] = {0.5, 0.5 * std::sin(angle), 0.0, 0.5 * std::cos(angle)};
+            const double degrees = Azimuth(role, channels.size() == 8);
+            const double angle = degrees * std::numbers::pi / 180.0;
+            // Keep the 7.1 side speakers exactly orthogonal to X even for over-range fields.
+            const double front = std::abs(degrees) == 90.0 ? 0.0 : 0.5 * std::cos(angle);
+            rows_[channel] = {0.5, 0.5 * std::sin(angle), 0.0, front};
         }
     }
 
@@ -155,8 +158,8 @@ namespace Horo::Audio {
 
     /** @copydoc AmbisonicDecoder::Process */
     AmbisonicDecodeResult AmbisonicDecoder::Process(const AudioPlanarBlockView &input, AudioPlanarBlockView &output) noexcept {
-        if (!ValidateAudioPlanarBlock(input, input_) || !ValidateAudioPlanarBlock(output, output_) ||
-            input.validFrames > maximumFrames_ || input.validFrames > output.capacityFrames || !Disjoint(input, output))
+        if (!ValidateAudioPlanarBlock(input, input_) || !ValidateAudioPlanarBlock(output, output_) || input.validFrames > maximumFrames_ ||
+            input.validFrames > output.capacityFrames || !Disjoint(input, output))
             return {};
 
         AmbisonicDecodeResult result{.accepted = true, .processedFrames = input.validFrames};

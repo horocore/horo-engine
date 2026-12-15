@@ -13,8 +13,8 @@ namespace Horo::Editor {
         const auto limits = Prefab::PrefabLimitProfile::Create({}).Value();
         const auto instance = Prefab::PrefabInstanceId::Create(7).Value();
         auto source = std::make_shared<SceneSource::ScenePrefabProjection>();
-        source->instances.push_back({.authored = {.instanceId = instance,
-                                                  .sourcePrefab = Prefab::PrefabAssetReference::Create(sourceAsset).Value()}});
+        source->instances.push_back(
+            {.authored = {.instanceId = instance, .sourcePrefab = Prefab::PrefabAssetReference::Create(sourceAsset).Value()}});
 
         const auto projection = BuildPrefabHierarchyProjection(document, 2, 3, source, 1, {}, limits);
         REQUIRE(projection.HasValue());

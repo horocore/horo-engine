@@ -4,12 +4,12 @@
 
 #include "ObjMeshImporter.h"
 
-#include <AssetErrors.h>
 #include "../fbx_mesh/FbxMeshImporter.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/MeshEditorPayload.h"
 #include "ObjMeshPreviewProvider.h"
 
+#include <AssetErrors.h>
 #include <algorithm>
 #include <bit>
 #include <cctype>

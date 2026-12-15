@@ -1489,8 +1489,7 @@ namespace {
         CHECK(sample(6, true).pressed);
     }
 
-    TEST_CASE("An earlier wheel hold can consume every impulse of a required immediate chord",
-              "[unit][runtime][input][accessibility]") {
+    TEST_CASE("An earlier wheel hold can consume every impulse of a required immediate chord", "[unit][runtime][input][accessibility]") {
         const auto kind = GENERATE(BindingControlKind::PointerWheelX, BindingControlKind::PointerWheelY);
         const bool sticky = GENERATE(false, true);
         CAPTURE(kind, sticky);

@@ -11,7 +11,7 @@ namespace Horo::AI::Detail {
                 .provider = QueryProviderId::Create(BuiltinQueryContextBase).Value(),
                 .version = 1};
     }
-}
+}  // namespace Horo::AI::Detail
 
 namespace Horo::AI::Detail::PointQuery {
     // Stable native contribution identities are shared by descriptor capture, initial authoring and dispatch.
@@ -49,13 +49,13 @@ namespace Horo::AI::Detail::PointQuery {
     }
 
     inline constexpr std::array NativePointCenters{BuiltinQueryContext::QuerierLocation, BuiltinQueryContext::WorldOrigin,
-                                                  BuiltinQueryContext::TargetLocation};
+                                                   BuiltinQueryContext::TargetLocation};
 
     /** @brief Native origin shared by the inert registration and its exact kernels. */
     inline QueryDescriptorOrigin BuiltinOrigin() {
         return {.provider = QueryProviderId::Create(LatticeProvider).Value(), .version = LatticeVersion.minimum};
     }
-}
+}  // namespace Horo::AI::Detail::PointQuery
 
 namespace Horo::AI::Detail::PerceptionQuery {
     inline constexpr auto PerceptionProvider = 0x484f524f00030000ULL;
@@ -68,4 +68,4 @@ namespace Horo::AI::Detail::PerceptionQuery {
     inline QueryDescriptorOrigin NativeOrigin() {
         return {.provider = QueryProviderId::Create(PerceptionProvider).Value(), .version = Version.minimum};
     }
-}
+}  // namespace Horo::AI::Detail::PerceptionQuery

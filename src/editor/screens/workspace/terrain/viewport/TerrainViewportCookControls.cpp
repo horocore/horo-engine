@@ -31,7 +31,8 @@ namespace Horo::Editor {
             Ui::ErrorText(error->code.Value().c_str(), fonts);
             Ui::WrappedText(ImGui::GetContentRegionAvail().x, error->message, Theme::Err(), fonts);
         } else if (!current) {
-            Ui::WrappedText(ImGui::GetContentRegionAvail().x, localization.Get("editor", "terrain.tools.cook_stale"), Theme::Muted(), fonts);
+            Ui::WrappedText(ImGui::GetContentRegionAvail().x, localization.Get("editor", "terrain.tools.cook_stale"), Theme::Muted(),
+                            fonts);
         }
     }
 }  // namespace Horo::Editor

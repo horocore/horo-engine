@@ -1,8 +1,8 @@
 #pragma once
 
+#include "DecisionStateMachineAuthoring.h"
 #include "Horo/AI/DecisionGraphCompiler.h"
 #include "Horo/Assets/AssetCookInputSnapshot.h"
-#include "DecisionStateMachineAuthoring.h"
 
 namespace Horo::Editor {
     /** @brief Complete saved subtree inputs pinned until canonical validation has finished. */

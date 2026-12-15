@@ -14,7 +14,10 @@ namespace Horo::VirtualTexture {
     }
 
     /** @brief Stable stored representation, independent of graphics API formats. */
-    enum class PageCodec : std::uint8_t { Raw = 1, Deflate = 2 };
+    enum class PageCodec : std::uint8_t {
+        Raw = 1,
+        Deflate = 2
+    };
 
     /** @brief Owned evidence for one successfully encoded page. */
     struct PageReceipt final {
@@ -35,16 +38,27 @@ namespace Horo::VirtualTexture {
          * @return Owned decision or an actionable source, settings or revision error.
          */
         [[nodiscard]] static Result<PageEncoding> Resolve(const ImportRequest &request, std::uint64_t currentSourceRevision,
-                                                           const TargetProfile &profile);
+                                                          const TargetProfile &profile);
 
         /** @brief Returns the selected storage codec. */
-        [[nodiscard]] PageCodec Codec() const noexcept { return codec_; }
+        [[nodiscard]] PageCodec Codec() const noexcept {
+            return codec_;
+        }
+
         /** @brief Returns the exact size of a raw page including its border. */
-        [[nodiscard]] std::size_t PageBytes() const noexcept { return pageBytes_; }
+        [[nodiscard]] std::size_t PageBytes() const noexcept {
+            return pageBytes_;
+        }
+
         /** @brief Returns the maximum space required to encode one page. */
-        [[nodiscard]] std::size_t MaximumStoredBytes() const noexcept { return maximumStoredBytes_; }
+        [[nodiscard]] std::size_t MaximumStoredBytes() const noexcept {
+            return maximumStoredBytes_;
+        }
+
         /** @brief Returns the effective settings digest for the host-owned Assets cook key. */
-        [[nodiscard]] Sha256Digest SettingsDigest() const noexcept { return settingsDigest_; }
+        [[nodiscard]] Sha256Digest SettingsDigest() const noexcept {
+            return settingsDigest_;
+        }
 
         /**
          * @brief Encodes one page into host-owned staging without retaining views.
@@ -63,13 +77,13 @@ namespace Horo::VirtualTexture {
          * @param page Disjoint staging buffer of exactly PageBytes() bytes.
          * @return Success only for an exact, verified page. Discard staging on failure.
          */
-        [[nodiscard]] Result<void> Decode(const PageReceipt &receipt, std::span<const std::byte> stored,
-                                          std::span<std::byte> page) const;
+        [[nodiscard]] Result<void> Decode(const PageReceipt &receipt, std::span<const std::byte> stored, std::span<std::byte> page) const;
 
     private:
         friend struct Detail::GenerationBuilder;
         /** @brief Uses metadata and page size already checked by the source or manifest validator. */
         static PageEncoding FromValidated(const ImportRequest &request, const TargetProfile &profile, std::size_t bytes);
+
         PageEncoding(PageCodec codec, std::size_t pageBytes, std::size_t maximum, Sha256Digest settings) noexcept
             : codec_(codec), pageBytes_(pageBytes), maximumStoredBytes_(maximum), settingsDigest_(settings) {}
 

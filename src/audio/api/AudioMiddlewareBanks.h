@@ -29,7 +29,11 @@ namespace Horo::Audio::Internal {
     };
 
     /** @brief StreamedMedia names a package asset whose lease pins the prepared stream provider and resident buffers. */
-    enum class MiddlewareBankRole : std::uint8_t { Initialization, Events, StreamedMedia };
+    enum class MiddlewareBankRole : std::uint8_t {
+        Initialization,
+        Events,
+        StreamedMedia
+    };
 
     /** @brief Artifact identity shared by the cooked manifest and independently verified host receipt. */
     struct MiddlewareBankIdentity final {
@@ -106,7 +110,8 @@ namespace Horo::Audio::Internal {
 
     /** @brief Exclusive control owner of the bridge and active generation leases.
      * @details Prepare candidates off callback. Any replacement must fit alongside the pinned generation
-     * and wait for every current instance and external reader to retire. Never reenter from adapter code.
+     * and wait for every current instance and external reader to retire. Nested control calls during
+     * adapter operations or lease disposal return Busy until the complete transaction finishes.
      */
     class AudioMiddlewareBanks final {
     public:
@@ -114,8 +119,8 @@ namespace Horo::Audio::Internal {
          * @param profile Required target. @param maximumBytes Peak resident capacity including reload overlap.
          * @pre Budget and adapter outlive this owner, all posts, and all retirement acknowledgements.
          */
-        AudioMiddlewareBanks(AudioMiddlewareVoiceBudget &budget, MiddlewareBankAdapter &adapter,
-                             MiddlewareBankProfile profile, std::uint64_t maximumBytes) noexcept;
+        AudioMiddlewareBanks(AudioMiddlewareVoiceBudget &budget, MiddlewareBankAdapter &adapter, MiddlewareBankProfile profile,
+                             std::uint64_t maximumBytes) noexcept;
         /** @brief Destroy only on detached control. @pre A busy generation must remain owned until Unload succeeds. */
         ~AudioMiddlewareBanks();
         AudioMiddlewareBanks(const AudioMiddlewareBanks &) = delete;
@@ -131,7 +136,7 @@ namespace Horo::Audio::Internal {
          */
         [[nodiscard]] MiddlewareBankStatus Rebind(const MiddlewareBridgeConfig &registry) noexcept;
         /** @brief Close new posts and wait for exact retirement. @param generation Active content generation.
-         * @return Busy while pinned, Unloaded on success or idempotent retry, Stale for a different generation.
+         * @return Busy while pinned, Unloaded on success or idempotent retry, Stale for zero or a different generation.
          */
         [[nodiscard]] MiddlewareBankStatus Unload(std::uint64_t generation) noexcept;
         /** @brief Route through the normal event bridge only while banks are leased.
@@ -145,8 +150,11 @@ namespace Horo::Audio::Internal {
          */
         [[nodiscard]] MiddlewareEventOutcome Observe(const AudioMiddlewareVoiceReport &report, std::uint64_t sampleFrame,
                                                      bool failed = false) noexcept;
+
         /** @brief Inspect the pinned generation's charge. @return Resident bytes, including streamed buffers. */
-        [[nodiscard]] std::uint64_t ResidentBytes() const noexcept { return residentBytes_; }
+        [[nodiscard]] std::uint64_t ResidentBytes() const noexcept {
+            return residentBytes_;
+        }
 
     private:
         /** @brief Query the complete retirement barrier for the active generation. */
@@ -161,5 +169,6 @@ namespace Horo::Audio::Internal {
         std::uint64_t generation_{};
         std::uint64_t residentBytes_{};
         bool draining_{};
+        bool calling_{}; /**< Exclusive control lane only. Includes final release of retired package leases. */
     };
 }  // namespace Horo::Audio::Internal

@@ -5,9 +5,9 @@
  * @brief Bounded owner-thread cache for imported editor mesh payloads used by viewport extraction.
  */
 
+#include "EditorAssetMeshTypes.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/Result.h"
-#include "EditorAssetMeshTypes.h"
 
 #include <filesystem>
 #include <memory>

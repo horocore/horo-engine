@@ -94,7 +94,8 @@ namespace Horo::Physics::Detail {
             return Result<CanonicalWorldHandle>::Failure(
                 MakeError(PhysicsErrors::InitializationFailed, "Native world initialization stage."));
         return Result<CanonicalWorldHandle>::Success(CanonicalWorldHandle{world.release()});
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc &) {  // Expose host allocation limits as world capacity errors.
+
         return Result<CanonicalWorldHandle>::Failure(MakeError(PhysicsErrors::CapacityExceeded));
     }
 }  // namespace Horo::Physics::Detail

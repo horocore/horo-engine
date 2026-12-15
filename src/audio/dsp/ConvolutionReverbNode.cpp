@@ -111,8 +111,8 @@ namespace Horo::Audio {
     }
 
     /** @copydoc ConvolutionReverbNode::Channel */
-    AudioDSPFault ConvolutionReverbNode::Channel(const AudioDSPProcessContext &context, const std::size_t channel,
-                                                 AudioSample *window, std::uint32_t &lastExcited) noexcept {
+    AudioDSPFault ConvolutionReverbNode::Channel(const AudioDSPProcessContext &context, const std::size_t channel, AudioSample *window,
+                                                 std::uint32_t &lastExcited) noexcept {
         const auto tail = m_Descriptor.tailFrames;
         const bool active = context.bypass == AudioDSPBypassMode::Process;
         auto *history = tail ? m_History + channel * tail : nullptr;

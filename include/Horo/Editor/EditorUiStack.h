@@ -8,15 +8,18 @@
 
 namespace Horo::Editor::Ui {
     /** @brief Places a width-limited vertical stack inside the available horizontal space. */
-    enum class StackAlignment { Start, Center };
+    enum class StackAlignment {
+        Start,
+        Center
+    };
 
     /** @brief Configures vertical layout and its optional viewport. */
     struct VerticalStackProps {
-        const char *id{}; /**< Stable ID scoped to the current view. */
-        ImVec2 padding{}; /**< Insets in logical UI units. */
+        const char *id{};               /**< Stable ID scoped to the current view. */
+        ImVec2 padding{};               /**< Insets in logical UI units. */
         std::optional<float> spacing{}; /**< Gap in logical UI units. Uses the current style when empty. */
         StackAlignment alignment{StackAlignment::Start};
-        float maxWidth{}; /**< Logical width limit. Zero fills available width. */
+        float maxWidth{};       /**< Logical width limit. Zero fills available width. */
         float viewportHeight{}; /**< Positive resolved height from the host. Takes precedence over fillHeight. */
         std::optional<ImVec4> background{};
         bool fillHeight{}; /**< Use the remaining host height and scroll when content overflows. */
@@ -41,7 +44,7 @@ namespace Horo::Editor::Ui {
         private:
             float spacing_{};
         };
-    } // namespace LayoutDetail
+    }  // namespace LayoutDetail
 
     /**
      * @brief Draws items in order, with shared padding, alignment and gaps.
@@ -50,8 +53,7 @@ namespace Horo::Editor::Ui {
      * @param props Stack layout and appearance.
      * @param items Callable draw functions. Each may draw a control or group of controls.
      */
-    template <typename... Items>
-    void VerticalStack(const VerticalStackProps &props, const Items &...items) {
+    template <typename... Items> void VerticalStack(const VerticalStackProps &props, const Items &...items) {
         const ScopedContentRegion region(LayoutDetail::PlaceVerticalStack(props));
         if (!region.IsVisible())
             return;

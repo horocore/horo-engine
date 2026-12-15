@@ -57,7 +57,7 @@ namespace Horo::Audio {
      * @param asset The source bus ends in a unity-Q low pass. The return contains only a wet-only reverb.
      * @param identity Exact pinned mixer generation.
      * @param profile Normal callback and resource bounds.
-     * @param send Enabled post-fader send with unity or lower outside gain.
+     * @param send Post-fader send with unity or lower outside gain. It must be the only enabled send from this source to this return.
      * @param otherEffects Optional factory for unrelated inserts, borrowed during compilation only.
      * @return Detached plan plus two automation bindings, or a typed rejection.
      */

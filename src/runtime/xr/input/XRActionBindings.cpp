@@ -65,8 +65,7 @@ namespace Horo::XR {
                         "XR action metadata must match one exact registered Input action; Input remains the semantic authority.");
                 if (!BindingInternal::ValidNames(action.action, action.context) || action.set.value == 0 || !Controller(action.role) ||
                     !ValueType(action.valueType))
-                    return Invalid(
-                        "XR actions require bounded UTF-8 action and context IDs, controller roles and supported value types.");
+                    return Invalid("XR actions require bounded UTF-8 action and context IDs, controller roles and supported value types.");
                 if (std::ranges::find(schema.actions.first(index), action.action, &XRActionDeclaration::action) !=
                     schema.actions.first(index).end())
                     return Incompatible("XR semantic action declarations must be unique; declare one explicit controller role per action.");

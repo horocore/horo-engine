@@ -5,7 +5,7 @@
 namespace Horo::Application {
     class NavigationBakeApplication;
     class NavigationBakeService;
-}
+}  // namespace Horo::Application
 
 static_assert(std::is_default_constructible_v<Horo::Editor::NavigationBakeWorkspaceSnapshot>);
 static_assert(std::is_copy_constructible_v<Horo::Editor::NavigationBakeWorkspaceAccess>);
@@ -18,4 +18,4 @@ namespace {
     static_assert(!CompleteType<Horo::Application::NavigationBakeService>);
     static_assert(!CompleteType<Horo::Application::NavigationBakePublication>);
     static_assert(!CompleteType<Horo::Editor::NavigationViewportSnapshot>);
-}
+}  // namespace

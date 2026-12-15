@@ -1,22 +1,15 @@
 #include "EditorWorkspaceScreen.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 
 #include "EditorPlaySceneHost.h"
+#include "EditorPlayState.h"
 #include "EditorPlayXrHost.h"
 #include "EditorWorkspaceController.h"
-#include "editor/core/workspace/WorkspaceDockLayoutState.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "EditorPlayState.h"
-#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
-#include "editor/screens/workspace/prefab/workspace/PrefabWorkspaceDocumentRequest.h"
-#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
-#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
 #include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Application/GameplayTestService.h"
-#include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Application/NetworkDebugger.h"
 #include "Horo/Assets/AssetImporter.h"
 #include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorMicrophoneControls.h"
 #include "Horo/Editor/EditorModalHost.h"
@@ -44,13 +37,20 @@
 #include "Horo/Runtime/FrameScheduler.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "docking/WorkspacePathText.h"
+#include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/document/EditorViewportSceneSnapshot.h"
 #include "editor/renderer/EditorGuiRenderer.h"
 #include "editor/renderer/EditorViewportRenderer.h"
 #include "editor/screens/NavigationErrors.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 #include "editor/screens/workspace/panels/input_mapping/InputGyroscopeEditor.h"
 #include "editor/screens/workspace/panels/inspector/InspectorPanel.h"
+#include "editor/screens/workspace/prefab/workspace/PrefabWorkspaceDocumentRequest.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
+#include "editor/screens/workspace/ui_canvas/UiCanvasWorkspaceAction.h"
 #include "editor/source_editor/SourceReviewOverlay.h"
 #include "screen/EditorWorkspaceInputRouting.h"
 
@@ -356,8 +356,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             host_.DispatchMenuInvocation(*command.menuInvocation);
         }
 
-        const auto navigationRequest = command.command == UpdateNavigationComponents ? TakeNavigationInspectorRequest(contributions_.panels)
-                                                                                    : std::nullopt;
+        const auto navigationRequest =
+            command.command == UpdateNavigationComponents ? TakeNavigationInspectorRequest(contributions_.panels) : std::nullopt;
         DispatchWorkspaceCommand(command, command.command == UiCanvas ? &canvasAction : nullptr,
                                  navigationRequest ? &*navigationRequest : nullptr);
         PublishViewportSceneIfChanged();
@@ -429,8 +429,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
 
     /** @brief Preserve controller command authority and navigate only after the requested workspace transition. */
     void EditorWorkspaceScreen::DispatchWorkspaceCommand(const EditorWorkspaceViewCommandData &command,
-                                                          const UiCanvasWorkspaceAction *canvasAction,
-                                                          const NavigationInspectorRequest *navigationRequest) {
+                                                         const UiCanvasWorkspaceAction *canvasAction,
+                                                         const NavigationInspectorRequest *navigationRequest) {
         using enum EditorWorkspaceViewCommand;
         if (command.command == None)
             return;

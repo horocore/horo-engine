@@ -1,11 +1,11 @@
+#include "EditorPlayState.h"
 #include "Horo/Editor/PartitionedWorldWorkspace.h"
-#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "Horo/Editor/WorldStreamingPreview.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/viewport/WorldSourceToolCommand.h"
-#include "EditorPlayState.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 
 #include <algorithm>
 #include <limits>
@@ -108,7 +108,7 @@ namespace Horo::Editor {
             return;
         }
         if (const auto previous = viewport.snapshot; !previous || previous->fence.owner != snapshot.Value()->fence.owner ||
-                                                      previous->fence.generation != snapshot.Value()->fence.generation) {
+                                                     previous->fence.generation != snapshot.Value()->fence.generation) {
             viewport.snapshot.reset();
             return;
         }

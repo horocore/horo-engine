@@ -35,6 +35,7 @@ namespace Horo::Editor {
 
     private:
         struct ReadOnly {};
+
         std::variant<std::monostate, ReadOnly, const BlackboardWorkspaceDocument *, const EnvironmentQueryWorkspaceDocument *,
                      const DecisionGraphWorkspaceDocument *>
             document_;

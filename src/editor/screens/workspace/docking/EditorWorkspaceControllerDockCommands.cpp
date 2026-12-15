@@ -1,11 +1,11 @@
 #include "Horo/Editor/EditorWorkspaceEvents.h"
+#include "Horo/Editor/WorkspaceLayout.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/core/workspace/WorkspaceDockLayoutState.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "Horo/Editor/WorkspaceLayout.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <optional>

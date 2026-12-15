@@ -30,7 +30,8 @@ namespace Horo::Editor {
     TerrainAssetCreationModal::TerrainAssetCreationModal(const EditorGuiContext &context, TerrainAssetCreationMode mode,
                                                          const std::filesystem::path &root, std::vector<TerrainCreationAssetChoice> choices,
                                                          Submit submit)
-        : EditorModal(kTextScope), context_(context), mode_(mode), submit_(std::move(submit)), destination_(DefaultDestination(root, mode)) {
+        : EditorModal(kTextScope), context_(context), mode_(mode), submit_(std::move(submit)),
+          destination_(DefaultDestination(root, mode)) {
         for (auto &choice : choices) {
             if (choice.kind == TerrainCreationChoiceKind::Material)
                 materials_.push_back(std::move(choice));
@@ -160,8 +161,7 @@ namespace Horo::Editor {
         TerrainAssetCreationDraft draft{std::move(path).Value(), layers_, {}};
         if (mode_ == TerrainAssetCreationMode::FoliageType) {
             if (materials_.empty() || meshes_.empty())
-                return Result<TerrainAssetCreationDraft>::Failure(
-                    MakeError(Terrain::TerrainErrors::FoliageDefinitionInvalid));
+                return Result<TerrainAssetCreationDraft>::Failure(MakeError(Terrain::TerrainErrors::FoliageDefinitionInvalid));
             auto definition = Definition();
             if (definition.HasError())
                 return Result<TerrainAssetCreationDraft>::Failure(definition.ErrorValue());
@@ -202,8 +202,8 @@ namespace Horo::Editor {
 
     /** @copydoc TerrainAssetCreationModal::Draw */
     ModalFrameResult TerrainAssetCreationModal::Draw() {
-        const auto &title = kTextScope.Text(context_.localization,
-                                            mode_ == TerrainAssetCreationMode::LayerSet ? "layer_title" : "foliage_title");
+        const auto &title =
+            kTextScope.Text(context_.localization, mode_ == TerrainAssetCreationMode::LayerSet ? "layer_title" : "foliage_title");
         Ui::ScopedModalShell shell({.id = "TerrainAssetCreation",
                                     .title = title.c_str(),
                                     .requestedSize = {640, 600},

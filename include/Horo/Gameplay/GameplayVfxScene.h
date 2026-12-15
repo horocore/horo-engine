@@ -4,8 +4,8 @@
  * @brief Genuine Scene activation/publication owner for the shared semantic-to-effect pipeline.
  */
 
-#include "Horo/Gameplay/GameplayVfxContext.h"
 #include "Horo/Assets/AssetRegistrySnapshot.h"
+#include "Horo/Gameplay/GameplayVfxContext.h"
 #include "Horo/Runtime/Scene/SceneActivationParticipant.h"
 #include "Horo/Vfx/VfxSpawnPreparation.h"
 

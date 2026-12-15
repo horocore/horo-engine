@@ -28,6 +28,7 @@ namespace Horo::Audio {
             return provider.IsValid() && providerVersion && formatVersion == AudioAcousticBakeVersion && platformProfile &&
                    digest != Sha256Digest{};
         }
+
         bool operator==(const AudioAcousticBakeIdentity &) const noexcept = default;
     };
 
@@ -91,8 +92,7 @@ namespace Horo::Audio {
      * @param expected Exact trusted identity selected by the host for the active provider and platform.
      * @return False for incompatible, malformed, truncated or modified data.
      */
-    [[nodiscard]] bool ValidateAudioAcousticBake(std::span<const std::uint8_t> bytes,
-                                                 const AudioAcousticBakeIdentity &expected) noexcept;
+    [[nodiscard]] bool ValidateAudioAcousticBake(std::span<const std::uint8_t> bytes, const AudioAcousticBakeIdentity &expected) noexcept;
 
     /** @brief Validate and copy one exact region probe outside rendering.
      * @param bytes Canonical artifact bytes.

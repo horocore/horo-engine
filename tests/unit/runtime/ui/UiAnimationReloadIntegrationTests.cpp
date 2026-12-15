@@ -195,8 +195,8 @@ TEST_CASE("Invalid motion intent on reload preserves the pending accessibility u
         diagnostic = "semantic markers";
     }
     const auto rejected = participant.Reload(std::move(replacement), allocator, std::move(resources.registry), std::move(resources.styles),
-                                              std::move(resources.definition),
-                                              {UiAnimationReloadPolicy::Restart, UiStructuralCommitPoint::ApplyQueuedOwnerThreadCommands});
+                                             std::move(resources.definition),
+                                             {UiAnimationReloadPolicy::Restart, UiStructuralCommitPoint::ApplyQueuedOwnerThreadCommands});
     REQUIRE(rejected.HasError());
     CHECK(rejected.ErrorValue().code.Value() == UiErrors::AnimationPolicyInvalid.code.Value());
     INFO(rejected.ErrorValue().message);

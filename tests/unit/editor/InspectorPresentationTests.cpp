@@ -191,9 +191,9 @@ TEST_CASE("Detached Audio preview controls emit only admitted Start and Stop ges
 
 TEST_CASE("Detached Behavior card leaves contributed fields to their presenter", "[editor][inspector][behavior][presentation]") {
     Frame frame;
-    const Gameplay::BehaviorComponent attached{
-        .typeId = Gameplay::BehaviorTypeId::Parse("game.fixture.behavior").Value(),
-        .fields = {{"native_field", std::string{"native value"}}, {"contributed_field", std::string{"contributed value"}}}};
+    const Gameplay::BehaviorComponent attached{.typeId = Gameplay::BehaviorTypeId::Parse("game.fixture.behavior").Value(),
+                                               .fields = {{"native_field", std::string{"native value"}},
+                                                          {"contributed_field", std::string{"contributed value"}}}};
     const Gameplay::BehaviorDescriptor descriptor{.displayName = "Fixture behavior"};
     const std::array<const char *, 2> enabledLabels{"Off", "On"};
     const std::array<std::string, 1> contributedFields{"contributed_field"};

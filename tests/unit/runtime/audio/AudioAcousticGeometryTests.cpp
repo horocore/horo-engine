@@ -63,9 +63,10 @@ namespace Horo::Audio {
         };
 
         AudioAcousticPathResult Reply(const AudioAcousticQuery &query) {
-            AudioAcousticPathResult result{{query.id, query.provider, query.providerGeneration, query.input.source,
-                                             query.input.listener, query.input.feature, AudioAcousticResultState::Value, 0.5F},
-                                           AudioAcousticPathState::Ready, {}};
+            AudioAcousticPathResult result{{query.id, query.provider, query.providerGeneration, query.input.source, query.input.listener,
+                                            query.input.feature, AudioAcousticResultState::Value, 0.5F},
+                                           AudioAcousticPathState::Ready,
+                                           {}};
             result.arrivals.count = 1;
             result.arrivals.paths[0] = {0.01F, {0.5F, 0.5F, 0.5F}, {0, 0, -1}};
             return result;
@@ -99,8 +100,12 @@ namespace Horo::Audio {
         SECTION("door topology changed before reconciliation") {
             REQUIRE(f.topology.Update({f.scene, 2, {&f.room, 1}, {}}) == AudioRoomStatus::Ok);
         }
-        SECTION("scene unload") { REQUIRE(f.topology.Retire(f.scene)); }
-        SECTION("explicit retirement") { REQUIRE(f.geometry.Retire(job->Stamp())); }
+        SECTION("scene unload") {
+            REQUIRE(f.topology.Retire(f.scene));
+        }
+        SECTION("explicit retirement") {
+            REQUIRE(f.geometry.Retire(job->Stamp()));
+        }
         REQUIRE_FALSE(f.geometry.IsCurrent(job->Stamp()));
         const auto stale = f.geometry.Project(*job, Reply(query));
         REQUIRE(stale.arrivals.count == 0);
@@ -111,6 +116,30 @@ namespace Horo::Audio {
         REQUIRE_FALSE(lease.expired());
         job.reset();
         REQUIRE(lease.expired());
+    }
+
+    TEST_CASE("A fresh geometry ticket cannot reinstall a probe for a removed room", "[audio][geometry][rooms]") {
+        GeometryFixture f;
+        const auto lease = f.Install();
+        const AudioRoom replacement{AudioRoomId::Create(12).Value()};
+        ++f.stamp.topologyRevision;
+        ++f.stamp.geometryRevision;
+        REQUIRE(f.topology.Update({f.scene, f.stamp.topologyRevision, {&replacement, 1}, {}}) == AudioRoomStatus::Ok);
+        REQUIRE(f.geometry.Reconcile(f.stamp, f.regions) == AudioGeometryStatus::Ok);
+        REQUIRE(lease.expired());
+        const auto pending = f.geometry.Pending(f.first);
+        REQUIRE(pending);
+        const auto resource = std::make_shared<int>(42);
+        CHECK(f.geometry.Install(*pending, f.original.bytes, resource) == AudioGeometryStatus::InvalidResource);
+        CHECK(f.geometry.Pending(f.first) == pending);
+        const auto query = f.Issue();
+        const auto job = f.geometry.Begin(f.first, query);
+        REQUIRE(job);
+        CHECK(job->Mode() == AudioGeometryMode::PendingBake);
+        CHECK_FALSE(job->Resource());
+        const auto fallback = f.geometry.Project(*job, Reply(query));
+        CHECK(fallback.occlusion.value == 0.5F);
+        CHECK(fallback.arrivals.count == 0);
     }
 
     TEST_CASE("Partial acoustic rebake keeps unchanged work and rejects replay after removal and re-add", "[audio][geometry]") {
@@ -204,6 +233,36 @@ namespace Horo::Audio {
         REQUIRE(f.report.results[0].arrivals.count == 1);
     }
 
+    TEST_CASE("Geometry invalidation cannot revive an earlier provider generation", "[audio][geometry]") {
+        GeometryFixture f;
+        const auto lease = f.Install();
+        SECTION("Room edit before reconciliation") {
+            ++f.stamp.topologyRevision;
+            REQUIRE(f.topology.Update({f.scene, f.stamp.topologyRevision, {&f.room, 1}, {}}) == AudioRoomStatus::Ok);
+        }
+        SECTION("Explicit retirement") {
+            REQUIRE(f.geometry.Retire(f.stamp));
+        }
+        SECTION("Invalid geometry edit") {
+            ++f.stamp.geometryRevision;
+            const std::array duplicate{f.regions.front(), f.regions.front()};
+            REQUIRE(f.geometry.Reconcile(f.stamp, duplicate) == AudioGeometryStatus::InvalidRegion);
+        }
+
+        ++f.stamp.geometryRevision;
+        auto stale = f.stamp;
+        --stale.providerGeneration;
+        CHECK(f.geometry.Reconcile(stale, f.regions) == AudioGeometryStatus::Stale);
+        CHECK(lease.expired());
+        CHECK_FALSE(f.geometry.Pending(f.first));
+        CHECK_FALSE(f.geometry.IsCurrent(stale));
+
+        // Rejected provider data must not consume the valid replacement's geometry revision.
+        REQUIRE(f.geometry.Reconcile(f.stamp, f.regions) == AudioGeometryStatus::Ok);
+        REQUIRE(f.geometry.Pending(f.first));
+        CHECK_FALSE(f.Install().expired());
+    }
+
     TEST_CASE("Invalid acoustic edits close admission and stale revisions cannot evict current work", "[audio][geometry]") {
         GeometryFixture f;
         const auto lease = f.Install();
@@ -213,9 +272,15 @@ namespace Horo::Audio {
         auto bindings = std::span<const AudioAcousticRegionBinding>(f.regions);
         auto expected = AudioGeometryStatus::InvalidRegion;
         std::array<AudioAcousticRegionBinding, MaximumAudioAcousticRegions + 1> tooMany{};
-        SECTION("duplicate dependency") { f.regions[1].id = f.first; }
-        SECTION("invalid artifact") { f.regions[0].bake.digest = {}; }
-        SECTION("incompatible platform") { ++f.regions[0].bake.platformProfile; }
+        SECTION("duplicate dependency") {
+            f.regions[1].id = f.first;
+        }
+        SECTION("invalid artifact") {
+            f.regions[0].bake.digest = {};
+        }
+        SECTION("incompatible platform") {
+            ++f.regions[0].bake.platformProfile;
+        }
         SECTION("over capacity") {
             bindings = tooMany;
             expected = AudioGeometryStatus::Capacity;

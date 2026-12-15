@@ -24,7 +24,8 @@ namespace Horo::Runtime {
             Cloud::PlatformServicesFrontend frontend = Open();
             SaveCloudMetadataScope scope{{Id<ProductStorageId>(1), Id<EnvironmentStorageId>(2),
                                           UserProfileOwner{Id<LocalUserStorageId>(3), Id<GameProfileId>(4)}},
-                                         Id<SaveCloudProviderId>(5), Id<SaveCloudAccountId>(6)};
+                                         Id<SaveCloudProviderId>(5),
+                                         Id<SaveCloudAccountId>(6)};
 
             [[nodiscard]] Cloud::PlatformServicesFrontend Open() const {
                 backend->snapshot = Cloud::Capabilities(session.ProviderGeneration());
@@ -45,10 +46,11 @@ namespace Horo::Runtime {
                 auto head = *Cloud::TestSupport::CloudCommit(payload).committedObject;
                 head.key = backend->lastCloudRead->key;
                 REQUIRE(backend->requests.MarkRunning(read).HasValue());
-                REQUIRE(backend->requests
-                            .CompleteSuccess(read.Id(), read.Generation(),
-                                        Cloud::CloudBlobReadResult{subject, subject.SessionGeneration(), std::move(head), payload.bytes})
-                            .HasValue());
+                REQUIRE(
+                    backend->requests
+                        .CompleteSuccess(read.Id(), read.Generation(),
+                                         Cloud::CloudBlobReadResult{subject, subject.SessionGeneration(), std::move(head), payload.bytes})
+                        .HasValue());
             }
         };
 
@@ -60,7 +62,10 @@ namespace Horo::Runtime {
             {
                 const auto owner = host.Bind();
                 const auto read = owner.Read(17, Id<SaveGameSlotId>(1), 4).Value();
-                subscription = owner.OnComplete(read, [&](OperationId, const auto &) { ++delivered; }).Value();
+                subscription = owner
+                                   .OnComplete(read, [&](OperationId, const auto &) {
+                    ++delivered;
+                }).Value();
                 host.Complete(read.Handle());
             }
             std::get<UserProfileOwner>(host.scope.localNamespace.owner).profile = Id<GameProfileId>(8);
@@ -78,7 +83,9 @@ namespace Horo::Runtime {
             const auto read = owner.Read(17, slot, 4).Value();
             unsigned delivered{};
             unsigned detached{};
-            const auto observer = [&](OperationId, const auto &) { ++delivered; };
+            const auto observer = [&](OperationId, const auto &) {
+                ++delivered;
+            };
             const auto subscription = owner.OnComplete(read, observer, [&](OperationId id) {
                 CHECK(id == 17);
                 ++detached;

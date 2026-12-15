@@ -7,8 +7,8 @@
 #include <cstdint>
 
 namespace Horo::Character {
-    inline constexpr std::uint32_t MaximumCharacterContacts = 32;       /**< Fixed admitted contact bound. */
-    inline constexpr double CharacterUnitSquaredNormTolerance = 1.0e-6; /**< Authored and resident unit-basis tolerance. */
+    inline constexpr std::uint32_t MaximumCharacterContacts = 32;            /**< Fixed admitted contact bound. */
+    inline constexpr double CharacterUnitSquaredNormTolerance = 1.0e-6;      /**< Authored and resident unit-basis tolerance. */
     inline constexpr float CharacterGroundDistanceToleranceMeters = 1.0e-5F; /**< Support and step clearance tolerance. */
 
     /** @brief Computes the downward sweep distance in the same binary32 order for authoring and simulation.

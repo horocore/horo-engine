@@ -167,8 +167,12 @@ namespace Horo::Tests::VoiceRenderFixture {
                 REQUIRE(voice.HasValue());
                 auto mixer = MixerFixture::Profile();
                 mixer.meter = meter;
-                Internal::AudioFrontendResources resources{Scope, Staging(), std::move(voice).Value(), Runtime(mixer),
-                                                           Plan(Asset(), 1, nullptr, mixer), Request()};
+                Internal::AudioFrontendResources resources{Scope,
+                                                           Staging(),
+                                                           std::move(voice).Value(),
+                                                           Runtime(mixer),
+                                                           Plan(Asset(), 1, nullptr, mixer),
+                                                           Request()};
                 auto created = Internal::AudioFrontendComposition::Create(resources, candidate);
                 REQUIRE(created.HasValue());
                 frontend = std::move(created).Value();

@@ -175,8 +175,8 @@ namespace Horo::Application::Internal {
                 const std::size_t fields = runtime ? 6 : 5;
                 if (arguments.size() - index <= fields || result.approvals.size() == MaximumApprovals)
                     return Output::Failure(InvalidPolicy());
-                const auto role = runtime ? Extensions::ExtensionModuleRole::RuntimeParticipant
-                                          : Extensions::ExtensionModuleRole::BackendCapability;
+                const auto role =
+                    runtime ? Extensions::ExtensionModuleRole::RuntimeParticipant : Extensions::ExtensionModuleRole::BackendCapability;
                 auto next = ParseApproval(arguments.subspan(index + 1, fields), role);
                 if (next.HasError())
                     return Output::Failure(std::move(next).ErrorValue());
@@ -245,8 +245,9 @@ namespace Horo::Application::Internal {
         policy.lifecycle.moduleHosts.clear();
         policy.gameplayModules = nullptr;
         if (!bindings.empty()) {
-            auto host = std::make_shared<GameplayPackageModuleHost>(
-                GameplayPackageHostConfiguration{policy.lifecycle.temporaryRoot, gate.Value()}, std::move(bindings));
+            auto host =
+                std::make_shared<GameplayPackageModuleHost>(GameplayPackageHostConfiguration{policy.lifecycle.temporaryRoot, gate.Value()},
+                                                            std::move(bindings));
             if (!host->Supports(Extensions::ExtensionModuleRole::RuntimeParticipant))
                 return Output::Failure(InvalidPolicy());
             policy.gameplayModules = host.get();

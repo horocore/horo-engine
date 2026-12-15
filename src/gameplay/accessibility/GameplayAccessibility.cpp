@@ -14,12 +14,15 @@ namespace Horo::Gameplay {
             NumericAssist aim{SettingKey{"accessibility.gameplay.aim_assist"}, 0, {0, 1000}};
             SettingKey snap{"accessibility.gameplay.auto_aim_snap"};
             NumericAssist aggression{SettingKey{"accessibility.gameplay.aggression_reduction"}, 0, {0, 1000}};
-            NumericAssist reaction{SettingKey{"accessibility.gameplay.reaction_time_multiplier"}, 1000,
+            NumericAssist reaction{SettingKey{"accessibility.gameplay.reaction_time_multiplier"},
+                                   1000,
                                    {1000, GameplayAssistPreferences::MaximumMultiplier * 1000}};
             SettingKey skipQte{"accessibility.gameplay.skip_qte"};
-            NumericAssist invulnerability{SettingKey{"accessibility.gameplay.post_hit_invulnerability_ms"}, 0,
+            NumericAssist invulnerability{SettingKey{"accessibility.gameplay.post_hit_invulnerability_ms"},
+                                          0,
                                           {0, GameplayAssistPreferences::MaximumInvulnerabilitySeconds * 1000}};
-            NumericAssist damage{SettingKey{"accessibility.gameplay.damage_multiplier"}, 1000,
+            NumericAssist damage{SettingKey{"accessibility.gameplay.damage_multiplier"},
+                                 1000,
                                  {0, GameplayAssistPreferences::MaximumMultiplier * 1000}};
         };
 

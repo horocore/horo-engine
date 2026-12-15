@@ -11,10 +11,17 @@ namespace Horo::Audio {
 
         struct StatsFixture final {
             AudioRuntimeId owner{AudioRuntimeId::Create(29).Value()};
-            AudioMiddlewareStatsScope scope{AudioContributionId::Create(9).Value(), AudioMiddlewareModel::EventBridge,
-                                            {{owner, 3, 5}, 1, 7}, 12, 14};
+            AudioMiddlewareStatsScope scope{AudioContributionId::Create(9).Value(),
+                                            AudioMiddlewareModel::EventBridge,
+                                            {{owner, 3, 5}, 1, 7},
+                                            12,
+                                            14};
             AudioClockCorrelationSnapshot clock{{owner, 6, 2, 1, 96'000, 48'000, {11, 2'000'000'000}},
-                                                 13, 9, 3'000'000'000, 2'000'000'000, 4'000'000'000};
+                                                13,
+                                                9,
+                                                3'000'000'000,
+                                                2'000'000'000,
+                                                4'000'000'000};
             AudioMiddlewareStatsBridge bridge{scope};
             AudioMiddlewareStatsSnapshot observation{};
             AudioMiddlewareStatsReport report{};
@@ -58,11 +65,12 @@ namespace Horo::Audio {
         REQUIRE_FALSE(f.report.correlation);
     }
 
-    TEST_CASE("Middleware rejects foreign generations and malformed measurements without consuming a revision", "[audio][middleware][stats]") {
+    TEST_CASE("Middleware rejects foreign generations and malformed measurements without consuming a revision",
+              "[audio][middleware][stats]") {
         StatsFixture f;
         auto &s = f.observation;
-        for (auto *generation : {&s.scope.contentGeneration, &s.scope.adapterGeneration, &s.scope.device.callbackEpoch,
-                                 &s.scope.device.formatRevision}) {
+        for (auto *generation :
+             {&s.scope.contentGeneration, &s.scope.adapterGeneration, &s.scope.device.callbackEpoch, &s.scope.device.formatRevision}) {
             ++*generation;
             REQUIRE(f.bridge.Publish(s) == Status::Stale);
             --*generation;
@@ -81,6 +89,23 @@ namespace Horo::Audio {
         REQUIRE(f.bridge.Publish(s) == Status::Stale);
         REQUIRE(f.bridge.Consume(f.clock, f.report) == Status::Empty);
         REQUIRE(f.report.snapshot.memoryBytes.value == 1);
+    }
+
+    TEST_CASE("Incomplete middleware clock identities leave the same revision retryable", "[audio][middleware][stats]") {
+        using Clock = AudioClockExpectation;
+        for (const auto field : {&Clock::epoch, &Clock::clockGeneration, &Clock::discontinuityRevision, &Clock::producerClockDomain,
+                                 &Clock::producerGeneration}) {
+            StatsFixture f;
+            auto incomplete = f.observation;
+            incomplete.timestamp->expected.*field = 0;
+            CHECK(f.bridge.Publish(incomplete) == Status::Invalid);
+            CHECK(f.bridge.Consume(f.clock, f.report) == Status::Empty);
+            CHECK(f.bridge.Publish(f.observation) == Status::Published);
+            CHECK(f.bridge.Consume(f.clock, f.report) == Status::Consumed);
+            REQUIRE(f.report.correlation);
+            CHECK(f.report.correlation->status == AudioClockMappingStatus::Mapped);
+            CHECK(f.report.transportDrops == 0);
+        }
     }
 
     TEST_CASE("Telemetry pressure drops only new measurements and never blocks the callback owner", "[audio][middleware][stats]") {

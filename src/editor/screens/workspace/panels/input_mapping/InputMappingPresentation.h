@@ -65,10 +65,12 @@ namespace Horo::Editor {
 
         InputMappingView view_;
         std::optional<Capture> capture_;
+
         struct CheckedProfile final {
             const Input::InputRouter *owner; /**< Identity only, never dereferenced. */
             std::uint64_t revision;
         };
+
         std::optional<CheckedProfile> checkedProfile_;
         std::string status_;
     };

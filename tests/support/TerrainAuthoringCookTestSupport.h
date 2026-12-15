@@ -1,11 +1,11 @@
 #pragma once
 /** @file TerrainAuthoringCookTestSupport.h @brief Native saved-source cook fixture; no runtime/native-consumer readiness claim. */
-#include "Horo/Editor/ProjectMutation.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
 #include "Horo/Application/TerrainAuthoringCook.h"
 #include "Horo/Assets/AssetCookOutput.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "NativeCacheFiles.h"
 #include "OwnedTestDirectory.h"
@@ -88,7 +88,9 @@ namespace Horo::Application::TerrainCookTestSupport {
                     .registry = &registry,
                     .mutations = &mutations,
                     .cacheFiles = TestSupport::NativeCacheFiles(directory.Path() / "cache"),
-                    .publicationFiles = std::shared_ptr<DurableFileSystem>(&files, [](DurableFileSystem *) {}),
+                    .publicationFiles = std::shared_ptr<DurableFileSystem>(&files,
+                                                                           [](DurableFileSystem *) {
+            }),
                     .newPublicationOperationId = [this] {
                 return Result<Assets::AssetId>::Success(Asset(operation++));
             }};

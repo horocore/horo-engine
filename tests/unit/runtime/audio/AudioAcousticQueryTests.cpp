@@ -253,10 +253,12 @@ namespace Horo::Audio {
             AudioAcousticQueryLedger ledger{owner};
             std::array<AudioAcousticCandidate, 3> candidates{{{Input(owner, 1)}, {Input(owner, 2)}, {Input(owner, 3)}}};
             AudioAcousticReport report;
-            AudioAcousticUpdate update{.controlUpdate = 1, .elapsedMilliseconds = 10, .listener = candidates[0].input.listener,
-                                       .budget = {.maximumQueriesPerUpdate = 1, .maximumValueAgeUpdates = 4,
-                                                  .fallbackSmoothingUpdates = 3},
-                                       .results = {}, .candidates = candidates};
+            AudioAcousticUpdate update{.controlUpdate = 1,
+                                       .elapsedMilliseconds = 10,
+                                       .listener = candidates[0].input.listener,
+                                       .budget = {.maximumQueriesPerUpdate = 1, .maximumValueAgeUpdates = 4, .fallbackSmoothingUpdates = 3},
+                                       .results = {},
+                                       .candidates = candidates};
 
             BudgetFixture() {
                 auto provider = Capabilities();
@@ -431,8 +433,7 @@ namespace Horo::Audio {
             REQUIRE(f.report.deadlineMisses == 0);
         }
 
-        TEST_CASE("Invalid acoustic batches preserve prior work and scalar calls cannot evade budget limits",
-                  "[audio][acoustic][budget]") {
+        TEST_CASE("Invalid acoustic batches preserve prior work and scalar calls cannot evade budget limits", "[audio][acoustic][budget]") {
             using enum AudioAcousticStatus;
             BudgetFixture f;
             f.Tick();
@@ -474,10 +475,14 @@ namespace Horo::Audio {
                 REQUIRE(ledger.BindSource(candidates[i].input.source) == Ok);
             }
             AudioAcousticReport report;
-            AudioAcousticUpdate update{.controlUpdate = 1, .elapsedMilliseconds = 1, .listener = candidates[0].input.listener,
-                                       .budget = {.maximumValueAgeUpdates = 8}, .results = {}, .candidates = candidates};
-            for (const auto feature : {AudioAcousticFeature::Occlusion, AudioAcousticFeature::Obstruction,
-                                       AudioAcousticFeature::EnvironmentSend}) {
+            AudioAcousticUpdate update{.controlUpdate = 1,
+                                       .elapsedMilliseconds = 1,
+                                       .listener = candidates[0].input.listener,
+                                       .budget = {.maximumValueAgeUpdates = 8},
+                                       .results = {},
+                                       .candidates = candidates};
+            for (const auto feature :
+                 {AudioAcousticFeature::Occlusion, AudioAcousticFeature::Obstruction, AudioAcousticFeature::EnvironmentSend}) {
                 for (auto &candidate : candidates) {
                     candidate.input.controlUpdate = update.controlUpdate;
                     candidate.input.feature = feature;

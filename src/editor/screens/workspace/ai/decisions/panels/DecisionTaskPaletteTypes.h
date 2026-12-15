@@ -5,8 +5,8 @@
 #include "Horo/AI/AISceneModel.h"
 #include "Horo/AI/BehaviorTreeProperty.h"
 #include "Horo/AI/DecisionIdentityValues.h"
-#include "Horo/AI/DecisionPlanKind.h"
 #include "Horo/AI/DecisionNodeRole.h"
+#include "Horo/AI/DecisionPlanKind.h"
 #include "Horo/Assets/AssetId.h"
 
 #include <array>

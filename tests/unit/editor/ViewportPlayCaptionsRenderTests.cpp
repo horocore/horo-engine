@@ -122,8 +122,7 @@ TEST_CASE("Desktop Play wraps sound descriptions to the rounded caption safe are
     settings.user.emplace(SettingKey{"accessibility.captions.enabled"}, ConfigurationInputValue{true, {}});
     // Make every emitted vertex belong to the text. At 160 DIP, inward rounding leaves exactly 6714/64 DIP.
     settings.user.emplace(SettingKey{"accessibility.captions.background_opacity"}, ConfigurationInputValue{std::int64_t{0}, {}});
-    settings.user.emplace(SettingKey{"accessibility.captions.safe_area_margin_percent"},
-                          ConfigurationInputValue{std::int64_t{17211}, {}});
+    settings.user.emplace(SettingKey{"accessibility.captions.safe_area_margin_percent"}, ConfigurationInputValue{std::int64_t{17211}, {}});
     ConfigurationService configuration{std::move(schema), nullptr, settings};
     LocalizationService localization{Horo::Editor::LocaleTag{"en-US"}};
     const auto sound = LocalizedMessageRef::Create(UiMessageKey::Create("game.dialogue", "bell").Value(), "Bell rings").Value();

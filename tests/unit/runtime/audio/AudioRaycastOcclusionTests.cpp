@@ -99,7 +99,9 @@ namespace Horo::Audio {
             CHECK(room.control.QueryPhysics(room.wall) == Status::ProviderUnavailable);
             room.wall.open = true;
             Status wrongThread{};
-            std::thread render([&] { wrongThread = room.control.QueryPhysics(room.wall); });
+            std::thread render([&] {
+                wrongThread = room.control.QueryPhysics(room.wall);
+            });
             render.join();
             CHECK(wrongThread == Status::ModeMismatch);
             CHECK(room.wall.calls == 0);
@@ -152,8 +154,7 @@ namespace Horo::Audio {
             CHECK(room.Read().gain == 1);
         }
 
-        TEST_CASE("Occlusion holds through the configured value age and retargets from current gain",
-                  "[audio][acoustic][raycast]") {
+        TEST_CASE("Occlusion holds through the configured value age and retargets from current gain", "[audio][acoustic][raycast]") {
             Room room;
             std::array candidates{room.Source(1, 3)};
             room.Tick(1, candidates);
@@ -173,8 +174,7 @@ namespace Horo::Audio {
             CHECK(room.Read().remainingUpdates == 1);
         }
 
-        TEST_CASE("Skipped updates and repeated clear targets respect the shorter neutral recovery bound",
-                  "[audio][acoustic][raycast]") {
+        TEST_CASE("Skipped updates and repeated clear targets respect the shorter neutral recovery bound", "[audio][acoustic][raycast]") {
             Room room;
             std::array candidates{room.Source(1, 3)};
             room.Tick(1, candidates);
@@ -199,6 +199,20 @@ namespace Horo::Audio {
                 room.Tick(5);
                 CHECK(room.Read().gain == 1);
             }
+        }
+
+        TEST_CASE("Local clear paths need no query phase after the final nonzero segment retires", "[audio][acoustic][raycast]") {
+            Room room;
+            std::array candidates{room.Source(1, 0), room.Source(2, 4)};
+            room.Tick(1, candidates);
+            REQUIRE(room.control.RetireSource({owner, 2, 1}) == Status::Ok);
+            room.wall.open = false;
+            CHECK(room.control.QueryPhysics(room.wall) == Status::Ok);
+            CHECK(room.control.QueryPhysics(room.wall) == Status::QueryStale);
+            CHECK(room.wall.calls == 0);
+            room.Tick(2);
+            CHECK(room.Read().gain == 1);
+            CHECK(room.report.deadlineMisses == 0);
         }
 
         TEST_CASE("Coincident endpoints, retired sources and replaced listeners cannot leak occlusion across generations",

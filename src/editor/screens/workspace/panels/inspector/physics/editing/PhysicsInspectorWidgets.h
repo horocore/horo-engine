@@ -4,8 +4,8 @@
  * @brief Private shared-control adapters for bounded typed Physics drafts.
  */
 #include "Horo/Editor/EditorGuiContext.h"
-#include "editor/core/workspace/PhysicsInspectorChoices.h"
 #include "PhysicsInspectorDraft.h"
+#include "editor/core/workspace/PhysicsInspectorChoices.h"
 
 #include <cstdint>
 #include <span>

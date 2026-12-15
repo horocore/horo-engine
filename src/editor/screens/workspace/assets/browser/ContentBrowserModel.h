@@ -12,7 +12,7 @@
 namespace Horo::Assets {
     class AssetImporterCatalogSnapshot;
     class AssetRegistrySnapshot;
-}
+}  // namespace Horo::Assets
 
 namespace Horo::Editor {
     /**

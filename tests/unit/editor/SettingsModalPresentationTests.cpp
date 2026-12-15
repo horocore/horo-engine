@@ -78,22 +78,28 @@ namespace {
         bool CanConfigure() const noexcept override {
             return state == Status::Ready;
         }
+
         void Scan() noexcept override {
             state = Status::Scanning;
         }
+
         std::span<const Option> InputOptions() const noexcept override {
             return input;
         }
+
         std::span<const Option> OutputOptions() const noexcept override {
             ++outputReads;
             return output;
         }
+
         void StartListening(std::size_t, std::size_t, bool) noexcept override {
             state = Status::Starting;
         }
+
         void StopListening() noexcept override {
             state = Status::Stopping;
         }
+
         Status MonitorStatus() const noexcept override {
             return state;
         }

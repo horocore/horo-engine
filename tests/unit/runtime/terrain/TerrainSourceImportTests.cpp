@@ -189,8 +189,9 @@ namespace Horo::Terrain {
         const TerrainRasterDecodeInfo wrongSize{.format = TerrainRasterFormat::RawU16, .decodedBytes = 16};
         request.decoder = std::make_shared<InvalidProbeDecoder>(wrongSize);
         RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::InvalidBytes);
-        const TerrainRasterDecodeInfo wrongOrder{
-            .format = TerrainRasterFormat::RawU16, .decodedBytes = 8, .byteOrder = static_cast<TerrainByteOrder>(255)};
+        const TerrainRasterDecodeInfo wrongOrder{.format = TerrainRasterFormat::RawU16,
+                                                 .decodedBytes = 8,
+                                                 .byteOrder = static_cast<TerrainByteOrder>(255)};
         request.decoder = std::make_shared<InvalidProbeDecoder>(wrongOrder);
         RequireError(NormalizeTerrainSource(request, {}), TerrainSourceErrors::UnsupportedFormat);
         request.decoder = std::make_shared<ThrowingDecoder>();

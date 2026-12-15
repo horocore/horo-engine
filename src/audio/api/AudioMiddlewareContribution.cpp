@@ -23,20 +23,18 @@ namespace Horo::Audio::Internal {
             if (entries.empty() || entries.size() > MaximumMiddlewareLibraries)
                 return false;
             for (const auto &item : entries) {
-                if (!item.id.IsValid() || !item.version || item.content == MiddlewareDigest{} ||
-                    item.platform != source.profile.platform || item.architecture != source.profile.architecture ||
-                    std::ranges::count(entries, item.id, &MiddlewareLibrary::id) != 1)
+                if (!item.id.IsValid() || !item.version || item.content == MiddlewareDigest{} || item.platform != source.profile.platform ||
+                    item.architecture != source.profile.architecture || std::ranges::count(entries, item.id, &MiddlewareLibrary::id) != 1)
                     return false;
             }
             const auto adapter = std::ranges::find(entries, source.adapterLibrary, &MiddlewareLibrary::id);
             const auto runtime = std::ranges::find(entries, source.runtimeLibrary, &MiddlewareLibrary::id);
-            return adapter != entries.end() && adapter->version == source.profile.adapterVersion &&
-                   runtime != entries.end() && runtime->version == source.runtimeVersion;
+            return adapter != entries.end() && adapter->version == source.profile.adapterVersion && runtime != entries.end() &&
+                   runtime->version == source.runtimeVersion;
         }
 
         /** @brief Sort copies of validated bounded records without changing the host's discovery order. */
-        template <class T, class Key = std::identity>
-        std::vector<T> Sorted(const std::span<const T> rows, const Key key = {}) {
+        template <class T, class Key = std::identity> std::vector<T> Sorted(const std::span<const T> rows, const Key key = {}) {
             std::vector<T> ordered(rows.begin(), rows.end());
             std::ranges::sort(ordered, {}, key);
             return ordered;
@@ -102,7 +100,9 @@ namespace Horo::Audio::Internal {
                 Fixed(load.manifest);
                 Word(load.language.Value(), 8);
                 Word(load.banks.size());
-                for (const auto &bank : Sorted(load.banks, [](const auto &row) { return row.identity.id; })) {
+                for (const auto &bank : Sorted(load.banks, [](const auto &row) {
+                    return row.identity.id;
+                })) {
                     const auto &identity = bank.identity;
                     Fixed(identity.id.Asset().Bytes());
                     Word(static_cast<std::uint8_t>(identity.role), 1);
@@ -128,7 +128,9 @@ namespace Horo::Audio::Internal {
                     Word(item.virtualStart ? 1 : 0, 1);
                 }
                 Word(load.registry.parameters.size());
-                const auto key = [](const auto &row) { return std::pair{row.event, row.parameter}; };
+                const auto key = [](const auto &row) {
+                    return std::pair{row.event, row.parameter};
+                };
                 for (const auto &parameter : Sorted(load.registry.parameters, key)) {
                     Word(parameter.event.Value(), 8);
                     Word(parameter.parameter.Value(), 8);
@@ -141,8 +143,7 @@ namespace Horo::Audio::Internal {
     }  // namespace
 
     /** @copydoc BuildMiddlewareContribution */
-    MiddlewareContributionStatus BuildMiddlewareContribution(const MiddlewareContribution &source,
-                                                             MiddlewareContributionManifest &output) {
+    MiddlewareContributionStatus BuildMiddlewareContribution(const MiddlewareContribution &source, MiddlewareContributionManifest &output) {
         if (!Provenance(source))
             return Status::InvalidProvenance;
         if (!Libraries(source))
@@ -169,7 +170,7 @@ namespace Horo::Audio::Internal {
 
     /** @copydoc LoadMiddlewareContribution */
     MiddlewareBankStatus LoadMiddlewareContribution(AudioMiddlewareBanks &banks, const MiddlewareContributionManifest &locked,
-                                                   const MiddlewareContribution &discovered) {
+                                                    const MiddlewareContribution &discovered) {
         if (discovered.model != AudioMiddlewareModel::EventBridge || CheckMiddlewareContribution(locked, discovered) != Status::Ready)
             return MiddlewareBankStatus::Incompatible;
         return banks.Load(discovered.content);

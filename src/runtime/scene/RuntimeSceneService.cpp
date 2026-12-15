@@ -417,8 +417,8 @@ namespace Horo::Runtime {
 
     /** @copydoc RuntimeSceneService::CanQueueStructuralCommands */
     bool RuntimeSceneService::CanQueueStructuralCommands() const noexcept {
-        return !shutdown_ && active_.scene && !mutatingLifecycle_ && transition_ == TransitionKind::None &&
-               !structuralCommands_ && !preparation_;
+        return !shutdown_ && active_.scene && !mutatingLifecycle_ && transition_ == TransitionKind::None && !structuralCommands_ &&
+               !preparation_;
     }
 
     /** @copydoc RuntimeSceneService::QueueTrackedStructuralCommands */

@@ -297,10 +297,8 @@ namespace Horo::Character {
             const auto before = world.ControllerTransform(spawned.controller).Value();
             const auto yaw = Math::Quaternion::FromAxisAngle({0, 1, 0}, Math::Pi / 2.F);
             auto request = Movement(spawned.controller, 1, 1);
-            request.rootMotion = CharacterRootMotionIntent{{7, 11},
-                                                           {{2, 0, 0}, yaw},
-                                                           CharacterRootTranslation::Override,
-                                                           CharacterRootRotation::Override};
+            request.rootMotion =
+                CharacterRootMotionIntent{{7, 11}, {{2, 0, 0}, yaw}, CharacterRootTranslation::Override, CharacterRootRotation::Override};
             const CharacterRootMotionFeedback valid{request.rootMotion->source, {{1, 0, 0}, yaw}, {{0, 0, 1}, {0, 0, 0, -1}}};
             auto feedback = valid;
             auto &remaining = feedback.remaining;
@@ -760,8 +758,7 @@ namespace Horo::Character {
             CHECK(CharacterSceneFixedAccess::ReadRootMotion(world, attempt, spawned.controller).HasError());
         }
 
-        TEST_CASE("Character rechecks queued root motion after a Scene-only source advances",
-                  "[physics][character][root-motion]") {
+        TEST_CASE("Character rechecks queued root motion after a Scene-only source advances", "[physics][character][root-motion]") {
             using Detail::CharacterSceneFixedAccess;
             auto spawned = SpawnedActiveWorldWithController();
             auto &world = *spawned.world;

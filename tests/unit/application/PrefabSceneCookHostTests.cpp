@@ -314,7 +314,7 @@ TEST_CASE("Host cook publishes registered authored UI documents and tracks their
         REQUIRE(builder.RequireAsset(required).HasValue());
         REQUIRE(builder.RequireAsset({missing, required.expectedType, false}).HasValue());
         auto binding = Ui::UiLocalizedAssetReference::Create(required.expectedType, Ui::UiLocalizedAssetFallbackPolicy::UseNeutral,
-                                                              {{Ui::UiLocaleTag::Parse("fr").Value(), missing}}, required.asset);
+                                                             {{Ui::UiLocaleTag::Parse("fr").Value(), missing}}, required.asset);
         REQUIRE(binding.HasValue());
         REQUIRE(builder.AddLocalizedAsset(std::move(binding).Value()).HasValue());
         auto document = std::move(builder).Build();
@@ -830,7 +830,7 @@ TEST_CASE("Player release archives an admitted model and rejects revoked task de
 namespace {
     /** @brief Exercises chunk dependencies against the same immutable release receipt as the promotion check. */
     void CheckReleaseMountCompatibility(HostFixture &fixture, const Release::ReleaseCookedPayload &cooked,
-                                         const AssetCookGeneration &frozen, const AssetId dependency) {
+                                        const AssetCookGeneration &frozen, const AssetId dependency) {
         const auto prepare = [&](const AssetChunkPlan &plan) {
             return PreparePrefabReleaseContent(fixture.files, cooked, frozen.target, plan, fixture.request.runtimePrefabRoots);
         };
@@ -845,7 +845,9 @@ namespace {
                                        .dependencies = {resources.id},
                                        .requiredBaseManifest = cooked.bytesDigest};
         base.dependencies = {templates.id};
-        const auto plan = [&] { return AssetChunkPlan::Create(std::array{templates, resources, base}).Value(); };
+        const auto plan = [&] {
+            return AssetChunkPlan::Create(std::array{templates, resources, base}).Value();
+        };
         const std::array selection{templates.id, resources.id, base.id};
         const auto reject = [&] {
             const auto invalid = plan();
@@ -867,8 +869,8 @@ namespace {
         REQUIRE(ResolveAssetChunkMountOrder(compatible, selection, cooked.bytesDigest).HasValue());
     }
 
-    void CheckReleaseChunkDependencies(HostFixture &fixture, const Release::ReleaseCookedPayload &cooked,
-                                       const AssetCookGeneration &frozen, const AssetId dependency) {
+    void CheckReleaseChunkDependencies(HostFixture &fixture, const Release::ReleaseCookedPayload &cooked, const AssetCookGeneration &frozen,
+                                       const AssetId dependency) {
         const auto prepare = [&](const AssetChunkPlan &plan) {
             return PreparePrefabReleaseContent(fixture.files, cooked, frozen.target, plan, fixture.request.runtimePrefabRoots);
         };

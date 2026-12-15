@@ -21,7 +21,8 @@ namespace Horo::WorldCook {
         /** @brief Queries close to the center of one tile without reaching its neighbor. */
         [[nodiscard]] Result<Nav::NavigationProjectionResult> ProjectFloor(const Nav::NavigationWorldReadLease &lease, const float x) {
             const auto &active = lease.Descriptor();
-            const Nav::NavigationQueryRequirement requirement{Nav::NavigationQueryKind::NearestPoint, Nav::NavigationQualityLevel::Balanced,
+            const Nav::NavigationQueryRequirement requirement{Nav::NavigationQueryKind::NearestPoint,
+                                                              Nav::NavigationQualityLevel::Balanced,
                                                               {64, 1, 2}};
             return lease.Backend().ProjectPoint({active.world, active.topology, {x, 0, 2}, {1, 1, 1}, requirement}, lease.Cancellation());
         }
@@ -29,14 +30,15 @@ namespace Horo::WorldCook {
         /** @brief Uses the project's admitted filter to cross the rebuilt tile boundary. */
         void RequireRebuiltRoute(const Nav::NavigationWorldReadLease &lease, const Nav::NavigationFilterId filter) {
             const auto &active = lease.Descriptor();
-            const auto route = lease.Backend().FindPath(
-                {.world = active.world,
-                 .topology = active.topology,
-                 .start = {2, 0, 2},
-                 .destination = {12, 0, 2},
-                 .filter = filter,
-                 .requirement = {Nav::NavigationQueryKind::Path, Nav::NavigationQualityLevel::Balanced, {64, 16, 20}}},
-                lease.Cancellation());
+            const auto route = lease.Backend().FindPath({.world = active.world,
+                                                         .topology = active.topology,
+                                                         .start = {2, 0, 2},
+                                                         .destination = {12, 0, 2},
+                                                         .filter = filter,
+                                                         .requirement = {Nav::NavigationQueryKind::Path,
+                                                                         Nav::NavigationQualityLevel::Balanced,
+                                                                         {64, 16, 20}}},
+                                                        lease.Cancellation());
             REQUIRE(route.HasValue());
             CHECK(route.Value().status == Nav::NavigationPathStatus::Reachable);
         }
@@ -251,10 +253,11 @@ namespace Horo::WorldCook {
         project.Publish(decltype(project)::Input::Valid);
         auto &jobs = project.project.jobs;
         const auto projectScene = project.project.sceneId;
-        const auto factory = MakeEditorProjectSceneFactory(
-            jobs, {.cooked = SceneCookSelection{project.project.cooked.path, project.project.request.assets.target},
-                   .playNavigationScene = projectScene,
-                   .playNavigationRuntimeRebuild = true});
+        const auto factory =
+            MakeEditorProjectSceneFactory(jobs,
+                                          {.cooked = SceneCookSelection{project.project.cooked.path, project.project.request.assets.target},
+                                           .playNavigationScene = projectScene,
+                                           .playNavigationRuntimeRebuild = true});
         const auto definition = SceneSource::ConvertSceneSourceToRuntime({project.source.objects, project.source.prefabInstances},
                                                                          SceneCook::SceneDefinitionIdForAsset(projectScene), {1});
         REQUIRE(definition.HasValue());
@@ -265,15 +268,19 @@ namespace Horo::WorldCook {
         auto play = std::move(created).Value();
         REQUIRE(play->Scenes().Startup(cancellation).HasValue());
         REQUIRE(play->QueueInitialScene(definition.Value(), nullptr, cancellation).HasValue());
-        AwaitPlayBarrier([&] { return play->Scenes().ActiveScene().has_value(); },
-                         [&](std::uint64_t frame) { return play->CommitSceneChanges({.frameNumber = frame, .cancellation = cancellation}); });
+        AwaitPlayBarrier([&] {
+            return play->Scenes().ActiveScene().has_value();
+        }, [&](std::uint64_t frame) {
+            return play->CommitSceneChanges({.frameNumber = frame, .cancellation = cancellation});
+        });
 
         const auto id = play->Scenes().ActiveScene()->RuntimeId().value;
-        const Nav::NavigationWorldActivationDescriptor predecessor{Id<Nav::NavigationSceneRuntimeId>(id), Id<Nav::NavigationSceneGeneration>(id),
-                                                                   Id<Nav::NavigationWorldId>(id), Id<Nav::NavigationGeneration>(id)};
+        const Nav::NavigationWorldActivationDescriptor predecessor{Id<Nav::NavigationSceneRuntimeId>(id),
+                                                                   Id<Nav::NavigationSceneGeneration>(id), Id<Nav::NavigationWorldId>(id),
+                                                                   Id<Nav::NavigationGeneration>(id)};
         const ResidentNavigationFixture input{.surface = project.surface,
-                                             .scope = Nav::NavigationBakeScopeId::ForScene(projectScene.Bytes()).Value(),
-                                             .digest = project.tileDigest};
+                                              .scope = Nav::NavigationBakeScopeId::ForScene(projectScene.Bytes()).Value(),
+                                              .digest = project.tileDigest};
         const auto selection = MakeSelection(input, jobs);
         auto command = Command(input, *selection, predecessor);
         command.observe = [&observations, expected = command.expected] {
@@ -282,8 +289,11 @@ namespace Horo::WorldCook {
         };
         REQUIRE(QueueEditorPlayNavigationRebuild(*play, command).HasValue());
         CHECK(observations == 0);
-        AwaitPlayBarrier([&] { return observations >= 2 || InspectEditorPlayNavigationRebuildError(*play).has_value(); },
-                         [&](std::uint64_t frame) { return play->OnRuntimeSceneCutoff({.frameNumber = frame, .cancellation = cancellation}); });
+        AwaitPlayBarrier([&] {
+            return observations >= 2 || InspectEditorPlayNavigationRebuildError(*play).has_value();
+        }, [&](std::uint64_t frame) {
+            return play->OnRuntimeSceneCutoff({.frameNumber = frame, .cancellation = cancellation});
+        });
         CHECK_FALSE(InspectEditorPlayNavigationRebuildError(*play));
         CHECK(observations == 2);
         Nav::TestSupport::RequireError(QueueEditorPlayNavigationRebuild(*play, std::move(command)), Nav::NavigationErrors::StaleSnapshot);

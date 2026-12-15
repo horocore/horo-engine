@@ -13,7 +13,11 @@ namespace Horo::Editor {
     using ViewportInteractionIntent = std::variant<ViewportNavigationIntent, TransformGizmoIntent, ColliderViewportIntent>;
 
     /** @brief Distinguishes local collider cleanup from an object preview owned by the document. */
-    enum class ViewportInteractionCancellation { None, ColliderPreview, ObjectTransformPreview };
+    enum class ViewportInteractionCancellation {
+        None,
+        ColliderPreview,
+        ObjectTransformPreview
+    };
 
     /** @brief Frame-local inputs used to coordinate viewport pointer interactions. */
     struct ViewportInteractionDrawContext {

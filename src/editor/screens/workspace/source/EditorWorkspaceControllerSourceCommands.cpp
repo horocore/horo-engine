@@ -1,19 +1,19 @@
 #include "../EditorWorkspaceController.h"
-#include "editor/screens/workspace/gameplay/EditorWorkspaceGameplayToolingState.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../commands/EditorBuildCommandEndpoint.h"
 #include "../commands/EditorTestCommandEndpoint.h"
 #include "EditorSourcePresentation.h"
 #include "EditorSourceReviewCommands.h"
 #include "EditorWorkspaceSourceState.h"
-#include "SourceWorkspacePresentation.h"
 #include "Horo/Application/GameplayBuildService.h"
 #include "Horo/Application/GameplayTestService.h"
 #include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
+#include "SourceWorkspacePresentation.h"
 #include "editor/language/LanguageResult.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/gameplay/EditorWorkspaceGameplayToolingState.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 
 #include <algorithm>
 #include <limits>
@@ -85,8 +85,8 @@ namespace Horo::Editor {
     /** @copydoc EditorWorkspaceController::ReadSourceReviewStatus */
     Proposals::SourceTransactionStatus EditorWorkspaceController::ReadSourceReviewStatus() const {
         auto status = m_sourceState->transactions.Status();
-        if (!status.audit || status.feedback == Proposals::SourceTransactionFeedback::Preparing || !m_gameplayTooling->builds || !m_durableFiles ||
-            m_gameplayTooling->buildEnvironment.gameplaySdkPackage.empty())
+        if (!status.audit || status.feedback == Proposals::SourceTransactionFeedback::Preparing || !m_gameplayTooling->builds ||
+            !m_durableFiles || m_gameplayTooling->buildEnvironment.gameplaySdkPackage.empty())
             return status;
         if (status.disposition == Proposals::SourceReviewDisposition::Applied) {
             status.validation = Validation::SaveRequired;
@@ -146,7 +146,7 @@ namespace Horo::Editor {
         if (captured.HasError()) {
             validation =
                 SourceState::ValidationRun{.evidence = std::make_shared<const SavedSourceReview>(SavedSourceReview{.audit = audit}),
-                                                   .refused = Stale};
+                                           .refused = Stale};
             return;
         }
         auto evidence = std::make_shared<const SavedSourceReview>(std::move(captured).Value());
@@ -169,7 +169,8 @@ namespace Horo::Editor {
         const auto build = m_gameplayTooling->builds->Query(*run.build);
         if (!build || build->state != Application::GameplayBuildState::Succeeded)
             return;
-        if (const auto started = m_gameplayTooling->tests->StartForBuild({run.request, build->activeInputHash}, m_gameplayTooling->testEnvironment, stop);
+        if (const auto started =
+                m_gameplayTooling->tests->StartForBuild({run.request, build->activeInputHash}, m_gameplayTooling->testEnvironment, stop);
             started.HasValue()) {
             run.test = started.Value();
             run.refused = Unavailable;
@@ -207,25 +208,28 @@ namespace Horo::Editor {
             .project = std::move(project),
             .authorizationRevision = authorizationRevision,
             .owner = std::this_thread::get_id(),
-            .start = [this](const std::function<bool()> &stop) {
-                auto &state = *m_gameplayTooling;
-                if (state.playAfterBuild)
-                    return Result<EditorBuildCommandEndpoint::Id>::Failure(MakeError(BuildAwaitingPlay));
-                auto started = state.builds->StartIsolated(MakeGameplayBuildRequest(), stop);
-                if (started.HasValue()) {
-                    state.commandBuildSession = started.Value();
-                    state.workspaceBuildSession = started.Value();
-                }
-                return started;
-            },
-            .status = [this](const EditorBuildCommandEndpoint::Id id) {
-                const auto &state = *m_gameplayTooling;
-                return state.commandBuildSession == id ? state.builds->Query(id) : std::nullopt;
-            },
-            .cancel = [this](const EditorBuildCommandEndpoint::Id id) {
-                const auto &state = *m_gameplayTooling;
-                return state.commandBuildSession == id && state.builds->RequestCancel(id);
-            },
+            .start =
+                [this](const std::function<bool()> &stop) {
+            auto &state = *m_gameplayTooling;
+            if (state.playAfterBuild)
+                return Result<EditorBuildCommandEndpoint::Id>::Failure(MakeError(BuildAwaitingPlay));
+            auto started = state.builds->StartIsolated(MakeGameplayBuildRequest(), stop);
+            if (started.HasValue()) {
+                state.commandBuildSession = started.Value();
+                state.workspaceBuildSession = started.Value();
+            }
+            return started;
+        },
+            .status =
+                [this](const EditorBuildCommandEndpoint::Id id) {
+            const auto &state = *m_gameplayTooling;
+            return state.commandBuildSession == id ? state.builds->Query(id) : std::nullopt;
+        },
+            .cancel =
+                [this](const EditorBuildCommandEndpoint::Id id) {
+            const auto &state = *m_gameplayTooling;
+            return state.commandBuildSession == id && state.builds->RequestCancel(id);
+        },
         });
         return tooling.buildCommandEndpoint;
     }
@@ -294,8 +298,7 @@ namespace Horo::Editor {
     Result<void> EditorWorkspaceController::PresentSourceCommand(const SourceDocumentId &path,
                                                                  std::optional<Language::LanguageLocation> target,
                                                                  const std::function<bool()> &stop) {
-        auto shown =
-            PresentEditorSource(*m_sourceOpenService, *m_workspacePanelHost, path, std::move(target), m_sourceOpenNavigator, stop);
+        auto shown = PresentEditorSource(*m_sourceOpenService, *m_workspacePanelHost, path, std::move(target), m_sourceOpenNavigator, stop);
         if (shown.HasError())
             return Result<void>::Failure(shown.ErrorValue());
         m_viewModel->Source().focus = std::move(shown).Value();

@@ -40,8 +40,8 @@ namespace Horo::XR::OpenXRInternal {
             return Result<void>::Failure(MakeError(XRErrors::OperationInvalid));
         const auto &tracking = *bindingRequest.tracking;
         if (const auto warning = tracking.stageBoundaryWarningMeters;
-            warning && (!std::isfinite(*warning) || *warning < 0.0F ||
-                        (tracking.base != XRSpaceKind::Stage && !tracking.alternateReferenceAvailable)))
+            warning &&
+            (!std::isfinite(*warning) || *warning < 0.0F || (tracking.base != XRSpaceKind::Stage && !tracking.alternateReferenceAvailable)))
             return Result<void>::Failure(
                 MakeError(XRErrors::OperationInvalid, "Stage boundary advisory requires a finite clearance and Stage space."));
         if (tracking.worldFromBase) {

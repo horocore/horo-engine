@@ -19,7 +19,7 @@
 namespace Horo::Gameplay {
     struct BehaviorComponent;
     struct BehaviorDescriptor;
-}
+}  // namespace Horo::Gameplay
 
 namespace Horo::Editor {
     /** @brief Stable grouping independent of translated labels. */

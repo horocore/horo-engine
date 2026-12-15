@@ -97,9 +97,15 @@ namespace {
         CHECK(dialogue.triggers.empty());
 
         auto &draft = ai["npcDialogue"];
-        SECTION("endpoint URL is host-owned") { draft["endpoint"] = "https://example.invalid/"; }
-        SECTION("duplicate fields are rejected") { draft["fields"] = Json::array({2, 2}); }
-        SECTION("unknown protocol is rejected") { draft["version"] = 2; }
+        SECTION("endpoint URL is host-owned") {
+            draft["endpoint"] = "https://example.invalid/";
+        }
+        SECTION("duplicate fields are rejected") {
+            draft["fields"] = Json::array({2, 2});
+        }
+        SECTION("unknown protocol is rejected") {
+            draft["version"] = 2;
+        }
         SECTION("over-capacity field sets are rejected") {
             draft["fields"] = Json::array();
             for (std::size_t index = 0; index <= AI::NpcDialogueTurn::MaximumFacts; ++index)
@@ -108,7 +114,8 @@ namespace {
         CHECK(resolve().HasError());
     }
 
-    TEST_CASE("Project NPC dialogue binds distinct triggers to authored agents and fact tokens", "[unit][application][source-profile][ai]") {
+    TEST_CASE("Project NPC dialogue binds distinct triggers to authored agents and fact tokens",
+              "[unit][application][source-profile][ai]") {
         auto document = RegisteredSource();
         auto &ai = document["settings"]["ai"];
         ai = Json::parse(R"({"schemaVersion":1,"npcDialogue":{"provider":8,"destination":9,"version":1,"fields":[4,2],
@@ -131,10 +138,18 @@ namespace {
             CHECK(catalog.front().facts.front().value.Value() == 30);
             return;
         }
-        SECTION("duplicate trigger IDs fail") { triggers[0]["id"] = 5; }
-        SECTION("zero agent IDs fail") { triggers[1]["agent"] = 0; }
-        SECTION("duplicate fact fields fail") { triggers[1]["facts"][0]["field"] = 2; }
-        SECTION("free-form context fails") { triggers[1]["facts"][0]["value"] = "text"; }
+        SECTION("duplicate trigger IDs fail") {
+            triggers[0]["id"] = 5;
+        }
+        SECTION("zero agent IDs fail") {
+            triggers[1]["agent"] = 0;
+        }
+        SECTION("duplicate fact fields fail") {
+            triggers[1]["facts"][0]["field"] = 2;
+        }
+        SECTION("free-form context fails") {
+            triggers[1]["facts"][0]["value"] = "text";
+        }
         SECTION("oversized trigger catalogs fail") {
             while (triggers.size() <= ProjectNpcDialogueSettings::MaximumTriggers)
                 triggers.push_back({{"id", triggers.size() + 10}, {"agent", 7}, {"facts", Json::array()}});
@@ -178,15 +193,33 @@ namespace {
             CHECK(plan.captions.back().speaker->fallbackText == "Guide");
             return;
         }
-        SECTION("missing trigger is rejected") { presentation["trigger"] = 6; }
-        SECTION("missing fallback is rejected") { presentation["fallback"] = 8; }
-        SECTION("duplicate cues are rejected") { presentation["captions"][1]["id"] = 9; }
-        SECTION("zero budget is rejected") { presentation["workerMilliseconds"] = 0; }
-        SECTION("zero caption duration is rejected") { presentation["captions"][0]["durationTicks"] = 0; }
-        SECTION("speaker text is required") { speaker.erase("text"); }
-        SECTION("speaker text must be a string") { speaker["text"] = 7; }
-        SECTION("speaker owns only localization fields") { speaker["id"] = 7; }
-        SECTION("caption destinations do not belong to the local catalog") { presentation["captions"][0]["destination"] = "https://example.invalid/"; }
+        SECTION("missing trigger is rejected") {
+            presentation["trigger"] = 6;
+        }
+        SECTION("missing fallback is rejected") {
+            presentation["fallback"] = 8;
+        }
+        SECTION("duplicate cues are rejected") {
+            presentation["captions"][1]["id"] = 9;
+        }
+        SECTION("zero budget is rejected") {
+            presentation["workerMilliseconds"] = 0;
+        }
+        SECTION("zero caption duration is rejected") {
+            presentation["captions"][0]["durationTicks"] = 0;
+        }
+        SECTION("speaker text is required") {
+            speaker.erase("text");
+        }
+        SECTION("speaker text must be a string") {
+            speaker["text"] = 7;
+        }
+        SECTION("speaker owns only localization fields") {
+            speaker["id"] = 7;
+        }
+        SECTION("caption destinations do not belong to the local catalog") {
+            presentation["captions"][0]["destination"] = "https://example.invalid/";
+        }
         CHECK(resolve().HasError());
     }
 

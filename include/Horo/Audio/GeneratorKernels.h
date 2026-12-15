@@ -15,9 +15,9 @@
 namespace Horo::Audio {
     /** @brief Fixed requirements for one scalar instance. Scratch excludes the plan's output slot. */
     struct GeneratorKernelCost final {
-        std::size_t stateBytes{};             /**< Includes all instance state and padding. */
-        std::size_t scratchBytes{};           /**< Additional host scratch. */
-        std::uint32_t operationsPerSample{};  /**< Worst-case scalar work charge for a single step. */
+        std::size_t stateBytes{};            /**< Includes all instance state and padding. */
+        std::size_t scratchBytes{};          /**< Additional host scratch. */
+        std::uint32_t operationsPerSample{}; /**< Worst-case scalar work charge for a single step. */
     };
 
     /** @brief Analytic unit-amplitude shapes sampled at the current normalized phase. */
@@ -50,6 +50,7 @@ namespace Horo::Audio {
 
     private:
         double m_Phase{};
+        double m_PhaseError{};
     };
 
     /** @brief Explicitly seeded PCG RXS-M-XS 64/64 stream, with no global entropy. */
@@ -135,6 +136,7 @@ namespace Horo::Audio {
          * Empty or exhausted input returns silence until reset.
          */
         [[nodiscard]] float Next(std::span<const float> monoPCM, bool loop = false) noexcept;
+
         /** @brief Inspect playback completion. @return True after the final nonlooping frame or an empty read. */
         [[nodiscard]] bool Finished() const noexcept {
             return m_Finished;

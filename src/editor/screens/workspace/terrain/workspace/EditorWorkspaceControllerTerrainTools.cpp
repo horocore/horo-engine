@@ -1,9 +1,9 @@
 #include "../../EditorWorkspaceController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "../TerrainToolSelection.h"
+#include "../document/TerrainDocumentHost.h"
 #include "EditorPlayState.h"
 #include "Horo/Assets/AssetSourcePublication.h"
-#include "../document/TerrainDocumentHost.h"
-#include "../TerrainToolSelection.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 
 #include <algorithm>
 #include <limits>

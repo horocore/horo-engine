@@ -4,6 +4,7 @@
 #include "Horo/Audio/AudioDeviceTiming.h"
 #include "Horo/Audio/AudioErrors.h"
 #include "Horo/Audio/Internal/NullAudioBackend.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -213,13 +214,15 @@ namespace Horo::Editor {
             const auto kind = backend->Kind();
             const Audio::AudioDeviceEpoch epoch{device, 1, prepared.scope.epoch};
             auto *driver = backend.get();
-            Audio::Internal::AudioFrontendOutput
-                output{std::move(backend),
-                       {epoch,
-                        {device, {48'000, Audio::MakeAudioSpeakerLayout(Audio::AudioSpeakerPreset::Stereo)}, {}, {256, 256, 256},
-                         ratePolicy}},
-                       std::move(catalog),
-                       1};
+            Audio::Internal::AudioFrontendOutput output{std::move(backend),
+                                                        {epoch,
+                                                         {device,
+                                                          {48'000, Audio::MakeAudioSpeakerLayout(Audio::AudioSpeakerPreset::Stereo)},
+                                                          {},
+                                                          {256, 256, 256},
+                                                          ratePolicy}},
+                                                        std::move(catalog),
+                                                        1};
             auto frontend = Audio::Internal::AudioFrontendComposition::Create(prepared, output);
             if (frontend.HasError()) {
                 AudioPreviewHostDetail::RetireDetached(prepared);
@@ -309,7 +312,11 @@ namespace Horo::Editor {
 
     EditorAudioMonitorOutput::~EditorAudioMonitorOutput() {
         Close();
-        WaitForOutputRetirement([this] { return state_->driver != nullptr; }, [this] { return Pump(); });
+        WaitForOutputRetirement([this] {
+            return state_->driver != nullptr;
+        }, [this] {
+            return Pump();
+        });
     }
 
     /** @copydoc EditorAudioMonitorOutput::Discover */
@@ -344,9 +351,9 @@ namespace Horo::Editor {
 
     /** @copydoc EditorAudioMonitorOutput::Start */
     Result<Audio::AudioBusHandle> EditorAudioMonitorOutput::Start(const Audio::AudioDeviceId device,
-                                                                const std::shared_ptr<Audio::AudioStreamingService> &service,
-                                                                const Audio::AudioStreamHandle stream,
-                                                                std::shared_ptr<const void> hostLease) {
+                                                                  const std::shared_ptr<Audio::AudioStreamingService> &service,
+                                                                  const Audio::AudioStreamHandle stream,
+                                                                  std::shared_ptr<const void> hostLease) {
         using Output = Result<Audio::AudioBusHandle>;
         if (!state_->backend)
             return Output::Failure(MakeError(Audio::AudioErrors::RuntimeInactive));
@@ -559,7 +566,11 @@ namespace Horo::Editor {
         if (!state_->frontend)
             return;
         Stop(state_->snapshot.workspace);
-        WaitForOutputRetirement([this] { return static_cast<bool>(state_->frontend); }, [this] { return Pump(); });
+        WaitForOutputRetirement([this] {
+            return static_cast<bool>(state_->frontend);
+        }, [this] {
+            return Pump();
+        });
     }
 
     /** @copydoc IAudioComponentPreview::Start */

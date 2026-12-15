@@ -27,7 +27,7 @@
 namespace Horo {
     class JobSystem;
     class OperationStore;
-}
+}  // namespace Horo
 
 namespace Horo::Assets {
     namespace CookErrors {

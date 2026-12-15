@@ -64,11 +64,11 @@ typedef struct HoroAudioDSPTableV1 {
     uint32_t latencyFrames;
     uint32_t tailFrames;
     uint32_t maximumOperationsPerFrame;
-    uint32_t (HORO_AUDIO_DSP_CALL *prepare)(void *state, uint32_t stateBytes, uint32_t selectedFrames) HORO_AUDIO_DSP_NOEXCEPT;
-    uint32_t (HORO_AUDIO_DSP_CALL *process)(void *state, const HoroAudioDSPBlockV1 *block,
-                                            HoroAudioDSPResultV1 *result) HORO_AUDIO_DSP_NOEXCEPT;
-    void (HORO_AUDIO_DSP_CALL *reset)(void *state) HORO_AUDIO_DSP_NOEXCEPT;
-    void (HORO_AUDIO_DSP_CALL *destroy)(void *state) HORO_AUDIO_DSP_NOEXCEPT;
+    uint32_t(HORO_AUDIO_DSP_CALL *prepare)(void *state, uint32_t stateBytes, uint32_t selectedFrames) HORO_AUDIO_DSP_NOEXCEPT;
+    uint32_t(HORO_AUDIO_DSP_CALL *process)(void *state, const HoroAudioDSPBlockV1 *block,
+                                           HoroAudioDSPResultV1 *result) HORO_AUDIO_DSP_NOEXCEPT;
+    void(HORO_AUDIO_DSP_CALL *reset)(void *state) HORO_AUDIO_DSP_NOEXCEPT;
+    void(HORO_AUDIO_DSP_CALL *destroy)(void *state) HORO_AUDIO_DSP_NOEXCEPT;
 } HoroAudioDSPTableV1;
 
 #ifdef __cplusplus

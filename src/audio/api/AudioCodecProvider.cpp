@@ -45,7 +45,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioCodecProvider::Create */
     Result<AudioCodecProvider> AudioCodecProvider::Create(const AudioMediaFormatRegistry &registry,
-                                                         AudioCodecProviderDescriptor descriptor) {
+                                                          AudioCodecProviderDescriptor descriptor) {
         using Output = Result<AudioCodecProvider>;
         if (!descriptor.importer && !descriptor.runtime)
             return Output::Failure(MakeError(AudioErrors::ProviderUnavailable));

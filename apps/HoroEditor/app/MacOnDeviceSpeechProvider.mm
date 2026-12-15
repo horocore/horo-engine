@@ -1,7 +1,7 @@
 #include "MacOnDeviceSpeechProvider.h"
-#include "MacSpeechRecognitionState.h"
 
 #include "Horo/Security/SecureMemory.h"
+#include "MacSpeechRecognitionState.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <Speech/Speech.h>
@@ -103,12 +103,13 @@ namespace Horo::Editor {
             NSUInteger size{};
             NSRange remaining{};
             if (![text getBytes:output.data()
-                          maxLength:output.size()
-                         usedLength:&size
-                           encoding:NSUTF8StringEncoding
-                            options:0
-                              range:NSMakeRange(0, text.length)
-                     remainingRange:&remaining] || remaining.length != 0) {
+                         maxLength:output.size()
+                        usedLength:&size
+                          encoding:NSUTF8StringEncoding
+                           options:0
+                             range:NSMakeRange(0, text.length)
+                    remainingRange:&remaining] ||
+                remaining.length != 0) {
                 Security::SecureZero(std::as_writable_bytes(output));
                 return 0;
             }

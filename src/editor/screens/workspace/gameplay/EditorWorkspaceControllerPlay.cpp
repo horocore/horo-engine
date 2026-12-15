@@ -210,7 +210,8 @@ namespace Horo::Editor {
             LOG_ERROR("editor.play_session", "%s", m_viewModel->playError.c_str());
             return;
         }
-        if (HasNativeGameplaySources() && (m_gameplayTooling->builds == nullptr || !m_gameplayTooling->builds->IsUpToDate(MakeGameplayBuildRequest()))) {
+        if (HasNativeGameplaySources() &&
+            (m_gameplayTooling->builds == nullptr || !m_gameplayTooling->builds->IsUpToDate(MakeGameplayBuildRequest()))) {
             LOG_INFO("editor.play_session", "Native gameplay build required before play. Starting gameplay build...");
             StartGameplayBuild(true);
             return;
@@ -482,8 +483,8 @@ namespace Horo::Editor {
             targets.clear();
         }
         if (auto captured = m_playSession->ReadDecisionProblem(); captured && captured->scene == scene->RuntimeId() && captured->tick > 0 &&
-                                                                 captured->agent.IsValid() &&
-                                                                 (!problem || captured->tick > problem->tick)) {
+                                                                  captured->agent.IsValid() &&
+                                                                  (!problem || captured->tick > problem->tick)) {
             problem = std::move(captured);
             inspection.decisionGraphFocus.reset();
             inspection.decisionGraphUnavailable = false;
@@ -775,8 +776,7 @@ namespace Horo::Editor {
             instance.presentation.tintStrength =
                 std::ranges::find(selection.objects, viewportScene.instanceObjects[index]) != selection.objects.end() ? 0.65F : 0.0F;
             if (selection.primary == viewportScene.instanceObjects[index]) {
-                const Result<Math::Aabb> bounds =
-                    Math::TransformAabb(instance.localBounds, instance.localToWorld);
+                const Result<Math::Aabb> bounds = Math::TransformAabb(instance.localBounds, instance.localToWorld);
                 if (bounds.HasValue())
                     m_viewModel->primarySelectionWorldBounds = bounds.Value();
                 else

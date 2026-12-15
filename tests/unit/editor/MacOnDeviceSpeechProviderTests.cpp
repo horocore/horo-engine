@@ -76,7 +76,8 @@ namespace Horo::Editor {
         CHECK(state.Publish(true, false) == Ignore);
     }
 
-    TEST_CASE("Mac speech rechecks terminal callbacks before handing a converted result to the worker", "[agent][immersive][speech][macos]") {
+    TEST_CASE("Mac speech rechecks terminal callbacks before handing a converted result to the worker",
+              "[agent][immersive][speech][macos]") {
         using enum MacSpeechRecognitionState::Callback;
         using Delivery = MacSpeechRecognitionState::Delivery;
         MacSpeechRecognitionState state;

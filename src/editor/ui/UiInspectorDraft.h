@@ -3,11 +3,11 @@
 /** @file UiInspectorDraft.h
  * @brief Detached Runtime UI layout/style drafts; document and history remain host-owned.
  */
-#include "editor/ui/EditorNumberParsing.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/UiCanvasEditTypes.h"
 #include "Horo/Runtime/Ui/UiLayout.h"
 #include "Horo/Runtime/Ui/UiStyle.h"
+#include "editor/ui/EditorNumberParsing.h"
 
 #include <algorithm>
 #include <array>

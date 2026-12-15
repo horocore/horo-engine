@@ -1,13 +1,13 @@
 #include "NativePrefabCookComposition.h"
-#include "Horo/Assets/AssetRegistry.h"
 
 #include "HeadlessMeshCooker.h"
-#include "Horo/Foundation/Platform.h"
 #include "Horo/Application/DecisionAssetCookHost.h"
 #include "Horo/Application/PrefabSceneCookHost.h"
 #include "Horo/Application/ProjectAiSettings.h"
 #include "Horo/Application/ProjectAssetRegistrySource.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/Platform.h"
 #include "Horo/Platform/NativeProjectIoOwners.h"
 #include "Horo/Platform/SecureRandom.h"
 

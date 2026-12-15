@@ -38,8 +38,7 @@ namespace Horo::Audio {
         }
 
         /** @brief Decide contributions by role after the destination preset has been proven. */
-        double Weight(const Role source, const Role destination, const bool monoInput,
-                      const std::size_t destinationCount) noexcept {
+        double Weight(const Role source, const Role destination, const bool monoInput, const std::size_t destinationCount) noexcept {
             using enum AudioSpeakerRole;
             if (destinationCount == 1 && !monoInput)
                 return (StereoWeight(source, FrontLeft) + StereoWeight(source, FrontRight)) * 0.5;
@@ -47,8 +46,8 @@ namespace Horo::Audio {
                 return 1.0;
             if (destinationCount == 2)
                 return StereoWeight(source, destination);
-            if (destinationCount == 6 && ((source == BackLeft && destination == SideLeft) ||
-                                          (source == BackRight && destination == SideRight)))
+            if (destinationCount == 6 &&
+                ((source == BackLeft && destination == SideLeft) || (source == BackRight && destination == SideRight)))
                 return Fold;
             return 0.0;
         }
@@ -77,7 +76,7 @@ namespace Horo::Audio {
 
     /** @copydoc SpeakerLayoutConverter::Create */
     Result<SpeakerLayoutConverter> SpeakerLayoutConverter::Create(const AudioProcessingFormat &source,
-                                                                 const AudioProcessingFormat &destination) {
+                                                                  const AudioProcessingFormat &destination) {
         if (source.sampleRate != destination.sampleRate || !Supported(source) || !Supported(destination))
             return Result<SpeakerLayoutConverter>::Failure(MakeError(AudioErrors::DeviceFormatUnsupported));
         return Result<SpeakerLayoutConverter>::Success(SpeakerLayoutConverter(source, destination));
@@ -95,8 +94,8 @@ namespace Horo::Audio {
         for (std::size_t out = 0; out < outputs.size(); ++out) {
             auto &row = m_Rows[out];
             for (std::size_t in = 0; in < inputs.size(); ++in)
-                row[in] = Weight(std::get<Role>(inputs[m_SourcePlanes[in]]), std::get<Role>(outputs[out]), inputs.size() == 1,
-                                 outputs.size());
+                row[in] =
+                    Weight(std::get<Role>(inputs[m_SourcePlanes[in]]), std::get<Role>(outputs[out]), inputs.size() == 1, outputs.size());
             const double sum = std::accumulate(row.begin(), row.end(), 0.0);
             if (sum > 1.0)
                 for (double &weight : row)
@@ -106,7 +105,7 @@ namespace Horo::Audio {
 
     /** @copydoc SpeakerLayoutConverter::Process */
     SpeakerLayoutConversionResult SpeakerLayoutConverter::Process(const AudioPlanarBlockView &input,
-                                                                   AudioPlanarBlockView &output) const noexcept {
+                                                                  AudioPlanarBlockView &output) const noexcept {
         if (!ValidateAudioPlanarBlock(input, m_Source) || !ValidateAudioPlanarBlock(output, m_Destination) ||
             input.validFrames > output.capacityFrames || Overlaps(input, output))
             return {};

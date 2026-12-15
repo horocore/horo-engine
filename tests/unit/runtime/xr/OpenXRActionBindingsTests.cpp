@@ -288,8 +288,8 @@ namespace {
         const auto profiles = fixture.owner.Profiles(session);
         REQUIRE(profiles.HasValue());
         REQUIRE(profiles.Value()[0].profile == vibration.profile);
-        const auto plan = ResolveXRActionBindings({1, fixture.actions, fixture.suggestions, {}, {1}, fixture.registered},
-                                                  fixture.controls, profiles.Value());
+        const auto plan = ResolveXRActionBindings({1, fixture.actions, fixture.suggestions, {}, {1}, fixture.registered}, fixture.controls,
+                                                  profiles.Value());
         REQUIRE(plan.HasValue());
         REQUIRE(plan.Value().bindings.size() == 1);
         CHECK_FALSE(plan.Value().bindings[0].fallback);

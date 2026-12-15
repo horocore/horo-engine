@@ -2,8 +2,8 @@
 /** @file OpenXRApplicationNativeTestSupport.h
  * @brief Scripted graphics-port facts for OpenXR binding and application lifecycle tests.
  */
-#include "VulkanEditorGraphicsBridge.h"
 #include "OpenXRNativeTestSupport.h"
+#include "VulkanEditorGraphicsBridge.h"
 
 namespace Horo::Tests::OpenXRApplication {
     namespace Native = Horo::XR::OpenXRInternal;

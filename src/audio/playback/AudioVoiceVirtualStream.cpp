@@ -132,7 +132,7 @@ namespace Horo::Audio {
     AudioVoiceMixRenderResult AudioVoiceRenderRuntime::State::FinishVirtualStream() noexcept {
         (void)registry->TryTransition(voice, AudioVoiceState::Finished);
         stream->SuspendFills(true);
-        streamPlayback.terminalReported = true;
+        callback.terminalReported = true;
         return {.terminal = true};
     }
 
@@ -154,6 +154,9 @@ namespace Horo::Audio {
         if (const auto *error = registry->TryTransition(voice, AudioVoiceState::Playing))
             return {.error = error};
         callback.streamState = AudioVoiceState::Playing;
+        // Worker seeks and discarded ring frames cover only whole source frames. Virtual time can
+        // advance during preparation, so restore the current subframe only at the physical handoff.
+        spatial->RestoreStreamPhase(streamPlayback.ratePhase, streamPlayback.cursor.fraction, streamPlayback.exactRate);
         streamPlayback.virtualMode = false;
         streamPlayback.realizing = false;
         return RenderStream(frames);
@@ -182,8 +185,8 @@ namespace Horo::Audio {
         if (const auto *error = registry->CheckState(voice, callback.streamState))
             return {.error = error};
         if (IsTerminalAudioVoiceState(callback.streamState)) {
-            const bool first = !streamPlayback.terminalReported;
-            streamPlayback.terminalReported = true;
+            const bool first = !callback.terminalReported;
+            callback.terminalReported = true;
             return {.terminal = first};
         }
         // Paused voices and buffered playback can skip ring reads, so observe stop before dispatch.
@@ -204,7 +207,7 @@ namespace Horo::Audio {
         callback.streamState = AudioVoiceState::Cancelled;
         callback.buffered = 0;
         callback.sourceEnded = true;
-        streamPlayback.terminalReported = true;
+        callback.terminalReported = true;
         for (auto &plane : scratch.output)
             std::fill_n(plane.samples.begin(), frames, 0.0F);
         return {.terminal = true};
@@ -221,8 +224,7 @@ namespace Horo::Audio {
         std::uint32_t visit{};
         while (visit < 66 && produced < frames) {
             ++visit;
-            if (ReadStreamBlock({rawPointers.data(), conversion.channels}))
-                return {.terminal = true};
+            // Drain retained interpolation history before asking the stream to enforce its underrun policy.
             const auto progress = ConvertStreamBlock(frames, produced);
             if (progress.status == InvalidBuffer || progress.status == InvalidState)
                 return {.error = &AudioErrors::ResamplerInvalid};
@@ -230,11 +232,15 @@ namespace Horo::Audio {
             if (progress.status == Complete) {
                 (void)registry->TryTransition(voice, AudioVoiceState::Finished);
                 callback.streamState = AudioVoiceState::Finished;
-                streamPlayback.terminalReported = true;
+                callback.terminalReported = true;
                 return {.terminal = true};
             }
-            if (progress.produced == 0 && progress.consumed == 0)
-                break;  // Silence is already prepared; starvation never waits for a fill job.
+            if (produced < frames && progress.status == InputNeeded) {
+                if (ReadStreamBlock({rawPointers.data(), conversion.channels}))
+                    return {.terminal = true};
+                if (callback.buffered == 0 && !callback.sourceEnded)
+                    break;  // Silence is already prepared; starvation never waits for a fill job.
+            }
         }
         return {};
     }
@@ -243,14 +249,16 @@ namespace Horo::Audio {
     bool AudioVoiceRenderRuntime::State::ReadStreamBlock(const std::span<AudioSample *const> rawPointers) noexcept {
         if (callback.buffered != 0 || callback.sourceEnded)
             return false;
-        const auto read = stream->Render(rawPointers, descriptor.maximumFrames);
+        // Prefetch only published frames. An empty ring owes the converter one input frame, not the scratch capacity.
+        const auto requested = std::clamp(stream->AvailableFrames(), 1U, descriptor.maximumFrames);
+        const auto read = stream->Render(rawPointers, requested);
         callback.buffered = read.availableFrames;
         callback.sourceEnded = read.ended || read.stopped;
         if (!read.stopped)
             return false;
         (void)registry->TryCancel(voice);
         callback.streamState = AudioVoiceState::Cancelled;
-        streamPlayback.terminalReported = true;
+        callback.terminalReported = true;
         return true;
     }
 

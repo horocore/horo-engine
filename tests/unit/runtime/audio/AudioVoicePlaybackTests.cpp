@@ -60,7 +60,9 @@ namespace Horo::Audio {
             const auto stopped = voice.Render(samples.Destination(4));
             REQUIRE(stopped.terminal);
             CHECK(stopped.sanitizedSamples == 0);
-            CHECK(std::ranges::all_of(std::span(samples.output).first(4), [](float value) { return value == 0.0F; }));
+            CHECK(std::ranges::all_of(std::span(samples.output).first(4), [](float value) {
+                return value == 0.0F;
+            }));
             CHECK_FALSE(voice.Render(samples.Destination(1)).terminal);
         }
 
@@ -353,6 +355,37 @@ namespace Horo::Audio {
             CHECK(rendered.terminal);
             CHECK(rendered.produced == 0);
             CHECK(std::bit_cast<std::uint32_t>(samples.output[0]) == 0);
+        }
+
+        TEST_CASE("A retired virtual voice clears only the requested output after slot reuse", "[audio][voice_playback][virtualization]") {
+            auto registry = Registry(1);
+            Samples samples;
+            auto retired = Playback(registry, samples);
+            Control(retired, StartVirtual);
+            REQUIRE(retired.Render(samples.Destination(3)).error == nullptr);
+            Control(retired, Cancel);
+            REQUIRE(retired.Render(samples.Destination(1)).terminal);
+            REQUIRE(registry.Release(retired.Voice()).HasValue());
+
+            auto live = Playback(registry, samples);
+            REQUIRE(live.Voice().slot == retired.Voice().slot);
+            REQUIRE(live.Voice().generation != retired.Voice().generation);
+            Control(live, Start);
+            REQUIRE(live.Render(samples.Destination(8)).produced == 8);
+            REQUIRE(samples.output[0] > 0.0F);
+            const auto allocations = Horo::Tests::AllocationProbe::Count();
+            const auto stale = retired.Render(samples.Destination(7));
+            const auto after = Horo::Tests::AllocationProbe::Count();
+            CHECK(after == allocations);
+            CHECK(stale.error == &AudioErrors::HandleStale);
+            CHECK(stale.produced == 0);
+            CHECK_FALSE(stale.terminal);
+            for (const auto sample : std::span{samples.output}.first(7))
+                CHECK(std::bit_cast<std::uint32_t>(sample) == 0);
+            CHECK(samples.output[7] == 1.0F);
+            CHECK(retired.Cursor().frame == 3);
+            CHECK(live.Cursor().frame == 8);
+            CHECK(registry.State(live.Voice()).Value() == AudioVoiceState::Playing);
         }
 
         TEST_CASE("Malformed output and preparation failure do not consume PCM or registry slots", "[audio][voice_playback]") {

@@ -31,7 +31,8 @@ namespace Horo::Audio {
                 const auto &query = report.control.queries[0].query;
                 return {{query.id, query.provider, query.providerGeneration, query.input.source, query.input.listener,
                          AudioAcousticFeature::Occlusion, AudioAcousticResultState::Value, 0.625F},
-                        AudioAcousticPathState::Ready, {{Front, Left}, 2}};
+                        AudioAcousticPathState::Ready,
+                        {{Front, Left}, 2}};
             }
 
             void Tick(std::span<const AudioAcousticPathResult> results = {}) {
@@ -53,17 +54,54 @@ namespace Horo::Audio {
         paths.count = MaximumAudioAcousticPaths;
         REQUIRE(ValidateAudioAcousticPathSet(paths));
         auto &last = paths.paths.back();
-        SECTION("Count") { ++paths.count; }
-        SECTION("Negative delay") { last.delaySeconds = -0.01F; }
-        SECTION("Excessive delay") { last.delaySeconds += 0.01F; }
-        SECTION("Nonfinite delay") { last.delaySeconds = NotFinite; }
-        SECTION("Negative gain") { last.gains[0] = -0.01F; }
-        SECTION("Nonfinite gain") { last.gains[1] = NotFinite; }
-        SECTION("Amplification") { last.gains[2] = 1.01F; }
-        SECTION("Nonfinite direction") { last.direction.y = std::numeric_limits<float>::infinity(); }
-        SECTION("Zero direction") { last.direction = {}; }
-        SECTION("Unnormalized direction") { last.direction.z = -1; }
+        SECTION("Count") {
+            ++paths.count;
+        }
+        SECTION("Negative delay") {
+            last.delaySeconds = -0.01F;
+        }
+        SECTION("Excessive delay") {
+            last.delaySeconds += 0.01F;
+        }
+        SECTION("Nonfinite delay") {
+            last.delaySeconds = NotFinite;
+        }
+        SECTION("Negative gain") {
+            last.gains[0] = -0.01F;
+        }
+        SECTION("Nonfinite gain") {
+            last.gains[1] = NotFinite;
+        }
+        SECTION("Amplification") {
+            last.gains[2] = 1.01F;
+        }
+        SECTION("Nonfinite direction") {
+            last.direction.y = std::numeric_limits<float>::infinity();
+        }
+        SECTION("Zero direction") {
+            last.direction = {};
+        }
+        SECTION("Unnormalized direction") {
+            last.direction.z = -1;
+        }
         CHECK_FALSE(ValidateAudioAcousticPathSet(paths));
+    }
+
+    TEST_CASE("Direction tolerance keeps valid paths on both sides of unit length", "[audio][acoustic][paths]") {
+        PathFixture f;
+        auto response = f.Issue();
+        auto &direction = response.arrivals.paths[1].direction;
+        SECTION("Just inside the upper bound") {
+            direction = {1.0F, 0.009999F, 0.0F};
+        }
+        SECTION("Just inside the lower bound") {
+            direction = {0.6F, 0.7999375F, 0.0F};
+        }
+        f.Tick({&response, 1});
+        REQUIRE(f.report.control.results[0].status == Ok);
+        REQUIRE(f.report.results[0].status == Ok);
+        CHECK(f.report.results[0].arrivals.count == 2);
+        CHECK(f.report.results[0].arrivals.paths[1].direction == direction);
     }
 
     TEST_CASE("Paths share the AUD-006 cadence, smoothing and value deadline", "[audio][acoustic][paths]") {
@@ -103,9 +141,21 @@ namespace Horo::Audio {
             response.arrivals = {};
             expected = ProviderFailed;
         }
-        SECTION("Contradictory status") { response.state = AudioAcousticPathState::Unavailable; }
-        SECTION("Unknown status") { response.state = static_cast<AudioAcousticPathState>(99); }
-        SECTION("Invalid second arrival") { response.arrivals.paths[1].gains[2] = NotFinite; }
+        SECTION("Contradictory status") {
+            response.state = AudioAcousticPathState::Unavailable;
+        }
+        SECTION("Unknown status") {
+            response.state = static_cast<AudioAcousticPathState>(99);
+        }
+        SECTION("Invalid second arrival") {
+            response.arrivals.paths[1].gains[2] = NotFinite;
+        }
+        SECTION("Direction just outside the upper bound") {
+            response.arrivals.paths[1].direction = {1.0F, 0.010001F, 0.0F};
+        }
+        SECTION("Direction just outside the lower bound") {
+            response.arrivals.paths[1].direction = {0.6F, 0.7999374F, 0.0F};
+        }
         SECTION("Disabled") {
             f.update.quality.maximumPaths = 0;
             expected = BudgetExceeded;
@@ -142,8 +192,12 @@ namespace Horo::Audio {
             ++f.update.controlUpdate;
             expected = QueryStale;
         }
-        SECTION("Changed listener") { ++response.occlusion.listener.generation; }
-        SECTION("Invalid basic occlusion") { response.occlusion.value = NotFinite; }
+        SECTION("Changed listener") {
+            ++response.occlusion.listener.generation;
+        }
+        SECTION("Invalid basic occlusion") {
+            response.occlusion.value = NotFinite;
+        }
         SECTION("Cancelled") {
             response.occlusion.state = AudioAcousticResultState::Cancelled;
             response.occlusion.value = 0;
@@ -201,8 +255,12 @@ namespace Horo::Audio {
             bad.results = oversized;
             expected = InvalidQuery;
         }
-        SECTION("Excessive path limit") { ++bad.quality.maximumPaths; }
-        SECTION("Invalid delay limit") { bad.quality.maximumDelaySeconds = NotFinite; }
+        SECTION("Excessive path limit") {
+            ++bad.quality.maximumPaths;
+        }
+        SECTION("Invalid delay limit") {
+            bad.quality.maximumDelaySeconds = NotFinite;
+        }
         SECTION("Wrong feature") {
             oversized[0].occlusion.feature = AudioAcousticFeature::EnvironmentSend;
             bad.results = {oversized.data(), 1};

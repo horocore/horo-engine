@@ -8,6 +8,7 @@
 
 namespace Horo::Editor {
     class ILocalizationService;
+
     namespace Theme {
         struct Fonts;
     }

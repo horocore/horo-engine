@@ -2,10 +2,10 @@
 #include "Horo/Editor/DefaultWorkspacePanels.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Editor/WorkspacePanelRegistry.h"
 #include "editor/renderer/EditorViewportSurface.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "helpers/editor_ui/HeadlessEditorGuiFixture.h"
 

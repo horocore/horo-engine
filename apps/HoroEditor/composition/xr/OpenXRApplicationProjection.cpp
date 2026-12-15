@@ -301,8 +301,8 @@ namespace Horo::Application::Internal {
         display.viewCount = system.primaryViewCount;
         std::ranges::transform(std::span{system.primaryViews}.first(display.viewCount), display.viewExtents.begin(),
                                [](const XrViewConfigurationView &view) {
-                                   return Display::ViewExtent{view.recommendedImageRectWidth, view.recommendedImageRectHeight};
-                               });
+            return Display::ViewExtent{view.recommendedImageRectWidth, view.recommendedImageRectHeight};
+        });
         return Outcome::Success(display);
     }
 

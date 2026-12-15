@@ -1,7 +1,6 @@
-#include "Horo/Editor/NavigationViewportGeometry.h"
-
 #include "Horo/Application/NavigationSceneBakeSource.h"
 #include "Horo/Editor/NavigationOverlayFilter.h"
+#include "Horo/Editor/NavigationViewportGeometry.h"
 #include "Horo/Navigation/NavigationErrors.h"
 #include "Horo/Navigation/NavigationTileArtifact.h"
 

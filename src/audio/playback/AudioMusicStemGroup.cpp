@@ -173,8 +173,8 @@ namespace Horo::Audio {
 
     /** @copydoc AudioMusicStemGroup::Create */
     Result<AudioMusicStemGroup> AudioMusicStemGroup::Create(std::shared_ptr<AudioStreamingService> service,
-                                                           const AudioMusicTimeline &timeline,
-                                                           const std::span<const AudioMusicStem> stems) {
+                                                            const AudioMusicTimeline &timeline,
+                                                            const std::span<const AudioMusicStem> stems) {
         using Output = Result<AudioMusicStemGroup>;
         if (!service || !timeline.IsValid() || stems.empty() || stems.size() > MaximumAudioMusicStems)
             return Output::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
@@ -192,6 +192,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioMusicStemGroup::AudioMusicStemGroup */
     AudioMusicStemGroup::AudioMusicStemGroup(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {}
+
     /** @copydoc AudioMusicStemGroup::AudioMusicStemGroup */
     AudioMusicStemGroup::AudioMusicStemGroup(AudioMusicStemGroup &&other) noexcept = default;
     /** @copydoc AudioMusicStemGroup::~AudioMusicStemGroup */
@@ -199,7 +200,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioMusicStemGroup::Apply */
     AudioMusicPlaybackStatus AudioMusicStemGroup::Apply(const AudioMusicTimeline &timeline, const AudioMusicOperation operation,
-                                                       const std::uint32_t phase) noexcept {
+                                                        const std::uint32_t phase) noexcept {
         if (!state_ || timeline != state_->timeline)
             return Status::Stale;
         using enum AudioMusicOperation;
@@ -229,7 +230,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioMusicStemGroup::SetStem */
     AudioMusicPlaybackStatus AudioMusicStemGroup::SetStem(const AudioMusicTimeline &timeline, const AudioStreamHandle stream,
-                                                         const float gain, const bool virtualized) noexcept {
+                                                          const float gain, const bool virtualized) noexcept {
         if (!state_ || timeline != state_->timeline)
             return Status::Stale;
         if (state_->playback >= Playback::Finished || !ValidGain(gain))
@@ -273,6 +274,10 @@ namespace Horo::Audio {
         const bool terminal = state.playback >= Playback::Finished && !state.reported;
         state.reported = state.reported || terminal;
         return {{ViewAudioChannelLayout(state.stereo), state.timeline.sampleRate, state.planes, frames, frames},
-                status, state.playback, {0, state.cursor}, produced, terminal};
+                status,
+                state.playback,
+                {0, state.cursor},
+                produced,
+                terminal};
     }
 }  // namespace Horo::Audio

@@ -1612,6 +1612,9 @@ def write_case_regex(path, cases):
 
 # Pin the behaviors in the qualification matrix, while including newly discovered tests in each suite.
 XR_INPUT_EVIDENCE = {
+    "atomic action cutoff": "HoroXRActionBindingTests::An out-of-plan XR action cannot publish an earlier valid action in the same cutoff",
+    "player isolation": "HoroXRActionBindingTests::Assigned XR actions remain with the exact host player and context through replacement",
+    "cancelled binding": "HoroXRActionBindingTests::XR cancelled preparation releases exactly one registration after a real neutral commit",
     "binding conflicts": "HoroXRActionBindingTests::XR duplicate overrides and shared controls within one context are conflicts",
     "independent disconnect": "HoroXRActionBindingTests::XR loss withdraws only unavailable presses in a shared projection",
     "hand loss": "HoroXRRuntimeTests::Fake tracking focus loss cutoff errors and session loss revoke stale hand evidence",
@@ -1648,6 +1651,39 @@ XR_FOUNDATION_EVIDENCE = {
     "restart": "HoroXRRuntimeTests::XR native Ready restarts the same retained owner across two complete cycles",
     "shutdown reentry": "HoroXRRuntimeTests::XR resource callbacks cannot replace or resurrect the publishing lifecycle",
     "controller identity": XR_INPUT_EVIDENCE["controller identity"],
+}
+
+
+XR_MIXED_REALITY_EVIDENCE = {
+    "plane scope": "HoroXRCoreTests::XR plane snapshot enforces cadence age and exact World scope",
+    "plane revocation": "HoroXRCoreTests::XR plane publication rejects entire invalid batches and revoked grants",
+    "hit bounds": "HoroXRCoreTests::XR environment queries preserve finite plane bounds and deterministic source provenance",
+    "anchor localization": "HoroXRRuntimeTests::XR spatial anchor publication exposes only fresh current localization",
+    "anchor capacity": "HoroXRRuntimeTests::XR spatial anchors reject unsupported, malformed, full and stale operations atomically",
+    "anchor replacement": "HoroXRRuntimeTests::XR spatial anchor replacement and revocation reject delayed scope and observation work",
+    "anchor shutdown": "HoroXRRuntimeTests::XR canonical focus, idle, runtime replacement and shutdown fence live anchors",
+    "light conversion": "HoroXRApiTests::XR light projection converts explicit working RGB and smooths only fresh retained channels",
+    "light revocation": "HoroXRApiTests::XR light projection withdraws stale observations and fences replaced grants",
+    "passthrough refusal": "HoroXRRuntimeTests::XR malformed, excessive and post-one requests publish no plan",
+    "anchor persistence": "HoroXRAnchorPersistenceTests::XR durable anchor records restore through canonical Save with only an opaque protected lookup",
+    "persistence revocation": "HoroXRAnchorPersistenceTests::XR anchor restore fails closed for absent providers, revocation and shutdown",
+    "provider replacement": "HoroXRAnchorPersistenceTests::XR anchor persistence cannot follow a provider slot replaced during lookup",
+}
+
+
+XR_RENDERING_EVIDENCE = {
+    "frame transaction": "HoroXRRuntimeTests::XR frame contract completes a bounded predicted rendering transaction",
+    "unsupported projection": "HoroXRRuntimeTests::XR negotiation rejects each missing required projection feature with exact evidence",
+    "quad admission": "HoroXRRuntimeTests::XR foveated inset projection admits exactly four views without stereo fallback",
+    "quad routing": "HoroXRApiTests::Quad extraction keeps all projections and requires exact layer routing for instancing",
+    "quad order": "HoroXRApiTests::Quad views require one peripheral and one inset per eye in runtime order",
+    "image roles": "HoroXRApiTests::XR external targets preserve typed format usage extent and color depth roles",
+    "image reuse": "HoroXRApiTests::XR view plans rebind an image only after release and reacquisition",
+    "image loss": "HoroXRRuntimeTests::XR loss between image releases fences late completion until quiescent recovery",
+    "release debt": "HoroXRRuntimeTests::XR frame image and submission failures retain release obligations",
+    "empty frame": "HoroXRRuntimeTests::XR should-render false still begins and ends with zero layers and no image work",
+    "recovery": "HoroXRRuntimeTests::Fake XR recovers from an end failure after view loss already aborted rendering",
+    "reprojection fallback": "HoroXRRuntimeTests::XR project space-warp requests resolve to ordinary projection without provider evidence",
 }
 
 
@@ -5554,6 +5590,8 @@ TOOL_COMMANDS = {
     "pr-annotations": pr_main,
     "qualify-xr-input": partial(xr_headless_main, "input", XR_INPUT_EVIDENCE),
     "qualify-xr-foundation": partial(xr_headless_main, "foundation", XR_FOUNDATION_EVIDENCE),
+    "qualify-xr-mixed-reality": partial(xr_headless_main, "mixed-reality", XR_MIXED_REALITY_EVIDENCE),
+    "qualify-xr-rendering": partial(xr_headless_main, "rendering", XR_RENDERING_EVIDENCE),
     "qualify-scene": scene_main,
     "qualify-character": character_main,
     "qualify-extension": extension_main,

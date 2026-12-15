@@ -1,5 +1,5 @@
-#include "Horo/Editor/DefaultWorkspacePanels.h"
 #include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Editor/DefaultWorkspacePanels.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorSettingsService.h"
@@ -17,7 +17,6 @@
 #include "assets/browser/ContentBrowserModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
@@ -26,6 +25,7 @@
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserWorkspaceCommand.h"
 #include "editor/screens/workspace/panels/global_dock/panes/platform/PlatformDiagnosticsPane.h"
 #include "editor/screens/workspace/panels/world_composition/WorldCompositionTab.h"
+#include "editor/screens/workspace/world/WorldWorkspacePresentation.h"
 #include "runtime/assets/importer/builtin/obj_mesh/ObjMeshImporter.h"
 
 #include <array>

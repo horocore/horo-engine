@@ -169,8 +169,8 @@ namespace Horo::Audio {
         TEST_CASE("Spatial debug rejects unrenderable pitch without changing the prior snapshot", "[audio][spatial][debug]") {
             OverlayScene scene;
             SpatialVoiceRequest request{.requested = CoreStereoProviderId(),
-                                        .conversion = {AudioResamplerStage::ClipToMix, AudioResamplerQuality::Linear, 384'000, 8'000,
-                                                       1, Frames}};
+                                        .conversion = {AudioResamplerStage::ClipToMix, AudioResamplerQuality::Linear, 384'000, 8'000, 1,
+                                                       Frames}};
             const auto admitted = SpatialVoicePlan::Preflight(request);
             REQUIRE(admitted.HasValue());
             const auto first = ExtractSpatialVoiceDebug(scene.frame, scene.request, admitted.Value());

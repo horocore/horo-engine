@@ -29,7 +29,7 @@ namespace Horo::VirtualTexture {
      * @return Byte requirements or a typed import or capacity error.
      */
     [[nodiscard]] Result<PageLayout> MeasurePages(const ImportRequest &request, std::uint64_t currentSourceRevision,
-                                                 const TargetProfile &profile);
+                                                  const TargetProfile &profile);
 
     /**
      * @brief Revalidates the input and writes raw, bordered pages into host-owned staging buffers.
@@ -43,6 +43,6 @@ namespace Horo::VirtualTexture {
      * @details Synchronous worker operation. No references escape and the caller alone publishes completed data.
      */
     [[nodiscard]] Result<PageLayout> ExtractPages(const ImportRequest &request, std::uint64_t currentSourceRevision,
-                                                 const TargetProfile &profile, std::span<std::byte> output,
-                                                 std::span<std::byte> scratch, const CancellationToken &cancellation = {});
+                                                  const TargetProfile &profile, std::span<std::byte> output, std::span<std::byte> scratch,
+                                                  const CancellationToken &cancellation = {});
 }  // namespace Horo::VirtualTexture

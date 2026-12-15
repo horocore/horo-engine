@@ -2,8 +2,8 @@
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/ProjectOpenPreflight.h"
 #include "Horo/Editor/RecentProjectInspectionService.h"
-#include "Horo/Foundation/Platform.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Foundation/Platform.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>

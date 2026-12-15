@@ -63,8 +63,9 @@ namespace Horo::Editor {
             return a.asset == b.asset && a.session == b.session && a.revision == b.revision && a.definition == b.definition;
         });
         if (context_.session == input.context.session && context_.revision == input.context.revision &&
-            context_.state == input.context.state && selection_ == input.selectionRevision && std::ranges::equal(objects_, input.selection) &&
-            prefab_ == input.prefab && publication_ == input.publication && sameDefinitions)
+            context_.state == input.context.state && selection_ == input.selectionRevision &&
+            std::ranges::equal(objects_, input.selection) && prefab_ == input.prefab && publication_ == input.publication &&
+            sameDefinitions)
             return;
         Clear();
         context_ = input.context;

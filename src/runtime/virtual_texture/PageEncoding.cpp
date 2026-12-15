@@ -31,13 +31,25 @@ namespace Horo::VirtualTexture {
             const auto &settings = request.settings;
             const auto tool = codec == PageCodec::Raw ? RawTool : DeflateTool;
             const std::string_view target = profile.target.Value();
-            const std::array<std::uint64_t, 19> fields{
-                1, // VTX page extraction and encoding algorithm version.
-                settings.version, settings.pageSize, settings.border, static_cast<std::uint64_t>(settings.mips),
-                static_cast<std::uint64_t>(settings.semantic), static_cast<std::uint64_t>(settings.address),
-                static_cast<std::uint64_t>(request.format), request.width, request.height, request.sourceRevision,
-                profile.revision, profile.maxDimension, profile.maxSourceBytes, profile.maxPages, profile.supportsLossless,
-                static_cast<std::uint64_t>(codec), codec == PageCodec::Raw ? 0U : CompressionLevel, target.size()};
+            const std::array<std::uint64_t, 19> fields{1,  // VTX page extraction and encoding algorithm version.
+                                                       settings.version,
+                                                       settings.pageSize,
+                                                       settings.border,
+                                                       static_cast<std::uint64_t>(settings.mips),
+                                                       static_cast<std::uint64_t>(settings.semantic),
+                                                       static_cast<std::uint64_t>(settings.address),
+                                                       static_cast<std::uint64_t>(request.format),
+                                                       request.width,
+                                                       request.height,
+                                                       request.sourceRevision,
+                                                       profile.revision,
+                                                       profile.maxDimension,
+                                                       profile.maxSourceBytes,
+                                                       profile.maxPages,
+                                                       profile.supportsLossless,
+                                                       static_cast<std::uint64_t>(codec),
+                                                       codec == PageCodec::Raw ? 0U : CompressionLevel,
+                                                       target.size()};
             std::array<std::byte, fields.size() * 8> bytes{};
             auto output = bytes.begin();
             for (auto value : fields) {
@@ -47,8 +59,8 @@ namespace Horo::VirtualTexture {
                 }
             }
             constexpr std::string_view domain = "horo.vtx.page.settings";
-            const std::array<std::span<const std::byte>, 4> fragments{
-                std::as_bytes(std::span{domain}), bytes, std::as_bytes(std::span{target}), std::as_bytes(std::span{tool})};
+            const std::array<std::span<const std::byte>, 4> fragments{std::as_bytes(std::span{domain}), bytes,
+                                                                      std::as_bytes(std::span{target}), std::as_bytes(std::span{tool})};
             return ComputeSha256Fragments(fragments);
         }
     }  // namespace

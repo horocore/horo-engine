@@ -24,8 +24,8 @@ namespace Horo::Tests::VoiceRenderFixture {
 
             explicit StreamFrontendRig(const bool live = false) {
                 const auto request = Audio::StreamingTests::Request();
-                auto admitted = live ? host->service->AdmitLivePcm({request.decoder.outputFormat, request.ringFrames})
-                                     : host->service->Admit(request);
+                auto admitted =
+                    live ? host->service->AdmitLivePcm({request.decoder.outputFormat, request.ringFrames}) : host->service->Admit(request);
                 REQUIRE(admitted.HasValue());
                 stream = admitted.Value();
                 auto conversion = Playback().plan.Descriptor();
@@ -57,7 +57,9 @@ namespace Horo::Tests::VoiceRenderFixture {
                     AudioCommandStagingStatus::Ok);
             REQUIRE(frontend->Pump({1, 1'000'000'000}).HasValue());
             REQUIRE(output->null->AdvanceCallback().HasValue());
-            CHECK(std::ranges::any_of(output->left, [](const float sample) { return sample > 0.0F; }));
+            CHECK(std::ranges::any_of(output->left, [](const float sample) {
+                return sample > 0.0F;
+            }));
             CHECK(host->package.opens.load() == 0);
         }
 

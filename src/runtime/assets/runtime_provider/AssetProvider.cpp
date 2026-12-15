@@ -1,10 +1,10 @@
 #include "Horo/Assets/AssetProvider.h"
-#include "Horo/Assets/AssetRegistrySnapshot.h"
 
-#include <AssetErrors.h>
 #include "AssetProviderRead.h"
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "NativeFileApiPath.h"
 
+#include <AssetErrors.h>
 #include <algorithm>
 #include <fstream>
 #include <mutex>
@@ -180,8 +180,7 @@ namespace Horo::Assets {
         [[nodiscard]] AssetLoadState Observe() noexcept {
             using enum AssetLoadState;
             auto current = state.load();
-            if (current == Queued && parentCancellation.IsCancellationRequested() &&
-                state.compare_exchange_strong(current, Cancelled))
+            if (current == Queued && parentCancellation.IsCancellationRequested() && state.compare_exchange_strong(current, Cancelled))
                 return Cancelled;
             return current;
         }

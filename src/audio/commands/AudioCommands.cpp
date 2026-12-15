@@ -151,8 +151,7 @@ namespace Horo::Audio {
                               (std::holds_alternative<AudioVoiceControlRequest>(command.payload) &&
                                (std::get<AudioVoiceControlRequest>(command.payload).control == AudioVoiceControl::Stop ||
                                 std::get<AudioVoiceControlRequest>(command.payload).control == AudioVoiceControl::Cancel)) ||
-                              std::holds_alternative<AudioReleaseResourceCommand>(command.payload) ||
-                              IsAudioCommandBarrier(command) ||
+                              std::holds_alternative<AudioReleaseResourceCommand>(command.payload) || IsAudioCommandBarrier(command) ||
                               (std::holds_alternative<AudioScheduledBatchCommand>(command.payload) &&
                                std::get<AudioScheduledBatchCommand>(command.payload).ContainsCriticalCommand());
         return critical ? AudioCommandClass::Critical : AudioCommandClass::Ordinary;

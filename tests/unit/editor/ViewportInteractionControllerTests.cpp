@@ -73,8 +73,13 @@ namespace {
             CHECK(interaction_.CancelForUnavailableSurface() == ViewportInteractionCancellation::ColliderPreview);
         }
 
-        [[nodiscard]] const ViewportInteractionView &View() const noexcept { return view_; }
-        [[nodiscard]] bool HasCapture() const noexcept { return router_.HasCapture(); }
+        [[nodiscard]] const ViewportInteractionView &View() const noexcept {
+            return view_;
+        }
+
+        [[nodiscard]] bool HasCapture() const noexcept {
+            return router_.HasCapture();
+        }
 
     private:
         ImGuiTestContext imgui_{{640.0F, 480.0F}};
@@ -97,20 +102,26 @@ namespace {
                                       .sceneEditMode = true};
         Input::RawInputCollector collector_;
         Input::InputRouter router_;
-        Input::InputContextToken workspace_{router_.PushContext(Input::InputContextId{"workspace"}, Input::InputContextKind::EditorWorkspace)};
+        Input::InputContextToken workspace_{
+            router_.PushContext(Input::InputContextId{"workspace"}, Input::InputContextKind::EditorWorkspace)};
         std::optional<Input::InputContextToken> modal_;
         ViewportInteractionController interaction_;
         Input::FrameNumber frame_{1};
         Math::ClipDepthRange depthRange_;
     };
 
-    enum class CaptureLoss { Modal, ReplacedDocument, Escape, UnavailableSurface };
+    enum class CaptureLoss {
+        Modal,
+        ReplacedDocument,
+        Escape,
+        UnavailableSurface
+    };
 }  // namespace
 
 namespace Horo::Editor {
     struct SceneTransactionSnapshot;
     struct SceneObjectReplacement;
-}
+}  // namespace Horo::Editor
 
 static_assert(!CompleteType<SceneTransactionSnapshot>);
 static_assert(!CompleteType<SceneObjectReplacement>);

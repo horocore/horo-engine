@@ -290,9 +290,10 @@ namespace {
     TEST_CASE("Places The Viewport In The Document Top Rail By Default", "[unit][editor]") {
         TestWorkspaceController controller;
 
-        REQUIRE(
-            (controller.ViewModel().DockLayout().activityBarLayout.FindSlot("horo.viewport") == ActivityBarSlot{ActivityBarRail::DocumentTop, 0, 0}));
-        REQUIRE((controller.ViewModel().DockLayout().activityBarLayout.FindSlot("horo.input_mapping") == ActivityBarSlot{ActivityBarRail::Right, 2, 0}));
+        REQUIRE((controller.ViewModel().DockLayout().activityBarLayout.FindSlot("horo.viewport") ==
+                 ActivityBarSlot{ActivityBarRail::DocumentTop, 0, 0}));
+        REQUIRE((controller.ViewModel().DockLayout().activityBarLayout.FindSlot("horo.input_mapping") ==
+                 ActivityBarSlot{ActivityBarRail::Right, 2, 0}));
     }
 
     TEST_CASE("Dropping Into The Lower Half Splits The Left Dock", "[unit][editor]") {

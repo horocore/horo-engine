@@ -156,6 +156,48 @@ namespace Horo::XR {
         CHECK(ClassifyXRStageBoundary(head, references, fixture.sampledAt, 0.25F).HasValue());
     }
 
+    TEST_CASE("XR Stage advice requires one current reference publication", "[xr][tracking-snapshot][comfort]") {
+        TrackingFixture fixture;
+        const auto head = PoseSample(fixture.session, fixture.sampledAt, XRSpaceKind::Stage);
+        fixture.poses.front().sample = head;
+        const auto snapshot = fixture.Snapshot();
+        const auto cutoff = DescribeXRInteractionCutoff(snapshot);
+        XRReferenceSpaceSnapshot references{fixture.session, head.Source(), TrackingSpace(fixture.session, XRSpaceKind::Local, 13),
+                                            head.Target(), XRStageBounds{4, 6}};
+        const auto reject = [&](const ErrorCodeDescriptor &error) {
+            CHECK(HasErrorIdentity(QueryXRStageBoundary(snapshot, cutoff, references, 0.25F), error));
+            CHECK(HasErrorIdentity(ClassifyXRStageBoundary(head, references, fixture.sampledAt, 0.25F), error));
+        };
+        SECTION("Local belongs to the previous session") {
+            references.local.id.session = ActiveSession(4);
+            reject(XRErrors::CoordinateSpaceIncompatible);
+        }
+        SECTION("Stage was sampled without an alternate Local reference") {
+            references.local = {};
+            CHECK(QueryXRStageBoundary(snapshot, cutoff, references, 0.25F).HasValue());
+            CHECK(ClassifyXRStageBoundary(head, references, fixture.sampledAt, 0.25F).HasValue());
+        }
+        SECTION("Local has an origin but no identity") {
+            references.local.id = {};
+            reject(XRErrors::CoordinateSpaceIncompatible);
+        }
+        SECTION("Local names another space kind") {
+            references.local.kind = XRSpaceKind::World;
+            reject(XRErrors::CoordinateSpaceIncompatible);
+        }
+        SECTION("Local predates the current origin") {
+            references.local.worldOriginRevision = Horo::Tests::IdentityValue<XRWorldOriginRevision>(8);
+            reject(XRErrors::OriginRevisionStale);
+        }
+        SECTION("all reference spaces use the engine convention") {
+            for (auto *space : {&references.view, &references.local, &*references.stage}) {
+                space->convention = XRCoordinateConvention::LeftHandedYUpPositiveZForward;
+                reject(XRErrors::CoordinateSpaceIncompatible);
+                space->convention = XRCoordinateConvention::RightHandedYUpNegativeZForward;
+            }
+        }
+    }
+
     TEST_CASE("XR Stage boundary proximity requires exact current Stage-relative tracking", "[xr][tracking-snapshot][comfort]") {
         TrackingFixture fixture;
         const XRReferenceSpaceSnapshot referenceSpaces{fixture.session, TrackingSpace(fixture.session, XRSpaceKind::View, 11),

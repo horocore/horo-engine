@@ -116,6 +116,35 @@ namespace Horo::Tests::VoiceRenderFixture {
             CHECK(test.timing.Observe(test.Start(), 2).status == Status::Closed);
         }
 
+        TEST_CASE("Localized cues reject stale clock observations without consuming phonemes or closing timing",
+                  "[audio][dialogue][localized]") {
+            TimingRig test;
+            REQUIRE(test.timing.Prepare(test.context, test.line, test.track) == Status::Prepared);
+            REQUIRE(test.timing.Observe(test.Start(), 10).status == Status::Observed);
+            auto event = test.Start();
+            event.kind = AudioDialogueTimingKind::Phoneme;
+            event.phoneme = AudioDialoguePhoneme{1, 9};
+            ++event.clock.sampleFrame;
+            ++event.clock.observedAt.clockDomain;
+            const auto foreign = test.timing.Observe(event, 11);
+            CHECK(foreign.status == Status::Stale);
+            CHECK(foreign.captionCount == 0);
+            CHECK(foreign.visualCount == 0);
+
+            event.clock.observedAt = {test.clock.observedAt.clockDomain, 100};
+            const auto fresh = test.timing.Observe(event, 11);
+            CHECK(fresh.captionCount == 1);
+            CHECK(fresh.visualCount == 1);
+            event.kind = AudioDialogueTimingKind::Terminal;
+            event.phoneme.reset();
+            event.terminal = AudioVoiceTerminalReason::Cancelled;
+            event.clock.state = AudioSampleClockState::Paused;
+            event.clock.observedAt.nanoseconds = 99;
+            CHECK(test.timing.Observe(event, 11).status == Status::Stale);
+            event.clock.observedAt.nanoseconds = 100;
+            CHECK(test.timing.Observe(event, 11).status == Status::Closed);
+        }
+
         TEST_CASE("Full localized marker batches retain stable ordering without allocation", "[audio][dialogue][localized]") {
             TimingRig test;
             std::array<AudioLocalizedCueMarker, Accessibility::MaximumCaptionCues> markers{};

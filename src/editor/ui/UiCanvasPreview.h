@@ -9,7 +9,6 @@
 #include "Horo/Runtime/Ui/UiFocusGraph.h"
 #include "Horo/Runtime/Ui/UiLayout.h"
 #include "Horo/Runtime/Ui/UiPresentationProfiles.h"
-
 #include "UiCanvasPreviewTypes.h"
 
 namespace Horo::Editor {
@@ -33,7 +32,7 @@ namespace Horo::Editor {
      * @return Stable automatic links or a typed unavailable, stale or layout error.
      */
     [[nodiscard]] Result<Runtime::Ui::UiFocusNeighborLinks> PreviewUiCanvasNeighbors(const UiCanvasPreview &preview,
-                                                                                   Runtime::Ui::UiElementId selection);
+                                                                                     Runtime::Ui::UiElementId selection);
 
     /** @brief Convert a completed logical drag into one canonical presentation transaction.
      * @param element Current authored element. @param box Actual preview box at gesture start.

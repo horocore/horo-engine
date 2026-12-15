@@ -40,6 +40,7 @@ namespace Horo::WorldCook::Detail {
         Assets::AssetTypeId type;
         Assets::AssetChunkId chunk;
     };
+
     using ReleaseAssets = std::map<Assets::AssetId, ReleaseAsset>;
 
     /** @brief Admits complete package membership and returns the verified external assets available to Scene cells. */

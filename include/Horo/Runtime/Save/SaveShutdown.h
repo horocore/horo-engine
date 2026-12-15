@@ -31,7 +31,7 @@ namespace Horo::Runtime {
         SaveOperationDescriptor operation;
         SaveArbiterAddress address;
         std::chrono::steady_clock::time_point deadline; /**< Platform limit. An earlier operation deadline wins. */
-        Duration captureBudget;                        /**< Product limit on synchronous capture. */
+        Duration captureBudget;                         /**< Product limit on synchronous capture. */
     };
 
     /** @brief Exact outstanding ownership at the retirement boundary, including pending capture and cleanup work. */
@@ -81,7 +81,7 @@ namespace Horo::Runtime {
          * @param now Current monotonic time. @return Selected operation awaiting capture or an admission error.
          */
         [[nodiscard]] Result<SaveOperationHandle> Begin(const CookedSaveProjectPolicy &policy, SaveShutdownRequest request,
-                                                         std::chrono::steady_clock::time_point now);
+                                                        std::chrono::steady_clock::time_point now);
 
         /** @brief Requests precommit cancellation on expiry and settles only after exact host retirement.
          * @param resources Live retirement evidence for this operation. @param now Nondecreasing monotonic time.

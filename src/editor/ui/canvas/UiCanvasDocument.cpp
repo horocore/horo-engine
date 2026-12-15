@@ -1,7 +1,7 @@
 #include "Horo/Editor/UiCanvasDocument.h"
-#include "Horo/Editor/DocumentRecoveryService.h"
-#include "Horo/Assets/AssetSourcePublication.h"
 
+#include "Horo/Assets/AssetSourcePublication.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/PathUtils.h"
 #include "Horo/Foundation/Platform.h"
@@ -260,8 +260,8 @@ namespace Horo::Editor {
           identity_(std::move(other.identity_)), path_(std::move(other.path_)), document_(std::move(other.document_)),
           fingerprint_(std::move(other.fingerprint_)), observedConflict_(std::move(other.observedConflict_)),
           currentState_(other.currentState_), savedState_(other.savedState_), contentState_(other.contentState_),
-          savedContentState_(other.savedContentState_),
-          acceptedRecovery_(std::move(other.acceptedRecovery_)), recoveredState_(other.recoveredState_), closed_(other.closed_) {
+          savedContentState_(other.savedContentState_), acceptedRecovery_(std::move(other.acceptedRecovery_)),
+          recoveredState_(other.recoveredState_), closed_(other.closed_) {
         other.document_.reset();
         other.history_.clear();
         other.historyCursor_ = 0;

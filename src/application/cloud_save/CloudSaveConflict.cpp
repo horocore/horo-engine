@@ -27,11 +27,12 @@ namespace Horo::Application {
         constexpr auto fixedRecordBytes = 2 * SaveIdentityDetail::Bytes{}.size() + 4 * digestBytes + sizeof(std::uint16_t);
 
         /** @brief A retry must address the same destination even after restart or a local catalog revision change. */
-        Result<SaveGameSlotId> ConflictSlot(const Sha256Digest &partition, const SaveGameSlotId slot,
-                                           const SlotGenerationId generation, const std::string_view domain) {
-            const std::array<std::span<const std::byte>, 4> parts{
-                std::as_bytes(std::span{domain}), std::as_bytes(std::span{partition.bytes}),
-                std::as_bytes(std::span{slot.Bytes()}), std::as_bytes(std::span{generation.Bytes()})};
+        Result<SaveGameSlotId> ConflictSlot(const Sha256Digest &partition, const SaveGameSlotId slot, const SlotGenerationId generation,
+                                            const std::string_view domain) {
+            const std::array<std::span<const std::byte>, 4> parts{std::as_bytes(std::span{domain}),
+                                                                  std::as_bytes(std::span{partition.bytes}),
+                                                                  std::as_bytes(std::span{slot.Bytes()}),
+                                                                  std::as_bytes(std::span{generation.Bytes()})};
             const auto digest = ComputeSha256Fragments(parts);
             SaveIdentityDetail::Bytes id{};
             std::ranges::copy_n(digest.bytes.begin(), id.size(), id.begin());
@@ -39,8 +40,8 @@ namespace Horo::Application {
         }
 
         /** @brief Stores byte-exact lineage and provider consent alongside the original, potentially signed archive. */
-        Bytes ConflictRecord(const SaveGameSlotId destination, const SaveCloudGenerationRecord &local,
-                             const CloudObjectHead &remote, const std::span<const std::byte> payload) {
+        Bytes ConflictRecord(const SaveGameSlotId destination, const SaveCloudGenerationRecord &local, const CloudObjectHead &remote,
+                             const std::span<const std::byte> payload) {
             const auto revision = remote.revision.Bytes();
             Bytes record;
             record.reserve(fixedRecordBytes + revision.size() + payload.size());
@@ -70,9 +71,8 @@ namespace Horo::Application {
         }
 
         /** @brief Reuses exact evidence across retries. Occupied slots cannot acquire provenance retroactively. */
-        Result<void> RetainConflict(const CloudSaveConflictPolicy &policy, const Sha256Digest &partition,
-                                    const SaveGameSlotId destination, const bool occupied, const Bytes &record,
-                                    const CancellationToken &cancellation) {
+        Result<void> RetainConflict(const CloudSaveConflictPolicy &policy, const Sha256Digest &partition, const SaveGameSlotId destination,
+                                    const bool occupied, const Bytes &record, const CancellationToken &cancellation) {
             const auto prefix = "conflicts/v1/" + FormatSha256(partition).substr(std::string_view{"sha256:"}.size()) + "/";
             const auto maximumBytes = fixedRecordBytes + MaximumCloudObjectAddressBytes + policy.maximumArchiveBytes;
             std::optional<std::string> available;
@@ -139,9 +139,8 @@ namespace Horo::Application {
             for (std::size_t i = 0; i < original.size(); ++i) {
                 auto entry = original[i];
                 entry.offset = retained[i].offset;
-                if (entry != retained[i] ||
-                    !std::ranges::equal(source.Payload().subspan(original[i].offset, entry.storedByteLength),
-                                        copy.Payload().subspan(entry.offset, entry.storedByteLength)))
+                if (entry != retained[i] || !std::ranges::equal(source.Payload().subspan(original[i].offset, entry.storedByteLength),
+                                                                copy.Payload().subspan(entry.offset, entry.storedByteLength)))
                     return false;
             }
             return true;
@@ -166,13 +165,13 @@ namespace Horo::Application {
                 return Response::Failure(MakeError(SaveErrors::OperationCancelled));
             return Response::Success({.catalogRevision = target.catalogRevision, .entry = std::move(verified).Value().entry});
         }
-    }
+    }  // namespace
 
     /** @copydoc CloudSaveTransport::KeepBothDownload */
     Result<Runtime::SaveSlotLifecycleResult> CloudSaveTransport::KeepBothDownload(
         SaveSlotLifecycle &lifecycle, const CloudSaveDownload &download, const PlatformRequestSnapshot<CloudBlobReadResult> &completion,
-        const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &expected,
-        const CloudSaveConflictPolicy &policy, const CancellationToken &cancellation) const {
+        const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &expected, const CloudSaveConflictPolicy &policy,
+        const CancellationToken &cancellation) const {
         if (!download.revision_)
             return Response::Failure(MakeError(SaveErrors::StoragePermissionDenied));
         const auto compared = InspectDownload(lifecycle, download, completion, target, expected, cancellation);
@@ -224,9 +223,11 @@ namespace Horo::Application {
     }
 
     /** @copydoc CloudSaveTransport::ReviewConflict */
-    Result<CloudSaveConflictReview> CloudSaveTransport::ReviewConflict(
-        SaveSlotLifecycle &lifecycle, const CloudSaveDownload &download, const PlatformRequestSnapshot<CloudBlobReadResult> &completion,
-        const SaveSlotLifecycleTarget &target, const SaveCloudRevisionSnapshot &expected, const CancellationToken &cancellation) const {
+    Result<CloudSaveConflictReview> CloudSaveTransport::ReviewConflict(SaveSlotLifecycle &lifecycle, const CloudSaveDownload &download,
+                                                                       const PlatformRequestSnapshot<CloudBlobReadResult> &completion,
+                                                                       const SaveSlotLifecycleTarget &target,
+                                                                       const SaveCloudRevisionSnapshot &expected,
+                                                                       const CancellationToken &cancellation) const {
         using Review = Result<CloudSaveConflictReview>;
         const auto inspected = InspectDownload(lifecycle, download, completion, target, expected, cancellation);
         if (inspected.HasError())
@@ -242,14 +243,17 @@ namespace Horo::Application {
     }
 
     /** @copydoc CloudSaveTransport::BeginResolution */
-    Result<CloudSaveConflictTransaction> CloudSaveTransport::BeginResolution(
-        const OperationId operation, const CloudSaveConflictCommand &command, const std::uint64_t maximumBytes) const {
+    Result<CloudSaveConflictTransaction> CloudSaveTransport::BeginResolution(const OperationId operation,
+                                                                             const CloudSaveConflictCommand &command,
+                                                                             const std::uint64_t maximumBytes) const {
         using Transaction = Result<CloudSaveConflictTransaction>;
         using Strategy = CloudSaveConflictStrategy;
         using Choice = CloudSaveConflictChoice;
         if (command.valueless_by_exception())
             return Transaction::Failure(MakeError(SaveErrors::OperationInvalid));
-        const auto &review = std::visit([](const auto &decision) -> const auto & { return decision.reviewed; }, command);
+        const auto &review = std::visit([](const auto &decision) -> const auto & {
+            return decision.reviewed;
+        }, command);
         if (!review.revision_.IsValid() || review.subject_ != subject_ || !OwnsAccess(review.local_.address.namespaceAccess) ||
             review.expected_.Metadata().scope != scope_)
             return Transaction::Failure(MakeError(SaveErrors::CloudMetadataStale));
@@ -290,10 +294,11 @@ namespace Horo::Application {
     }
 
     /** @copydoc CloudSaveTransport::ResolveConflict */
-    Result<CloudSaveConflictResult> CloudSaveTransport::ResolveConflict(
-        SaveSlotLifecycle &lifecycle, const CloudSaveConflictTransaction &transaction,
-        const PlatformRequestSnapshot<CloudBlobReadResult> &completion, const CloudSaveConflictPolicy &policy,
-        const CancellationToken &cancellation) const {
+    Result<CloudSaveConflictResult> CloudSaveTransport::ResolveConflict(SaveSlotLifecycle &lifecycle,
+                                                                        const CloudSaveConflictTransaction &transaction,
+                                                                        const PlatformRequestSnapshot<CloudBlobReadResult> &completion,
+                                                                        const CloudSaveConflictPolicy &policy,
+                                                                        const CancellationToken &cancellation) const {
         using Resolution = Result<CloudSaveConflictResult>;
         using Choice = CloudSaveConflictChoice;
         using Outcome = CloudSaveConflictOutcome;
@@ -318,8 +323,8 @@ namespace Horo::Application {
             result.preferred = current.slot;
             return Resolution::Success(std::move(result));
         }
-        if (current.relation == SaveCloudHeadRelation::EquivalentState &&
-            result.strategy != CloudSaveConflictStrategy::Manual && result.strategy != CloudSaveConflictStrategy::Project) {
+        if (current.relation == SaveCloudHeadRelation::EquivalentState && result.strategy != CloudSaveConflictStrategy::Manual &&
+            result.strategy != CloudSaveConflictStrategy::Project) {
             result.outcome = Outcome::EquivalentGameplayUnresolved;
             return Resolution::Success(std::move(result));
         }
@@ -357,4 +362,4 @@ namespace Horo::Application {
             result.preferred = result.publication->entry->publication.slot;
         return Resolution::Success(std::move(result));
     }
-}
+}  // namespace Horo::Application

@@ -47,7 +47,8 @@ namespace Horo::Packages {
 
     private:
         friend class PackageLifecycleService;
-        /** @brief Captures immutable approval identities for a worker-lane removal review. @return Empty optional for unrestricted hosts. */
+        /** @brief Captures immutable approval identities for a worker-lane removal review. @return Empty optional for unrestricted hosts.
+         */
         [[nodiscard]] const std::optional<std::vector<NativePackageImporterBinding>> &ImporterBindings() const noexcept;
         struct Impl;
         std::unique_ptr<Impl> impl_;

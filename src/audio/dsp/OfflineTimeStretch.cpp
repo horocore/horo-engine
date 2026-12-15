@@ -17,10 +17,9 @@ namespace Horo::Audio {
         /** @brief Bound lengths before computing any doubled window or clip product. */
         [[nodiscard]] bool Valid(const OfflineStretchDescriptor &clip) noexcept {
             return clip.sampleRate >= MinimumAudioSampleRate && clip.sampleRate <= MaximumAudioSampleRate &&
-                   (clip.layout == AudioSpeakerPreset::Mono || clip.layout == AudioSpeakerPreset::Stereo) &&
-                   clip.inputFrames > 0 && clip.inputFrames <= MaximumFrames && clip.outputFrames > 0 &&
-                   clip.outputFrames <= MaximumFrames && clip.outputFrames <= 2 * clip.inputFrames &&
-                   clip.inputFrames <= 2 * clip.outputFrames;
+                   (clip.layout == AudioSpeakerPreset::Mono || clip.layout == AudioSpeakerPreset::Stereo) && clip.inputFrames > 0 &&
+                   clip.inputFrames <= MaximumFrames && clip.outputFrames > 0 && clip.outputFrames <= MaximumFrames &&
+                   clip.outputFrames <= 2 * clip.inputFrames && clip.inputFrames <= 2 * clip.outputFrames;
         }
 
         /** @brief Distribute the final short hop over all joins, anchoring both endpoints exactly. */
@@ -108,7 +107,9 @@ namespace Horo::Audio {
         void Join(std::span<const float> source, std::span<float> destination, const std::uint32_t overlap) noexcept {
             for (std::uint32_t i = 0; i < overlap; ++i) {
                 const double mix = static_cast<double>(i) / (overlap - 1);
-                destination[i] = static_cast<float>(std::lerp(static_cast<double>(destination[i]), static_cast<double>(source[i]), mix));
+                const auto sample = static_cast<float>(std::lerp(static_cast<double>(destination[i]), static_cast<double>(source[i]), mix));
+                // Opposite normal samples can cancel into the subnormal range on workers without flush-to-zero.
+                destination[i] = std::abs(sample) < std::numeric_limits<float>::min() ? 0.0F : sample;
             }
             std::copy(source.begin() + overlap, source.end(), destination.begin() + overlap);
         }
@@ -185,7 +186,9 @@ namespace Horo::Audio {
             return {InvalidBuffer};
         if (cancellation.IsCancellationRequested())
             return {Cancelled};
-        const auto finite = [](const float value) { return std::isfinite(value); };
+        const auto finite = [](const float value) {
+            return std::isfinite(value);
+        };
         if (!std::ranges::all_of(input.monoOrLeft, finite) || !std::ranges::all_of(input.right, finite))
             return {NonFiniteInput};
         Synthesize(input, output, descriptor_, requirements_, cancellation);

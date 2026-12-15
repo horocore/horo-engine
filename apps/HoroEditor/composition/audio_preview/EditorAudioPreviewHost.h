@@ -40,8 +40,8 @@ namespace Horo::Editor {
          * @return Exact mixer bus for capture admission, or a typed failure.
          */
         [[nodiscard]] Result<Audio::AudioBusHandle> Start(Audio::AudioDeviceId device,
-                                                         const std::shared_ptr<Audio::AudioStreamingService> &service,
-                                                         Audio::AudioStreamHandle stream, std::shared_ptr<const void> hostLease);
+                                                          const std::shared_ptr<Audio::AudioStreamingService> &service,
+                                                          Audio::AudioStreamHandle stream, std::shared_ptr<const void> hostLease);
         /** @brief Drives at most one output-control step and publishes frontend state. */
         [[nodiscard]] Result<void> Pump();
         /** @brief Starts the monitor voice after capture has bound the exact live stream. */

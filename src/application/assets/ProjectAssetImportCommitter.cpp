@@ -1,11 +1,11 @@
 #include "Horo/Application/ProjectAssetImportCommitter.h"
-#include "Horo/Assets/AssetRegistry.h"
 
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Assets/AssetImportMetadata.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetSourcePublication.h"
-#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/PathUtils.h"
+#include "Horo/Foundation/Platform.h"
 
 #include <algorithm>
 #include <format>
@@ -247,8 +247,7 @@ namespace Horo::Application {
 
         /** @brief Registry publication commits visibility; a later derived-index failure must not compensate sources. */
         Result<void> PublishRegistry(const std::filesystem::path &root, Assets::AssetRegistry *registry, ProjectAssetImportReceipt &receipt,
-                                     bool &complete, std::span<const Assets::AssetRecord> expected,
-                                     const CancellationToken &cancellation) {
+                                     bool &complete, std::span<const Assets::AssetRecord> expected, const CancellationToken &cancellation) {
             if (!registry && expected.empty())
                 return Result<void>::Success();
             auto candidate = Assets::PrepareAssetRegistryCandidate(root);

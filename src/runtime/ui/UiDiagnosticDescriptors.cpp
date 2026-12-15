@@ -209,28 +209,17 @@ namespace Horo::Runtime::Ui::DiagnosticsInternal {
             &UiErrors::AccessibilitySnapshotSourceStale,  &UiErrors::AccessibilitySnapshotStorageExhausted,
             &UiErrors::AccessibilityLifecycleUnavailable, &UiErrors::AccessibilityActionStale,
             &UiErrors::AccessibilityActionRejected,       &UiErrors::AccessibilityFocusConflict,
-            &UiErrors::VisualAccessibilityInvalid,
-            &UiErrors::CaptionInvalid,
+            &UiErrors::VisualAccessibilityInvalid,        &UiErrors::CaptionInvalid,
             &UiErrors::CaptionCapacityExceeded,
         };
         const std::array capabilities{
-            &UiErrors::CapabilityUnavailable,
-            &UiErrors::CapabilityDenied,
-            &UiErrors::CapabilityRevoked,
-            &UiErrors::CapabilityWrongThread,
-            &UiErrors::CapabilityBusy,
-            &UiErrors::CapabilityUnsupported,
+            &UiErrors::CapabilityUnavailable, &UiErrors::CapabilityDenied, &UiErrors::CapabilityRevoked,
+            &UiErrors::CapabilityWrongThread, &UiErrors::CapabilityBusy,   &UiErrors::CapabilityUnsupported,
         };
         const std::array serialization{
-            &UiErrors::DocumentSchemaUnsupported,
-            &UiErrors::DocumentSerializationInvalid,
-            &UiErrors::DocumentPayloadTooLarge,
-            &UiErrors::DocumentDuplicateProperty,
-            &UiErrors::DocumentReferenceInvalid,
-            &UiErrors::DocumentHierarchyInvalid,
-            &UiErrors::DocumentRouteInvalid,
-            &UiErrors::DocumentMigrationMissing,
-            &UiErrors::DocumentMigrationInvalid,
+            &UiErrors::DocumentSchemaUnsupported, &UiErrors::DocumentSerializationInvalid, &UiErrors::DocumentPayloadTooLarge,
+            &UiErrors::DocumentDuplicateProperty, &UiErrors::DocumentReferenceInvalid,     &UiErrors::DocumentHierarchyInvalid,
+            &UiErrors::DocumentRouteInvalid,      &UiErrors::DocumentMigrationMissing,     &UiErrors::DocumentMigrationInvalid,
         };
         const std::array styles{
             &UiErrors::StyleIdentityConflict,
@@ -249,17 +238,12 @@ namespace Horo::Runtime::Ui::DiagnosticsInternal {
             &UiErrors::FeedbackConsumerFailed,
         };
         const std::array routes{
-            &UiErrors::RouteStackInvalid,
-            &UiErrors::RouteOperationInvalid,
-            &UiErrors::RouteOperationStale,
-            &UiErrors::RouteOperationReentrant,
-            &UiErrors::RouteOperationAlreadyCompleted,
-            &UiErrors::RouteOperationLifecycleUnavailable,
+            &UiErrors::RouteStackInvalid,       &UiErrors::RouteOperationInvalid,          &UiErrors::RouteOperationStale,
+            &UiErrors::RouteOperationReentrant, &UiErrors::RouteOperationAlreadyCompleted, &UiErrors::RouteOperationLifecycleUnavailable,
         };
 
         /** @brief Keeps storage size and declaration order tied to the same descriptor groups. */
-        template <std::size_t... Sizes>
-        auto Combine(const std::array<const ErrorCodeDescriptor *, Sizes> &...groups) {
+        template <std::size_t... Sizes> auto Combine(const std::array<const ErrorCodeDescriptor *, Sizes> &...groups) {
             std::array<const ErrorCodeDescriptor *, (Sizes + ...)> combined{};
             auto output = combined.begin();
             ((output = std::ranges::copy(groups, output).out), ...);

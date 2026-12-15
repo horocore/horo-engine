@@ -47,6 +47,5 @@ namespace Horo::Editor {
      */
     [[nodiscard]] WorkspaceToolbarAction DrawWorkspaceProjectToolbar(const ImVec2 &position, const ImVec2 &size,
                                                                      const WorkspaceToolbarFrame &frame,
-                                                                     const ILocalizationService &localization,
-                                                                     const Theme::Fonts &fonts);
+                                                                     const ILocalizationService &localization, const Theme::Fonts &fonts);
 }  // namespace Horo::Editor

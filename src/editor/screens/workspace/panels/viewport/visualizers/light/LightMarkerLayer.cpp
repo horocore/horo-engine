@@ -10,6 +10,7 @@
 
 namespace Horo::Editor {
     using SceneSource::SceneObjectId;
+
     namespace {
         [[nodiscard]] Ui::UiIcon IconFor(const Render::RenderLightKind kind) noexcept {
             using enum Render::RenderLightKind;

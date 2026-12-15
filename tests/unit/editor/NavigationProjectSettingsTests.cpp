@@ -18,6 +18,7 @@ namespace {
             BeforeReplace,
             AfterReplace
         } fault{};
+
         Result<void> WritePrivateDurable(const std::filesystem::path &p, std::span<const std::byte> b, bool &created,
                                          std::filesystem::perms mode) override {
             return native.WritePrivateDurable(p, b, created, mode);

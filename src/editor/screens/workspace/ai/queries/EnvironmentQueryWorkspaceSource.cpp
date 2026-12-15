@@ -63,8 +63,7 @@ namespace Horo::Editor::EnvironmentQueryWorkspaceSource {
     }
 
     /** @copydoc DescriptorAvailability */
-    QueryDescriptorAvailability DescriptorAvailability(const AI::EnvironmentQueryAsset &query,
-                                                       const AI::QuerySchemaRegistry *registry) {
+    QueryDescriptorAvailability DescriptorAvailability(const AI::EnvironmentQueryAsset &query, const AI::QuerySchemaRegistry *registry) {
         if (!registry)
             return QueryDescriptorAvailability::RegistryUnavailable;
         return AI::EnvironmentQueryPlan::Compile(query, *registry).HasValue() ? QueryDescriptorAvailability::Validated

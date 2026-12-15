@@ -2,8 +2,8 @@
 #include "BehaviorTreeRuntimeTestSupport.h"
 #include "Horo/AI/AITaskJobService.h"
 #include "Horo/AI/DecisionNodeRegistration.h"
-#include "Horo/Gameplay/GameModuleHost.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Gameplay/GameModuleHost.h"
 
 #include <fstream>
 #include <semaphore>

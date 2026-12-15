@@ -2,9 +2,9 @@
 
 /** @file PCGWorkspace.h @brief PCG canvas validation, edit preparation and catalog composition. */
 
-#include "PCGWorkspaceTypes.h"
 #include "Horo/Foundation/Result.h"
 #include "Horo/PCG/PCGNodeCatalog.h"
+#include "PCGWorkspaceTypes.h"
 
 #include <span>
 #include <vector>

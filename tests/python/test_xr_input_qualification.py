@@ -14,7 +14,8 @@ def workspace(tmp_path, monkeypatch):
 
 
 def reports(required):
-    names = [*required.values(), "HoroXRCoreTests::Additional case"]
+    suite_name = next(name.split("::")[0] for name in required.values() if "::" in name)
+    names = [*required.values(), f"{suite_name}::Additional case"]
     discovery = {"tests": [
         {"name": name, "command": name.replace(",", r"\,").split("::", 1),
          "properties": [{"name": "LABELS", "value": ["headless", "xr"]}]}
@@ -54,6 +55,9 @@ def test_missing_scenario_rejected_even_when_discovery_and_results_agree(evidenc
 
 
 @pytest.mark.parametrize("required", [
+    "HoroXRActionBindingTests::An out-of-plan XR action cannot publish an earlier valid action in the same cutoff",
+    "HoroXRActionBindingTests::Assigned XR actions remain with the exact host player and context through replacement",
+    "HoroXRActionBindingTests::XR cancelled preparation releases exactly one registration after a real neutral commit",
     "HoroXRActionBindingTests::XR duplicate overrides and shared controls within one context are conflicts",
     "HoroXRActionBindingTests::XR loss withdraws only unavailable presses in a shared projection",
     "HoroXRRuntimeTests::Fake tracking focus loss cutoff errors and session loss revoke stale hand evidence",
@@ -207,3 +211,20 @@ def test_headless_evidence_requires_a_successful_process_exit(evidence, prop):
     discovery, suite = evidence
     discovery["tests"][0]["properties"].append(prop)
     assert verify(discovery, suite) == 1
+
+
+@pytest.mark.parametrize("command,required", [
+    ("qualify-xr-mixed-reality", dev.XR_MIXED_REALITY_EVIDENCE),
+    ("qualify-xr-rendering", dev.XR_RENDERING_EVIDENCE),
+])
+def test_specialized_matrix_requires_every_scenario_and_successful_execution(command, required, capsys):
+    assert verify(*reports(required), command) == 0
+    assert "Physical device evidence not evaluated" in capsys.readouterr().out
+    for area in required:
+        remaining = required.copy()
+        del remaining[area]
+        assert verify(*reports(remaining), command) == 1
+        assert area in capsys.readouterr().err
+    discovery, suite = reports(required)
+    suite[0].set("status", "notrun")
+    assert verify(discovery, suite, command) == 1

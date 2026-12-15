@@ -1,20 +1,20 @@
 #include "EditorWorkspaceControllerFilesystemTestSupport.h"
-#include "PrefabWorkspaceTestSupport.h"
-#include "PrefabDocumentSessionTestSupport.h"
-#include "editor/screens/workspace/prefab/assets/PrefabAssetMutation.h"
-#include "editor/screens/workspace/docking/WorkspacePathText.h"
-#include "Horo/Runtime/Scene/RuntimeScene.h"
-#include "Horo/Assets/AssetRegistry.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
-#include "Horo/Foundation/Platform.h"
-#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/MeshEditorPayload.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/Platform.h"
+#include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "PrefabDocumentSessionTestSupport.h"
+#include "PrefabWorkspaceTestSupport.h"
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/docking/WorkspacePathText.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
+#include "editor/screens/workspace/prefab/assets/PrefabAssetMutation.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 
 #include <algorithm>
 #include <array>
@@ -74,7 +74,7 @@ namespace {
         CHECK(PrefabAssetMutation::HasSourceOwner(moved.sourcePath.String() + ".horo", current, documents));
         CHECK_FALSE(PrefabAssetMutation::HasSourceOwner(original + ".copy", current, documents));
         const std::array scene{SceneSource::ScenePrefabInstance{.instanceId = fixture.project.instance,
-                                                               .sourcePrefab = PrefabHierarchyTestSupport::PrefabAsset()}};
+                                                                .sourcePrefab = PrefabHierarchyTestSupport::PrefabAsset()}};
         CHECK_FALSE(PrefabAssetMutation::HasLiveReference(original, current, displayed, scene, {}));
         CHECK(PrefabAssetMutation::HasLiveReference(moved.sourcePath.String(), current, displayed, scene, {}));
     }
@@ -91,8 +91,8 @@ namespace {
         const auto before = owner.ViewModel().prefabDocuments.front();
         REQUIRE(before.dirty);
         const auto &source = project.source;
-        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::NavigateContentBrowser,
-                              .stringPayload = WorkspacePathText(source.parent_path())});
+        owner.ProcessCommand(
+            {.command = EditorWorkspaceViewCommand::NavigateContentBrowser, .stringPayload = WorkspacePathText(source.parent_path())});
         SECTION("rename") {
             owner.ProcessCommand({.command = EditorWorkspaceViewCommand::RenameContentBrowserEntry,
                                   .stringPayload = WorkspacePathText(source),
@@ -101,10 +101,10 @@ namespace {
             CHECK_FALSE(std::filesystem::exists(source.parent_path() / "changed.prefab"));
         }
         SECTION("move") {
-            owner.ProcessCommand({.command = EditorWorkspaceViewCommand::TransferContentBrowserAsset,
-                                  .contentBrowserTransfer = ContentBrowserAssetTransferRequest{WorkspacePathText(source),
-                                                                                              WorkspacePathText(destination),
-                                                                                              ContentBrowserTransferMode::Move}});
+            owner.ProcessCommand(
+                {.command = EditorWorkspaceViewCommand::TransferContentBrowserAsset,
+                 .contentBrowserTransfer = ContentBrowserAssetTransferRequest{WorkspacePathText(source), WorkspacePathText(destination),
+                                                                              ContentBrowserTransferMode::Move}});
             CHECK(owner.ViewModel().contentBrowserOperationError == "workspace.content_browser.operation.move_failed");
             CHECK_FALSE(std::filesystem::exists(destination / source.filename()));
         }
@@ -132,7 +132,11 @@ namespace {
         auto &owner = *workspace.controller;
         auto &project = workspace.project;
         REQUIRE(owner.ViewModel().prefabDocuments.empty());
-        enum class Selection { Source, Folder, MovedSinceProjection };
+        enum class Selection {
+            Source,
+            Folder,
+            MovedSinceProjection
+        };
         const auto mode = GENERATE(Selection::Source, Selection::Folder, Selection::MovedSinceProjection);
         auto source = project.source;
         if (mode == Selection::MovedSinceProjection) {
@@ -144,10 +148,10 @@ namespace {
         }
         const auto revision = project.registry.Snapshot().Revision();
         const auto selected = mode == Selection::Folder ? source.parent_path() : source;
-        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::NavigateContentBrowser,
-                              .stringPayload = WorkspacePathText(selected.parent_path())});
-        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::DeleteContentBrowserEntry,
-                              .stringPayload = WorkspacePathText(selected)});
+        owner.ProcessCommand(
+            {.command = EditorWorkspaceViewCommand::NavigateContentBrowser, .stringPayload = WorkspacePathText(selected.parent_path())});
+        owner.ProcessCommand(
+            {.command = EditorWorkspaceViewCommand::DeleteContentBrowserEntry, .stringPayload = WorkspacePathText(selected)});
         CHECK(owner.ViewModel().contentBrowserOperationError == "workspace.content_browser.operation.delete_failed");
         CHECK(project.registry.Snapshot().Revision() == revision);
         CHECK(std::filesystem::is_regular_file(source));

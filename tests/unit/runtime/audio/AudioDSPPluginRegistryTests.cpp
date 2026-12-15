@@ -19,7 +19,9 @@ namespace {
         ExcessTail,
         ExcessWork,
         NonFinite,
-        OverwritePadding
+        OverwritePadding,
+        OverwriteFullBlock,
+        OverwritePaddingWithNaN
     };
 
     /** @brief The fake module's counters belong to the synchronous test thread, never the host registry. */
@@ -33,6 +35,7 @@ namespace {
         bool releasedEarly{};
         std::weak_ptr<const void> module;
     };
+
     thread_local Evidence observed;
 
     extern "C" uint32_t HORO_AUDIO_DSP_CALL PrepareTestDSP(void *state, const uint32_t bytes, const uint32_t frames) noexcept {
@@ -55,7 +58,7 @@ namespace {
     }
 
     extern "C" uint32_t HORO_AUDIO_DSP_CALL ProcessTestDSP(void *state, const HoroAudioDSPBlockV1 *block,
-                                                          HoroAudioDSPResultV1 *result) noexcept {
+                                                           HoroAudioDSPResultV1 *result) noexcept {
         ++observed.calls;
         if (*static_cast<const std::byte *>(state) != std::byte{1} || !block->scratch || block->scratchBytes != 64 ||
             reinterpret_cast<std::uintptr_t>(block->scratch) % AudioDSPMemoryAlignment != 0 || observed.behavior == Behavior::Failed)
@@ -67,6 +70,10 @@ namespace {
             block->output[0][0] = std::numeric_limits<float>::quiet_NaN();
         if (observed.behavior == Behavior::OverwritePadding && block->frames == 1)
             block->output[0][1] = 0;
+        if (observed.behavior == Behavior::OverwriteFullBlock && block->frames == 16)
+            block->output[1][block->frames] = 0;
+        if (observed.behavior == Behavior::OverwritePaddingWithNaN && block->frames == 1)
+            block->output[0][1] = std::numeric_limits<float>::quiet_NaN();
         result->processedFrames = block->frames - (observed.behavior == Behavior::Short);
         result->remainingTailFrames = observed.behavior == Behavior::ExcessTail ? 17 : 0;
         result->operations = block->frames * (observed.behavior == Behavior::ExcessWork ? 5 : 4);
@@ -77,8 +84,23 @@ namespace {
     struct Candidate final {
         AudioDSPModuleIdentity module{11, 12, 2, {3}, {4}};
         AudioDSPApproval approval{module, true, std::make_shared<int>(17)};
-        HoroAudioDSPTableV1 table{sizeof(HoroAudioDSPTableV1), 1, 0, HORO_AUDIO_DSP_RT_V1, 0, 48'000, 2, 16, 64, 64, 0, 16, 4,
-                                  PrepareTestDSP, ProcessTestDSP, ResetTestDSP, DestroyTestDSP};
+        HoroAudioDSPTableV1 table{sizeof(HoroAudioDSPTableV1),
+                                  1,
+                                  0,
+                                  HORO_AUDIO_DSP_RT_V1,
+                                  0,
+                                  48'000,
+                                  2,
+                                  16,
+                                  64,
+                                  64,
+                                  0,
+                                  16,
+                                  4,
+                                  PrepareTestDSP,
+                                  ProcessTestDSP,
+                                  ResetTestDSP,
+                                  DestroyTestDSP};
         std::vector<AudioDSPContribution> entries{{71, MF::IdOf<AudioEffectId>(20), table}};
         MixerAssetSchema asset = MF::Asset(true);
         MixerCompileProfile profile = MF::Profile();
@@ -118,6 +140,23 @@ namespace {
         CHECK(second.TryUnload(2) == AudioExtensionUnload::Retired);
         CHECK(moved.TryUnload(1) == AudioExtensionUnload::Retired);
         CHECK(moved.TryUnload(1) == AudioExtensionUnload::Retired);
+    }
+
+    TEST_CASE("Extension unload stays in use during synchronous module cleanup", "[audio][plugin][unload]") {
+        AudioExtensionLifetime *owner{};
+        AudioExtensionUnload nested{};
+        bool admissionClosed{};
+        std::shared_ptr<const void> module{new int(17), [&](const int *token) {
+            admissionClosed = owner->Pin(1).HasError();
+            nested = owner->TryUnload(1);
+            delete token;
+        }};
+        auto lifetime = AudioExtensionLifetime::Create(1, std::move(module)).Value();
+        owner = &lifetime;
+        REQUIRE(lifetime.TryUnload(1) == AudioExtensionUnload::Retired);
+        CHECK(admissionClosed);
+        CHECK(nested == AudioExtensionUnload::InUse);
+        CHECK(lifetime.TryUnload(1) == AudioExtensionUnload::Retired);
     }
 
     TEST_CASE("DSP reload holds the old module through graph swap acknowledgement and control retirement", "[audio][plugin][unload]") {
@@ -275,8 +314,8 @@ namespace {
 
     TEST_CASE("Control probes reject invalid output and release the provisional instance", "[audio][mixer][plugin]") {
         Candidate candidate;
-        observed.behavior = GENERATE(Behavior::Failed, Behavior::Short, Behavior::ExcessWork, Behavior::ExcessTail,
-                                     Behavior::NonFinite, Behavior::OverwritePadding);
+        observed.behavior = GENERATE(Behavior::Failed, Behavior::Short, Behavior::ExcessWork, Behavior::ExcessTail, Behavior::NonFinite,
+                                     Behavior::OverwritePadding, Behavior::OverwriteFullBlock, Behavior::OverwritePaddingWithNaN);
         REQUIRE(candidate.Register().HasError());
         CHECK_FALSE(candidate.registry.Find(candidate.entries[0].effect));
         CHECK(observed.prepares == 1);
@@ -427,7 +466,12 @@ namespace {
         }
     };
 
-    enum class LastOwner { Mixer, Decoder, Spatial, Acoustic };
+    enum class LastOwner {
+        Mixer,
+        Decoder,
+        Spatial,
+        Acoustic
+    };
 
     TEST_CASE("One activation stays pinned until its last audio owner retires", "[audio][plugin][qualification]") {
         const auto last = GENERATE(LastOwner::Mixer, LastOwner::Decoder, LastOwner::Spatial, LastOwner::Acoustic);
@@ -532,8 +576,12 @@ namespace {
             SECTION("A spatial or acoustic mismatch blocks publication after a decoder was prepared") {
                 const auto pending = next.Codec().Value().Admit(*service, next.Binding, next.Request()).Value();
                 REQUIRE(Streams::PumpUntil(*service, pending, 4));
-                SECTION("Acoustic quota") { --staged.offer.acoustics->maximumOutstandingQueries; }
-                SECTION("Spatial bank revision") { ++staged.profile.bankRevision; }
+                SECTION("Acoustic quota") {
+                    --staged.offer.acoustics->maximumOutstandingQueries;
+                }
+                SECTION("Spatial bank revision") {
+                    ++staged.profile.bankRevision;
+                }
                 REQUIRE(staged.registry.Register(staged.offer, staged.profile).HasError());
                 REQUIRE(staged.registry.Prepare(1).HasError());
                 REQUIRE(service->Retire(pending).HasValue());

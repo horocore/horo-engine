@@ -22,8 +22,8 @@ namespace Horo::Audio {
     struct AudioMusicTempo final {
         AudioMusicPosition position;
         std::uint32_t microsecondsPerQuarter{500'000}; /**< Positive 24-bit tempo. */
-        std::uint8_t beatsPerBar{4};                  /**< Positive time signature numerator. */
-        std::uint8_t beatUnit{4};                     /**< Power-of-two denominator through 128. */
+        std::uint8_t beatsPerBar{4};                   /**< Positive time signature numerator. */
+        std::uint8_t beatUnit{4};                      /**< Power-of-two denominator through 128. */
     };
 
     /** @brief Immutable transport anchor and borrowed tempo changes, starting at bar zero, beat zero. */
@@ -61,6 +61,6 @@ namespace Horo::Audio {
      * boundary. A clock discontinuity requires a newly anchored map. Producer/render jitter cannot shift the origin.
      */
     [[nodiscard]] AudioMusicClockStatus MapAudioMusicBoundaries(const AudioMusicTempoMap &map, const AudioSampleClock &clock,
-                                                               std::span<const AudioMusicPoint> points,
-                                                               std::span<AudioMusicBoundary> output) noexcept;
+                                                                std::span<const AudioMusicPoint> points,
+                                                                std::span<AudioMusicBoundary> output) noexcept;
 }  // namespace Horo::Audio

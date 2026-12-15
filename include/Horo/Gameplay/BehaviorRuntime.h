@@ -20,7 +20,7 @@ namespace Horo::Runtime {
     class RuntimeSceneService;
     class SceneCommandBuffer;
     class SceneStructuralReceipt;
-}
+}  // namespace Horo::Runtime
 
 namespace Horo::Gameplay {
     /** @brief One transform command accepted from an enabled Gameplay callback. */

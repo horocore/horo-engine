@@ -53,7 +53,7 @@ namespace Horo::Editor {
         const Input::InputRouter *inputRouter = nullptr; /**< Borrowed host-owned effective binding authority, outliving GUI draws. */
         IEditorMicrophonePermission *microphonePermission = nullptr; /**< Optional host-owned microphone permission controls. */
         IEditorMicrophoneRecorder *microphoneRecorder = nullptr;     /**< Optional host-owned project recording controls. */
-        const EditorPlayCaptionPreview *playCaptions = nullptr; /**< Owner-lane desktop Play HUD preview. */
-        IEditorMicrophoneMonitor *microphoneMonitor = nullptr; /**< Optional host-owned local listening controls. */
+        const EditorPlayCaptionPreview *playCaptions = nullptr;      /**< Owner-lane desktop Play HUD preview. */
+        IEditorMicrophoneMonitor *microphoneMonitor = nullptr;       /**< Optional host-owned local listening controls. */
     };
 }  // namespace Horo::Editor

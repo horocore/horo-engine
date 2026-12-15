@@ -80,7 +80,7 @@ namespace Horo::Application {
         static constexpr std::size_t MaximumTriggers = 256;
 
         AI::NpcDialogueRoute route;
-        std::vector<AI::NpcDialogueFactId> fields; /**< Canonical increasing set of requested context fields. */
+        std::vector<AI::NpcDialogueFactId> fields;       /**< Canonical increasing set of requested context fields. */
         std::vector<ProjectNpcDialogueTrigger> triggers; /**< Canonical increasing list of distinct trigger IDs. */
         std::optional<ProjectNpcDialoguePresentation> presentation;
     };

@@ -90,6 +90,7 @@ namespace Horo::Audio {
             return Decision::Failure(MakeError(AudioErrors::VoiceInvalidTransition));
         if (active_ && line.policy == AudioDialoguePolicy::Queue) {
             queued_ = line;
+            lastFrame_ = admission.time.sampleFrame;
             lastSequence_ = line.cue.sequence;
             return Decision::Success({Action::Queued});
         }
@@ -131,7 +132,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioDialogueLane::Observe */
     std::optional<AudioDialogueTiming> AudioDialogueLane::Observe(const AudioVoiceSnapshot &snapshot, const AudioSampleClock &clock,
-                                                                const std::optional<AudioDialoguePhoneme> phoneme) noexcept {
+                                                                  const std::optional<AudioDialoguePhoneme> phoneme) noexcept {
         if (!active_ || active_->voice != snapshot.voice || snapshot.terminalReason != AudioVoiceTerminalReasonForState(snapshot.state) ||
             clock.owner != context_.scope.owner || clock.epoch != context_.scope.epoch || clock.generation != context_.clockGeneration ||
             clock.discontinuityRevision != context_.discontinuityRevision || clock.sampleRate != context_.sampleRate ||

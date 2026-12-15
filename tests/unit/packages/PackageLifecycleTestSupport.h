@@ -205,8 +205,8 @@ namespace Horo::Packages::Tests::Support {
             PackageLifecycleConfiguration configuration{.temporaryRoot = std::filesystem::canonical(temporary.Path()),
                                                         .artifactGate = ::Horo::Tests::CreateAcceptingArtifactGate()};
             configuration.maximumRetiredCompositions = maximumRetired;
-            configuration.libraryLoader = [this, onLoad = std::move(onLoad)](
-                                              const std::string &path) -> Result<std::unique_ptr<Platform::DynamicLibrary>> {
+            configuration.libraryLoader =
+                [this, onLoad = std::move(onLoad)](const std::string &path) -> Result<std::unique_ptr<Platform::DynamicLibrary>> {
                 ++loads;
                 journalObserved = service->State().outcome == PackageActivationOutcome::Preparing;
                 if (onLoad)

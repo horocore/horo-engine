@@ -1452,15 +1452,16 @@ namespace Horo::Application::Internal {
                     FrameState &frame;
                     bool withdrawn{};
                 } consent{*this};
+
                 const NativePassthroughAuthorization authorization{&consent, [](void *context, const XRPassthroughScope &scope) {
                     auto &current = *static_cast<FrameConsent *>(context);
                     auto &host = current.frame.host;
-                    current.withdrawn = !host.AuthorizeActivePassthrough(scope) || !host.FrameLightingAuthorized() ||
-                                        !current.frame.GazeProfileCurrent();
+                    current.withdrawn =
+                        !host.AuthorizeActivePassthrough(scope) || !host.FrameLightingAuthorized() || !current.frame.GazeProfileCurrent();
                     return !current.withdrawn;
                 }};
-                auto ended = compositor.EndPassthroughProjection(
-                    frame, *plan, targets, {frame, passthrough->scope, passthrough->referenceToWorld, authorization});
+                auto ended = compositor.EndPassthroughProjection(frame, *plan, targets,
+                                                                 {frame, passthrough->scope, passthrough->referenceToWorld, authorization});
                 if (ended.HasValue() || !consent.withdrawn)
                     return ended;
                 if (auto aborted = host.AbortRenderFrame(); aborted.HasError())

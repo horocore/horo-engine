@@ -71,6 +71,6 @@ namespace Horo::Editor {
     [[nodiscard]] bool CanInstantiateAssetType(std::string_view assetType) noexcept;
 
     /** @brief Resolves row-edge sibling placement and row-center child placement. */
-    [[nodiscard]] HierarchyAssetDropPlacement ResolveHierarchyAssetDropPlacement(float normalizedRowY, SceneSource::SceneObjectId hoveredObject,
-                                                                                 std::optional<SceneSource::SceneObjectId> hoveredParent) noexcept;
+    [[nodiscard]] HierarchyAssetDropPlacement ResolveHierarchyAssetDropPlacement(
+        float normalizedRowY, SceneSource::SceneObjectId hoveredObject, std::optional<SceneSource::SceneObjectId> hoveredParent) noexcept;
 }  // namespace Horo::Editor

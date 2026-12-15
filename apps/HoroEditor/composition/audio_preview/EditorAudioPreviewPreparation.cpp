@@ -69,9 +69,12 @@ namespace Horo::Editor::AudioPreviewHostDetail {
                 return PlaybackResources::Failure(plan.ErrorValue());
             if (!plan.Value()->ResolveBus(initial.bus).has_value())
                 return PlaybackResources::Failure(MakeError(AudioComponentPreviewErrors::MissingBus));
-            auto staging = AudioCommandStaging::Create(
-                {{owner, Identity<AudioMemoryPoolId>(31), 1, 128, 8, 256U << 10U}, Identity<AudioMemoryPoolId>(32), 128, 8, 1,
-                 256U << 10U});
+            auto staging = AudioCommandStaging::Create({{owner, Identity<AudioMemoryPoolId>(31), 1, 128, 8, 256U << 10U},
+                                                        Identity<AudioMemoryPoolId>(32),
+                                                        128,
+                                                        8,
+                                                        1,
+                                                        256U << 10U});
             if (staging.HasError())
                 return PlaybackResources::Failure(staging.ErrorValue());
             auto commands = std::move(staging).Value();
@@ -116,7 +119,9 @@ namespace Horo::Editor::AudioPreviewHostDetail {
         using namespace Audio;
         const auto bus = capture.source.playback.bus.value_or(Identity<AudioBusId>(3));
         return PrepareLane(MakeDefaultMixerAsset(), {bus, capture.source, capture.listener, {}}, owner,
-                           [&capture](const AudioCommandScope &scope) { return Voice(capture, scope); });
+                           [&capture](const AudioCommandScope &scope) {
+            return Voice(capture, scope);
+        });
     }
 
     /** @copydoc PrepareMonitor */
@@ -144,8 +149,8 @@ namespace Horo::Editor::AudioPreviewHostDetail {
         const auto stereo = MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo);
         const MixerAssetSchema graph{.buses = {{master, MixerBusRole::MasterOutput, "Master", stereo, {}, {}},
                                                {monitor, MixerBusRole::Bus, "Microphone Monitor", stereo, {}, {}}},
-                                     .routes = {{Identity<AudioRouteId>(1), monitor, master, MixerRouteKind::Primary, MixerSendTap::PostFader,
-                                                 0.0F, true}}};
+                                     .routes = {{Identity<AudioRouteId>(1), monitor, master, MixerRouteKind::Primary,
+                                                 MixerSendTap::PostFader, 0.0F, true}}};
         AudioVoiceRenderRequest initial{.bus = monitor, .source = {.identity = {.slot = 1, .generation = 1}}};
         initial.source.playback.spatialMode = AudioSpatialMode::TwoD;
         auto playback = PrepareLane(graph, std::move(initial), owner, [&](const AudioCommandScope &scope) -> VoiceResult {
@@ -153,8 +158,8 @@ namespace Horo::Editor::AudioPreviewHostDetail {
             if (registry.HasError())
                 return VoiceResult::Failure(registry.ErrorValue());
             return AudioVoiceRenderRuntime::CreateStream(std::make_shared<AudioVoiceStateMachine>(std::move(registry).Value()), service,
-                                                          stream, PreviewConversion(facts.Value().format), 16U << 10U,
-                                                          PreviewVoiceDescriptor(scope));
+                                                         stream, PreviewConversion(facts.Value().format), 16U << 10U,
+                                                         PreviewVoiceDescriptor(scope));
         });
         if (playback.HasError())
             return Output::Failure(playback.ErrorValue());

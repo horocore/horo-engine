@@ -313,16 +313,16 @@ namespace Horo::Runtime::Ui {
         friend class UiRuntimeInstance;
         /** @brief Adopts validated cooked state. */
         CookedUiDocument(const UiDocument &document, std::vector<std::uint8_t> payload);
-        UiDocumentSchemaVersion schemaVersion_;                /**< Source schema represented by this cooked snapshot. */
-        UiDocumentId id_;                                      /**< Stable authored identity. */
-        UiDocumentRevision revision_;                          /**< Source authored revision. */
-        std::vector<UiCanvasDescriptor> canvases_;             /**< Runtime-ready immutable canvas descriptors. */
-        std::vector<UiDocumentElement> elements_;              /**< Runtime-ready immutable element descriptors. */
-        std::vector<UiAssetDependency> dependencies_;          /**< Canonical cooked dependency manifest. */
-        std::vector<UiRouteMetadata> routes_;                  /**< Runtime-ready immutable route descriptors. */
-        std::vector<UiDocumentPresentationProfiles> profiles_; /**< Canonical bounded alternatives; empty is neutral base. */
+        UiDocumentSchemaVersion schemaVersion_;                  /**< Source schema represented by this cooked snapshot. */
+        UiDocumentId id_;                                        /**< Stable authored identity. */
+        UiDocumentRevision revision_;                            /**< Source authored revision. */
+        std::vector<UiCanvasDescriptor> canvases_;               /**< Runtime-ready immutable canvas descriptors. */
+        std::vector<UiDocumentElement> elements_;                /**< Runtime-ready immutable element descriptors. */
+        std::vector<UiAssetDependency> dependencies_;            /**< Canonical cooked dependency manifest. */
+        std::vector<UiRouteMetadata> routes_;                    /**< Runtime-ready immutable route descriptors. */
+        std::vector<UiDocumentPresentationProfiles> profiles_;   /**< Canonical bounded alternatives; empty is neutral base. */
         std::vector<UiLocalizedAssetReference> localizedAssets_; /**< Locale selections owned by the cooked generation. */
-        std::vector<std::uint8_t> payload_;                    /**< Deterministic owned cooked bytes. */
+        std::vector<std::uint8_t> payload_;                      /**< Deterministic owned cooked bytes. */
     };
 
     /** @brief Explicit lifecycle of a mutable runtime instance. */

@@ -23,10 +23,9 @@ namespace Horo::Application::Internal {
         };
 
         constexpr std::array Commands{
-            WorkspaceCommand{"scene", "horo.cli.workspace-scene",
-                             "Read the open Editor's current authored scene, including unsaved state.", false},
-            WorkspaceCommand{"propose", "horo.cli.workspace-proposal",
-                             "Send a scene proposal to an open Editor for review.", true},
+            WorkspaceCommand{"scene", "horo.cli.workspace-scene", "Read the open Editor's current authored scene, including unsaved state.",
+                             false},
+            WorkspaceCommand{"propose", "horo.cli.workspace-proposal", "Send a scene proposal to an open Editor for review.", true},
         };
         constexpr std::string_view CommandFamily{"workspace"};
 
@@ -82,6 +81,7 @@ namespace Horo::Application::Internal {
             }
             return Output::Failure(MakeError(Cli::CliErrors::ExecutionCancelled));
         }
+
         /** @brief Adapts a single admitted terminal invocation to the local workspace transport. */
         class WorkspaceLiveAdapter final : public Cli::ICliCommandAdapter {
         public:
@@ -137,6 +137,6 @@ namespace Horo::Application::Internal {
         if (command == Commands.end())
             return std::nullopt;
         return Cli::CliCommandAdapterRegistration{.adapter = std::make_unique<WorkspaceLiveAdapter>(descriptor, command->propose),
-                                                   .capabilities = descriptor.requiredCapabilities};
+                                                  .capabilities = descriptor.requiredCapabilities};
     }
 }  // namespace Horo::Application::Internal

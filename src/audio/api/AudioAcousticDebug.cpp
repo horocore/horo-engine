@@ -10,7 +10,8 @@ namespace Horo::Audio {
             const auto &report = input.paths;
             return report.controlUpdate != 0 && report.listener.IsValid() && report.listener.owner == input.stamp.scene.owner &&
                    report.resultCount <= report.results.size() && report.control.fallbackCount <= report.control.fallbacks.size() &&
-                   report.quality.IsValid();
+                   report.control.oldestValueAgeMilliseconds <= report.elapsedMilliseconds &&
+                   report.control.deadlineAgeMilliseconds <= report.elapsedMilliseconds && report.quality.IsValid();
         }
 
         /** @brief Publish only accepted occlusion values and the matching provider's admitted path prefix. */
@@ -62,7 +63,7 @@ namespace Horo::Audio {
 
     /** @copydoc CaptureAudioAcousticDebug */
     AudioAcousticDebugStatus CaptureAudioAcousticDebug(const AudioAcousticGeometry &geometry, const AudioAcousticDebugInput &input,
-                                                      AudioAcousticDebugSnapshot &output) noexcept {
+                                                       AudioAcousticDebugSnapshot &output) noexcept {
         using enum AudioAcousticDebugStatus;
         const auto &rooms = input.topology;
         if (!geometry.IsCurrent(input.stamp) || rooms.scene != input.stamp.scene || rooms.revision != input.stamp.topologyRevision)

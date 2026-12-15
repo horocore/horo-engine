@@ -1,8 +1,8 @@
 #include "../../support/project/PlatformServicesMigrationPlanFixture.h"
 #include "../../support/project/ProjectMigrationFailingFilesystem.h"
-#include "Horo/Foundation/Platform.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/ProjectMigrationTransaction.h"
+#include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Foundation/Platform.h"
 
 namespace Horo::Tests::PlatformMigration {
     using namespace Editor;

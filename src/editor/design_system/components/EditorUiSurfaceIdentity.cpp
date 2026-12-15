@@ -1,5 +1,4 @@
 #include "EditorUiCustomResources.h"
-
 #include "Horo/Extensions/EditorSurfaceDescriptor.h"
 
 #include <array>

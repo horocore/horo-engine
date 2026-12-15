@@ -1,6 +1,5 @@
 #include "../CollisionProjectSettingsSessionState.h"
 #include "Horo/Assets/AssetSourcePublication.h"
-
 #include "Horo/Scene/SceneSource.h"
 
 #include <algorithm>

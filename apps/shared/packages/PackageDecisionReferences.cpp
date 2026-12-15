@@ -1,9 +1,8 @@
-#include "PackageBehaviorReferences.h"
-
 #include "Horo/AI/DecisionPlanCodec.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
 #include "Horo/Assets/AssetRegistry.h"
+#include "PackageBehaviorReferences.h"
 
 #include <algorithm>
 #include <array>
@@ -17,8 +16,8 @@ namespace Horo::Application::Internal {
         using ReferenceScan = Result<std::vector<Diagnostic>>;
         constexpr auto MaximumReferences = 16'384U;
         constexpr std::array DecisionTypes{AI::DecisionAssetType(AI::DecisionPlanKind::BehaviorTree),
-                                          AI::DecisionAssetType(AI::DecisionPlanKind::StateMachine),
-                                          AI::DecisionAssetType(AI::DecisionPlanKind::Utility)};
+                                           AI::DecisionAssetType(AI::DecisionPlanKind::StateMachine),
+                                           AI::DecisionAssetType(AI::DecisionPlanKind::Utility)};
 
         struct ProviderOwners final {
             Owners decisions;
@@ -32,7 +31,7 @@ namespace Horo::Application::Internal {
 
         /** @brief Indexes only departing providers with evidence from the exact locked artifact. */
         ProviderOwners IndexProviderOwners(const PackageRemovalSources &sources, const Packages::ValidatedPackageLockfileV1 &lock,
-                                            const Packages::PackageRemovalGraphPreview &removal) {
+                                           const Packages::PackageRemovalGraphPreview &removal) {
             ProviderOwners owners;
             for (const auto &role : sources.registrations) {
                 if ((role.decisionNodes.empty() && !role.hasCustomSenses) ||
@@ -51,7 +50,7 @@ namespace Horo::Application::Internal {
 
         /** @brief Reports each departing sense owner when the source may depend on its Perception facts. */
         Result<void> CollectSenseReview(const ProviderOwners &owners, std::string_view path, std::vector<Diagnostic> &diagnostics,
-                                         const Error *readFailure = nullptr) {
+                                        const Error *readFailure = nullptr) {
             if (owners.customSenses.size() > MaximumReferences - diagnostics.size())
                 return Result<void>::Failure(ReferenceError("packages.host.perception_reference_limit", path));
             const auto *code = readFailure ? "packages.host.perception_reference_unreadable" : "packages.host.perception_reference_review";
@@ -66,22 +65,21 @@ namespace Horo::Application::Internal {
         Result<bool> IsIndependentPointQuery(const PackageRemovalSources &sources, std::string_view path,
                                              const AI::QuerySchemaRegistry &pointSchema) {
             using Independence = Result<bool>;
-            const auto read = sources.files.SourceText(path, sources.context,
-                                                       {.maximumFileBytes = AI::EnvironmentQuerySourceCodec::MaximumBytes});
+            const auto read =
+                sources.files.SourceText(path, sources.context, {.maximumFileBytes = AI::EnvironmentQuerySourceCodec::MaximumBytes});
             if (read.HasError())
                 return Independence::Failure(read.ErrorValue());
             const auto &bytes = *read.Value().text;
-            const auto query = AI::EnvironmentQuerySourceCodec::Decode(
-                {reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size()});
+            const auto query =
+                AI::EnvironmentQuerySourceCodec::Decode({reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size()});
             if (query.HasError())
                 return Independence::Failure(query.ErrorValue());
             return Independence::Success(AI::ReadBuiltinPointQuerySettings(query.Value(), pointSchema).HasValue());
         }
 
         /** @brief Examines EQS with its typed codec and keeps the conservative Decision dependency check. */
-        Result<void> ReviewSenseUse(const PackageRemovalSources &sources, const ProviderOwners &owners,
-                                    const Assets::AssetRecord &record, const AI::QuerySchemaRegistry *pointSchema, const bool decision,
-                                    std::vector<Diagnostic> &diagnostics) {
+        Result<void> ReviewSenseUse(const PackageRemovalSources &sources, const ProviderOwners &owners, const Assets::AssetRecord &record,
+                                    const AI::QuerySchemaRegistry *pointSchema, const bool decision, std::vector<Diagnostic> &diagnostics) {
             if (owners.customSenses.empty())
                 return Result<void>::Success();
             const auto type = record.type.Value();
@@ -249,14 +247,16 @@ namespace Horo::Application::Internal {
             const auto captured = sources.files.SourceText(record.sourcePath.String(), sources.context, {});
             if (captured.HasError())
                 return failures.Record(references.assetPath,
-                    WithCause(ReferenceError("packages.host.decision_reference_unreadable", references.assetPath), captured.ErrorValue()));
+                                       WithCause(ReferenceError("packages.host.decision_reference_unreadable", references.assetPath),
+                                                 captured.ErrorValue()));
             const auto &bytes = *captured.Value().text;
             AI::DecisionGraphAssetId root;
-            const auto decoded = AI::DecisionPlanCodec::DecodeSource(
-                {reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size()}, root);
+            const auto decoded =
+                AI::DecisionPlanCodec::DecodeSource({reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size()}, root);
             if (decoded.HasError())
                 return failures.Record(references.assetPath,
-                    WithCause(ReferenceError("packages.host.decision_reference_unreadable", references.assetPath), decoded.ErrorValue()));
+                                       WithCause(ReferenceError("packages.host.decision_reference_unreadable", references.assetPath),
+                                                 decoded.ErrorValue()));
             const auto &graphs = decoded.Value();
             if (graphs.size() != 1 || graphs.front().asset != root || DecisionTypes[graphs.front().body.index()] != record.type.Value())
                 return failures.Record(references.assetPath,
@@ -295,7 +295,8 @@ namespace Horo::Application::Internal {
             for (const auto &record : candidate.records) {
                 if (auto admitted = Platform::CheckProjectReadContext(sources.context); admitted.HasError())
                     return ReferenceScan::Failure(admitted.ErrorValue());
-                if (auto inspected = InspectProviderSource(sources, owners, record, schema, diagnostics, failures, subplans); inspected.HasError())
+                if (auto inspected = InspectProviderSource(sources, owners, record, schema, diagnostics, failures, subplans);
+                    inspected.HasError())
                     return ReferenceScan::Failure(inspected.ErrorValue());
             }
             if (auto admitted = Platform::CheckProjectReadContext(sources.context); admitted.HasError())
@@ -312,9 +313,9 @@ namespace Horo::Application::Internal {
 
     /** @copydoc InspectPackageDecisionReferences */
     Result<std::vector<Diagnostic>> InspectPackageDecisionReferences(const PackageRemovalSources &sources,
-                                                                   const Packages::ValidatedPackageLockfileV1 &lock,
-                                                                   const Packages::PackageRemovalGraphPreview &removal,
-                                                                   const Assets::AssetRegistryCandidate &inventory) {
+                                                                     const Packages::ValidatedPackageLockfileV1 &lock,
+                                                                     const Packages::PackageRemovalGraphPreview &removal,
+                                                                     const Assets::AssetRegistryCandidate &inventory) {
         const auto owners = IndexProviderOwners(sources, lock, removal);
         if (owners.decisions.empty() && owners.customSenses.empty())
             return ReferenceScan::Success({});

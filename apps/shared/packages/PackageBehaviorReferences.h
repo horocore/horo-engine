@@ -10,7 +10,7 @@
 namespace Horo::Assets {
     class IAssetRegistrySource;
     struct AssetRegistryCandidate;
-}
+}  // namespace Horo::Assets
 
 namespace Horo::Packages {
     class PackageRemovalLease;
@@ -18,6 +18,7 @@ namespace Horo::Packages {
 
 namespace Horo::Application::Internal {
     inline constexpr std::size_t MaximumRemovalCoverageDiagnostics = 16'384;
+
     /** @brief Bounded saved-source failures retained alongside confirmed reference findings. */
     class PackageSourceReviewFailures final {
     public:
@@ -64,8 +65,8 @@ namespace Horo::Application::Internal {
         Platform::ProjectReadContext context;
         std::span<const Packages::GameplayPackageModuleHost::RegistrationInventory> registrations;
         std::shared_ptr<const Packages::PackageRemovalLease> live; /**< Owner-issued native reservation and sealed archive evidence. */
-        const Packages::StagedPackageRestoreRecord *offline{}; /**< Read-only staging evidence for an asset-only withdrawal. */
-        bool requireGameplayOwner{}; /**< Executable departures must be fully owned by the gameplay lifecycle. */
+        const Packages::StagedPackageRestoreRecord *offline{};     /**< Read-only staging evidence for an asset-only withdrawal. */
+        bool requireGameplayOwner{};        /**< Executable departures must be fully owned by the gameplay lifecycle. */
         const Error *registrationFailure{}; /**< A failed capture invalidates live role evidence. */
     };
 
@@ -89,9 +90,8 @@ namespace Horo::Application::Internal {
      * @param archive Cache or staging archive validated against the lock entry.
      * @return Success or a typed diagnostic limit failure.
      */
-    [[nodiscard]] Result<void> AppendOfflineRemovalArchiveBlockers(std::vector<Diagnostic> &blockers,
-                                                                    const Packages::LockedPackage &locked,
-                                                                    const Packages::ValidatedPackageArchive &archive);
+    [[nodiscard]] Result<void> AppendOfflineRemovalArchiveBlockers(std::vector<Diagnostic> &blockers, const Packages::LockedPackage &locked,
+                                                                   const Packages::ValidatedPackageArchive &archive);
 
     /** @brief Requires exact observations for departing runtime roles and for retained roles that could consume a departing service. */
     [[nodiscard]] Result<void> CheckRemovalRegistrationCoverage(const PackageRemovalSources &sources,
@@ -133,7 +133,10 @@ namespace Horo::Application::Internal {
     };
 
     /** @brief Canonical saved document selected by the project registry. */
-    enum class PackageBehaviorSourceKind { Scene, Prefab };
+    enum class PackageBehaviorSourceKind {
+        Scene,
+        Prefab
+    };
 
     /** @brief Exact saved attachment and source revision observed during an inert migration review. */
     struct PackageBehaviorMigrationTarget final {
@@ -157,7 +160,8 @@ namespace Horo::Application::Internal {
     /** @brief Prepares replacement bytes for one reviewed source without writing project data.
      * @param files Root-bound saved source authority. @param context Current project opening and deadline.
      * @param targets Addresses sharing one saved asset and revision. @return A detached replacement or typed failure.
-     * @details Noncanonical sources require a preservation-aware writer. Applying the draft additionally needs live provider and asset authority.
+     * @details Noncanonical sources require a preservation-aware writer. Applying the draft additionally needs live provider and asset
+     * authority.
      */
     [[nodiscard]] Result<PackageBehaviorMigrationDraft> PreparePackageBehaviorMigrationDocument(
         const Platform::IProjectReadFiles &files, const Platform::ProjectReadContext &context,
@@ -189,8 +193,8 @@ namespace Horo::Application::Internal {
      * @details Matches known registrations. It does not certify registration coverage for packages without supplied evidence,
      * inspect unsaved documents or grant removal approval. Call off the UI draw lane.
      */
-    [[nodiscard]] Result<std::vector<Diagnostic>> InspectPackageScenePrefabReferences(
-        const PackageRemovalSources &sources,
-        const Packages::ValidatedPackageLockfileV1 &lock, const Packages::PackageRemovalGraphPreview &removal,
-        const Assets::AssetRegistryCandidate &inventory);
+    [[nodiscard]] Result<std::vector<Diagnostic>> InspectPackageScenePrefabReferences(const PackageRemovalSources &sources,
+                                                                                      const Packages::ValidatedPackageLockfileV1 &lock,
+                                                                                      const Packages::PackageRemovalGraphPreview &removal,
+                                                                                      const Assets::AssetRegistryCandidate &inventory);
 }  // namespace Horo::Application::Internal

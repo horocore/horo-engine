@@ -827,7 +827,9 @@ namespace Horo::Agent {
                 std::mutex mutex;
                 std::condition_variable_any wake;
                 std::unique_lock lock{mutex};
-                wake.wait_for(lock, stop, std::chrono::seconds{2}, [] { return false; });
+                wake.wait_for(lock, stop, std::chrono::seconds{2}, [] {
+                    return false;
+                });
                 observedStop = stop.stop_requested();
             };
             const auto review = correct->Plan(model, 25, AgentTurnLimits{.timeout = std::chrono::seconds{5}}, inspect, {}, &approved);
@@ -842,7 +844,9 @@ namespace Horo::Agent {
                 std::mutex mutex;
                 std::condition_variable_any wake;
                 std::unique_lock lock{mutex};
-                wake.wait_for(lock, stop, std::chrono::seconds{2}, [] { return false; });
+                wake.wait_for(lock, stop, std::chrono::seconds{2}, [] {
+                    return false;
+                });
                 observedStop = stop.stop_requested();
             };
             const auto review = correct->Plan(model, 25, AgentTurnLimits{.timeout = std::chrono::seconds{5}}, inspect, {}, &approved);

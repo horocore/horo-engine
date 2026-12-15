@@ -127,10 +127,18 @@ namespace Horo::Audio {
 
     TEST_CASE("Invalid metadata cannot produce a wrapped or misleading memory estimate", "[audio][build]") {
         BuildFixture f;
-        SECTION("Missing facts") { f.source.media.reset(); }
-        SECTION("Zero frames") { f.source.media->decoded.frameCount = 0; }
-        SECTION("Oversize frames") { f.source.media->decoded.frameCount = std::numeric_limits<std::uint64_t>::max(); }
-        SECTION("Empty channel layout") { f.source.media->decoded.format.layout = {}; }
+        SECTION("Missing facts") {
+            f.source.media.reset();
+        }
+        SECTION("Zero frames") {
+            f.source.media->decoded.frameCount = 0;
+        }
+        SECTION("Oversize frames") {
+            f.source.media->decoded.frameCount = std::numeric_limits<std::uint64_t>::max();
+        }
+        SECTION("Empty channel layout") {
+            f.source.media->decoded.format.layout = {};
+        }
         const auto report = f.Diagnose();
         CHECK_FALSE(report.decodedBytes);
         REQUIRE(report.findings.size() == 1);

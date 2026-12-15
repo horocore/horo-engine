@@ -36,7 +36,7 @@ namespace Horo::Audio {
 
     /** @copydoc AcousticReflectionRenderer::Create */
     Result<AcousticReflectionRenderer> AcousticReflectionRenderer::Create(const AudioAcousticPathSet &paths,
-                                                                        const AcousticReflectionProfile &profile) {
+                                                                          const AcousticReflectionProfile &profile) {
         using Output = Result<AcousticReflectionRenderer>;
         if (!Valid(profile) || !ValidateAudioAcousticPathSet(paths))
             return Output::Failure(MakeError(AudioErrors::DspContractInvalid));
@@ -114,7 +114,8 @@ namespace Horo::Audio {
             return;
         for (std::size_t band = 0; band < m_Filter.size(); ++band) {
             const double filtered = sample * (1.0 - m_Poles[band]) + m_Filter[band] * m_Poles[band];
-            m_Filter[band] = std::abs(filtered) < std::numeric_limits<float>::min() ? 0.0 : filtered;
+            // Preserve normal double history below the binary32 output floor so quiet arrivals can accumulate.
+            m_Filter[band] = std::abs(filtered) < std::numeric_limits<double>::min() ? 0.0 : filtered;
             slot[band + 1] = m_Filter[band];
         }
     }
@@ -157,8 +158,8 @@ namespace Horo::Audio {
 
     /** @copydoc AcousticReflectionRenderer::Process */
     AcousticReflectionResult AcousticReflectionRenderer::Process(const AudioPlanarBlockView &input, AudioPlanarBlockView &output) noexcept {
-        if (!m_Ring || !ValidateAudioPlanarBlock(input, m_Input) || !ValidateAudioPlanarBlock(output, m_Output) ||
-            !input.validFrames || input.validFrames > m_MaximumFrames || input.validFrames > output.capacityFrames ||
+        if (!m_Ring || !ValidateAudioPlanarBlock(input, m_Input) || !ValidateAudioPlanarBlock(output, m_Output) || !input.validFrames ||
+            input.validFrames > m_MaximumFrames || input.validFrames > output.capacityFrames ||
             DspDetail::Overlaps(output, input.planes.front(), input.capacityFrames * sizeof(AudioSample)))
             return {};
         AcousticReflectionResult result{.accepted = true, .processedFrames = input.validFrames};

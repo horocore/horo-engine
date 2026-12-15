@@ -19,6 +19,7 @@ namespace Horo::Audio {
     class MixerRenderPlan;
     struct MixerPlanIdentity;
     struct MixerMeterReading;
+
     namespace Internal {
         struct AudioFrontendComposition;
     }
@@ -115,8 +116,8 @@ namespace Horo::Audio {
          * @return True only after validating every value and assigning the complete batch.
          */
         [[nodiscard]] static bool PrepareGeneratorBatch(const CompiledSoundGenerator &plan, const AudioCommandScope &scope,
-                                                         const AudioGeneratorRequest &request, std::span<const AudioGeneratorValue> values,
-                                                         AudioCommandTarget target, ScheduledAudioCommandBatch &batch) noexcept;
+                                                        const AudioGeneratorRequest &request, std::span<const AudioGeneratorValue> values,
+                                                        AudioCommandTarget target, ScheduledAudioCommandBatch &batch) noexcept;
 
         /** @brief Starts explicit selected-output acquisition.
          * @param deadline Host monotonic deadline, in the composition's clock domain.
@@ -142,12 +143,13 @@ namespace Horo::Audio {
          * @return Owned event or a typed rejection. The offline owner retains media and validates the export generation.
          */
         [[nodiscard]] static Result<AudioCinematicEvent> PrepareCinematicEvent(const AudioCinematicRequest &request,
-                                                                              const AudioClockCorrelationSnapshot &correlation,
-                                                                              const AudioClockExpectation &expected,
-                                                                              std::uint32_t sourceRate);
+                                                                               const AudioClockCorrelationSnapshot &correlation,
+                                                                               const AudioClockExpectation &expected,
+                                                                               std::uint32_t sourceRate);
         /** @brief Schedule one stable-ordered key through ordinary frontend staging and receipts.
          * @param request Resolved lane intent. A Seek or Scrub advances the producer generation and holds at the next boundary.
-         * @param correlation Exact current epoch. Regular events require a callback boundary within this horizon.
+         * @param correlation Exact current epoch with a nondecreasing device frame across seeks. Regular events require a callback boundary
+         * within this horizon.
          * @return Admission only. A validated hold invalidates the old generation even on saturation. Retry it before
          * continuing. Drain an applied hold, then an applied preroll, before Play. Late regular commands never run.
          */

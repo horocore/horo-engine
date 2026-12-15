@@ -45,8 +45,7 @@ namespace Horo::Accessibility {
         REQUIRE(VisualSafetySnapshot::Capture(malformed.Value()).HasError());
     }
 
-    TEST_CASE("Reduce motion preserves fractional user shake and independent flash suppression across reload",
-              "[accessibility][safety]") {
+    TEST_CASE("Reduce motion preserves fractional user shake and independent flash suppression across reload", "[accessibility][safety]") {
         const auto schema = SafetySchema();
         ConfigurationResolutionRequest inputs;
         inputs.user[SettingKey{"accessibility.visual.safety.camera_shake_multiplier"}].value = std::int64_t{375};

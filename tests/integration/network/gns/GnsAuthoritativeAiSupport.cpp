@@ -1,5 +1,4 @@
 #include "GnsAuthoritativeAiSupport.h"
-#include "Horo/Assets/AssetRegistry.h"
 
 #include "../../../support/DecisionGraphCompilerTestSupport.h"
 #include "../../../support/assets/AssetCookOutputFixture.h"
@@ -7,6 +6,7 @@
 #include "HeadlessCookedDecisionAdmission.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/DecisionPlanCodec.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "NetworkProductHost.h"
 
 #include <limits>

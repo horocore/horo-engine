@@ -149,8 +149,8 @@ namespace Horo::Audio {
     /** @brief Non-RT quality profile. A zero issue budget still runs deadlines and stale-value recovery. */
     struct AudioAcousticBudget final {
         std::uint32_t maximumQueriesPerUpdate{MaximumAudioAcousticSources};
-        std::uint32_t minimumUpdateInterval{1}; /**< Combined with the provider minimum using the stricter cadence. */
-        std::uint32_t maximumValueAgeUpdates{1}; /**< Inclusive age measured from the sampling update. */
+        std::uint32_t minimumUpdateInterval{1};    /**< Combined with the provider minimum using the stricter cadence. */
+        std::uint32_t maximumValueAgeUpdates{1};   /**< Inclusive age measured from the sampling update. */
         std::uint32_t fallbackSmoothingUpdates{1}; /**< Positive control steps to ramp the last accepted value to zero. */
     };
 
@@ -162,7 +162,7 @@ namespace Horo::Audio {
 
     /** @brief One complete control tick for one selected listener. No caller spans are retained. */
     struct AudioAcousticUpdate final {
-        std::uint64_t controlUpdate{}; /**< Strictly increasing, nonzero game-frame index. */
+        std::uint64_t controlUpdate{};       /**< Strictly increasing, nonzero game-frame index. */
         std::uint64_t elapsedMilliseconds{}; /**< Monotonic host clock, for age reporting only. */
         AudioAcousticListenerHandle listener;
         AudioAcousticBudget budget;
@@ -181,14 +181,14 @@ namespace Horo::Audio {
     struct AudioAcousticReport final {
         std::array<AudioAcousticQueryOutcome, MaximumAudioAcousticSources> queries{}; /**< In candidate order, including rejections. */
         std::array<AudioAcousticApplyOutcome, MaximumAudioAcousticSources> results{}; /**< In input result order. */
-        std::array<AudioAcousticFallback, MaximumAudioAcousticSources * static_cast<std::size_t>(AudioAcousticFeature::Count)> fallbacks{};
+        std::array<AudioAcousticFallback, MaximumAudioAcousticSources *static_cast<std::size_t>(AudioAcousticFeature::Count)> fallbacks{};
         std::size_t fallbackCount{};
         std::array<AudioAcousticQueryId, MaximumAudioAcousticSources> timedOut{}; /**< Query IDs that missed this deadline. */
         std::size_t timedOutCount{};
         std::uint64_t deadlineAgeMilliseconds{}; /**< Age of requests due this tick, all issued together. */
         std::uint32_t activeQueries{};
-        std::uint32_t budgetDrops{}; /**< This tick, including provider capacity. */
-        std::uint64_t deadlineMisses{}; /**< Saturating total since ledger construction. */
+        std::uint32_t budgetDrops{};                /**< This tick, including provider capacity. */
+        std::uint64_t deadlineMisses{};             /**< Saturating total since ledger construction. */
         std::uint64_t oldestValueAgeMilliseconds{}; /**< Oldest live or expiring value this tick. */
     };
 
@@ -287,12 +287,12 @@ namespace Horo::Audio {
         /** @brief Publish the oldest age and expire values that have outlived their active profile. */
         void CheckAges(const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept;
         /** @brief Retire a feature's stale value exactly once. */
-        void Expire(SourceSlot &slot, AudioAcousticFeature feature, AudioAcousticStatus reason,
-                    const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept;
+        void Expire(SourceSlot &slot, AudioAcousticFeature feature, AudioAcousticStatus reason, const AudioAcousticUpdate &update,
+                    AudioAcousticReport &report) noexcept;
 
         /** @brief Account for one deadline and invalidate correlated history. */
-        void Timeout(SourceSlot &slot, AudioAcousticQueryId id, AudioAcousticFeature feature,
-                     const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept;
+        void Timeout(SourceSlot &slot, AudioAcousticQueryId id, AudioAcousticFeature feature, const AudioAcousticUpdate &update,
+                     AudioAcousticReport &report) noexcept;
         /** @brief Reject late work before starting another frame. */
         void ExpirePending(const AudioAcousticUpdate &update, AudioAcousticReport &report) noexcept;
 

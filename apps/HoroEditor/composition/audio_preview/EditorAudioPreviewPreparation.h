@@ -33,8 +33,8 @@ namespace Horo::Editor::AudioPreviewHostDetail {
      * @return Detached composition and its bus identity, or a typed failure. Caller retains the stream on failure.
      */
     [[nodiscard]] Result<PreparedMonitor> PrepareMonitor(const std::shared_ptr<Audio::AudioStreamingService> &service,
-                                                          Audio::AudioStreamHandle stream, Audio::AudioRuntimeId owner,
-                                                          std::shared_ptr<const void> hostLease);
+                                                         Audio::AudioStreamHandle stream, Audio::AudioRuntimeId owner,
+                                                         std::shared_ptr<const void> hostLease);
     /** @brief Releases rejected factory candidates only with the host's never-attached callback proof. */
     void RetireDetached(Audio::Internal::AudioFrontendResources &resources) noexcept;
 }  // namespace Horo::Editor::AudioPreviewHostDetail

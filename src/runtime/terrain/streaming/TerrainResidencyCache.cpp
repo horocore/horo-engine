@@ -83,12 +83,12 @@ namespace Horo::Terrain {
 
     /** @brief Validate complete CPU charge and exclude existing physical allocations before taking ownership. */
     Result<void> TerrainResidencyCache::ValidateAllocation(const TerrainResidencyKey &key, const WST::SharedAssetKey &allocation,
-                                                          const WST::StreamingBudgetAmounts &cost) const {
+                                                           const WST::StreamingBudgetAmounts &cost) const {
         if (!allocation.IsValid())
             return Result<void>::Failure(MakeError(TerrainErrors::DescriptorInvalid));
         const auto cpu = cost.Value(WST::StreamingBudgetDimension::CpuResidentBytes).Value();
-        if (cpu == 0 || cpu > limits_.maximumPayloadBytes ||
-            cpu > std::numeric_limits<std::uint64_t>::max() - cpuBytes_ || entries_.size() == limits_.entries)
+        if (cpu == 0 || cpu > limits_.maximumPayloadBytes || cpu > std::numeric_limits<std::uint64_t>::max() - cpuBytes_ ||
+            entries_.size() == limits_.entries)
             return Result<void>::Failure(MakeError(TerrainErrors::CapacityExceeded));
         for (const auto &amount : cost.Entries()) {
             if (amount.dimension != WST::StreamingBudgetDimension::CpuResidentBytes && amount.value != 0)
@@ -217,10 +217,11 @@ namespace Horo::Terrain {
         const auto cpu = cost.Value(WST::StreamingBudgetDimension::CpuResidentBytes).Value();
         if (payload.capacity() > cpu)
             return Result<TerrainResidencyLease>::Failure(MakeError(TerrainErrors::CapacityExceeded));
-        const auto realized = claim ? authority_.RealizeClaimedPeak(authority_.Context(), *claim)
-                                    : authority_.RealizeShared(authority_.Context(), reservation,
-                                                               {FeatureFor(key), allocation, cost, cost,
-                                                                {reservation.scheduler.operation.fence, std::nullopt}});
+        const auto realized =
+            claim ? authority_.RealizeClaimedPeak(authority_.Context(), *claim)
+                  : authority_
+                        .RealizeShared(authority_.Context(), reservation,
+                                       {FeatureFor(key), allocation, cost, cost, {reservation.scheduler.operation.fence, std::nullopt}});
         if (realized.HasError())
             return Result<TerrainResidencyLease>::Failure(realized.ErrorValue());
         TerrainResidencyLease lease{owner_, nextAccess_, key, retention, realized.Value()};

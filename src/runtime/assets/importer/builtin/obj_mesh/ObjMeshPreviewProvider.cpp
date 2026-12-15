@@ -1,8 +1,8 @@
 #include "ObjMeshPreviewProvider.h"
 
-#include <AssetErrors.h>
 #include "Horo/Assets/MeshEditorPayload.h"
 
+#include <AssetErrors.h>
 #include <algorithm>
 #include <bit>
 #include <cmath>

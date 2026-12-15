@@ -174,7 +174,7 @@ namespace Horo::AndroidQualification {
         std::uint64_t frame{}; /**< Monotonic attempted request identity, never a presented-frame counter. */
         bool closing{}, drained{};
         std::array<std::uint64_t, 3> pending{};
-        std::uint64_t presentAccepted{}; /**< At most one accepted Present per bounded frame request; never completion evidence. */
+        std::uint64_t presentAccepted{};      /**< At most one accepted Present per bounded frame request; never completion evidence. */
         std::uint64_t presentationAccepted{}; /**< Accepted presents since the current native presentation was admitted. */
         std::optional<HostObservation> observation;
         std::optional<FramePacing::Mode> observedPacing;

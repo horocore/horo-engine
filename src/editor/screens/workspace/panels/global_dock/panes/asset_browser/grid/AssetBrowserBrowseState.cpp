@@ -1,4 +1,5 @@
 #include "AssetBrowserBrowseState.h"
+
 #include "AssetBrowserPath.h"
 
 #include <algorithm>
@@ -13,8 +14,9 @@ namespace Horo::Editor {
             .sortDirection = sortDirection,
         };
         auto visible = ProjectContentBrowserEntries(directory, query);
-        if (!m_selectedAbsolutePath.empty() &&
-            std::ranges::none_of(visible, [&](const std::size_t index) { return directory.entries[index].absolutePath == m_selectedAbsolutePath; })) {
+        if (!m_selectedAbsolutePath.empty() && std::ranges::none_of(visible, [&](const std::size_t index) {
+            return directory.entries[index].absolutePath == m_selectedAbsolutePath;
+        })) {
             m_selectedAbsolutePath.clear();
             m_scrollToSelection = false;
         }

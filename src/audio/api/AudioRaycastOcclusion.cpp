@@ -17,8 +17,13 @@ namespace Horo::Audio {
             const bool blocked = hit.state == AudioRaycastState::Blocked;
             const bool validMaterial = !hit.material || (blocked && hit.material->asset.IsValid() && hit.material->assetGeneration);
             const bool valid = hit.query == query.id && (blocked || hit.state == AudioRaycastState::Clear) && validMaterial;
-            return {query.id, query.provider, query.providerGeneration, query.input.source, query.input.listener,
-                    AudioAcousticFeature::Occlusion, valid ? AudioAcousticResultState::Value : AudioAcousticResultState::TimedOut,
+            return {query.id,
+                    query.provider,
+                    query.providerGeneration,
+                    query.input.source,
+                    query.input.listener,
+                    AudioAcousticFeature::Occlusion,
+                    valid ? AudioAcousticResultState::Value : AudioAcousticResultState::TimedOut,
                     valid && blocked ? 1.0F : 0.0F};
         }
     }  // namespace
@@ -189,19 +194,22 @@ namespace Horo::Audio {
             return ModeMismatch;
         if (dispatched_)
             return QueryStale;
-        querying_ = true;
-        if (!phase.IsCurrent(provider_.provider, provider_.generation, update_)) {
-            querying_ = false;
-            return ProviderUnavailable;
-        }
         std::array<AudioAcousticQuery, MaximumAudioAcousticSources> segments{};
         std::array<AudioRaycastHit, MaximumAudioAcousticSources> responses{};
         std::size_t size{};
         for (std::size_t i = 0; i < count_; ++i)
             if (!Coincident(rays_[i].input))
                 segments[size++] = rays_[i];
-        if (size)
-            phase.Trace(std::span(segments).first(size), std::span(responses).first(size));
+        if (size == 0) {
+            dispatched_ = true;
+            return Ok;
+        }
+        querying_ = true;
+        if (!phase.IsCurrent(provider_.provider, provider_.generation, update_)) {
+            querying_ = false;
+            return ProviderUnavailable;
+        }
+        phase.Trace(std::span(segments).first(size), std::span(responses).first(size));
         std::size_t index{};
         for (std::size_t i = 0; i < count_; ++i)
             if (!Coincident(rays_[i].input))
@@ -213,7 +221,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioRaycastOcclusion::Current */
     std::optional<AudioOcclusionValue> AudioRaycastOcclusion::Current(const AudioAcousticSourceHandle source,
-                                                                     const AudioAcousticListenerHandle listener) const noexcept {
+                                                                      const AudioAcousticListenerHandle listener) const noexcept {
         if (std::this_thread::get_id() != ownerThread_ || listener != listener_ || !source.IsValid() || source.slot > ramps_.size() ||
             ramps_[source.slot - 1].source != source)
             return std::nullopt;

@@ -1,5 +1,5 @@
-#include "SaveSlotLifecycleInternal.h"
 #include "SaveCloudRevisionMetadataInternal.h"
+#include "SaveSlotLifecycleInternal.h"
 #include "SaveSlotRetentionCloudCatalog.h"
 
 #include <algorithm>
@@ -87,8 +87,8 @@ namespace Horo::Runtime::SaveSlotLifecycleDetail {
             for (const auto &record : catalog.retired)
                 retired.push_back(Json::array({EncodeEntry(record.entry), record.recycle, record.sequence, record.committedAt,
                                                record.backup, record.tombstone, EncodeRetentionCloud(record.cloud)}));
-            auto value = Json::array({cloud.is_null() ? 2U : 3U, ScopeKey(policy.destination.name), catalog.revision,
-                                      std::move(records), std::move(retired), catalog.clock});
+            auto value = Json::array({cloud.is_null() ? 2U : 3U, ScopeKey(policy.destination.name), catalog.revision, std::move(records),
+                                      std::move(retired), catalog.clock});
             if (!cloud.is_null())
                 value.push_back(std::move(cloud));
             return value;

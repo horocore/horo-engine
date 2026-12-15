@@ -315,8 +315,8 @@ namespace Horo::Runtime::Ui {
 
     /** @copydoc UiRenderExtractor::PublishSnapshot */
     Result<UiRenderSnapshot> UiRenderExtractor::PublishSnapshot(const UiElementTree &tree, const UiRenderSnapshotDescriptor &descriptor,
-                                                                 const UiRenderProjection &projection, const Purpose purpose,
-                                                                 const UiAnimationFrameLease *sourceFrame) {
+                                                                const UiRenderProjection &projection, const Purpose purpose,
+                                                                const UiAnimationFrameLease *sourceFrame) {
         if (!storage_)
             return Failure<UiRenderSnapshot>(UiErrors::RenderSnapshotLifecycleUnavailable);
         UiCpuWorkProbe work{storage_->cpuWork};

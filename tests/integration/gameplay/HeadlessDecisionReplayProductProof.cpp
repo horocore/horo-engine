@@ -575,8 +575,8 @@ namespace Horo::Application::PrefabAtomicTest {
             std::array distinctScenes{frames.front(), frames.back()};
             ++distinctScenes.back().definition.value;
             const auto mixedPath = (output.Directory() / "mixed-scenes").u8string();
-            const auto mixed = Internal::HeadlessReplayOutput::Parse(
-                std::string_view{reinterpret_cast<const char *>(mixedPath.data()), mixedPath.size()});
+            const auto mixed =
+                Internal::HeadlessReplayOutput::Parse(std::string_view{reinterpret_cast<const char *>(mixedPath.data()), mixedPath.size()});
             REQUIRE(mixed.HasValue());
             CHECK(Internal::PublishHeadlessReplayWindow(mixed.Value(), distinctScenes).HasError());
             CHECK_FALSE(std::filesystem::exists(mixed.Value().Directory()));

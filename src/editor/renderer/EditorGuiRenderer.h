@@ -5,9 +5,9 @@
  * @brief Editor-private backend-neutral GUI renderer contract.
  */
 
-#include "Horo/Runtime/Render/RenderBackend.h"
 #include "EditorUiTextures.h"
 #include "EditorViewportTextureView.h"
+#include "Horo/Runtime/Render/RenderBackend.h"
 
 #include <utility>
 

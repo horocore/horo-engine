@@ -15,7 +15,7 @@ namespace Horo::Editor {
     namespace {
         /** @brief Uses the admitted scalar binding with the shared custom presenter and a local preview. */
         std::optional<EditorUiValue> DrawScalar(InspectorContributionDraft &draft, const InspectorContributionFrame &frame,
-                                               std::size_t index, const EditorUiNumberNode &number) {
+                                                std::size_t index, const EditorUiNumberNode &number) {
             const auto &render = draft.render->nodes[index];
             const auto fonts = Ui::EditorUiFonts(frame.fonts, render.font);
             const auto retained = std::ranges::find_if(draft.scalars, [index](const auto &candidate) {
@@ -23,10 +23,10 @@ namespace Horo::Editor {
             });
             if (retained == draft.scalars.end())
                 return {};
-            const auto value = Ui::EditorUiScalar(
-                number, retained->second, &draft.render->accessibility[index], frame.theme, fonts,
-                frame.enabled && draft.fields[index].editable,
-                {render.width, frame.theme.metrics.largeControlHeight * number.base.custom->controlRows * frame.theme.uiScale});
+            const auto value = Ui::EditorUiScalar(number, retained->second, &draft.render->accessibility[index], frame.theme, fonts,
+                                                  frame.enabled && draft.fields[index].editable,
+                                                  {render.width, frame.theme.metrics.largeControlHeight * number.base.custom->controlRows *
+                                                                     frame.theme.uiScale});
             return value ? std::optional<EditorUiValue>{*value} : std::nullopt;
         }
 

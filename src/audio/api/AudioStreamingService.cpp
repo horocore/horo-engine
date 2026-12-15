@@ -91,7 +91,7 @@ namespace Horo::Audio {
                 if (opened.HasError())
                     return Result<void>::Failure(std::move(opened).ErrorValue());
                 auto candidate = std::make_unique<AudioStreamDecoder>(std::move(opened).Value());
-                if (!MatchesSpec(candidate->Spec(), state.request.decoder))
+                if (candidate->CursorFrame() != 0 || !MatchesSpec(candidate->Spec(), state.request.decoder))
                     return Result<void>::Failure(MakeError(AudioErrors::StreamReadFailed));
                 state.decoder = std::move(candidate);
                 state.publishedDecoder.store(state.decoder.get(), std::memory_order_seq_cst);
@@ -346,12 +346,13 @@ namespace Horo::Audio {
 
     /** @copydoc AudioStreamingService::Reserve */
     Result<AudioStreamHandle> AudioStreamingService::Reserve(const AudioStreamRequest &request, AudioStreamPackageSource source,
-                                                            const std::size_t bytes) {
+                                                             const std::size_t bytes) {
         const auto available = limits_.maximumBytes - reservedBytes_;
         if (bytes > available) {
             budgetRejections_ = SaturatingAdd(budgetRejections_);
-            return Result<AudioStreamHandle>::Failure(AudioErrors::BudgetFailure(
-                AudioErrors::StreamCapacityExceeded, DiagnosticCode{"audio.budget.stream_bytes"}, bytes, available));
+            return Result<AudioStreamHandle>::Failure(AudioErrors::BudgetFailure(AudioErrors::StreamCapacityExceeded,
+                                                                                 DiagnosticCode{"audio.budget.stream_bytes"}, bytes,
+                                                                                 available));
         }
         for (std::uint32_t index = 0; index < limits_.maximumStreams; ++index) {
             auto &slot = slots_[index];
@@ -480,6 +481,7 @@ namespace Horo::Audio {
         if (closed_)
             return;
         std::uint32_t active = 0;
+        bool orphanedCandidates{};
         for (std::uint32_t index = 0; index < limits_.maximumStreams; ++index) {
             auto &slot = slots_[index];
             if (slot.state && slot.state->stopped.load(std::memory_order_seq_cst) &&
@@ -487,6 +489,22 @@ namespace Horo::Audio {
                 (void)Stop({index + 1, slot.generation});
             if (slot.Reap())
                 ++active;
+            if (slot.mayHaveCandidates && slot.state && (slot.state->failed || slot.state->cancelled)) {
+                slot.mayHaveCandidates = false;
+                orphanedCandidates = true;
+            }
+        }
+        // Reap all predecessors first. One bounded sweep handles concurrent failures regardless of slot order.
+        if (orphanedCandidates) {
+            for (auto &slot : slots_) {
+                if (!slot.state || !slot.state->staged || !slot.state->replacementOf.IsValid())
+                    continue;
+                const auto *previous = Find(slot.state->replacementOf);
+                if (!previous || previous->failed || previous->cancelled) {
+                    slot.state->replacementOf = {};
+                    slot.Cancel();
+                }
+            }
         }
         while (active < limits_.maximumConcurrentFills) {
             Slot *selected = Slot::Select(slots_);

@@ -403,8 +403,8 @@ namespace Horo::Editor {
     }
 
     BuildOutputNavigation GlobalDockBuildOutputPane::DrawTableRows(const GlobalDockPaneRegions &regions,
-                                                                   const GlobalDockPaneMetrics &metrics,
-                                                                   const EditorGuiContext &context, const bool snapshotChanged) {
+                                                                   const GlobalDockPaneMetrics &metrics, const EditorGuiContext &context,
+                                                                   const bool snapshotChanged) {
         BuildOutputNavigation navigation;
         const float rowsHeight = std::max(1.0F, regions.contentHeight - metrics.tableHeaderHeight);
         const ImVec2 rowsOrigin{regions.contentOrigin.x, regions.contentOrigin.y + metrics.tableHeaderHeight};

@@ -17,11 +17,11 @@ namespace Horo::Editor {
 
     /** @brief Local and ancestor-resolved editor state for one object. */
     struct ResolvedSceneObjectEditorState {
-        SceneSource::SceneObjectEditorState local;  /**< Authored local value retained independently of ancestors. */
-        bool effectivelyVisible{true}; /**< True only when the object and every ancestor are visible. */
-        bool effectivelyLocked{false}; /**< True when the object or at least one ancestor is locked. */
-        bool hiddenByParent{false};    /**< Whether an ancestor contributes effective invisibility. */
-        bool lockedByParent{false};    /**< Whether an ancestor contributes the effective lock. */
+        SceneSource::SceneObjectEditorState local; /**< Authored local value retained independently of ancestors. */
+        bool effectivelyVisible{true};             /**< True only when the object and every ancestor are visible. */
+        bool effectivelyLocked{false};             /**< True when the object or at least one ancestor is locked. */
+        bool hiddenByParent{false};                /**< Whether an ancestor contributes effective invisibility. */
+        bool lockedByParent{false};                /**< Whether an ancestor contributes the effective lock. */
     };
 
     /**

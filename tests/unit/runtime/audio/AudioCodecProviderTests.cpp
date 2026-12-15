@@ -5,11 +5,14 @@
 
 #include <array>
 #include <memory>
+#include <utility>
 
 namespace Horo::Audio::StreamingTests {
     namespace {
-        constexpr AudioPcmFormat Pcm16{.encoding = AudioPcmEncoding::SignedInteger, .byteOrder = AudioByteOrder::LittleEndian,
-                                       .bytesPerSample = 2, .significantBits = 16};
+        constexpr AudioPcmFormat Pcm16{.encoding = AudioPcmEncoding::SignedInteger,
+                                       .byteOrder = AudioByteOrder::LittleEndian,
+                                       .bytesPerSample = 2,
+                                       .significantBits = 16};
         constexpr AudioMediaFormatBinding Wave{AudioContainerIds::Wave, AudioCodecIds::Pcm, Pcm16};
         constexpr AudioMediaFormatBinding Cooked{AudioContainerIds::HoroCooked, AudioCodecIds::Pcm, Pcm16};
         constexpr AudioCodecImportCapability Importer{1, Wave, 512};
@@ -25,8 +28,10 @@ namespace Horo::Audio::StreamingTests {
             std::shared_ptr<PackageFixture> package = std::make_shared<PackageFixture>();
             std::shared_ptr<AudioExtensionLifetime> lifetime =
                 std::make_shared<AudioExtensionLifetime>(AudioExtensionLifetime::Create(7, package).Value());
-            AudioRuntimeDecoderCapability runtime{1, Cooked, {8, 2, 2, 16}, 16, false, true, 7, lifetime,
-                                                   BorrowedCallbackContext{package.get()}, &Open};
+            AudioRuntimeDecoderCapability runtime{1,    Cooked,   {8, 2, 2, 16},
+                                                  16,   false,    true,
+                                                  7,    lifetime, BorrowedCallbackContext{package.get()},
+                                                  &Open};
         };
 
         template <typename T> void CheckFailure(const Result<T> &result, const ErrorCodeDescriptor &expected) {
@@ -70,15 +75,33 @@ namespace Horo::Audio::StreamingTests {
             change(runtime);
             CheckFailure(AudioCodecProvider::Create(formats, {Importer, runtime}), expected);
         };
-        reject([](auto &r) { r.version = 0; }, AudioErrors::OperationUnsupported);
-        reject([](auto &r) { r.format.container = AudioContainerIds::Ogg; }, AudioErrors::FormatContainerUnknown);
-        reject([](auto &r) { r.open = nullptr; }, AudioStreamDecoderErrors::Invalid);
-        reject([](auto &r) { r.context = {}; }, AudioStreamDecoderErrors::Invalid);
-        reject([](auto &r) { r.cooperativeCancellation = false; }, AudioStreamDecoderErrors::Invalid);
-        reject([](auto &r) { r.limits.maximumChannels = 0; }, AudioStreamDecoderErrors::Invalid);
-        reject([](auto &r) { r.minimumWorkingBytes = 17; }, AudioStreamDecoderErrors::Invalid);
-        reject([](auto &r) { r.activation = 6; }, AudioErrors::HandleStale);
-        reject([](auto &r) { r.lifetime.reset(); }, AudioErrors::ProviderUnavailable);
+        reject([](auto &r) {
+            r.version = 0;
+        }, AudioErrors::OperationUnsupported);
+        reject([](auto &r) {
+            r.format.container = AudioContainerIds::Ogg;
+        }, AudioErrors::FormatContainerUnknown);
+        reject([](auto &r) {
+            r.open = nullptr;
+        }, AudioStreamDecoderErrors::Invalid);
+        reject([](auto &r) {
+            r.context = {};
+        }, AudioStreamDecoderErrors::Invalid);
+        reject([](auto &r) {
+            r.cooperativeCancellation = false;
+        }, AudioStreamDecoderErrors::Invalid);
+        reject([](auto &r) {
+            r.limits.maximumChannels = 0;
+        }, AudioStreamDecoderErrors::Invalid);
+        reject([](auto &r) {
+            r.minimumWorkingBytes = 17;
+        }, AudioStreamDecoderErrors::Invalid);
+        reject([](auto &r) {
+            r.activation = 6;
+        }, AudioErrors::HandleStale);
+        reject([](auto &r) {
+            r.lifetime.reset();
+        }, AudioErrors::ProviderUnavailable);
         CHECK(fixture.package->opens.load() == 0);
     }
 
@@ -92,11 +115,21 @@ namespace Horo::Audio::StreamingTests {
             change(request.decoder);
             CheckFailure(provider.Admit(*service, Cooked, request), AudioStreamDecoderErrors::CapacityExceeded);
         };
-        reject([](auto &spec) { ++spec.frameCount; });
-        reject([](auto &spec) { spec.outputFormat.layout.orderedChannels.resize(3); });
-        reject([](auto &spec) { ++spec.maximumFramesPerDecode; });
-        reject([](auto &spec) { ++spec.requiredWorkingBytes; });
-        reject([](auto &spec) { --spec.requiredWorkingBytes; });
+        reject([](auto &spec) {
+            ++spec.frameCount;
+        });
+        reject([](auto &spec) {
+            spec.outputFormat.layout.orderedChannels.resize(3);
+        });
+        reject([](auto &spec) {
+            ++spec.maximumFramesPerDecode;
+        });
+        reject([](auto &spec) {
+            ++spec.requiredWorkingBytes;
+        });
+        reject([](auto &spec) {
+            --spec.requiredWorkingBytes;
+        });
         auto seek = Request();
         seek.decoder.seekable = true;
         CheckFailure(provider.Admit(*service, Cooked, seek), AudioStreamDecoderErrors::SeekUnsupported);
@@ -162,6 +195,40 @@ namespace Horo::Audio::StreamingTests {
         CHECK(fixture.lifetime->TryUnload(7) == AudioExtensionUnload::Retired);
     }
 
+    TEST_CASE("Codec worker rejects a matching decoder already advanced by the provider", "[unit][audio][codec]") {
+        JobSystem jobs({.workerCount = 1});
+        CodecFixture fixture;
+        fixture.runtime.open = [](const BorrowedCallbackContext &context, Assets::AssetId asset, const AudioStreamDecoderSpec &spec,
+                                  std::size_t bytes, const CancellationToken &cancellation) {
+            auto opened = Open(context, asset, spec, bytes, cancellation);
+            if (opened.HasValue()) {
+                auto decoder = std::move(opened).Value();
+                std::array<AudioSample, 2> samples{};
+                std::array<std::byte, 16> scratch{};
+                if (auto preview = decoder.Decode(samples, scratch, 1); preview.HasError())
+                    return Result<AudioStreamDecoder>::Failure(preview.ErrorValue());
+                return Result<AudioStreamDecoder>::Success(std::move(decoder));
+            }
+            return opened;
+        };
+        auto service = AudioStreamingService::CreateLive(jobs).Value();
+        const auto provider = AudioCodecProvider::Create(Formats(), {.runtime = fixture.runtime}).Value();
+        const auto handle = provider.Admit(*service, Cooked, Request()).Value();
+        REQUIRE(Until([&] {
+            service->Pump();
+            const auto snapshot = service->Snapshot(handle).Value();
+            return snapshot.failed || snapshot.bufferedFrames != 0;
+        }));
+        const auto snapshot = service->Snapshot(handle).Value();
+        CHECK(snapshot.bufferedFrames == 0);
+        CHECK(snapshot.failed);
+        REQUIRE(service->Retire(handle).HasValue());
+        CHECK(fixture.package->decodes.load() == 1);
+        CHECK(fixture.package->releases.load() == 1);
+        REQUIRE(snapshot.failure);
+        CHECK(snapshot.failure->code.Value() == AudioErrors::StreamReadFailed.code.Value());
+    }
+
     TEST_CASE("Codec worker must honour cancellation and the negotiated decoder spec", "[unit][audio][codec]") {
         JobSystem jobs({.workerCount = 1});
         CodecFixture fixture;
@@ -171,7 +238,9 @@ namespace Horo::Audio::StreamingTests {
         SECTION("Cancellation reaches the active decoder") {
             fixture.package->holdFirstDecode.store(true);
             service->Pump();
-            REQUIRE(Until([&] { return fixture.package->firstDecodeEntered.load(); }));
+            REQUIRE(Until([&] {
+                return fixture.package->firstDecodeEntered.load();
+            }));
             REQUIRE(service->Stop(handle).HasValue());
             REQUIRE(service->Retire(handle).HasValue());
             CHECK(fixture.package->privateCancellationObserved.load());

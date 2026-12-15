@@ -18,15 +18,13 @@ namespace Horo::Runtime {
         }
 
         /** @brief Compares verified live heads without consulting timestamps or display data. */
-        SaveCloudHeadRelation ComparePublications(const SaveCloudPublicationHead &local,
-                                                  const SaveCloudPublicationHead &remote) noexcept {
+        SaveCloudHeadRelation ComparePublications(const SaveCloudPublicationHead &local, const SaveCloudPublicationHead &remote) noexcept {
             using enum SaveCloudHeadRelation;
             if (!ValidCloudPublication(local) || !ValidCloudPublication(remote) || local.slot != remote.slot)
                 return IntegrityMismatch;
             if (local.generation == remote.generation)
-                return local.archive == remote.archive && local.state == remote.state && local.parent == remote.parent
-                           ? SamePublication
-                           : IntegrityMismatch;
+                return local.archive == remote.archive && local.state == remote.state && local.parent == remote.parent ? SamePublication
+                                                                                                                       : IntegrityMismatch;
             if (local.archive == remote.archive)
                 return IntegrityMismatch;
             const bool localAhead = local.parent == remote.generation;
@@ -156,8 +154,8 @@ namespace Horo::Runtime {
 
         /** @brief Builds exact selected generation evidence for either live publication or restart. */
         Result<SaveCloudRevisionMetadata> PairMetadata(const SaveSlotIndex &index, const SaveCloudMetadataScope &scope,
-                                                      const SaveCloudRevisionMetadata *previous, const std::uint64_t revision,
-                                                      const bool resetInFlight) {
+                                                       const SaveCloudRevisionMetadata *previous, const std::uint64_t revision,
+                                                       const bool resetInFlight) {
             SaveCloudRevisionMetadata candidate{.revision = revision, .indexRevision = index.revision, .scope = scope};
             try {
                 candidate.records.reserve(index.entries.size());
@@ -208,7 +206,7 @@ namespace Horo::Runtime {
 
     /** @copydoc CompareSaveCloudHeads */
     SaveCloudHeadRelation CompareSaveCloudHeads(const SaveCloudHead &local, const SaveCloudHead &remote,
-                                               const std::span<const SaveCloudPublicationHead> ancestors) noexcept {
+                                                const std::span<const SaveCloudPublicationHead> ancestors) noexcept {
         using enum SaveCloudHeadRelation;
         const auto direct = CompareSaveCloudHeads(local, remote);
         if (ancestors.empty() || direct == IntegrityMismatch)
@@ -258,7 +256,7 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveCloudRevisionMetadataDetail::RebindIndex */
     Result<SaveCloudRevisionMetadata> SaveCloudRevisionMetadataDetail::RebindIndex(const SaveSlotIndex &index,
-                                                                                  const SaveCloudRevisionMetadata &previous) {
+                                                                                   const SaveCloudRevisionMetadata &previous) {
         const SaveCloudRevisionMetadataLimits limits;
         if (index.entries.size() > limits.maximumRecords || ValidateSaveSlotIndex(index).HasError() ||
             !StructurallyValidPrevious(previous, limits) || previous.indexRevision >= index.revision)

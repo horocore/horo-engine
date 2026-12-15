@@ -1,6 +1,6 @@
 #include "AllocationProbe.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "RuntimeSceneTestSupport.h"
 #include "TriggerVolumeCellTestValues.h"

@@ -11,6 +11,7 @@
 namespace Horo::Audio {
     namespace {
         using Status = GeneratorVoiceStatus;
+
         struct Slot final {
             std::uint32_t generation{};
             std::uint64_t seed{}, frame{}, lastRequest{};
@@ -35,8 +36,8 @@ namespace Horo::Audio {
                 if (event.voice != voice || event.frame < first || event.frame >= first + frames ||
                     event.instruction >= plan.Instructions().size() || !std::isfinite(event.value))
                     return false;
-                if (previous && (previous->frame > event.frame ||
-                                 (previous->frame == event.frame && previous->instruction >= event.instruction)))
+                if (previous &&
+                    (previous->frame > event.frame || (previous->frame == event.frame && previous->instruction >= event.instruction)))
                     return false;
                 previous = &event;
                 const auto &payload = plan.Instructions()[event.instruction].node.payload;
@@ -56,33 +57,38 @@ namespace Horo::Audio {
 
         /** @brief One sample of a finite ramp. A new target always starts at the last emitted value. */
         struct Scalar final {
-            float value{}, target{};
-            std::uint32_t remaining{};
+            float target{}, start{};
+            std::uint32_t duration{}, elapsed{};
+
+            /** @brief Evaluate from the fixed anchor so rounding one output cannot stall subsequent steps. */
+            float Current() const noexcept {
+                if (elapsed == duration)
+                    return target;
+                const auto fraction = static_cast<double>(elapsed) / duration;
+                return static_cast<float>(std::lerp(static_cast<double>(start), static_cast<double>(target), fraction));
+            }
 
             float Next() noexcept {
-                if (remaining) {
-                    const auto count = remaining--;
-                    value = static_cast<float>(std::lerp(static_cast<double>(value), static_cast<double>(target), 1.0 / count));
-                }
-                return value;
+                if (elapsed < duration)
+                    ++elapsed;
+                return Current();
             }
         };
+
         static_assert(sizeof(Scalar) <= 16);
 
         struct Gate final {
             GeneratorEnvelope envelope;
             bool high{};
         };
+
         static_assert(sizeof(Gate) <= ((sizeof(GeneratorEnvelope) + 16) & ~std::size_t{15}));
 
         /** @brief Apply one already checked target without lookup or allocation. */
         void Apply(Slot &slot, const GeneratorInstruction &step, const GeneratorEvent &event) noexcept {
             if (std::holds_alternative<GeneratorParameter>(step.node.payload)) {
                 auto &scalar = *slot.At<Scalar>(step);
-                scalar.target = event.value;
-                scalar.remaining = event.rampFrames;
-                if (!scalar.remaining)
-                    scalar.value = event.value;
+                scalar = {.target = event.value, .start = scalar.Current(), .duration = event.rampFrames};
             } else {
                 slot.At<Gate>(step)->high = event.value != 0;
             }
@@ -123,8 +129,8 @@ namespace Horo::Audio {
         }
 
         /** @brief Compiler and handle limits bound totals to 256 nodes and 1,048,576 slots. */
-        bool Fits(const CompiledSoundGenerator &plan, std::span<const GeneratorResource> resources,
-                  const GeneratorPoolLimits &limits, GeneratorBudgetRejection *rejection) noexcept {
+        bool Fits(const CompiledSoundGenerator &plan, std::span<const GeneratorResource> resources, const GeneratorPoolLimits &limits,
+                  GeneratorBudgetRejection *rejection) noexcept {
             const auto &cost = plan.Costs();
             const auto denied = [&](GeneratorBudget axis, std::uint64_t need, std::uint64_t limit) {
                 if (rejection)
@@ -252,6 +258,7 @@ namespace Horo::Audio {
 
     /** @copydoc GeneratorVoicePool::GeneratorVoicePool */
     GeneratorVoicePool::GeneratorVoicePool(std::unique_ptr<State> state) : state_(std::move(state)) {}
+
     /** @copydoc GeneratorVoicePool::GeneratorVoicePool */
     GeneratorVoicePool::GeneratorVoicePool(GeneratorVoicePool &&other) noexcept = default;
     /** @copydoc GeneratorVoicePool::~GeneratorVoicePool */
@@ -349,7 +356,7 @@ namespace Horo::Audio {
 
     /** @copydoc GeneratorVoicePool::ApplyBatch */
     GeneratorCompletion GeneratorVoicePool::ApplyBatch(const AudioCommandScope &scope, const AudioSampleClock &clock,
-                                                        const ScheduledAudioCommandBatch &batch) noexcept {
+                                                       const ScheduledAudioCommandBatch &batch) noexcept {
         GeneratorCompletion completion{.sampleFrame = clock.sampleFrame};
         if (!batch.commandCount || batch.commandCount > MaximumScheduledAudioCommands)
             return completion;
@@ -359,12 +366,11 @@ namespace Horo::Audio {
         const auto &request = first->request;
         completion.request = request;
         const auto &target = batch.target;
-        if (!state_ || scope.owner != state_->limits.owner ||
-            target.kind != AudioCommandTargetKind::ExactSampleFrame || !target.clockGeneration || !target.discontinuityRevision ||
-            target.sampleFrame != clock.sampleFrame || target.clockGeneration != clock.generation ||
-            target.discontinuityRevision != clock.discontinuityRevision || clock.state != AudioSampleClockState::Running ||
-            clock.owner != scope.owner || !scope.epoch || clock.epoch != scope.epoch || clock.sampleRate != state_->format.sampleRate ||
-            !scope.scene.IsValid() || scope.scene.owner != scope.owner)
+        if (!state_ || scope.owner != state_->limits.owner || target.kind != AudioCommandTargetKind::ExactSampleFrame ||
+            !target.clockGeneration || !target.discontinuityRevision || target.sampleFrame != clock.sampleFrame ||
+            target.clockGeneration != clock.generation || target.discontinuityRevision != clock.discontinuityRevision ||
+            clock.state != AudioSampleClockState::Running || clock.owner != scope.owner || !scope.epoch || clock.epoch != scope.epoch ||
+            clock.sampleRate != state_->format.sampleRate || !scope.scene.IsValid() || scope.scene.owner != scope.owner)
             return completion;
         auto *slot = state_->Find(request.voice);
         if (!slot || request.asset != state_->plan.Asset().Asset() || request.revision != state_->plan.Revision() ||
@@ -379,8 +385,8 @@ namespace Horo::Audio {
             const auto *action = std::get_if<AudioGeneratorCommand>(&item.payload);
             if (item.scope != scope || !action || action->request != request)
                 return completion;
-            events[i] = {request.voice, slot->frame, action->instruction, action->control.target, action->control.value,
-                         action->control.rampFrames};
+            events[i] = {request.voice,          slot->frame,           action->instruction,
+                         action->control.target, action->control.value, action->control.rampFrames};
         }
         if (!ValidEvents(state_->plan, events, request.voice, slot->frame, 1))
             return completion;

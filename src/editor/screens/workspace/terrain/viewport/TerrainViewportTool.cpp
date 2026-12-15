@@ -1,8 +1,8 @@
 #include "TerrainViewportTool.h"
 
 #include "Horo/Editor/EditorTheme.h"
-#include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/EditorUiLayout.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "editor/screens/workspace/terrain/viewport/TerrainViewportProjection.h"
 
@@ -14,8 +14,8 @@ namespace Horo::Editor {
     namespace {
         /** @brief Map normalized source projection to the current ImGui viewport rectangle. */
         std::optional<ImVec2> PreviewPosition(const TerrainViewportTool::Frame &frame, Math::Vec3 point) {
-            const auto projected = ProjectTerrainPreview(frame.camera, frame.datasetToViewport, point, frame.size.x / frame.size.y,
-                                                         frame.depth);
+            const auto projected =
+                ProjectTerrainPreview(frame.camera, frame.datasetToViewport, point, frame.size.x / frame.size.y, frame.depth);
             if (!projected)
                 return {};
             return ImVec2{frame.origin.x + projected->x * frame.size.x, frame.origin.y + projected->y * frame.size.y};

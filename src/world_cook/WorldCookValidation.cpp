@@ -232,8 +232,8 @@ namespace Horo::WorldCook {
         auto manifest = AdmitManifest(source, artifacts, index.Value(), dependencies.Value(), limits, cancellation);
         if (manifest.HasError())
             return FindingReport(source, cancellation, manifest.ErrorValue(), "world.build.invalid_world_artifacts");
-        auto packages = WorldPackageChunkAssignment::Create(manifest.Value(), release.packages, release.binding, release.baseManifest,
-                                                             limits.packages);
+        auto packages =
+            WorldPackageChunkAssignment::Create(manifest.Value(), release.packages, release.binding, release.baseManifest, limits.packages);
         if (packages.HasError())
             return FindingReport(source, cancellation, packages.ErrorValue(), "world.build.invalid_world_artifacts");
         auto decodedCells = DecodeWorldCells(source, artifacts, manifest.Value(), limits, cancellation);

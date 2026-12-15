@@ -1,14 +1,14 @@
 #include "Horo/Assets/AssetRegistrySnapshot.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Editor/SourceFileOpenService.h"
-#include "Horo/Foundation/Logging/Logger.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "Horo/Editor/WorkspaceDocumentTab.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceHostServices.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
+#include "Horo/Foundation/Logging/Logger.h"
 #include "PCGWorkspace.h"
 #include "PCGWorkspaceState.h"
+#include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceHostServices.h"
 
 #include <algorithm>
 #include <cmath>
@@ -117,8 +117,7 @@ namespace Horo::Editor {
 
     /** @copydoc EditorWorkspaceController::ClosePCGDocument */
     Result<void> EditorWorkspaceController::ClosePCGDocument(DocumentInstanceId instance, bool discardDirty) {
-        if (const auto tabs = m_viewModel->DocumentTabs();
-            std::ranges::none_of(tabs, [instance](const WorkspaceDocumentTab &tab) {
+        if (const auto tabs = m_viewModel->DocumentTabs(); std::ranges::none_of(tabs, [instance](const WorkspaceDocumentTab &tab) {
             return tab.identity.instance == instance;
         }))
             return Result<void>::Failure(MakeError(PCGDocumentError(PCGDocumentCommandFailureReason::Stale)));
@@ -253,8 +252,8 @@ namespace Horo::Editor {
             return Result<void>::Failure(current.ErrorValue());
         const auto &snapshot = current.Value();
         const auto &fence = request.fence;
-        if (m_viewModel->ActiveDocument() != instance || snapshot.session != fence.session ||
-            snapshot.revision != fence.expectedRevision || snapshot.catalogRevision != fence.catalogRevision)
+        if (m_viewModel->ActiveDocument() != instance || snapshot.session != fence.session || snapshot.revision != fence.expectedRevision ||
+            snapshot.catalogRevision != fence.catalogRevision)
             return Result<void>::Failure(MakeError(PCGDocumentError(Stale)));
         if (fence.cancellation.IsCancellationRequested())
             return Result<void>::Failure(MakeError(PCGDocumentError(Cancelled)));

@@ -264,7 +264,7 @@ namespace Horo::WorldStreaming {
 
     /** @copydoc StreamingFeatureBudgetReservations::ReturnSharedPeak */
     Result<void> StreamingFeatureBudgetReservations::ReturnSharedPeak(const StreamingFeatureBudgetContext &context,
-                                                                     const StreamingSharedPeakClaim &claim) {
+                                                                      const StreamingSharedPeakClaim &claim) {
         if (const auto valid = Validate(context); valid.HasError())
             return valid;
         const auto pending = std::ranges::find(claims_, claim);

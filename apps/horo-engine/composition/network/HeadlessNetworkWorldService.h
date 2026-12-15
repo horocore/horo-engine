@@ -662,7 +662,7 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
 
         /** @brief Installs the optional reduced transfer owner in the same canonical AI structural adapter. */
         Result<void> InstallStructuralAi(const std::span<const AI::AiControllerDescriptor> catalog,
-                                          std::optional<AI::AiScenePerceptionGroupInput> structural) const {
+                                         std::optional<AI::AiScenePerceptionGroupInput> structural) const {
             const auto &input = *owners_->configured;
             if (!OwnsCookedDecisionExecution() || !input.cookedDecisions->reducedPopulation)
                 return record_->scenes->AddStructuralParticipant(record_->ai->MakeStructuralParticipant(catalog, std::move(structural)));
@@ -675,18 +675,20 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             if (reduced.HasError())
                 return Result<void>::Failure(reduced.ErrorValue());
             record_->reducedPopulation.emplace(std::move(reduced).Value());
-            auto participant = record_->ai->MakeReducedPopulationStructuralParticipant(
-                catalog, record_->reducedPopulation->population,
-                [world = std::weak_ptr<WorldRecord>{record_}, initial = initialOrigin.Value()](const Runtime::RuntimeSceneView &scene,
-                                                                                             const Runtime::EntityRef entity) {
-                    const auto record = world.lock();
-                    if (!record)
-                        return Result<Math::WorldCoordinate64>::Failure(MakeError(AI::AIErrors::SceneActivationInvalid));
-                    const auto origin = ReducedOriginAtMount(*record, initial);
-                    return origin.HasError() ? Result<Math::WorldCoordinate64>::Failure(origin.ErrorValue()) :
-                                               CaptureProjectSceneWorldPosition(scene, entity, origin.Value().Origin());
-                },
-                std::move(structural));
+            auto participant =
+                record_->ai->MakeReducedPopulationStructuralParticipant(catalog, record_->reducedPopulation->population,
+                                                                        [world = std::weak_ptr<WorldRecord>{record_},
+                                                                         initial =
+                                                                             initialOrigin.Value()](const Runtime::RuntimeSceneView &scene,
+                                                                                                    const Runtime::EntityRef entity) {
+                const auto record = world.lock();
+                if (!record)
+                    return Result<Math::WorldCoordinate64>::Failure(MakeError(AI::AIErrors::SceneActivationInvalid));
+                const auto origin = ReducedOriginAtMount(*record, initial);
+                return origin.HasError() ? Result<Math::WorldCoordinate64>::Failure(origin.ErrorValue())
+                                         : CaptureProjectSceneWorldPosition(scene, entity, origin.Value().Origin());
+            },
+                                                                        std::move(structural));
             if (participant.HasError())
                 return Result<void>::Failure(participant.ErrorValue());
             return record_->scenes->AddStructuralParticipant(
@@ -697,10 +699,9 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
         Result<WorldStreaming::OriginFrame> ReducedOrigin() const {
             using namespace WorldStreaming;
             const auto &world = owners_->configured->mountedWorld;
-            const auto initial =
-                OriginFrame::Create({OriginFrameId::Create(request_.scene.value).Value(), OriginFrameRevision::Create(1).Value(),
-                                     OriginGeneration::Create(1).Value()},
-                                    world ? world->origin : Math::WorldCoordinate64{});
+            const auto initial = OriginFrame::Create({OriginFrameId::Create(request_.scene.value).Value(),
+                                                      OriginFrameRevision::Create(1).Value(), OriginGeneration::Create(1).Value()},
+                                                     world ? world->origin : Math::WorldCoordinate64{});
             return initial.HasError() ? initial : ReducedOriginAtMount(*record_, initial.Value());
         }
 
@@ -1118,8 +1119,8 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
 
         /** @brief Samples the host callback while preserving typed failures at the fixed-step boundary. */
         static Result<std::span<const HeadlessDecisionRelevance>> ObserveDecisionRelevance(const HeadlessDecisionRelevanceSource &source,
-                                                                                          const Runtime::RuntimeSceneView &scene,
-                                                                                          const std::uint64_t tick) {
+                                                                                           const Runtime::RuntimeSceneView &scene,
+                                                                                           const std::uint64_t tick) {
             using Observation = Result<std::span<const HeadlessDecisionRelevance>>;
             try {
                 return source(scene, tick);
@@ -1173,9 +1174,9 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
         static std::uint64_t AnchorDistance(const Math::WorldCoordinate64 &anchor, const Math::WorldCoordinate64 &position) noexcept {
             const auto a = anchor.Millimeters();
             const auto p = position.Millimeters();
-            const auto distance = std::hypot(static_cast<long double>(AxisDistance(a[0], p[0])),
-                                             static_cast<long double>(AxisDistance(a[1], p[1])),
-                                             static_cast<long double>(AxisDistance(a[2], p[2])));
+            const auto distance =
+                std::hypot(static_cast<long double>(AxisDistance(a[0], p[0])), static_cast<long double>(AxisDistance(a[1], p[1])),
+                           static_cast<long double>(AxisDistance(a[2], p[2])));
             constexpr auto limit = std::numeric_limits<std::uint64_t>::max();
             return distance < static_cast<long double>(limit) ? static_cast<std::uint64_t>(distance) : limit;
         }
@@ -1195,8 +1196,8 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             buffer.updates.clear();
             const auto capability = record_->ai->CapabilityAtSafePoint();
             for (const auto handle : std::span(buffer.agents).first(copied.Value()))
-                buffer.updates.push_back({handle, {.anchorDistanceMillimeters = AnchorDistanceForAgent(scene, capability, handle,
-                                                                                                     anchorPosition)}});
+                buffer.updates.push_back(
+                    {handle, {.anchorDistanceMillimeters = AnchorDistanceForAgent(scene, capability, handle, anchorPosition)}});
             if (cancellation.IsCancellationRequested())
                 return JobCancelled();
             return scheduler.Value()->SetRelevanceBatchAtSafePoint(buffer.updates);
@@ -1211,8 +1212,8 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
 
         /** @brief Leaves distance unknown when either participant lacks a valid current pose. */
         static std::optional<std::uint64_t> AnchorDistanceForAgent(const Runtime::RuntimeSceneView &scene,
-                                                                  const AI::AiRuntimeCapability &capability, const AI::AgentHandle handle,
-                                                                  const std::optional<Math::WorldCoordinate64> &anchor) {
+                                                                   const AI::AiRuntimeCapability &capability, const AI::AgentHandle handle,
+                                                                   const std::optional<Math::WorldCoordinate64> &anchor) {
             if (!anchor)
                 return std::nullopt;
             const auto entity = capability.ResolveAgentOwner(handle);
@@ -1253,7 +1254,7 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
 
         /** @brief Rechecks omitted observations while preserving only exact live agent generations. */
         Result<void> RefreshRetainedRegions(const Runtime::RuntimeSceneView &scene, const AI::AiRuntimeCapability &capability,
-                                           const std::size_t maximumAgents) const {
+                                            const std::size_t maximumAgents) const {
             auto &buffer = record_->decisionRelevance;
             if (buffer.retained.empty())
                 return Result<void>::Success();
@@ -1277,8 +1278,8 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
         AI::AiDecisionRelevance ProjectDecisionRelevance(const Runtime::RuntimeSceneView &scene,
                                                          const HeadlessDecisionRelevance &fact) const noexcept {
             auto relevance = fact.relevance;
-            if (const auto &region = fact.streamingRegion; region && record_->mountedWorld &&
-                record_->mountedWorld->IsLiveRegionPublished(scene, region->occurrence, region->fence))
+            if (const auto &region = fact.streamingRegion;
+                region && record_->mountedWorld && record_->mountedWorld->IsLiveRegionPublished(scene, region->occurrence, region->fence))
                 relevance.activeSimulationRegion = true;
             return relevance;
         }
@@ -1328,7 +1329,7 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             if (!scene)
                 return Result<void>::Failure(MakeError(AI::AIErrors::PerceptionSpatialStale));
             const auto polled = Gameplay::PollPerceptionWithGameplay(*record_->ai, *scene, record_->perception, context.simulationTick,
-                                                                    context.fixedDelta, owners_->configured->perceptionEvents);
+                                                                     context.fixedDelta, owners_->configured->perceptionEvents);
             if (polled.HasError())
                 return polled;
             auto projected = record_->ai->PublishPerceptionBlackboardsAtBlackboardSync(*scene, record_->perception, context.simulationTick);

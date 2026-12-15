@@ -173,7 +173,7 @@ namespace Horo::Audio {
                 }
                 for (std::size_t channel = 0; channel < output.planes.size(); ++channel) {
                     auto &sample = output.planes[channel][frame];
-                    if (!StoreSample(sample, input.planes[channel][frame] * gain))
+                    if (!StoreSample(sample, Canonical(input.planes[channel][frame]) * gain))
                         return false;
                     const float magnitude = std::abs(sample);
                     meters.outputPeak = std::max(meters.outputPeak, magnitude);
@@ -189,13 +189,13 @@ namespace Horo::Audio {
                           const std::uint32_t frame) noexcept {
             const auto &input = context.inputs.front().block;
             const auto &output = context.outputs.front().block;
-            const double monoSample = input.planes.front()[frame];
+            const float monoSample = input.planes.front()[frame];
             const double parameter = Parameter(context.parameters.front(), frame);
             const double pole = Filter(kind) ? std::exp(-2.0 * std::numbers::pi * parameter / input.sampleRate) : 0.0;
             const auto scales = Scales(kind, parameter, input.planes.size());
             bool finite = true;
             for (std::size_t channel = 0; channel < output.planes.size(); ++channel) {
-                const double sample = input.planes.size() == 1 ? monoSample : input.planes[channel][frame];
+                const double sample = Canonical(input.planes.size() == 1 ? monoSample : input.planes[channel][frame]);
                 double result = sample;
                 if (context.bypass == AudioDSPBypassMode::Silence)
                     result = 0.0;
@@ -216,7 +216,7 @@ namespace Horo::Audio {
             else
                 --state.remainingTailFrames;
             for (const auto *plane : context.inputs.front().block.planes) {
-                if (plane[frame] != 0.0F) {
+                if (Canonical(plane[frame]) != 0.0F) {
                     state.remainingTailFrames = tailFrames;
                     return;
                 }

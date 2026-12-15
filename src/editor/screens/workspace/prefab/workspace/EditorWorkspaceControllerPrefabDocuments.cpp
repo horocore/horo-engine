@@ -1,19 +1,19 @@
-#include "Horo/Editor/SourceFileOpenService.h"
-#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
-#include "Horo/Editor/WorkspacePanelHost.h"
-#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Assets/AssetSourcePublication.h"
-#include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/JobSystem.h"
+#include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Runtime/Scene/RuntimeSceneView.h"
+#include "PrefabWorkspaceDocumentRequest.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
-#include "PrefabWorkspaceDocumentRequest.h"
+#include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 
 #include <algorithm>
 #include <array>
@@ -74,8 +74,8 @@ namespace Horo::Editor {
             fail(MakeError(Prefab::PrefabErrors::DependencyUnavailable));
             return;
         }
-        auto session = PrefabDocumentSession::Open(ValidatedDocumentProjectRoot(), result.location.absolutePath, asset->id,
-                                                   opened.identity, m_workspaceSession, limits.Value());
+        auto session = PrefabDocumentSession::Open(ValidatedDocumentProjectRoot(), result.location.absolutePath, asset->id, opened.identity,
+                                                   m_workspaceSession, limits.Value());
         if (session.HasError()) {
             fail(session.ErrorValue());
             return;

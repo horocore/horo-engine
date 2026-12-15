@@ -62,7 +62,8 @@ namespace Horo::XR::OpenXRInternal {
             if (admission.state == NativeExtensionState::VersionIncompatible)
                 return Result<void>::Failure(MakeError(XRErrors::ContractVersionIncompatible));
             if (admission.state != NativeExtensionState::Enabled || admission.minimumVersion == 0)
-                return Result<void>::Failure(MakeError(XRErrors::OperationUnsupported, "Light estimation route was not requested and enabled"));
+                return Result<void>::Failure(
+                    MakeError(XRErrors::OperationUnsupported, "Light estimation route was not requested and enabled"));
             return Result<void>::Success();
         }
 
@@ -221,7 +222,8 @@ namespace Horo::XR::OpenXRInternal {
             return failure;
         }
         if (candidate.handle == XR_NULL_HANDLE)
-            return checkPermission(Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "Native light estimator returned no handle")));
+            return checkPermission(
+                Result<void>::Failure(MakeError(XRErrors::OperationInvalid, "Native light estimator returned no handle")));
         candidate.withdrawn = light_.withdrawn;
         light_ = candidate;
         const auto owner = Borrow(scope.session);

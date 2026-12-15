@@ -1,21 +1,20 @@
-#include "Horo/Scene/PrefabComponentProjection.h"
-#include "Horo/Scene/ScenePrefabProjectionModel.h"
-
 #include "Horo/Editor/NavigationDefinitionDocument.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
+#include "Horo/Scene/PrefabComponentProjection.h"
+#include "Horo/Scene/ScenePrefabProjectionModel.h"
 #include "NavigationSettingsProjectTestSupport.h"
 #include "SceneDocumentTestSupport.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/core/workspace/NavigationInspectorRequest.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "Horo/Editor/SceneTransactionContext.h"
-#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 
 #include <algorithm>
 #include <fstream>
@@ -109,8 +108,8 @@ namespace {
         /** @brief Capture a gesture with actual owner, selection, source and descriptor publications. */
         NavigationInspectorRequest Request(std::vector<NavigationInspectorEdit> edits) const {
             const auto &view = controller->ViewModel();
-            return {view.PhysicsContext(), view.selectionRevision, view.selectedObjects, view.PrefabSelection(),
-                    view.prefabHierarchy, view.navigationDefinitions, std::move(edits)};
+            return {view.PhysicsContext(), view.selectionRevision,     view.selectedObjects, view.PrefabSelection(),
+                    view.prefabHierarchy,  view.navigationDefinitions, std::move(edits)};
         }
 
         /** @brief Uses the same synchronous borrow as the workspace screen. */

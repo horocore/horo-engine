@@ -8,7 +8,7 @@
 namespace Horo::XR {
     enum class XRTrackedDeviceRole : std::uint8_t;
     struct XRSimulatorStep;
-}
+}  // namespace Horo::XR
 
 namespace Horo::Editor {
     class GuiLocalizationScope;

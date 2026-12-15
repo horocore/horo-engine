@@ -3,12 +3,12 @@
 #include "Horo/Editor/EditorUiModalStack.h"
 #include "helpers/editor_ui/ComponentImGuiFixture.h"
 
-#include <catch2/catch_approx.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <imgui_internal.h>
 #include <algorithm>
 #include <array>
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
 #include <cfloat>
+#include <imgui_internal.h>
 #include <string_view>
 
 namespace {
@@ -88,11 +88,12 @@ TEST_CASE("Vertical form stack fits narrow hosts and centers within wide hosts",
                            .alignment = StackAlignment::Center,
                            .maxWidth = 280.0F},
                           [&] {
-                              first = drawInput("##name", name);
-                              ImGui::SetNextItemWidth(72.0F);
-                              compact = drawInput("##compact", name);
-                          },
-                          [&] { second = drawInput("##description", description); });
+                first = drawInput("##name", name);
+                ImGui::SetNextItemWidth(72.0F);
+                compact = drawInput("##compact", name);
+            }, [&] {
+                second = drawInput("##description", description);
+            });
             ImGui::End();
         };
         RenderImGuiFrame(draw);
@@ -220,8 +221,12 @@ TEST_CASE("Modal body stack scrolls above a fixed footer", "[unit][editor][gui][
 
     for (const float height : {440.0F, 260.0F, 60.0F}) {
         // ImGui resolves scrollbar ranges from the preceding frame's contents.
-        RenderImGuiFrame([&] { draw(height, false); });
-        RenderImGuiFrame([&] { draw(height, true); });
+        RenderImGuiFrame([&] {
+            draw(height, false);
+        });
+        RenderImGuiFrame([&] {
+            draw(height, true);
+        });
     }
 }
 

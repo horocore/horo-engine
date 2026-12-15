@@ -1,19 +1,18 @@
+#include "EnvironmentQueryWorkspaceIntents.h"
 #include "EnvironmentQueryWorkspaceSource.h"
 #include "EnvironmentQueryWorkspaceState.h"
-#include "Horo/Assets/AssetCookInputSnapshot.h"
-#include "Horo/Assets/AssetRegistry.h"
-
-#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
-#include "EnvironmentQueryWorkspaceIntents.h"
-#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/AI/EnvironmentQueryGenerators.h"
 #include "Horo/AI/EnvironmentQuerySourceCodec.h"
+#include "Horo/Assets/AssetCookInputSnapshot.h"
+#include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 
 #include <algorithm>
 #include <chrono>

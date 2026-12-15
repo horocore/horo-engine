@@ -104,8 +104,7 @@ namespace Horo::Gameplay::Detail {
     }
 
     /** @copydoc ValidateNativeGameModuleArtifact */
-    Result<void> ValidateNativeGameModuleArtifact(const std::filesystem::path &libraryPath,
-                                                  const GameModuleLoadExpectation &expectation) {
+    Result<void> ValidateNativeGameModuleArtifact(const std::filesystem::path &libraryPath, const GameModuleLoadExpectation &expectation) {
         if (!libraryPath.is_absolute())
             return Result<void>::Failure(MakeError(GameplayErrors::InvalidGameModuleDescriptor));
         auto image = Platform::LoadDynamicLibraryAtPath(libraryPath);

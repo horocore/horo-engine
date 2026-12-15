@@ -73,9 +73,8 @@ namespace Horo::Editor {
         }
 
         /** @brief Renders one preview frame and returns the command requested by the user. */
-        PCGPreviewAction DrawFrame(const Tests::HeadlessEditorGuiFixture &gui, const PCGPreviewSnapshot &preview,
-                                   const Math::Aabb &region, const ILocalizationService &localization, float width,
-                                   std::size_t maximumPoints) {
+        PCGPreviewAction DrawFrame(const Tests::HeadlessEditorGuiFixture &gui, const PCGPreviewSnapshot &preview, const Math::Aabb &region,
+                                   const ILocalizationService &localization, float width, std::size_t maximumPoints) {
             gui.BeginFrame();
             ImGui::SetNextWindowPos({0, 0});
             ImGui::SetNextWindowSize({width, 450});
@@ -169,7 +168,9 @@ namespace Horo::Editor {
         REQUIRE(localization.Prepare(LocaleTag{"en-US"}));
         REQUIRE(localization.ActivatePrepared());
         const PCGPreviewSnapshot preview{.phase = PCGPreviewPhase::Evaluating};
-        const auto draw = [&] { return DrawFrame(gui, preview, {}, localization, 210, 0); };
+        const auto draw = [&] {
+            return DrawFrame(gui, preview, {}, localization, 210, 0);
+        };
         const auto down = [&] {
             io.AddKeyEvent(ImGuiKey_DownArrow, true);
             REQUIRE(draw() == PCGPreviewAction::None);

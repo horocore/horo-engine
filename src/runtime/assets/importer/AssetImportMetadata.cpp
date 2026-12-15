@@ -4,9 +4,9 @@
 
 #include "Horo/Assets/AssetImportMetadata.h"
 
-#include <AssetErrors.h>
 #include "Horo/Foundation/Sha256.h"
 
+#include <AssetErrors.h>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -23,8 +23,7 @@ namespace Horo::Assets {
         constexpr std::uintmax_t kMaximumSourceBytes = 1024ULL * 1024ULL * 1024ULL;
 
         /** @brief Require a complete locale-independent number, including for stored choice indices. */
-        template <typename Number>
-        [[nodiscard]] std::optional<Number> ParseNumber(std::string_view text) {
+        template <typename Number> [[nodiscard]] std::optional<Number> ParseNumber(std::string_view text) {
             Number value{};
             const auto *end = text.data() + text.size();
             const auto [position, error] = std::from_chars(text.data(), end, value);

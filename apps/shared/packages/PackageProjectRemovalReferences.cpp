@@ -65,7 +65,9 @@ namespace Horo::Application::Internal {
             }
 
             /** @brief Indicates whether the importer evidence needs to be reconciled with the asset inventory. */
-            [[nodiscard]] bool HasFailures() const { return !failures_.empty(); }
+            [[nodiscard]] bool HasFailures() const {
+                return !failures_.empty();
+            }
 
         private:
             /** @brief Keeps malformed importer evidence bounded until registry admission is known. */
@@ -139,9 +141,10 @@ namespace Horo::Application::Internal {
     }
 
     /** @copydoc AppendPackageImporterDiagnostics */
-    void AppendPackageImporterDiagnostics(std::vector<Diagnostic> &diagnostics, const std::span<const PackageImporterReference> references) {
+    void AppendPackageImporterDiagnostics(std::vector<Diagnostic> &diagnostics,
+                                          const std::span<const PackageImporterReference> references) {
         for (const auto &reference : references)
-            diagnostics.emplace_back(DiagnosticCode{"packages.host.importer_in_use"}, DiagnosticSeverity::Error,
-                                     reference.package.Value(), SourceLocation{"packages.host"}, reference.assetPath);
+            diagnostics.emplace_back(DiagnosticCode{"packages.host.importer_in_use"}, DiagnosticSeverity::Error, reference.package.Value(),
+                                     SourceLocation{"packages.host"}, reference.assetPath);
     }
 }  // namespace Horo::Application::Internal

@@ -69,8 +69,7 @@ namespace Horo::Packages {
             const auto entry = std::ranges::find_if(files, [&](const PackageFileEntry &file) {
                 return file.id.path.Value() == path.Value();
             });
-            return entry != files.end() && !entry->executable &&
-                   (!entry->contributionRoot || entry->contributionRoot->Value() == "assets");
+            return entry != files.end() && !entry->executable && (!entry->contributionRoot || entry->contributionRoot->Value() == "assets");
         }
 
         /** @brief Rejects forged or incomplete graph evidence before any project write. */

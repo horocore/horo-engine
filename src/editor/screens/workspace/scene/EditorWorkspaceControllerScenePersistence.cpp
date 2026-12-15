@@ -4,8 +4,8 @@
 #include "editor/core/document/SceneDocumentPersistence.h"
 #include "editor/core/document/SceneFileWatchService.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 
 #include <algorithm>
 #include <cmath>
@@ -31,8 +31,8 @@ namespace Horo::Editor {
                 RetireCleanSceneAutosave();
             return;
         }
-        if (intervalMinutes <= 0 || !std::isfinite(elapsedSeconds) || elapsedSeconds <= 0.0F ||
-            m_viewModel->recoveryAvailable || m_autosaveSuppressedForDiscard)
+        if (intervalMinutes <= 0 || !std::isfinite(elapsedSeconds) || elapsedSeconds <= 0.0F || m_viewModel->recoveryAvailable ||
+            m_autosaveSuppressedForDiscard)
             return;
         if (currentState == m_lastAutosavedState)
             return;
@@ -87,7 +87,8 @@ namespace Horo::Editor {
             return;
         const SceneDocumentSnapshot snapshot = SceneState().document.Snapshot();
         const auto approval = m_requestedSceneRecovery && m_requestedSceneRecovery->Matches(snapshot.revision, snapshot.state)
-                                  ? m_requestedSceneRecovery : std::nullopt;
+                                  ? m_requestedSceneRecovery
+                                  : std::nullopt;
         auto written = WriteProjectSceneRecovery(ProjectRoot(), *m_defaultScenePath, snapshot, SceneState().document.SavedRevision(),
                                                  SceneState().document.SavedState(), *m_mutations, *m_durableFiles, approval);
         if (written.HasError()) {

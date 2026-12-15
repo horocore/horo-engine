@@ -47,8 +47,7 @@ namespace Horo::Application::Internal {
          */
         [[nodiscard]] Result<PublishedAudioRecording> Publish(Audio::Backend::AudioCaptureBuffer tail,
                                                               const AudioRecordingDestination &destination,
-                                                              ProjectAssetImportCommitter &publisher,
-                                                              const DurableFileSystem &files,
+                                                              ProjectAssetImportCommitter &publisher, const DurableFileSystem &files,
                                                               const CancellationToken &cancellation);
 
         /** @brief Irreversibly discards this accumulation and scrubs its private samples. */

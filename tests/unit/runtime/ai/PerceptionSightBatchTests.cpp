@@ -501,8 +501,9 @@ namespace Horo::AI {
             const auto view = scene.scene->View();
             const auto inputs = scene.spatial->Inputs();
             PerceptionSpatialBroadphase other;
-            const auto sameRevision = RequireFixtureValue(
-                other.Publish(view, scene.revision, inputs.listeners, inputs.sources, inputs.filtering), "publish an independent owner");
+            const auto sameRevision =
+                RequireFixtureValue(other.Publish(view, scene.revision, inputs.listeners, inputs.sources, inputs.filtering),
+                                    "publish an independent owner");
             CHECK(StagePerceptionSightAtSensePoll(view, *sameRevision, result, listener, memory).HasError());
             CHECK(memory.StoredCount() == 0);
             REQUIRE(StagePerceptionSightAtSensePoll(view, *scene.spatial, result, listener, memory).HasValue());

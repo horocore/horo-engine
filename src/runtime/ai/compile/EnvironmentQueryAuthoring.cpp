@@ -115,7 +115,7 @@ namespace Horo::AI::Detail::PointQuery {
 
     /** @copydoc ReadAuthoredPoints */
     Result<std::size_t> ReadAuthoredPoints(const QueryPlanStage &stage,
-                                          const std::span<Math::WorldCoordinate64, MaximumBuiltinAuthoredQueryPoints> points) {
+                                           const std::span<Math::WorldCoordinate64, MaximumBuiltinAuthoredQueryPoints> points) {
         using Read = Result<std::size_t>;
         const auto count = stage.properties.size();
         if (count == 0 || count > points.size())
@@ -218,7 +218,8 @@ namespace Horo::AI::Detail::PerceptionQuery {
     Result<QueryPerceptionMatch> CaptureMatch(const EnvironmentQueryPlan &plan, const QuerySchemaRegistry &registry) {
         using Match = Result<QueryPerceptionMatch>;
         const auto stages = plan.Stages();
-        if (stages.size() != 2 || !UsesPerceptionGenerator(plan) || plan.ResultSchema().itemType != QueryItemTypeId::Create(Actor).Value() ||
+        if (stages.size() != 2 || !UsesPerceptionGenerator(plan) ||
+            plan.ResultSchema().itemType != QueryItemTypeId::Create(Actor).Value() ||
             stages[1].test != QueryTestId::Create(ConfidenceTest).Value())
             return Match::Failure(MakeError(AIErrors::EnvironmentQueryDescriptorUnavailable));
         const auto *generator = registry.Find(stages.front().generator);
@@ -328,7 +329,7 @@ namespace Horo::AI {
 
     /** @copydoc ReadBuiltinPointQuerySettings */
     Result<BuiltinPointQuerySettings> ReadBuiltinPointQuerySettings(const EnvironmentQueryAsset &asset,
-                                                                     const QuerySchemaRegistry &registry) {
+                                                                    const QuerySchemaRegistry &registry) {
         using Settings = Result<BuiltinPointQuerySettings>;
         const auto plan = EnvironmentQueryPlan::Compile(asset, registry);
         if (plan.HasError())
@@ -356,7 +357,7 @@ namespace Horo::AI {
 
     /** @copydoc ReadBuiltinPerceptionQuerySettings */
     Result<BuiltinPerceptionQuerySettings> ReadBuiltinPerceptionQuerySettings(const EnvironmentQueryAsset &source,
-                                                                               const QuerySchemaRegistry &registry) {
+                                                                              const QuerySchemaRegistry &registry) {
         using Settings = Result<BuiltinPerceptionQuerySettings>;
         const auto plan = EnvironmentQueryPlan::Compile(source, registry);
         if (plan.HasError())

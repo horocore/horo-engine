@@ -9,7 +9,7 @@ namespace {
     using namespace Horo::Editor::Ui;
     using Horo::Editor::Tests::ImGuiTestContext;
     using Horo::Editor::Tests::RenderImGuiFrame;
-}
+}  // namespace
 
 TEST_CASE("Shared table reports the source index of a visible cell", "[unit][editor][headless]") {
     ImGuiTestContext imgui({640.0F, 480.0F});
@@ -33,8 +33,7 @@ TEST_CASE("Shared table reports the source index of a visible cell", "[unit][edi
     REQUIRE(table->ColumnsCount == 1);
     REQUIRE(table->RowPosY2 > table->RowPosY1);
 
-    imgui.io->AddMousePosEvent(table->Columns[0].WorkMinX + 8.0F,
-                              table->RowPosY1 + table->RowCellPaddingY + ImGui::GetFontSize() * 0.5F);
+    imgui.io->AddMousePosEvent(table->Columns[0].WorkMinX + 8.0F, table->RowPosY1 + table->RowCellPaddingY + ImGui::GetFontSize() * 0.5F);
     RenderImGuiFrame(draw);
     imgui.io->AddMouseButtonEvent(ImGuiMouseButton_Left, true);
     RenderImGuiFrame(draw);

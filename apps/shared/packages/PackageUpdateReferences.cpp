@@ -41,13 +41,13 @@ namespace Horo::Application::Internal {
             const auto subject = first->path.empty() ? first->message : first->message + " / " + first->path;
             message += " The first blocker is " + subject + " (" + first->code.Value() + ").";
         }
-        return Error{ErrorCode{"packages.host.update_requires_migration_review"}, ErrorDomainId{"packages.host"},
-                     ErrorSeverity::Error, std::move(message), std::move(diagnostics)};
+        return Error{ErrorCode{"packages.host.update_requires_migration_review"}, ErrorDomainId{"packages.host"}, ErrorSeverity::Error,
+                     std::move(message), std::move(diagnostics)};
     }
 
     /** @brief Gives one canonical relative package path and its reason; keeps CLI diagnostics bounded. */
-    static void ReportUpdateBlocker(std::vector<Diagnostic> &diagnostics, const char *code,
-                                    const Packages::HoroPackageId &package, std::string_view path = {}) {
+    static void ReportUpdateBlocker(std::vector<Diagnostic> &diagnostics, const char *code, const Packages::HoroPackageId &package,
+                                    std::string_view path = {}) {
         if (diagnostics.size() >= MaximumUpdateDiagnostics)
             return;
         diagnostics.emplace_back(DiagnosticCode{code}, DiagnosticSeverity::Error, package.Value(), SourceLocation{"packages.host"},
@@ -142,7 +142,7 @@ namespace Horo::Application::Internal {
             ReportUpdateBlocker(diagnostics, "packages.host.update_migration_execution_required", previous.package,
                                 Packages::PackageAssetRenameDeclarationPath);
         if (renames.HasValue() || (previous.package == candidate.package && MatchesArchive(previous, previousArchive) &&
-                                  MatchesArchive(candidate, candidateArchive)))
+                                   MatchesArchive(candidate, candidateArchive)))
             ReviewInventory(previous.package, previousArchive, candidateArchive, diagnostics);
         if (renames.HasError())
             return Result<void>::Failure(renames.ErrorValue());
@@ -195,8 +195,7 @@ namespace Horo::Application::Internal {
     }
 
     /** @brief Binds names from the archive to Gameplay type identities and bounds the project-wide scan. */
-    static Result<void> AppendBehaviorClaims(const Packages::LockedPackage &previous,
-                                             const Packages::LockedPackage &candidate,
+    static Result<void> AppendBehaviorClaims(const Packages::LockedPackage &previous, const Packages::LockedPackage &candidate,
                                              std::span<const Packages::PackageBehaviorRename> names,
                                              std::vector<PackageBehaviorMigration> &claims) {
         constexpr std::size_t maximumClaims = 128;
@@ -247,7 +246,8 @@ namespace Horo::Application::Internal {
                 reportAssets(ReviewAddedArchive(*change.candidate, candidate.Value(), diagnostics));
             return;
         }
-        const auto behavior = Packages::InspectPackageBehaviorRenames(*change.current, previous.Value(), *change.candidate, candidate.Value());
+        const auto behavior =
+            Packages::InspectPackageBehaviorRenames(*change.current, previous.Value(), *change.candidate, candidate.Value());
         auto reviewed = behavior.HasError() ? Result<void>::Failure(behavior.ErrorValue())
                                             : AppendBehaviorClaims(*change.current, *change.candidate, behavior.Value(), claims);
         if (reviewed.HasError())

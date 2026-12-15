@@ -2,6 +2,7 @@
 
 #include "Horo/Runtime/Ui/UiErrors.h"
 #include "Horo/Runtime/Ui/UiPresentationReceipt.h"
+#include "UiWorldCanvasBasis.h"
 
 #include <algorithm>
 #include <atomic>
@@ -384,18 +385,11 @@ namespace Horo::Runtime::Ui {
             return Outcome::Success({});
 
         const auto offset = relativeOrigin + ray.direction * distance;
-        // A skewed canvas can lose an entire logical axis if dot products round to float before subtraction.
-        const auto dot = [](const Math::Vec3 &a, const Math::Vec3 &b) noexcept {
-            return static_cast<double>(a.x) * b.x + static_cast<double>(a.y) * b.y + static_cast<double>(a.z) * b.z;
-        };
-        const double xx = dot(projection.horizontalExtent, projection.horizontalExtent);
-        const double xy = dot(projection.horizontalExtent, projection.verticalExtent);
-        const double yy = dot(projection.verticalExtent, projection.verticalExtent);
-        const double determinant = xx * yy - xy * xy;
-        const double px = dot(offset, projection.horizontalExtent);
-        const double py = dot(offset, projection.verticalExtent);
-        const double horizontal = (px * yy - py * xy) / determinant;
-        const double vertical = (py * xx - px * xy) / determinant;
+        const Detail::UiWorldCanvasBasis basis{projection};
+        const double px = Detail::UiWorldCanvasBasis::Dot(offset, projection.horizontalExtent);
+        const double py = Detail::UiWorldCanvasBasis::Dot(offset, projection.verticalExtent);
+        const double horizontal = (px * basis.yy - py * basis.xy) / basis.determinant;
+        const double vertical = (py * basis.xx - px * basis.xy) / basis.determinant;
         const double logicalX = horizontal * storage_->descriptor.logicalExtent.width;
         const double logicalY = vertical * storage_->descriptor.logicalExtent.height;
         constexpr auto minimum = std::numeric_limits<std::int32_t>::min();

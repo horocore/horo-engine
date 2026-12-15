@@ -10,6 +10,7 @@
 namespace Horo::VirtualTexture {
     namespace {
         namespace Support = Assets::OutputTestSupport;
+
         struct Project {
             Support::TempDir root;
             Support::PublicationFiles files;
@@ -17,9 +18,15 @@ namespace Horo::VirtualTexture {
             Assets::AssetCookCache cache{storage};
             std::array<std::byte, 192> pixels{};
             TargetProfile profile{Support::Target("headless-null"), 2, 192, pixels.size(), 3, true};
-            ImportRequest request{Assets::AssetId::FromBytes({3}), 1, profile.target, 2,
+            ImportRequest request{Assets::AssetId::FromBytes({3}),
+                                  1,
+                                  profile.target,
+                                  2,
                                   {ImportSchemaVersion, 64, 0, MipPolicy::BaseOnly, Compression::Lossless, Semantic::Mask},
-                                  192, 1, PixelFormat::R8, pixels};
+                                  192,
+                                  1,
+                                  PixelFormat::R8,
+                                  pixels};
             PageCookOptions options{1, 12288, 65536, {}, ComputeSha256({})};
             std::uint8_t operation{};
             std::size_t maximumBytes{1024 * 1024};
@@ -121,15 +128,26 @@ namespace Horo::VirtualTexture {
         project.pixels[0] = std::byte{11};
         ++project.request.sourceRevision;
         const auto next = project.Cook();
-        SECTION("cancelled before recovery") { project.stop.RequestCancellation(); }
-        SECTION("cancelled in final freshness check") { project.cancelAtCommit = true; }
-        SECTION("writer fails while staging a pack") { project.files.fault = Support::PublicationFault::ArtifactWrite; }
-        SECTION("atomic pointer write fails") { project.files.fault = Support::PublicationFault::PointerRename; }
-        SECTION("generation budget exceeded") { project.maximumBytes = 1; }
+        SECTION("cancelled before recovery") {
+            project.stop.RequestCancellation();
+        }
+        SECTION("cancelled in final freshness check") {
+            project.cancelAtCommit = true;
+        }
+        SECTION("writer fails while staging a pack") {
+            project.files.fault = Support::PublicationFault::ArtifactWrite;
+        }
+        SECTION("atomic pointer write fails") {
+            project.files.fault = Support::PublicationFault::PointerRename;
+        }
+        SECTION("generation budget exceeded") {
+            project.maximumBytes = 1;
+        }
         const auto rejected = project.Publish(first, next);
         REQUIRE(rejected.HasError());
         CHECK(Support::ReadText(project.root.path / "current.json") == pointer);
-        CHECK(Assets::ResolveCurrentCookGeneration(project.files, project.root.path).Value().manifestDigest == ready.Value().manifestDigest);
+        CHECK(Assets::ResolveCurrentCookGeneration(project.files, project.root.path).Value().manifestDigest ==
+              ready.Value().manifestDigest);
         CHECK(Assets::ReadCookGenerationContents(project.files, ready.Value(), 65536).HasValue());
     }
 
@@ -202,7 +220,7 @@ namespace Horo::VirtualTexture {
         REQUIRE(first.HasValue());
         constexpr PageProviderLimits limits{1, 4096, 65536};
         PageOpenRequest request{initial->manifest.id, initial->manifest.digest, project.options.dependencyFingerprint,
-                                project.profile, project.options.limits, project.options.maximumArtifactBytes};
+                                project.profile,      project.options.limits,   project.options.maximumArtifactBytes};
         const Assets::FilesystemAssetProvider original{first.Value().generationRoot};
         auto opened = PageProvider::Open(original, request, limits);
         REQUIRE(opened.HasValue());
@@ -245,10 +263,12 @@ namespace Horo::VirtualTexture {
         REQUIRE(published.HasValue());
         const auto base = Assets::AssetChunkId::Parse("base").Value();
         const auto detail = Assets::AssetChunkId::Parse("detail").Value();
-        const std::array chunks{
-            Assets::AssetChunkDefinition{.id = base, .assets = {mesh}},
-            Assets::AssetChunkDefinition{.id = detail, .kind = Assets::AssetChunkKind::Optional,
-                                         .assets = {texture->manifest.id}, .dependencies = {base}, .mountPriority = 1}};
+        const std::array chunks{Assets::AssetChunkDefinition{.id = base, .assets = {mesh}},
+                                Assets::AssetChunkDefinition{.id = detail,
+                                                             .kind = Assets::AssetChunkKind::Optional,
+                                                             .assets = {texture->manifest.id},
+                                                             .dependencies = {base},
+                                                             .mountPriority = 1}};
         const auto roots = Assets::AssetChunkPlan::Create(chunks).Value();
         const std::array selected{texture};
         const auto stage = [&] {
@@ -262,8 +282,8 @@ namespace Horo::VirtualTexture {
         CHECK(package.Value().plan.Chunks()[1].dependencies == std::vector{base});
         CHECK(stage().Value().bytes == package.Value().bytes);
         const auto open = [&](std::span<const Assets::AssetChunkId> mounted) {
-            return Assets::AssetArchiveProvider::OpenSelected(package.Value().bytes, project.profile.target,
-                                                               package.Value().plan, mounted, published.Value().manifestDigest);
+            return Assets::AssetArchiveProvider::OpenSelected(package.Value().bytes, project.profile.target, package.Value().plan, mounted,
+                                                              published.Value().manifestDigest);
         };
         const auto ordinary = open(std::array{base});
         REQUIRE(ordinary.HasValue());
@@ -275,7 +295,7 @@ namespace Horo::VirtualTexture {
         REQUIRE(mounted.HasValue());
         CHECK_FALSE(mounted.Value().Exists(unused, {}).Value());
         const PageOpenRequest request{texture->manifest.id, texture->manifest.digest, project.options.dependencyFingerprint,
-                                      project.profile, project.options.limits, project.options.maximumArtifactBytes};
+                                      project.profile,      project.options.limits,   project.options.maximumArtifactBytes};
         auto provider = PageProvider::Open(mounted.Value(), request, {1, 4096, 65536});
         REQUIRE(provider.HasValue());
         const PageReadRequest read{provider.Value()->Identity(), {0, 1, 0}, 1, 4096};
@@ -291,21 +311,37 @@ namespace Horo::VirtualTexture {
         Assets::AssetArchiveLimits limits;
         Assets::AssetChunkDefinition chunk{.id = Assets::AssetChunkId::Parse("base").Value(), .assets = {texture->manifest.id}};
         const auto valid = Assets::AssetChunkPlan::Create(std::array{chunk}).Value();
-        SECTION("missing lease") { selected.clear(); }
-        SECTION("empty lease") { selected.front().reset(); }
-        SECTION("duplicate lease") { selected.push_back(texture); }
+        SECTION("missing lease") {
+            selected.clear();
+        }
+        SECTION("empty lease") {
+            selected.front().reset();
+        }
+        SECTION("duplicate lease") {
+            selected.push_back(texture);
+        }
         SECTION("stale generation") {
             ++project.request.sourceRevision;
             selected.front() = project.Cook();
         }
-        SECTION("pack selected directly") { chunk.assets.push_back(texture->packs.front().id); }
-        SECTION("unreachable texture") { chunk.assets.front() = Assets::AssetId::FromBytes({88}); }
-        SECTION("asset limit") { limits.maximumAssets = texture->packs.size(); }
-        SECTION("byte limit") { limits.maximumArchiveBytes = texture->manifest.envelope.size(); }
-        SECTION("cancelled") { project.stop.RequestCancellation(); }
+        SECTION("pack selected directly") {
+            chunk.assets.push_back(texture->packs.front().id);
+        }
+        SECTION("unreachable texture") {
+            chunk.assets.front() = Assets::AssetId::FromBytes({88});
+        }
+        SECTION("asset limit") {
+            limits.maximumAssets = texture->packs.size();
+        }
+        SECTION("byte limit") {
+            limits.maximumArchiveBytes = texture->manifest.envelope.size();
+        }
+        SECTION("cancelled") {
+            project.stop.RequestCancellation();
+        }
         const auto roots = Assets::AssetChunkPlan::Create(std::array{chunk}).Value();
-        CHECK(Application::StageVirtualTextureArchive(project.files, published.Value(), roots, selected, limits,
-                                                       project.stop.Token()).HasError());
+        CHECK(Application::StageVirtualTextureArchive(project.files, published.Value(), roots, selected, limits, project.stop.Token())
+                  .HasError());
         const auto current = Assets::ResolveCurrentCookGeneration(project.files, project.root.path);
         REQUIRE(current.HasValue());
         CHECK(current.Value().manifestDigest == published.Value().manifestDigest);
@@ -363,8 +399,8 @@ namespace Horo::VirtualTexture {
         const auto published = project.Publish({}, texture);
         REQUIRE(published.HasValue());
         const Assets::AssetChunkDefinition chunk{.id = Assets::AssetChunkId::Parse("server").Value(),
-                                                  .kind = Assets::AssetChunkKind::DedicatedServer,
-                                                  .assets = {mesh, texture->manifest.id}};
+                                                 .kind = Assets::AssetChunkKind::DedicatedServer,
+                                                 .assets = {mesh, texture->manifest.id}};
         const auto roots = Assets::AssetChunkPlan::Create(std::array{chunk}).Value();
         const std::array choices{Application::OrdinaryTextureFallback{texture->manifest.id, ordinary, entry.artifactHash}};
         const auto stage = [&](const Assets::AssetCookGeneration &generation) {
@@ -386,8 +422,12 @@ namespace Horo::VirtualTexture {
         CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, {}, {}).HasError());
 
         auto invalid = choices.front();
-        SECTION("missing alternative") { invalid.alternative = Assets::AssetId::FromBytes({22}); }
-        SECTION("superseded digest") { invalid.digest.bytes[0] ^= 1; }
+        SECTION("missing alternative") {
+            invalid.alternative = Assets::AssetId::FromBytes({22});
+        }
+        SECTION("superseded digest") {
+            invalid.digest.bytes[0] ^= 1;
+        }
         SECTION("unrelated type") {
             invalid.alternative = mesh;
             invalid.digest = entries.front().artifactHash;
@@ -396,11 +436,15 @@ namespace Horo::VirtualTexture {
             invalid.alternative = texture->packs.front().id;
             invalid.digest = texture->packs.front().digest;
         }
-        SECTION("unreachable choice") { invalid.texture = Assets::AssetId::FromBytes({44}); }
-        SECTION("no content evidence") { invalid.digest = {}; }
+        SECTION("unreachable choice") {
+            invalid.texture = Assets::AssetId::FromBytes({44});
+        }
+        SECTION("no content evidence") {
+            invalid.digest = {};
+        }
         CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, std::array{invalid}, {}).HasError());
-        CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots,
-                                                  std::array{choices.front(), choices.front()}, {}).HasError());
+        CHECK(Application::StageNonVisualArchive(project.files, published.Value(), roots, std::array{choices.front(), choices.front()}, {})
+                  .HasError());
     }
 
     TEST_CASE("Server fallback resolution uses the complete inventory before consuming shared members", "[vtx][server][fallback]") {
@@ -451,7 +495,9 @@ namespace Horo::VirtualTexture {
             CHECK(Application::StageNonVisualArchive(project.files, generation, roots, choices, {}).HasError());
             return;
         }
-        SECTION("also selected directly") { chunk.assets.push_back(ordinary); }
+        SECTION("also selected directly") {
+            chunk.assets.push_back(ordinary);
+        }
         SECTION("two slots") {}
         const auto result = stage();
         REQUIRE(result.HasValue());
@@ -474,11 +520,11 @@ namespace Horo::VirtualTexture {
         const auto initial = project.Publish({}, second);
         REQUIRE(initial.HasValue());
         const Assets::AssetChunkDefinition chunk{.id = Assets::AssetChunkId::Parse("base").Value(),
-                                                  .assets = {second->manifest.id, first->manifest.id}};
+                                                 .assets = {second->manifest.id, first->manifest.id}};
         const auto roots = Assets::AssetChunkPlan::Create(std::array{chunk}).Value();
         const auto stage = [&](const Assets::AssetCookGeneration &generation, const auto &leases) {
             return Application::StageVirtualTextureArchive(project.files, generation, roots, leases,
-                                                            {.maximumAssets = generation.artifactCount});
+                                                           {.maximumAssets = generation.artifactCount});
         };
         const auto previous = stage(initial.Value(), std::array{first, second});
         REQUIRE(previous.HasValue());
@@ -506,7 +552,7 @@ namespace Horo::VirtualTexture {
         CHECK(retained.Value().Load(second->packs.back().id, {}).Value() == second->packs.back().envelope);
         const auto open = [&](const Assets::IAssetProvider &provider, const PageGeneration &texture) {
             const PageOpenRequest request{texture.manifest.id, texture.manifest.digest, project.options.dependencyFingerprint,
-                                          project.profile, project.options.limits, project.options.maximumArtifactBytes};
+                                          project.profile,     project.options.limits,  project.options.maximumArtifactBytes};
             return PageProvider::Open(provider, request, {1, 4096, 65536});
         };
         const auto oldPages = open(retained.Value(), *second);

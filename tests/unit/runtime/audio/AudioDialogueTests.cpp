@@ -132,6 +132,28 @@ namespace Horo::Tests::VoiceRenderFixture {
             CHECK(registry.State(fresh.Value()).Value() == AudioVoiceState::Created);
         }
 
+        TEST_CASE("A queued dialogue line cannot be promoted by a backdated terminal observation", "[audio][dialogue]") {
+            DialogueRig test;
+            auto &registry = *test.rig.registry;
+            REQUIRE(test.lane.Submit(test.first, registry, test.admission).Value().action == Action::Start);
+            test.second.policy = AudioDialoguePolicy::Queue;
+            test.admission.time.sampleFrame = 116;
+            REQUIRE(test.lane.Submit(test.second, registry, test.admission).Value().action == Action::Queued);
+            REQUIRE(registry.Cancel(test.first.voice).HasValue());
+            const auto terminal = registry.Snapshot(test.first.voice).Value();
+            test.clock.state = AudioSampleClockState::Paused;
+            test.clock.sampleFrame = 115;
+            CHECK_FALSE(test.lane.Observe(terminal, test.clock));
+            CHECK(test.lane.Promote(registry, test.admission).Value().action == Action::Busy);
+            test.clock.sampleFrame = 116;
+            REQUIRE(test.lane.Observe(terminal, test.clock).has_value());
+            test.rig.voice->Close();
+            REQUIRE(test.rig.voice->CompleteShutdown(true));
+            const auto promoted = test.lane.Promote(registry, test.admission);
+            REQUIRE(promoted.Value().action == Action::Start);
+            CHECK(std::get<AudioStartVoiceCommand>(promoted.Value().command->payload).voice == test.second.voice);
+        }
+
         TEST_CASE("Queued dialogue rejects stale media and cancels only the named cue", "[audio][dialogue]") {
             DialogueRig test;
             test.first.interruptible = false;
@@ -157,8 +179,7 @@ namespace Horo::Tests::VoiceRenderFixture {
             CHECK(test.lane.Submit(test.second, registry, test.admission).Value().action == Action::Stale);
         }
 
-        TEST_CASE("Interrupting a rendered line retires pending localized cues at the next block",
-                  "[audio][transport-integration]") {
+        TEST_CASE("Interrupting a rendered line retires pending localized cues at the next block", "[audio][transport-integration]") {
             DialogueRig test;
             using Timing = AudioLocalizedTimingStatus;
             AudioLocalizedVoiceTiming outgoing;

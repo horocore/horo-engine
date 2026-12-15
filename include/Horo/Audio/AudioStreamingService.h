@@ -25,6 +25,7 @@ namespace Horo::Audio {
     /**
      * @brief Package-backed source opened only by a host worker job.
      * @details Open resolves its private state with context.Get<T>() and returns a typed error on mismatch before I/O.
+     * A successful open must return a decoder at frame zero. The worker applies any requested seek after validation.
      * The host retains the object and provider code until shutdown completes; context itself grants no ownership.
      */
     struct AudioStreamPackageSource final {
@@ -301,6 +302,7 @@ namespace Horo::Audio {
          * @param request Same asset and processing format; new duration/codec and buffering are validated independently.
          * @return Candidate identity or typed compatibility/capacity failure. Pump prepares it under ordinary budgets.
          * @details Candidate ports are unavailable until CommitReplacement. Retire cancels an abandoned candidate.
+         * Pump cancels unpublished candidates on predecessor worker failure or cancellation. Retire each candidate explicitly.
          * Old voices retain their old port and payload; voice control owns fade/restart and eventual detached retirement.
          */
         [[nodiscard]] Result<AudioStreamHandle> StageReplacement(AudioStreamHandle previous, AudioStreamPackageSource source,
@@ -393,7 +395,7 @@ namespace Horo::Audio {
         [[nodiscard]] Result<AudioStreamHandle> AdmitWithSource(const AudioStreamRequest &request, AudioStreamPackageSource source);
         /** @brief Charges one prevalidated stream reservation and publishes its slot after allocation. */
         [[nodiscard]] Result<AudioStreamHandle> Reserve(const AudioStreamRequest &request, AudioStreamPackageSource source,
-                                                         std::size_t bytes);
+                                                        std::size_t bytes);
 
         JobSystem &jobs_;
         AudioStreamPackageSource source_;

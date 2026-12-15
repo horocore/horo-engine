@@ -155,8 +155,8 @@ namespace Horo::Editor {
             void Start(const float confidence = 0.9F, const bool reviseDraft = false, const bool revokeOnFinal = false,
                        const std::string_view finalText = "Both blocks", std::promise<void> *const retired = nullptr,
                        RetirementGate *const gate = nullptr) {
-                StartWith(std::make_shared<OrderedSpeechProvider>(confidence, reviseDraft, revokeOnFinal ? &capture : nullptr,
-                                                                  finalText, retired, gate));
+                StartWith(std::make_shared<OrderedSpeechProvider>(confidence, reviseDraft, revokeOnFinal ? &capture : nullptr, finalText,
+                                                                  retired, gate));
             }
         };
 
@@ -268,8 +268,7 @@ namespace Horo::Editor {
             first.front() = 0;
             const auto progressDeadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
             auto live = fixture.worker.ReadProgress();
-            while (live && live->admittedAudio == std::chrono::nanoseconds::zero() &&
-                   std::chrono::steady_clock::now() < progressDeadline) {
+            while (live && live->admittedAudio == std::chrono::nanoseconds::zero() && std::chrono::steady_clock::now() < progressDeadline) {
                 std::this_thread::sleep_for(std::chrono::milliseconds{1});
                 live = fixture.worker.ReadProgress();
             }

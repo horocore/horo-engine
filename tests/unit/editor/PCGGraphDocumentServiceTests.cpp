@@ -1,10 +1,9 @@
-#include "Horo/Editor/PCGGraphDocumentService.h"
-#include "Horo/Editor/DocumentRecoveryService.h"
 #include "Horo/Assets/AssetSourcePublication.h"
-#include "Horo/Editor/SourceFileOpenService.h"
-
-#include "Horo/Foundation/Platform.h"
+#include "Horo/Editor/DocumentRecoveryService.h"
+#include "Horo/Editor/PCGGraphDocumentService.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/SourceFileOpenService.h"
+#include "Horo/Foundation/Platform.h"
 #include "PCGDocumentFileTestSupport.h"
 
 #include <cstddef>

@@ -18,18 +18,29 @@ namespace Horo::Audio::Backend {
             NativeAudioRenderPort port;
             ResourceDisposition resources{ResourceDisposition::Closed};
 
-            AudioBackendKind Kind() const noexcept override { return AudioBackendKind::PipeWire; }
-            ResourceDisposition Resources() const noexcept override { return resources; }
-            bool HasUndrainedRequiredFacts() const noexcept override { return false; }
+            AudioBackendKind Kind() const noexcept override {
+                return AudioBackendKind::PipeWire;
+            }
+
+            ResourceDisposition Resources() const noexcept override {
+                return resources;
+            }
+
+            bool HasUndrainedRequiredFacts() const noexcept override {
+                return false;
+            }
+
             Result<AudioBackendProbe> Probe() override {
                 return Result<AudioBackendProbe>::Failure(MakeError(AudioErrors::OperationUnsupported));
             }
+
             Result<AudioDeviceSnapshot> Enumerate() override {
                 AudioDeviceSnapshot snapshot{.owner = device.owner, .backend = Kind(), .revision = revision};
                 snapshot.defaults.multimedia = device;
                 snapshot.devices.push_back({device, "Test output", AudioDeviceClass::Virtual});
                 return Result<AudioDeviceSnapshot>::Success(std::move(snapshot));
             }
+
             Result<Opened> Open(const Backend::Open &request) override {
                 auto format = NegotiateNativeFloatOutput(request, request.format.preferred, revision, 256);
                 if (format.HasError())
@@ -37,21 +48,27 @@ namespace Horo::Audio::Backend {
                 resources = ResourceDisposition::CallbackDetached;
                 return Result<Opened>::Success({std::move(format).Value(), {.epoch = request.plannedEpoch, .capturedAt = {Domain, 1}}});
             }
+
             Result<void> Start(NativeAudioRenderPort render) override {
                 port = render;
                 resources = ResourceDisposition::Retained;
                 return Result<void>::Success();
             }
+
             NativeRetirementResult Stop(AudioMonotonicTimestamp) override {
                 port = {};
                 resources = ResourceDisposition::CallbackDetached;
                 return NativeRetirementResult::Success(NativeRetirementProgress::Complete);
             }
+
             NativeRetirementResult Close() override {
                 resources = ResourceDisposition::Closed;
                 return NativeRetirementResult::Success(NativeRetirementProgress::Complete);
             }
-            std::size_t DrainEvents(std::span<Event>) noexcept override { return 0; }
+
+            std::size_t DrainEvents(std::span<Event>) noexcept override {
+                return 0;
+            }
 
             /** @brief Invoke the real native interleave adapter between guard samples. */
             void RequestFrames(std::span<float> output, std::uint32_t frames) const {
@@ -124,7 +141,9 @@ namespace Horo::Audio::Backend {
 
         // A short plane cannot contain the advertised 64 stereo frames.
         device.RequestFrames(output.first(127), 64);
-        CHECK(std::ranges::all_of(output.first(127), [](float value) { return value == 0; }));
+        CHECK(std::ranges::all_of(output.first(127), [](float value) {
+            return value == 0;
+        }));
         CHECK(output.back() == -1);
         std::array<Event, 8> events{};
         const auto count = backend->DrainEvents(events);
@@ -134,7 +153,9 @@ namespace Horo::Audio::Backend {
         }) == 1);
         for (int i = 0; i < 5; ++i) {
             device.RequestFrames(output, 64);
-            CHECK(std::ranges::all_of(output, [](float value) { return value == 0; }));
+            CHECK(std::ranges::all_of(output, [](float value) {
+                return value == 0;
+            }));
         }
         CHECK(renders == 1);
         CHECK(samples.front() == 9);
@@ -182,9 +203,15 @@ namespace Horo::Audio::Backend {
 
             MonitorCapture(AudioCaptureDeviceId device, std::uint64_t generation, const AudioDeviceEpoch &epoch)
                 : descriptor{device, generation, Domain, {Rate, MakeAudioSpeakerLayout(AudioSpeakerPreset::Stereo)}, 4, Period, 16384},
-                  buffer(AudioCaptureBuffer::Create(descriptor).Value()),
-                  route{device, generation, epoch, {device.owner, 1, 1}, Domain, 40'000'000, 0.5F,
-                        AudioMonitorIsolation::PrivateListening, AudioEchoReferenceTap::ProgramBeforeMonitor} {
+                  buffer(AudioCaptureBuffer::Create(descriptor).Value()), route{device,
+                                                                                generation,
+                                                                                epoch,
+                                                                                {device.owner, 1, 1},
+                                                                                Domain,
+                                                                                40'000'000,
+                                                                                0.5F,
+                                                                                AudioMonitorIsolation::PrivateListening,
+                                                                                AudioEchoReferenceTap::ProgramBeforeMonitor} {
                 REQUIRE(AdmitAudioCaptureMonitor(route, descriptor, epoch).HasValue());
             }
 
@@ -211,7 +238,9 @@ namespace Horo::Audio::Backend {
                 for (int i = 0; i < 4; ++i) {
                     scratch.fill(1);
                     REQUIRE(ReadAudioMonitorBlock(buffer, route, Time(), block, scratch) == AudioMonitorRead::Expired);
-                    CHECK(std::ranges::all_of(scratch, [](float sample) { return sample == 0; }));
+                    CHECK(std::ranges::all_of(scratch, [](float sample) {
+                        return sample == 0;
+                    }));
                 }
                 CHECK(block.sequence == 0);
             }
@@ -238,7 +267,9 @@ namespace Horo::Audio::Backend {
                     break;
                 const auto expected = 0.125F + capture.input.front() * capture.route.gain;
                 device.port.process(device.port.context, output, Period);
-                if (!std::ranges::all_of(output, [expected](float value) { return value == expected; }))
+                if (!std::ranges::all_of(output, [expected](float value) {
+                    return value == expected;
+                }))
                     break;
             }
             const auto allocated = Tests::AllocationProbe::Count() - before;
@@ -308,7 +339,9 @@ namespace Horo::Audio::Backend {
             device.RequestFrames(output, Period);
             REQUIRE(backend->CommitRendering(epoch).HasValue());
             device.RequestFrames(output, Period);
-            REQUIRE(std::ranges::all_of(output, [](float sample) { return sample == 0.125F; }));
+            REQUIRE(std::ranges::all_of(output, [](float sample) {
+                return sample == 0.125F;
+            }));
             std::optional<AudioStreamHandle> retiring;
             if (cycle <= 3) {
                 if (cycle == 3)
@@ -358,7 +391,9 @@ namespace Horo::Audio::Backend {
                 CHECK(service->Retire(handle).HasError());
                 device.RequestFrames(output, Period);
                 CHECK(mix.last.stopped);
-                CHECK(std::ranges::all_of(output, [](float sample) { return sample == 0.125F; }));
+                CHECK(std::ranges::all_of(output, [](float sample) {
+                    return sample == 0.125F;
+                }));
                 retiring = handle;
             }
             FinishNative<Quiesced>(*backend, Quiesce{epoch}, device);

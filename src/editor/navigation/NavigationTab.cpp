@@ -1,11 +1,11 @@
 #include "NavigationTab.h"
 
 #include "Horo/Application/NavigationBakePublication.h"
+#include "Horo/Editor/EditorGuiContext.h"
 #include "Horo/Editor/EditorIcons.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
-#include "Horo/Editor/EditorGuiContext.h"
 #include "NavigationBakeCancelModal.h"
 
 #include <algorithm>

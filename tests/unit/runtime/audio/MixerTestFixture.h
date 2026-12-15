@@ -11,6 +11,7 @@
 #include <cmath>
 #include <latch>
 #include <limits>
+#include <optional>
 #include <thread>
 
 using namespace Horo;
@@ -137,6 +138,8 @@ namespace Horo::Tests::MixerFixture {
             if (noNode)
                 return Result<MixerDSPStrategy>::Success({{}, operations});
             auto node = std::make_unique<Node>(format, effect, probe_);
+            if (parameterOverride)
+                node->descriptor_.parameters.front() = *parameterOverride;
             if (sidechain)
                 node->descriptor_.inputs.push_back(node->descriptor_.inputs.front());
             node->descriptor_.latencyFrames = latency;
@@ -150,6 +153,7 @@ namespace Horo::Tests::MixerFixture {
             return Result<MixerDSPStrategy>::Success({std::move(node), operations, std::nullopt, migrationKey});
         }
 
+        std::optional<AudioDSPParameterDescriptor> parameterOverride;
         bool sidechain{};
         std::uint32_t latency{};
         std::size_t scratch{64};

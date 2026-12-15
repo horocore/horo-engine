@@ -16,7 +16,7 @@ namespace Horo {
     class DurableFileSystem;
     class JobSystem;
     class WallClock;
-}
+}  // namespace Horo
 
 namespace Horo::Editor {
     class ProjectMutationCoordinator;

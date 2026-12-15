@@ -1857,9 +1857,10 @@ namespace Horo::Tests::OpenXRApplication {
             REQUIRE(setup.display);
             CHECK(setup.display->viewCount == 4);
             CHECK(setup.display->refreshRateState == XR::XRCapabilityState::Unsupported);
-            constexpr std::array quadExtents{
-                Editor::EditorXrDisplayObservation::ViewExtent{1024, 1024}, Editor::EditorXrDisplayObservation::ViewExtent{896, 1024},
-                Editor::EditorXrDisplayObservation::ViewExtent{768, 1024}, Editor::EditorXrDisplayObservation::ViewExtent{640, 1024}};
+            constexpr std::array quadExtents{Editor::EditorXrDisplayObservation::ViewExtent{1024, 1024},
+                                             Editor::EditorXrDisplayObservation::ViewExtent{896, 1024},
+                                             Editor::EditorXrDisplayObservation::ViewExtent{768, 1024},
+                                             Editor::EditorXrDisplayObservation::ViewExtent{640, 1024}};
             CHECK(setup.display->viewExtents == quadExtents);
             REQUIRE(receipt.HasValue());
             CHECK(receipt.Value().Compatibility().profile == XR::XRFeatureProfile::FoveatedInsetProjection);
@@ -2479,7 +2480,9 @@ namespace Horo::Tests::OpenXRApplication {
         if (revokeAtLastCheck)
             permission->denyAtRead = readsBeforeSubmit + 2;
         if (revokeDuringSubmit)
-            fixture.script.frames.onEnd = [permission] { permission->permitted = false; };
+            fixture.script.frames.onEnd = [permission] {
+                permission->permitted = false;
+            };
         fixture.vulkan->native.commandState.state.Complete();
         RequireValue(fixture.play->ProgressRenderTail());
         CHECK(fixture.script.frames.ends == 1);
@@ -4366,8 +4369,7 @@ namespace Horo::Tests::OpenXRApplication {
         REQUIRE(RequireValue(fixture.ClosePlay()));
     }
 
-    TEST_CASE("Installed XR inspection distinguishes hand policy from missing system support",
-              "[xr][application][play][hands][fallback]") {
+    TEST_CASE("Installed XR inspection distinguishes hand policy from missing system support", "[xr][application][play][hands][fallback]") {
         using enum XR::XRProjectFeaturePolicy;
         const bool disabled = GENERATE(false, true);
         ApplicationFixture fixture{true, 5, Unrequested, disabled ? Disabled : OptionalDisable};

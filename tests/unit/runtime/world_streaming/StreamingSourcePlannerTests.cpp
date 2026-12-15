@@ -180,8 +180,9 @@ namespace Horo::WorldStreaming {
             REQUIRE(plan.contributions.size() == 2);
             REQUIRE(plan.cells.front().pinnedFloor == StreamingDesiredResidency::Loaded);
             const auto &world = partition.Binding().owner;
-            const std::array facts{StreamingTravelResidencyFact{
-                {world.partition, world.epoch, plan.cells.front().cell.cell, Id<StreamingGeneration>(1)}, StreamingCellState::Resident}};
+            const std::array facts{
+                StreamingTravelResidencyFact{{world.partition, world.epoch, plan.cells.front().cell.cell, Id<StreamingGeneration>(1)},
+                                             StreamingCellState::Resident}};
             StreamingTravelResidencyEvidence evidence{partition.Binding(), 1, 1'000, facts};
             REQUIRE(planner->PollTravel(first, request.revision, evidence, 1'000, 10).Value() == StreamingTravelReadiness::Ready);
 

@@ -201,6 +201,37 @@ namespace Horo::Audio {
             CHECK(score.resume.seekRequired);
         }
 
+        TEST_CASE("Score replacement cannot erase progress impossible in any former segment", "[audio][music][checkpoint]") {
+            Score score;
+            score.Capture(Policy::AllowSegmentRestart);
+            REQUIRE(score.Restore() == Status::Restored);
+            score.Migrate();
+            SECTION("A new marker cannot replace the greatest possible exclusive end") {
+                score.saved.frame = std::numeric_limits<std::uint32_t>::max();
+            }
+            SECTION("Restart cannot hide overflow even for the shortest possible source loop") {
+                score.saved.loopOrdinal = std::numeric_limits<std::uint64_t>::max() / 2 + 1;
+                score.context.media.marker.reset();
+            }
+            REQUIRE(score.Restore() == Status::InvalidPosition);
+            CHECK(score.resume.progress.frame == 1);
+            CHECK(score.resume.progress.binding.definitionRevision == 12);
+            CHECK(score.resume.seekRequired);
+        }
+
+        TEST_CASE("Score replacement permits a shorter loop at the last valid source cursor", "[audio][music][checkpoint]") {
+            Score score;
+            auto &stem = score.definition.segments.front().stems.front();
+            stem.end = stem.begin + 2;
+            score.Capture(Policy::Exact, std::numeric_limits<std::uint64_t>::max());
+            score.Migrate();
+            stem.end = stem.begin + 1;
+            score.context.media.marker->frame = 0;
+            REQUIRE(score.Restore() == Status::Migrated);
+            CHECK(score.resume.progress.loopOrdinal == score.saved.loopOrdinal);
+            CHECK(score.resume.progress.frame == 0);
+        }
+
         TEST_CASE("Content migration validates the last representable loop on both sides of a marker", "[audio][music][checkpoint]") {
             Score score;
             score.media.marker->frame = 0;

@@ -163,8 +163,7 @@ namespace Horo::Editor {
     [[nodiscard]] Result<SceneFileFingerprint> WriteProjectSceneRecovery(
         const std::filesystem::path &absoluteProjectRoot, const std::filesystem::path &absoluteScenePath,
         const SceneDocumentSnapshot &snapshot, DocumentRevision savedRevision, DocumentStateId savedState,
-        const ProjectMutationCoordinator &mutations, DurableFileSystem &files,
-        const std::optional<SceneApprovalRecoveryReceipt> &approval);
+        const ProjectMutationCoordinator &mutations, DurableFileSystem &files, const std::optional<SceneApprovalRecoveryReceipt> &approval);
 
     /**
      * @brief Inspects and validates a recovery record without restoring or modifying canonical state.

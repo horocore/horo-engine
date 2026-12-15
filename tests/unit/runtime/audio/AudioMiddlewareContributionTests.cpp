@@ -31,15 +31,23 @@ namespace Horo::Audio::Internal {
             std::array<MiddlewareLibrary, 2> binaries{{{Artifact(9), 2, 8, 10, {9}}, {Artifact(8), 5, 8, 10, {8}}}};
             std::array<MiddlewareBankId, 1> root{BankId(1)};
             std::array<MiddlewareBankId, 2> dependencies{BankId(2), BankId(1)};
-            std::array<CookedMiddlewareBank, 3> banks{{
-                {{BankId(1), Role::Initialization, {}, Target, 7, {1}, {11}, 64}, {}},
-                {{BankId(2), Role::StreamedMedia, Locale, Target, 7, {2}, {11}, 64}, root},
-                {{BankId(3), Role::Events, Locale, Target, 7, {3}, {11}, 128}, dependencies}}};
+            std::array<CookedMiddlewareBank, 3> banks{{{{BankId(1), Role::Initialization, {}, Target, 7, {1}, {11}, 64}, {}},
+                                                       {{BankId(2), Role::StreamedMedia, Locale, Target, 7, {2}, {11}, 64}, root},
+                                                       {{BankId(3), Role::Events, Locale, Target, 7, {3}, {11}, 128}, dependencies}}};
             std::array<MiddlewareEventBinding, 2> events{{{Music, 17, Bus, 2, 1, true}, {Rain, 18, Bus, 2, 1, true}}};
             std::array<MiddlewareEventBank, 2> owners{{{Music, BankId(3)}, {Rain, BankId(3)}}};
             std::array<MiddlewareParameterBinding, 2> parameters{{{Music, Parameter, 42, -0.0F, 1.0F}, {Rain, Parameter, 43, false, true}}};
-            MiddlewareContribution source{1001, 22, AudioMiddlewareModel::EventBridge, Target, 17, 5, 1, Artifact(9), Artifact(8),
-                                          {23, 30, {40}, {41}, {42}}, binaries,
+            MiddlewareContribution source{1001,
+                                          22,
+                                          AudioMiddlewareModel::EventBridge,
+                                          Target,
+                                          17,
+                                          5,
+                                          1,
+                                          Artifact(9),
+                                          Artifact(8),
+                                          {23, 30, {40}, {41}, {42}},
+                                          binaries,
                                           {{{}, {}, 0, events, parameters}, Locale, 7, {11}, banks, owners, {}}};
 
             /** @brief Produce one owned record before changing or releasing its source. */
@@ -72,33 +80,56 @@ namespace Horo::Audio::Internal {
         TEST_CASE("Middleware discovery locks every effective recipe, binary and binding field", "[audio][middleware][contribution]") {
             Cook cook;
             const auto locked = cook.Build();
-            SECTION("package version") { ++cook.source.packageVersion; }
-            SECTION("ABI") { ++cook.source.adapterAbi; }
-            SECTION("tool revision") { ++cook.source.cook.version; }
-            SECTION("tool executable") { ++cook.source.cook.executable[31]; }
-            SECTION("source") { ++cook.source.cook.projectInputs[0]; }
-            SECTION("invocation") { ++cook.source.cook.settings[0]; }
+            SECTION("package version") {
+                ++cook.source.packageVersion;
+            }
+            SECTION("ABI") {
+                ++cook.source.adapterAbi;
+            }
+            SECTION("tool revision") {
+                ++cook.source.cook.version;
+            }
+            SECTION("tool executable") {
+                ++cook.source.cook.executable[31];
+            }
+            SECTION("source") {
+                ++cook.source.cook.projectInputs[0];
+            }
+            SECTION("invocation") {
+                ++cook.source.cook.settings[0];
+            }
             SECTION("runtime") {
                 ++cook.source.runtimeVersion;
                 ++cook.binaries[1].version;
             }
-            SECTION("native artifact") { ++cook.binaries[0].content[0]; }
-            SECTION("bank payload") { ++cook.banks[1].identity.content[0]; }
+            SECTION("native artifact") {
+                ++cook.binaries[0].content[0];
+            }
+            SECTION("bank payload") {
+                ++cook.banks[1].identity.content[0];
+            }
             SECTION("SDK target") {
                 ++cook.source.profile.sdkVersion;
                 for (auto &bank : cook.banks)
                     ++bank.identity.profile.sdkVersion;
             }
-            SECTION("event budget") { ++cook.events[0].physical; }
-            SECTION("parameter domain") { cook.parameters[0].maximum = 0.75F; }
-            SECTION("edge") { cook.banks[2].dependencies = cook.root; }
-            SECTION("model") { cook.source.model = AudioMiddlewareModel::BackendReplacement; }
+            SECTION("event budget") {
+                ++cook.events[0].physical;
+            }
+            SECTION("parameter domain") {
+                cook.parameters[0].maximum = 0.75F;
+            }
+            SECTION("edge") {
+                cook.banks[2].dependencies = cook.root;
+            }
+            SECTION("model") {
+                cook.source.model = AudioMiddlewareModel::BackendReplacement;
+            }
             CHECK(cook.Build().fingerprint != locked.fingerprint);
             CHECK(CheckMiddlewareContribution(locked, cook.source) == Status::Incompatible);
         }
 
-        TEST_CASE("Incomplete middleware inputs cannot overwrite a previously compiled contribution",
-                  "[audio][middleware][contribution]") {
+        TEST_CASE("Incomplete middleware inputs cannot overwrite a previously compiled contribution", "[audio][middleware][contribution]") {
             Cook cook;
             const auto locked = cook.Build();
             auto output = locked;
@@ -111,11 +142,21 @@ namespace Horo::Audio::Internal {
                 cook.source.cook.settings = {};
                 expected = Status::InvalidProvenance;
             }
-            SECTION("missing runtime") { cook.source.libraries = std::span{cook.binaries}.first(1); }
-            SECTION("duplicate adapter") { cook.binaries[1] = cook.binaries[0]; }
-            SECTION("wrong platform") { ++cook.binaries[1].platform; }
-            SECTION("wrong architecture") { ++cook.binaries[1].architecture; }
-            SECTION("runtime version") { ++cook.source.runtimeVersion; }
+            SECTION("missing runtime") {
+                cook.source.libraries = std::span{cook.binaries}.first(1);
+            }
+            SECTION("duplicate adapter") {
+                cook.binaries[1] = cook.binaries[0];
+            }
+            SECTION("wrong platform") {
+                ++cook.binaries[1].platform;
+            }
+            SECTION("wrong architecture") {
+                ++cook.binaries[1].architecture;
+            }
+            SECTION("runtime version") {
+                ++cook.source.runtimeVersion;
+            }
             SECTION("bank format") {
                 ++cook.banks[1].identity.profile.bankFormat;
                 expected = Status::InvalidCatalog;
@@ -139,12 +180,19 @@ namespace Horo::Audio::Internal {
         /** @brief Count adapter calls to distinguish inert package inspection from runtime activation. */
         struct Adapter final : MiddlewareBankAdapter {
             mutable unsigned checks{};
+
             bool Ready(const MiddlewareBridgeConfig &) const noexcept override {
                 ++checks;
                 return true;
             }
-            bool Quiescent(std::uint64_t) const noexcept override { return true; }
-            bool Submit(const MiddlewareDispatch &) noexcept override { return false; }
+
+            bool Quiescent(std::uint64_t) const noexcept override {
+                return true;
+            }
+
+            bool Submit(const MiddlewareDispatch &) noexcept override {
+                return false;
+            }
         };
 
         TEST_CASE("Runtime checks the package lock before touching the adapter or publishing bank leases",

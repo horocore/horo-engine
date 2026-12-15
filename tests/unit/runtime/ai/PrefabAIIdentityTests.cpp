@@ -56,11 +56,13 @@ namespace Horo::AI {
             void TrackReducedAgents(std::span<const AiReducedAgent> rows) {
                 auto population = AiReducedPopulation::Create({rows.size(), 1, 10}, rows);
                 REQUIRE(population.HasValue());
-                auto reduced = resident.runtime.MakeReducedPopulationStructuralParticipant(
-                    std::array{resident.fixtures.front().descriptor}, std::make_shared<AiReducedPopulation>(std::move(population).Value()),
-                    [](const Runtime::RuntimeSceneView &, Runtime::EntityRef) {
-                        return Result<Math::WorldCoordinate64>::Success(Math::WorldCoordinate64{});
-                    });
+                auto reduced =
+                    resident.runtime.MakeReducedPopulationStructuralParticipant(std::array{resident.fixtures.front().descriptor},
+                                                                                std::make_shared<AiReducedPopulation>(
+                                                                                    std::move(population).Value()),
+                                                                                [](const Runtime::RuntimeSceneView &, Runtime::EntityRef) {
+                    return Result<Math::WorldCoordinate64>::Success(Math::WorldCoordinate64{});
+                });
                 REQUIRE(reduced.HasValue());
                 participant = std::move(reduced).Value();
             }

@@ -21,18 +21,18 @@ namespace Horo::Audio::MixerDetail {
 
         /** @brief ITU-R BS.1770 Annex 1 K-weighting at exactly 48 kHz. */
         double Weighted(const double sample, BusMeter::Channel &channel) noexcept {
-            const double shelf = Filter(sample, channel.shelf, {1.53512485958697, -2.69169618940638, 1.19839281085285,
-                                                                 -1.69065929318241, 0.73248077421585});
+            const double shelf =
+                Filter(sample, channel.shelf, {1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585});
             return Filter(shelf, channel.highPass, {1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621});
         }
 
         /** @brief Annex 2 four-phase peak estimate. The two remaining phases mirror the first two. */
         double Interpolate(const double sample, std::array<double, 12> &history) noexcept {
             constexpr std::array<std::array<double, 12>, 2> phases{{
-                {0.001708984375, -0.010986328125, 0.0196533203125, -0.033203125, 0.0594482421875, -0.1373291015625,
-                 0.97216796875, 0.1748046875, -0.067626953125, 0.0361328125, -0.0196533203125, 0.009765625},
-                {-0.0291748046875, 0.029296875, -0.0517578125, 0.089111328125, -0.16650390625, 0.465087890625,
-                 0.77978515625, -0.2003173828125, 0.1015625, -0.0582275390625, 0.0330810546875, -0.0189208984375},
+                {0.001708984375, -0.010986328125, 0.0196533203125, -0.033203125, 0.0594482421875, -0.1373291015625, 0.97216796875,
+                 0.1748046875, -0.067626953125, 0.0361328125, -0.0196533203125, 0.009765625},
+                {-0.0291748046875, 0.029296875, -0.0517578125, 0.089111328125, -0.16650390625, 0.465087890625, 0.77978515625,
+                 -0.2003173828125, 0.1015625, -0.0582275390625, 0.0330810546875, -0.0189208984375},
             }};
             std::move(history.begin() + 1, history.end(), history.begin());
             history.back() = sample;
@@ -84,9 +84,13 @@ namespace Horo::Audio::MixerDetail {
             if (meter.peak != 0.0)
                 meter.lastSignalWindow = meter.frames / WindowFrames;
             meter.energies[(meter.frames / WindowFrames - 1) % meter.energies.size()] = meter.weighted;
-            meter.completed = MixerMeterReading{tap, meter.frames, meter.peak,
-                                                 std::sqrt(meter.sumSquares / static_cast<double>(WindowFrames * channels)),
-                                                 meter.truePeak, Loudness(meter, 4), Loudness(meter, 30)};
+            meter.completed = MixerMeterReading{tap,
+                                                meter.frames,
+                                                meter.peak,
+                                                std::sqrt(meter.sumSquares / static_cast<double>(WindowFrames * channels)),
+                                                meter.truePeak,
+                                                Loudness(meter, 4),
+                                                Loudness(meter, 30)};
             meter.peak = meter.truePeak = meter.sumSquares = meter.weighted = 0.0;
         }
     }

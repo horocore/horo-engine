@@ -69,7 +69,7 @@ namespace Horo::Audio {
                 }
             }
             const std::array<std::span<const std::byte>, 2> fragments{std::as_bytes(header.first(CountOffset)),
-                                                                     std::as_bytes(std::span(key))};
+                                                                      std::as_bytes(std::span(key))};
             return ComputeSha256Fragments(fragments);
         }
 
@@ -123,8 +123,8 @@ namespace Horo::Audio {
         }
 
         /** @brief Check the material generation even for a potential cache hit. */
-        bool Build(const AudioAcousticRegion &region, const AudioAcousticMaterialTable &materials,
-                   const AudioAcousticBakeProfile &profile, const Bytes previous, AudioAcousticBake &bake, const Output record) {
+        bool Build(const AudioAcousticRegion &region, const AudioAcousticMaterialTable &materials, const AudioAcousticBakeProfile &profile,
+                   const Bytes previous, AudioAcousticBake &bake, const Output record) {
             Faces faces{};
             for (std::size_t i = 0; i < faces.size(); ++i) {
                 const auto contribution = materials.Lookup(region.faces[i]);
@@ -167,8 +167,8 @@ namespace Horo::Audio {
 
     /** @copydoc BakeAudioAcoustics */
     Result<AudioAcousticBake> BakeAudioAcoustics(const AudioAcousticBakeProfile &profile,
-                                                const std::span<const AudioAcousticRegion> regions,
-                                                const AudioAcousticMaterialTable &materials, const AudioAcousticBake *previous) {
+                                                 const std::span<const AudioAcousticRegion> regions,
+                                                 const AudioAcousticMaterialTable &materials, const AudioAcousticBake *previous) {
         using ResultType = Result<AudioAcousticBake>;
         if (!profile.provider.IsValid() || !profile.providerVersion || !profile.platformProfile || !profile.speedMillimetresPerSecond ||
             profile.reflectionScale > AudioAcousticUnity || !profile.maximumRegions || profile.maximumRegions > MaximumAudioAcousticRegions)
@@ -212,8 +212,8 @@ namespace Horo::Audio {
             Get<std::uint32_t>(bytes, FormatOffset) != expected.formatVersion ||
             Get<std::uint64_t>(bytes, ProviderOffset) != expected.provider.Value() ||
             Get<std::uint32_t>(bytes, VersionOffset) != expected.providerVersion ||
-            Get<std::uint64_t>(bytes, PlatformOffset) != expected.platformProfile ||
-            !Get<std::uint32_t>(bytes, SpeedOffset) || scale > AudioAcousticUnity || ComputeSha256(std::as_bytes(bytes)) != expected.digest)
+            Get<std::uint64_t>(bytes, PlatformOffset) != expected.platformProfile || !Get<std::uint32_t>(bytes, SpeedOffset) ||
+            scale > AudioAcousticUnity || ComputeSha256(std::as_bytes(bytes)) != expected.digest)
             return false;
         std::uint64_t previous{};
         for (std::size_t i = 0; i < count; ++i) {
@@ -228,7 +228,7 @@ namespace Horo::Audio {
 
     /** @copydoc ReadAudioAcousticProbe */
     std::optional<AudioAcousticProbe> ReadAudioAcousticProbe(const Bytes bytes, const AudioAcousticBakeIdentity &expected,
-                                                            const AudioAcousticRegionId region) {
+                                                             const AudioAcousticRegionId region) {
         if (!region.IsValid() || !ValidateAudioAcousticBake(bytes, expected))
             return std::nullopt;
         const auto record = Find(bytes, region);

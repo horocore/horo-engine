@@ -59,7 +59,7 @@ namespace Horo::Audio {
         for (std::size_t index = 0; index < m_LineCount; ++index) {
             const auto length = (format.sampleRate * DelayTenthsOfMillisecond[index] + 5'000) / 10'000;
             m_Delays[index] = {.offset = m_ChannelStride, .length = length};
-            m_ChannelStride += length + 1; // One damping history value follows each ring.
+            m_ChannelStride += length + 1;  // One damping history value follows each ring.
         }
         m_Descriptor.memory.stateBytes = format.layout.orderedChannels.size() * m_ChannelStride * sizeof(double);
         m_Descriptor.tailFrames = MaximumDecaySeconds * format.sampleRate + m_Delays[m_LineCount - 1].length;

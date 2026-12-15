@@ -5,6 +5,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 #include <optional>
 #include <string_view>
@@ -266,8 +267,7 @@ namespace Horo::Runtime::Ui {
             const auto &snapshot = publication.Value();
             constexpr UiWorldCanvasProjection smallPlane{{}, {0.015625F, 0, 0}, {0, -0.015625F, 0}};
             const auto small = Presented(layout.Descriptor().canvas, layout.Descriptor().interaction, 1, smallPlane);
-            const UiWorldRayQuery query{
-                View(), layout.Descriptor().canvas, {{0.00390625F, -0.00390625F, 0.1F}, {0, 0, -1}, 0, 1}};
+            const UiWorldRayQuery query{View(), layout.Descriptor().canvas, {{0.00390625F, -0.00390625F, 0.1F}, {0, 0, -1}, 0, 1}};
             const auto hit = snapshot.HitTestWorld(query, small);
             REQUIRE(hit.HasValue());
             REQUIRE(hit.Value());
@@ -276,8 +276,7 @@ namespace Horo::Runtime::Ui {
 
             constexpr UiWorldCanvasProjection largePlane{{}, {4, 0, 0}, {0, -4, 0}};
             const auto large = Presented(layout.Descriptor().canvas, layout.Descriptor().interaction, 1, largePlane);
-            const UiWorldRayQuery grazing{
-                View(), layout.Descriptor().canvas, {{0, -1, 0.0000005F}, {1, 0, -0.0000005F}, 0, 2}};
+            const UiWorldRayQuery grazing{View(), layout.Descriptor().canvas, {{0, -1, 0.0000005F}, {1, 0, -0.0000005F}, 0, 2}};
             const auto miss = snapshot.HitTestWorld(grazing, large);
             REQUIRE(miss.HasValue());
             CHECK_FALSE(miss.Value());
@@ -286,8 +285,14 @@ namespace Horo::Runtime::Ui {
         TEST_CASE_METHOD(HitTestFixture, "World rays retain both logical coordinates on a skewed panel", "[runtime_ui][hit_test][world]") {
             auto store = HitStore(UiRenderMode::WorldSpace);
             const auto snapshot = std::move(store.Publish(layout, projection)).Value();
-            constexpr float height = 3.0F / 8192.0F;
-            constexpr UiWorldCanvasProjection plane{{}, {1, 0, 0}, {1, -height, 0}};
+            const float height = GENERATE(3.0F / 8192.0F, 1.0F / 8192.0F, 0.0F);
+            CAPTURE(height);
+            const UiWorldCanvasProjection plane{{}, {1, 0, 0}, {1, -height, 0}};
+            if (height == 0) {
+                CHECK_FALSE(plane.IsValid());
+                return;
+            }
+            REQUIRE(plane.IsValid());
             const auto canvas = layout.Descriptor().canvas;
             const auto presented = Presented(canvas, layout.Descriptor().interaction, 1, plane);
             const UiWorldRayQuery query{View(), canvas, {{0.5F, -height / 4, 1}, {0, 0, -1}, 0, 2}};

@@ -24,11 +24,14 @@ namespace Horo::Runtime::Ui {
             return {owner, Stable<UiElementId>(4), UiFocusRecoveryPolicy::AncestorThenDefaultThenFirst, 8, 4, 4};
         }
 
-        UiFocusGraph Focus(const UiElementTree &tree, const std::uint32_t layer = 3,
-                           const std::optional<UiFocusPlayerId> player = {}) {
+        UiFocusGraph Focus(const UiElementTree &tree, const std::uint32_t layer = 3, const std::optional<UiFocusPlayerId> player = {}) {
             const auto semantic = Descriptor(tree);
-            const UiFocusOwnerContext owner{semantic.instance,         semantic.canvas,       semantic.document,
-                                            semantic.documentRevision, semantic.treeRevision, semantic.interactionRevision,
+            const UiFocusOwnerContext owner{semantic.instance,
+                                            semantic.canvas,
+                                            semantic.document,
+                                            semantic.documentRevision,
+                                            semantic.treeRevision,
+                                            semantic.interactionRevision,
                                             {player, {Owner(), layer, 1}}};
             const auto nodes = FocusNodes(tree, {1, 5, 4, 3, 2});
             auto graph = UiFocusGraph::Create(GraphDescriptor(owner), nodes);
@@ -137,9 +140,17 @@ namespace Horo::Runtime::Ui {
             const auto source = Descriptor(tree);
             const auto snapshot = first.Extract(tree, source, fixture.View(), graph).Value();
             const auto target = snapshot.Find(Stable<UiElementId>(3)).Value();
-            UiAccessibilityActionRequest request{source.instance, source.canvas, source.document, source.documentRevision,
-                                                 source.treeRevision, source.interactionRevision, source.semanticRevision,
-                                                 target, Action(1), {}, graph.Owner().scope};
+            UiAccessibilityActionRequest request{source.instance,
+                                                 source.canvas,
+                                                 source.document,
+                                                 source.documentRevision,
+                                                 source.treeRevision,
+                                                 source.interactionRevision,
+                                                 source.semanticRevision,
+                                                 target,
+                                                 Action(1),
+                                                 {},
+                                                 graph.Owner().scope};
             const auto before = accessibilityAllocations.load();
             const auto accepted = ValidateUiAccessibilityActionRequest(snapshot, request);
             const auto after = accessibilityAllocations.load();
@@ -182,9 +193,17 @@ namespace Horo::Runtime::Ui {
             const auto opened = graph.PushModal(modal).Value();
             const auto first = MakeExtractor(tree).Extract(tree, source, fixture.View(), graph).Value();
             const auto target = first.Find(Stable<UiElementId>(4)).Value();
-            UiAccessibilityActionRequest request{source.instance, source.canvas, source.document, source.documentRevision,
-                                                 source.treeRevision, source.interactionRevision, source.semanticRevision,
-                                                 target, Action(4), {}, graph.Owner().scope};
+            UiAccessibilityActionRequest request{source.instance,
+                                                 source.canvas,
+                                                 source.document,
+                                                 source.documentRevision,
+                                                 source.treeRevision,
+                                                 source.interactionRevision,
+                                                 source.semanticRevision,
+                                                 target,
+                                                 Action(4),
+                                                 {},
+                                                 graph.Owner().scope};
             RequireError(ValidateUiAccessibilityActionRequest(first, request), UiErrors::AccessibilityActionStale);
             request.activeModal = first.FocusState()->activeModal;
             REQUIRE(ValidateUiAccessibilityActionRequest(first, request).HasValue());
@@ -240,9 +259,16 @@ namespace Horo::Runtime::Ui {
                                            : extractor.Extract(tree, source, {fixture.nodes, root}).Value();
             const auto slider = snapshot.Find(Stable<UiElementId>(3)).Value();
             REQUIRE(snapshot.Get(slider).Value().exposure == UiAccessibilityExposure::Covered);
-            UiAccessibilityActionRequest request{source.instance, source.canvas, source.document, source.documentRevision,
-                                                 source.treeRevision, source.interactionRevision, source.semanticRevision,
-                                                 slider, Action(1), {}};
+            UiAccessibilityActionRequest request{source.instance,
+                                                 source.canvas,
+                                                 source.document,
+                                                 source.documentRevision,
+                                                 source.treeRevision,
+                                                 source.interactionRevision,
+                                                 source.semanticRevision,
+                                                 slider,
+                                                 Action(1),
+                                                 {}};
             if (const auto *state = snapshot.FocusState()) {
                 request.audience = state->owner.scope;
                 request.activeModal = state->activeModal;

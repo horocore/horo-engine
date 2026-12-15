@@ -5,7 +5,7 @@
 namespace Horo::AI {
     class EnvironmentQueryAsset;
     class QuerySchemaRegistry;
-}
+}  // namespace Horo::AI
 
 namespace Horo::Gameplay {
     struct BehaviorField;
@@ -14,7 +14,7 @@ namespace Horo::Gameplay {
 namespace Horo::Audio {
     class AudioFrontend;
     struct AudioFrontendSnapshot;
-}
+}  // namespace Horo::Audio
 
 namespace Horo::Editor {
     class ActivityBarLayout;
@@ -36,14 +36,14 @@ namespace Horo::Editor {
     struct WorldBrowserSnapshot;
     struct StateMachineEditRequest;
     struct TaskDecisionCreationRequest;
-}
+}  // namespace Horo::Editor
 
 namespace Horo::Runtime {
     class PrimitiveCatalog;
     struct PrimitiveDescriptor;
     struct RigidBodyComponent;
     struct UiCanvasComponent;
-}
+}  // namespace Horo::Runtime
 
 namespace Horo::WorldStreaming {
     struct WorldLayerDescriptor;
@@ -78,8 +78,7 @@ namespace {
     static_assert(std::is_same_v<decltype(FrameCommand::lightPayload), std::optional<Horo::Runtime::LightComponent>>);
     static_assert(
         std::is_same_v<decltype(FrameCommand::triggerVolumePayload), std::shared_ptr<const Horo::Runtime::TriggerVolumeComponent>>);
-    static_assert(
-        std::is_same_v<decltype(FrameCommand::audioSourcePayload), std::shared_ptr<const Horo::Runtime::AudioSourceComponent>>);
+    static_assert(std::is_same_v<decltype(FrameCommand::audioSourcePayload), std::shared_ptr<const Horo::Runtime::AudioSourceComponent>>);
     static_assert(
         std::is_same_v<decltype(FrameCommand::audioListenerPayload), std::shared_ptr<const Horo::Runtime::AudioListenerComponent>>);
     static_assert(std::is_same_v<decltype(FrameCommand::behaviorPayload), std::shared_ptr<const Horo::Gameplay::BehaviorComponent>>);
@@ -87,8 +86,8 @@ namespace {
     static_assert(std::is_same_v<decltype(FrameCommand::colliderPayload), std::shared_ptr<const Horo::Editor::ColliderViewportRequest>>);
     static_assert(
         std::is_same_v<decltype(FrameCommand::characterPayload), std::shared_ptr<const Horo::Runtime::CharacterControllerComponent>>);
-    static_assert(
-        std::is_same_v<decltype(FrameCommand::playDecisionDebugCommand), std::shared_ptr<const Horo::Editor::EditorPlayDecisionDebugCommand>>);
+    static_assert(std::is_same_v<decltype(FrameCommand::playDecisionDebugCommand),
+                                 std::shared_ptr<const Horo::Editor::EditorPlayDecisionDebugCommand>>);
     static_assert(!CompleteType<Horo::AI::EnvironmentQueryAsset>);
     static_assert(!CompleteType<Horo::AI::QuerySchemaRegistry>);
     static_assert(!CompleteType<Horo::Editor::ActivityBarLayout>);

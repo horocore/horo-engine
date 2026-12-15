@@ -41,9 +41,9 @@ namespace Horo::VirtualTexture {
          * @param cancellation Stop signal checked between copy blocks.
          * @return Immutable cook input or a typed rejection before publication.
          */
-        [[nodiscard]] static Result<Lease> Capture(const ImportRequest &source, const TextureReference &reference,
-                                                   TextureTier admitted, const TargetProfile &profile,
-                                                   const TextureCookRevision &revision, const CancellationToken &cancellation = {});
+        [[nodiscard]] static Result<Lease> Capture(const ImportRequest &source, const TextureReference &reference, TextureTier admitted,
+                                                   const TargetProfile &profile, const TextureCookRevision &revision,
+                                                   const CancellationToken &cancellation = {});
 
         /**
          * @brief Applies one source edit to a private copy. Changed material or import settings require recapture.
@@ -57,7 +57,9 @@ namespace Horo::VirtualTexture {
                                                   TextureRegionUpdate region, const CancellationToken &cancellation = {}) const;
 
         /** @brief Returns detached evidence for the host's final freshness check. */
-        [[nodiscard]] TextureCookRevision Revision() const noexcept { return revision_; }
+        [[nodiscard]] TextureCookRevision Revision() const noexcept {
+            return revision_;
+        }
 
         /**
          * @brief Cooks the full pyramid, including mip and border dependencies of any edited texels.
@@ -69,11 +71,12 @@ namespace Horo::VirtualTexture {
          * @return Unpublished generation. Recheck operation and profile at the host commit point.
          */
         [[nodiscard]] Result<PageGenerationLease> Cook(const TextureCookRevision &current, const TargetProfile &profile,
-                                                        const PageCookOptions &options, const Assets::AssetCookCache &cache,
-                                                        const CancellationToken &cancellation = {}) const;
+                                                       const PageCookOptions &options, const Assets::AssetCookCache &cache,
+                                                       const CancellationToken &cancellation = {}) const;
 
     private:
         TextureCookInput(ImportPlan image, TextureCookRevision revision) : image_(std::move(image)), revision_(revision) {}
+
         ImportPlan image_;
         TextureCookRevision revision_;
         std::vector<std::byte> pixels_;

@@ -62,8 +62,8 @@ namespace Horo::Input {
 
         bool IsControlSupported(const InputBinding &binding) noexcept {
             // Profile storage writes every control field, including the inactive ones after a rebind.
-            if (binding.key >= Key::Count || binding.pointerButton >= PointerButton::Count || binding.gamepadButton >= GamepadButton::Count ||
-                binding.gamepadAxis >= GamepadAxis::Count || binding.rawControl >= 256)
+            if (binding.key >= Key::Count || binding.pointerButton >= PointerButton::Count ||
+                binding.gamepadButton >= GamepadButton::Count || binding.gamepadAxis >= GamepadAxis::Count || binding.rawControl >= 256)
                 return false;
             using enum BindingControlKind;
             switch (binding.kind) {
@@ -461,8 +461,8 @@ namespace Horo::Input {
                     continue;
                 const bool consumed = std::ranges::any_of(bindings.first(index), [&](const InputBinding &earlier) {
                     return earlier.kind == binding.kind && earlier.requiredModifiers == binding.requiredModifiers &&
-                           earlier.accessibility.stickyModifiers == binding.accessibility.stickyModifiers &&
-                           HasValidChordSize(earlier) && ContainsChord(binding, earlier);
+                           earlier.accessibility.stickyModifiers == binding.accessibility.stickyModifiers && HasValidChordSize(earlier) &&
+                           ContainsChord(binding, earlier);
                 });
                 if (!consumed)
                     return true;
@@ -2024,8 +2024,8 @@ namespace Horo::Input {
     }
 
     /** @copydoc GameplayInputFrameBuilder::PendingActivation::Include */
-    void GameplayInputFrameBuilder::PendingActivation::Include(const InputRouter::ActivationEdges &edges,
-                                                               const bool pointerContinuous, const bool allowRepeat) noexcept {
+    void GameplayInputFrameBuilder::PendingActivation::Include(const InputRouter::ActivationEdges &edges, const bool pointerContinuous,
+                                                               const bool allowRepeat) noexcept {
         physical = physical || edges.pressed || (allowRepeat && edges.repeated);
         pointer = (pointerContinuous && pointer) || edges.pointerPressed || (allowRepeat && edges.pointerRepeated);
         collected = (collected & edges.present) | edges.activated;
@@ -2064,8 +2064,16 @@ namespace Horo::Input {
 
     /** @copydoc GameplayInputFrameBuilder::Consume */
     GameplayInputFrame GameplayInputFrameBuilder::Consume(const SimulationTick tick) noexcept {
-        return GameplayInputFrame{tick, moveX_, moveY_, lookX_, lookY_, pendingJump_.Consume(), pendingInteract_.Consume(),
-                                  moveDown_, pendingMove_.Consume(), std::exchange(pendingMoveReleased_, false)};
+        return GameplayInputFrame{tick,
+                                  moveX_,
+                                  moveY_,
+                                  lookX_,
+                                  lookY_,
+                                  pendingJump_.Consume(),
+                                  pendingInteract_.Consume(),
+                                  moveDown_,
+                                  pendingMove_.Consume(),
+                                  std::exchange(pendingMoveReleased_, false)};
     }
 
     /** @copydoc GameplayInputFrameBuilder::Reset */

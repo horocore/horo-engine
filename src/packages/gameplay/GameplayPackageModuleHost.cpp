@@ -155,8 +155,9 @@ namespace Horo::Packages {
         }
 
         /** @brief Stages and verifies an immutable artifact under the host's private owner-only root. */
-        Result<StagedGameplayArtifact> StageGameplayArtifact(GameplayRoleState &state, const GameplayPackageHostConfiguration &configuration,
-                                                            const CancellationToken &cancellation) {
+        Result<StagedGameplayArtifact> StageGameplayArtifact(GameplayRoleState &state,
+                                                             const GameplayPackageHostConfiguration &configuration,
+                                                             const CancellationToken &cancellation) {
             using Output = Result<StagedGameplayArtifact>;
             auto root = Detail::CreatePrivatePackageRoot(configuration.temporaryRoot, PackageLifecycleErrors::StorageFailed);
             if (root.HasError())
@@ -293,7 +294,8 @@ namespace Horo::Packages {
                 state->failure = artifact.ErrorValue();
             else if (cancellation.IsCancellationRequested())
                 state->failure = MakeError(PackageLifecycleErrors::Cancelled);
-            else if (auto activated = LoadGameplayOwner(*state, *binding, artifact.Value(), *impl_->configuration.artifactGate, cancellation);
+            else if (auto activated =
+                         LoadGameplayOwner(*state, *binding, artifact.Value(), *impl_->configuration.artifactGate, cancellation);
                      activated.HasError())
                 state->failure = activated.ErrorValue();
         } catch (...) {  // NOSONAR(cpp:S2738) Native module boundary contains arbitrary plugin exceptions and preserves rollback ownership.

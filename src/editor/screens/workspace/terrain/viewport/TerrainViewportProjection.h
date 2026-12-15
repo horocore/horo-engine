@@ -28,6 +28,6 @@ namespace Horo::Editor {
      * @return Top-left-origin normalized viewport coordinates or no value for an invalid or depth-clipped projection.
      */
     [[nodiscard]] std::optional<Math::Vec2> ProjectTerrainPreview(const EditorViewportCamera &camera,
-                                                                 const Math::Transform &datasetToViewport, Math::Vec3 point,
-                                                                 float aspect, Math::ClipDepthRange depth);
+                                                                  const Math::Transform &datasetToViewport, Math::Vec3 point, float aspect,
+                                                                  Math::ClipDepthRange depth);
 }  // namespace Horo::Editor

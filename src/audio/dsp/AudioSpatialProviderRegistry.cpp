@@ -90,7 +90,7 @@ namespace Horo::Audio {
 
     /** @copydoc PreparedSpatialVoice::ProcessHrtf */
     HrtfResult PreparedSpatialVoice::ProcessHrtf(const AudioPlanarBlockView &input, AudioPlanarBlockView &output,
-                                                const HrtfDirection direction) noexcept {
+                                                 const HrtfDirection direction) noexcept {
         auto *hrtf = std::get_if<HrtfVoice>(&processor_);
         if (!hrtf || !Active(snapshot_))
             return {};
@@ -138,13 +138,15 @@ namespace Horo::Audio {
             const auto &descriptor = plan.Value().Descriptor();
             snapshot->selected = descriptor.selected;
             snapshot->fallback = descriptor.fallback ? reason : SpatialFallbackReason::None;
+            // Stereo selection is final for this generation. Its voices and acoustic jobs never need the offered HRTF bank.
+            snapshot->registration.bank.reset();
         }
         return Result<PreparedSpatialVoice>::Success(PreparedSpatialVoice{snapshot, std::move(renderer).Value()});
     }
 
     /** @copydoc AudioSpatialProviderRegistry::Register */
     Result<PreparedSpatialVoice> AudioSpatialProviderRegistry::Register(const AudioSpatialRegistration &registration,
-                                                                      const AudioSpatialProfile &profile) {
+                                                                        const AudioSpatialProfile &profile) {
         if (registration.generation <= lastGeneration_ || !MatchesAudioDeviceEpoch(epoch_, registration.epoch))
             return Result<PreparedSpatialVoice>::Failure(MakeError(AudioErrors::HandleStale));
         if (current_ && (!current_->available.load(std::memory_order_acquire) || current_.use_count() != 1))

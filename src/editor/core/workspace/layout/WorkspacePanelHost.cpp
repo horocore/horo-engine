@@ -73,8 +73,7 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc WorkspacePanelHost::WorkspacePanelHost() */
-    WorkspacePanelHost::WorkspacePanelHost()
-        : m_ownedPresentation(std::in_place), m_presentation(*m_ownedPresentation) {}
+    WorkspacePanelHost::WorkspacePanelHost() : m_ownedPresentation(std::in_place), m_presentation(*m_ownedPresentation) {}
 
     /** @copydoc WorkspacePanelHost::WorkspacePanelHost(WorkspacePanelPresentation &, DocumentIdentityRegistry &) */
     WorkspacePanelHost::WorkspacePanelHost(WorkspacePanelPresentation &presentation, DocumentIdentityRegistry &registry) noexcept

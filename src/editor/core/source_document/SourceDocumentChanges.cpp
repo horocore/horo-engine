@@ -473,8 +473,7 @@ namespace Horo::Editor {
 
     /** @copydoc SourceDocumentService::Storage::StageBatchUndo */
     Result<SourceDocumentService::Storage::StagedBatchUndo> SourceDocumentService::Storage::StageBatchUndo(
-        const SourceBatchItem &item, const CancellationToken cancellation, const std::size_t reservedBytes,
-        const bool allowSavedEdit) {
+        const SourceBatchItem &item, const CancellationToken cancellation, const std::size_t reservedBytes, const bool allowSavedEdit) {
         auto *record = FindCurrent(item.snapshot);
         if (!record && allowSavedEdit && item.snapshot.IsCurrentInPlaceSave()) {
             auto *saved = Find(item.snapshot.Identity().instance);

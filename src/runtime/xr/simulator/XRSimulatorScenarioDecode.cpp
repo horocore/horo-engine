@@ -1,5 +1,4 @@
 #include "Horo/XR/XRSimulatorScenario.h"
-
 #include "XRSimulatorCodecInternal.h"
 
 #include <algorithm>

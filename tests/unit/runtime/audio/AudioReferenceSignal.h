@@ -52,6 +52,7 @@ namespace Horo::Tests::AudioReference {
         double peak;
         double rms;
     };
+
     inline constexpr Tolerance Exact{0.0, 0.0};
 
     /** @brief Measured absolute errors and worst sample offset for failure diagnostics. */

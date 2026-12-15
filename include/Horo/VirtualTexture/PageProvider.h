@@ -23,18 +23,26 @@ namespace Horo::VirtualTexture {
     public:
         /** @brief An empty identity never authorizes a read. */
         PageGenerationId() = default;
+
         /** @brief Returns the persistent texture identity. */
-        [[nodiscard]] Assets::AssetId Asset() const noexcept { return asset_; }
+        [[nodiscard]] Assets::AssetId Asset() const noexcept {
+            return asset_;
+        }
+
         /** @brief Returns the content identity, reusable across provider lifetimes. */
-        [[nodiscard]] Sha256Digest Manifest() const noexcept { return manifest_; }
+        [[nodiscard]] Sha256Digest Manifest() const noexcept {
+            return manifest_;
+        }
+
         /** @brief Includes the original ownership identity even after its last page lease expires. */
         [[nodiscard]] bool operator==(const PageGenerationId &other) const noexcept {
-            return asset_ == other.asset_ && manifest_ == other.manifest_ &&
-                   !owner_.owner_before(other.owner_) && !other.owner_.owner_before(owner_);
+            return asset_ == other.asset_ && manifest_ == other.manifest_ && !owner_.owner_before(other.owner_) &&
+                   !other.owner_.owner_before(owner_);
         }
 
     private:
         friend class PageProvider;
+
         PageGenerationId(Assets::AssetId asset, Sha256Digest manifest, const std::shared_ptr<const void> &owner) noexcept
             : asset_(asset), manifest_(manifest), owner_(owner) {}
 
@@ -81,7 +89,7 @@ namespace Horo::VirtualTexture {
         Sha256Digest generation; /**< Complete manifest envelope digest from the publication. */
         Sha256Digest dependencyFingerprint;
         TargetProfile profile;
-        Assets::AssetCookLimits limits; /**< Maximum individual envelope bytes and total asset count. */
+        Assets::AssetCookLimits limits;       /**< Maximum individual envelope bytes and total asset count. */
         std::size_t maximumGenerationBytes{}; /**< Combined root and pack envelope budget. */
     };
 
@@ -148,7 +156,9 @@ namespace Horo::VirtualTexture {
     private:
         friend class PageProvider;
         struct Operation;
+
         explicit PageReadJob(std::shared_ptr<Operation> operation) noexcept : operation_(std::move(operation)) {}
+
         std::shared_ptr<Operation> operation_;
     };
 
@@ -164,9 +174,9 @@ namespace Horo::VirtualTexture {
          * @return A provider retaining only verified texture artifacts, or a typed rejection.
          * @pre Call on a worker. Verification loads one full envelope at a time through the supplied authority.
          */
-        [[nodiscard]] static Result<std::shared_ptr<PageProvider>>
-        Create(const Assets::IAssetProvider &published, PageGenerationLease generation, PageProviderLimits limits,
-               const CancellationToken &cancellation = {});
+        [[nodiscard]] static Result<std::shared_ptr<PageProvider>> Create(const Assets::IAssetProvider &published,
+                                                                          PageGenerationLease generation, PageProviderLimits limits,
+                                                                          const CancellationToken &cancellation = {});
         /**
          * @brief Opens a published generation without source pixels, cache access or a prior cook lease.
          * @param published Host provider pinned for this call and bounded at the I/O boundary.
@@ -176,9 +186,9 @@ namespace Horo::VirtualTexture {
          * @return An independent immutable provider after every pack and range verifies, or a typed failure.
          * @pre Call on a worker. The owner checks selection freshness before installing the result.
          */
-        [[nodiscard]] static Result<std::shared_ptr<PageProvider>>
-        Open(const Assets::IAssetProvider &published, const PageOpenRequest &request, PageProviderLimits limits,
-             const CancellationToken &cancellation = {});
+        [[nodiscard]] static Result<std::shared_ptr<PageProvider>> Open(const Assets::IAssetProvider &published,
+                                                                        const PageOpenRequest &request, PageProviderLimits limits,
+                                                                        const CancellationToken &cancellation = {});
         ~PageProvider() override;
 
         /** @brief Captures the current read identity without retaining any page bytes. Empty after shutdown. */
@@ -216,7 +226,7 @@ namespace Horo::VirtualTexture {
          * @return Exclusive job or a typed provider or scheduler admission error.
          */
         [[nodiscard]] Result<PageReadJob> ReadAsync(const JobSystem &jobs, PageReadRequest request,
-                                                     CancellationToken cancellation = {}) const;
+                                                    CancellationToken cancellation = {}) const;
         /** @copydoc Assets::IAssetProvider::Exists */
         [[nodiscard]] Result<bool> Exists(Assets::AssetId id, const CancellationToken &cancellation) const override;
         /** @copydoc Assets::IAssetProvider::Load */
@@ -232,8 +242,7 @@ namespace Horo::VirtualTexture {
         struct State;
         /** @brief Indexes a sealed generation, optionally comparing an existing lease with a publication. */
         static Result<std::shared_ptr<PageProvider>> Admit(PageGenerationLease generation, PageProviderLimits limits,
-                                                           const CancellationToken &cancellation,
-                                                           const Assets::IAssetProvider *compare);
+                                                           const CancellationToken &cancellation, const Assets::IAssetProvider *compare);
         explicit PageProvider(std::shared_ptr<State> state) noexcept;
         std::atomic<std::shared_ptr<State>> state_;
     };

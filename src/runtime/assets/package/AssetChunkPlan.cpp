@@ -158,8 +158,7 @@ namespace Horo::Assets {
         // Check the borrowed inventory before copying any nested asset or dependency arrays.
         std::size_t assetCount{};
         for (const auto &chunk : definitions) {
-            if (chunk.assets.size() > limits.maximumAssets - assetCount ||
-                chunk.dependencies.size() > limits.maximumDependenciesPerChunk)
+            if (chunk.assets.size() > limits.maximumAssets - assetCount || chunk.dependencies.size() > limits.maximumDependenciesPerChunk)
                 return Result<AssetChunkPlan>::Failure(MakeError(ResourceLimit));
             assetCount += chunk.assets.size();
         }

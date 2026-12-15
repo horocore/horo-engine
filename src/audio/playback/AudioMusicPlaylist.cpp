@@ -51,6 +51,7 @@ namespace Horo::Audio {
             AudioMusicSection section;
             AudioStreamRenderPort port;
         };
+
         std::shared_ptr<AudioStreamingService> service;
         std::vector<Entry> entries;
         AudioMusicTimeline timeline;
@@ -210,6 +211,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioMusicPlaylist::AudioMusicPlaylist */
     AudioMusicPlaylist::AudioMusicPlaylist(std::unique_ptr<State> state) noexcept : state_(std::move(state)) {}
+
     /** @copydoc AudioMusicPlaylist::AudioMusicPlaylist */
     AudioMusicPlaylist::AudioMusicPlaylist(AudioMusicPlaylist &&other) noexcept = default;
     /** @copydoc AudioMusicPlaylist::~AudioMusicPlaylist */
@@ -217,15 +219,19 @@ namespace Horo::Audio {
 
     /** @copydoc AudioMusicPlaylist::Apply */
     AudioMusicPlaybackStatus AudioMusicPlaylist::Apply(const AudioMusicTimeline &timeline, const AudioMusicOperation operation,
-                                                      const AudioMusicCursor target) noexcept {
+                                                       const AudioMusicCursor target) noexcept {
         if (!state_ || timeline != state_->timeline)
             return Status::Stale;
         auto &playback = state_->playback;
-        if (playback >= Playback::Finished || (operation != AudioMusicOperation::Seek && target != AudioMusicCursor{}))
-            return Status::Invalid;
         using enum AudioMusicOperation;
+        if (playback >= Playback::Finished || operation > Stop || (operation != Seek && target != AudioMusicCursor{}))
+            return Status::Invalid;
         if (operation == Seek)
             return state_->Seek(target);
+        if (state_->HasStoppedStream()) {
+            state_->End(Playback::Cancelled);
+            return Status::Cancelled;
+        }
         if (operation == Stop)
             state_->End(Playback::Stopped);
         else if ((operation == Start && playback == Playback::Ready) || (operation == Resume && playback == Playback::Paused))
@@ -255,6 +261,10 @@ namespace Horo::Audio {
         const bool terminal = state.playback >= Playback::Finished && !state.reported;
         state.reported = state.reported || terminal;
         return {{ViewAudioChannelLayout(state.stereo), state.timeline.sampleRate, state.planes, frames, frames},
-                status, state.playback, state.cursor, produced, terminal};
+                status,
+                state.playback,
+                state.cursor,
+                produced,
+                terminal};
     }
 }  // namespace Horo::Audio

@@ -34,7 +34,7 @@ class PrefabHierarchyCiTests(unittest.TestCase):
         path = ROOT / "tests/unit/editor/PrefabDocumentSessionByteBoundaryTests.cpp"
         self.assertTrue(path.is_file(), "byte-boundary tests must have a registered owning translation unit")
         source = path.read_text(encoding="utf-8")
-        self.assertIn('#include "Horo/Editor/WorkspacePanelHost.h"', source)
+        self.assertIn('#include "Horo/Editor/WorkspaceDocumentErrors.h"', source)
         self.assertIn(
             "CHECK(dirty.ErrorValue().code.Value() == WorkspaceDocumentErrors::DirtyDocument.code.Value());",
             source,
@@ -65,9 +65,11 @@ class PrefabHierarchyCiTests(unittest.TestCase):
         for platform in ("ci-linux-debug", "ci-macos-debug"):
             self.assertEqual(configure[platform]["inherits"], "ci-native-debug")
         source = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
-        for name in ("EditorWorkspaceControllerPrefabTests.cpp", "PrefabHierarchyPanelRenderTests.cpp",
-                     "AssetSelectedCapturePublicContract.cpp"):
+        for name in ("EditorWorkspaceControllerPrefabTests.cpp", "PrefabHierarchyPanelRenderTests.cpp"):
             self.assertIn(name, source)
+        self.assertIn("include(cmake/HoroAssetRuntimeTests.cmake)", source)
+        assets = (ROOT / "tests/cmake/HoroAssetRuntimeTests.cmake").read_text(encoding="utf-8")
+        self.assertIn("target_sources(HoroAssetCookInputsPublicHeaderConsumer PRIVATE support/AssetSelectedCapturePublicContract.cpp)", assets)
         self.assertIn("include(cmake/HoroEditorHierarchyProjectionTests.cmake)", source)
         hierarchy = (ROOT / "tests/cmake/HoroEditorHierarchyProjectionTests.cmake").read_text(encoding="utf-8")
         session_sources = hierarchy.split("add_executable(HoroHierarchyEditSessionTests", 1)[1].split(")", 1)[0].split()

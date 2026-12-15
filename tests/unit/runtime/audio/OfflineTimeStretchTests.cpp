@@ -35,7 +35,10 @@ namespace Horo::Audio {
         /** @brief Separate aligned plane storage with space for a write guard. */
         struct alignas(64) Plane final {
             std::array<float, 24'016> samples{};
-            auto Frames(std::size_t count) { return std::span(samples).first(count); }
+
+            auto Frames(std::size_t count) {
+                return std::span(samples).first(count);
+            }
         };
 
         void Rejected(const Result<OfflineTimeStretch> &result, const ErrorCodeDescriptor &error) {
@@ -56,7 +59,9 @@ namespace Horo::Audio {
         auto outLeft = storage->at(2).Frames(outFrames);
         auto outRight = storage->at(3).Frames(outFrames);
         Reference::Sweep(left, rate, 440.0, 440.0);
-        std::ranges::transform(left, right.begin(), [](float sample) { return -sample; });
+        std::ranges::transform(left, right.begin(), [](float sample) {
+            return -sample;
+        });
         storage->at(2).samples[outFrames] = 9;
         const auto allocations = Tests::AllocationProbe::Count();
         const auto frees = Tests::AllocationProbe::FreeCount();
@@ -71,8 +76,12 @@ namespace Horo::Audio {
         CHECK(storage->at(2).samples[outFrames] == 9);
         CHECK(outLeft.front() == left.front());
         CHECK(outLeft.back() == left.back());
-        CHECK(std::ranges::equal(outLeft, outRight, [](float a, float b) { return a == -b; }));
-        CHECK(std::ranges::all_of(outLeft, [](float sample) { return std::abs(sample) <= 1.0F; }));
+        CHECK(std::ranges::equal(outLeft, outRight, [](float a, float b) {
+            return a == -b;
+        }));
+        CHECK(std::ranges::all_of(outLeft, [](float sample) {
+            return std::abs(sample) <= 1.0F;
+        }));
         CHECK(Amplitude(outLeft, rate, 440.0) > 0.80);
         CHECK(Amplitude(outLeft, rate, 440.0 * inFrames / outFrames) < 0.16);
     }
@@ -86,7 +95,9 @@ namespace Horo::Audio {
         for (const auto value : {0.0F, 1.75F, std::numeric_limits<float>::max()}) {
             std::ranges::fill(input, value);
             REQUIRE(plan.Render({rate, input, {}}, {rate, output, {}}).status == OfflineStretchStatus::Complete);
-            CHECK(std::ranges::all_of(output, [value](float sample) { return sample == value; }));
+            CHECK(std::ranges::all_of(output, [value](float sample) {
+                return sample == value;
+            }));
         }
         Reference::Impulse(input, input.size() - 1);
         const auto unity = OfflineTimeStretch::Prepare({rate, Mono, 4'801, 4'801}, Budget).Value();
@@ -96,9 +107,29 @@ namespace Horo::Audio {
         REQUIRE(unity.Requirements().hopFrames == 0);
         const auto one = OfflineTimeStretch::Prepare({MaximumAudioSampleRate, Mono, 1, 1}, Budget).Value();
         input.front() = -0.75F;
-        REQUIRE(one.Render({MaximumAudioSampleRate, input.first(1), {}},
-                           {MaximumAudioSampleRate, output.first(1), {}}).produced == 1);
+        REQUIRE(one.Render({MaximumAudioSampleRate, input.first(1), {}}, {MaximumAudioSampleRate, output.first(1), {}}).produced == 1);
         CHECK(output.front() == -0.75F);
+    }
+
+    TEST_CASE("Offline stretch crossfades preserve normal endpoints and emit canonical silence below them", "[audio][dsp][stretch]") {
+        constexpr auto rate = 8'000U;
+        constexpr auto hop = rate / 100;
+        constexpr float quiet = std::numeric_limits<float>::min();
+        Plane source, destination;
+        auto input = source.Frames(8 * hop);
+        auto output = destination.Frames(4 * hop);
+        std::ranges::fill(input, quiet);
+        std::ranges::fill(input.last(2 * hop), -quiet);
+        const auto plan = OfflineTimeStretch::Prepare({rate, Mono, 8 * hop, 4 * hop}, Budget).Value();
+        REQUIRE(plan.Render({rate, input, {}}, {rate, output, {}}).status == OfflineStretchStatus::Complete);
+
+        // Only the final grain reverses polarity. Every interior sample of that overlap is below binary32 normal range.
+        const auto overlap = output.subspan(2 * hop, hop);
+        CHECK(overlap.front() == quiet);
+        CHECK(overlap.back() == -quiet);
+        CHECK(std::ranges::all_of(overlap.subspan(1, hop - 2), [](float value) {
+            return std::fpclassify(value) == FP_ZERO && !std::signbit(value);
+        }));
     }
 
     TEST_CASE("Offline time stretch rejects unsafe planes before changing any sample", "[audio][dsp][stretch]") {
@@ -110,15 +141,33 @@ namespace Horo::Audio {
         OfflineStretchClip<float> output{48'000, std::span(c).first(4'000), std::span(d).first(4'000)};
         CancellationSource stop;
         auto expected = OfflineStretchStatus::InvalidBuffer;
-        SECTION("Input rate") { ++input.sampleRate; }
-        SECTION("Output rate") { --output.sampleRate; }
-        SECTION("Missing plane") { input.right = {}; }
-        SECTION("Wrong output extent") { output.right = output.right.first(3'999); }
-        SECTION("Unaligned plane") { output.right = std::span(d).subspan(1, 4'000); }
-        SECTION("Overlapping source planes") { input.right = input.monoOrLeft; }
-        SECTION("In-place") { output.monoOrLeft = std::span(a).first(4'000); }
-        SECTION("Partial cross-channel alias") { output.right = std::span(a).subspan(2'992, 4'000); }
-        SECTION("Partial output overlap") { output.right = std::span(c).subspan(3'984, 4'000); }
+        SECTION("Input rate") {
+            ++input.sampleRate;
+        }
+        SECTION("Output rate") {
+            --output.sampleRate;
+        }
+        SECTION("Missing plane") {
+            input.right = {};
+        }
+        SECTION("Wrong output extent") {
+            output.right = output.right.first(3'999);
+        }
+        SECTION("Unaligned plane") {
+            output.right = std::span(d).subspan(1, 4'000);
+        }
+        SECTION("Overlapping source planes") {
+            input.right = input.monoOrLeft;
+        }
+        SECTION("In-place") {
+            output.monoOrLeft = std::span(a).first(4'000);
+        }
+        SECTION("Partial cross-channel alias") {
+            output.right = std::span(a).subspan(2'992, 4'000);
+        }
+        SECTION("Partial output overlap") {
+            output.right = std::span(c).subspan(3'984, 4'000);
+        }
         SECTION("Nonfinite last sample") {
             b[2'999] = std::numeric_limits<float>::quiet_NaN();
             expected = OfflineStretchStatus::NonFiniteInput;
@@ -131,9 +180,15 @@ namespace Horo::Audio {
         CHECK(progress.status == expected);
         CHECK(progress.consumed == 0);
         CHECK(progress.produced == 0);
-        CHECK(std::ranges::all_of(c, [](float sample) { return sample == 9.0F; }));
-        CHECK(std::ranges::all_of(d, [](float sample) { return sample == 8.0F; }));
-        CHECK(std::ranges::all_of(a, [](float sample) { return sample == 0.0F; }));
+        CHECK(std::ranges::all_of(c, [](float sample) {
+            return sample == 9.0F;
+        }));
+        CHECK(std::ranges::all_of(d, [](float sample) {
+            return sample == 8.0F;
+        }));
+        CHECK(std::ranges::all_of(a, [](float sample) {
+            return sample == 0.0F;
+        }));
     }
 
     TEST_CASE("Offline stretch admission charges state, PCM and worst-case sample access separately", "[audio][dsp][stretch]") {
@@ -189,17 +244,20 @@ namespace Horo::Audio {
 
     TEST_CASE("Offline stretch limits leave non-unity live playback speed unavailable", "[audio][dsp][stretch]") {
         for (const auto bad : std::array<OfflineStretchDescriptor, 7>{{{7'999, Mono, 1, 1},
-                                                                      {384'001, Mono, 1, 1},
-                                                                      {48'000, AudioSpeakerPreset::Quad, 1, 1},
-                                                                      {48'000, Stereo, 0, 0},
-                                                                      {48'000, Mono, 4'000, 1'999},
-                                                                      {48'000, Stereo, 4'000, 8'001},
-                                                                      {48'000, Mono, UINT32_MAX, UINT32_MAX}}})
+                                                                       {384'001, Mono, 1, 1},
+                                                                       {48'000, AudioSpeakerPreset::Quad, 1, 1},
+                                                                       {48'000, Stereo, 0, 0},
+                                                                       {48'000, Mono, 4'000, 1'999},
+                                                                       {48'000, Stereo, 4'000, 8'001},
+                                                                       {48'000, Mono, UINT32_MAX, UINT32_MAX}}})
             Rejected(OfflineTimeStretch::Prepare(bad, Budget), AudioErrors::DspContractInvalid);
         Rejected(OfflineTimeStretch::Prepare({48'000, Mono, 1'919, 2'000}, Budget), AudioErrors::OperationUnsupported);
         REQUIRE(OfflineTimeStretch::Prepare({48'000, Mono, 1'920, 2'000}, Budget).HasValue());
-        const AudioResamplerDescriptor request{.inputRate = 48'000, .outputRate = 48'000, .channels = 2,
-                                                .maximumOutputFrames = 256, .playbackSpeed = 1.5};
+        const AudioResamplerDescriptor request{.inputRate = 48'000,
+                                               .outputRate = 48'000,
+                                               .channels = 2,
+                                               .maximumOutputFrames = 256,
+                                               .playbackSpeed = 1.5};
         const auto live = AudioResamplerPlan::Prepare(request, {1ULL << 40, 1ULL << 30, 4096});
         REQUIRE(live.HasError());
         CHECK(live.ErrorValue().code.Value() == AudioErrors::OperationUnsupported.code.Value());

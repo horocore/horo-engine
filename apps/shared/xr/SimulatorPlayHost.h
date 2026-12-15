@@ -27,7 +27,7 @@ namespace Horo::Application::Internal {
         std::uint64_t structuralRevision{};
         std::uint64_t trackingRootRevision{};
         Input::FrameNumber inputFrame{};
-        Input::FrameNumber lastUnfocusedInputFrame{}; /**< Consumed action-ineligible frame in this simulator session. */
+        Input::FrameNumber lastUnfocusedInputFrame{};      /**< Consumed action-ineligible frame in this simulator session. */
         Input::FrameNumber lastUnavailableAimInputFrame{}; /**< Most recent committed tracking frame without this role's valid Aim. */
         std::optional<std::uint64_t> playerAssignment;
 

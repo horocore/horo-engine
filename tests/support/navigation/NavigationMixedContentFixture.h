@@ -1,7 +1,7 @@
 #pragma once
 
-#include "Horo/Audio/AudioCooker.h"
 #include "Horo/Assets/AssetRegistry.h"
+#include "Horo/Audio/AudioCooker.h"
 #include "NativeCacheFiles.h"
 #include "assets/AssetCookPublicationFixture.h"
 #include "navigation/NavigationReleaseFixture.h"

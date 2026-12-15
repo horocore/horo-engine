@@ -9,8 +9,14 @@ namespace Horo::Audio::Backend {
         /** @brief Pin the non-reentrant control call until the adapter has returned. */
         struct AdapterCall final {
             bool &busy;
-            explicit AdapterCall(bool &flag) noexcept : busy(flag) { busy = true; }
-            ~AdapterCall() { busy = false; }
+
+            explicit AdapterCall(bool &flag) noexcept : busy(flag) {
+                busy = true;
+            }
+
+            ~AdapterCall() {
+                busy = false;
+            }
         };
     }  // namespace
 
@@ -40,13 +46,12 @@ namespace Horo::Audio::Backend {
         const auto &scope = config_.scope;
         if (!scope.adapter.IsValid() || !scope.adapterGeneration || !scope.contentGeneration ||
             !MatchesAudioDeviceEpoch(scope.device, scope.device) || !config_.scene.IsValid() ||
-            config_.scene.owner != scope.device.device.owner || !config_.limits.IsValid() ||
-            config_.limits.runtime != config_.scene.owner)
+            config_.scene.owner != scope.device.device.owner || !config_.limits.IsValid() || config_.limits.runtime != config_.scene.owner)
             return Status::Invalid;
         if (caps.adapter != scope.adapter || caps.generation != scope.adapterGeneration)
             return Status::Stale;
-        if (!config_.exclusiveOutput || scope.model != Replacement || config_.limits.model != Replacement ||
-            !caps.normalizedEvents || (config_.requiresNativeSubmix && !caps.nativeSubmix))
+        if (!config_.exclusiveOutput || scope.model != Replacement || config_.limits.model != Replacement || !caps.normalizedEvents ||
+            (config_.requiresNativeSubmix && !caps.nativeSubmix))
             return Status::Unsupported;
         const AdapterCall call(calling_);
         phase_ = Phase::Initializing;
@@ -70,9 +75,12 @@ namespace Horo::Audio::Backend {
         const AdapterCall call(calling_);
         lastRequest_ = frame.requestId;
         switch (adapter_.Submit(frame)) {
-            case MiddlewareSubmission::Accepted: return Status::Ok;
-            case MiddlewareSubmission::Rejected: return Status::Rejected;
-            default: return Fail();
+            case MiddlewareSubmission::Accepted:
+                return Status::Ok;
+            case MiddlewareSubmission::Rejected:
+                return Status::Rejected;
+            default:
+                return Fail();
         }
     }
 
@@ -84,6 +92,9 @@ namespace Horo::Audio::Backend {
             return Status::Stale;
         if (phase_ != Phase::Active && phase_ != Phase::Interrupted && phase_ != Phase::AwaitingResume)
             return Status::Busy;
+        // An unknown cause is an adapter fault. Keep output fenced until the host confirms detachment.
+        if (loss.cause > DeviceLossCause::BackendFailure)
+            return Fail();
         phase_ = Phase::Lost;
         return Status::HostPolicyRequired;
     }

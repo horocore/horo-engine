@@ -26,16 +26,19 @@ namespace Horo::Audio::Backend {
                 observation = stats.Publish(snapshot);
                 return initialize;
             }
+
             MiddlewareSubmission Submit(const AudioFrontendFrame &) noexcept override {
                 ++posts;
                 if (reenter)
                     nested = reenter->Close();
                 return outcome;
             }
+
             bool SetFocus(const bool active) noexcept override {
                 focused = active;
                 return focus;
             }
+
             bool Shutdown() noexcept override {
                 ++stops;
                 return detached;
@@ -46,8 +49,11 @@ namespace Horo::Audio::Backend {
             AudioRuntimeId owner{AudioRuntimeId::Create(3).Value()};
             AudioDeviceEpoch epoch{{owner, 1, 1}, 1, 4};
             MiddlewareOutputCapabilities caps{AudioContributionId::Create(13).Value(), 9, true, false};
-            MiddlewareOutputConfig config{{caps.adapter, Replacement, epoch, 7, 9}, {owner, 2, 1}, {Replacement, owner, 2, 1, 1},
-                                           true, false};
+            MiddlewareOutputConfig config{{caps.adapter, Replacement, epoch, 7, 9},
+                                          {owner, 2, 1},
+                                          {Replacement, owner, 2, 1, 1},
+                                          true,
+                                          false};
             OutputPeer peer;
             AudioFrontendFrame frame{};
 
@@ -68,10 +74,18 @@ namespace Horo::Audio::Backend {
 
     TEST_CASE("Middleware replacement requires an exclusive output and exact native submix capability", "[middleware][output]") {
         OutputFixture f;
-        SECTION("Missing output grant") { f.config.exclusiveOutput = false; }
-        SECTION("Wrong integration model") { f.config.scope.model = AudioMiddlewareModel::EventBridge; }
-        SECTION("Native sources unmapped") { f.config.requiresNativeSubmix = true; }
-        SECTION("Normalized event support missing") { f.caps.normalizedEvents = false; }
+        SECTION("Missing output grant") {
+            f.config.exclusiveOutput = false;
+        }
+        SECTION("Wrong integration model") {
+            f.config.scope.model = AudioMiddlewareModel::EventBridge;
+        }
+        SECTION("Native sources unmapped") {
+            f.config.requiresNativeSubmix = true;
+        }
+        SECTION("Normalized event support missing") {
+            f.caps.normalizedEvents = false;
+        }
         AudioMiddlewareOutput output(f.config, f.peer);
         REQUIRE(output.Open(f.caps) == Status::Unsupported);
         REQUIRE(output.Phase() == Phase::Idle);
@@ -94,7 +108,9 @@ namespace Horo::Audio::Backend {
         REQUIRE(output.Stats({}, report) == MiddlewareStatsStatus::Consumed);
         REQUIRE(report.snapshot.scope == f.config.scope);
         Status foreign{};
-        std::thread other([&] { foreign = output.Submit(f.frame); });
+        std::thread other([&] {
+            foreign = output.Submit(f.frame);
+        });
         other.join();
         REQUIRE(foreign == Status::WrongOwner);
         f.frame.proxy = {f.owner, 1, 1};
@@ -151,6 +167,23 @@ namespace Horo::Audio::Backend {
         REQUIRE(output.Phase() == Phase::Closed);
         REQUIRE(f.peer.stops == 2);
         REQUIRE(f.peer.starts == 1);
+    }
+
+    TEST_CASE("An unrecognized loss cause faults only the matching replacement session", "[middleware][output]") {
+        OutputFixture f;
+        AudioMiddlewareOutput output(f.config, f.peer);
+        REQUIRE(output.Open(f.caps) == Status::Ok);
+        DeviceLost loss{f.epoch, static_cast<DeviceLossCause>(255)};
+        ++loss.epoch.callbackEpoch;
+        REQUIRE(output.Observe(loss) == Status::Stale);
+        REQUIRE(output.Phase() == Phase::Active);
+        --loss.epoch.callbackEpoch;
+        REQUIRE(output.Observe(loss) == Status::HostPolicyRequired);
+        CHECK(output.Phase() == Phase::Failed);
+        CHECK(output.Submit(f.frame) == Status::Busy);
+        CHECK(output.Resume() == Status::Busy);
+        REQUIRE(output.Close() == Status::Ok);
+        CHECK(f.peer.stops == 1);
     }
 
     TEST_CASE("Faulted replacement requires shutdown even after partial initialization", "[middleware][output]") {

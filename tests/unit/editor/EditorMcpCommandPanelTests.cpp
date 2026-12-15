@@ -1,5 +1,5 @@
-#include "EditorMcpCommandPanelTestSupport.h"
 #include "EditorInspectionMcpTools.h"
+#include "EditorMcpCommandPanelTestSupport.h"
 #include "EditorSourceCommandEndpoint.h"
 
 #include <thread>
@@ -15,18 +15,19 @@ namespace {
         CommandPanelFixture fixture;
 
         explicit SourcePanelFixture(const std::string &locale)
-            : fixture(locale, {.projectIdentity = std::string{CommandPanelFixture::Project},
-                               .bind = [this](const std::uint64_t revision) {
-                source = std::make_shared<EditorSourceCommandEndpoint>(
-                    EditorSourceCommandEndpoint{std::string{CommandPanelFixture::Project}, revision, std::this_thread::get_id(),
-                                                [this](const SourceDocumentId &path, std::optional<EditorSourceCommandPosition>, const auto &) {
-                    presented.push_back(path.Value());
-                    return Result<void>::Success();
-                }});
-                return EditorWorkspaceCommandEndpoints{.source = source};
-            }, .revoke = [this] {
-                source.reset();
-            }}) {}
+            : fixture(locale,
+                      {.projectIdentity = std::string{CommandPanelFixture::Project}, .bind = [this](const std::uint64_t revision) {
+                           source = std::make_shared<EditorSourceCommandEndpoint>(
+                               EditorSourceCommandEndpoint{std::string{CommandPanelFixture::Project}, revision, std::this_thread::get_id(),
+                                                           [this](const SourceDocumentId &path, std::optional<EditorSourceCommandPosition>,
+                                                                  const auto &) {
+                               presented.push_back(path.Value());
+                               return Result<void>::Success();
+                           }});
+                           return EditorWorkspaceCommandEndpoints{.source = source};
+                       }, .revoke = [this] {
+                           source.reset();
+                       }}) {}
     };
 
     TEST_CASE("The editor command panel approves only the visible request", "[editor][mcp][gui]") {

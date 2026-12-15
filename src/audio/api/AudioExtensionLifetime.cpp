@@ -33,10 +33,15 @@ namespace Horo::Audio {
     AudioExtensionUnload AudioExtensionLifetime::TryUnload(const std::uint64_t activation) noexcept {
         if (activation == 0 || activation != activation_)
             return AudioExtensionUnload::Stale;
-        admission_.reset();
-        if (!retirement_.expired())
+        // The last strong reference can expire before a synchronous host deleter returns.
+        if (releasing_)
             return AudioExtensionUnload::InUse;
-        retirement_.reset();
-        return AudioExtensionUnload::Retired;
+        releasing_ = true;
+        admission_.reset();
+        const bool retired = retirement_.expired();
+        if (retired)
+            retirement_.reset();
+        releasing_ = false;
+        return retired ? AudioExtensionUnload::Retired : AudioExtensionUnload::InUse;
     }
 }  // namespace Horo::Audio

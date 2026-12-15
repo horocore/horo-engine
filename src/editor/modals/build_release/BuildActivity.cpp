@@ -25,8 +25,8 @@ namespace Horo::Editor {
     }
 
     /** @copydoc BackgroundBuildStatus */
-    EditorStatusItemContent BackgroundBuildStatus(const Application::GameplayBuildSnapshot *build,
-                                                  const ILocalizationService &localization, const bool modalVisible) {
+    EditorStatusItemContent BackgroundBuildStatus(const Application::GameplayBuildSnapshot *build, const ILocalizationService &localization,
+                                                  const bool modalVisible) {
         EditorStatusItemContent content{.available = false};
         if (!build || modalVisible || !BuildIsRunning(build->state))
             return content;

@@ -11,10 +11,10 @@
 
 namespace Horo::Editor {
     /** @copydoc SourceDocumentCloseModal::SourceDocumentCloseModal */
-    SourceDocumentCloseModal::SourceDocumentCloseModal(const EditorGuiContext &context, std::weak_ptr<const void> lifetime,
-                                                       Close close, std::string source)
-        : EditorModal(kTextScope), context_(context), lifetime_(std::move(lifetime)), close_(std::move(close)),
-          source_(std::move(source)) {}
+    SourceDocumentCloseModal::SourceDocumentCloseModal(const EditorGuiContext &context, std::weak_ptr<const void> lifetime, Close close,
+                                                       std::string source)
+        : EditorModal(kTextScope), context_(context), lifetime_(std::move(lifetime)), close_(std::move(close)), source_(std::move(source)) {
+    }
 
     /** @copydoc SourceDocumentCloseModal::Id */
     ModalId SourceDocumentCloseModal::Id() const {

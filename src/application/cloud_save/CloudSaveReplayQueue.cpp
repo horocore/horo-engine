@@ -41,7 +41,9 @@ namespace Horo::Application {
         Bytes Encode(const Schedule &records, const Sha256Digest &partition) {
             Bytes bytes;
             bytes.reserve(envelopeBytes + recordBytes * records.size());
-            const auto append = [&bytes](const auto &range) { bytes.insert(bytes.end(), range.begin(), range.end()); };
+            const auto append = [&bytes](const auto &range) {
+                bytes.insert(bytes.end(), range.begin(), range.end());
+            };
             append(domain);
             append(partition.bytes);
             for (const auto &record : records) {
@@ -97,8 +99,8 @@ namespace Horo::Application {
             while (!bytes.empty()) {
                 const auto row = DecodeRecord(bytes.first(recordBytes));
                 if (!row || std::ranges::any_of(records, [&row](const Record &old) {
-                        return old.mutation == row->mutation || (old.slot == row->slot && Active(old) && Active(*row));
-                    }))
+                    return old.mutation == row->mutation || (old.slot == row->slot && Active(old) && Active(*row));
+                }))
                     return Response::Failure(MakeError(SaveErrors::CloudMetadataInvalid));
                 records.push_back(*row);
                 bytes = bytes.subspan(recordBytes);
@@ -126,7 +128,7 @@ namespace Horo::Application {
         Error StorageFailure(const bool uncertain = false) {
             return MakeError(uncertain ? SaveErrors::SlotCommitOutcomeUnknown : FileStorageErrors::IoFailed);
         }
-    }
+    }  // namespace
 
     CloudSaveReplayQueue::CloudSaveReplayQueue(DurableFileSystem &files, std::filesystem::path path,
                                                const CloudSaveMutationJournal &journal, std::size_t capacity, ExclusiveFileLock lease)
@@ -134,7 +136,7 @@ namespace Horo::Application {
 
     /** @copydoc CloudSaveReplayQueue::Open */
     Result<CloudSaveReplayQueue> CloudSaveReplayQueue::Open(DurableFileSystem &files, const std::filesystem::path &root,
-                                                           const CloudSaveMutationJournal &journal, const std::size_t capacity) {
+                                                            const CloudSaveMutationJournal &journal, const std::size_t capacity) {
         try {
             using Response = Result<CloudSaveReplayQueue>;
             if (!root.is_absolute() || root != root.lexically_normal() || capacity == 0 || capacity > maximumRecords)
@@ -209,8 +211,7 @@ namespace Horo::Application {
 
     /** @copydoc CloudSaveReplayQueue::CheckSelection */
     Result<void> CloudSaveReplayQueue::CheckSelection(SaveSlotLifecycle &lifecycle, const SaveNamespaceAccessRequest &access,
-                                                     const CloudSaveMutationIntent &intent,
-                                                     const CancellationToken &cancellation) const {
+                                                      const CloudSaveMutationIntent &intent, const CancellationToken &cancellation) const {
         if (!journal_->MatchesAccess(access))
             return Result<void>::Failure(MakeError(SaveErrors::NamespaceStale));
         const auto pair = lifecycle.ReadCloudRevision(access, journal_->transport_->scope_);
@@ -256,9 +257,10 @@ namespace Horo::Application {
     }
 
     /** @copydoc CloudSaveReplayQueue::Enqueue */
-    Result<CloudSaveReplayRecord> CloudSaveReplayQueue::Enqueue(
-        SaveSlotLifecycle &lifecycle, const SaveNamespaceAccessRequest &access, CloudSaveMutationIntent intent,
-        const std::uint64_t now, const std::uint64_t expires, const std::uint8_t maximumAttempts, const CancellationToken &cancellation) {
+    Result<CloudSaveReplayRecord> CloudSaveReplayQueue::Enqueue(SaveSlotLifecycle &lifecycle, const SaveNamespaceAccessRequest &access,
+                                                                CloudSaveMutationIntent intent, const std::uint64_t now,
+                                                                const std::uint64_t expires, const std::uint8_t maximumAttempts,
+                                                                const CancellationToken &cancellation) {
         try {
             using Response = Result<Record>;
             if (!lease_ || uncertain_)
@@ -307,9 +309,9 @@ namespace Horo::Application {
     }
 
     /** @copydoc CloudSaveReplayQueue::Begin */
-    Result<CloudSaveReplayAttempt> CloudSaveReplayQueue::Begin(
-        SaveSlotLifecycle &lifecycle, const SaveNamespaceAccessRequest &access, const SaveCloudMutationId mutation,
-        const std::uint64_t now, const CancellationToken &cancellation) {
+    Result<CloudSaveReplayAttempt> CloudSaveReplayQueue::Begin(SaveSlotLifecycle &lifecycle, const SaveNamespaceAccessRequest &access,
+                                                               const SaveCloudMutationId mutation, const std::uint64_t now,
+                                                               const CancellationToken &cancellation) {
         try {
             using Response = Result<CloudSaveReplayAttempt>;
             if (!journal_->MatchesAccess(access))
@@ -351,9 +353,8 @@ namespace Horo::Application {
     }
 
     /** @copydoc CloudSaveReplayQueue::CheckAttempt */
-    Result<std::size_t> CloudSaveReplayQueue::CheckAttempt(const SaveNamespaceAccessRequest &access,
-                                                           const CloudSaveReplayAttempt &attempt, const std::uint64_t now,
-                                                           const bool allowConfirmed) const {
+    Result<std::size_t> CloudSaveReplayQueue::CheckAttempt(const SaveNamespaceAccessRequest &access, const CloudSaveReplayAttempt &attempt,
+                                                           const std::uint64_t now, const bool allowConfirmed) const {
         using Response = Result<std::size_t>;
         if (!lease_ || uncertain_)
             return Response::Failure(StorageFailure(uncertain_));
@@ -373,9 +374,10 @@ namespace Horo::Application {
     }
 
     /** @copydoc CloudSaveReplayQueue::DispatchDeletion */
-    Result<CloudSaveDeletionDispatch> CloudSaveReplayQueue::DispatchDeletion(
-        SaveSlotLifecycle &lifecycle, const SaveNamespaceAccessRequest &access, const CloudSaveReplayAttempt &attempt,
-        const std::uint64_t now, const OperationId operation) const {
+    Result<CloudSaveDeletionDispatch> CloudSaveReplayQueue::DispatchDeletion(SaveSlotLifecycle &lifecycle,
+                                                                             const SaveNamespaceAccessRequest &access,
+                                                                             const CloudSaveReplayAttempt &attempt, const std::uint64_t now,
+                                                                             const OperationId operation) const {
         using Response = Result<CloudSaveDeletionDispatch>;
         try {
             const auto checked = CheckAttempt(access, attempt, now, false);
@@ -411,9 +413,9 @@ namespace Horo::Application {
     }
 
     /** @copydoc CloudSaveReplayQueue::ConfirmUpload */
-    Result<CloudSaveReplayRecord> CloudSaveReplayQueue::ConfirmUpload(
-        SaveSlotLifecycle &lifecycle, const SaveNamespaceAccessRequest &access, const CloudSaveReplayAttempt &attempt,
-        const std::uint64_t now) {
+    Result<CloudSaveReplayRecord> CloudSaveReplayQueue::ConfirmUpload(SaveSlotLifecycle &lifecycle,
+                                                                      const SaveNamespaceAccessRequest &access,
+                                                                      const CloudSaveReplayAttempt &attempt, const std::uint64_t now) {
         using Response = Result<Record>;
         try {
             const auto checked = CheckAttempt(access, attempt, now, true);
@@ -461,8 +463,8 @@ namespace Horo::Application {
 
     /** @copydoc CloudSaveReplayQueue::Resolve */
     Result<CloudSaveReplayRecord> CloudSaveReplayQueue::Resolve(const SaveNamespaceAccessRequest &access,
-                                                               const CloudSaveReplayAttempt &attempt, const std::uint64_t now,
-                                                               const CloudSaveReplayOutcome outcome) {
+                                                                const CloudSaveReplayAttempt &attempt, const std::uint64_t now,
+                                                                const CloudSaveReplayOutcome outcome) {
         try {
             using Response = Result<Record>;
             const auto checked = CheckAttempt(access, attempt, now, false);
@@ -520,4 +522,4 @@ namespace Horo::Application {
             return Result<void>::Failure(MakeError(SaveErrors::CloudMetadataAllocationFailed));
         }
     }
-}
+}  // namespace Horo::Application

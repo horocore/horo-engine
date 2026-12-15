@@ -479,8 +479,8 @@ namespace Horo::AI {
          * @details This check does not reserve or advance the tick. The sensing call revalidates after any producer work.
          */
         [[nodiscard]] Result<bool> NeedsPerceptionPollAtSensePoll(const Runtime::RuntimeSceneView &scene,
-                                                                 const PerceptionSpatialBroadphase &spatial, std::uint64_t tick,
-                                                                 Duration fixedStep) const;
+                                                                  const PerceptionSpatialBroadphase &spatial, std::uint64_t tick,
+                                                                  Duration fixedStep) const;
 
         /** @brief Advances admitted native senses on the exact committed owner lane.
          * @param scene Current Scene and endpoint lifetime fence. @param spatial Current Scene's admitted spatial owner.
@@ -781,9 +781,8 @@ namespace Horo::AI {
         struct PerceptionPollWindow;
 
         /** @brief Runs one Scene sensing tick with the optional authoritative Gameplay window. */
-        [[nodiscard]] Result<void> PollScenePerception(const Runtime::RuntimeSceneView &scene,
-                                                        const PerceptionSpatialBroadphase &spatial, std::uint64_t tick,
-                                                        Duration fixedStep, const PerceptionEventFeed *events);
+        [[nodiscard]] Result<void> PollScenePerception(const Runtime::RuntimeSceneView &scene, const PerceptionSpatialBroadphase &spatial,
+                                                       std::uint64_t tick, Duration fixedStep, const PerceptionEventFeed *events);
 
         [[nodiscard]] Result<void> ArmCookedDecisionEvidence(AgentHandle agent, std::uint64_t tick, bool replay) const;
 

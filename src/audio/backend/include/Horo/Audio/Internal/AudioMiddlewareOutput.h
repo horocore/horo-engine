@@ -27,7 +27,11 @@ namespace Horo::Audio::Backend {
     };
 
     /** @brief Rejection is local to one request. A fault requires quiescence. */
-    enum class MiddlewareSubmission : std::uint8_t { Accepted, Rejected, Fault };
+    enum class MiddlewareSubmission : std::uint8_t {
+        Accepted,
+        Rejected,
+        Fault
+    };
 
     /** @brief Private control adapter. The caller pins the adapter and stats channel until Shutdown confirms detachment.
      * Implementations copy every submitted frame before returning and never restart an endpoint automatically.
@@ -49,12 +53,28 @@ namespace Horo::Audio::Backend {
 
     /** @brief Interruption end releases the external barrier. Only explicit resume can return to Active. */
     enum class MiddlewareOutputPhase : std::uint8_t {
-        Idle, Initializing, Active, Interrupted, AwaitingResume, Lost, Failed, Closing, Closed
+        Idle,
+        Initializing,
+        Active,
+        Interrupted,
+        AwaitingResume,
+        Lost,
+        Failed,
+        Closing,
+        Closed
     };
 
     /** @brief HostPolicyRequired forbids automatic native or alternate device activation. */
     enum class MiddlewareOutputStatus : std::uint8_t {
-        Ok, WrongOwner, Busy, Unsupported, Stale, Invalid, Rejected, HostPolicyRequired, AwaitingDetach
+        Ok,
+        WrongOwner,
+        Busy,
+        Unsupported,
+        Stale,
+        Invalid,
+        Rejected,
+        HostPolicyRequired,
+        AwaitingDetach
     };
 
     /** @brief Non-reentrant control session. Create a fresh session after device or generation replacement.
@@ -78,8 +98,12 @@ namespace Horo::Audio::Backend {
         [[nodiscard]] MiddlewareOutputStatus Resume() noexcept;
         /** @brief Stop once and retry while detachment is pending. @return Ok only after positive detachment. */
         [[nodiscard]] MiddlewareOutputStatus Close() noexcept;
+
         /** @brief Read lifecycle on the control owner. @return Current session phase. */
-        [[nodiscard]] MiddlewareOutputPhase Phase() const noexcept { return phase_; }
+        [[nodiscard]] MiddlewareOutputPhase Phase() const noexcept {
+            return phase_;
+        }
+
         /** @brief Drain telemetry independently of lifecycle. @param clock Current correlation. @param report Owned projection.
          * @return Consumption status.
          */

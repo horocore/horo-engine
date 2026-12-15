@@ -90,10 +90,8 @@ TEST_CASE("Registry availability follows current components locks multiplicity a
     AddComponentRegistry registry;
     const std::array scripts{Behavior("game.tests.single", "Single"), Behavior("game.tests.multi", "Multi", true)};
     REQUIRE(registry.SynchronizeBehaviors("project", 1, scripts).HasValue());
-    const std::array behaviors{Gameplay::BehaviorComponent{{1}, scripts[0].typeId},
-                               Gameplay::BehaviorComponent{{2}, scripts[1].typeId}};
-    AddComponentContext context{.physicsEditable = true, .hasColliderCapacity = true,
-                                .hasConstraintCapacity = true, .hasProject = true};
+    const std::array behaviors{Gameplay::BehaviorComponent{{1}, scripts[0].typeId}, Gameplay::BehaviorComponent{{2}, scripts[1].typeId}};
+    AddComponentContext context{.physicsEditable = true, .hasColliderCapacity = true, .hasConstraintCapacity = true, .hasProject = true};
     const auto available = [&](const char *id) {
         const auto *entry = registry.Find(id);
         REQUIRE(entry);

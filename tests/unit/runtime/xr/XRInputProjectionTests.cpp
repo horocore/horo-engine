@@ -164,9 +164,13 @@ namespace Horo::XR {
         for (std::uint32_t index = 0; index < profiles + 1; ++index) {
             const Input::ActionId id{"action" + std::to_string(1000 + index)};
             actions.push_back({id, fixture.action.valueType, fixture.action.context});
-            plan.bindings.push_back({id, fixture.action.context, fixture.action.valueType,
-                                     {static_cast<std::uint32_t>(index % sets + 1)}, fixture.device.role,
-                                     {static_cast<std::uint32_t>(index % profiles + 1)}, {index + 1}});
+            plan.bindings.push_back({id,
+                                     fixture.action.context,
+                                     fixture.action.valueType,
+                                     {static_cast<std::uint32_t>(index % sets + 1)},
+                                     fixture.device.role,
+                                     {static_cast<std::uint32_t>(index % profiles + 1)},
+                                     {index + 1}});
         }
         REQUIRE(fixture.router.SetActionMap(actions).HasValue());
         const auto port = fixture.Port();

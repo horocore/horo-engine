@@ -5,8 +5,8 @@
 #include "Horo/Runtime/Scene/TriggerVolumeComponent.h"
 #include "editor/gameplay/ProjectGameplayRegistry.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 
 #include <utility>
 #include <vector>
@@ -14,7 +14,7 @@
 namespace Horo::Editor {
 
     bool EditorWorkspaceController::ProcessObjectPropertyCommand(const EditorWorkspaceViewCommandData &cmd,
-                                                                   const NavigationInspectorRequest *navigationRequest) {
+                                                                 const NavigationInspectorRequest *navigationRequest) {
         switch (cmd.command) {
             case EditorWorkspaceViewCommand::UpdateNavigationComponents:
                 if (navigationRequest)

@@ -1,6 +1,5 @@
 #include "editor/screens/workspace/assets/browser/ContentBrowserProjection.h"
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/AssetBrowserPaneLayout.h"
-
 #include "editor/screens/workspace/panels/global_dock/panes/asset_browser/grid/AssetBrowserBrowseState.h"
 
 #include <catch2/catch_test_macros.hpp>

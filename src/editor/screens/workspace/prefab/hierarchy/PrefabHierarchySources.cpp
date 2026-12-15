@@ -64,8 +64,8 @@ namespace Horo::Editor {
                         return Result<Prefab::PrefabDependencySource>::Failure(added.ErrorValue());
                 }
                 for (const auto &nested : composition->nestedPlacements) {
-                    if (auto added = IncludeDependency(selection, registry, source.record, nested.sourcePrefab.Asset(),
-                                                       nested.placementLocalId);
+                    if (auto added =
+                            IncludeDependency(selection, registry, source.record, nested.sourcePrefab.Asset(), nested.placementLocalId);
                         added.HasError())
                         return Result<Prefab::PrefabDependencySource>::Failure(added.ErrorValue());
                 }

@@ -740,8 +740,9 @@ namespace Horo::XR::OpenXRInternal {
                                                   PFN_xrEndFrame dispatch, const NativePassthroughProjection *passthrough) {
         // SYNC: cleanup must echo the completed native wait even when its prediction could not enter Horo's time contract.
         const XrFrameEndInfo info{XR_TYPE_FRAME_END_INFO, nullptr, nativeDisplayTime_, blend, layer ? 1U : 0U, layer ? &layer : nullptr};
-        const auto dispatched = passthrough ? session_->EndPassthroughFrame(passthrough->scope, session, info, dispatch, passthrough->authorization)
-                                            : Result<XrResult>::Success(dispatch(session, &info));
+        const auto dispatched = passthrough
+                                    ? session_->EndPassthroughFrame(passthrough->scope, session, info, dispatch, passthrough->authorization)
+                                    : Result<XrResult>::Success(dispatch(session, &info));
         if (dispatched.HasError())
             return Result<void>::Failure(dispatched.ErrorValue());
         const auto result = dispatched.Value();

@@ -1,9 +1,9 @@
 #include "Horo/Application/ProjectCompatibility.h"
 #include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Editor/CollisionProjectSettingsSession.h"
+#include "editor/gameplay/EditorPlaySessionController.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
-#include "editor/gameplay/EditorPlaySessionController.h"
 
 #include <limits>
 

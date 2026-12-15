@@ -12,10 +12,10 @@ namespace Horo::Audio {
     /** @brief One independently routed layer in an admitted musical segment. */
     struct AdaptiveMusicLayer final {
         AdaptiveMusicStemId id;
-        AudioParameterAddress gain; /**< One dedicated voice or bus gain binding retained by the host. */
-        std::optional<AudioParameterId> intensity; /**< Normalize this axis over its entire nonconstant domain and scale stem gain. */
+        AudioParameterAddress gain;                     /**< One dedicated voice or bus gain binding retained by the host. */
+        std::optional<AudioParameterId> intensity;      /**< Normalize this axis over its entire nonconstant domain and scale stem gain. */
         std::vector<AdaptiveMusicCondition> conditions; /**< All must match. A failed condition ramps the layer to silence. */
-        std::uint32_t rampFrames{}; /**< Positive duration for both entry and exit. */
+        std::uint32_t rampFrames{};                     /**< Positive duration for both entry and exit. */
         AudioAutomationCurve curve{AudioAutomationCurve::Linear}; /**< Linear or Smoothstep. */
     };
 
@@ -31,8 +31,8 @@ namespace Horo::Audio {
         AdaptiveMusicDefinitionId definition;
         AudioMusicTimeline timeline;
         AdaptiveMusicStateId state;
-        std::uint64_t beginFrame{}; /**< First admitted frame for this state. */
-        std::optional<std::uint64_t> transitionFrame; /**< Exclusive end. Ramps must settle by this boundary. */
+        std::uint64_t beginFrame{};                                       /**< First admitted frame for this state. */
+        std::optional<std::uint64_t> transitionFrame;                     /**< Exclusive end. Ramps must settle by this boundary. */
         std::uint32_t maximumActiveLayers{MaximumScheduledAudioCommands}; /**< Positive target gains, separate from physical lane cost. */
         std::vector<AdaptiveMusicLayer> layers; /**< Exactly one lane per stem, up to MaximumScheduledAudioCommands. */
     };
@@ -70,8 +70,8 @@ namespace Horo::Audio {
      * Liveness, smoothing, capacity and physical gain projection remain the existing engine and host contracts.
      */
     [[nodiscard]] AdaptiveMusicRemixStatus BuildAdaptiveMusicRemix(const AdaptiveMusicDefinition &definition,
-                                                                  const AdaptiveMusicRemix &remix,
-                                                                  const AdaptiveMusicRemixRequest &request,
-                                                                  std::span<const AdaptiveMusicValue> values,
-                                                                  ScheduledAudioCommandBatch &batch) noexcept;
+                                                                   const AdaptiveMusicRemix &remix,
+                                                                   const AdaptiveMusicRemixRequest &request,
+                                                                   std::span<const AdaptiveMusicValue> values,
+                                                                   ScheduledAudioCommandBatch &batch) noexcept;
 }  // namespace Horo::Audio

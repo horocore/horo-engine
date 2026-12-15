@@ -27,8 +27,10 @@ namespace Horo::VirtualTexture {
             /** @brief Copies a verified encoding into staging while retaining independent, non-overlapping pack ranges. */
             Result<PageReceipt> Reuse(const PageGeneration &owner, const PageRange &range) {
                 auto receipt = range.receipt;
-                const auto bytes = range.pack == owner.packs.size() ? std::span<const std::uint8_t>{payload} :
-                    std::span<const std::uint8_t>{owner.packs[range.pack].envelope}.last(owner.packs[range.pack].payloadBytes);
+                const auto bytes =
+                    range.pack == owner.packs.size()
+                        ? std::span<const std::uint8_t>{payload}
+                        : std::span<const std::uint8_t>{owner.packs[range.pack].envelope}.last(owner.packs[range.pack].payloadBytes);
                 if (range.offset > bytes.size() || receipt.storedBytes > bytes.size() - range.offset ||
                     receipt.storedBytes > encoded.size())
                     return Result<PageReceipt>::Failure(MakeError(PageIntegrityFailed));
@@ -177,16 +179,16 @@ namespace Horo::VirtualTexture {
             const auto packs = 1 + (pages - 1) / options.pagesPerPack;
             if (packs >= options.limits.maximumAssets)
                 return CookResult::Failure(MakeError(ImportErrors::Capacity, "Allow one manifest and all page packs."));
-            const auto rootBytes = Detail::ManifestBytes(pages, packs, std::min(options.limits.maximumArtifactBytes,
-                                                                               options.maximumArtifactBytes));
+            const auto rootBytes =
+                Detail::ManifestBytes(pages, packs, std::min(options.limits.maximumArtifactBytes, options.maximumArtifactBytes));
             if (rootBytes.HasError())
                 return CookResult::Failure(rootBytes.ErrorValue());
             auto plan = PageEncoding::Resolve(request, currentSourceRevision, profile);
             if (plan.HasError())
                 return CookResult::Failure(plan.ErrorValue());
 
-            const ImportPlan image{request.asset, request.sourceRevision, profile, request.settings, request.width,
-                                   request.height, request.format, layout.mipCount, layout.pageCount};
+            const ImportPlan image{request.asset,  request.sourceRevision, profile,         request.settings, request.width,
+                                   request.height, request.format,         layout.mipCount, layout.pageCount};
             auto result = Detail::GenerationBuilder::Begin(image, plan.Value());
             result->pages.reserve(pages);
             result->packs.reserve(packs);
@@ -197,8 +199,13 @@ namespace Horo::VirtualTexture {
                 const auto extracted = ExtractPages(request, currentSourceRevision, profile, raw, scratch, cancellation);
                 if (extracted.HasError())
                     return CookResult::Failure(extracted.ErrorValue());
-                Inventory inventory{inputs, cancellation, *result, options.maximumArtifactBytes - rootBytes.Value(),
-                                    {request.asset}, {}, std::vector<std::byte>(inputs.encoding.MaximumStoredBytes()),
+                Inventory inventory{inputs,
+                                    cancellation,
+                                    *result,
+                                    options.maximumArtifactBytes - rootBytes.Value(),
+                                    {request.asset},
+                                    {},
+                                    std::vector<std::byte>(inputs.encoding.MaximumStoredBytes()),
                                     std::vector<std::byte>(layout.pageBytes)};
                 if (auto packed = PackPages(inventory, raw, layout); packed.HasError())
                     return CookResult::Failure(packed.ErrorValue());

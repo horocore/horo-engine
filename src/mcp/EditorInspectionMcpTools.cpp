@@ -142,19 +142,19 @@ namespace Horo::Editor {
                                                   {"maxItems", MaximumObjects},
                                                   {"items", std::move(light)}};
                 schema["properties"]["removals"] = {{"type", "array"},
-                                                     {"minItems", 1},
-                                                     {"maxItems", MaximumObjects},
-                                                     {"items", {{"type", "integer"}, {"minimum", 1}}}};
+                                                    {"minItems", 1},
+                                                    {"maxItems", MaximumObjects},
+                                                    {"items", {{"type", "integer"}, {"minimum", 1}}}};
                 const Json creation{{"type", "object"},
-                                    {"properties", {{"name", {{"type", "string"}, {"minLength", 1}}},
-                                                    {"primitive", {{"type", "string"}, {"minLength", 1}, {"maxLength", 128}}},
-                                                    {"translation", LocalTransformVectorSchema(3)},
-                                                    {"rotationXYZW", LocalTransformVectorSchema(4)},
-                                                    {"scale", LocalTransformVectorSchema(3)}}},
+                                    {"properties",
+                                     {{"name", {{"type", "string"}, {"minLength", 1}}},
+                                      {"primitive", {{"type", "string"}, {"minLength", 1}, {"maxLength", 128}}},
+                                      {"translation", LocalTransformVectorSchema(3)},
+                                      {"rotationXYZW", LocalTransformVectorSchema(4)},
+                                      {"scale", LocalTransformVectorSchema(3)}}},
                                     {"required", {"name", "translation", "rotationXYZW", "scale"}},
                                     {"additionalProperties", false}};
-                schema["properties"]["creations"] = {
-                    {"type", "array"}, {"minItems", 1}, {"maxItems", MaximumObjects}, {"items", creation}};
+                schema["properties"]["creations"] = {{"type", "array"}, {"minItems", 1}, {"maxItems", MaximumObjects}, {"items", creation}};
             }
             return schema;
         }
@@ -761,8 +761,9 @@ namespace Horo::Editor {
             };
             if (!HasDistinctEditTargets(transforms) || !HasDistinctEditTargets(renames) || !HasDistinctEditTargets(lights) ||
                 !HasDistinctEditTargets(removals) || std::ranges::any_of(removals, alsoEdited) ||
-                !std::ranges::all_of(transforms, HasValidProposalRotation) ||
-                !std::ranges::all_of(creations, [](const auto &creation) { return creation.transform.TryToMatrix().HasValue(); }))
+                !std::ranges::all_of(transforms, HasValidProposalRotation) || !std::ranges::all_of(creations, [](const auto &creation) {
+                return creation.transform.TryToMatrix().HasValue();
+            }))
                 return Result<DecodedSceneProposal>::Failure(MakeError(Mcp::McpErrors::ToolInputInvalid));
             return Result<DecodedSceneProposal>::Success(
                 {revision, std::move(transforms), std::move(renames), std::move(lights), std::move(removals), std::move(creations)});
@@ -870,9 +871,9 @@ namespace Horo::Editor {
             const bool broader = kind == SceneProposalKind::Edits;
             return {.descriptor =
                         {.id = {std::string{broader ? EditorSceneEditsTool : SceneTransformsTool}},
-                         .description = broader
-                                            ? "Preview authored object creation, removal, names, local transforms, and light enablement for local review."
-                                            : "Preview authored local transforms in the viewport for local operator review.",
+                         .description = broader ? "Preview authored object creation, removal, names, local transforms, and light "
+                                                  "enablement for local review."
+                                                : "Preview authored local transforms in the viewport for local operator review.",
                          .inputSchema = ProposalInputSchema(kind),
                          .outputSchema = {{"type", "object"},
                                           {"properties", {{"reviewId", {{"type", "string"}, {"minLength", 1}, {"maxLength", 20}}}}},

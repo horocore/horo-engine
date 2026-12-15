@@ -14,7 +14,12 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
     using Kind = SpeechHypothesisKind;
     namespace Capture = Audio::Backend;
 
-    enum class SpeechOperation { Open, Append, FinishInput, Poll };
+    enum class SpeechOperation {
+        Open,
+        Append,
+        FinishInput,
+        Poll
+    };
 
     /** @brief Records only operation counts and supplies controlled provider updates to the test session. */
     struct SpeechFixtureProvider final : ISpeechProvider {
@@ -76,7 +81,9 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
             std::mutex mutex;
             std::condition_variable_any wake;
             std::unique_lock lock{mutex};
-            wake.wait_for(lock, stop, std::chrono::seconds(2), [] { return false; });
+            wake.wait_for(lock, stop, std::chrono::seconds(2), [] {
+                return false;
+            });
             observedStop = stop.stop_requested();
         }
 
@@ -162,7 +169,7 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
 
     /** @brief Makes one owner-scoped XR observation with an independently measured audio-clock interval. */
     inline ImmersiveSpatialObservation SpatialObservation(const ImmersivePlanningContext &context, const std::uint64_t revision,
-                                                   const std::uint64_t earliest, const std::uint64_t latest) {
+                                                          const std::uint64_t earliest, const std::uint64_t latest) {
         const auto session = context.Identity().xrSession;
         const auto origin = XR::XRWorldOriginRevision::Create(1).Value();
         return {{session, XR::XRTrackingSnapshotRevision::Create(revision).Value(), origin,
@@ -204,8 +211,7 @@ namespace Horo::Editor::Tests::ImmersiveSpeech {
                 beforeEvents();
             if (unavailable)
                 return {Agent::ModelError{Agent::ModelErrorCode::Unavailable, "Replay provider unavailable", std::nullopt}};
-            if (!sink({.kind = Agent::ModelEventKind::ToolIntent, .tool = intent}) ||
-                !sink({.kind = Agent::ModelEventKind::Completed}))
+            if (!sink({.kind = Agent::ModelEventKind::ToolIntent, .tool = intent}) || !sink({.kind = Agent::ModelEventKind::Completed}))
                 return {Agent::ModelError{Agent::ModelErrorCode::Cancelled, "Replay stopped", std::nullopt}};
             return {};
         }

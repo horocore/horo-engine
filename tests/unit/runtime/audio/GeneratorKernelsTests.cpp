@@ -15,16 +15,31 @@ namespace Horo::Audio {
 
         TEST_CASE("Generator waveforms read before advancing and wrap at the exact period", "[audio][generator][kernels]") {
             using enum GeneratorWaveform;
+
             struct Reference final {
                 GeneratorWaveform waveform;
                 std::array<float, 4> samples;
             };
+
             constexpr std::array references{Reference{Sine, {0, 1, 0, -1}}, Reference{Triangle, {-1, 0, 1, 0}},
                                             Reference{Saw, {-1, -0.5F, 0, 0.5F}}, Reference{Square, {1, 1, -1, -1}}};
             for (const auto &reference : references) {
                 GeneratorOscillator oscillator;
                 for (std::size_t sample = 0; sample < 8; ++sample)
                     REQUIRE(oscillator.Next(reference.waveform, 0.25) == Catch::Approx(reference.samples[sample % 4]).margin(1e-6));
+            }
+        }
+
+        TEST_CASE("Oscillator half cycles and wraps stay on the reference sample at 48 kHz", "[audio][generator][kernels]") {
+            for (const unsigned period : {24U, 48U, 96U}) {
+                GeneratorOscillator square, saw;
+                const double step = 1.0 / period;
+                for (unsigned frame = 0; frame < 8 * period; ++frame) {
+                    const unsigned offset = frame % period;
+                    CAPTURE(period, frame);
+                    REQUIRE(square.Next(GeneratorWaveform::Square, step) == (offset < period / 2 ? 1.0F : -1.0F));
+                    REQUIRE(saw.Next(GeneratorWaveform::Saw, step) == Catch::Approx(2.0 * offset / period - 1.0).margin(1e-6));
+                }
             }
         }
 

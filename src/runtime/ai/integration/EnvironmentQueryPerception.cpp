@@ -1,10 +1,10 @@
 #include "Horo/AI/EnvironmentQueryPerception.h"
 
-#include <BuiltinQuerySourceProperties.h>
 #include "BuiltinQueryDescriptorIds.h"
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/PerceptionSenseProvider.h"
 
+#include <BuiltinQuerySourceProperties.h>
 #include <algorithm>
 #include <array>
 #include <bit>

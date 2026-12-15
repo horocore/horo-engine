@@ -1,8 +1,7 @@
-#include "SequenceDocumentView.h"
-#include "SequenceWorkspaceDocument.h"
-
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/SequenceDocument.h"
+#include "SequenceDocumentView.h"
+#include "SequenceWorkspaceDocument.h"
 #include "editor/modals/settings/NavigationSettingsDraft.h"
 #include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"

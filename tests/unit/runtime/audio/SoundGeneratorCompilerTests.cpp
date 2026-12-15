@@ -15,7 +15,8 @@ namespace Horo::Audio {
         }
 
         struct GraphFixture final {
-            GeneratorAssetId asset = GeneratorAssetId::Create(Assets::AssetId::Parse("00000000-0000-0000-0000-000000000656").Value()).Value();
+            GeneratorAssetId asset =
+                GeneratorAssetId::Create(Assets::AssetId::Parse("00000000-0000-0000-0000-000000000656").Value()).Value();
             GeneratorProfile profile{7, AudioSpeakerPreset::Mono, 48'000, 32};
             std::vector<GeneratorNode> nodes{{NodeId(4), GeneratorScale{}},
                                              {NodeId(2), GeneratorTone{}},
@@ -53,24 +54,52 @@ namespace Horo::Audio {
 
     TEST_CASE("Generator rejects cycles invalid pins and impossible source identities", "[audio][generator-compiler]") {
         GraphFixture graph;
-        SECTION("self") { graph.links[0].source = NodeId(4); }
+        SECTION("self") {
+            graph.links[0].source = NodeId(4);
+        }
         SECTION("two-node cycle") {
             graph.nodes[1].payload = GeneratorScale{};
             graph.links = {Edge(1, 4, 2, 0), Edge(2, 1, 2, 1), Edge(3, 2, 4, 0), Edge(4, 3, 4, 1)};
         }
-        SECTION("multiple writers") { graph.links.push_back(Edge(4, 1, 4, 1)); }
-        SECTION("duplicate link ID") { graph.links[0].id = graph.links[1].id; }
-        SECTION("wrong rate") { graph.links[0].source = NodeId(1); }
-        SECTION("absent port") { graph.links[1].input = 1; }
-        SECTION("missing input") { graph.links.pop_back(); }
-        SECTION("unknown source") { graph.links[0].source = NodeId(100); }
-        SECTION("ambiguous identity") { graph.nodes[0].id = graph.nodes[1].id; }
-        SECTION("unreachable node") { graph.nodes.push_back({NodeId(8), GeneratorWhiteNoise{}}); }
-        SECTION("scalar output") { graph.outputs[0] = NodeId(3); }
-        SECTION("frequency above Nyquist") { graph.nodes.back().payload = GeneratorConstant{24'001}; }
-        SECTION("nonfinite") { graph.nodes.back().payload = GeneratorConstant{std::numeric_limits<float>::infinity()}; }
-        SECTION("unknown layout") { graph.profile.layout = AudioSpeakerPreset::FivePointOne; }
-        SECTION("zero identity") { graph.asset = {}; }
+        SECTION("multiple writers") {
+            graph.links.push_back(Edge(4, 1, 4, 1));
+        }
+        SECTION("duplicate link ID") {
+            graph.links[0].id = graph.links[1].id;
+        }
+        SECTION("wrong rate") {
+            graph.links[0].source = NodeId(1);
+        }
+        SECTION("absent port") {
+            graph.links[1].input = 1;
+        }
+        SECTION("missing input") {
+            graph.links.pop_back();
+        }
+        SECTION("unknown source") {
+            graph.links[0].source = NodeId(100);
+        }
+        SECTION("ambiguous identity") {
+            graph.nodes[0].id = graph.nodes[1].id;
+        }
+        SECTION("unreachable node") {
+            graph.nodes.push_back({NodeId(8), GeneratorWhiteNoise{}});
+        }
+        SECTION("scalar output") {
+            graph.outputs[0] = NodeId(3);
+        }
+        SECTION("frequency above Nyquist") {
+            graph.nodes.back().payload = GeneratorConstant{24'001};
+        }
+        SECTION("nonfinite") {
+            graph.nodes.back().payload = GeneratorConstant{std::numeric_limits<float>::infinity()};
+        }
+        SECTION("unknown layout") {
+            graph.profile.layout = AudioSpeakerPreset::FivePointOne;
+        }
+        SECTION("zero identity") {
+            graph.asset = {};
+        }
         REQUIRE(graph.Compile().HasError());
     }
 
@@ -84,11 +113,21 @@ namespace Horo::Audio {
         graph.profile.maximumLinks = 3;
         REQUIRE(graph.Compile().HasValue());
         REQUIRE(graph.Compile(2).HasError());
-        SECTION("state") { --graph.profile.maximumStateBytes; }
-        SECTION("scratch") { --graph.profile.maximumScratchBytes; }
-        SECTION("work") { --graph.profile.maximumOperations; }
-        SECTION("nodes") { --graph.profile.maximumNodes; }
-        SECTION("edges") { --graph.profile.maximumLinks; }
+        SECTION("state") {
+            --graph.profile.maximumStateBytes;
+        }
+        SECTION("scratch") {
+            --graph.profile.maximumScratchBytes;
+        }
+        SECTION("work") {
+            --graph.profile.maximumOperations;
+        }
+        SECTION("nodes") {
+            --graph.profile.maximumNodes;
+        }
+        SECTION("edges") {
+            --graph.profile.maximumLinks;
+        }
         REQUIRE(graph.Compile().HasError());
     }
 

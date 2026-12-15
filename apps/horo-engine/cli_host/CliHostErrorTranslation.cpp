@@ -1,5 +1,4 @@
 #include "CliHostErrorTranslation.h"
-#include "Horo/Assets/AssetSourcePublication.h"
 
 #include "Horo/AI/AIErrors.h"
 #include "Horo/Animation/AnimationCookedAssets.h"
@@ -9,6 +8,7 @@
 #include "Horo/Application/PrefabSceneCookHost.h"
 #include "Horo/Application/ProjectErrorDomain.h"
 #include "Horo/Assets/AssetErrorDomain.h"
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Extensions/ExtensionErrors.h"
 #include "Horo/Foundation/Diagnostics/DiagnosticBundle.h"

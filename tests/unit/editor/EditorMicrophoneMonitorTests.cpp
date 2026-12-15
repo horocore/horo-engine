@@ -1,5 +1,4 @@
 #include "EditorMicrophoneMonitor.h"
-
 #include "Horo/Audio/AudioErrors.h"
 #include "Horo/Foundation/JobSystem.h"
 
@@ -33,7 +32,9 @@ namespace Horo::Editor {
             auto monitor = std::move(discovered).Value();
             const auto inputs = monitor->Inputs();
             const auto outputs = monitor->Outputs();
-            const auto input = std::ranges::find_if(inputs, [](const auto &device) { return device.preferredFormat.has_value(); });
+            const auto input = std::ranges::find_if(inputs, [](const auto &device) {
+                return device.preferredFormat.has_value();
+            });
             const auto pinned = std::ranges::find(outputs, AudioDeviceClass::Physical, &AudioDiscoveredDevice::deviceClass);
             const auto migrating = std::ranges::find(outputs, AudioDeviceClass::Virtual, &AudioDiscoveredDevice::deviceClass);
             REQUIRE(input != inputs.end());
@@ -74,7 +75,9 @@ namespace Horo::Editor {
 
         TEST_CASE("Settings stop and denial retire pending listening before a fresh selection", "[audio][editor][monitor][cancel]") {
             using enum EditorMicrophoneMonitorStatus;
-            EditorMicrophoneMonitorControls controls{[] { return true; }};
+            EditorMicrophoneMonitorControls controls{[] {
+                return true;
+            }};
             controls.Scan();
             controls.Advance(true, true);
             REQUIRE(controls.MonitorStatus() == Ready);
@@ -123,7 +126,9 @@ namespace Horo::Editor {
         TEST_CASE("Settings reserves local listening only for a confirmed device pair", "[audio][editor][monitor][settings]") {
             using enum EditorMicrophoneMonitorStatus;
             bool available = false;
-            EditorMicrophoneMonitorControls controls{[&available] { return available; }};
+            EditorMicrophoneMonitorControls controls{[&available] {
+                return available;
+            }};
             controls.Scan();
             CHECK(controls.MonitorStatus() == Idle);
             available = true;

@@ -94,7 +94,10 @@ namespace Horo::Runtime::Ui {
         [[nodiscard]] UiCpuWorkStatistics CpuWorkStatistics() const noexcept;
 
     private:
-        enum class Purpose : std::uint8_t { Presentation, Preparation };
+        enum class Purpose : std::uint8_t {
+            Presentation,
+            Preparation
+        };
 
         struct Storage;
         explicit UiRenderExtractor(std::unique_ptr<Storage> storage) noexcept;

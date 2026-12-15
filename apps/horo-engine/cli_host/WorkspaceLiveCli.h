@@ -17,8 +17,7 @@ namespace Horo::Application::Internal {
     /** @brief Binds a recognized live workspace command. @param descriptor Accepted host descriptor.
      * @return A registration for a workspace command, or no registration for another command family.
      */
-    [[nodiscard]] std::optional<Cli::CliCommandAdapterRegistration> BindWorkspaceLiveCommand(
-        const Cli::CliCommandDescriptor &descriptor);
+    [[nodiscard]] std::optional<Cli::CliCommandAdapterRegistration> BindWorkspaceLiveCommand(const Cli::CliCommandDescriptor &descriptor);
 
     /** @brief Recognizes the workspace command family, including invalid requests within it.
      * @param arguments Native arguments after the executable name.
@@ -34,7 +33,6 @@ namespace Horo::Application::Internal {
      * @param admissionFailure Optional earlier native argument conversion failure.
      * @return Stable native CLI exit code.
      */
-    [[nodiscard]] int RunWorkspaceLiveCli(std::span<const std::string_view> arguments, std::ostream &output,
-                                         std::ostream &diagnostics, bool terminal,
-                                         std::optional<Error> admissionFailure = std::nullopt);
+    [[nodiscard]] int RunWorkspaceLiveCli(std::span<const std::string_view> arguments, std::ostream &output, std::ostream &diagnostics,
+                                          bool terminal, std::optional<Error> admissionFailure = std::nullopt);
 }  // namespace Horo::Application::Internal

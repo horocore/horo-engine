@@ -112,8 +112,11 @@ namespace Horo::Audio {
             return Result<AudioMemoryPool>::Failure(MakeError(AudioErrors::MemoryInvalid));
         }
         const auto stride = Detail::AudioMemoryStride(descriptor.blockBytes);
-        if (descriptor.slots > descriptor.budgetBytes / (stride + sizeof(Slot))) {
-            return Result<AudioMemoryPool>::Failure(MakeError(AudioErrors::MemoryBudgetExceeded));
+        const auto required = static_cast<std::uint64_t>(descriptor.slots) * (stride + sizeof(Slot));
+        if (required > descriptor.budgetBytes) {
+            return Result<AudioMemoryPool>::Failure(AudioErrors::BudgetFailure(AudioErrors::MemoryBudgetExceeded,
+                                                                               DiagnosticCode{"audio.budget.pool_bytes"}, required,
+                                                                               descriptor.budgetBytes));
         }
         Safety::OnAudioAllocationAttempt();
         try {

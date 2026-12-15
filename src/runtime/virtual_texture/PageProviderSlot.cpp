@@ -55,7 +55,9 @@ namespace Horo::VirtualTexture {
         : asset_(asset), limits_(limits), maximumEnvelopeBytes_(maximumEnvelopeBytes) {}
 
     /** @copydoc PageProviderSlot::~PageProviderSlot */
-    PageProviderSlot::~PageProviderSlot() { Shutdown(); }
+    PageProviderSlot::~PageProviderSlot() {
+        Shutdown();
+    }
 
     /** @copydoc PageProviderSlot::Begin */
     Result<PageProviderUpdate> PageProviderSlot::Begin(const PageOpenRequest &selection, const CancellationToken &cancellation) {
@@ -74,8 +76,8 @@ namespace Horo::VirtualTexture {
         if (reserved >= maximumEnvelopeBytes_)
             return Return::Failure(MakeError(ImportErrors::Capacity));
         try {
-            auto operation = std::make_shared<PageProviderUpdate::Operation>(selection, limits_,
-                                                                             maximumEnvelopeBytes_ - reserved, cancellation);
+            auto operation =
+                std::make_shared<PageProviderUpdate::Operation>(selection, limits_, maximumEnvelopeBytes_ - reserved, cancellation);
             pending_ = operation;
             return Return::Success(PageProviderUpdate(std::move(operation)));
         } catch (const std::bad_alloc &) {

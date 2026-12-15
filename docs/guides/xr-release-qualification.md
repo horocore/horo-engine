@@ -12,7 +12,15 @@ Start with the [XR simulator sample](../../examples/xr-simulator/README.md).
 Use its normal Play path, the focus and session-loss scenario, a fresh session
 reset, and Stop Play. The simulator evidence covers synthetic Input and owner
 lifecycle. The headless `HoroXRSimulatorSampleContract` checks the integrated
-CLI on live controls, a maximum-length replay, and terminal session loss.
+CLI on live controls, a maximum-length replay, hand tracking and terminal
+session loss. It checks that an invalid joint radius cannot replace the last
+successful capture and that the next valid session can run.
+
+```sh
+cmake --build build/xr-foundation-off --target HoroXRSimulatorSample
+ctest --test-dir build/xr-foundation-off -R '^HoroXRSimulatorSampleContract$' --no-tests=error --output-on-failure
+```
+
 Use the focused examples below to observe capability boundaries.
 Run them from a build configured with `BUILD_TESTING=ON`.
 
@@ -137,7 +145,10 @@ object contains `ray`, `directTouch`, `worldSpaceUi`, `locomotion`,
 `reducedMotion`, `trackingLoss`, `captureCancellation`, `invalidTeleport`,
 `sessionRestart`, `unsupportedInteraction`, and `shutdown`. Each scenario
 has a `status` and an `artifactSha256` for the redacted test output stored
-in the evidence directory. A scenario passes when its expected behavior is
+in the evidence directory. JSON scenario outputs follow the same 64 KiB limit
+and private field checks as device observations. Embedded `sourceRevision` and
+`evidenceLevel` claims must match the review, including inside arrays. Review
+opaque logs manually for private information. A scenario passes when its expected behavior is
 observed, including rejection or cancellation where expected. If a scenario
 is blocked or unrun, keep the interaction review open and record the gap with
 its owner. Convert older interaction reviews using their original test
@@ -220,8 +231,9 @@ level, use `PhysicalDeviceQualification`. Those checks also apply to records
 embedded in a JSON object or array.
 Both checkers reject known private XR fields in structured observations,
 including nested device serial numbers, raw poses, gaze samples, camera frames,
-and room geometry. Gaze checks include origin, direction, pose, samples and
-history under both `gaze` and `eye_gaze`, including arrays of gaze records.
+and room geometry. Gaze checks cover history and singular or plural origin,
+direction, pose and sample fields under both `gaze` and `eye_gaze`, including
+arrays of gaze records. Aggregate sample counts remain reportable.
 Export aggregate results and redact sensitive content from opaque logs and
 media before including them as evidence.
 The product build, package receipt, smoke summary, and Android or Desktop XR

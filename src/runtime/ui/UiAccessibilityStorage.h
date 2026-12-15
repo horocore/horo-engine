@@ -20,7 +20,11 @@ namespace Horo::Runtime::Ui::AccessibilityInternal {
 
     /** @brief Tracks cycle detection and the resolved name evidence of each completed node. */
     struct RelationVisit final {
-        enum class State : std::uint8_t { Unvisited, Visiting, Complete };
+        enum class State : std::uint8_t {
+            Unvisited,
+            Visiting,
+            Complete
+        };
         State state{State::Unvisited};
         std::uint32_t nameProvider{NoUiAccessibilityIndex};
     };

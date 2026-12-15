@@ -1,5 +1,4 @@
 #include "Horo/Editor/SceneTransactionTypes.h"
-
 #include "Horo/Scene/SceneSource.h"
 #include "SceneObjectMemory.h"
 

@@ -16,7 +16,7 @@ namespace Horo::Gameplay {
 namespace Horo::Editor {
     struct EditorGuiContext;
     struct ReplicationInspectorProjection;
-}
+}  // namespace Horo::Editor
 
 namespace Horo::Editor::InspectorPanelDetail {
     /** @brief Result of drawing one attached behavior card. */

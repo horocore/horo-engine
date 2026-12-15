@@ -15,7 +15,7 @@ namespace Horo::Audio {
     struct ConvolutionReverbSettings final {
         std::uint32_t sampleRate{};
         std::span<const AudioSample> impulse; /**< One to 256 finite samples, including at least one normal nonzero tap. */
-        float mix{1.0F};                     /**< Initial wet fraction in [0,1]. */
+        float mix{1.0F};                      /**< Initial wet fraction in [0,1]. */
     };
 
     /** @brief Channel-preserving short convolution with zero algorithmic latency.

@@ -1,13 +1,13 @@
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/GuiLiveReload.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
+#include "PCGWorkspace.h"
 #include "editor/pcg/PCGAuthoringInspector.h"
 #include "editor/screens/workspace/EditorWorkspaceActiveDocument.h"
 #include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/pcg/PCGGraphView.h"
 #include "editor/screens/workspace/pcg/preview/PCGPreviewView.h"
-#include "PCGWorkspace.h"
 
 #include <algorithm>
 #include <array>
@@ -38,8 +38,8 @@ namespace Horo::Editor {
 
             PCGEditorRequest &Edit() {
                 if (!request)
-                    request = PCGEditorRequest{.fence = CapturePCGEditorCommandFence(document.snapshot, true),
-                                               .presentation = document.canvas};
+                    request =
+                        PCGEditorRequest{.fence = CapturePCGEditorCommandFence(document.snapshot, true), .presentation = document.canvas};
                 return *request;
             }
 

@@ -2,11 +2,11 @@
 /** @file PrefabAtomicOwnerTestSupport.h
  * @brief Real artifact/provider/native Physics/AI/module composition for atomic runtime template acceptance. */
 #include "AiSceneTestSupport.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "CommittedSceneAssets.h"
 #include "GameplayModuleTestSupport.h"
 #include "GameplayWorldComposition.h"
 #include "Horo/Assets/AssetCook.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Gameplay/GameplayErrors.h"
 #include "Horo/Physics/PhysicsMaterialAsset.h"
 #include "Horo/Platform/DynamicLibrary.h"

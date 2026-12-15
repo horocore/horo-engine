@@ -36,7 +36,9 @@ namespace Horo::Application {
 
         /** @brief Copies canonical scalar bytes into an existing bounded document. */
         template <typename Range> void Append(Bytes &out, const Range &bytes) {
-            std::ranges::transform(bytes, std::back_inserter(out), [](const auto value) { return static_cast<std::uint8_t>(value); });
+            std::ranges::transform(bytes, std::back_inserter(out), [](const auto value) {
+                return static_cast<std::uint8_t>(value);
+            });
         }
 
         /** @brief Encodes size in fixed-width big-endian form on every supported host. */
@@ -90,7 +92,7 @@ namespace Horo::Application {
 
         /** @brief Parses fixed generation facts and bounded optional provider evidence. */
         std::optional<CloudSaveMutationIntent> DecodeIntent(Reader &reader, const SaveCloudMutationId expected,
-                                                             std::array<std::uint8_t, keyBytes> &key) {
+                                                            std::array<std::uint8_t, keyBytes> &key) {
             if (reader.Take<identityBytes>() != expected.Bytes())
                 return std::nullopt;
             const auto slot = SaveGameSlotId::FromBytes(reader.Take<identityBytes>());
@@ -139,11 +141,10 @@ namespace Horo::Application {
             decoded.intent = std::move(*intent);
             return decoded;
         }
-    }
+    }  // namespace
 
-    CloudSaveDurableMutation::CloudSaveDurableMutation(CloudSaveMutationIntent intent, const Sha256Digest partition,
-                                                       CloudSaveObjectKey key, const std::uint64_t bindingRevision,
-                                                       const PlatformSubjectHandle subject)
+    CloudSaveDurableMutation::CloudSaveDurableMutation(CloudSaveMutationIntent intent, const Sha256Digest partition, CloudSaveObjectKey key,
+                                                       const std::uint64_t bindingRevision, const PlatformSubjectHandle subject)
         : intent_(std::move(intent)), partition_(partition), key_(std::move(key)), subject_(subject), bindingRevision_(bindingRevision) {}
 
     CloudSaveMutationJournal::CloudSaveMutationJournal(std::shared_ptr<const ImmutableFileStorage> storage,
@@ -152,7 +153,7 @@ namespace Horo::Application {
 
     /** @copydoc CloudSaveMutationJournal::Bind */
     Result<CloudSaveMutationJournal> CloudSaveMutationJournal::Bind(std::shared_ptr<const ImmutableFileStorage> storage,
-                                                                   CloudSaveTransport &transport) {
+                                                                    CloudSaveTransport &transport) {
         if (!storage)
             return Result<CloudSaveMutationJournal>::Failure(MakeError(SaveErrors::CloudMetadataInvalid));
         return Result<CloudSaveMutationJournal>::Success(CloudSaveMutationJournal{std::move(storage), transport});
@@ -176,7 +177,7 @@ namespace Horo::Application {
 
     /** @copydoc CloudSaveMutationJournal::Store */
     Result<CloudSaveDurableMutation> CloudSaveMutationJournal::Store(CloudSaveMutationIntent intent,
-                                                                    const CancellationToken &cancellation) const {
+                                                                     const CancellationToken &cancellation) const {
         using Response = Result<CloudSaveDurableMutation>;
         const auto limit = UploadByteLimit();
         if (limit.HasError())
@@ -188,7 +189,7 @@ namespace Horo::Application {
 
     /** @copydoc CloudSaveMutationJournal::Persist */
     Result<CloudSaveDurableMutation> CloudSaveMutationJournal::Persist(CloudSaveMutationIntent intent,
-                                                                      const CancellationToken &cancellation) const {
+                                                                       const CancellationToken &cancellation) const {
         using Response = Result<CloudSaveDurableMutation>;
         if (!ValidIntent(intent))
             return Response::Failure(MakeError(SaveErrors::CloudMetadataInvalid));
@@ -200,12 +201,12 @@ namespace Horo::Application {
         if (published.HasError())
             return Response::Failure(published.ErrorValue());
         return Response::Success(CloudSaveDurableMutation{std::move(intent), transport_->journalPartition_, std::move(key).Value(),
-                                                           transport_->bindingRevision_, transport_->subject_});
+                                                          transport_->bindingRevision_, transport_->subject_});
     }
 
     /** @copydoc CloudSaveMutationJournal::Load */
     Result<std::optional<CloudSaveDurableMutation>> CloudSaveMutationJournal::Load(const SaveCloudMutationId mutation,
-                                                                                  const CancellationToken &cancellation) const {
+                                                                                   const CancellationToken &cancellation) const {
         using Response = Result<std::optional<CloudSaveDurableMutation>>;
         if (!mutation.IsValid())
             return Response::Failure(MakeError(SaveErrors::CloudMetadataInvalid));
@@ -220,7 +221,7 @@ namespace Horo::Application {
         auto key = transport_->Key(decoded->intent.slot);
         if (key.HasError() || !std::ranges::equal(key.Value().Bytes(), std::as_bytes(std::span{decoded->key})))
             return Response::Failure(MakeError(SaveErrors::CloudMetadataStale));
-        return Response::Success(CloudSaveDurableMutation{std::move(decoded->intent), transport_->journalPartition_,
-                                                           std::move(key).Value(), transport_->bindingRevision_, transport_->subject_});
+        return Response::Success(CloudSaveDurableMutation{std::move(decoded->intent), transport_->journalPartition_, std::move(key).Value(),
+                                                          transport_->bindingRevision_, transport_->subject_});
     }
-}
+}  // namespace Horo::Application

@@ -68,8 +68,7 @@ namespace Horo::Audio {
          * @param scene Exact scene context. @param graphGeneration Nonzero live mixer generation.
          * @param minimumInterval Positive number of control ticks between inspection attempts.
          */
-        SpatialEnvironmentDebug(AudioSceneContextHandle scene, std::uint64_t graphGeneration,
-                                std::uint64_t minimumInterval) noexcept;
+        SpatialEnvironmentDebug(AudioSceneContextHandle scene, std::uint64_t graphGeneration, std::uint64_t minimumInterval) noexcept;
         /** @brief Copy a bounded page without re-evaluating spatial processing or querying the world.
          * @param update Immutable control evidence for the current host update. Empty pages clear the view.
          * @param output Replaced only on success. No borrowed views or live processor state are retained.

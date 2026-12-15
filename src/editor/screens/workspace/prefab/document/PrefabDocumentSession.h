@@ -1,6 +1,5 @@
 #pragma once
 /** @file PrefabDocumentSession.h @brief Persistent prefab source authority and disposable runtime stage. */
-#include "editor/screens/workspace/prefab/document/EditorPrefabStage.h"
 #include "Horo/Assets/AssetSourceTypes.h"
 #include "Horo/Editor/DocumentRecoveryRecord.h"
 #include "Horo/Editor/SemanticDocumentHistory.h"
@@ -11,6 +10,7 @@
 #include "PrefabDocumentCommands.h"
 #include "PrefabDocumentPresentation.h"
 #include "editor/screens/workspace/prefab/PrefabReviewState.h"
+#include "editor/screens/workspace/prefab/document/EditorPrefabStage.h"
 
 #include <cstddef>
 #include <cstdint>

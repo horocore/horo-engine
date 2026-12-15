@@ -1,5 +1,6 @@
 #include "DecisionGraphCanvas.h"
 
+#include "../DecisionGraphDocument.h"
 #include "DecisionGraphCanvasModel.h"
 #include "DecisionGraphLayout.h"
 #include "Horo/AI/BlackboardUsageInspection.h"
@@ -8,7 +9,6 @@
 #include "Horo/Editor/EditorTheme.h"
 #include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
-#include "../DecisionGraphDocument.h"
 
 #include <algorithm>
 #include <array>
@@ -140,8 +140,8 @@ namespace Horo::Editor {
         }
 
         /** @brief Projects one static node and its authored pin range. */
-        void DrawNode(const GraphViewSnapshot &graph, std::size_t index, const ILocalizationService &localization, const Theme::Fonts &fonts,
-                      float scale) {
+        void DrawNode(const GraphViewSnapshot &graph, std::size_t index, const ILocalizationService &localization,
+                      const Theme::Fonts &fonts, float scale) {
             const auto &node = graph.nodes[index];
             const Widget::NodeId identity = WidgetId<Widget::NodeId>(index);
             Widget::BeginNode(identity);
@@ -358,7 +358,8 @@ namespace Horo::Editor {
                 out.layout =
                     DecisionGraphLayoutRequest{{document.identity.instance, document.revision}, DecisionLayoutOperation::AutoLayout};
             if (!document.layoutWritable)
-                Ui::WrappedText(available.x, localization.Get("editor", "workspace.decision_canvas.layout_unavailable"), Theme::Muted(), fonts);
+                Ui::WrappedText(available.x, localization.Get("editor", "workspace.decision_canvas.layout_unavailable"), Theme::Muted(),
+                                fonts);
         }
         Widget::PushStyleColor(Widget::StyleColor_Bg, Theme::Bg0());
         Widget::PushStyleColor(Widget::StyleColor_Grid, Theme::Border());

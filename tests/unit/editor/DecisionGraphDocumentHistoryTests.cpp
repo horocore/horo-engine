@@ -1,6 +1,5 @@
-#include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentHistory.h"
-
 #include "Horo/AI/DecisionGraphCompiler.h"
+#include "editor/screens/workspace/ai/decisions/DecisionGraphDocumentHistory.h"
 #include "editor/screens/workspace/ai/decisions/graph/DecisionGraphLayoutTypes.h"
 
 #include <catch2/catch_test_macros.hpp>

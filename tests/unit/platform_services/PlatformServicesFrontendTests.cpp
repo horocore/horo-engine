@@ -1,5 +1,5 @@
-#include "PlatformServicesFrontendTestSupport.h"
 #include "Horo/PlatformServices/PlatformServiceErrors.h"
+#include "PlatformServicesFrontendTestSupport.h"
 
 namespace Horo::PlatformServices {
     namespace {
@@ -73,8 +73,8 @@ namespace Horo::PlatformServices {
 
         auto cause = MakeError(PlatformServiceErrors::QuotaExceeded, "private cloud account limit");
         cause.diagnostics.push_back({.code = DiagnosticCode{"private.object.key"}, .message = "private payload"});
-        backend->cloudWriteFailure = WithCause(MakeError(PlatformServiceErrors::ProviderFailed, "private provider object key"),
-                                              std::move(cause));
+        backend->cloudWriteFailure =
+            WithCause(MakeError(PlatformServiceErrors::ProviderFailed, "private provider object key"), std::move(cause));
         const auto result = frontend.WriteCloudObject(MutationWrite(*session.Subject()));
         RequireError(result, PlatformServiceErrors::ProviderFailed);
         const auto &error = result.ErrorValue();
@@ -318,8 +318,7 @@ namespace Horo::PlatformServices {
         CHECK(backend->requests.RecordCount() == 0);
     }
 
-    TEST_CASE("Cloud terminal observers follow the exact issuing frontend and store",
-              "[platform-services][frontend][cloud][completion]") {
+    TEST_CASE("Cloud terminal observers follow the exact issuing frontend and store", "[platform-services][frontend][cloud][completion]") {
         auto backend = std::make_shared<RoutingBackend>();
         auto otherBackend = std::make_shared<RoutingBackend>();
         const auto session = Session();
@@ -333,7 +332,8 @@ namespace Horo::PlatformServices {
         REQUIRE(other.HasValue());
         CHECK(request.Value().Id() == other.Value().Id());
         CHECK(request.Value().Generation() == other.Value().Generation());
-        auto observer = [](const PlatformRequestSnapshot<CloudBlobReadResult> &) {};
+        auto observer = [](const PlatformRequestSnapshot<CloudBlobReadResult> &) {
+        };
         RequireError(frontend.OnCloudComplete(other.Value(), observer), RequestErrors::Stale);
         auto backendOnly = backend->requests.Admit<CloudBlobReadResult>();
         REQUIRE(backendOnly.HasValue());
@@ -352,7 +352,9 @@ namespace Horo::PlatformServices {
             CHECK(failure->message != "private provider path");
         });
         REQUIRE(watched.HasValue());
-        auto cancelled = movedFrontend.OnCloudComplete(handle, [&](const auto &) { FAIL("Suppressed observer called"); });
+        auto cancelled = movedFrontend.OnCloudComplete(handle, [&](const auto &) {
+            FAIL("Suppressed observer called");
+        });
         REQUIRE(cancelled.HasValue());
         auto cancelledObserver = std::move(cancelled).Value();
         cancelledObserver.Reset();
@@ -364,7 +366,9 @@ namespace Horo::PlatformServices {
         CHECK(deliveries == 1);
         CHECK(backend->requests.DispatchCompletions() == 0);
 
-        auto pending = movedFrontend.OnCloudComplete(handle, [&](const auto &) { FAIL("Closed frontend observer called"); });
+        auto pending = movedFrontend.OnCloudComplete(handle, [&](const auto &) {
+            FAIL("Closed frontend observer called");
+        });
         REQUIRE(pending.HasValue());
         REQUIRE(movedFrontend.Close().HasValue());
         CHECK(backend->requests.DispatchCompletions() == 0);

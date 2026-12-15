@@ -13,7 +13,8 @@ namespace {
         const std::array nodes{GeneratorNode{id, payload}};
         const std::array outputs{id, id};
         return CompiledSoundGenerator::Compile({GeneratorAssetId::Create(AssetKey).Value(), 9, 1, nodes, {}, outputs},
-                                                {1, AudioSpeakerPreset::Stereo, 48'000, 16}).Value();
+                                               {1, AudioSpeakerPreset::Stereo, 48'000, 16})
+            .Value();
     }
 
     GeneratorPoolLimits Limits() {
@@ -57,15 +58,16 @@ TEST_CASE("Generator pool rejects stale handles without allocating on start rend
     ++next.generation;
     const auto allocations = Horo::Tests::AllocationProbe::Count();
     const auto frees = Horo::Tests::AllocationProbe::FreeCount();
-    const std::array result{pool.Start(first.voice, 1), pool.Start(next, 2), pool.Render(first, 1, false), pool.Restart(first.voice),
-                            pool.Retire(first.voice), pool.Start(first.voice, 1), pool.Start(next, 2), pool.Render(first, 1, false),
-                            pool.Retire(first.voice), pool.Retire(next)};
+    const std::array result{pool.Start(first.voice, 1), pool.Start(next, 2),          pool.Render(first, 1, false),
+                            pool.Restart(first.voice),  pool.Retire(first.voice),     pool.Start(first.voice, 1),
+                            pool.Start(next, 2),        pool.Render(first, 1, false), pool.Retire(first.voice),
+                            pool.Retire(next)};
     const auto acquired = Horo::Tests::AllocationProbe::Count() - allocations;
     const auto released = Horo::Tests::AllocationProbe::FreeCount() - frees;
     REQUIRE(acquired == 0);
     REQUIRE(released == 0);
-    REQUIRE(result == std::array{Status::Ready, Status::Occupied, Status::Rendered, Status::Ready, Status::Ready,
-                                 Status::Stale, Status::Ready, Status::Stale, Status::Stale, Status::Ready});
+    REQUIRE(result == std::array{Status::Ready, Status::Occupied, Status::Rendered, Status::Ready, Status::Ready, Status::Stale,
+                                 Status::Ready, Status::Stale, Status::Stale, Status::Ready});
     REQUIRE(pool.Start({Owner, 3, 1}, 0) == Status::Stale);
 }
 
@@ -128,8 +130,7 @@ namespace {
         const auto gain = IdOf<GeneratorNodeId>(2);
         const auto scale = IdOf<GeneratorNodeId>(3);
         const std::array nodes{GeneratorNode{shape, GeneratorShape{GateId, {0, 0, 1, 2}}},
-                               GeneratorNode{gain, GeneratorParameter{GainId, 0, 1, 0}},
-                               GeneratorNode{scale, GeneratorScale{}}};
+                               GeneratorNode{gain, GeneratorParameter{GainId, 0, 1, 0}}, GeneratorNode{scale, GeneratorScale{}}};
         const std::array links{GeneratorLink{IdOf<GeneratorLinkId>(1), shape, scale, 0},
                                GeneratorLink{IdOf<GeneratorLinkId>(2), gain, scale, 1}};
         const std::array outputs{scale, scale};
@@ -168,6 +169,30 @@ TEST_CASE("Generator events apply before their exact sample and preserve ramps a
     REQUIRE(pool.RenderScheduled(b, 1, false, events) == Status::InvalidBlock);
 }
 
+TEST_CASE("Generator ramps accumulate sub-ULP steps across virtual blocks before retargeting", "[generator][schedule]") {
+    auto pool = GeneratorVoicePool::Prepare(ScheduledProgram(), {}, Limits()).Value();
+    auto plan = Plan(Asset());
+    Block block;
+    auto input = Voice(*plan, block, 2, 1);
+    REQUIRE(pool.Start(input.voice, 1) == Status::Ready);
+    constexpr float start = 0.5F;
+    constexpr float delta = 0x1p-20F;  // 16 binary32 steps over 64 frames.
+    const std::array events{GeneratorEvent{input.voice, 0, 0, GateId, 1}, GeneratorEvent{input.voice, 0, 1, GainId, start},
+                            GeneratorEvent{input.voice, 1, 1, GainId, start + delta, 64}};
+    input.samples.validFrames = 16;
+    REQUIRE(pool.RenderScheduled(input, 1, true, events) == Status::Virtual);
+    REQUIRE(pool.Render(input, 1, false) == Status::Rendered);
+    CHECK(block.left[0] == start + delta / 4);
+    input.samples.validFrames = 1;
+    REQUIRE(pool.Render(input, 1, false) == Status::Rendered);
+    CHECK(block.left[0] == start + delta / 2);
+    const std::array retarget{GeneratorEvent{input.voice, 33, 1, GainId, 0, 2}};
+    input.samples.validFrames = 2;
+    REQUIRE(pool.RenderScheduled(input, 1, false, retarget) == Status::Rendered);
+    CHECK(block.left[0] == (start + delta / 2) / 2);
+    CHECK(block.left[1] == 0.0F);
+}
+
 TEST_CASE("Generator rejects a whole invalid event block before mutating state or output", "[generator][schedule]") {
     auto pool = GeneratorVoicePool::Prepare(ScheduledProgram(), {}, Limits()).Value();
     Block block;
@@ -175,15 +200,33 @@ TEST_CASE("Generator rejects a whole invalid event block before mutating state o
     REQUIRE(pool.Start(voice.voice, 4) == Status::Ready);
     block.Fill(7);
     std::vector events{GeneratorEvent{voice.voice, 0, 0, GateId, 1}, GeneratorEvent{voice.voice, 0, 1, GainId, 1}};
-    SECTION("foreign generation") { ++events[1].voice.generation; }
-    SECTION("unknown pin") { events[1].instruction = 4; }
-    SECTION("not a control") { events[1].instruction = 2; }
-    SECTION("duplicate pin") { events[1] = events[0]; }
-    SECTION("reverse order") { std::ranges::reverse(events); }
-    SECTION("wrong identity") { events[1].target = IdOf<AudioParameterId>(8); }
-    SECTION("out of range") { events[1].value = 1.1F; }
-    SECTION("gate ramp") { events[0].rampFrames = 1; }
-    SECTION("next block") { events[1].frame = 16; }
+    SECTION("foreign generation") {
+        ++events[1].voice.generation;
+    }
+    SECTION("unknown pin") {
+        events[1].instruction = 4;
+    }
+    SECTION("not a control") {
+        events[1].instruction = 2;
+    }
+    SECTION("duplicate pin") {
+        events[1] = events[0];
+    }
+    SECTION("reverse order") {
+        std::ranges::reverse(events);
+    }
+    SECTION("wrong identity") {
+        events[1].target = IdOf<AudioParameterId>(8);
+    }
+    SECTION("out of range") {
+        events[1].value = 1.1F;
+    }
+    SECTION("gate ramp") {
+        events[0].rampFrames = 1;
+    }
+    SECTION("next block") {
+        events[1].frame = 16;
+    }
     SECTION("budget") {
         events.push_back({voice.voice, 1, 0, GateId, 0});
         events.push_back({voice.voice, 2, 0, GateId, 1});
@@ -248,8 +291,9 @@ TEST_CASE("Generator profiling replays a separate voice without consuming live s
                            GeneratorNode{c, GeneratorSum{}}};
     const std::array links{GeneratorLink{IdOf<GeneratorLinkId>(1), a, c, 0}, GeneratorLink{IdOf<GeneratorLinkId>(2), b, c, 1}};
     const std::array outputs{c, c};
-    const auto plan = CompiledSoundGenerator::Compile({GeneratorAssetId::Create(AssetKey).Value(), 9, 1, nodes, links, outputs},
-                                                       Program().Profile()).Value();
+    const auto plan =
+        CompiledSoundGenerator::Compile({GeneratorAssetId::Create(AssetKey).Value(), 9, 1, nodes, links, outputs}, Program().Profile())
+            .Value();
     auto pool = GeneratorVoicePool::Prepare(plan, {}, Limits()).Value();
     auto mixer = Plan(Asset());
     Block first, second;

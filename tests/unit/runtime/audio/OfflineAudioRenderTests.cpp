@@ -15,7 +15,7 @@ namespace {
         std::uint64_t quiescedAt{};
         std::stop_source *cancel{};  // Test-only cancellation injection; no stop callbacks are registered.
         std::uint64_t cancelAt{};
-        bool fail{};
+        std::uint64_t failAt{std::numeric_limits<std::uint64_t>::max()};
         bool nonfinite{};
         bool malformed{};
 
@@ -26,13 +26,15 @@ namespace {
                 ++core.primed;
                 return {RenderDisposition::Ready, AudioCallbackFaultCode::None};
             }
+            if (invocation.sampleFrame != core.frames || invocation.startedAt.nanoseconds != core.frames * 1'000'000'000 / 48'000)
+                core.malformed = true;
             if (invocation.phase == RenderPhase::Quiescing) {
                 ++core.quiesced;
                 core.quiescedAt = invocation.sampleFrame;
                 return {RenderDisposition::Quiesced, AudioCallbackFaultCode::None};
             }
-            if (invocation.sampleFrame != core.frames || invocation.startedAt.nanoseconds != core.frames * 1'000'000'000 / 48'000)
-                core.malformed = true;
+            if (core.frames == core.failAt)
+                return {};
             for (std::size_t channel = 0; channel < block.planes.size(); ++channel)
                 for (std::uint32_t frame = 0; frame < block.validFrames; ++frame)
                     block.planes[channel][frame] =
@@ -40,7 +42,7 @@ namespace {
             core.frames += block.validFrames;
             if (core.cancel && core.frames >= core.cancelAt)
                 core.cancel->request_stop();
-            return core.fail ? RenderResult{} : RenderResult{RenderDisposition::Rendered, AudioCallbackFaultCode::None};
+            return {RenderDisposition::Rendered, AudioCallbackFaultCode::None};
         }
     };
 
@@ -87,11 +89,22 @@ namespace {
     }
 
     TEST_CASE("Offline faults return no partial export and synchronously quiesce", "[audio][offline]") {
+        auto request = Request();
+        request.tailFrames = 23;
+        // Reject the first block, partial content block, first tail block or partial final tail.
+        for (const auto cursor : {0U, 32U, 35U, 51U}) {
+            CAPTURE(cursor);
+            Core fault;
+            fault.failAt = cursor;
+            const auto result = RenderOfflineAudio(request, {&fault, Core::Process});
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == AudioErrors::CallbackFault.code.Value());
+            CHECK(fault.frames == cursor);
+            CHECK(fault.quiesced == 1);
+            CHECK(fault.quiescedAt == cursor);
+            CHECK_FALSE(fault.malformed);
+        }
         Core core;
-        core.fail = true;
-        REQUIRE(RenderOfflineAudio(Request(), {&core, Core::Process}).HasError());
-        REQUIRE(core.quiesced == 1);
-        core = {};
         core.nonfinite = true;
         REQUIRE(RenderOfflineAudio(Request(), {&core, Core::Process}).HasError());
         REQUIRE(core.quiesced == 1);

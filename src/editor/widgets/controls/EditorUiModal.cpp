@@ -1,4 +1,5 @@
 #include "Horo/Editor/EditorUiModal.h"
+
 #include "Horo/Editor/EditorUiLayout.h"
 
 #include <algorithm>

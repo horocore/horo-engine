@@ -14,16 +14,18 @@
 namespace Horo::Application {
     namespace {
         using Order = Result<std::vector<std::uint32_t>>;
-        const ErrorCodeDescriptor InvalidGraph{ErrorDomainId{"horo.application.asset_import"},
-            ErrorCode{"asset.import.effect.graph"}, ErrorSeverity::Error, "Invalid effect graph.",
-            "Check the selected node schemas, typed ports and synchronous connections."};
+        const ErrorCodeDescriptor InvalidGraph{ErrorDomainId{"horo.application.asset_import"}, ErrorCode{"asset.import.effect.graph"},
+                                               ErrorSeverity::Error, "Invalid effect graph.",
+                                               "Check the selected node schemas, typed ports and synchronous connections."};
 
         /** @brief Keeps a stable node address and authored line even after the host reorders its catalog. */
         Error GraphError(std::string message, const std::uint32_t node = 0, const std::uint32_t line = 0) {
             auto error = MakeError(InvalidGraph, message);
             const auto validLine = line <= std::numeric_limits<int>::max() ? line : 0U;
-            error.diagnostics.push_back({.code = DiagnosticCode{InvalidGraph.code.Value()}, .message = std::move(message),
-                                         .location = {.line = validLine}, .path = node ? std::format("/nodes/{}", node) : "/"});
+            error.diagnostics.push_back({.code = DiagnosticCode{InvalidGraph.code.Value()},
+                                         .message = std::move(message),
+                                         .location = {.line = validLine},
+                                         .path = node ? std::format("/nodes/{}", node) : "/"});
             return error;
         }
 
@@ -48,11 +50,15 @@ namespace Horo::Application {
 
         /** @brief Walks unresolved predecessors until a node on the actual cycle repeats. */
         Order RejectCycle(const Nodes &nodes) {
-            auto id = std::ranges::find_if(nodes, [](const auto &item) { return item.second.pending != 0; })->first;
+            auto id = std::ranges::find_if(nodes, [](const auto &item) {
+                return item.second.pending != 0;
+            })->first;
             std::set<std::uint32_t> seen;
             while (seen.insert(id).second) {
                 const auto &writers = nodes.at(id).writers;
-                id = std::ranges::find_if(writers, [&](const auto &input) { return nodes.at(input.second).pending != 0; })->second;
+                id = std::ranges::find_if(writers, [&](const auto &input) {
+                    return nodes.at(input.second).pending != 0;
+                })->second;
             }
             return Order::Failure(GraphError(std::format("Break the synchronous cycle at node {}.", id), id, nodes.at(id).source.line));
         }
@@ -63,7 +69,8 @@ namespace Horo::Application {
             for (const auto &[id, node] : nodes) {
                 for (const auto &port : node.schema.inputs)
                     if (port.required && !node.writers.contains(port.id))
-                        return Order::Failure(GraphError(std::format("Connect required input {} on node {}.", port.id, id), id, node.source.line));
+                        return Order::Failure(
+                            GraphError(std::format("Connect required input {} on node {}.", port.id, id), id, node.source.line));
                 if (node.source.context != EffectGraphContext::Output && node.readers.empty())
                     return Order::Failure(GraphError(std::format("Connect node {} to an output.", id), id, node.source.line));
                 if (!node.pending)
@@ -102,8 +109,9 @@ namespace Horo::Application {
             const auto input = std::ranges::find(inputs, edge.targetPort, &EffectPortSchema::id);
             if (output == outputs.end() || input == inputs.end() || output->type != input->type ||
                 source.source.context > target.source.context)
-                return GraphError(std::format("Check port types and context order from {}:{} to {}:{}.", edge.sourceNode,
-                                          edge.sourcePort, edge.targetNode, edge.targetPort), edge.targetNode, edge.line);
+                return GraphError(std::format("Check port types and context order from {}:{} to {}:{}.", edge.sourceNode, edge.sourcePort,
+                                              edge.targetNode, edge.targetPort),
+                                  edge.targetNode, edge.line);
             if (!target.writers.emplace(edge.targetPort, edge.sourceNode).second)
                 return GraphError(std::format("Remove the extra writer for input {}.", edge.targetPort), edge.targetNode, edge.line);
             source.readers.push_back(edge.targetNode);
@@ -130,8 +138,8 @@ namespace Horo::Application {
                 schema.outputs.size() > EffectGraphSource::MaximumPortsPerDirection)
                 return Order::Failure(MakeError(Assets::AssetSourceErrors::Limit));
             if (!schema.type || !schema.version || schema.context > EffectGraphContext::Output ||
-                (schema.context == EffectGraphContext::Output && !schema.outputs.empty()) ||
-                !ValidPorts(schema.inputs, true) || !ValidPorts(schema.outputs, false) || !schemas.emplace(schema.type, &schema).second)
+                (schema.context == EffectGraphContext::Output && !schema.outputs.empty()) || !ValidPorts(schema.inputs, true) ||
+                !ValidPorts(schema.outputs, false) || !schemas.emplace(schema.type, &schema).second)
                 return Order::Failure(GraphError(std::format("Invalid or ambiguous effect schema {}.", schema.type)));
         }
         Nodes nodes;
@@ -143,7 +151,7 @@ namespace Horo::Application {
                 node.version != schema->second->version || node.context != schema->second->context ||
                 !nodes.try_emplace(node.id, Node{node, *schema->second, {}, {}}).second)
                 return Order::Failure(GraphError(std::format("Check node {} and its type {} version {}.", node.id, node.type, node.version),
-                              node.id, node.line));
+                                                 node.id, node.line));
         }
         auto connections = graph.connections;
         std::ranges::sort(connections, {}, [](const EffectGraphConnection &edge) {
@@ -156,7 +164,8 @@ namespace Horo::Application {
                 return Order::Failure(std::move(*failure));
         }
         return Schedule(nodes, cancellation);
-    } catch (const std::bad_alloc &) {
+    } catch (const std::bad_alloc &) {  // Report sort storage exhaustion as a source limit.
+
         return Order::Failure(MakeError(Assets::AssetSourceErrors::Limit));
     }
 }  // namespace Horo::Application

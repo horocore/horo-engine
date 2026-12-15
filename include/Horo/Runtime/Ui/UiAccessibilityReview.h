@@ -25,7 +25,7 @@ namespace Horo::Runtime::Ui {
         std::array<char, 256> name{};
         std::array<char, 512> text{};
         std::uint16_t nameBytes{}, textBytes{};
-        bool textOmitted{}; /**< Oversized text is omitted whole, never split at an arbitrary UTF-8 byte. */
+        bool textOmitted{};                         /**< Oversized text is omitted whole, never split at an arbitrary UTF-8 byte. */
         UiAccessibilityAnnouncementId announcement; /**< Owner-issued occurrence ID for announcement diagnostics. */
         UiAccessibilityAnnouncementPolicy policy{UiAccessibilityAnnouncementPolicy::Off}; /**< Requested announcement priority. */
 

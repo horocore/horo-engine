@@ -1062,7 +1062,7 @@ namespace Horo::Application::PrefabAtomicTest {
             const auto customStimulus = MakeIdentity<AI::StimulusTypeId>(21);
             const AI::PerceptionDescriptorOrigin origin{.provider = MakeIdentity<AI::PerceptionProviderId>(22)};
             AI::PerceptionSenseContract contract{{customSense, origin, "Native sense", {}},
-                                                  {customStimulus, origin, "Native stimulus", 1, {}}};
+                                                 {customStimulus, origin, "Native stimulus", 1, {}}};
             bool hearingOnly{};
             SECTION("mixed project aligns hearing and native stimulus identities") {}
             SECTION("hearing does not require a contract from the module") {

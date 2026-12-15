@@ -376,7 +376,6 @@ namespace Horo::Editor {
         return Return::Success(target);
     }
 
-
     /** @copydoc EvaluateColliderGroupTransform */
     Result<std::vector<ColliderTransformEdit>> EvaluateColliderGroupTransform(const std::span<const ColliderPresentation> selection,
                                                                               Math::Transform primaryDraft, const bool snap,

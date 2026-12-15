@@ -49,15 +49,15 @@ namespace Horo::Editor {
         const Input::RawInputSnapshot &input = router->Snapshot();
         TransformGizmoIntent transform;
         const TransformGizmoDrawContext gizmoContext{
-                .origin = context.origin,
-                .width = context.width,
-                .height = context.height,
-                .hovered = context.hovered,
-                .input = input,
-                .viewModel = context.view.transform,
-                .intent = transform,
-                .contributedAxis = context.contributedAxis,
-                .depthRange = context.depthRange,
+            .origin = context.origin,
+            .width = context.width,
+            .height = context.height,
+            .hovered = context.hovered,
+            .input = input,
+            .viewModel = context.view.transform,
+            .intent = transform,
+            .contributedAxis = context.contributedAxis,
+            .depthRange = context.depthRange,
         };
         std::optional<ColliderViewportIntent> collider;
         if (colliders_.Draw(context.drawList, {gizmoContext, context.view, collider}, capture_, context.localization))

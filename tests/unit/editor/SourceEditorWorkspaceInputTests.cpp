@@ -6,10 +6,10 @@
 #include "Horo/Editor/WorkspacePanelHost.h"
 #include "editor/input/EditorInputActions.h"
 #include "editor/screens/workspace/EditorWorkspaceScreen.h"
+#include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
-#include "editor/screens/workspace/EditorWorkspaceView.h"
 #include "editor/screens/workspace/ai/queries/EnvironmentQueryWorkspaceDocument.h"
 #include "editor/screens/workspace/commands/WorkspaceAiAuthoringRequests.h"
 #include "editor/screens/workspace/commands/WorkspaceAiHistoryTarget.h"
@@ -34,8 +34,8 @@ TEST_CASE("Editor Play projects a rebindable interaction as one gameplay press",
     Input::InputRouter router;
     REQUIRE(router.SetActionMap(BuildEditorInputActions()).HasValue());
     Input::InputBindingProfile profile;
-    profile.overrides.push_back({Input::ActionId{kGameplayInteractAction},
-                                 {{.kind = Input::BindingControlKind::Key, .key = Input::Key::Space}}});
+    profile.overrides.push_back(
+        {Input::ActionId{kGameplayInteractAction}, {{.kind = Input::BindingControlKind::Key, .key = Input::Key::Space}}});
     REQUIRE(router.SetProfile(profile).HasValue());
     WorkspaceScreenDetail::WorkspaceInputState workspace{router};
     Input::RawInputCollector input;
@@ -83,10 +83,10 @@ TEST_CASE("Workspace language requests require the focused source publication", 
     const auto focused = controller.ViewModel().ActiveDocument();
     REQUIRE(focused == source.documents.back().Identity().instance);
     const auto request = [&](const SourceDocumentSnapshot &publication) {
-        const auto action = SourceLanguageAction{
-            SourceLanguageIntent{publication.PublicationFence(), SourceLanguageRequestKind::Completion, {}}};
+        const auto action =
+            SourceLanguageAction{SourceLanguageIntent{publication.PublicationFence(), SourceLanguageRequestKind::Completion, {}}};
         const EditorWorkspaceViewCommandData command{.command = EditorWorkspaceViewCommand::SourceLanguage,
-                                                    .sourceLanguage = std::make_shared<const SourceLanguageAction>(action)};
+                                                     .sourceLanguage = std::make_shared<const SourceLanguageAction>(action)};
         controller.ProcessCommand(command);
     };
     controller.ProcessCommand({.command = EditorWorkspaceViewCommand::SourceLanguage});

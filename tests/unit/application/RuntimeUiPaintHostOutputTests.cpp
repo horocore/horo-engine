@@ -1,6 +1,5 @@
-#include "RuntimeUiPaintHostTestFixture.h"
-
 #include "Horo/Runtime/Ui/UiVisualAccessibility.h"
+#include "RuntimeUiPaintHostTestFixture.h"
 
 #include <catch2/generators/catch_generators.hpp>
 #include <limits>

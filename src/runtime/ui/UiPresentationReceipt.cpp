@@ -1,6 +1,7 @@
 #include "Horo/Runtime/Ui/UiPresentationReceipt.h"
 
 #include "Horo/Runtime/Ui/UiErrors.h"
+#include "UiWorldCanvasBasis.h"
 
 #include <cmath>
 
@@ -16,10 +17,7 @@ namespace Horo::Runtime::Ui {
         if (!Math::IsFinite(origin) || !Math::IsFinite(horizontalExtent) || !Math::IsFinite(verticalExtent))
             return false;
         const auto normalLengthSquared = Math::LengthSquared(Math::Cross(horizontalExtent, verticalExtent));
-        const double xx = Math::Dot(horizontalExtent, horizontalExtent);
-        const double xy = Math::Dot(horizontalExtent, verticalExtent);
-        const double yy = Math::Dot(verticalExtent, verticalExtent);
-        const double determinant = xx * yy - xy * xy;
+        const auto determinant = Detail::UiWorldCanvasBasis{*this}.determinant;
         return std::isfinite(normalLengthSquared) && normalLengthSquared > 0 && std::isfinite(determinant) &&
                determinant > static_cast<double>(Math::DefaultEpsilon) * normalLengthSquared;
     }

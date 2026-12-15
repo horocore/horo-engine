@@ -41,11 +41,15 @@ namespace Horo::Audio::Detail {
         }
 
         /** @brief Use one row for an exact phase and interpolate only between rows. */
-        double EvaluateScalar(const std::span<const float> history, const std::uint32_t oldest, const float *lower,
-                              const float *upper, const double blend) noexcept {
+        double EvaluateScalar(const std::span<const float> history, const std::uint32_t oldest, const float *lower, const float *upper,
+                              const double blend) noexcept {
             if (blend == 0.0)
-                return Accumulate(history, oldest, [lower](const std::size_t tap) { return lower[tap]; });
-            return Accumulate(history, oldest, [=](const std::size_t tap) { return Interpolate(lower[tap], upper[tap], blend); });
+                return Accumulate(history, oldest, [lower](const std::size_t tap) {
+                    return lower[tap];
+                });
+            return Accumulate(history, oldest, [=](const std::size_t tap) {
+                return Interpolate(lower[tap], upper[tap], blend);
+            });
         }
 
         /** @brief Sample a finite Hann-windowed low-pass sinc; all transcendental work is control-thread-only. */
@@ -95,8 +99,9 @@ namespace Horo::Audio::Detail {
         }
         const auto bytes = CoefficientBytes(plan.Taps());
         if (bytes > maximumBytes) {
-            return Result<ResamplerKernel>::Failure(AudioErrors::BudgetFailure(
-                AudioErrors::ResamplerBudgetExceeded, DiagnosticCode{"audio.budget.resampler_coefficient_bytes"}, bytes, maximumBytes));
+            return Result<ResamplerKernel>::Failure(AudioErrors::BudgetFailure(AudioErrors::ResamplerBudgetExceeded,
+                                                                               DiagnosticCode{"audio.budget.resampler_coefficient_bytes"},
+                                                                               bytes, maximumBytes));
         }
         const auto count = bytes / sizeof(float);
         auto coefficients = std::make_unique<float[]>(static_cast<std::size_t>(count));
@@ -147,7 +152,9 @@ namespace Horo::Audio::Detail {
             std::array<double, SharedTaps> weights{};
             for (std::size_t tap = 0; tap < taps_; ++tap)
                 weights[tap] = Interpolate(lower[tap], upper[tap], blend);
-            const auto weight = [&weights](const std::size_t tap) { return weights[tap]; };
+            const auto weight = [&weights](const std::size_t tap) {
+                return weights[tap];
+            };
             for (std::size_t channel = 0; channel < results.size(); ++channel)
                 results[channel] = Accumulate(history.subspan(channel * taps_, taps_), oldest, weight);
             return;

@@ -14,10 +14,22 @@
 
 namespace Horo::Application {
     /** @brief Reconciling includes interrupted attempts whose provider outcome is unknown. */
-    enum class CloudSaveReplayState : std::uint8_t { Pending, Reconciling, Confirmed, Failed, Expired, Superseded };
+    enum class CloudSaveReplayState : std::uint8_t {
+        Pending,
+        Reconciling,
+        Confirmed,
+        Failed,
+        Expired,
+        Superseded
+    };
 
     /** @brief Owner decision after verifying the exact request, precondition and any remote effect. */
-    enum class CloudSaveReplayOutcome : std::uint8_t { Confirmed, PermanentFailure, ProvenNotCommitted, Unknown };
+    enum class CloudSaveReplayOutcome : std::uint8_t {
+        Confirmed,
+        PermanentFailure,
+        ProvenNotCommitted,
+        Unknown
+    };
 
     /** @brief Persistent schedule for one immutable journal entry. All times are trusted host Unix milliseconds. */
     struct CloudSaveReplayRecord final {
@@ -42,12 +54,16 @@ namespace Horo::Application {
     class CloudSaveDeletionDispatch final {
     public:
         /** @brief Returns the issued request for cancellation and owned observation. */
-        [[nodiscard]] const CloudSaveRequest<PlatformServices::CloudMutationResult> &Request() const noexcept { return request_; }
+        [[nodiscard]] const CloudSaveRequest<PlatformServices::CloudMutationResult> &Request() const noexcept {
+            return request_;
+        }
 
     private:
         friend class CloudSaveReplayQueue;
+
         CloudSaveDeletionDispatch(CloudSaveReplayAttempt attempt, CloudSaveRequest<PlatformServices::CloudMutationResult> request)
             : attempt_(std::move(attempt)), request_(std::move(request)) {}
+
         CloudSaveReplayAttempt attempt_;
         CloudSaveRequest<PlatformServices::CloudMutationResult> request_;
     };
@@ -68,7 +84,9 @@ namespace Horo::Application {
                                                                const CloudSaveMutationJournal &journal, std::size_t capacity);
 
         /** @brief Returns a borrowed view invalidated by the next successful mutation. */
-        [[nodiscard]] std::span<const CloudSaveReplayRecord> Records() const noexcept { return records_; }
+        [[nodiscard]] std::span<const CloudSaveReplayRecord> Records() const noexcept {
+            return records_;
+        }
 
         /** @brief Durably records a local upload or explicit retained deletion without contacting a provider.
          * @param lifecycle Local generation authority. @param access Current profile selection.
@@ -76,9 +94,10 @@ namespace Horo::Application {
          * @param maximumAttempts Total attempts, between 1 and 16. @param cancellation Stop before index publication.
          * @return Current schedule. Repeating an existing ID never resets attempts or extends its expiry.
          */
-        [[nodiscard]] Result<CloudSaveReplayRecord> Enqueue(
-            Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access, CloudSaveMutationIntent intent,
-            std::uint64_t now, std::uint64_t expires, std::uint8_t maximumAttempts, const CancellationToken &cancellation = {});
+        [[nodiscard]] Result<CloudSaveReplayRecord> Enqueue(Runtime::SaveSlotLifecycle &lifecycle,
+                                                            const Runtime::SaveNamespaceAccessRequest &access,
+                                                            CloudSaveMutationIntent intent, std::uint64_t now, std::uint64_t expires,
+                                                            std::uint8_t maximumAttempts, const CancellationToken &cancellation = {});
 
         /** @brief Durably enters reconciliation before returning a live, revalidated mutation.
          * @param lifecycle Local generation authority. @param access Current profile binding. @param mutation Selected queue ID.
@@ -86,27 +105,29 @@ namespace Horo::Application {
          * @return Attempt or typed rejection. Use ProbeUpload/ReconcileUpload before upload and DispatchDeletion for deletes.
          * Interrupted attempts remain Reconciling. Reload their journal proof and resolve the exact outcome before another Begin.
          */
-        [[nodiscard]] Result<CloudSaveReplayAttempt> Begin(
-            Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access,
-            Runtime::SaveCloudMutationId mutation, std::uint64_t now, const CancellationToken &cancellation = {});
+        [[nodiscard]] Result<CloudSaveReplayAttempt> Begin(Runtime::SaveSlotLifecycle &lifecycle,
+                                                           const Runtime::SaveNamespaceAccessRequest &access,
+                                                           Runtime::SaveCloudMutationId mutation, std::uint64_t now,
+                                                           const CancellationToken &cancellation = {});
 
         /** @brief Acknowledges the exact durable upload evidence left by PublishUploadConfirmation or ReconcileUpload.
          * @param lifecycle Current local catalog authority. @param access Active profile lease.
          * @param attempt Exact persisted attempt. @param now Current trusted time.
          * @return Confirmed schedule or typed failure. May be retried after interruption without resending the upload.
          */
-        [[nodiscard]] Result<CloudSaveReplayRecord> ConfirmUpload(
-            Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access,
-            const CloudSaveReplayAttempt &attempt, std::uint64_t now);
+        [[nodiscard]] Result<CloudSaveReplayRecord> ConfirmUpload(Runtime::SaveSlotLifecycle &lifecycle,
+                                                                  const Runtime::SaveNamespaceAccessRequest &access,
+                                                                  const CloudSaveReplayAttempt &attempt, std::uint64_t now);
 
         /** @brief Rechecks a pending tombstone against retained local data immediately before conditional dispatch.
          * @param lifecycle Current local authority. @param access Active profile lease.
          * @param attempt Exact persisted attempt. @param now Current trusted time. @param operation Owning operation.
          * @return Bound provider request or typed failure. Recovery only retries the same immutable revision and mutation ID.
          */
-        [[nodiscard]] Result<CloudSaveDeletionDispatch> DispatchDeletion(
-            Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access,
-            const CloudSaveReplayAttempt &attempt, std::uint64_t now, OperationId operation) const;
+        [[nodiscard]] Result<CloudSaveDeletionDispatch> DispatchDeletion(Runtime::SaveSlotLifecycle &lifecycle,
+                                                                         const Runtime::SaveNamespaceAccessRequest &access,
+                                                                         const CloudSaveReplayAttempt &attempt, std::uint64_t now,
+                                                                         OperationId operation) const;
 
         /** @brief Durably acknowledges only a verified successful provider deletion, even on duplicate delivery.
          * @param access Active binding. @param dispatch Exact issued deletion.
@@ -142,13 +163,10 @@ namespace Horo::Application {
         [[nodiscard]] Result<CloudSaveReplayRecord> PublishConfirmed(std::size_t index);
         /** @brief Matches the live queue, session and journal before dispatch or result publication. */
         [[nodiscard]] Result<std::size_t> CheckAttempt(const Runtime::SaveNamespaceAccessRequest &access,
-                                                       const CloudSaveReplayAttempt &attempt, std::uint64_t now,
-                                                       bool allowConfirmed) const;
+                                                       const CloudSaveReplayAttempt &attempt, std::uint64_t now, bool allowConfirmed) const;
         /** @brief Revalidates exact selected generations, including explicitly retained soft deletes. */
-        [[nodiscard]] Result<void> CheckSelection(Runtime::SaveSlotLifecycle &lifecycle,
-                                                   const Runtime::SaveNamespaceAccessRequest &access,
-                                                   const CloudSaveMutationIntent &intent,
-                                                   const CancellationToken &cancellation) const;
+        [[nodiscard]] Result<void> CheckSelection(Runtime::SaveSlotLifecycle &lifecycle, const Runtime::SaveNamespaceAccessRequest &access,
+                                                  const CloudSaveMutationIntent &intent, const CancellationToken &cancellation) const;
 
         DurableFileSystem *files_;
         std::filesystem::path path_;
@@ -158,4 +176,4 @@ namespace Horo::Application {
         std::vector<CloudSaveReplayRecord> records_;
         bool uncertain_{};
     };
-}
+}  // namespace Horo::Application

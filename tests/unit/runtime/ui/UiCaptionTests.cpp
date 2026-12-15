@@ -254,10 +254,11 @@ namespace Horo::Runtime::Ui {
             UiLogicalExtent extent;
             UiLogicalPoint inset;
         };
+
         // At 5.3%, integral 1/64 DIP insets stay exact and fractional ones round inward.
-        for (const auto &[extent, inset] : {ViewportCase{{320 * 64, 500 * 64}, {1086, 1696}},
-                                           ViewportCase{{375 * 64, 812 * 64}, {1272, 2755}},
-                                           ViewportCase{{2500 * 64, 1080 * 64}, {8480, 3664}}}) {
+        for (const auto &[extent, inset] :
+             {ViewportCase{{320 * 64, 500 * 64}, {1086, 1696}}, ViewportCase{{375 * 64, 812 * 64}, {1272, 2755}},
+              ViewportCase{{2500 * 64, 1080 * 64}, {8480, 3664}}}) {
             CAPTURE(extent.width, extent.height);
             const UiLogicalRect viewport{{-100, 25}, extent};
             const UiLogicalRect expected{{viewport.origin.x + inset.x, viewport.origin.y + inset.y},

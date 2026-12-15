@@ -190,8 +190,7 @@ namespace Horo::Editor {
                 auto context = std::move(captured).Value();
                 if (context.values.delta) {
                     auto resolved = Prefab::ResolvePrefabValueOverrides(context.candidate, *context.values.delta,
-                                                                        context.values.schemas.get(),
-                                                                        limits_, cancellation);
+                                                                        context.values.schemas.get(), limits_, cancellation);
                     if (resolved.HasError())
                         return PreviewResult::Failure(resolved.ErrorValue());
                     if (!resolved.Value().effective)
@@ -237,9 +236,8 @@ namespace Horo::Editor {
                 auto candidate = sources.resolver.Resolve(asset_, Prefab::PrefabInstanceId::Create(1).Value(), limits_, cancellation);
                 if (candidate.HasError())
                     return Result<Captured>::Failure(candidate.ErrorValue());
-                auto revision =
-                    Prefab::CapturePrefabValueSnapshotRevision(candidate.Value(), values.Value().delta,
-                                                               values.Value().schemas.get(), limits_);
+                auto revision = Prefab::CapturePrefabValueSnapshotRevision(candidate.Value(), values.Value().delta,
+                                                                           values.Value().schemas.get(), limits_);
                 if (revision.HasError())
                     return Result<Captured>::Failure(revision.ErrorValue());
                 std::array<std::byte, 104> bytes{};

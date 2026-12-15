@@ -114,7 +114,10 @@ successfully exactly once. Update `XR_INPUT_EVIDENCE` in `scripts/dev.py` when
 renaming a required case or replacing it with equivalent coverage. The gate
 also requires explicit coverage for conflicting bindings, independent controller
 disconnects, lost hand evidence, session-specific haptic cancellation and gaze
-rejection. Dropping any of these from both reports invalidates the run.
+rejection. At the Input cutoff it also checks that a rejected action discards
+the entire batch, replacement preserves the assigned player and context,
+and cancellation releases its registration after a neutral commit.
+Dropping any of these from both reports invalidates the run.
 
 ```sh
 set -e
@@ -137,6 +140,49 @@ python3 scripts/dev.py qualify-xr-input --discovery "$build/xr-input-cases.json"
 These cases qualify individual contracts only. An unavailable feature or a rejected
 request provides no evidence of successful device output. The release gate below
 still applies.
+
+## Mixed reality without a device
+
+[XRA-006.9](https://github.com/horocore/horo-engine/issues/2165) exercises
+plane grants, bounded hit tests, anchor localization, protected Save lookup,
+revocation, replacement and shutdown. Lighting tests cover conversion and
+stale data. The passthrough test proves rejection of an unsupported feature
+at negotiation. It does not exercise camera access or compositor output.
+The MR runtime owner must still verify permission changes, tracking recovery
+and persistence across restarts on each declared device.
+
+Use the XR-disabled build configured above. Keep the two reports together.
+
+```sh
+set -e
+build=build/xr-foundation-off
+cmake --build "$build" --target HoroXRCoreTests HoroXRApiTests HoroXRRuntimeTests HoroXRAnchorPersistenceTests
+selection='^HoroXR(Core|Api|Runtime|AnchorPersistence)Tests::'
+ctest --test-dir "$build" -R "$selection" --show-only=json-v1 > "$build/xr-mixed-reality-cases.json"
+ctest --test-dir "$build" -R "$selection" --no-tests=error --timeout 60 --output-on-failure --output-junit xr-mixed-reality-results.xml
+python3 scripts/dev.py qualify-xr-mixed-reality --discovery "$build/xr-mixed-reality-cases.json" --output-junit "$build/xr-mixed-reality-results.xml"
+```
+
+## Rendering without a device
+
+[XRA-004.9](https://github.com/horocore/horo-engine/issues/2146) exercises
+the frame transaction, unsupported profiles, quad routing, color and depth
+ownership, release obligations and recovery after view loss. The renderer
+owner still needs to record GPU synchronization, measured timing and image
+quality per backend, refresh rate and extent. The runtime owner must verify
+loss and restart on the declared runtime and device.
+
+Use the XR-disabled build configured above. Keep the two reports together.
+
+```sh
+set -e
+build=build/xr-foundation-off
+cmake --build "$build" --target HoroXRApiTests HoroXRRuntimeTests
+selection='^HoroXR(Api|Runtime)Tests::'
+ctest --test-dir "$build" -R "$selection" --show-only=json-v1 > "$build/xr-rendering-cases.json"
+ctest --test-dir "$build" -R "$selection" --no-tests=error --timeout 60 --output-on-failure --output-junit xr-rendering-results.xml
+python3 scripts/dev.py qualify-xr-rendering --discovery "$build/xr-rendering-cases.json" --output-junit "$build/xr-rendering-results.xml"
+```
 
 ## Open release evidence
 

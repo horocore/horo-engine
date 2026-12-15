@@ -10,9 +10,15 @@ namespace Horo::VirtualTexture {
         struct EncodingFixture {
             std::array<std::byte, 3> samples{std::byte{1}, std::byte{7}, std::byte{127}};
             TargetProfile profile{AssetCookTargetId::Parse("linux-x64").Value(), 9, 64, 128, 8, true};
-            ImportRequest request{Assets::AssetId::FromBytes({1}), 3, profile.target, 9,
+            ImportRequest request{Assets::AssetId::FromBytes({1}),
+                                  3,
+                                  profile.target,
+                                  9,
                                   {ImportSchemaVersion, 64, 1, MipPolicy::BaseOnly, Compression::Lossless, Semantic::Mask},
-                                  3, 1, PixelFormat::R8, samples};
+                                  3,
+                                  1,
+                                  PixelFormat::R8,
+                                  samples};
 
             PageEncoding Resolve() const {
                 auto selected = PageEncoding::Resolve(request, 3, profile);
@@ -24,8 +30,12 @@ namespace Horo::VirtualTexture {
 
     TEST_CASE("A selected virtual texture format round trips extracted page bytes deterministically", "[vtx][encoding]") {
         EncodingFixture fixture;
-        SECTION("raw") { fixture.request.settings.compression = Compression::Raw; }
-        SECTION("lossless") { fixture.request.settings.compression = Compression::Lossless; }
+        SECTION("raw") {
+            fixture.request.settings.compression = Compression::Raw;
+        }
+        SECTION("lossless") {
+            fixture.request.settings.compression = Compression::Lossless;
+        }
         const auto plan = fixture.Resolve();
         REQUIRE(plan.PageBytes() == 66 * 66);
         const bool raw = fixture.request.settings.compression == Compression::Raw;
@@ -60,13 +70,27 @@ namespace Horo::VirtualTexture {
         // A tool or schema change must deliberately invalidate the host's effective settings key.
         CHECK(FormatSha256(original) == "sha256:b4efb34d99a33d1ffac18615471853c9286ce6fd0b31f2dba7bd608b043945f1");
         CHECK(fixture.Resolve().SettingsDigest() == original);
-        SECTION("compression") { fixture.request.settings.compression = Compression::Raw; }
-        SECTION("addressing") { fixture.request.settings.address = AddressMode::Repeat; }
-        SECTION("target") { fixture.request.target = fixture.profile.target = AssetCookTargetId::Parse("windows-x64").Value(); }
-        SECTION("capability revision") { fixture.request.profileRevision = ++fixture.profile.revision; }
-        SECTION("profile limits") { ++fixture.profile.maxPages; }
-        SECTION("mip policy") { fixture.request.settings.mips = MipPolicy::FullChain; }
-        SECTION("border") { ++fixture.request.settings.border; }
+        SECTION("compression") {
+            fixture.request.settings.compression = Compression::Raw;
+        }
+        SECTION("addressing") {
+            fixture.request.settings.address = AddressMode::Repeat;
+        }
+        SECTION("target") {
+            fixture.request.target = fixture.profile.target = AssetCookTargetId::Parse("windows-x64").Value();
+        }
+        SECTION("capability revision") {
+            fixture.request.profileRevision = ++fixture.profile.revision;
+        }
+        SECTION("profile limits") {
+            ++fixture.profile.maxPages;
+        }
+        SECTION("mip policy") {
+            fixture.request.settings.mips = MipPolicy::FullChain;
+        }
+        SECTION("border") {
+            ++fixture.request.settings.border;
+        }
         CHECK(fixture.Resolve().SettingsDigest() != original);
     }
 
@@ -96,7 +120,9 @@ namespace Horo::VirtualTexture {
         const auto result = plan.Encode(page, storage, stop.Token());
         REQUIRE(result.HasError());
         CHECK(result.ErrorValue().code.Value() == ExtractionCancelled.code.Value());
-        CHECK(std::ranges::all_of(storage, [](auto byte) { return byte == std::byte{42}; }));
+        CHECK(std::ranges::all_of(storage, [](auto byte) {
+            return byte == std::byte{42};
+        }));
     }
 
     TEST_CASE("Virtual texture decoding enforces exact streams and both page digests", "[vtx][encoding]") {
@@ -105,9 +131,15 @@ namespace Horo::VirtualTexture {
         std::vector<std::byte> storage(plan.MaximumStoredBytes());
         auto receipt = plan.Encode(page, storage).Value();
         storage.resize(receipt.storedBytes);
-        SECTION("wrong target settings") { receipt.settingsDigest = {}; }
-        SECTION("changed stored byte") { storage.front() ^= std::byte{1}; }
-        SECTION("changed decoded digest") { receipt.decodedDigest = {}; }
+        SECTION("wrong target settings") {
+            receipt.settingsDigest = {};
+        }
+        SECTION("changed stored byte") {
+            storage.front() ^= std::byte{1};
+        }
+        SECTION("changed decoded digest") {
+            receipt.decodedDigest = {};
+        }
         SECTION("truncated stream with matching stored hash") {
             storage.pop_back();
             receipt.storedBytes = storage.size();

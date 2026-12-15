@@ -1,7 +1,6 @@
-#include "Horo/PCG/PCGErrors.h"
 #include "Horo/Assets/AssetSourcePublication.h"
-
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/PCG/PCGErrors.h"
 #include "PCGDocumentFileTestSupport.h"
 
 #include <limits>
@@ -270,8 +269,8 @@ namespace Horo::Editor {
         struct FaultingMigrator final : PCG::IPCGGraphSourceMigrator {
             bool exhausted{};
 
-            Result<std::vector<std::uint8_t>> Migrate(std::span<const std::uint8_t>, PCG::PCGGraphSchemaVersion,
-                                                      PCG::PCGGraphSchemaVersion, std::size_t) const override {
+            Result<std::vector<std::uint8_t>> Migrate(std::span<const std::uint8_t>, PCG::PCGGraphSchemaVersion, PCG::PCGGraphSchemaVersion,
+                                                      std::size_t) const override {
                 if (exhausted)
                     throw std::bad_alloc{};
                 throw std::runtime_error("graph migration interrupted");

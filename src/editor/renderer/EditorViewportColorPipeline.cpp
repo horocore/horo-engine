@@ -64,8 +64,7 @@ namespace Horo::Editor {
     }
 
     /** @copydoc EditorViewportColorPipeline::RequestAccessibilityPreview */
-    Result<void> EditorViewportColorPipeline::RequestAccessibilityPreview(
-        const std::optional<Accessibility::ColorblindSettings> &preview) {
+    Result<void> EditorViewportColorPipeline::RequestAccessibilityPreview(const std::optional<Accessibility::ColorblindSettings> &preview) {
         if (!preview) {
             accessibilityPreview_.reset();
             return Result<void>::Success();

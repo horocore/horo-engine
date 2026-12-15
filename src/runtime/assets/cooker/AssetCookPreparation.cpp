@@ -1,7 +1,6 @@
 #include "AssetCookPreparation.h"
 
 #include <AssetErrors.h>
-
 #include <algorithm>
 #include <chrono>
 #include <filesystem>

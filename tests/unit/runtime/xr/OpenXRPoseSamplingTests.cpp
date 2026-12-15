@@ -852,9 +852,15 @@ namespace Horo::Tests::OpenXRAction {
         TrackingFixture fixture;
         bool stage = true;
         float warning = 0.3F;
-        SECTION("missing Stage") { stage = false; }
-        SECTION("negative clearance") { warning = -1.0F; }
-        SECTION("nonfinite clearance") { warning = std::numeric_limits<float>::infinity(); }
+        SECTION("missing Stage") {
+            stage = false;
+        }
+        SECTION("negative clearance") {
+            warning = -1.0F;
+        }
+        SECTION("nonfinite clearance") {
+            warning = std::numeric_limits<float>::infinity();
+        }
         const auto prepared = fixture.Prepare(std::nullopt, stage, std::nullopt, warning);
         REQUIRE(prepared.HasError());
         CHECK(prepared.ErrorValue().code.Value() == XRErrors::OperationInvalid.code.Value());

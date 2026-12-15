@@ -1,6 +1,6 @@
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
-#include "Horo/Assets/AssetSourcePublication.h"
 
+#include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Editor/WorkspaceDocumentErrors.h"
 #include "Horo/Prefab/PrefabErrors.h"
@@ -315,8 +315,8 @@ namespace Horo::Editor {
 
     /** @copydoc PrefabDocumentSession::CaptureExternalInspection */
     PrefabExternalInspection PrefabDocumentSession::CaptureExternalInspection() {
-        return {root_, path_, {owner_, identity_.instance, revision_}, accepted_, source_, limits_,
-                conflict_ ? externalComparison_ : nullptr, ++externalObservation_};
+        return {root_,   path_,   {owner_, identity_.instance, revision_},   accepted_,
+                source_, limits_, conflict_ ? externalComparison_ : nullptr, ++externalObservation_};
     }
 
     /** @copydoc PrefabDocumentSession::ObserveExternal */

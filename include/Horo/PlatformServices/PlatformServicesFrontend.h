@@ -120,9 +120,11 @@ namespace Horo::PlatformServices {
          * @param request Handle captured at admission. @param observation Terminal snapshot received from the store.
          * @return True only while the issuing frontend and store are live and all identity evidence matches.
          */
-        template <typename T> [[nodiscard]] bool OwnsObservation(const PlatformRequestHandle<T> &request,
-                                                                 const PlatformRequestSnapshot<T> &observation) const noexcept {
-            if (!open_ || !request.IsValid() || !observation.terminal || !OwnsRequest(request.frontendAuthority_) || request.store_.expired())
+        template <typename T>
+        [[nodiscard]] bool OwnsObservation(const PlatformRequestHandle<T> &request,
+                                           const PlatformRequestSnapshot<T> &observation) const noexcept {
+            if (!open_ || !request.IsValid() || !observation.terminal || !OwnsRequest(request.frontendAuthority_) ||
+                request.store_.expired())
                 return false;
             const auto &store = observation.terminal->store_;
             return !request.store_.owner_before(store) && !store.owner_before(request.store_) && observation.id == request.Id() &&
@@ -161,8 +163,7 @@ namespace Horo::PlatformServices {
          * @details Retain the token for delivery. Closing the frontend revokes observation before backend shutdown begins.
          */
         template <typename T>
-            requires (std::is_same_v<T, CloudObjectPage> || std::is_same_v<T, CloudBlobReadResult> ||
-                      std::is_same_v<T, CloudMutationResult>)
+            requires(std::is_same_v<T, CloudObjectPage> || std::is_same_v<T, CloudBlobReadResult> || std::is_same_v<T, CloudMutationResult>)
         [[nodiscard]] Result<PlatformRequestSubscription> OnCloudComplete(
             const PlatformRequestHandle<T> &request,
             std::type_identity_t<std::function<void(const PlatformRequestSnapshot<T> &)>> observer) const {
@@ -173,11 +174,11 @@ namespace Horo::PlatformServices {
                 return Response::Failure(MakeError(FrontendErrors::InvalidRequest));
             if (!OwnsRequest(request.frontendAuthority_))
                 return Response::Failure(MakeError(RequestErrors::Stale));
-            return PlatformRequestStore::ObserveAdmitted<T>(
-                request, [authority = request.frontendAuthority_, observer = std::move(observer)](const auto &snapshot) {
-                    if (!authority.expired())
-                        observer(snapshot);
-                });
+            return PlatformRequestStore::ObserveAdmitted<T>(request, [authority = request.frontendAuthority_,
+                                                                      observer = std::move(observer)](const auto &snapshot) {
+                if (!authority.expired())
+                    observer(snapshot);
+            });
         }
 
         /**

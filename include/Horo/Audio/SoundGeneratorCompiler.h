@@ -58,8 +58,10 @@ namespace Horo::Audio {
 
     /** @brief Required audio signal times required scalar control. */
     struct GeneratorScale final {};
+
     /** @brief Two required audio signals, combined in pin order. */
     struct GeneratorSum final {};
+
     /** @brief Two required audio signals, multiplied sample by sample. */
     struct GeneratorProduct final {};
 
@@ -104,7 +106,16 @@ namespace Horo::Audio {
     };
 
     /** @brief The budget axis that denied a complete program or voice pool. */
-    enum class GeneratorBudget : std::uint8_t { None, Nodes, Links, State, Scratch, Work, PoolBytes, PoolWork };
+    enum class GeneratorBudget : std::uint8_t {
+        None,
+        Nodes,
+        Links,
+        State,
+        Scratch,
+        Work,
+        PoolBytes,
+        PoolWork
+    };
 
     /** @brief Optional control-side failure detail. An empty node denotes a whole-graph limit. */
     struct GeneratorBudgetRejection final {
@@ -138,21 +149,42 @@ namespace Horo::Audio {
          * @return Complete plan or typed failure. Unsupported schema revisions require explicit upstream migration.
          */
         [[nodiscard]] static Result<CompiledSoundGenerator> Compile(const SoundGeneratorSource &source, const GeneratorProfile &profile,
-                                                                   GeneratorBudgetRejection *rejection = nullptr);
+                                                                    GeneratorBudgetRejection *rejection = nullptr);
+
         /** @brief Read authored identity. @return Pinned procedural asset. */
-        [[nodiscard]] GeneratorAssetId Asset() const noexcept { return asset_; }
+        [[nodiscard]] GeneratorAssetId Asset() const noexcept {
+            return asset_;
+        }
+
         /** @brief Read exact semantic version. @return Pinned asset revision. */
-        [[nodiscard]] std::uint64_t Revision() const noexcept { return revision_; }
+        [[nodiscard]] std::uint64_t Revision() const noexcept {
+            return revision_;
+        }
+
         /** @brief Read ordered instructions. @return Span valid for this plan's lifetime. */
-        [[nodiscard]] std::span<const GeneratorInstruction> Instructions() const noexcept { return instructions_; }
+        [[nodiscard]] std::span<const GeneratorInstruction> Instructions() const noexcept {
+            return instructions_;
+        }
+
         /** @brief Resolve ordered output cells. @return One cell per admitted channel. */
-        [[nodiscard]] std::span<const std::uint32_t> Outputs() const noexcept { return outputs_; }
+        [[nodiscard]] std::span<const std::uint32_t> Outputs() const noexcept {
+            return outputs_;
+        }
+
         /** @brief Identify the cooked payload for host fingerprinting. @return Canonical semantic bytes. */
-        [[nodiscard]] std::span<const std::byte> Bytes() const noexcept { return bytes_; }
+        [[nodiscard]] std::span<const std::byte> Bytes() const noexcept {
+            return bytes_;
+        }
+
         /** @brief Read admitted budgets. @return Immutable target profile. */
-        [[nodiscard]] const GeneratorProfile &Profile() const noexcept { return profile_; }
+        [[nodiscard]] const GeneratorProfile &Profile() const noexcept {
+            return profile_;
+        }
+
         /** @brief Inspect precomputed charges. @return Per-voice limits at maximum block size. */
-        [[nodiscard]] const GeneratorCosts &Costs() const noexcept { return costs_; }
+        [[nodiscard]] const GeneratorCosts &Costs() const noexcept {
+            return costs_;
+        }
 
     private:
         CompiledSoundGenerator() = default;

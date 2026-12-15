@@ -15,8 +15,8 @@ using namespace Horo::AI;
 using namespace std::chrono_literals;
 
 namespace {
-    using Runtime::Ui::CaptionTimeline;
     using Application::NpcDialogueTriggerId;
+    using Runtime::Ui::CaptionTimeline;
     constexpr std::uint64_t AuthoredTrigger = 3;
     constexpr std::uint64_t OtherNpcTrigger = 4;
     constexpr std::uint64_t MissingTrigger = 5;
@@ -67,12 +67,12 @@ namespace {
     /** @brief Publishes an authored NPC with the runtime's normal Behavior Tree admission path. */
     std::unique_ptr<AiSceneActivationCandidate> PublishAgent(AiSceneRuntime &runtime) {
         const std::array keys{BlackboardKeyDescriptor{.key = BlackboardKeyId::Create(1).Value(),
-                                                       .kind = BlackboardValueKind::Boolean,
-                                                       .cardinality = BlackboardValueCardinality::Scalar,
-                                                       .maximumCollectionElements = 1,
-                                                       .presence = BlackboardKeyPresence::Required,
-                                                       .access = BlackboardKeyAccess::ReadWrite,
-                                                       .defaultValue = BlackboardScalarValue{false}}};
+                                                      .kind = BlackboardValueKind::Boolean,
+                                                      .cardinality = BlackboardValueCardinality::Scalar,
+                                                      .maximumCollectionElements = 1,
+                                                      .presence = BlackboardKeyPresence::Required,
+                                                      .access = BlackboardKeyAccess::ReadWrite,
+                                                      .defaultValue = BlackboardScalarValue{false}}};
         auto schema = BlackboardSchema::Capture({.identity = BlackboardSchemaId::Create(1).Value(), .keys = keys});
         if (schema.HasError())
             return {};
@@ -81,25 +81,29 @@ namespace {
         const DecisionNodeDescriptor node{.type = DecisionNodeTypeId::Create(1).Value(),
                                           .origin = {DecisionDescriptorSourceKind::Native, DecisionProviderId::Create(1).Value(), 1},
                                           .source = location};
-        const DecisionAssetDescriptor asset{.asset = DecisionGraphAssetId::Create(1).Value(),
-                                            .kind = DecisionPlanKind::BehaviorTree,
-                                            .schemaVersion = CurrentDecisionAssetSchemaVersion,
-                                            .blackboardSchema = blackboard->Identity(),
-                                            .requiredBlackboardSchemaVersion = {1, 1},
-                                            .nodes = {{.id = DecisionNodeId::Create(1).Value(), .type = node.type,
-                                                       .descriptorVersion = {1, 1}, .source = location}},
-                                            .source = location};
+        const DecisionAssetDescriptor
+            asset{.asset = DecisionGraphAssetId::Create(1).Value(),
+                  .kind = DecisionPlanKind::BehaviorTree,
+                  .schemaVersion = CurrentDecisionAssetSchemaVersion,
+                  .blackboardSchema = blackboard->Identity(),
+                  .requiredBlackboardSchemaVersion = {1, 1},
+                  .nodes = {{.id = DecisionNodeId::Create(1).Value(), .type = node.type, .descriptorVersion = {1, 1}, .source = location}},
+                  .source = location};
         auto compiled = DecisionAssetCompiler::Compile(asset, {}, std::array{node}, std::array{blackboard});
         if (compiled.HasError() || !compiled.Value().IsValid())
             return {};
         const auto controller = ControllerTypeId::Create(1).Value();
-        const AiControllerDescriptor descriptor{.controller = controller, .decisionAsset = asset.asset, .decisionKind = asset.kind,
-                                                .blackboardSchema = blackboard, .decisionPlan = compiled.Value().plan};
+        const AiControllerDescriptor descriptor{.controller = controller,
+                                                .decisionAsset = asset.asset,
+                                                .decisionKind = asset.kind,
+                                                .blackboardSchema = blackboard,
+                                                .decisionPlan = compiled.Value().plan};
         const AiSceneActivationBinding scene{AiRuntimeIncarnation::Create(8).Value(), Runtime::SceneRuntimeId{8}};
         const AiSceneAgentDescriptor agent{.owner = {scene.scene, Runtime::EntityId{.index = 0, .generation = 1}},
                                            .agent = {.agent = AgentId::Create(1).Value()},
-                                           .controller = AiControllerComponent{.controller = controller, .decisionAsset = asset.asset,
-                                                                              .blackboardSchema = blackboard->Identity()}};
+                                           .controller = AiControllerComponent{.controller = controller,
+                                                                               .decisionAsset = asset.asset,
+                                                                               .blackboardSchema = blackboard->Identity()}};
         auto prepared = runtime.PrepareScene(scene, std::array{agent}, std::array{descriptor});
         if (prepared.HasError() || prepared.Value()->ValidatePublication().HasError())
             return {};
@@ -212,7 +216,8 @@ namespace {
     }
 
     /** @brief Verifies that an unknown or mismatched trigger cannot schedule or publish a turn. */
-    int RunRejectedTrigger(App::NpcDialogueScenePresentation &scene, AgentHandle owner, const NpcDialogueGrant &grant, std::string_view mode) {
+    int RunRejectedTrigger(App::NpcDialogueScenePresentation &scene, AgentHandle owner, const NpcDialogueGrant &grant,
+                           std::string_view mode) {
         const auto trigger = NpcDialogueTriggerId::Create(mode == "missing-trigger" ? MissingTrigger : OtherNpcTrigger).Value();
         const auto rejected = scene.Start(owner, trigger, grant, 1, 10, std::chrono::steady_clock::now() + 5s, {});
         return rejected.HasError() && !scene.Pump(grant, 2) && CheckTimeline(scene, grant, true, 0) ? 0 : 17;
@@ -247,8 +252,8 @@ namespace {
         if (queue.HasError())
             return 5;
         JobSystem jobs({.ioWorkerCount = 1});
-        auto channel = App::NpcDialogueScenePresentation::Create(jobs, runtime, std::move(queue).Value(), cues,
-                                                                  cues.front().cue, activation.Triggers(), activation.Binding());
+        auto channel = App::NpcDialogueScenePresentation::Create(jobs, runtime, std::move(queue).Value(), cues, cues.front().cue,
+                                                                 activation.Triggers(), activation.Binding());
         if (channel.HasError())
             return 6;
         auto scene = std::move(channel).Value();

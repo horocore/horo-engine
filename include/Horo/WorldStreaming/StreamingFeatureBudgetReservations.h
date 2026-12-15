@@ -177,14 +177,14 @@ namespace Horo::WorldStreaming {
          * @param feature Owning feature slice. @param key New allocation identity. @param cost Complete nonzero allocation cost.
          * @return Exclusive claim or typed error. Claims block operation release and cannot be spent by ordinary cache realization. */
         [[nodiscard]] Result<StreamingSharedPeakClaim> ClaimSharedPeak(const StreamingFeatureBudgetContext &context,
-                                                                      const StreamingFeatureBudgetReservation &reservation,
-                                                                      StreamingBudgetFeature feature, const SharedAssetKey &key,
-                                                                      const StreamingBudgetAmounts &cost);
+                                                                       const StreamingFeatureBudgetReservation &reservation,
+                                                                       StreamingBudgetFeature feature, const SharedAssetKey &key,
+                                                                       const StreamingBudgetAmounts &cost);
         /** @brief Converts an exact held peak into one resident charge and cell lease.
          * @param context Current authority fence. @param claim Unspent claim for an active operation.
          * @return Exact lease or typed error retaining the claim. @pre Cache owns the complete validated allocation. */
         [[nodiscard]] Result<SharedAssetLease> RealizeClaimedPeak(const StreamingFeatureBudgetContext &context,
-                                                                 const StreamingSharedPeakClaim &claim);
+                                                                  const StreamingSharedPeakClaim &claim);
         /** @brief Restores a discarded candidate's portion to the operation, including during cancellation and shutdown.
          * @param context Current authority fence. @param claim Exact outstanding claim.
          * @return Success or typed stale/invalid result. @pre Workers have retired and candidate storage has been destroyed. */

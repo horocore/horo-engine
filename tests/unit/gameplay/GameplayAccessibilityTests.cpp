@@ -71,14 +71,16 @@ namespace Horo::Gameplay {
             std::int64_t maximum;
             float GameplayAssistPreferences::*preference;
         };
-        constexpr std::array assists{
-            NumericAssist{"accessibility.gameplay.aim_assist", 0, 1000, &GameplayAssistPreferences::aimAssist},
-            NumericAssist{"accessibility.gameplay.aggression_reduction", 0, 1000, &GameplayAssistPreferences::aggressionReduction},
-            NumericAssist{"accessibility.gameplay.reaction_time_multiplier", 1000, 10000,
-                          &GameplayAssistPreferences::reactionTimeMultiplier},
-            NumericAssist{"accessibility.gameplay.post_hit_invulnerability_ms", 0, 60000,
-                          &GameplayAssistPreferences::postHitInvulnerabilitySeconds},
-            NumericAssist{"accessibility.gameplay.damage_multiplier", 0, 10000, &GameplayAssistPreferences::damageMultiplier}};
+
+        constexpr std::array assists{NumericAssist{"accessibility.gameplay.aim_assist", 0, 1000, &GameplayAssistPreferences::aimAssist},
+                                     NumericAssist{"accessibility.gameplay.aggression_reduction", 0, 1000,
+                                                   &GameplayAssistPreferences::aggressionReduction},
+                                     NumericAssist{"accessibility.gameplay.reaction_time_multiplier", 1000, 10000,
+                                                   &GameplayAssistPreferences::reactionTimeMultiplier},
+                                     NumericAssist{"accessibility.gameplay.post_hit_invulnerability_ms", 0, 60000,
+                                                   &GameplayAssistPreferences::postHitInvulnerabilitySeconds},
+                                     NumericAssist{"accessibility.gameplay.damage_multiplier", 0, 10000,
+                                                   &GameplayAssistPreferences::damageMultiplier}};
         const auto schema = Schema();
         const auto unchecked = Schema(false);
         for (const auto &assist : assists) {

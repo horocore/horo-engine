@@ -225,9 +225,9 @@ TEST_CASE("Mounted package assets resolve only through the exact installed recor
         CHECK(text == "verified bytes");
         CHECK(installed->ReadMountedAsset(reference, 13).HasError());
     }
-    for (const auto reference : {"package://com.horo.other/assets/data.bin", "package://com.horo.install-fixture/assets/DATA.bin",
-                                 "package://com.horo.install-fixture/horo-package.toml",
-                                 "package-pinned://com.horo.install-fixture@2.0.0/assets/data.bin"}) {
+    for (const auto reference :
+         {"package://com.horo.other/assets/data.bin", "package://com.horo.install-fixture/assets/DATA.bin",
+          "package://com.horo.install-fixture/horo-package.toml", "package-pinned://com.horo.install-fixture@2.0.0/assets/data.bin"}) {
         const auto unavailable = installed->ReadMountedAsset(reference, 14);
         REQUIRE(unavailable.HasError());
         CHECK(unavailable.ErrorValue().code.Value() == PackageInstallErrors::MountedAssetUnavailable.code.Value());

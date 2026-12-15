@@ -1,7 +1,7 @@
 #include "Horo/Packages/PackageLifecycle.h"
 
-#include "Horo/Packages/PackageLifecycleErrors.h"
 #include "Horo/Packages/NativePackageModuleHost.h"
+#include "Horo/Packages/PackageLifecycleErrors.h"
 #include "PackageActivationComposition.h"
 #include "PackageModuleComposition.h"
 
@@ -16,7 +16,11 @@
 
 namespace Horo::Packages {
     struct PackageRemovalLease::State final {
-        enum class Status : std::uint8_t { Reserved, Released, Published };
+        enum class Status : std::uint8_t {
+            Reserved,
+            Released,
+            Published
+        };
         std::filesystem::path projectRoot;
         std::vector<LockedPackageReference> departing;
         std::shared_ptr<const VerifiedPackageInstallRecord> install;

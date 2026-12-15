@@ -444,7 +444,9 @@ namespace {
         REQUIRE(fixture.gui.localization.Prepare(LocaleTag{"en-US"}));
         REQUIRE(fixture.gui.localization.ActivatePrepared());
         static_cast<void>(fixture.Draw());
-        const auto press = [&] { fixture.PressControl("##XrSetupBody", "haptic_right"); };
+        const auto press = [&] {
+            fixture.PressControl("##XrSetupBody", "haptic_right");
+        };
         press();
         REQUIRE(preview.requests == 1);
         REQUIRE(fixture.Draw().find(fixture.Label("haptic_queued")) != std::string::npos);
@@ -594,6 +596,37 @@ namespace {
         CHECK(withdrawn.find("Near the play-area edge") == std::string::npos);
     }
 
+    TEST_CASE("XR Setup refuses oversized tracking summaries and accepts a fresh bounded sample", "[editor][xr][setup][inspection]") {
+        using Limits = XR::XRTrackingSnapshotHardLimits;
+        SetupFixture fixture;
+        auto &inspection = fixture.setup.inspection;
+        SetCurrentInspection(inspection);
+        inspection.deviceCount = Limits::MaximumDevices;
+        inspection.poses.position[2] = Limits::MaximumPoses;
+        inspection.poses.orientation[2] = Limits::MaximumPoses;
+        inspection.poses.confidence[2] = Limits::MaximumPoses;
+        inspection.spaces[0] = Limits::MaximumPoses;
+        const auto valid = inspection;
+        REQUIRE(fixture.Draw().find(fixture.Label("inspect_poses")) != std::string::npos);
+        SECTION("device inventory") {
+            ++inspection.deviceCount;
+        }
+        SECTION("combined pose bins") {
+            inspection.poses.orientation[1] = 1;
+        }
+        SECTION("combined space references") {
+            inspection.spaces[1] = 1;
+        }
+        const auto refused = fixture.Draw();
+        CHECK(refused.find(fixture.Label("inspect_waiting")) != std::string::npos);
+        CHECK(refused.find(fixture.Label("inspect_devices")) == std::string::npos);
+        CHECK(refused.find(fixture.Label("inspect_poses")) == std::string::npos);
+        CHECK(refused.find(fixture.Label("inspect_capability_revision")) != std::string::npos);
+        inspection = valid;
+        ++inspection.trackingRevision;
+        CHECK(fixture.Draw().find(fixture.Label("inspect_poses")) != std::string::npos);
+    }
+
     TEST_CASE("XR Setup hides retained tracking observations outside the current inspection", "[editor][xr][setup][inspection]") {
         SetupFixture fixture;
         auto &inspection = fixture.setup.inspection;
@@ -621,6 +654,21 @@ namespace {
             hand.generation = 0;
             CHECK(fixture.Draw().find("23 / 0 / 0") == std::string::npos);
             hand.generation = 9;
+            CHECK(fixture.Draw().find("23 / 0 / 0") != std::string::npos);
+        }
+        SECTION("an oversized joint histogram withdraws only that hand's validity") {
+            auto &hand = inspection.hands.front();
+            hand.state = XR::XRTrackedDeviceState::Tracked;
+            hand.generation = 8;
+            hand.validity.position[2] = 23;
+            hand.validity.confidence[2] = XR::XRHandTrackingHardLimits::JointsPerHand;
+            REQUIRE(fixture.Draw().find("23 / 0 / 0") != std::string::npos);
+            hand.validity.confidence[1] = 1;
+            const auto refused = fixture.Draw();
+            CHECK(refused.find("23 / 0 / 0") == std::string::npos);
+            CHECK(refused.find(fixture.Label("inspect_poses")) != std::string::npos);
+            CHECK(refused.find(fixture.Label("inspect_hand_generation")) != std::string::npos);
+            hand.validity.confidence[1] = 0;
             CHECK(fixture.Draw().find("23 / 0 / 0") != std::string::npos);
         }
         SECTION("invalid action evidence is withdrawn independently of current tracking") {
@@ -850,6 +898,19 @@ namespace {
         SECTION("a refresh rate outside the runtime evidence range is not shown") {
             display.refreshMilliHertz[1] = 1'000'001;
         }
+        SECTION("a partial stereo measurement cannot stand in for the session") {
+            refreshInvalid = false;
+            display.viewCount = 1;
+        }
+        SECTION("a partial quad inventory is withdrawn even with three valid extents") {
+            refreshInvalid = false;
+            display.viewCount = 3;
+            display.viewExtents[2] = {512, 512};
+        }
+        SECTION("an extent outside the packaged preflight range is unavailable") {
+            refreshInvalid = false;
+            display.viewExtents[1].width = 65'537;
+        }
         SECTION("a view inventory exceeding its capacity is rejected as a whole") {
             refreshInvalid = false;
             display.viewCount = static_cast<std::uint32_t>(display.viewExtents.size() + 1);
@@ -863,6 +924,18 @@ namespace {
         CHECK((invalid.find(fixture.Label("display_views_unavailable")) != std::string::npos) == !refreshInvalid);
         CHECK((invalid.find("72.000") == std::string::npos) == refreshInvalid);
         CHECK((invalid.find("1024×768") != std::string::npos) == refreshInvalid);
+    }
+
+    TEST_CASE("XR Setup recovers a complete quad measurement without a refresh inventory", "[editor][xr][setup]") {
+        SetupFixture fixture;
+        fixture.setup.report.test = EditorXrSetupTestState::Passed;
+        fixture.setup.report.display =
+            EditorXrDisplayObservation{.viewExtents = {{{1024, 768}, {1100, 800}, {512, 512}, {640, 0}}}, .viewCount = 4};
+        CHECK(fixture.Draw().find("1024×768") == std::string::npos);
+        fixture.setup.report.display->viewExtents[3].height = 65'536;
+        const auto recovered = fixture.Draw();
+        CHECK(recovered.find("1024×768 1100×800 512×512 640×65536") != std::string::npos);
+        CHECK(recovered.find(fixture.Label("display_refresh_unavailable")) != std::string::npos);
     }
 
     TEST_CASE("XR Setup shows both the completed failure and the next request rejection", "[editor][xr][setup]") {

@@ -80,5 +80,5 @@ namespace Horo::Audio {
      * @throws std::bad_alloc When diagnostic storage cannot be allocated.
      */
     [[nodiscard]] Result<AudioBuildReport> DiagnoseAudioBuild(const AudioBuildInput &input, const AudioBuildSource &source,
-                                                             const AudioBuildTarget &target);
+                                                              const AudioBuildTarget &target);
 }  // namespace Horo::Audio

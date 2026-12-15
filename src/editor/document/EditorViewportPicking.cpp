@@ -1,4 +1,5 @@
 #include "editor/document/EditorViewportPicking.h"
+
 #include "editor/renderer/EditorViewportProjection.h"
 
 #include <algorithm>
@@ -34,13 +35,11 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc PickEditorViewportScene */
-    Result<EditorViewportPickResult> PickEditorViewportScene(const EditorViewportPickingView &view,
-                                                            const EditorViewportPickQuery &query) {
+    Result<EditorViewportPickResult> PickEditorViewportScene(const EditorViewportPickingView &view, const EditorViewportPickQuery &query) {
         if (!std::isfinite(query.normalizedX) || !std::isfinite(query.normalizedY) || !std::isfinite(query.aspect) ||
             query.normalizedX < 0.0F || query.normalizedX > 1.0F || query.normalizedY < 0.0F || query.normalizedY > 1.0F ||
             query.aspect <= 0.0F) {
-            return Result<EditorViewportPickResult>::Failure(
-                MakeError(InvalidQuery, "Viewport pick query is outside valid bounds."));
+            return Result<EditorViewportPickResult>::Failure(MakeError(InvalidQuery, "Viewport pick query is outside valid bounds."));
         }
         const auto &scene = view.scene;
         if (!scene.IsValid() || scene.instances.size() != view.objects.size() ||

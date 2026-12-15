@@ -119,8 +119,8 @@ namespace Horo::Editor {
             for (std::size_t index = 0; index < mesh.indices.size(); index += 3) {
                 const auto triangle = mesh.indices.subspan(index, 3);
                 if (!std::ranges::all_of(triangle, [&mesh](std::uint32_t vertex) {
-                        return vertex < mesh.vertices.size() && Math::IsFinite(mesh.vertices[vertex].position);
-                    }))
+                    return vertex < mesh.vertices.size() && Math::IsFinite(mesh.vertices[vertex].position);
+                }))
                     return Distance::Failure(GeometryError("XR pointing triangle has an invalid vertex."));
                 const auto hit = IntersectTriangle(segment, mesh.vertices[triangle[0]].position, mesh.vertices[triangle[1]].position,
                                                    mesh.vertices[triangle[2]].position);

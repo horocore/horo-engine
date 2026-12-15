@@ -50,6 +50,7 @@ namespace Horo::Tests::OpenXRAction {
                 XrPath hand{XR_NULL_PATH};
                 XrPath source{XR_NULL_PATH};
             };
+
             std::array<Route, 2> routes;
             XrPath suggestedProfile{XR_NULL_PATH};
             XrHapticVibration vibration{};

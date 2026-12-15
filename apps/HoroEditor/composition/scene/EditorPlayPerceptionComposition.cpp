@@ -57,9 +57,11 @@ namespace Horo::Application::Internal::EditorProjectSceneDetail {
                                    .workUnitsPerTick = native->workUnitsPerTick,
                                    .scheduling = native->scheduling};
             if (policy.perceptionEvents) {
-                prepared->eventSource = [producer = std::move(policy.perceptionEvents), admittedRegistry = std::move(registry).Value()](
-                                            const Runtime::RuntimeSceneView &scene, const AI::AiSceneRuntime &ai,
-                                            const AI::PerceptionSpatialBroadphase &spatial, const std::uint64_t tick) {
+                prepared->eventSource = [producer = std::move(policy.perceptionEvents),
+                                         admittedRegistry = std::move(registry).Value()](const Runtime::RuntimeSceneView &scene,
+                                                                                         const AI::AiSceneRuntime &ai,
+                                                                                         const AI::PerceptionSpatialBroadphase &spatial,
+                                                                                         const std::uint64_t tick) {
                     return producer(scene, ai, *admittedRegistry, spatial, tick);
                 };
             }

@@ -1,14 +1,14 @@
 #include "Horo/Editor/PhysicsInspector.h"
+#include "Horo/Editor/SceneTransactionContext.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/core/document/SceneDocument.h"
 #include "editor/core/project_model/SceneObjectPresentation.h"
 #include "editor/core/workspace/ColliderViewportRequest.h"
 #include "editor/core/workspace/PhysicsInspectorRequest.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "Horo/Editor/SceneTransactionContext.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/screen/EditorWorkspaceDependencies.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <memory>
@@ -53,10 +53,10 @@ namespace {
     /** @brief Select collider targets using the controller's current document and selection fences. */
     void SelectColliders(EditorWorkspaceController &controller, std::vector<ColliderEditTarget> targets) {
         const auto &view = controller.ViewModel();
-        const EditorWorkspaceViewCommandData selection{
-            .command = EditorWorkspaceViewCommand::SelectPhysicsColliders,
-            .colliderPayload = std::make_shared<const ColliderViewportRequest>(
-                ColliderViewportRequest{view.PhysicsContext(), view.colliderSelectionRevision, std::move(targets), {}})};
+        const EditorWorkspaceViewCommandData
+            selection{.command = EditorWorkspaceViewCommand::SelectPhysicsColliders,
+                      .colliderPayload = std::make_shared<const ColliderViewportRequest>(
+                          ColliderViewportRequest{view.PhysicsContext(), view.colliderSelectionRevision, std::move(targets), {}})};
         controller.ProcessCommand(selection);
     }
 
@@ -170,10 +170,10 @@ TEST_CASE("Collider viewport edits use the real Inspector transaction owner and 
     draft.translation.x = 1;
     const auto edits = EvaluateColliderGroupTransform(controller.ViewModel().viewportColliders, draft, false);
     REQUIRE(edits.HasValue());
-    const EditorWorkspaceViewCommandData commit{
-        .command = EditorWorkspaceViewCommand::CommitPhysicsColliders,
-        .colliderPayload = std::make_shared<const ColliderViewportRequest>(
-            ColliderViewportRequest{view.PhysicsContext(), view.colliderSelectionRevision, view.selectedColliders, edits.Value()})};
+    const EditorWorkspaceViewCommandData commit{.command = EditorWorkspaceViewCommand::CommitPhysicsColliders,
+                                                .colliderPayload = std::make_shared<const ColliderViewportRequest>(
+                                                    ColliderViewportRequest{view.PhysicsContext(), view.colliderSelectionRevision,
+                                                                            view.selectedColliders, edits.Value()})};
     std::size_t events = 0;
     auto subscription = controller.DataBus().Subscribe<SceneDocumentChangedEvent>([&](const auto &) {
         ++events;
@@ -210,10 +210,10 @@ TEST_CASE("Navigation updates ignore attached collider gestures", "[unit][editor
 
     auto transform = view.viewportColliders.front().localTransform;
     transform.translation.x = 1;
-    const EditorWorkspaceViewCommandData navigation{
-        .command = EditorWorkspaceViewCommand::UpdateNavigationComponents,
-        .colliderPayload = std::make_shared<const ColliderViewportRequest>(
-            ColliderViewportRequest{view.PhysicsContext(), view.colliderSelectionRevision, {target}, {{target, 1, transform}}})};
+    const EditorWorkspaceViewCommandData
+        navigation{.command = EditorWorkspaceViewCommand::UpdateNavigationComponents,
+                   .colliderPayload = std::make_shared<const ColliderViewportRequest>(
+                       ColliderViewportRequest{view.PhysicsContext(), view.colliderSelectionRevision, {target}, {{target, 1, transform}}})};
     const auto revision = view.documentRevision;
     controller.ProcessCommand(navigation);
 
@@ -253,9 +253,9 @@ TEST_CASE("Collider viewport selection and permission fences reject detached sta
         cancellation.RequestCancellation();
         commitRequest.context.cancellation = cancellation.Token();
     }
-    const EditorWorkspaceViewCommandData commit{
-        .command = EditorWorkspaceViewCommand::CommitPhysicsColliders,
-        .colliderPayload = std::make_shared<const ColliderViewportRequest>(std::move(commitRequest))};
+    const EditorWorkspaceViewCommandData commit{.command = EditorWorkspaceViewCommand::CommitPhysicsColliders,
+                                                .colliderPayload =
+                                                    std::make_shared<const ColliderViewportRequest>(std::move(commitRequest))};
     controller.ProcessCommand(commit);
     CHECK_FALSE(view.physicsEditError.empty());
     CHECK(view.documentRevision == revision);

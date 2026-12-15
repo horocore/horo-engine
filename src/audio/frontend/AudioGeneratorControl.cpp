@@ -1,5 +1,4 @@
 #include "Horo/Audio/AudioFrontend.h"
-
 #include "Horo/Audio/ScheduledAudioCommandBatch.h"
 #include "Horo/Audio/SoundGeneratorCompiler.h"
 

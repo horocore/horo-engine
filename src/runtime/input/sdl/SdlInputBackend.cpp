@@ -284,7 +284,7 @@ namespace Horo::Input {
         SDL_WindowID windowId{0};
         bool ownsTextInput{}; /**< Only sessions started by this adapter may be stopped during window retirement. */
         bool neutralizeOnBeginFrame{false};
-        bool focusLossPending{}; /**< Keeps the neutral snapshot visible until commit. */
+        bool focusLossPending{};  /**< Keeps the neutral snapshot visible until commit. */
         bool deferredFocusGain{}; /**< A gain observed before the neutral snapshot committed. */
         std::array<TouchSlot, MaximumTouchContacts> touches{};
         std::uint64_t nextTouchGeneration{1};

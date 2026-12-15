@@ -5,9 +5,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#if __has_include("Horo/Gameplay/BehaviorTypes.h") || __has_include("Horo/Gameplay/BehaviorComponent.h") ||                             \
-    __has_include("Horo/Gameplay/BehaviorDescriptor.h") || __has_include("Horo/Gameplay/BehaviorField.h") ||                             \
-    __has_include("Horo/Gameplay/SerializedComponent.h") || __has_include("Horo/Gameplay/ComponentRegistry.h")
+#if __has_include("Horo/Gameplay/BehaviorTypes.h") ||                                                                                      \
+                  __has_include("Horo/Gameplay/BehaviorComponent.h") ||                                                                    \
+                                __has_include("Horo/Gameplay/BehaviorDescriptor.h") ||                                                     \
+                                              __has_include("Horo/Gameplay/BehaviorField.h") ||                                            \
+                                                            __has_include("Horo/Gameplay/SerializedComponent.h") ||                        \
+                                                                          __has_include("Horo/Gameplay/ComponentRegistry.h")
 #error "Scene cell schemas expose gameplay authoring payloads or registries."
 #endif
 

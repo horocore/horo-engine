@@ -125,8 +125,8 @@ namespace Horo::AI {
          * @return The same scheduler slice outcome as the overload without task diagnostics.
          */
         [[nodiscard]] Result<std::optional<AiTaskState>> StepBudgetedWithLocalPolicy(
-            const DecisionGraphStepInput &input, AiWorkBudget &budget, const LocalPolicyUtilityInput &policy,
-            DecisionStepTrace *trace, std::optional<DecisionProviderFailure> *providerFailure);
+            const DecisionGraphStepInput &input, AiWorkBudget &budget, const LocalPolicyUtilityInput &policy, DecisionStepTrace *trace,
+            std::optional<DecisionProviderFailure> *providerFailure);
         /** @brief Advances a budgeted step and optionally reports the first raw task callback error.
          * @param input Exact committed observation for the requested tick.
          * @param budget Scheduler-owned allowance for the current slice.

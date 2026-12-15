@@ -23,10 +23,11 @@ namespace Horo::Application {
         }
 
         DecodedEffectImport Document() {
-            return {{1, 2, 3}, {{Child, EffectReferenceKind::ChildEffect, "/children/0", 11},
-                                {Texture, EffectReferenceKind::Texture, "/textures/0", 17},
-                                {Material, EffectReferenceKind::Material, "/emitters/0/materialId", 29},
-                                {Texture, EffectReferenceKind::Texture, "/textures/1", 34}}};
+            return {{1, 2, 3},
+                    {{Child, EffectReferenceKind::ChildEffect, "/children/0", 11},
+                     {Texture, EffectReferenceKind::Texture, "/textures/0", 17},
+                     {Material, EffectReferenceKind::Material, "/emitters/0/materialId", 29},
+                     {Texture, EffectReferenceKind::Texture, "/textures/1", 34}}};
         }
 
         VfxEffectImporter::Decoder Decode(DecodedEffectImport document) {
@@ -38,8 +39,8 @@ namespace Horo::Application {
 
     TEST_CASE("An effect importer resolves each site with one immutable registry pin", "[assets][vfx][import]") {
         AssetRegistry registry;
-        REQUIRE(registry.Publish({Record(Texture, "core.texture"), Record(Material, "core.material"),
-                                  Record(Child, "core.vfx.effect")}).status == AssetRegistryBuildStatus::Complete);
+        REQUIRE(registry.Publish({Record(Texture, "core.texture"), Record(Material, "core.material"), Record(Child, "core.vfx.effect")})
+                    .status == AssetRegistryBuildStatus::Complete);
         const VfxEffectImporter pinned{registry.Snapshot(), Decode(Document())};
         REQUIRE(registry.Publish({Record(Child, "core.material")}).status == AssetRegistryBuildStatus::Complete);
         const auto imported = pinned.Import({}, {});
@@ -76,14 +77,16 @@ namespace Horo::Application {
         }
         AssetRegistry registry;
         AssetImporterCatalog catalog;
-        REQUIRE(catalog.Register({.contributionId = "test.effect",
-                                  .packageId = "test",
-                                  .moduleId = "test",
-                                  .moduleVersion = "1.0.0",
-                                  .version = "1.0.0",
-                                  .fileExtensions = {"vfx"},
-                                  .assetTypes = {AssetTypeId::Parse("core.vfx.effect").Value()},
-                                  .strategy = std::make_shared<VfxEffectImporter>(registry.Snapshot(), Decode(document))}).HasValue());
+        REQUIRE(catalog
+                    .Register({.contributionId = "test.effect",
+                               .packageId = "test",
+                               .moduleId = "test",
+                               .moduleVersion = "1.0.0",
+                               .version = "1.0.0",
+                               .fileExtensions = {"vfx"},
+                               .assetTypes = {AssetTypeId::Parse("core.vfx.effect").Value()},
+                               .strategy = std::make_shared<VfxEffectImporter>(registry.Snapshot(), Decode(document))})
+                    .HasValue());
         JobSystem jobs{JobSystemConfig{1, 8}};
         AssetImportOperation operation{jobs, catalog.Publish().Value()};
         REQUIRE(operation.Start({.projectRoot = temp.Path(), .sourceFiles = {source}}, {}).HasValue());
@@ -108,17 +111,30 @@ namespace Horo::Application {
     TEST_CASE("Effect import rejects malformed, excessive or cancelled decoder outputs", "[assets][vfx][import]") {
         auto document = Document();
         CancellationSource stop;
-        SECTION("already cancelled") { stop.RequestCancellation(); }
-        SECTION("invalid role") { document.references.front().kind = static_cast<EffectReferenceKind>(99); }
-        SECTION("no source location") { document.references.front().line = 0; }
-        SECTION("hidden field data") { document.references.front().field.push_back('\0'); }
-        SECTION("no output") { document.editorPayload.clear(); }
-        SECTION("too many sites") { document.references.resize(4097); }
+        SECTION("already cancelled") {
+            stop.RequestCancellation();
+        }
+        SECTION("invalid role") {
+            document.references.front().kind = static_cast<EffectReferenceKind>(99);
+        }
+        SECTION("no source location") {
+            document.references.front().line = 0;
+        }
+        SECTION("hidden field data") {
+            document.references.front().field.push_back('\0');
+        }
+        SECTION("no output") {
+            document.editorPayload.clear();
+        }
+        SECTION("too many sites") {
+            document.references.resize(4097);
+        }
         const VfxEffectImporter importer{{}, Decode(std::move(document))};
         const auto rejected = importer.Import({}, stop.Token());
         REQUIRE(rejected.HasError());
         CHECK(rejected.ErrorValue().code.Value() != "asset.import.effect.missing");
     }
+
     TEST_CASE("Effect import validates repeated sites before collapsing dependency IDs", "[assets][vfx][import]") {
         AssetRegistry registry;
         REQUIRE(registry.Publish({Record(Texture, "core.texture")}).status == AssetRegistryBuildStatus::Complete);
@@ -162,12 +178,12 @@ namespace Horo::Application {
         struct GraphFixture {
             using enum EffectGraphContext;
             static constexpr auto particles = EffectPortType::Particles;
-            std::vector<EffectNodeSchema> catalog{
-                {1, 1, Spawn, {}, {{5, particles}, {6, EffectPortType::Scalar}}},
-                {2, 1, Update, {{4, particles, true}}, {{5, particles}}},
-                {3, 1, Output, {{4, particles, true}}, {}}};
-            EffectGraphSource graph{1, {{1, 3, 1, Output, 71}, {4, 2, 1, Update, 42}, {3, 2, 1, Update, 32}, {9, 1, 1, Spawn, 8}},
-                                     {{4, 5, 1, 4, 80}, {3, 5, 4, 4, 81}, {9, 5, 3, 4, 82}}};
+            std::vector<EffectNodeSchema> catalog{{1, 1, Spawn, {}, {{5, particles}, {6, EffectPortType::Scalar}}},
+                                                  {2, 1, Update, {{4, particles, true}}, {{5, particles}}},
+                                                  {3, 1, Output, {{4, particles, true}}, {}}};
+            EffectGraphSource graph{1,
+                                    {{1, 3, 1, Output, 71}, {4, 2, 1, Update, 42}, {3, 2, 1, Update, 32}, {9, 1, 1, Spawn, 8}},
+                                    {{4, 5, 1, 4, 80}, {3, 5, 4, 4, 81}, {9, 5, 3, 4, 82}}};
         };
     }  // namespace
 
@@ -209,22 +225,54 @@ namespace Horo::Application {
 
     TEST_CASE("Invalid effect topology never prepares editor bytes", "[assets][vfx][graph]") {
         GraphFixture f;
-        SECTION("source version") { ++f.graph.version; }
-        SECTION("unknown node") { f.graph.nodes[1].type = 33; }
-        SECTION("duplicate node") { f.graph.nodes.push_back(f.graph.nodes.back()); }
-        SECTION("wrong context") { f.graph.nodes.back().context = EffectGraphContext::Update; }
-        SECTION("unconnected required input") { f.graph.connections.pop_back(); }
-        SECTION("wrong type") { f.graph.connections.back().sourcePort = 6; }
-        SECTION("missing output") { f.graph.connections.back().sourcePort = 98; }
-        SECTION("missing input") { f.graph.connections.back().targetPort = 98; }
-        SECTION("missing endpoint") { f.graph.connections.back().targetNode = 98; }
-        SECTION("missing location") { f.graph.connections.back().line = 0; }
-        SECTION("duplicate writer") { f.graph.connections.push_back(f.graph.connections.back()); }
-        SECTION("orphan") { f.graph.nodes.push_back({8, 1, 1, EffectGraphContext::Spawn, 9}); }
-        SECTION("ambiguous catalog") { f.catalog.push_back(f.catalog.back()); }
-        SECTION("unknown port type") { f.catalog.front().outputs[0].type = static_cast<EffectPortType>(99); }
-        SECTION("duplicate port") { f.catalog.front().outputs[1].id = 5; }
-        SECTION("output cannot drive another context") { f.catalog.back().outputs.push_back({1, EffectPortType::Particles}); }
+        SECTION("source version") {
+            ++f.graph.version;
+        }
+        SECTION("unknown node") {
+            f.graph.nodes[1].type = 33;
+        }
+        SECTION("duplicate node") {
+            f.graph.nodes.push_back(f.graph.nodes.back());
+        }
+        SECTION("wrong context") {
+            f.graph.nodes.back().context = EffectGraphContext::Update;
+        }
+        SECTION("unconnected required input") {
+            f.graph.connections.pop_back();
+        }
+        SECTION("wrong type") {
+            f.graph.connections.back().sourcePort = 6;
+        }
+        SECTION("missing output") {
+            f.graph.connections.back().sourcePort = 98;
+        }
+        SECTION("missing input") {
+            f.graph.connections.back().targetPort = 98;
+        }
+        SECTION("missing endpoint") {
+            f.graph.connections.back().targetNode = 98;
+        }
+        SECTION("missing location") {
+            f.graph.connections.back().line = 0;
+        }
+        SECTION("duplicate writer") {
+            f.graph.connections.push_back(f.graph.connections.back());
+        }
+        SECTION("orphan") {
+            f.graph.nodes.push_back({8, 1, 1, EffectGraphContext::Spawn, 9});
+        }
+        SECTION("ambiguous catalog") {
+            f.catalog.push_back(f.catalog.back());
+        }
+        SECTION("unknown port type") {
+            f.catalog.front().outputs[0].type = static_cast<EffectPortType>(99);
+        }
+        SECTION("duplicate port") {
+            f.catalog.front().outputs[1].id = 5;
+        }
+        SECTION("output cannot drive another context") {
+            f.catalog.back().outputs.push_back({1, EffectPortType::Particles});
+        }
         const VfxEffectImporter importer{{}, Decode({{7}, {}, f.graph}), f.catalog};
         const auto result = importer.Import({}, {});
         REQUIRE(result.HasError());
@@ -256,10 +304,18 @@ namespace Horo::Application {
         REQUIRE(plan.HasValue());
         REQUIRE(plan.Value().size() == EffectGraphSource::MaximumNodes);
         CHECK(std::ranges::is_sorted(plan.Value()));
-        SECTION("excess node") { graph.nodes.push_back(graph.nodes.front()); }
-        SECTION("excess connection") { graph.connections.push_back(graph.connections.front()); }
-        SECTION("excess input") { inputs.push_back({100, EffectPortType::Particles}); }
-        SECTION("excess catalog") { f.catalog.resize(EffectGraphSource::MaximumNodes + 1); }
+        SECTION("excess node") {
+            graph.nodes.push_back(graph.nodes.front());
+        }
+        SECTION("excess connection") {
+            graph.connections.push_back(graph.connections.front());
+        }
+        SECTION("excess input") {
+            inputs.push_back({100, EffectPortType::Particles});
+        }
+        SECTION("excess catalog") {
+            f.catalog.resize(EffectGraphSource::MaximumNodes + 1);
+        }
         const auto rejected = PlanEffectGraph(graph, f.catalog);
         REQUIRE(rejected.HasError());
         CHECK(rejected.ErrorValue().code.Value() == "assets.source.limit");
@@ -292,21 +348,25 @@ namespace Horo::Application {
         std::ofstream{source} << "fixture";
         GraphFixture f;
         int expectedLine = 42;
-        SECTION("node provider version mismatch") { ++f.graph.nodes[1].version; }
+        SECTION("node provider version mismatch") {
+            ++f.graph.nodes[1].version;
+        }
         SECTION("required connection removed") {
             f.graph.connections.erase(f.graph.connections.begin());
             expectedLine = 71;
         }
         const auto strategy = std::make_shared<VfxEffectImporter>(AssetRegistrySnapshot{}, Decode({{7}, {}, f.graph}), f.catalog);
         AssetImporterCatalog catalog;
-        REQUIRE(catalog.Register({.contributionId = "test.graph",
-                                  .packageId = "test",
-                                  .moduleId = "test",
-                                  .moduleVersion = "1.0.0",
-                                  .version = "1.0.0",
-                                  .fileExtensions = {"vfx"},
-                                  .assetTypes = {AssetTypeId::Parse("core.vfx.effect").Value()},
-                                  .strategy = strategy}).HasValue());
+        REQUIRE(catalog
+                    .Register({.contributionId = "test.graph",
+                               .packageId = "test",
+                               .moduleId = "test",
+                               .moduleVersion = "1.0.0",
+                               .version = "1.0.0",
+                               .fileExtensions = {"vfx"},
+                               .assetTypes = {AssetTypeId::Parse("core.vfx.effect").Value()},
+                               .strategy = strategy})
+                    .HasValue());
         JobSystem jobs{JobSystemConfig{1, 8}};
         AssetImportOperation operation{jobs, catalog.Publish().Value()};
         REQUIRE(operation.Start({.projectRoot = temp.Path(), .sourceFiles = {source}}, {}).HasValue());

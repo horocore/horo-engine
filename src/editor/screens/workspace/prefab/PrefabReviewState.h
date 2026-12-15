@@ -11,7 +11,11 @@
 
 namespace Horo::Editor {
     /** @brief Stable source-local difference between a retained draft and one disk revision. */
-    enum class PrefabExternalChange : std::uint8_t { DraftOnly, DiskOnly, Modified };
+    enum class PrefabExternalChange : std::uint8_t {
+        DraftOnly,
+        DiskOnly,
+        Modified
+    };
 
     /** @brief Display values for one changed member. */
     struct PrefabExternalMemberDifference final {

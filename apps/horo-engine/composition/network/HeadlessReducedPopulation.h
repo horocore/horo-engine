@@ -47,8 +47,8 @@ namespace Horo::Application::Internal {
             std::vector<AI::AiReducedAgent> rows;
             rows.reserve(templates.size());
             for (const auto *entity : templates) {
-                const auto position = WorldStreaming::OriginLocalCoordinate::Create(
-                    entity->localTransform.translation, origin.Binding().identity, origin.Binding().generation);
+                const auto position = WorldStreaming::OriginLocalCoordinate::Create(entity->localTransform.translation,
+                                                                                    origin.Binding().identity, origin.Binding().generation);
                 if (position.HasError())
                     return Output::Failure(position.ErrorValue());
                 const auto world = origin.ToGlobal(position.Value());
@@ -60,15 +60,18 @@ namespace Horo::Application::Internal {
             auto created = AI::AiReducedPopulation::Create({rows.size(), maximum, profile.fullDistanceMillimeters}, rows);
             if (created.HasError())
                 return Output::Failure(created.ErrorValue());
-            return Output::Success(HeadlessReducedPopulation{selection.definition, std::move(templates),
-                                                              std::make_shared<AI::AiReducedPopulation>(std::move(created).Value()),
-                                                              std::vector<AI::AiReducedAgent>(maximum), {}, {}});
+            return Output::Success(HeadlessReducedPopulation{selection.definition,
+                                                             std::move(templates),
+                                                             std::make_shared<AI::AiReducedPopulation>(std::move(created).Value()),
+                                                             std::vector<AI::AiReducedAgent>(maximum),
+                                                             {},
+                                                             {}});
         }
 
         /** @brief Queues a bounded promotion using the existing aggregate Scene transaction. */
         Result<void> QueuePromotions(Runtime::RuntimeSceneService &scenes, const WorldStreaming::OriginFrame &origin,
-                                      const Math::WorldCoordinate64 &anchor,
-                                      const std::size_t available, const Runtime::SceneStructuralAdmission &admission) {
+                                     const Math::WorldCoordinate64 &anchor, const std::size_t available,
+                                     const Runtime::SceneStructuralAdmission &admission) {
             if (pending || available == 0 || !scenes.CanQueueStructuralCommands())
                 return Result<void>::Success();
             const auto evaluated = population->EvaluatePromotions(anchor.Millimeters(), candidates);
@@ -89,9 +92,9 @@ namespace Horo::Application::Internal {
 
         /** @brief Retires only exact suspended manifest owners that still qualify at the structural cutoff. */
         Result<void> QueueDemotions(Runtime::RuntimeSceneService &scenes, const Runtime::RuntimeSceneView &view,
-                                     const std::span<const AI::AgentHandle> scheduled, AI::AiTaskScheduler &scheduler,
-                                     const AI::AiRuntimeCapability &capability, const Runtime::SceneStructuralAdmission &admission,
-                                     const auto &outsideSuspensionRadius) {
+                                    const std::span<const AI::AgentHandle> scheduled, AI::AiTaskScheduler &scheduler,
+                                    const AI::AiRuntimeCapability &capability, const Runtime::SceneStructuralAdmission &admission,
+                                    const auto &outsideSuspensionRadius) {
             if (pending || !scenes.CanQueueStructuralCommands())
                 return Result<void>::Success();
             demotionCandidates.clear();
@@ -139,10 +142,12 @@ namespace Horo::Application::Internal {
         std::shared_ptr<AI::AiReducedPopulation> population;
         std::vector<AI::AiReducedAgent> candidates;
         std::shared_ptr<const Runtime::SceneStructuralReceipt> pending;
+
         struct DemotionCandidate final {
             Runtime::EntityRef entity;
             bool hasChild{};
         };
+
         std::vector<DemotionCandidate> demotionCandidates;
 
     private:
@@ -264,7 +269,7 @@ namespace Horo::Application::Internal {
 
         /** @brief Restores exact reduced positions into the current Scene coordinate frame. */
         Result<std::vector<Runtime::RuntimeEntityGroupEntry>> BuildGroup(const std::span<const AI::AiReducedAgent> rows,
-                                                                        const WorldStreaming::OriginFrame &origin) const {
+                                                                         const WorldStreaming::OriginFrame &origin) const {
             using Output = Result<std::vector<Runtime::RuntimeEntityGroupEntry>>;
             std::vector<Runtime::RuntimeEntityGroupEntry> entries;
             entries.reserve(rows.size());
@@ -278,8 +283,10 @@ namespace Horo::Application::Internal {
                     return Output::Failure(local.ErrorValue());
                 auto transform = source.localTransform;
                 transform.translation = local.Value().Value();
-                entries.push_back({.info = {.localTransform = transform, .authoredObject = source.object,
-                                             .primitiveMesh = source.primitiveMesh, .components = source.components}});
+                entries.push_back({.info = {.localTransform = transform,
+                                            .authoredObject = source.object,
+                                            .primitiveMesh = source.primitiveMesh,
+                                            .components = source.components}});
             }
             return Output::Success(std::move(entries));
         }

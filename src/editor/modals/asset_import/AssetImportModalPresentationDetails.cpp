@@ -1,7 +1,7 @@
 #include "AssetImportModalPresentationDetails.h"
-#include "Horo/Editor/EditorUiModal.h"
 
 #include "AssetImportModalPresentationCommon.h"
+#include "Horo/Editor/EditorUiModal.h"
 
 #include <algorithm>
 #include <array>

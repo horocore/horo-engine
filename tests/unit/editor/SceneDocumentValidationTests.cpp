@@ -1,6 +1,5 @@
-#include "editor/core/document/SceneDocumentValidation.h"
-
 #include "Horo/Runtime/Scene/SceneComponents.h"
+#include "editor/core/document/SceneDocumentValidation.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <string>

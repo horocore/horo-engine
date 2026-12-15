@@ -7,7 +7,7 @@
 namespace Horo::Editor {
     /** @brief Presentation state, never serialized into a Sequence asset or source history. */
     struct SequenceTimelineState final {
-        static constexpr double MinimumZoom = 1.0; /**< Fits the entire sequence. */
+        static constexpr double MinimumZoom = 1.0;    /**< Fits the entire sequence. */
         static constexpr double MaximumZoom = 1024.0; /**< Maximum timeline magnification. */
 
         std::uint64_t firstFrame{};

@@ -19,7 +19,8 @@ TEST_CASE("A completion observer cannot erase the active producer or overwrite i
     bool visible{};
     bool erased{};
     bool stopped{};
-    REQUIRE(first.handle.OnCompletion([&](const SaveOperationSnapshot &terminal) {
+    REQUIRE(first.handle
+                .OnCompletion([&](const SaveOperationSnapshot &terminal) {
         visible = arbiter.Snapshot(terminal.operation)->operation.IsTerminal();
         erased = arbiter.Acknowledge(terminal.operation);
         stopped = arbiter.BeginShutdown().HasValue();
@@ -38,15 +39,16 @@ namespace {
     /** @brief One persistent requester. The two barrier phases publish the handle, then its cancellation result. */
     class CancellationWorker final {
     public:
-        CancellationWorker() : worker_([this](std::stop_token stop) {
-            for (;;) {
-                phase_.arrive_and_wait();
-                if (stop.stop_requested())
-                    return;
-                result_ = handle_.RequestCancellation();
-                phase_.arrive_and_wait();
-            }
-        }) {}
+        CancellationWorker()
+            : worker_([this](std::stop_token stop) {
+                  for (;;) {
+                      phase_.arrive_and_wait();
+                      if (stop.stop_requested())
+                          return;
+                      result_ = handle_.RequestCancellation();
+                      phase_.arrive_and_wait();
+                  }
+              }) {}
 
         ~CancellationWorker() {
             worker_.request_stop();
@@ -114,8 +116,10 @@ namespace {
         });
         if (observer.HasError())
             return false;
-        const auto deferred = arbiter.DeferStorageRetry(id, {.category = SaveStorageFailureCategory::TransientIo,
-                                                            .nativeCause = MakeError(SaveErrors::StorageTransientIo)}, clock);
+        const auto deferred = arbiter.DeferStorageRetry(id,
+                                                        {.category = SaveStorageFailureCategory::TransientIo,
+                                                         .nativeCause = MakeError(SaveErrors::StorageTransientIo)},
+                                                        clock);
         if (deferred.HasError() || !deferred.Value() || arbiter.ActiveOperation())
             return false;
 
@@ -127,8 +131,10 @@ namespace {
         if (resumed.HasError() || resumed.Value().has_value() == switched)
             return false;
         if (!switched) {
-            const auto full = arbiter.DeferStorageRetry(id, {.category = SaveStorageFailureCategory::DiskFull,
-                                                            .nativeCause = MakeError(SaveErrors::StorageDiskFull)}, clock + 1);
+            const auto full = arbiter.DeferStorageRetry(id,
+                                                        {.category = SaveStorageFailureCategory::DiskFull,
+                                                         .nativeCause = MakeError(SaveErrors::StorageDiskFull)},
+                                                        clock + 1);
             if (full.HasError() || full.Value())
                 return false;
         }
@@ -153,7 +159,8 @@ TEST_CASE("Autosave and load gates settle once across repeated cancellation and 
                 REQUIRE(retired.RequestCancellation() == SaveCancellationRequestResult::AlreadyTerminal);
                 REQUIRE_FALSE(current.Snapshot()->cancellationRequested);
             }
-            REQUIRE(current.OnCompletion([&, id](const SaveOperationSnapshot &terminal) {
+            REQUIRE(current
+                        .OnCompletion([&, id](const SaveOperationSnapshot &terminal) {
                 if (terminal.operation == id && terminal.IsTerminal())
                     ++completions;
             }).HasValue());
@@ -213,7 +220,8 @@ TEST_CASE("Abandonment callbacks cannot cancel the replacement session's operati
     const auto retired = Admit(owner, Request(1));
     const auto current = Admit(replacement, Request(1));
     unsigned calls{};
-    REQUIRE(retired.handle.OnCompletion([&](const SaveOperationSnapshot &terminal) {
+    REQUIRE(retired.handle
+                .OnCompletion([&](const SaveOperationSnapshot &terminal) {
         ++calls;
         static_cast<void>(owner.Cancel(terminal.operation));
     }).HasValue());

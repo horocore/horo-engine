@@ -54,8 +54,14 @@ namespace Horo::Audio {
                 for (std::size_t i = 0; i < count; ++i) {
                     const auto &query = report.control.queries[i].query;
                     auto &response = responses[i];
-                    response.occlusion = {query.id, provider, 2, query.input.source, listener, AudioAcousticFeature::Occlusion,
-                                          AudioAcousticResultState::Value, 0.25F};
+                    response.occlusion = {query.id,
+                                          provider,
+                                          2,
+                                          query.input.source,
+                                          listener,
+                                          AudioAcousticFeature::Occlusion,
+                                          AudioAcousticResultState::Value,
+                                          0.25F};
                     if (i == 0) {
                         response.state = AudioAcousticPathState::Ready;
                         response.arrivals.count = 1;
@@ -142,6 +148,25 @@ namespace Horo::Audio {
         CHECK(f.snapshot.sources[0].arrivals.paths[1].delaySeconds == f.report.quality.maximumDelaySeconds);
     }
 
+    TEST_CASE("Acoustic diagnostic ages cannot predate the control clock origin", "[audio][acoustic][debug]") {
+        AcousticDebugFixture f;
+        f.Settle();
+        auto &control = f.report.control;
+        const auto elapsed = f.report.elapsedMilliseconds;
+        control.oldestValueAgeMilliseconds = elapsed;
+        control.deadlineAgeMilliseconds = elapsed;
+        REQUIRE(CaptureAudioAcousticDebug(f.geometry, f.input, f.snapshot) == AudioAcousticDebugStatus::Ok);
+        SECTION("Oldest value comes from before the clock origin") {
+            ++control.oldestValueAgeMilliseconds;
+        }
+        SECTION("Deadline comes from before the clock origin") {
+            ++control.deadlineAgeMilliseconds;
+        }
+        CHECK(CaptureAudioAcousticDebug(f.geometry, f.input, f.snapshot) == AudioAcousticDebugStatus::InvalidReport);
+        CHECK(f.snapshot.oldestValueAgeMilliseconds == elapsed);
+        CHECK(f.snapshot.deadlineAgeMilliseconds == elapsed);
+    }
+
     TEST_CASE("Stale acoustic evidence cannot overwrite the last captured frame", "[audio][acoustic][debug]") {
         AcousticDebugFixture f;
         f.Settle();
@@ -159,9 +184,15 @@ namespace Horo::Audio {
             REQUIRE(f.geometry.Retire(f.stamp));
             expected = AudioAcousticDebugStatus::StaleGeometry;
         }
-        SECTION("Provider superseded") { ++f.report.results[0].providerGeneration; }
-        SECTION("Malformed prefix") { f.report.resultCount = MaximumAudioAcousticSources + 1; }
-        SECTION("Invalid path count") { f.report.results[0].arrivals.count = MaximumAudioAcousticPaths + 1; }
+        SECTION("Provider superseded") {
+            ++f.report.results[0].providerGeneration;
+        }
+        SECTION("Malformed prefix") {
+            f.report.resultCount = MaximumAudioAcousticSources + 1;
+        }
+        SECTION("Invalid path count") {
+            f.report.results[0].arrivals.count = MaximumAudioAcousticPaths + 1;
+        }
         SECTION("Future sample") {
             f.reading.sampledMilliseconds = f.report.elapsedMilliseconds + 1;
             expected = AudioAcousticDebugStatus::InvalidProbe;

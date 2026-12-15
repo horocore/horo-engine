@@ -145,10 +145,16 @@ TEST_CASE("Mounted chunk evidence preserves dependency order across optional rem
     const auto root = Chunk("root");
     const auto common = Chunk("common");
     const auto addon = Chunk("addon");
-    const std::array definitions{AssetChunkDefinition{.id = addon, .kind = AssetChunkKind::Dlc, .assets = {extra},
-                                                       .dependencies = {common}, .mountPriority = 1, .requiredBaseManifest = base},
-                                 AssetChunkDefinition{.id = common, .kind = AssetChunkKind::Optional, .assets = {shared},
-                                                       .dependencies = {root}},
+    const std::array definitions{AssetChunkDefinition{.id = addon,
+                                                      .kind = AssetChunkKind::Dlc,
+                                                      .assets = {extra},
+                                                      .dependencies = {common},
+                                                      .mountPriority = 1,
+                                                      .requiredBaseManifest = base},
+                                 AssetChunkDefinition{.id = common,
+                                                      .kind = AssetChunkKind::Optional,
+                                                      .assets = {shared},
+                                                      .dependencies = {root}},
                                  AssetChunkDefinition{.id = root, .assets = {core}}};
     const auto plan = AssetChunkPlan::Create(definitions).Value();
     const std::array inputs{Cooked(core, target, {1}), Cooked(shared, target, {2}), Cooked(extra, target, {3})};

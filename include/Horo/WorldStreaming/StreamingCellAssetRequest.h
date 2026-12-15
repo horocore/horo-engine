@@ -17,7 +17,7 @@
 namespace Horo::Assets {
     class AssetLoadService;
     class AssetRegistrySnapshot;
-}
+}  // namespace Horo::Assets
 
 namespace Horo::WorldStreaming {
     namespace Detail {
@@ -107,8 +107,8 @@ namespace Horo::WorldStreaming {
          * @details Keep the authority stable through publication. Revalidate at commit if publication is deferred.
          */
         [[nodiscard]] Result<StreamingCellAssetBatch> TakeCurrentResult(StreamingCellAssetRequestId request,
-                                                                         const StreamingCellOperation &operation,
-                                                                         const Assets::AssetRegistrySnapshot &registry);
+                                                                        const StreamingCellOperation &operation,
+                                                                        const Assets::AssetRegistrySnapshot &registry);
 
     private:
         struct StateData;

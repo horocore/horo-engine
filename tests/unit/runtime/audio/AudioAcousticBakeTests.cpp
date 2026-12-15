@@ -37,8 +37,7 @@ namespace Horo::Audio {
             return std::move(result).Value();
         }
 
-        TEST_CASE("Acoustic v1 bake has canonical bytes and center-to-wall round trips across all six bands",
-                  "[audio][acoustic][bake]") {
+        TEST_CASE("Acoustic v1 bake has canonical bytes and center-to-wall round trips across all six bands", "[audio][acoustic][bake]") {
             std::array regions{Region(8)};
             regions[0].faces[0] = wall;
             const auto bake = Bake(regions, Table());
@@ -61,8 +60,7 @@ namespace Horo::Audio {
             CHECK_FALSE(ReadAudioAcousticProbe(bake.bytes, bake.identity, Region(1).id));
         }
 
-        TEST_CASE("Acoustic rebuild reuses only exact region inputs and matches a fresh canonical bake",
-                  "[audio][acoustic][bake]") {
+        TEST_CASE("Acoustic rebuild reuses only exact region inputs and matches a fresh canonical bake", "[audio][acoustic][bake]") {
             auto materials = Table();
             std::array regions{Region(9), Region(7), Region(2)};
             regions[0].faces[1] = wall;

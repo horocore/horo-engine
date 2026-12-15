@@ -68,8 +68,7 @@ namespace {
         CHECK(scene->CaptureVfx(1).report.status == VfxExtractionStatus::Complete);
 
         const auto origin = Math::WorldCoordinate64::FromMillimeters(-512, 2048, 4096);
-        const auto attached =
-            scene->AttachVfxWorld(std::make_unique<ObservedWorld>(scope.Value(), scene->View(), evidence), origin, 9);
+        const auto attached = scene->AttachVfxWorld(std::make_unique<ObservedWorld>(scope.Value(), scene->View(), evidence), origin, 9);
         REQUIRE(attached.HasValue());
         const auto output = scene->CaptureVfx(2, VfxFlashPolicy::Suppress);
         CHECK(output.report.status == VfxExtractionStatus::BudgetExceeded);

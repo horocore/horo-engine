@@ -2,11 +2,11 @@
 #include "../support/AssetImportTestSupport.h"
 #include "Horo/Application/ProjectAssetImportCommitter.h"
 #include "Horo/Assets/AssetImporter.h"
-#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/AssetImportModal.h"
 #include "Horo/Editor/EditorDataBus.h"
 #include "Horo/Editor/EditorModalHost.h"
 #include "Horo/Editor/EditorTheme.h"
+#include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/JobSystem.h"
 #include "Horo/Foundation/OperationStore.h"
 #include "Horo/Foundation/Platform.h"
@@ -671,6 +671,7 @@ TEST_CASE("AssetImportModal retains typed provider failures through operation hi
             return Result<PreparedAssetImport>::Failure(WithCause(std::move(outer), std::move(cause)));
         }
     };
+
     const Theme::Fonts fonts{};
     JobSystem jobs;
     OperationStore operations{4, 4};
@@ -755,8 +756,7 @@ TEST_CASE("AssetImportModal stops the batch on a failed source snapshot and keep
     CHECK_FALSE(operations.SnapshotIfChanged(terminal->revision));
 }
 
-TEST_CASE("AssetImportModal propagates operation cancellation through direct and conflict publication",
-          "[native][editor][asset-import]") {
+TEST_CASE("AssetImportModal propagates operation cancellation through direct and conflict publication", "[native][editor][asset-import]") {
     const Theme::Fonts fonts{};
     JobSystem jobs;
     OperationStore operations{4, 4};
@@ -786,7 +786,9 @@ TEST_CASE("AssetImportModal propagates operation cancellation through direct and
         return;
     }
     SECTION("operation cancellation when the committer starts") {
-        storage->beforeCommit = [&] { REQUIRE(operations.RequestCancel(id)); };
+        storage->beforeCommit = [&] {
+            REQUIRE(operations.RequestCancel(id));
+        };
         REQUIRE(modal.ImportSingleItem(0, {}).HasError());
         CHECK_FALSE(std::filesystem::exists(target));
     }

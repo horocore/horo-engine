@@ -211,8 +211,7 @@ namespace Horo::Audio {
         return WithState(state_.get(), AudioCommandAdmission{}, [&command](State &state) {  // NOSONAR - cohesive admission transition.
             AudioCommand normalized;
             if (const std::array valid{command.scope.owner == state.descriptor.callback.owner,
-                                       command.scope.epoch == state.descriptor.callback.epoch,
-                                       !IsAudioCommandBarrier(command),
+                                       command.scope.epoch == state.descriptor.callback.epoch, !IsAudioCommandBarrier(command),
                                        NormalizeAudioCommand(command, normalized) == AudioCommandStatus::Ok};
                 !std::ranges::all_of(valid, std::identity{})) {
                 return AudioCommandAdmission{.status = InvalidCommand};
@@ -242,6 +241,16 @@ namespace Horo::Audio {
             }
             return state.Enqueue(normalized);
         });
+    }
+
+    /** @copydoc AudioCommandStaging::StageScopedSceneUnload */
+    AudioCommandAdmission AudioCommandStaging::StageScopedSceneUnload(const AudioCommandScope &scope) noexcept {
+        if (!state_)
+            return {};
+        const auto &callback = state_->descriptor.callback;
+        if (scope.owner != callback.owner || scope.epoch != callback.epoch)
+            return {AudioCommandStagingStatus::InvalidScene};
+        return StageSceneUnload(scope.scene);
     }
 
     /** @copydoc AudioCommandStaging::StageSceneUnload */

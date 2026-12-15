@@ -46,9 +46,9 @@ namespace Horo::Application::Internal {
         }
 
         /** @brief Collects exact selected handles. An empty filter falls back to a complete tick when the filter is too small. */
-        std::optional<std::span<const Physics::BodyHandle>> SelectContactBodyFilter(
-            const Physics::Detail::PhysicsSceneHostScope &scope, const Runtime::SceneObjectId object,
-            const std::span<Physics::BodyHandle> storage) {
+        std::optional<std::span<const Physics::BodyHandle>> SelectContactBodyFilter(const Physics::Detail::PhysicsSceneHostScope &scope,
+                                                                                    const Runtime::SceneObjectId object,
+                                                                                    const std::span<Physics::BodyHandle> storage) {
             std::size_t count{};
             const auto add = [&](const Physics::BodyHandle body) {
                 const auto used = storage.first(count);
@@ -128,7 +128,8 @@ namespace Horo::Application::Internal {
             const auto first = ReadContactCollider(scope.shapeBindings, record.pair.first, anchor);
             const auto second = ReadContactCollider(scope.shapeBindings, record.pair.second, anchor);
             const bool firstSelected = first.includesSelection || ReadContactObject(scope.bodyBindings, record.pair.first.body) == anchor;
-            const bool secondSelected = second.includesSelection || ReadContactObject(scope.bodyBindings, record.pair.second.body) == anchor;
+            const bool secondSelected =
+                second.includesSelection || ReadContactObject(scope.bodyBindings, record.pair.second.body) == anchor;
             if (!firstSelected && !secondSelected)
                 return true;
             if ((firstSelected && first.ambiguous) || (secondSelected && second.ambiguous))
@@ -444,8 +445,11 @@ namespace Horo::Application::Internal {
         policy.decisions.reset();
         policy.npcDialogue.reset();
         policy.authoredNpcDialogue.reset();
-        return {[create = ProjectFactory(jobs, std::move(policy), {Editor::EditorFirstPrefabStage, Editor::EditorLastPrefabStage})](
-                    const std::filesystem::path &root, Runtime::SceneRuntimeId identity, const Runtime::RuntimeSceneDefinition &definition) {
+        return {[create = ProjectFactory(jobs, std::move(policy),
+                                         {Editor::EditorFirstPrefabStage,
+                                          Editor::EditorLastPrefabStage})](const std::filesystem::path &root,
+                                                                           Runtime::SceneRuntimeId identity,
+                                                                           const Runtime::RuntimeSceneDefinition &definition) {
             using Prepared = Result<std::unique_ptr<Editor::EditorPrefabStage>>;
             auto host = create(root, identity, definition);
             if (host.HasError())

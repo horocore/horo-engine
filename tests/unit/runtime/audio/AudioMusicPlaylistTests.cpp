@@ -215,6 +215,17 @@ namespace Horo::Audio {
                 expected = {1, 3};
                 REQUIRE(playlist.Apply(rig.timeline, Pause) == Status::Ok);
                 REQUIRE(rig.service->Stop(outro).HasValue());
+                SECTION("resume cannot reactivate a cancelled overlap") {
+                    CHECK(playlist.Apply(rig.timeline, Resume) == Status::Cancelled);
+                }
+                SECTION("a competing stop cannot overwrite the cancellation") {
+                    CHECK(playlist.Apply(rig.timeline, Stop) == Status::Cancelled);
+                }
+                SECTION("a stale stop leaves cancellation for the next render") {
+                    auto stale = rig.timeline;
+                    ++stale.clockGeneration;
+                    CHECK(playlist.Apply(stale, Stop) == Status::Stale);
+                }
             }
             SECTION("a prepared intro cannot advance after cancellation") {
                 rig.Fill();
@@ -226,12 +237,13 @@ namespace Horo::Audio {
             CHECK(result.cursor == expected);
             CHECK(result.produced == 0);
             for (const auto *plane : result.output.planes)
-                CHECK(std::ranges::all_of(std::span{plane, 3}, [](const auto value) { return value == 0.0F; }));
+                CHECK(std::ranges::all_of(std::span{plane, 3}, [](const auto value) {
+                    return value == 0.0F;
+                }));
             CHECK_FALSE(playlist.Render(1).terminal);
         }
 
-        TEST_CASE("A reanchored score marker locates the first outro sample after a paused loop seek",
-                  "[audio][transport-integration]") {
+        TEST_CASE("A reanchored score marker locates the first outro sample after a paused loop seek", "[audio][transport-integration]") {
             PlaylistRig rig;
             auto playlist = rig.Prepare();
             REQUIRE(playlist.Apply(rig.timeline, Start) == Status::Ok);

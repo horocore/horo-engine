@@ -6,8 +6,8 @@ using namespace Horo::Tests::MixerFixture;
 
 namespace {
     /** @brief Render a coherent stereo reference through the published graph, including the first swap. */
-    MixerMeterReading Tone(const MixerSendTap position, const double frequency, const double phase,
-                           const std::uint32_t blockFrames, const std::uint32_t intervals) {
+    MixerMeterReading Tone(const MixerSendTap position, const double frequency, const double phase, const std::uint32_t blockFrames,
+                           const std::uint32_t intervals) {
         auto profile = Profile();
         profile.meter = MixerMeterTap{IdOf<AudioBusId>(2), position};
         auto asset = Asset();
@@ -24,7 +24,8 @@ namespace {
         bool correct = true;
         for (std::uint32_t offset = 0; offset < intervals * 4800; offset += blockFrames) {
             for (std::uint32_t i = 0; i < blockFrames; ++i)
-                input.left[i] = input.right[i] = static_cast<float>(std::sin(phase + 2 * std::numbers::pi * frequency * (offset + i) / 48000));
+                input.left[i] = input.right[i] =
+                    static_cast<float>(std::sin(phase + 2 * std::numbers::pi * frequency * (offset + i) / 48000));
             const auto result = runtime->Render(Scope, offset ? nullptr : &swap, voices, output.View(blockFrames));
             const auto end = offset + blockFrames;
             correct &= result.status == MixerRenderStatus::Rendered && result.meter.has_value() == (end % 4800 == 0);

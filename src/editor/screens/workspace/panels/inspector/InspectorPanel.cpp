@@ -88,7 +88,9 @@ namespace Horo::Editor {
             }
 
             EditorWorkspaceViewCommandData operator()(InspectorActions::UpdateCamera &&action) const {
-                return {.command = Command::UpdateCameraComponent, .objectPayload = action.object, .cameraPayload = std::move(action.value)};
+                return {.command = Command::UpdateCameraComponent,
+                        .objectPayload = action.object,
+                        .cameraPayload = std::move(action.value)};
             }
 
             EditorWorkspaceViewCommandData operator()(const InspectorActions::UpdateLight &action) const {
@@ -164,8 +166,9 @@ namespace Horo::Editor {
 
         /** @brief Draws the object options trigger and dispatches its contextual commands. */
         void DrawObjectOptions(const SceneObject &object, EditorWorkspaceViewCommandData &command, const EditorGuiContext &context,
-                                      const ObjectTitleLayout &layout, const ImVec2 rowOrigin, const float rowWidth, const char *tooltip) {
-            const ImVec2 position{rowOrigin.x + rowWidth - layout.optionsWidth, rowOrigin.y + (layout.rowHeight - layout.optionsWidth) * 0.5F};
+                               const ObjectTitleLayout &layout, const ImVec2 rowOrigin, const float rowWidth, const char *tooltip) {
+            const ImVec2 position{rowOrigin.x + rowWidth - layout.optionsWidth,
+                                  rowOrigin.y + (layout.rowHeight - layout.optionsWidth) * 0.5F};
             ImGui::SetCursorScreenPos(position);
             ImGui::PushID("object_options");
             const bool pressed = ImGui::InvisibleButton("##button", {layout.optionsWidth, layout.optionsWidth});
@@ -186,13 +189,14 @@ namespace Horo::Editor {
                 using enum EditorWorkspaceViewCommand;
                 const bool canMutate = !object.effectivelyLocked && command.command == None;
                 if (Ui::ContextMenuItem(context.localization.Get("editor", "workspace.hierarchy.duplicate").c_str(), nullptr,
-                                        context.theme.fonts, Ui::ContextMenuItemTone::Normal, Ui::UiIconRegistry::Token(Ui::UiIcon::Duplicate),
-                                        canMutate)) {
+                                        context.theme.fonts, Ui::ContextMenuItemTone::Normal,
+                                        Ui::UiIconRegistry::Token(Ui::UiIcon::Duplicate), canMutate)) {
                     command.command = DuplicateObject;
                     command.objectPayload = object.id;
                 }
-                if (Ui::ContextMenuItem(context.localization.Get("editor", "workspace.hierarchy.delete").c_str(), nullptr, context.theme.fonts,
-                                        Ui::ContextMenuItemTone::Danger, Ui::UiIconRegistry::Token(Ui::UiIcon::Delete), canMutate)) {
+                if (Ui::ContextMenuItem(context.localization.Get("editor", "workspace.hierarchy.delete").c_str(), nullptr,
+                                        context.theme.fonts, Ui::ContextMenuItemTone::Danger, Ui::UiIconRegistry::Token(Ui::UiIcon::Delete),
+                                        canMutate)) {
                     command.command = DeleteObject;
                     command.objectPayload = object.id;
                 }
@@ -490,8 +494,9 @@ namespace Horo::Editor {
                 synchronized.HasError()) {
                 Ui::ErrorText(synchronized.ErrorValue().message.c_str(), context.theme.fonts);
             } else {
-                const auto state = MakeAddComponentContext(object, m_physicsSession.Draft(), viewModel.PhysicsContext().canEdit,
-                                                          !viewModel.projectRoot.empty(), command.command == EditorWorkspaceViewCommand::None);
+                const auto state =
+                    MakeAddComponentContext(object, m_physicsSession.Draft(), viewModel.PhysicsContext().canEdit,
+                                            !viewModel.projectRoot.empty(), command.command == EditorWorkspaceViewCommand::None);
                 if (const auto action = DrawAddComponentMenu(m_addComponents, state, context))
                     ApplyAddComponentAction(*action, object, viewModel.projectRoot, m_physicsSession, command);
             }

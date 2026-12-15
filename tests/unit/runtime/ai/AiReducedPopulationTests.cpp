@@ -109,11 +109,12 @@ namespace Horo::AI {
             }
             std::size_t poseReads{};
             const std::array descriptors{agents.front().descriptor};
-            auto participant = fixture.runtime.MakeReducedPopulationStructuralParticipant(
-                descriptors, population, [&](const Runtime::RuntimeSceneView &, Runtime::EntityRef) {
-                    ++poseReads;
-                    return Result<Math::WorldCoordinate64>::Success(Math::WorldCoordinate64::FromMillimeters(0, 0, 0));
-                });
+            auto participant =
+                fixture.runtime.MakeReducedPopulationStructuralParticipant(descriptors, population,
+                                                                           [&](const Runtime::RuntimeSceneView &, Runtime::EntityRef) {
+                ++poseReads;
+                return Result<Math::WorldCoordinate64>::Success(Math::WorldCoordinate64::FromMillimeters(0, 0, 0));
+            });
             REQUIRE(participant.HasValue());
             const std::array retiring{agents[0].owner, agents[1].owner};
             const auto view = fixture.scene->View();

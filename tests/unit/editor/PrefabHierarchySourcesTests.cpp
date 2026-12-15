@@ -1,5 +1,5 @@
-#include "PrefabHierarchyTestSupport.h"
 #include "Horo/Prefab/PrefabErrors.h"
+#include "PrefabHierarchyTestSupport.h"
 
 #include <catch2/generators/catch_generators.hpp>
 
@@ -9,9 +9,9 @@ namespace Horo::Editor {
     namespace {
         /** @brief Writes a canonical dependency pair separately from publishing its registry identity. */
         Prefab::PrefabSourceRevision WriteDependency(const Project &project, const Assets::AssetRecord &record) {
-            const auto child = ScenePrefabDocument(
-                record.id, {{.localId = {0}, .name = "Nested root"},
-                            {.localId = {1}, .parentLocalId = Prefab::LocalObjectId{0}, .name = "Nested member"}});
+            const auto child =
+                ScenePrefabDocument(record.id, {{.localId = {0}, .name = "Nested root"},
+                                                {.localId = {1}, .parentLocalId = Prefab::LocalObjectId{0}, .name = "Nested member"}});
             const auto bytes = child.SerializeCanonical().Value();
             std::ofstream(project.directory.path / record.sourcePath.String(), std::ios::binary) << bytes;
             std::ofstream(project.directory.path / record.metadataPath.String())

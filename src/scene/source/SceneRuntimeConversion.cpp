@@ -5,9 +5,9 @@
 #include "Horo/Prefab/PrefabSceneExpansion.h"
 #include "Horo/Scene/PrefabComponentProjection.h"
 #include "NavigationAgentJson.h"
-#include <ScenePrefabProjectionContext.h>
 #include "SceneSourceInternal.h"
 
+#include <ScenePrefabProjectionContext.h>
 #include <algorithm>
 #include <cstddef>
 #include <format>
@@ -378,8 +378,8 @@ namespace Horo::SceneSource {
             const auto &candidate = *entry.expanded;
             if (candidate.RootAsset() != entry.authored.sourcePrefab.Asset() ||
                 std::ranges::any_of(candidate.Objects(), [&entry](const auto &object) {
-                    return object.key.instance != entry.authored.instanceId;
-                }))
+                return object.key.instance != entry.authored.instanceId;
+            }))
                 return InstanceFailure(MakeError(Prefab::PrefabErrors::ResolutionStale), entry);
             if (auto valid = resolver.ValidateRevisionPublication(candidate.RootAsset(), candidate.Revision(), {}, limits);
                 valid.HasError())

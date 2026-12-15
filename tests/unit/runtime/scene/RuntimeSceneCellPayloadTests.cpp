@@ -1,6 +1,6 @@
 #include "../world_streaming/StreamingCellCandidateTestSupport.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Runtime/Scene/AudioSceneExtraction.h"
 #include "Horo/Runtime/Scene/RuntimeSceneCellPayload.h"
 #include "TriggerVolumeCellTestValues.h"

@@ -94,8 +94,11 @@ namespace Horo::Audio {
                 REQUIRE(step == reference);
                 const auto slot = static_cast<std::uint32_t>(step.destination.Value());
                 const std::array commands{AudioCommand{score.timeline.scope, AudioStartVoiceCommand{{score.owner, slot, index + 1}}}};
-                AudioMusicTransitionRequest request{{score.timeline, 2ULL * index + 1}, step.policy.target, clock.sampleFrame,
-                                                    step.policy.prefetchFrames, step.policy.fallback};
+                AudioMusicTransitionRequest request{{score.timeline, 2ULL * index + 1},
+                                                    step.policy.target,
+                                                    clock.sampleFrame,
+                                                    step.policy.prefetchFrames,
+                                                    step.policy.fallback};
                 const auto rejected = request.id;
                 REQUIRE(scheduler.Schedule(clock, request, boundaries, commands).status == Transition::DeferredPrefetch);
                 ++request.id.sequence;
@@ -186,8 +189,8 @@ namespace Horo::Audio {
             }
 
             AdaptiveMusicCheckpoint saved{};
-            REQUIRE(CaptureAdaptiveMusic(score.definition, score.other, score.media, 4, values,
-                                         AdaptiveMusicResumePolicy::Exact, saved) == Checkpoint::Captured);
+            REQUIRE(CaptureAdaptiveMusic(score.definition, score.other, score.media, 4, values, AdaptiveMusicResumePolicy::Exact, saved) ==
+                    Checkpoint::Captured);
             const auto context = score.Reload(saved);
             AdaptiveMusicResume resume{};
             REQUIRE(RestoreAdaptiveMusic(score.definition, saved, context, resume) == Checkpoint::Migrated);

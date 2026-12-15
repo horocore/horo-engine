@@ -48,12 +48,12 @@ namespace Horo::VirtualTexture {
     namespace ImportErrors {
         const ErrorCodeDescriptor InvalidSource = Descriptor("vtx.import.invalid_source", "Invalid virtual texture source.",
                                                              "Check the tracked identity, dimensions, format and decoded extent.");
-        const ErrorCodeDescriptor Unsupported = Descriptor("vtx.import.unsupported", "Unsupported virtual texture settings.",
-                                                           "Select a compatible target profile and schema.");
-        const ErrorCodeDescriptor Stale = Descriptor("vtx.import.stale", "Virtual texture input was replaced.",
-                                                     "Capture the current source and profile revisions.");
-        const ErrorCodeDescriptor Capacity = Descriptor("vtx.import.capacity", "Virtual texture budget exceeded.",
-                                                        "Reduce the source size or page count.");
+        const ErrorCodeDescriptor Unsupported =
+            Descriptor("vtx.import.unsupported", "Unsupported virtual texture settings.", "Select a compatible target profile and schema.");
+        const ErrorCodeDescriptor Stale =
+            Descriptor("vtx.import.stale", "Virtual texture input was replaced.", "Capture the current source and profile revisions.");
+        const ErrorCodeDescriptor Capacity =
+            Descriptor("vtx.import.capacity", "Virtual texture budget exceeded.", "Reduce the source size or page count.");
     }  // namespace ImportErrors
 
     /** @copydoc ValidateImport */
@@ -64,14 +64,15 @@ namespace Horo::VirtualTexture {
             return plan;
         const auto channels = request.format == PixelFormat::R8 ? 1U : 4U;
         if (request.pixels.size() != static_cast<std::uint64_t>(request.width) * request.height * channels)
-            return Result<ImportPlan>::Failure(MakeError(ImportErrors::InvalidSource,
-                request.asset.ToString() + " Decoded pixel span must exactly match the tightly packed image."));
+            return Result<ImportPlan>::Failure(
+                MakeError(ImportErrors::InvalidSource,
+                          request.asset.ToString() + " Decoded pixel span must exactly match the tightly packed image."));
         return plan;
     }
 
     /** @copydoc Detail::ValidateMetadata */
     Result<ImportPlan> Detail::ValidateMetadata(const ImportRequest &request, const std::uint64_t currentSourceRevision,
-                                                 const TargetProfile &profile) {
+                                                const TargetProfile &profile) {
         const auto fail = [&](const ErrorCodeDescriptor &error, const std::string_view reason) {
             return Result<ImportPlan>::Failure(MakeError(error, request.asset.ToString() + " " + std::string(reason)));
         };
@@ -109,7 +110,7 @@ namespace Horo::VirtualTexture {
             width = std::max(1U, width / 2);
             height = std::max(1U, height / 2);
         }
-        return Result<ImportPlan>::Success({request.asset, request.sourceRevision, profile, request.settings, request.width,
-                                            request.height, request.format, mipCount, pageCount});
+        return Result<ImportPlan>::Success({request.asset, request.sourceRevision, profile, request.settings, request.width, request.height,
+                                            request.format, mipCount, pageCount});
     }
 }  // namespace Horo::VirtualTexture

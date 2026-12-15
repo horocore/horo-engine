@@ -5,8 +5,6 @@
  * @brief Editor-private authoritative scene state and narrow command boundary.
  */
 
-#include "SceneComponentType.h"
-#include "SceneObjectTransformUpdate.h"
 #include "Horo/AI/AISceneModel.h"
 #include "Horo/Assets/AssetId.h"
 #include "Horo/Foundation/CancellationToken.h"
@@ -20,8 +18,10 @@
 #include "Horo/Runtime/Scene/NavigationSceneComponents.h"
 #include "Horo/Runtime/Scene/PhysicsSceneComponents.h"
 #include "Horo/Runtime/Scene/PrimitiveId.h"
-#include "Horo/Runtime/Scene/SceneComponents.h"
 #include "Horo/Runtime/Scene/PrimitiveMeshDescriptor.h"
+#include "Horo/Runtime/Scene/SceneComponents.h"
+#include "SceneComponentType.h"
+#include "SceneObjectTransformUpdate.h"
 #include "editor/core/document/EditorDocumentRevision.h"
 #include "editor/core/document/SceneDocumentSnapshot.h"
 #include "editor/core/document/SceneObjectEditorState.h"

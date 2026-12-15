@@ -29,9 +29,12 @@ namespace Horo::Application {
         /** @brief Only source-declared roles determine the expected registry type. */
         std::string_view ExpectedType(const EffectReferenceKind kind) noexcept {
             switch (kind) {
-                case EffectReferenceKind::Material: return "core.material";
-                case EffectReferenceKind::Texture: return "core.texture";
-                case EffectReferenceKind::ChildEffect: return EffectType;
+                case EffectReferenceKind::Material:
+                    return "core.material";
+                case EffectReferenceKind::Texture:
+                    return "core.texture";
+                case EffectReferenceKind::ChildEffect:
+                    return EffectType;
             }
             return {};
         }
@@ -41,8 +44,10 @@ namespace Horo::Application {
             auto message = std::format("{} Expected {} {} at {} (line {}).", reason.summary, expected, reference.asset.ToString(),
                                        reference.field, reference.line);
             auto error = MakeError(reason, message);
-            error.diagnostics.push_back({.code = DiagnosticCode{reason.code.Value()}, .message = std::move(message),
-                                         .location = {.line = reference.line}, .path = reference.field});
+            error.diagnostics.push_back({.code = DiagnosticCode{reason.code.Value()},
+                                         .message = std::move(message),
+                                         .location = {.line = reference.line},
+                                         .path = reference.field});
             return Imported::Failure(std::move(error));
         }
     }  // namespace
@@ -54,7 +59,7 @@ namespace Horo::Application {
 
     /** @copydoc VfxEffectImporter::Import */
     Result<Assets::PreparedAssetImport> VfxEffectImporter::Import(const Assets::AssetImportInput &input,
-                                                                 const CancellationToken &cancellation) const {
+                                                                  const CancellationToken &cancellation) const {
         if (cancellation.IsCancellationRequested())
             return Imported::Failure(MakeError(Assets::AssetSourceErrors::Cancelled));
         if (!decode_)
@@ -82,8 +87,8 @@ namespace Horo::Application {
                 if (cancellation.IsCancellationRequested())
                     return Imported::Failure(MakeError(Assets::AssetSourceErrors::Cancelled));
                 const auto expected = ExpectedType(reference.kind);
-                if (expected.empty() || !reference.line || reference.line > std::numeric_limits<int>::max() ||
-                    reference.field.empty() || reference.field.size() > MaximumFieldBytes || reference.field.front() != '/' ||
+                if (expected.empty() || !reference.line || reference.line > std::numeric_limits<int>::max() || reference.field.empty() ||
+                    reference.field.size() > MaximumFieldBytes || reference.field.front() != '/' ||
                     reference.field.find_first_of("\r\n\0", 0, 3) != std::string::npos)
                     return Imported::Failure(MakeError(Invalid));
                 const auto *record = registry_.Find(reference.asset);

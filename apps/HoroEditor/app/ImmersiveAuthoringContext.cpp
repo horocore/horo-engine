@@ -153,7 +153,9 @@ namespace Horo::Editor {
     Agent::AgentTurnResult ImmersiveAgentRequest::Run(Agent::IModelProvider &provider, std::uint64_t turnId, std::stop_token stop) {
         if (reviewOnly_)
             return {.status = Agent::AgentTurnStatus::InvalidRequest};
-        const Agent::AgentTurnFreshness authority = [context = context_]() noexcept { return context.IsCurrent(); };
+        const Agent::AgentTurnFreshness authority = [context = context_]() noexcept {
+            return context.IsCurrent();
+        };
         Agent::AgentTurnRuntime runtime{authority};
         return runtime.RunScopedText(provider, turnId, std::exchange(request_, {}), {}, stop, authority);
     }
@@ -326,8 +328,9 @@ namespace Horo::Editor {
         if (!approvedContext && !projectIdentity_.empty())
             return {context_, {.status = Agent::AgentTurnStatus::ContextDenied}, stop};
         const auto trustLifetime = approvedContext ? approvedContext->policy.ObserveProjectRevision() : std::optional{CancellationToken{}};
-        if (approvedContext && (!trustLifetime || projectIdentity_.empty() || approvedContext->project.projectIdentity != projectIdentity_ ||
-                                approvedContext->project.projectGeneration != context_.Identity().projectOpening))
+        if (approvedContext &&
+            (!trustLifetime || projectIdentity_.empty() || approvedContext->project.projectIdentity != projectIdentity_ ||
+             approvedContext->project.projectGeneration != context_.Identity().projectOpening))
             return {context_,
                     {.status = Agent::AgentTurnStatus::ContextDenied, .contextError = Security::AgentPolicyReason::StaleAuthority},
                     stop};
@@ -480,10 +483,11 @@ namespace Horo::Editor {
         : context_(std::move(context)), catalog_(std::move(catalog)), project_(std::move(project)), scene_(std::move(scene)) {}
 
     /** @copydoc ImmersiveAuthoringContext::CaptureMcpCatalog */
-    std::optional<ImmersiveMcpCatalog> ImmersiveAuthoringContext::CaptureMcpCatalog(
-        const ImmersivePlanningContext &context, std::shared_ptr<const Mcp::McpToolRegistry> registry,
-        const std::span<const std::string> capabilities, const std::span<const std::string> approvedTools,
-        const CancellationToken &approvalLifetime) const {
+    std::optional<ImmersiveMcpCatalog> ImmersiveAuthoringContext::CaptureMcpCatalog(const ImmersivePlanningContext &context,
+                                                                                    std::shared_ptr<const Mcp::McpToolRegistry> registry,
+                                                                                    const std::span<const std::string> capabilities,
+                                                                                    const std::span<const std::string> approvedTools,
+                                                                                    const CancellationToken &approvalLifetime) const {
         if (context.Identity().commandSession.principal || Admit(context, ImmersiveRequestKind::Plan) != ImmersiveAdmission::Admitted)
             return std::nullopt;
         auto catalog = Agent::McpPlanCatalog::Capture(std::move(registry), capabilities, approvedTools, approvalLifetime);
@@ -558,10 +562,9 @@ namespace Horo::Editor {
         if (stagingEditTransfer_)
             return Output::Failure(MakeError(Mcp::McpErrors::OperationUnavailable));
         EditStagingScope staging{stagingEditTransfer_};
-        if (Admit(current, ImmersiveRequestKind::Plan) != ImmersiveAdmission::Admitted ||
-            candidate.source_.epoch_ != epoch_ || candidate.source_.Generation() != editTransferSource_ ||
-            !catalog.context_.SharesGeneration(current) || !catalog.catalog_ || !candidate.sourceAuthority_ ||
-            !candidate.sourceAuthority_())
+        if (Admit(current, ImmersiveRequestKind::Plan) != ImmersiveAdmission::Admitted || candidate.source_.epoch_ != epoch_ ||
+            candidate.source_.Generation() != editTransferSource_ || !catalog.context_.SharesGeneration(current) || !catalog.catalog_ ||
+            !candidate.sourceAuthority_ || !candidate.sourceAuthority_())
             return Output::Failure(MakeError(Mcp::McpErrors::AuthorizationDenied));
         auto scene = catalog.scene_.lock();
         if (!scene || candidate.scene_.lock() != scene || scene->owner != std::this_thread::get_id() || !scene->inspectEditTargets)
@@ -580,8 +583,7 @@ namespace Horo::Editor {
                    !transfer.IsCancellationRequested();
         };
         auto staged = StageEditorScenePlan(*scene, candidate.intent_.name,
-                                          nlohmann::json::parse(candidate.intent_.argumentsJson, nullptr, false),
-                                          std::move(authorized));
+                                           nlohmann::json::parse(candidate.intent_.argumentsJson, nullptr, false), std::move(authorized));
         if (staged.HasError())
             return staged;
         scene.reset();

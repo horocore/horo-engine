@@ -282,8 +282,7 @@ namespace Horo::Runtime::Ui {
             CHECK(projection.Value().Scrolls()[0].offset == expected);
         }
 
-        TEST_CASE("Inner scroll reveal accounts for fixed ancestors clipping the viewport",
-                  "[runtime_ui][layout][scroll][accessibility]") {
+        TEST_CASE("Inner scroll reveal accounts for fixed ancestors clipping the viewport", "[runtime_ui][layout][scroll][accessibility]") {
             using enum UiFocusBringIntoViewPolicy;
             auto policy = Nearest;
             UiLogicalExtent outer{100, 100};

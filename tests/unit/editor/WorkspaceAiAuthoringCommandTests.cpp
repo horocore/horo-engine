@@ -24,9 +24,9 @@ namespace Horo::Editor {
     }
 
     TEST_CASE("Workspace AI authoring commands own independent request values", "[unit][editor][ai][workspace]") {
-        EditorWorkspaceViewCommandData original{
-            .command = EditorWorkspaceViewCommand::CreateStateMachine,
-            .ai = WorkspaceAiAuthoringRequests{.newStateMachine = StateMachineCreationRequest{.name = "Original"}}};
+        EditorWorkspaceViewCommandData original{.command = EditorWorkspaceViewCommand::CreateStateMachine,
+                                                .ai = WorkspaceAiAuthoringRequests{.newStateMachine =
+                                                                                       StateMachineCreationRequest{.name = "Original"}}};
         auto copy = original;
         REQUIRE(copy.ai.Values()->newStateMachine.has_value());
         copy.ai.Values()->newStateMachine->name = "Copy";

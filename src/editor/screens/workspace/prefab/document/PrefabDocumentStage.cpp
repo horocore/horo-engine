@@ -1,10 +1,9 @@
-#include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
-
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Prefab/PrefabSceneExpansion.h"
 #include "Horo/Prefab/PrefabValueOverrides.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "Horo/Scene/PrefabComponentProjection.h"
+#include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
 
 #include <limits>
 
@@ -29,7 +28,7 @@ namespace Horo::Editor {
 
         /** @brief Admits an isolated definition without supplying any native or asset authority. */
         Result<std::unique_ptr<EditorPrefabStage>> PrepareAssetlessStage(Runtime::SceneRuntimeId id,
-                                                                        const Runtime::RuntimeSceneDefinition &definition) {
+                                                                         const Runtime::RuntimeSceneDefinition &definition) {
             auto scene = Runtime::RuntimeScene::Create(definition, id);
             if (scene.HasError())
                 return Result<std::unique_ptr<EditorPrefabStage>>::Failure(scene.ErrorValue());

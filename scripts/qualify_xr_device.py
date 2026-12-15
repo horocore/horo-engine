@@ -66,7 +66,8 @@ OBSERVATION_IDENTITY_FIELDS = {"schemaVersion", "tuple", "provenance"}
 OBSERVATION_KEY_SEPARATORS = str.maketrans("", "", "_-.")
 PRIVATE_XR_OBSERVATION_FIELDS = frozenset({
     "anchortoken", "anchortokens", "cameraframe", "cameraframes", "deviceserial",
-    "environmentgeometry", "gazedirection", "gazehistory", "gazeorigin", "gazepose", "gazesamples",
+    "environmentgeometry", "gazedirection", "gazedirections", "gazehistory", "gazeorigin", "gazeorigins",
+    "gazepose", "gazeposes", "gazesample", "gazesamples",
     "handjoints", "headsetserial", "microphonepcm", "planeboundary", "posehistory",
     "rawaudio", "rawcameraframe", "rawcameraframes", "rawpose", "rawposes", "rawposesamples",
     "roomgeometry", "serialnumber", "speechtranscript",
@@ -578,6 +579,13 @@ def verify_observation_record(capture: dict, record: dict) -> None:
             "Physical observation refers to a specialized XR capture")
 
 
+def verified_observation_records(root: Path, artifact: str) -> Iterator[dict]:
+    """Verify the digest and apply the same bounded privacy checks to every structured observation."""
+    data = verify_artifact(artifact_path(root, artifact), artifact, bounded_json=True)
+    if data is not None:
+        yield from observation_records(data.removeprefix(UTF8_BOM).lstrip())
+
+
 def verify_physical_observations(root: Path, record: dict, observations: set[str],
                                  *, preflight_artifacts: frozenset[str] = frozenset(),
                                  other_products: frozenset[str] = frozenset()) -> None:
@@ -586,11 +594,7 @@ def verify_physical_observations(root: Path, record: dict, observations: set[str
     require(observations.isdisjoint(preflight_artifacts), "Physical observation refers to an XR preflight artifact")
     for artifact in sorted(observations):
         require(artifact not in product_artifacts, "Physical observation refers to a product build or package receipt")
-        data = verify_artifact(artifact_path(root, artifact), artifact, bounded_json=True)
-        if data is None:
-            continue
-        candidate = data.removeprefix(UTF8_BOM).lstrip()
-        for capture in observation_records(candidate):
+        for capture in verified_observation_records(root, artifact):
             verify_observation_record(capture, record)
 
 

@@ -17,7 +17,8 @@ namespace Horo::Editor {
         /** @brief Activates one of the packaged editor catalogs. */
         void LoadLocale(Tests::EditorGuiContextFixture &gui, const char *locale) {
             for (const auto *catalog : {"en-US", "tr-TR"})
-                REQUIRE(gui.localization.LoadCatalogFile(std::filesystem::path{HORO_TEST_LOCALIZATION_DIR} / (std::string{catalog} + ".json")));
+                REQUIRE(
+                    gui.localization.LoadCatalogFile(std::filesystem::path{HORO_TEST_LOCALIZATION_DIR} / (std::string{catalog} + ".json")));
             REQUIRE(gui.localization.Prepare(LocaleTag{locale}));
             REQUIRE(gui.localization.ActivatePrepared());
         }
@@ -99,7 +100,7 @@ namespace Horo::Editor {
         std::vector<TerrainAssetCreationDraft> submitted;
         EditorModalHost host{gui.editorEvents, gui.input};
         REQUIRE(host.OpenRoot(std::make_unique<TerrainAssetCreationModal>(gui.context, mode, project.Path(), std::move(choices),
-                                                                        [&](TerrainAssetCreationDraft draft) {
+                                                                          [&](TerrainAssetCreationDraft draft) {
             submitted.push_back(std::move(draft));
             using Return = Result<TerrainAssetCreationResult>;
             if (submitted.size() == 1)

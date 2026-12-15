@@ -268,6 +268,7 @@ namespace Horo::Editor {
 
         struct RestoreTheme {
             Theme::VisualPreferences initial{Theme::GetVisualPreferences()};
+
             ~RestoreTheme() {
                 Theme::ApplyVisualPreferences(initial);
                 Theme::SelectThemeByIndex(0);

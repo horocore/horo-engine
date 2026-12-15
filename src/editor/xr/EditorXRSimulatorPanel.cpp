@@ -1,6 +1,5 @@
-#include "Horo/Editor/XRSimulatorPanel.h"
-
 #include "Horo/Editor/WorkspacePanelContext.h"
+#include "Horo/Editor/XRSimulatorPanel.h"
 #include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/xr/EditorXRSimulatorPanelView.h"

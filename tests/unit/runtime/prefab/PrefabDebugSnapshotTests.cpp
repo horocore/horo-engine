@@ -273,8 +273,8 @@ namespace Horo::Prefab {
             const auto owner = LayerTest::Id(94);
             const auto target = LayerTest::NestedProperty();
             const auto edit = [&](const EffectivePrefabCandidate &source) {
-                return LayerTest::Take(PreparePrefabValueEdit(source, {}, {PrefabValueEditKind::Assign, target, 5.0},
-                                                              graph.schemas.get(), Limits()));
+                return LayerTest::Take(
+                    PreparePrefabValueEdit(source, {}, {PrefabValueEditKind::Assign, target, 5.0}, graph.schemas.get(), Limits()));
             };
             graph.AddNested(94, 92, LayerTest::Revision(92));
             const auto prior = edit(graph.Resolve(owner));

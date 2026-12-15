@@ -101,8 +101,8 @@ namespace Horo::AI {
         using Deliver = Result<std::size_t> (*)(const void *owner, std::uint64_t tick, const AiControllerPerceptionEndpoints &endpoints,
                                                 AIPerceptionMemory &memory);
 
-        PerceptionEventFeed(const void *owner, const AiSceneRuntime &runtime, const PerceptionSpatialBroadphase &spatial,
-                            Validate validate, Deliver deliver) noexcept
+        PerceptionEventFeed(const void *owner, const AiSceneRuntime &runtime, const PerceptionSpatialBroadphase &spatial, Validate validate,
+                            Deliver deliver) noexcept
             : owner_(owner), runtime_(&runtime), spatial_(&spatial), validate_(validate), deliver_(deliver) {}
 
         const void *owner_;

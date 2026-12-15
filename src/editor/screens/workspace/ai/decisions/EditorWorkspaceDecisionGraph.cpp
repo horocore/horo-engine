@@ -1548,7 +1548,7 @@ namespace Horo::Editor {
             const auto &drafts = m_decisionAuthoring->drafts;
             const auto draft = drafts.find(existing->identity.instance);
             return Result<bool>::Success(draft == drafts.end() ? observed.Value().layout == *existing->layout
-                                                                : observed.Value().accepted == draft->second.acceptedLayout);
+                                                               : observed.Value().accepted == draft->second.acceptedLayout);
         };
         if (!reloadExternal && existing != documents.end() &&
             (existing->dirty || HasPendingBlackboardReferenceEdit(existing->identity.instance))) {

@@ -31,7 +31,7 @@ namespace Horo::Gameplay {
 namespace Horo::Editor {
     class ProjectMutationCoordinator;
     class ProjectMutationLease;
-}
+}  // namespace Horo::Editor
 
 namespace Horo::Application {
     /** @brief Player archive and its canonical per-artifact release manifest commitment. */

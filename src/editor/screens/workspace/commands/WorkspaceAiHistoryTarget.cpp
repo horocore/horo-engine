@@ -11,8 +11,7 @@
 namespace Horo::Editor {
     namespace {
         /** @brief Translates the shared history action to its owner-specific operation. */
-        template <typename Operation>
-        [[nodiscard]] std::optional<Operation> DocumentOperation(const WorkspaceHistoryShortcut action) {
+        template <typename Operation> [[nodiscard]] std::optional<Operation> DocumentOperation(const WorkspaceHistoryShortcut action) {
             switch (action) {
                 case WorkspaceHistoryShortcut::Save:
                     return Operation::Save;

@@ -970,8 +970,10 @@ namespace Horo::Editor {
             const auto original = workspace.ViewModel().objects.front();
             const auto fence = workspace.ViewModel().AssetDropFence();
             const auto endpoint = workspace.BindSceneInspection(std::string{Project}, 3);
-            auto opened = EditorCommandMcpSession::Create({.inspection = endpoint},
-                {"immersive-replay", std::string{Project}, 3, {std::string{EditorSceneProposalGrant}}}, Mcp::Test::Authorization());
+            auto opened =
+                EditorCommandMcpSession::Create({.inspection = endpoint},
+                                                {"immersive-replay", std::string{Project}, 3, {std::string{EditorSceneProposalGrant}}},
+                                                Mcp::Test::Authorization());
             REQUIRE(opened.HasValue());
             auto &session = *opened.Value();
 
@@ -999,8 +1001,8 @@ namespace Horo::Editor {
             const auto aligned = spatial.Assemble(speech, ray.cutoff);
             REQUIRE(aligned.status == ImmersiveCommandStatus::Aligned);
             REQUIRE(aligned.envelope);
-            const auto hits = CollectImmersivePointingHits(aligned.envelope->Spatial(), identity.worldGeneration,
-                                                           ImmersivePointingReviewKind::Objects);
+            const auto hits =
+                CollectImmersivePointingHits(aligned.envelope->Spatial(), identity.worldGeneration, ImmersivePointingReviewKind::Objects);
             REQUIRE(hits);
             REQUIRE(hits->count == 1);
             const auto object = hits->hits.front().object.value;
@@ -1009,8 +1011,9 @@ namespace Horo::Editor {
             CancellationSource permission;
             const auto catalog = fixture.owner.CaptureMcpCatalog(source, session, Project, tools, permission.Token());
             REQUIRE(catalog);
-            Agent::ModelRequest prompt{.model = "replay", .messages = {{.role = Agent::ModelRole::User,
-                .text = std::string{speech.PreviewText(Kind::Final)}}}};
+            Agent::ModelRequest prompt{.model = "replay",
+                                       .messages = {
+                                           {.role = Agent::ModelRole::User, .text = std::string{speech.PreviewText(Kind::Final)}}}};
             auto cutoff = ray.cutoff;
             cutoff.origin = XR::XRWorldOriginRevision::Create(2).Value();
             CHECK_FALSE(fixture.owner.CaptureMcpPlan(source, prompt, *catalog, *aligned.envelope, cutoff));
@@ -1020,11 +1023,18 @@ namespace Horo::Editor {
             CHECK_FALSE(fixture.owner.CaptureMcpPlan(source, prompt, *catalog, *unowned.envelope, ray.cutoff));
             auto request = fixture.owner.CaptureMcpPlan(source, std::move(prompt), *catalog, *aligned.envelope, ray.cutoff);
             REQUIRE(request);
-            Platform::ProjectReadContext project{std::string{Project}, identity.projectOpening, {},
-                                                  std::chrono::steady_clock::now() + std::chrono::seconds{10}, {}};
+            Platform::ProjectReadContext project{std::string{Project},
+                                                 identity.projectOpening,
+                                                 {},
+                                                 std::chrono::steady_clock::now() + std::chrono::seconds{10},
+                                                 {}};
             Agent::AgentContextReaders readers;
-            readers.isCurrent = [](const auto &) { return true; };
-            readers.redact = [](const auto &, std::string_view value) { return Result<std::string>::Success(std::string{value}); };
+            readers.isCurrent = [](const auto &) {
+                return true;
+            };
+            readers.redact = [](const auto &, std::string_view value) {
+                return Result<std::string>::Success(std::string{value});
+            };
             const std::array<Agent::AgentContextSelection, 1> attachment{
                 Agent::AgentContextAttachment{Agent::AgentContextAttachmentKind::Selection, "selection", "r1", "replayed object"}};
             const auto consent =
@@ -1039,12 +1049,12 @@ namespace Horo::Editor {
             desired.translation.x += 3.0F;
             const nlohmann::json transform{{"object", object},
                                            {"translation", {desired.translation.x, desired.translation.y, desired.translation.z}},
-                                           {"rotationXYZW", {desired.rotation.x, desired.rotation.y,
-                                                             desired.rotation.z, desired.rotation.w}},
+                                           {"rotationXYZW",
+                                            {desired.rotation.x, desired.rotation.y, desired.rotation.z, desired.rotation.w}},
                                            {"scale", {desired.scale.x, desired.scale.y, desired.scale.z}}};
             const nlohmann::json arguments{{"scene", {{"epoch", identity.documentOpening}, {"revision", identity.documentRevision}}},
-                                            {"transforms", nlohmann::json::array({transform})},
-                                            {"renames", {{{"object", object}, {"name", "Replayed name"}}}}};
+                                           {"transforms", nlohmann::json::array({transform})},
+                                           {"renames", {{{"object", object}, {"name", "Replayed name"}}}}};
             ReplayModel model;
             model.intent = {"replay-rename", tools.front(), arguments.dump()};
             if (trackingLoss == TrackingLoss::BeforePlanning) {

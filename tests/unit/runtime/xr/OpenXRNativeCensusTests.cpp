@@ -216,10 +216,14 @@ namespace Horo::Tests::OpenXR {
         const bool query = GENERATE(false, true);
         if (query) {
             fixture.native.census.fail = "light-estimation-properties";
-            fixture.native.census.onLightProperties = [&] { fixture.lightPermitted = false; };
+            fixture.native.census.onLightProperties = [&] {
+                fixture.lightPermitted = false;
+            };
         } else {
             fixture.script.createResult = XR_ERROR_RUNTIME_FAILURE;
-            fixture.script.onCreate = [&] { fixture.lightPermitted = false; };
+            fixture.script.onCreate = [&] {
+                fixture.lightPermitted = false;
+            };
         }
         const auto denied = fixture.Start(fixture.scope);
         RequireFailureIdentity(denied, XRErrors::PermissionDenied);
@@ -244,7 +248,9 @@ namespace Horo::Tests::OpenXR {
         fixture.Create();
         auto &owner = fixture.native.owner;
         SECTION("denial during capability discovery never creates a sensitive native estimator") {
-            fixture.native.census.onLightProperties = [&fixture] { fixture.lightPermitted = false; };
+            fixture.native.census.onLightProperties = [&fixture] {
+                fixture.lightPermitted = false;
+            };
             RequireFailureIdentity(fixture.Start(fixture.scope), XRErrors::PermissionDenied);
             CHECK(fixture.script.createCalls == 0);
         }
@@ -257,7 +263,9 @@ namespace Horo::Tests::OpenXR {
             CHECK(fixture.script.createCalls == 0);
         }
         SECTION("denial inside native creation rolls back the unpublished estimator") {
-            fixture.script.onCreate = [&fixture] { fixture.lightPermitted = false; };
+            fixture.script.onCreate = [&fixture] {
+                fixture.lightPermitted = false;
+            };
             RequireFailureIdentity(fixture.Start(fixture.scope), XRErrors::PermissionDenied);
             CHECK(fixture.script.createCalls == 1);
             CHECK(fixture.script.retireCalls == 1);
@@ -273,7 +281,9 @@ namespace Horo::Tests::OpenXR {
         SECTION("denial inside a query prevents either the candidate or cached sample from being read") {
             REQUIRE(fixture.Start(fixture.scope).HasValue());
             REQUIRE(fixture.Advance(100).Value());
-            fixture.script.onSample = [&fixture] { fixture.lightPermitted = false; };
+            fixture.script.onSample = [&fixture] {
+                fixture.lightPermitted = false;
+            };
             fixture.script.sampleTime = 110;
             RequireFailureIdentity(fixture.Advance(110), XRErrors::PermissionDenied);
             CHECK(fixture.script.sampleCalls == 2);
@@ -282,7 +292,9 @@ namespace Horo::Tests::OpenXR {
         SECTION("a failed native query still observes withdrawal before permission can be restored") {
             REQUIRE(fixture.Start(fixture.scope).HasValue());
             REQUIRE(fixture.Advance(100).Value());
-            fixture.script.onSample = [&fixture] { fixture.lightPermitted = false; };
+            fixture.script.onSample = [&fixture] {
+                fixture.lightPermitted = false;
+            };
             fixture.script.sampleResult = XR_ERROR_RUNTIME_FAILURE;
             const auto denied = fixture.Advance(110);
             RequireFailureIdentity(denied, XRErrors::PermissionDenied);
@@ -497,7 +509,9 @@ namespace Horo::Tests::OpenXR {
         fixture.native.census.lightEstimationSupport = XR_TRUE;
         fixture.Create();
         auto &owner = fixture.native.owner;
-        fixture.script.onCreate = [&fixture] { fixture.lightPermitted = false; };
+        fixture.script.onCreate = [&fixture] {
+            fixture.lightPermitted = false;
+        };
         fixture.script.failRetirement = true;
         const auto started = fixture.Start(fixture.scope);
         RequireFailureIdentity(started, XRErrors::OperationUnavailable);
@@ -618,7 +632,7 @@ namespace Horo::Tests::OpenXR {
         }
         SECTION("different native space cannot reuse the same scoped grant") {
             RequireFailureIdentity(owner.AdvanceLightEstimation(fixture.scope, NativeHandle<XrSpace>(16), LightFixture::Time(110),
-                                                                 fixture.Authorization()),
+                                                                fixture.Authorization()),
                                    XRErrors::CoordinateSpaceIncompatible);
             CHECK(fixture.script.sampleCalls == 1);
             RequireFailureIdentity(fixture.Read(110), XRErrors::OperationUnavailable);

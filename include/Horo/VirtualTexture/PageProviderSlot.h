@@ -60,8 +60,12 @@ namespace Horo::VirtualTexture {
          * @return Installed identity on success. Failure preserves the previous active provider.
          */
         [[nodiscard]] Result<PageGenerationId> Commit(PageProviderUpdate update, const PageOpenRequest &current);
+
         /** @brief Returns a read-only provider reference, empty before installation or after shutdown. */
-        [[nodiscard]] std::shared_ptr<const PageProvider> Current() const noexcept { return active_; }
+        [[nodiscard]] std::shared_ptr<const PageProvider> Current() const noexcept {
+            return active_;
+        }
+
         /** @brief Revokes candidate publication and closes reads without waiting on workers. */
         void Shutdown() noexcept;
         /** @brief Reports shutdown acknowledgement after all pending and retired CPU leases have drained. */

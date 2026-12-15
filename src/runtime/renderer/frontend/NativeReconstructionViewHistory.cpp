@@ -81,8 +81,10 @@ namespace Horo::Render {
 
         const auto &texture = frontend.textures_[image.texture.slot];
         const auto &view = frontend.textureViews_[image.view.slot];
-        const std::array compatible{texture.generation == image.texture.generation, view.generation == image.view.generation,
-                                    view.descriptor.texture == image.texture, view.descriptor.format == texture.descriptor.format,
+        const std::array compatible{texture.generation == image.texture.generation,
+                                    view.generation == image.view.generation,
+                                    view.descriptor.texture == image.texture,
+                                    view.descriptor.format == texture.descriptor.format,
                                     view.descriptor.aspect == RenderTextureAspect::Color,
                                     view.descriptor.dimension == RenderTextureViewDimension::TwoD,
                                     MatchesNativeReconstructionImage(dispatch, role, texture.descriptor)};
@@ -107,8 +109,8 @@ namespace Horo::Render {
             return Result<void>::Failure(MakeError(TemporalHistoryErrors::InvalidDescriptor));
         const NativeReconstructionDispatchPlan dispatch{
             .entry = NativeReconstructionEntry::TemporalSeed,
-            .constants = {.extents = {compatibility.renderExtent.width, compatibility.renderExtent.height,
-                                     compatibility.targetExtent.width, compatibility.targetExtent.height}},
+            .constants = {.extents = {compatibility.renderExtent.width, compatibility.renderExtent.height, compatibility.targetExtent.width,
+                                      compatibility.targetExtent.height}},
         };
         for (const auto &pair : images) {
             if (const auto color = ValidateHistoryImage(frontend, pair.color, Image::OutputColor, dispatch); color.HasError())

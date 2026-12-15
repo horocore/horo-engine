@@ -154,8 +154,9 @@ namespace Horo::AI {
 
         TEST_CASE("perception forgets at the same fractional tick boundary for early and late loss reports",
                   "[unit][ai][perception][memory]") {
-            const PerceptionMemoryPolicy policy{
-                .fixedStep = std::chrono::milliseconds{100}, .decayPerSecond = 0.1, .forgetThreshold = 0.59};
+            const PerceptionMemoryPolicy policy{.fixedStep = std::chrono::milliseconds{100},
+                                                .decayPerSecond = 0.1,
+                                                .forgetThreshold = 0.59};
             auto created = AIPerceptionMemory::Create(77, Agent(), policy);
             REQUIRE(created.HasValue());
             auto memory = std::move(created).Value();

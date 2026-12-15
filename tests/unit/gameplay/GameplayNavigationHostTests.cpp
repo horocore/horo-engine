@@ -641,8 +641,8 @@ TEST_CASE("guard pursuit respects fixed-step reaction assists and its existing N
         ConflictingBeacons,
         ConflictingPositions
     };
-    const auto mode = GENERATE(Mode::NoPreferences, Mode::Delayed, Mode::NavigationWithheld, Mode::ConflictingBeacons,
-                               Mode::ConflictingPositions);
+    const auto mode =
+        GENERATE(Mode::NoPreferences, Mode::Delayed, Mode::NavigationWithheld, Mode::ConflictingBeacons, Mode::ConflictingPositions);
     const GameplayAssistPreferences assists{.reactionTimeMultiplier = 3.0F};
     constexpr FixedDeltaTime delta{0.125};
     Fixture fixture("game.example.guard");
@@ -657,7 +657,7 @@ TEST_CASE("guard pursuit respects fixed-step reaction assists and its existing N
     const auto definition = GuardPursuitScene(pursuit, beacon.typeId, mode == Mode::ConflictingBeacons);
     BehaviorRegistry registry;
     const auto factory = mode == Mode::ConflictingPositions ? MakeNativeBehaviorFactoryBinding<ConflictingPositionBeacon>()
-                                                           : HoroGeneratedBehaviorFactory_GuardTargetBeacon();
+                                                            : HoroGeneratedBehaviorFactory_GuardTargetBeacon();
     REQUIRE(registry.Register({std::move(beacon), factory}).HasValue());
     REQUIRE(registry.Register(program.Value()->Registration()).HasValue());
     REQUIRE(registry.Freeze().HasValue());

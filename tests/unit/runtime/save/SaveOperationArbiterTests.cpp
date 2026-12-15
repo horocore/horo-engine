@@ -219,8 +219,8 @@ TEST_CASE("Autosave trigger storms never replace selected work before its first 
 TEST_CASE("A rejected replacement leaves the bounded save queue intact", "[unit][runtime][save][arbiter]") {
     auto arbiter = Arbiter(1);
     const auto original = Admit(arbiter, Request(1));
-    const auto replacement = arbiter.Admit(Request(2, SaveOperationKind::Save, 1, SaveArbiterPriority::Normal,
-                                                   SaveArbiterConflictPolicy::ReplaceQueuedEquivalent));
+    const auto replacement = arbiter.Admit(
+        Request(2, SaveOperationKind::Save, 1, SaveArbiterPriority::Normal, SaveArbiterConflictPolicy::ReplaceQueuedEquivalent));
     REQUIRE(replacement.HasError());
     RequireError(replacement.ErrorValue(), SaveErrors::ArbiterCapacityExceeded);
     CHECK_FALSE(original.handle.Snapshot()->cancellationRequested);

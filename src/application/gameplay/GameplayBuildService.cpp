@@ -403,10 +403,11 @@ namespace Horo::Application {
         }
 
         [[nodiscard]] Result<void> ValidateArtifactLoad(const std::filesystem::path &artifact, const nlohmann::json &manifest) {
-            return Gameplay::Detail::ValidateNativeGameModuleArtifact(
-                artifact, {.moduleId = manifest.value("moduleId", ""),
-                           .buildFingerprint = Gameplay::CurrentGameplayBuildFingerprint(),
-                           .descriptorRevision = manifest.value("descriptorRevision", std::uint64_t{0})});
+            return Gameplay::Detail::ValidateNativeGameModuleArtifact(artifact,
+                                                                      {.moduleId = manifest.value("moduleId", ""),
+                                                                       .buildFingerprint = Gameplay::CurrentGameplayBuildFingerprint(),
+                                                                       .descriptorRevision =
+                                                                           manifest.value("descriptorRevision", std::uint64_t{0})});
         }
 
         struct PublishedArtifactIdentity {

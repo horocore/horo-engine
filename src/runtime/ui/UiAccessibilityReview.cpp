@@ -142,9 +142,9 @@ namespace Horo::Runtime::Ui {
                 if (event.revision != current.revision || event.state != UiAccessibilityAnnouncementState::Pending)
                     continue;
                 const UiAccessibilityChange preview{.kind = UiAccessibilityChangeKind::Announcement,
-                                                     .node = event.node,
-                                                     .announcement = event.id,
-                                                     .policy = event.policy};
+                                                    .node = event.node,
+                                                    .announcement = event.id,
+                                                    .policy = event.policy};
                 Append(BuildEntry(snapshot, publisher, preview, captureText_, &event), current);
                 ++observed;
             }

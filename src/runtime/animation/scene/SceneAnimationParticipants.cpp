@@ -1,6 +1,5 @@
-#include "SceneAnimationState.h"
-
 #include "Horo/Runtime/Scene/RuntimeSceneDefinition.h"
+#include "SceneAnimationState.h"
 
 #include <exception>
 
@@ -60,8 +59,8 @@ namespace Horo::Runtime {
         }
 
         Result<std::vector<Assets::AssetDependency>> DiscoverDependencies(const RuntimeSceneAssetView &asset,
-                                                                       const CancellationToken &cancellation,
-                                                                       std::size_t maximumReturnedDependencies) override {
+                                                                          const CancellationToken &cancellation,
+                                                                          std::size_t maximumReturnedDependencies) override {
             if (const auto admission = owner_->Admit(true); admission.HasError())
                 return Result<std::vector<Assets::AssetDependency>>::Failure(admission.ErrorValue());
             return AnimationSceneInternal::DiscoverAssets(asset, owner_->config.target, cancellation, maximumReturnedDependencies);

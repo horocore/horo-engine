@@ -93,8 +93,8 @@ namespace {
         // time and spectral loss. The real geometry gate must independently suppress blocked or stale arrivals.
         AudioAcousticPathResult Response(const AudioAcousticQuery &query, const AudioRoomId listenerRoom) const {
             const auto &input = query.input;
-            const AudioRoomObservation observation{stamp.scene, stamp.topologyRevision, input.controlUpdate, input.source,
-                                                    input.listener, {&hall, 1}, {&listenerRoom, 1}};
+            const AudioRoomObservation observation{stamp.scene, stamp.topologyRevision, input.controlUpdate, input.source, input.listener,
+                                                   {&hall, 1},  {&listenerRoom, 1}};
             const auto route = topology.Resolve(input, observation);
             REQUIRE(route.transmission);
             const auto energy = static_cast<float>(*route.transmission);
@@ -102,9 +102,10 @@ namespace {
             const auto amplitude = [&](const std::size_t band) {
                 return std::sqrt(energy * face.energy[band] / AudioAcousticUnity);
             };
-            AudioAcousticPathResult result{{query.id, provider, stamp.providerGeneration, input.source, input.listener,
-                                             input.feature, AudioAcousticResultState::Value, 1 - energy},
-                                           AudioAcousticPathState::Ready, {}};
+            AudioAcousticPathResult result{{query.id, provider, stamp.providerGeneration, input.source, input.listener, input.feature,
+                                            AudioAcousticResultState::Value, 1 - energy},
+                                           AudioAcousticPathState::Ready,
+                                           {}};
             result.arrivals.count = 1;
             result.arrivals.paths[0] = {face.delayMicroseconds / 1'000'000.0F, {amplitude(0), amplitude(3), amplitude(5)}, {-1, 0, 0}};
             return result;
@@ -162,10 +163,10 @@ namespace {
         void Ramp(const AudioAcousticAppliedValue &directTarget, const bool indirect) {
             const std::array targets{1 - directTarget.value, indirect ? 1.0F : 0.0F};
             for (std::size_t index = 0; index < targets.size(); ++index) {
-                const AudioParameterAutomationRequest change{lanes[index].address, ++request, clock.generation,
-                                                               clock.discontinuityRevision, clock.sampleFrame,
-                                                               Frames * directTarget.smoothingUpdates, targets[index],
-                                                               AudioAutomationCurve::Linear};
+                const AudioParameterAutomationRequest change{lanes[index].address, ++request,
+                                                             clock.generation,     clock.discontinuityRevision,
+                                                             clock.sampleFrame,    Frames * directTarget.smoothingUpdates,
+                                                             targets[index],       AudioAutomationCurve::Linear};
                 REQUIRE(automation.Schedule(change) == AudioAutomationStatus::Ok);
             }
         }
@@ -181,8 +182,8 @@ namespace {
             const auto frees = Tests::AllocationProbe::FreeCount();
             const auto reflected = reflections.Process(source, field);
             const auto decoded = decoder.Process(field, stereo);
-            const auto mixed = mixer->RenderAutomated(MF::Scope, clock.sampleFrame ? nullptr : &swap, voices, output.View(),
-                                                      {automation, clock});
+            const auto mixed =
+                mixer->RenderAutomated(MF::Scope, clock.sampleFrame ? nullptr : &swap, voices, output.View(), {automation, clock});
             const auto after = Tests::AllocationProbe::Count();
             const auto released = Tests::AllocationProbe::FreeCount();
             REQUIRE(before == after);
@@ -214,17 +215,20 @@ namespace {
             REQUIRE(scene.debug.sources[0].direct.value == 0.75F);
             REQUIRE(scene.debug.sources[0].arrivals.paths[0].delaySeconds == DelayLimit);
             const bool shaped = quality == AcousticReflectionQuality::ThreeBand;
-            const AcousticReflectionProfile profile{.sampleRate = 48000, .maximumFrames = Frames, .quality = quality,
-                                                     .maximumStateBytes = 4096, .maximumTailFrames = shaped ? 540U : 49U,
-                                                     .maximumOperationsPerFrame = shaped ? 192U : 160U};
+            const AcousticReflectionProfile profile{.sampleRate = 48000,
+                                                    .maximumFrames = Frames,
+                                                    .quality = quality,
+                                                    .maximumStateBytes = 4096,
+                                                    .maximumTailFrames = shaped ? 540U : 49U,
+                                                    .maximumOperationsPerFrame = shaped ? 192U : 160U};
             auto built = AcousticReflectionRenderer::Create(scene.report.results[0].arrivals, profile);
             REQUIRE(built.HasValue());
             auto renderer = std::move(built).Value();
             REQUIRE(renderer.Cost().operationsPerFrame <= profile.maximumOperationsPerFrame);
             REQUIRE(renderer.Cost().tailFrames <= profile.maximumTailFrames);
             REQUIRE(renderer.Cost().stateBytes <= profile.maximumStateBytes);
-            auto decode = AmbisonicDecoder::CreateSpeakers({AmbisonicConvention::AcnSn3d, renderer.OutputFormat(),
-                                                            {48000, MF::Profile().outputLayout}, {}, Frames});
+            auto decode = AmbisonicDecoder::CreateSpeakers(
+                {AmbisonicConvention::AcnSn3d, renderer.OutputFormat(), {48000, MF::Profile().outputLayout}, {}, Frames});
             REQUIRE(decode.HasValue());
             auto decoder = std::move(decode).Value();
             Playback playback;

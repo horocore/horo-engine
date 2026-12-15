@@ -1,6 +1,6 @@
 #include "AssetProviderRead.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Foundation/Platform.h"
 
 #include <atomic>
@@ -122,7 +122,11 @@ namespace {
 
     TEST_CASE("Async provider failures publish once and release bounded capacity", "[unit][runtime][assets][provider-fault]") {
         struct FaultProvider final : IAssetProvider {
-            enum class Fault { ForeignException, UnrelatedCode, Cancellation };
+            enum class Fault {
+                ForeignException,
+                UnrelatedCode,
+                Cancellation
+            };
             Fault fault{Fault::ForeignException};
 
             Result<bool> Exists(AssetId, const CancellationToken &) const override {
@@ -137,6 +141,7 @@ namespace {
                     Error{ErrorCode{"asset.load.cancelled"}, ErrorDomainId{domain}, ErrorSeverity::Error, "provider error", {}});
             }
         } provider;
+
         SECTION("Foreign exception") {
             provider.fault = FaultProvider::Fault::ForeignException;
         }
@@ -161,9 +166,8 @@ namespace {
             CHECK(handle.State() == (cancelled ? AssetLoadState::Cancelled : AssetLoadState::Failed));
             const auto result = handle.TakeResult();
             REQUIRE(result.HasError());
-            CHECK(result.ErrorValue().code.Value() == (provider.fault == FaultProvider::Fault::ForeignException
-                                                          ? "asset.provider.read_failed"
-                                                          : "asset.load.cancelled"));
+            CHECK(result.ErrorValue().code.Value() ==
+                  (provider.fault == FaultProvider::Fault::ForeignException ? "asset.provider.read_failed" : "asset.load.cancelled"));
             CHECK(handle.TakeResult().ErrorValue().code.Value() == "asset.load.consumed");
         }
     }
@@ -270,8 +274,12 @@ namespace {
         auto load = service.LoadAsync(registry.Snapshot(), id, parent.Token()).Value();
         while (!provider.entered.load())
             std::this_thread::yield();
-        SECTION("parent cancellation") { parent.RequestCancellation(); }
-        SECTION("explicit request cancellation") { CHECK(load.RequestCancel().HasValue()); }
+        SECTION("parent cancellation") {
+            parent.RequestCancellation();
+        }
+        SECTION("explicit request cancellation") {
+            CHECK(load.RequestCancel().HasValue());
+        }
         provider.release.store(true);
         REQUIRE(load.Wait().HasValue());
         CHECK(load.State() == AssetLoadState::Cancelled);

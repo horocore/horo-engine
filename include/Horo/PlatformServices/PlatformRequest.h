@@ -141,7 +141,6 @@ namespace Horo::PlatformServices {
         PlatformRequestTiming timing;
         bool cancellationRequested{};
         std::optional<PlatformTerminalResult<T>> terminal;
-
     };
 
     /**
@@ -572,9 +571,9 @@ namespace Horo::PlatformServices {
                                                                         std::shared_ptr<const void> value, std::optional<Error> error);
         [[nodiscard]] Result<ErasedSnapshot> QueryErased(PlatformRequestId id, PlatformRequestGeneration generation,
                                                          std::type_index type) const;
-        [[nodiscard]] static Result<PlatformRequestSubscription> SubscribeErased(
-            const std::shared_ptr<State> &store, PlatformRequestId id, PlatformRequestGeneration generation, std::type_index type,
-            std::function<void(const ErasedSnapshot &)> observer);
+        [[nodiscard]] static Result<PlatformRequestSubscription> SubscribeErased(const std::shared_ptr<State> &store, PlatformRequestId id,
+                                                                                 PlatformRequestGeneration generation, std::type_index type,
+                                                                                 std::function<void(const ErasedSnapshot &)> observer);
 
         /** @brief Subscribes via the exact store that minted this frontend-admitted request. */
         template <typename T>
@@ -594,12 +593,13 @@ namespace Horo::PlatformServices {
             return SubscribeErased(store, handle.Id(), handle.Generation(), typeid(T),
                                    [authority = std::weak_ptr<void>{store},
                                     observer = std::move(observer)](const ErasedSnapshot &snapshot) {
-                                       observer(ToTypedSnapshot<T>(snapshot, authority));
-                                   });
+                observer(ToTypedSnapshot<T>(snapshot, authority));
+            });
         }
 
-        template <typename T> [[nodiscard]] static PlatformRequestSnapshot<T> ToTypedSnapshot(
-            const ErasedSnapshot &snapshot, const std::weak_ptr<void> &authority) {
+        template <typename T>
+        [[nodiscard]] static PlatformRequestSnapshot<T> ToTypedSnapshot(const ErasedSnapshot &snapshot,
+                                                                        const std::weak_ptr<void> &authority) {
             PlatformRequestSnapshot<T> typed{.id = snapshot.id,
                                              .generation = snapshot.generation,
                                              .state = snapshot.state,

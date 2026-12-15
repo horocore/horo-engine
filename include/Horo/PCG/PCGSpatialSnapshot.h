@@ -150,15 +150,21 @@ namespace Horo::PCG {
 
         private:
             friend class PCGSpatialSnapshot;
+
             explicit PublicationWitness(const std::shared_ptr<const State> &state) noexcept : state_(state) {}
+
             std::weak_ptr<const State> state_;
         };
 
         /** @brief Returns weak evidence for deferred publication without retaining spatial storage. */
-        [[nodiscard]] PublicationWitness ObservePublication() const noexcept { return PublicationWitness{state_}; }
+        [[nodiscard]] PublicationWitness ObservePublication() const noexcept {
+            return PublicationWitness{state_};
+        }
 
         /** @brief Returns whether this snapshot still owns a captured root after a possible move. */
-        [[nodiscard]] bool IsValid() const noexcept { return static_cast<bool>(state_); }
+        [[nodiscard]] bool IsValid() const noexcept {
+            return static_cast<bool>(state_);
+        }
 
         /** @brief Returns the unique immutable root identity. */
         [[nodiscard]] SpatialSnapshotId Id() const noexcept;

@@ -32,5 +32,5 @@ namespace Horo::Editor::Ui {
             ImGui::EndGroup();
             ImGui::PopStyleVar();
         }
-    } // namespace LayoutDetail
+    }  // namespace LayoutDetail
 }  // namespace Horo::Editor::Ui

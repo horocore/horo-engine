@@ -3,7 +3,7 @@
 namespace Horo::Assets {
     struct AssetSourceCapture;
     struct AssetSourcePublication;
-}
+}  // namespace Horo::Assets
 
 namespace {
     template <typename T>
@@ -12,7 +12,7 @@ namespace {
     static_assert(CompleteType<Horo::Assets::AssetSourceIdentity>);
     static_assert(!CompleteType<Horo::Assets::AssetSourceCapture>);
     static_assert(!CompleteType<Horo::Assets::AssetSourcePublication>);
-}
+}  // namespace
 
 int main() {
     const Horo::Editor::DocumentRecoveryRecord record{};

@@ -80,8 +80,11 @@ namespace Horo::Tests::OpenXR {
             f.images.complete = true;
             REQUIRE(f.color.PollRelease().Value());
             REQUIRE(f.frames.Release(frame, color) == XRFrameStatus::Ok);
-            const NativePassthroughProjection receipt{
-                .frame = frame, .scope = scope, .authorization = {nullptr, [](void *, const XRPassthroughScope &) { return true; }}};
+            const NativePassthroughProjection receipt{.frame = frame,
+                                                      .scope = scope,
+                                                      .authorization = {nullptr, [](void *, const XRPassthroughScope &) {
+                return true;
+            }}};
             if (maximumLayers == 1) {
                 RequireFailureIdentity(f.compositor.EndPassthroughProjection(frame, plan, targets, receipt), XRErrors::CapacityExceeded);
                 CHECK(f.script.ends == 0);
@@ -133,8 +136,8 @@ namespace Horo::Tests::OpenXR {
                 bool permitted = true;
                 auto liveReceipt = receipt;
                 liveReceipt.authorization = {&permitted, [](void *context, const XRPassthroughScope &) {
-                                                 return *static_cast<const bool *>(context);
-                                             }};
+                    return *static_cast<const bool *>(context);
+                }};
                 f.script.onEnd = [&] {
                     permitted = false;
                     liveReceipt.authorization = ApprovedPassthrough;
@@ -225,10 +228,11 @@ namespace Horo::Tests::OpenXR {
             REQUIRE(f.color.PollRelease().Value());
             REQUIRE(f.frames.Release(frame, color) == XRFrameStatus::Ok);
             bool permitted = true;
-            const NativePassthroughProjection receipt{
-                .frame = frame,
-                .scope = scope,
-                .authorization = {&permitted, [](void *context, const XRPassthroughScope &) { return *static_cast<const bool *>(context); }}};
+            const NativePassthroughProjection receipt{.frame = frame,
+                                                      .scope = scope,
+                                                      .authorization = {&permitted, [](void *context, const XRPassthroughScope &) {
+                return *static_cast<const bool *>(context);
+            }}};
 
             auto unrelated = scope;
             unrelated.grant = IdentityValue<XRPassthroughGrant>(2);
@@ -343,8 +347,7 @@ namespace Horo::Tests::OpenXR {
             CompositorFixture f{false, false, false, NativeReprojectionRoute::None, true, 2};
             XRPassthroughScope scope{f.session, f.local, IdentityValue<XRPassthroughGrant>(1)};
             f.census.fail = "passthrough-properties";
-            const auto result = GENERATE(XR_ERROR_NOT_PERMITTED_PASSTHROUGH_FB, XR_ERROR_PERMISSION_INSUFFICIENT,
-                                         XR_ERROR_RUNTIME_FAILURE);
+            const auto result = GENERATE(XR_ERROR_NOT_PERMITTED_PASSTHROUGH_FB, XR_ERROR_PERMISSION_INSUFFICIENT, XR_ERROR_RUNTIME_FAILURE);
             f.census.failureResult = result;
             const bool denied = result != XR_ERROR_RUNTIME_FAILURE;
             RequireFailureIdentity(f.native.owner.StartPassthrough(scope, ApprovedPassthrough),
@@ -884,7 +887,7 @@ namespace Horo::Tests::OpenXR {
                 CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
                 resolution.ObserveCompletion({.frame = frame, .predictedPeriodNanoseconds = 10'000'000}, std::chrono::milliseconds{9});
                 ++frame.sequence;
-                resolution.AcceptProjection(frame); // The pending sample belongs to the previous frame.
+                resolution.AcceptProjection(frame);  // The pending sample belongs to the previous frame.
             }
             CHECK(resolution.BeginFrame(frame, true, 1, 1) == 100);
             for (unsigned index = 0; index < 3; ++index) {

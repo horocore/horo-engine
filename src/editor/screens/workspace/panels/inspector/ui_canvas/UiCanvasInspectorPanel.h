@@ -12,6 +12,7 @@ namespace Horo::Editor {
     struct EditorGuiContext;
     struct UiCanvasWorkspaceAction;
     struct UiCanvasWorkspaceDocument;
+
     /** @brief Detached ID text; no string is used as an authored property key. */
     struct UiInspectorIdText final {
         std::array<char, 37> bytes{};

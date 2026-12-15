@@ -32,7 +32,7 @@ namespace Horo::Audio {
     struct OfflineStretchRequirements final {
         std::uint64_t pcmBytes{};
         std::size_t stateBytes{};
-        std::size_t scratchBytes{}; /**< No external scratch. The previous output overlap supplies the reference. */
+        std::size_t scratchBytes{};     /**< No external scratch. The previous output overlap supplies the reference. */
         std::uint64_t sampleAccesses{}; /**< Conservative upper bound including validation and cancellation cleanup. */
         std::uint32_t hopFrames{};
         std::uint32_t searchRadiusFrames{};
@@ -48,7 +48,12 @@ namespace Horo::Audio {
     };
 
     /** @brief Only Complete publishes PCM. Malformed input and preflight cancellation leave the destination untouched. */
-    enum class OfflineStretchStatus : std::uint8_t { Complete, InvalidBuffer, NonFiniteInput, Cancelled };
+    enum class OfflineStretchStatus : std::uint8_t {
+        Complete,
+        InvalidBuffer,
+        NonFiniteInput,
+        Cancelled
+    };
 
     /** @brief Exact input and output extents committed, zero on failure. */
     struct OfflineStretchProgress final {
@@ -80,7 +85,7 @@ namespace Horo::Audio {
          * @return Complete frame counts or a typed failure. Only publish the destination on success.
          */
         [[nodiscard]] OfflineStretchProgress Render(OfflineStretchClip<const AudioSample> input, OfflineStretchClip<AudioSample> output,
-                                                     const CancellationToken &cancellation = {}) const noexcept;
+                                                    const CancellationToken &cancellation = {}) const noexcept;
 
     private:
         OfflineTimeStretch(OfflineStretchDescriptor descriptor, OfflineStretchRequirements requirements) noexcept;

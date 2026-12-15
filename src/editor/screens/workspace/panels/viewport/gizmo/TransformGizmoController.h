@@ -31,7 +31,12 @@ namespace Horo::Editor {
     };
 
     /** @brief One transform gesture for the owner to preview, commit or cancel. */
-    enum class TransformGizmoAction { None, Preview, Commit, Cancel };
+    enum class TransformGizmoAction {
+        None,
+        Preview,
+        Commit,
+        Cancel
+    };
 
     /** @brief Target and local transform accompany preview and commit actions. */
     struct TransformGizmoIntent {
@@ -94,8 +99,7 @@ namespace Horo::Editor {
                                                 ViewportInteractionCapture &capture);
         [[nodiscard]] bool HasInvalidDrag(const TransformGizmoView &viewModel) const noexcept;
         /** @brief Reports a failed geometry projection and cancels any active drag. */
-        [[nodiscard]] bool HandleGeometryFailure(const Error &error, TransformGizmoIntent &intent,
-                                                 ViewportInteractionCapture &capture);
+        [[nodiscard]] bool HandleGeometryFailure(const Error &error, TransformGizmoIntent &intent, ViewportInteractionCapture &capture);
         void AdvanceDrag(const TransformGizmoDrawContext &context, ViewportInteractionCapture &capture);
 
         std::optional<DragSession> drag_;

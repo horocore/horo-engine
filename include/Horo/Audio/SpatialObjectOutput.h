@@ -58,7 +58,13 @@ namespace Horo::Audio {
     };
 
     /** @brief A rejected block has no usable payload. The host silences it and reports the fault. */
-    enum class SpatialObjectStatus : std::uint8_t { Ready, CapabilitiesChanged, InvalidBed, InvalidObject, NonFinite };
+    enum class SpatialObjectStatus : std::uint8_t {
+        Ready,
+        CapabilitiesChanged,
+        InvalidBed,
+        InvalidObject,
+        NonFinite
+    };
 
     /** @brief Immutable plan for a static speaker bed and optional moving objects. The host owns publication and retirement. */
     class SpatialObjectPlan final {
@@ -70,7 +76,7 @@ namespace Horo::Audio {
          * @throws std::bad_alloc If preparing control-side routing storage fails.
          */
         [[nodiscard]] static Result<SpatialObjectPlan> Preflight(const SpatialObjectCapabilities &capabilities,
-                                                                  std::span<const SpatialObjectVoice> voices);
+                                                                 std::span<const SpatialObjectVoice> voices);
 
         /** @brief Inspect all assignments. @return Canonical dynamic prefix followed by explicit stereo fallbacks. */
         [[nodiscard]] std::span<const SpatialObjectRoute> Routes() const noexcept;

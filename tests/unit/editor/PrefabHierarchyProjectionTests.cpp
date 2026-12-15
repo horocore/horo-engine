@@ -1,6 +1,6 @@
 #include "Horo/Prefab/PrefabValueSnapshot.h"
-#include "SceneDocumentCoreTestSupport.h"
 #include "Horo/Scene/ScenePrefabProjection.h"
+#include "SceneDocumentCoreTestSupport.h"
 #include "editor/core/prefab/hierarchy/PrefabHierarchyProjection.h"
 
 namespace Horo::Editor {
@@ -22,7 +22,8 @@ namespace Horo::Editor {
         REQUIRE(
             document.LoadSaved({}, {{.instanceId = instance, .sourcePrefab = PrefabAsset(), .valueOverrides = edited.rebased}}).HasValue());
         auto snapshot = document.Snapshot();
-        auto sources = SceneSource::BuildScenePrefabProjection({snapshot.objects, snapshot.prefabInstances}, resolver, ScenePrefabLimits()).Value();
+        auto sources =
+            SceneSource::BuildScenePrefabProjection({snapshot.objects, snapshot.prefabInstances}, resolver, ScenePrefabLimits()).Value();
         auto projection = BuildPrefabHierarchyProjection(PrefabAsset(9).Asset(), 1, snapshot.revision.value,
                                                          std::make_shared<const SceneSource::ScenePrefabProjection>(std::move(sources)), 2,
                                                          {}, ScenePrefabLimits());
@@ -59,8 +60,8 @@ namespace Horo::Editor {
         auto source = SceneSource::BuildScenePrefabProjection({snapshot.objects, snapshot.prefabInstances}, resolver, ScenePrefabLimits());
         REQUIRE(source.HasValue());
         auto pinned = std::make_shared<const SceneSource::ScenePrefabProjection>(std::move(source).Value());
-        auto prepared = BuildPrefabHierarchyProjection(PrefabAsset(9).Asset(), 1, snapshot.revision.value, pinned, 6, {},
-                                                       ScenePrefabLimits());
+        auto prepared =
+            BuildPrefabHierarchyProjection(PrefabAsset(9).Asset(), 1, snapshot.revision.value, pinned, 6, {}, ScenePrefabLimits());
         REQUIRE(prepared.HasValue());
         const auto &rows = prepared.Value().entries;
         REQUIRE(rows.size() == 6);

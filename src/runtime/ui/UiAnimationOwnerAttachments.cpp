@@ -200,8 +200,7 @@ namespace Horo::Runtime::Ui {
         storage.candidate.presentation.viewport = viewport;
         storage.candidate.presentation.selection.reset();
         storage.candidate.presentation.revision = {};
-        if (storage.presentation.publishedViewport &&
-            !AdmitsViewportReplacement(*storage.presentation.publishedViewport, viewport))
+        if (storage.presentation.publishedViewport && !AdmitsViewportReplacement(*storage.presentation.publishedViewport, viewport))
             return Result<void>::Failure(MakeError(UiErrors::PresentationProfileSourceStale));
         if (!responsive)
             return Result<void>::Success();

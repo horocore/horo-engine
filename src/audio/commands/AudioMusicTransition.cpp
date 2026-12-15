@@ -76,10 +76,9 @@ namespace Horo::Audio {
         const auto result = Resolve(clock.sampleFrame, request, boundaries);
         if (result.status != Status::Scheduled && result.status != Status::DeferredLate && result.status != Status::DeferredPrefetch)
             return result;
-        ScheduledAudioCommandBatch batch{
-            .target = {AudioCommandTargetKind::ExactSampleFrame, result.sampleFrame, timeline_.clockGeneration,
-                       timeline_.discontinuityRevision},
-            .commandCount = static_cast<std::uint32_t>(commands.size())};
+        ScheduledAudioCommandBatch batch{.target = {AudioCommandTargetKind::ExactSampleFrame, result.sampleFrame, timeline_.clockGeneration,
+                                                    timeline_.discontinuityRevision},
+                                         .commandCount = static_cast<std::uint32_t>(commands.size())};
         std::ranges::copy(commands, batch.commands.begin());
         if (NormalizeScheduledAudioCommandBatch(batch, pending_) != ScheduledAudioCommandBatchStatus::Ok)
             return {};
@@ -99,7 +98,7 @@ namespace Horo::Audio {
 
     /** @copydoc AudioMusicTransitionScheduler::Handoff */
     AudioMusicTransitionStatus AudioMusicTransitionScheduler::Handoff(const AudioMusicTransitionId &id, const AudioSampleClock &clock,
-                                                                     ScheduledAudioCommandBatch &output) noexcept {
+                                                                      ScheduledAudioCommandBatch &output) noexcept {
         if (id.timeline != timeline_ || id.sequence != sequence_)
             return Status::Stale;
         if (state_ != Status::Scheduled)

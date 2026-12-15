@@ -91,7 +91,9 @@ namespace Horo::VirtualTexture {
             load = service.LoadAsync(registry.Snapshot(), id).Value();
             JobDescriptor io;
             io.resource = JobResource::Io;
-            auto observer = jobs.SubmitResult(io, [&](const CancellationToken &) { return load.Wait(); });
+            auto observer = jobs.SubmitResult(io, [&](const CancellationToken &) {
+                return load.Wait();
+            });
             REQUIRE(observer.HasValue());
             const auto joined = observer.Value().Wait();
             REQUIRE(joined.HasError());

@@ -28,6 +28,7 @@ namespace Horo::Character::ReplayTest {
         std::array<float, 7> basis{};
         std::array<float, 6> velocities{};
     };
+
     using Trace = std::array<Evidence, Commands.size() * Controllers.size()>;
 
     /** @brief Quaternion signs describe the same rotation. Prefer a positive first nonzero component in w,x,y,z order. */
@@ -54,8 +55,14 @@ namespace Horo::Character::ReplayTest {
         const auto q = movement.finalHeading;
         const auto achieved = movement.achievedVelocityMetersPerSecond;
         const auto gravity = movement.gravityVelocityMetersPerSecond;
-        return {world.PublishedTick().completedTick, controller, snapshot.tick, movement.sequence, snapshot.stateRevision,
-                snapshot.stance, {position.x, position.y, position.z}, CanonicalBasis(up, q),
+        return {world.PublishedTick().completedTick,
+                controller,
+                snapshot.tick,
+                movement.sequence,
+                snapshot.stateRevision,
+                snapshot.stance,
+                {position.x, position.y, position.z},
+                CanonicalBasis(up, q),
                 {achieved.x, achieved.y, achieved.z, gravity.x, gravity.y, gravity.z}};
     }
 
@@ -112,13 +119,21 @@ namespace Horo::Character::ReplayTest {
             const auto expected = Digest(before);
             const auto actual = Digest(after);
             if (expected != actual)
-                return Divergence{before.tick, before.controller, before.sourceTick, before.sequence, expected, actual,
+                return Divergence{before.tick,
+                                  before.controller,
+                                  before.sourceTick,
+                                  before.sequence,
+                                  expected,
+                                  actual,
                                   WithinTolerance(before, after)};
         }
         return {};
     }
 
-    enum class Source { Live, Journal };
+    enum class Source {
+        Live,
+        Journal
+    };
 
     /** @brief Bind the same authored tape to fresh live handles and replay through each owner's own journal. */
     inline Trace Run(const Tape &tape, Source source) {

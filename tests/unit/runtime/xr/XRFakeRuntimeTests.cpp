@@ -131,8 +131,7 @@ namespace Horo::XR {
                   "[unit][xr][fake][lifecycle][haptics]") {
             const auto capabilities = Capabilities();
             const auto tracked = NegotiateXRFeatures(capabilities, capabilities.System(), capabilities.Revision(),
-                                                      {.profile = XRFeatureProfile::TrackedInteraction1_0,
-                                                       .requestedLimits = {2, 2, 4, 2}});
+                                                     {.profile = XRFeatureProfile::TrackedInteraction1_0, .requestedLimits = {2, 2, 4, 2}});
             REQUIRE(tracked.plan.has_value());
             REQUIRE(tracked.plan->Decision(XRCapability::Haptics).state == XRFeatureDecisionState::Required);
             REQUIRE(tracked.plan->Decision(XRCapability::CancellableHaptics).state == XRFeatureDecisionState::Required);

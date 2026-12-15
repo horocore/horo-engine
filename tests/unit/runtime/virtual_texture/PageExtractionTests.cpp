@@ -14,9 +14,15 @@ namespace Horo::VirtualTexture {
 
             Image(std::uint32_t width, std::uint32_t height, Semantic semantic = Semantic::Mask)
                 : pixels(width * height * (semantic == Semantic::Mask ? 1 : 4)),
-                  request{Assets::AssetId::FromBytes({3}), 1, profile.target, 2,
+                  request{Assets::AssetId::FromBytes({3}),
+                          1,
+                          profile.target,
+                          2,
                           {ImportSchemaVersion, 64, 0, MipPolicy::FullChain, Compression::Raw, semantic},
-                          width, height, semantic == Semantic::Mask ? PixelFormat::R8 : PixelFormat::Rgba8, pixels} {}
+                          width,
+                          height,
+                          semantic == Semantic::Mask ? PixelFormat::R8 : PixelFormat::Rgba8,
+                          pixels} {}
 
             std::vector<std::byte> Cook() const {
                 const auto measured = MeasurePages(request, 1, profile);
@@ -119,8 +125,12 @@ namespace Horo::VirtualTexture {
         std::span<std::byte> work{scratch};
         CancellationSource stop;
         auto expected = ImportErrors::Capacity.code.Value();
-        SECTION("page capacity") { pages = pages.subspan(1); }
-        SECTION("scratch capacity") { work = work.subspan(1); }
+        SECTION("page capacity") {
+            pages = pages.subspan(1);
+        }
+        SECTION("scratch capacity") {
+            work = work.subspan(1);
+        }
         SECTION("overlap") {
             work = pages.first(layout.scratchBytes);
             expected = ImportErrors::InvalidSource.code.Value();
@@ -140,7 +150,11 @@ namespace Horo::VirtualTexture {
         const auto result = ExtractPages(image.request, 1, image.profile, pages, work, stop.Token());
         REQUIRE(result.HasError());
         CHECK(result.ErrorValue().code.Value() == expected);
-        CHECK(std::ranges::all_of(output, [](auto byte) { return byte == std::byte{9}; }));
-        CHECK(std::ranges::all_of(scratch, [](auto byte) { return byte == std::byte{7}; }));
+        CHECK(std::ranges::all_of(output, [](auto byte) {
+            return byte == std::byte{9};
+        }));
+        CHECK(std::ranges::all_of(scratch, [](auto byte) {
+            return byte == std::byte{7};
+        }));
     }
 }  // namespace Horo::VirtualTexture

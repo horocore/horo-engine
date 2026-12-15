@@ -18,7 +18,11 @@ namespace Horo::Editor {
     };
 
     /** @brief Determines whether a texture can be drawn and whether renderer readiness must be checked. */
-    enum class GameViewportImageRoute { Hidden, NeedsReadyRenderer, SelectedXr };
+    enum class GameViewportImageRoute {
+        Hidden,
+        NeedsReadyRenderer,
+        SelectedXr
+    };
 
     /** @brief Pixel extent to request from the viewport renderer. */
     struct GameViewportPixelExtent final {

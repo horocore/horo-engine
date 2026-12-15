@@ -75,8 +75,9 @@ namespace Horo::Audio {
         Result<void> ChargeWork(std::uint64_t &operations, const std::uint64_t amount, const MixerCompileProfile &p) {
             const auto available = p.maximumSampleOperations - operations;
             if (amount > available)
-                return Result<void>::Failure(AudioErrors::BudgetFailure(
-                    AudioErrors::GraphBuildFailed, DiagnosticCode{"audio.budget.mixer_operations"}, amount, available));
+                return Result<void>::Failure(AudioErrors::BudgetFailure(AudioErrors::GraphBuildFailed,
+                                                                        DiagnosticCode{"audio.budget.mixer_operations"}, amount,
+                                                                        available));
             operations += amount;
             return Result<void>::Success();
         }
@@ -144,7 +145,7 @@ namespace Horo::Audio {
 
         /** @brief Kahn order with canonical stable-ID tie breaking, independent of source array order. */
         Result<std::vector<const MixerBusDescriptor *>> Order(const MixerAssetSchema &asset, const MixerCompileProfile &profile,
-                                                               IMixerDSPFactory *factory, Strategies &strategies) {
+                                                              IMixerDSPFactory *factory, Strategies &strategies) {
             Topology t;
             for (const MixerBusDescriptor &bus : asset.buses)
                 t.canonical.push_back(&bus);
@@ -217,16 +218,16 @@ namespace Horo::Audio {
                 return Invalid("Mixer factory returned no strategy or no bounded work declaration.");
             const auto perFrame = s.profile.maximumSampleOperations / s.profile.maximumFrames;
             if (strategy.maximumOperationsPerFrame > perFrame)
-                return Result<void>::Failure(
-                    AudioErrors::BudgetFailure(AudioErrors::GraphBuildFailed, DiagnosticCode{"audio.budget.dsp_operations_per_frame"},
-                                               strategy.maximumOperationsPerFrame, perFrame));
+                return Result<void>::Failure(AudioErrors::BudgetFailure(AudioErrors::GraphBuildFailed,
+                                                                        DiagnosticCode{"audio.budget.dsp_operations_per_frame"},
+                                                                        strategy.maximumOperationsPerFrame, perFrame));
             MixerDetail::Insert insert;
             insert.descriptor = strategy.node->Descriptor();
             insert.node = std::move(strategy.node);
             insert.effect = effect;
             insert.migrationKey = strategy.migrationKey;
             if (const Result<void> valid = ValidateInsert(insert.descriptor, bus.format, s.profile.maximumFrames, effect.bypassed,
-                                                         strategy.sidechainSource.has_value());
+                                                          strategy.sidechainSource.has_value());
                 valid.HasError())
                 return valid;
             if (strategy.sidechainSource) {
@@ -272,7 +273,8 @@ namespace Horo::Audio {
                                              .gain = gain.Value(),
                                              .muted = bus.defaults.muted};
             for (const MixerEffectDescriptor &effect : bus.effects) {
-                if (const Result<void> valid = BuildInsert(s, processing, effect, std::move(strategies.at(&effect)), work); valid.HasError())
+                if (const Result<void> valid = BuildInsert(s, processing, effect, std::move(strategies.at(&effect)), work);
+                    valid.HasError())
                     return valid;
             }
             s.processing.push_back(std::move(processing));
@@ -313,8 +315,8 @@ namespace Horo::Audio {
         }
 
         /** @brief Reserve disjoint history once. Callback work depends on block length, never on delay length. */
-        Result<void> PlanDelay(MixerRenderPlan::State &s, MixerDetail::Delay &delay, const std::uint32_t frames,
-                               const std::size_t channels, std::uint64_t &work) {
+        Result<void> PlanDelay(MixerRenderPlan::State &s, MixerDetail::Delay &delay, const std::uint32_t frames, const std::size_t channels,
+                               std::uint64_t &work) {
             if (frames == 0)
                 return Result<void>::Success();
             auto offset = Reserve(s, frames * channels * sizeof(AudioSample));
@@ -325,8 +327,7 @@ namespace Horo::Audio {
         }
 
         /** @brief Align the insert's main and detector taps, preserving declared latency through dry bypass. */
-        Result<void> PlanInsertTiming(MixerRenderPlan::State &s, MixerCompiledBus &bus, MixerDetail::Insert &insert,
-                                      std::uint64_t &work) {
+        Result<void> PlanInsertTiming(MixerRenderPlan::State &s, MixerCompiledBus &bus, MixerDetail::Insert &insert, std::uint64_t &work) {
             const auto channels = bus.layout.orderedChannels.size();
             if (insert.detectorBus) {
                 const auto &source = s.buses[*insert.detectorBus];
@@ -382,9 +383,9 @@ namespace Horo::Audio {
         /** @brief Bind pointer arrays to fixed aligned storage and prepare nodes without publishing partial state. */
         Result<void> PrepareStorage(MixerRenderPlan::State &s) {
             if (s.scratchBytes > s.profile.maximumScratchBytes)
-                return Result<void>::Failure(AudioErrors::BudgetFailure(
-                    AudioErrors::GraphBuildFailed, DiagnosticCode{"audio.budget.dsp_scratch_bytes"}, s.scratchBytes,
-                    s.profile.maximumScratchBytes));
+                return Result<void>::Failure(AudioErrors::BudgetFailure(AudioErrors::GraphBuildFailed,
+                                                                        DiagnosticCode{"audio.budget.dsp_scratch_bytes"}, s.scratchBytes,
+                                                                        s.profile.maximumScratchBytes));
             auto scratch = Reserve(s, s.scratchBytes);
             if (scratch.HasError())
                 return Result<void>::Failure(scratch.ErrorValue());

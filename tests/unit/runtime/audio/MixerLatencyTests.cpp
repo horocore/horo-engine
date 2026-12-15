@@ -1,5 +1,5 @@
-#include "MixerTestFixture.h"
 #include "Horo/Audio/SidechainDuckNode.h"
+#include "MixerTestFixture.h"
 
 using namespace Horo::Tests::MixerFixture;
 
@@ -57,8 +57,7 @@ namespace {
     public:
         Result<MixerDSPStrategy> Create(const MixerEffectDescriptor &effect, const AudioProcessingFormat &format) override {
             if (effect.id == IdOf<AudioEffectId>(23))
-                return Result<MixerDSPStrategy>::Success(
-                    {std::make_unique<DelayedTap>(format, fault, true), 32, IdOf<AudioBusId>(5)});
+                return Result<MixerDSPStrategy>::Success({std::make_unique<DelayedTap>(format, fault, true), 32, IdOf<AudioBusId>(5)});
             if (effect.id == IdOf<AudioEffectId>(22)) {
                 const SidechainDuckSettings settings{-6.0F, 6.0206F, 0.0F, 0.0F};
                 return Result<MixerDSPStrategy>::Success(
@@ -66,6 +65,7 @@ namespace {
             }
             return Result<MixerDSPStrategy>::Success({std::make_unique<DelayedTap>(format, fault), 24, std::nullopt, 73});
         }
+
         bool fault{};
     };
 }  // namespace
@@ -109,6 +109,34 @@ TEST_CASE("Mixer aligns routes and direct master voices through dry bypass and f
     REQUIRE(output.right[0] == (dry ? 0 : -0.5F));
     for (std::size_t i = 1; i < output.left.size(); ++i)
         REQUIRE(output.left[i] == 0);
+    ShutDown(*runtime, output);
+}
+
+TEST_CASE("An unrequested insert bypass cannot leak an early impulse ahead of compensated voices", "[mixer][latency]") {
+    auto profile = Profile();
+    profile.maximumLatencyFrames = 3;
+    Probe probe;
+    probe.status = AudioDSPProcessStatus::Bypassed;
+    Factory factory(probe);
+    factory.latency = 3;
+    auto asset = Asset(true);
+    std::get<MixerGainEffectParameters>(asset.buses[1].effects.front().parameters).gainDb = 0;
+    auto plan = Plan(asset, 1, &factory, profile);
+    Block impulse, output;
+    impulse.left[0] = 1;
+    const std::array voices{Voice(*plan, impulse, 2, 1), Voice(*plan, impulse, 1, 2)};
+    auto runtime = Runtime(profile);
+    auto staging = Staging();
+    auto record = Publish(*runtime, staging, plan);
+    const auto result = runtime->Render(Scope, &record, voices, output.View(1));
+    CHECK(result.status == MixerRenderStatus::DSPFault);
+    CHECK(result.drainFrames == 0);
+    CHECK(output.left[0] == 0);
+
+    probe.status = AudioDSPProcessStatus::Processed;
+    REQUIRE(runtime->Render(Scope, nullptr, {}, output.View()).status == MixerRenderStatus::Rendered);
+    for (const auto sample : output.left)
+        CHECK(sample == 0);
     ShutDown(*runtime, output);
 }
 
@@ -207,7 +235,9 @@ TEST_CASE("A detector's final arrival can start another insert tail before natur
     auto asset = Asset();
     bool bypass{};
     SECTION("active keyed insert") {}
-    SECTION("dry bypass ignores the detector") { bypass = true; }
+    SECTION("dry bypass ignores the detector") {
+        bypass = true;
+    }
     asset.buses[4].effects.push_back({IdOf<AudioEffectId>(20), MixerEffectKind::Gain, false, MixerGainEffectParameters{}});
     asset.buses[1].effects.push_back({IdOf<AudioEffectId>(23), MixerEffectKind::Gain, bypass, MixerGainEffectParameters{}});
     DelayFactory factory;

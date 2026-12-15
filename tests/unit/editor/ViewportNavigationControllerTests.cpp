@@ -18,12 +18,18 @@ namespace Horo::Editor {
             EditorViewportCamera camera;
             Input::FrameNumber frame{1};
 
-            NavigationFixture() { capture.Attach(router, workspace); }
+            NavigationFixture() {
+                capture.Attach(router, workspace);
+            }
 
-            void OnViewportCaptureCancelled(Input::CaptureCancellationReason) noexcept override { navigation.Reset(); }
+            void OnViewportCaptureCancelled(Input::CaptureCancellationReason) noexcept override {
+                navigation.Reset();
+            }
 
             /** @brief Begins collection for the next physical input frame. */
-            void BeginFrame() { input.BeginFrame(frame++); }
+            void BeginFrame() {
+                input.BeginFrame(frame++);
+            }
 
             /** @brief Routes collected input into the same viewport rectangle for every test frame. */
             ViewportNavigationIntent Update() {

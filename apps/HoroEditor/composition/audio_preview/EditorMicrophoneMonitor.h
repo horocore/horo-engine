@@ -17,7 +17,13 @@ namespace Horo {
 }
 
 namespace Horo::Editor {
-    enum class EditorMicrophoneMonitorPhase : std::uint8_t { Ready, Opening, Listening, Closing, Closed };
+    enum class EditorMicrophoneMonitorPhase : std::uint8_t {
+        Ready,
+        Opening,
+        Listening,
+        Closing,
+        Closed
+    };
 
     /** @brief Owns a single use SDL capture and output route on the editor control lane. */
     class EditorMicrophoneMonitor final {
@@ -84,6 +90,7 @@ namespace Horo::Editor {
             Audio::AudioCaptureDeviceId input;
             Audio::AudioDeviceId output;
         };
+
         void Discover();
         void StartSelected();
         void Pump();

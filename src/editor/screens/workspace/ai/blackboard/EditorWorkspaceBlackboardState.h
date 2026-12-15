@@ -2,8 +2,8 @@
 
 /** @file EditorWorkspaceBlackboardState.h @brief Owner-lane Blackboard documents and edit coordination. */
 
-#include "editor/screens/workspace/ai/blackboard/BlackboardUsageReviewSession.h"
 #include "Horo/Editor/EditorSurfaceIdentity.h"
+#include "editor/screens/workspace/ai/blackboard/BlackboardUsageReviewSession.h"
 
 #include <cstdint>
 #include <map>

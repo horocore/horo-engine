@@ -90,7 +90,7 @@ namespace Horo::Packages {
 
     /** @copydoc NativePackageModuleHost::NativePackageModuleHost */
     NativePackageModuleHost::NativePackageModuleHost(PackageLifecycleConfiguration configuration,
-                                                   std::vector<NativePackageImporterBinding> importers)
+                                                     std::vector<NativePackageImporterBinding> importers)
         : NativePackageModuleHost(std::move(configuration)) {
         impl_->importerBindings.emplace(std::move(importers));
     }

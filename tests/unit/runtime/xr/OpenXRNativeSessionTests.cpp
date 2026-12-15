@@ -420,7 +420,9 @@ namespace Horo::Tests::OpenXR {
         const auto createdAt = XRRuntimeTime::Create(10).Value();
         const auto observedAt = XRRuntimeTime::Create(20).Value();
         SECTION("focus interruption after native creation skips reference-space creation") {
-            storage.afterCreate = [&fixture, &lifecycle] { InterruptAnchorFocus(fixture.owner, *lifecycle, fixture.script.lastSession); };
+            storage.afterCreate = [&fixture, &lifecycle] {
+                InterruptAnchorFocus(fixture.owner, *lifecycle, fixture.script.lastSession);
+            };
             RequireFailureIdentity(fixture.owner.CreateSpatialAnchor(scope, world, {}, createdAt), XRErrors::IdentityStale);
             CHECK(std::ranges::find(fixture.script.calls, "anchor-space") == fixture.script.calls.end());
             CHECK(fixture.script.calls.back() == "destroy-anchor");

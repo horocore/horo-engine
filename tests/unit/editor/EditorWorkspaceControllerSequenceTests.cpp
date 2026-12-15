@@ -1,9 +1,9 @@
 #include "EditorWorkspaceControllerPolicyTestSupport.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "Horo/Editor/SequenceDocument.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "Horo/Editor/WorkspaceDocumentTab.h"
 #include "SequenceDocumentTestSupport.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/sequence/SequenceWorkspaceDocument.h"
 
 #include <chrono>

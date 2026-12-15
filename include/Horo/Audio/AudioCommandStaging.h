@@ -95,6 +95,11 @@ namespace Horo::Audio {
          * @return Accepted sequence, idempotent AlreadyStaged sequence, or rejection. Busy makes no state change.
          */
         [[nodiscard]] AudioCommandAdmission StageSceneUnload(AudioSceneContextHandle scene) noexcept;
+        /** @brief Stage an unload only for a producer bound to this runtime and staging epoch.
+         * @param scope Original producer scope, including the registered scene generation.
+         * @return InvalidScene for a foreign runtime or epoch, otherwise the ordinary barrier outcome.
+         */
+        [[nodiscard]] AudioCommandAdmission StageScopedSceneUnload(const AudioCommandScope &scope) noexcept;
         /** @brief Control-only retirement after a verified callback-execution acknowledgement.
          * @param scene Exact closing generation. @param sequence Its published unload barrier sequence.
          * @return Ok or InvalidScene/Busy/Inactive. Publication is checked but cannot prove execution on its own.

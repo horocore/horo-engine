@@ -1,24 +1,24 @@
 #include "../docking/WorkspacePathText.h"
-#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 #include "Horo/Assets/AssetRegistrySnapshot.h"
-#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Foundation/Logging/Logger.h"
 #include "Horo/Prefab/PrefabErrors.h"
-#include "editor/screens/workspace/assets/AssetSceneDrop.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "PrefabDropGeometry.h"
+#include "editor/core/document/SceneFileInspection.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/document/EditorViewportSceneExtractor.h"
 #include "editor/document/RuntimeSceneConversion.h"
-#include "editor/core/document/SceneFileInspection.h"
-#include "editor/screens/workspace/EditorWorkspaceController.h"
-#include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
-#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
 #include "editor/gameplay/EditorPlaySessionController.h"
+#include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
+#include "editor/screens/workspace/assets/AssetSceneDrop.h"
 #include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
+#include "editor/screens/workspace/prefab/workspace/EditorWorkspacePrefabHierarchyState.h"
+#include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 
 #include <algorithm>
 #include <format>
@@ -175,7 +175,7 @@ namespace Horo::Editor {
         if (projectMetadata.HasError())
             return Result<void>::Failure(projectMetadata.ErrorValue());
         m_prefabHierarchy->drop.emplace(request.fence, record.id, m_assetRegistry.Revision(), std::move(captured).Value().sources,
-                             std::move(geometry).Value(), projectMetadata.Value().identity);
+                                        std::move(geometry).Value(), projectMetadata.Value().identity);
         return Result<void>::Success();
     }
 

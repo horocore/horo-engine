@@ -41,9 +41,9 @@ namespace Horo::Agent {
         public:
             TurnStop(const Clock::time_point deadline, const std::stop_token parent, const AgentTurnFreshness *const providerAuthority)
                 : deadline_(deadline), parent_(parent), providerAuthority_(providerAuthority), cancel_(parent,
-                                                                [this] {
-                                                                    stop_.request_stop();
-                                                                }),
+                                                                                                       [this] {
+                                                                                                           stop_.request_stop();
+                                                                                                       }),
                   timer_([this](const std::stop_token shutdown) {
                       Observe(shutdown);
                   }) {}
@@ -88,7 +88,9 @@ namespace Horo::Agent {
                     if (!AuthorityCurrent())
                         break;
                     const auto next = providerAuthority_ ? std::min(deadline_, now + AuthorityCheckInterval) : deadline_;
-                    wake_.wait_until(lock, shutdown, next, [] { return false; });
+                    wake_.wait_until(lock, shutdown, next, [] {
+                        return false;
+                    });
                     now = Clock::now();
                 }
                 lock.unlock();
@@ -360,8 +362,7 @@ namespace Horo::Agent {
         /** @brief Reserves the next provider request and eventual retained assistant reply before running any siblings. */
         bool FitsToolRound(const ModelRequest &request, const ModelMessage &message, const std::size_t ephemeralContextCount) noexcept {
             const auto nextRequest = request.messages.size() + 1 + message.toolIntents.size();
-            return nextRequest <= ModelRequest::MaximumMessages &&
-                   nextRequest - ephemeralContextCount < ModelRequest::MaximumMessages;
+            return nextRequest <= ModelRequest::MaximumMessages && nextRequest - ephemeralContextCount < ModelRequest::MaximumMessages;
         }
 
     }  // namespace
@@ -399,8 +400,7 @@ namespace Horo::Agent {
                                                     const AgentTurnFreshness &providerAuthority) {
         if (!providerAuthority)
             return {InvalidRequest};
-        return RunTurn(provider, turnId, std::move(request), limits, cancellation,
-                       {nullptr, nullptr, {}, {}, nullptr, &providerAuthority});
+        return RunTurn(provider, turnId, std::move(request), limits, cancellation, {nullptr, nullptr, {}, {}, nullptr, &providerAuthority});
     }
 
     /** @copydoc AgentTurnRuntime::Plan */

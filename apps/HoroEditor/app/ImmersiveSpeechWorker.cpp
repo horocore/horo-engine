@@ -54,7 +54,12 @@ namespace Horo::Editor {
      * Control acquires the phase before reading timestamps and owns detachment and delivery state.
      */
     struct ImmersiveSpeechWorker::State final {
-        enum class RecognitionPhase { ReceivingInput, WaitingForFinal, ClosingProvider, FinalReady };
+        enum class RecognitionPhase {
+            ReceivingInput,
+            WaitingForFinal,
+            ClosingProvider,
+            FinalReady
+        };
 
         Capture::AudioCaptureBuffer live;
         std::stop_source cancel;
@@ -114,8 +119,8 @@ namespace Horo::Editor {
         }
 
         /** @brief Scrubs the block after each synchronous provider operation. */
-        SpeechTranscriptionStatus Drain(Capture::AudioCaptureBuffer &source, ImmersiveSpeechTranscription &stream,
-                                        PcmScratch &scratch, const std::stop_token stop) {
+        SpeechTranscriptionStatus Drain(Capture::AudioCaptureBuffer &source, ImmersiveSpeechTranscription &stream, PcmScratch &scratch,
+                                        const std::stop_token stop) {
             for (unsigned index = 0; index < MaximumBlocksPerPoll && !stop.stop_requested(); ++index) {
                 Capture::AudioCapturedBlock block{};
                 const auto read = source.TryRead(block, scratch.values);

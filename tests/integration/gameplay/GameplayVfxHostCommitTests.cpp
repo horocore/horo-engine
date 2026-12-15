@@ -1,6 +1,6 @@
 #include "GameplayRuntimeTestSupport.h"
-#include "Horo/Assets/AssetRegistry.h"
 #include "GameplayWorldComposition.h"
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Gameplay/GameplayVfxScene.h"
 #include "Horo/Runtime/RuntimeHost.h"
 #include "support/VfxTestSupport.h"

@@ -30,7 +30,7 @@ namespace Horo::Extensions {
     struct ScriptModuleOperationPolicy;
     class ScriptModuleProgram;
     struct ScriptModuleUpdateReport;
-}
+}  // namespace Horo::Extensions
 
 namespace Horo::Editor {
     /** @brief Explicit editor play-mode lifecycle state. */

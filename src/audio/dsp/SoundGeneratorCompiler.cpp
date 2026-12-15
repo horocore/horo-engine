@@ -9,7 +9,11 @@
 namespace Horo::Audio {
     namespace {
         using Payload = GeneratorPayload;
-        enum class Pin { None, Control, Signal };
+        enum class Pin {
+            None,
+            Control,
+            Signal
+        };
 
         /** @brief Pin ordinals are schema semantics, independent of source array order. */
         Pin Input(const Payload &payload, const std::uint8_t ordinal) noexcept {
@@ -26,16 +30,16 @@ namespace Horo::Audio {
 
         /** @brief A scalar is never implicitly promoted to an audio source. */
         Pin Output(const Payload &payload) noexcept {
-            return std::holds_alternative<GeneratorConstant>(payload) || std::holds_alternative<GeneratorParameter>(payload)
-                       ? Pin::Control : Pin::Signal;
+            return std::holds_alternative<GeneratorConstant>(payload) || std::holds_alternative<GeneratorParameter>(payload) ? Pin::Control
+                                                                                                                             : Pin::Signal;
         }
 
         /** @brief Check hard ceilings before copying any untrusted lengths. */
         bool ValidProfile(const GeneratorProfile &profile) noexcept {
             return (profile.layout == AudioSpeakerPreset::Mono || profile.layout == AudioSpeakerPreset::Stereo) &&
-                   profile.sampleRate >= MinimumAudioSampleRate && profile.sampleRate <= MaximumAudioSampleRate &&
-                   profile.maximumFrames && profile.maximumFrames <= MaximumAudioCallbackFrames && profile.revision &&
-                   profile.maximumNodes && profile.maximumNodes <= MaximumGeneratorNodes && profile.maximumLinks <= MaximumGeneratorLinks &&
+                   profile.sampleRate >= MinimumAudioSampleRate && profile.sampleRate <= MaximumAudioSampleRate && profile.maximumFrames &&
+                   profile.maximumFrames <= MaximumAudioCallbackFrames && profile.revision && profile.maximumNodes &&
+                   profile.maximumNodes <= MaximumGeneratorNodes && profile.maximumLinks <= MaximumGeneratorLinks &&
                    profile.maximumEvents && profile.maximumEvents <= 256;
         }
 
@@ -65,8 +69,8 @@ namespace Horo::Audio {
                 if (const auto *tone = std::get_if<GeneratorTone>(&payload))
                     return tone->waveform <= GeneratorWaveform::Square;
                 if (const auto *shape = std::get_if<GeneratorShape>(&payload))
-                    return shape->gate.IsValid() && triggers.insert(shape->gate).second &&
-                           shape->envelope.sustain >= 0 && shape->envelope.sustain <= 1;
+                    return shape->gate.IsValid() && triggers.insert(shape->gate).second && shape->envelope.sustain >= 0 &&
+                           shape->envelope.sustain <= 1;
                 if (const auto *sample = std::get_if<GeneratorSample>(&payload)) {
                     if (!sample->clip.IsValid() || !sample->frames || sample->digest == std::array<std::uint8_t, 32>{})
                         return false;
@@ -196,15 +200,23 @@ namespace Horo::Audio {
                 Word(std::bit_cast<std::uint32_t>(value == 0 ? 0.0F : value));
             }
 
-            void operator()(GeneratorConstant p) { Scalar(p.value); }
+            void operator()(GeneratorConstant p) {
+                Scalar(p.value);
+            }
+
             void operator()(GeneratorParameter p) {
                 Word(p.id.Value(), 8);
                 Scalar(p.minimum);
                 Scalar(p.maximum);
                 Scalar(p.initial);
             }
-            void operator()(GeneratorTone p) { Word(static_cast<std::uint8_t>(p.waveform), 1); }
+
+            void operator()(GeneratorTone p) {
+                Word(static_cast<std::uint8_t>(p.waveform), 1);
+            }
+
             void operator()(GeneratorWhiteNoise) {}
+
             void operator()(GeneratorShape p) {
                 Word(p.gate.Value(), 8);
                 Word(p.envelope.attackFrames);
@@ -212,6 +224,7 @@ namespace Horo::Audio {
                 Scalar(p.envelope.sustain);
                 Word(p.envelope.releaseFrames);
             }
+
             void operator()(const GeneratorSample &p) {
                 for (auto v : p.clip.Asset().Bytes())
                     Word(v, 1);
@@ -220,16 +233,19 @@ namespace Horo::Audio {
                 Word(p.frames);
                 Word(p.loop, 1);
             }
+
             void operator()(GeneratorScale) {}
+
             void operator()(GeneratorSum) {}
+
             void operator()(GeneratorProduct) {}
 
             void Write(const SoundGeneratorSource &source, const CompiledSoundGenerator &plan) {
                 const auto &profile = plan.Profile();
                 const auto &cost = plan.Costs();
-                Word(0x474E5348); // HSNG
+                Word(0x474E5348);  // HSNG
                 Word(source.schema);
-                Word(2); // Compiler, built-in kernel and deterministic stream policy revision.
+                Word(3);  // Compiler, built-in kernel and deterministic stream policy revision.
                 for (auto byte : source.asset.Asset().Bytes())
                     Word(byte, 1);
                 Word(source.revision, 8);
@@ -264,7 +280,7 @@ namespace Horo::Audio {
 
     /** @copydoc CompiledSoundGenerator::Compile */
     Result<CompiledSoundGenerator> CompiledSoundGenerator::Compile(const SoundGeneratorSource &source, const GeneratorProfile &profile,
-                                                                       GeneratorBudgetRejection *rejection) {
+                                                                   GeneratorBudgetRejection *rejection) {
         using Plan = Result<CompiledSoundGenerator>;
         if (rejection)
             *rejection = {};
@@ -275,7 +291,9 @@ namespace Horo::Audio {
                 *rejection = failure;
             return Plan::Failure(MakeError(AudioErrors::CookBudgetExceeded));
         };
-        const auto invalid = [] { return Plan::Failure(MakeError(AudioErrors::GraphBuildFailed)); };
+        const auto invalid = [] {
+            return Plan::Failure(MakeError(AudioErrors::GraphBuildFailed));
+        };
         if (!ValidProfile(profile))
             return Plan::Failure(MakeError(AudioErrors::CookProfileInvalid));
         if (!source.asset.IsValid() || !source.revision || source.schema != 1 || source.nodes.empty() ||

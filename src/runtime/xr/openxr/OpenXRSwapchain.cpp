@@ -652,7 +652,8 @@ namespace Horo::XR::OpenXRInternal {
         const XrSwapchainImageAcquireInfo info{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         const XrResult result = dispatch_.acquire(native_, &info, &index_);
         if (result != XR_SUCCESS && result != XR_SESSION_LOSS_PENDING)
-            return Result<void>::Failure(RecordImageFailure(NativeSwapchainMetricOutcome::AcquireFailed, "acquire swapchain image", result));
+            return Result<void>::Failure(
+                RecordImageFailure(NativeSwapchainMetricOutcome::AcquireFailed, "acquire swapchain image", result));
         releasedImage_ = {};
         phase_ = NativeSwapchainPhase::Acquired;
         if (result == XR_SESSION_LOSS_PENDING)

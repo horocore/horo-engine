@@ -111,8 +111,12 @@ namespace Horo::Audio::Backend {
         TEST_CASE("Echo references reject non-finite program samples without reading unused storage", "[audio][capture][monitor]") {
             const MonitorFixture fixture;
             std::array input{1.5F, -2.0F, 0.0F, 0.25F, std::numeric_limits<float>::quiet_NaN()};
-            const AudioEchoReferenceBlock reference{fixture.output, AudioEchoReferenceTap::ProgramBeforeMonitor,
-                                                    {5, 1}, fixture.capture.format, 2, std::span(input).first(4)};
+            const AudioEchoReferenceBlock reference{fixture.output,
+                                                    AudioEchoReferenceTap::ProgramBeforeMonitor,
+                                                    {5, 1},
+                                                    fixture.capture.format,
+                                                    2,
+                                                    std::span(input).first(4)};
             REQUIRE(AcceptAudioEchoReference(fixture.route, reference, fixture.output, {5, 2}));
             SECTION("NaN in the first channel") {
                 input.front() = std::numeric_limits<float>::quiet_NaN();

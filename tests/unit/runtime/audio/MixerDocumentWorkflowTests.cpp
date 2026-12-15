@@ -14,7 +14,7 @@ namespace {
         auto source = Editor::SourceDocumentId::Parse("audio/preview.mixer");
         REQUIRE(source.HasValue());
         const Editor::DocumentIdentity session{{Editor::DocumentKind::Asset, std::move(source).Value()},
-                                                MF::IdOf<Editor::DocumentInstanceId>(19)};
+                                               MF::IdOf<Editor::DocumentInstanceId>(19)};
         auto document = MixerAssetDocument::Open(session, MakeDefaultMixerAsset());
         REQUIRE(document.HasValue());
         return std::move(document).Value();
@@ -77,8 +77,8 @@ namespace {
             auto plan = Build(snapshot, generation);
             const auto next = MF::Voice(*plan, input);
             const auto identity = Pinned(snapshot, generation);
-            const auto admitted = active ? runtime->PublishReload(plan, identity, staging, active, 4)
-                                         : runtime->Publish(plan, identity, staging);
+            const auto admitted =
+                active ? runtime->PublishReload(plan, identity, staging, active, 4) : runtime->Publish(plan, identity, staging);
             REQUIRE(admitted.status == AudioCommandStagingStatus::Ok);
             REQUIRE_FALSE(plan);
             const auto record = MF::ConsumePublished(staging);
@@ -102,8 +102,7 @@ namespace {
     };
 }  // namespace
 
-TEST_CASE("Mixer document edits, undo and redo publish only validated revisions at audio boundaries",
-          "[audio][mixer][workflow]") {
+TEST_CASE("Mixer document edits, undo and redo publish only validated revisions at audio boundaries", "[audio][mixer][workflow]") {
     auto document = OpenDocument();
     const auto original = Capture(document);
     Preview preview;

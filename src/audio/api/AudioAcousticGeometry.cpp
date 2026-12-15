@@ -27,8 +27,10 @@ namespace Horo::Audio {
 
         /** @brief Reject a late result without consuming another query's identity. */
         AudioAcousticPathResult Cancel(const AudioAcousticQuery &query) noexcept {
-            return {{query.id, query.provider, query.providerGeneration, query.input.source, query.input.listener,
-                     query.input.feature, AudioAcousticResultState::Cancelled, 0.0F}, AudioAcousticPathState::Unavailable, {}};
+            return {{query.id, query.provider, query.providerGeneration, query.input.source, query.input.listener, query.input.feature,
+                     AudioAcousticResultState::Cancelled, 0.0F},
+                    AudioAcousticPathState::Unavailable,
+                    {}};
         }
     }  // namespace
 
@@ -37,7 +39,10 @@ namespace Horo::Audio {
 
     /** @brief Close admission before releasing the registry's resource leases. Preserve the high-water mark. */
     void AudioAcousticGeometry::Clear() noexcept {
-        current_ = {};
+        // Retiring geometry does not reset the last admitted generation of the selected provider.
+        current_.scene = {};
+        current_.topologyRevision = 0;
+        current_.geometryRevision = 0;
         const auto oldCount = std::exchange(count_, 0);
         for (std::size_t i = 0; i < oldCount; ++i)
             entries_[i] = {};
@@ -73,11 +78,11 @@ namespace Horo::Audio {
 
     /** @copydoc AudioAcousticGeometry::Reconcile */
     AudioGeometryStatus AudioAcousticGeometry::Reconcile(const AudioAcousticGeometryStamp &stamp,
-                                                          const std::span<const AudioAcousticRegionBinding> regions) noexcept {
+                                                         const std::span<const AudioAcousticRegionBinding> regions) noexcept {
         using enum AudioGeometryStatus;
         const bool active = Active();
         if (!topology_.IsCurrent(stamp.scene, stamp.topologyRevision) || stamp.geometryRevision <= lastRevision_ ||
-            (active && stamp.provider == current_.provider && stamp.providerGeneration < current_.providerGeneration))
+            (stamp.provider == current_.provider && stamp.providerGeneration < current_.providerGeneration))
             return Stale;
 
         // A current world edit cannot leave the old model active even when its replacement is malformed.
@@ -121,15 +126,17 @@ namespace Horo::Audio {
                                                        std::shared_ptr<const void> resource) {
         if (Pending(ticket.region) != ticket)
             return AudioGeometryStatus::Stale;
-        if (!resource || resource.use_count() == 0 || !ReadAudioAcousticProbe(bytes, ticket.bake, ticket.region))
+        if (!resource || resource.use_count() == 0)
+            return AudioGeometryStatus::InvalidResource;
+        const auto probe = ReadAudioAcousticProbe(bytes, ticket.bake, ticket.region);
+        if (!probe || !topology_.ContainsRoom(current_.scene, current_.topologyRevision, probe->room))
             return AudioGeometryStatus::InvalidResource;
         entries_[Index(ticket.region)].resource = std::move(resource);
         return AudioGeometryStatus::Ok;
     }
 
     /** @copydoc AudioAcousticGeometry::Begin */
-    std::optional<AudioGeometryJob> AudioAcousticGeometry::Begin(const AudioAcousticRegionId id,
-                                                               const AudioAcousticQuery &query) noexcept {
+    std::optional<AudioGeometryJob> AudioAcousticGeometry::Begin(const AudioAcousticRegionId id, const AudioAcousticQuery &query) noexcept {
         const auto owner = current_.scene.owner;
         if (!Active() || !query.id.IsValid() || query.id.owner != owner || query.provider != current_.provider ||
             query.providerGeneration != current_.providerGeneration || query.input.feature != AudioAcousticFeature::Occlusion ||

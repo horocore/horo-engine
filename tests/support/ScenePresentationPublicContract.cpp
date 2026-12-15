@@ -8,7 +8,7 @@ namespace Horo::Gameplay {
 namespace Horo::Prefab {
     class PrefabLimitProfile;
     struct PrefabProjectPolicy;
-}
+}  // namespace Horo::Prefab
 
 namespace {
     template <typename T>

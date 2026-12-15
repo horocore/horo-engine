@@ -171,6 +171,8 @@ TEST_CASE("Asynchronous logger writes structured severity category timestamp and
             Horo::Telemetry::Field{.key = "detail", .value = std::string{"quote=\" newline=\n"}},
             Horo::Telemetry::Field{.key = "auth.token", .value = std::string{"must-not-persist"}},
             Horo::Telemetry::Field{.key = "auth.privateKey", .value = std::string{"private-field-value"}},
+            Horo::Telemetry::Field{.key = "xr.eyeGazeSample", .value = std::string{"private-single-sample"}},
+            Horo::Telemetry::Field{.key = "gaze.directions", .value = std::string{"private-direction-array"}},
             Horo::Telemetry::Field{.key = "eyeGazePose", .value = std::string{"private-eye-pose"}},
             Horo::Telemetry::Field{.key = "xr.eye-gaze.sample_count", .value = std::uint64_t{4}},
             Horo::Telemetry::Field{.key = "xr.camera-frame", .value = std::string{"private-camera-frame"}},
@@ -214,6 +216,10 @@ TEST_CASE("Asynchronous logger writes structured severity category timestamp and
     CHECK(log.find(R"("save.slot_id":"[REDACTED]")") != std::string::npos);
     CHECK(log.find(R"("xr.frame_count":3)") != std::string::npos);
     CHECK(log.find(R"("XR.Eye_Gaze.History":"[REDACTED]")") != std::string::npos);
+    CHECK(log.find(R"("xr.eyeGazeSample":"[REDACTED]")") != std::string::npos);
+    CHECK(log.find(R"("gaze.directions":"[REDACTED]")") != std::string::npos);
+    CHECK(log.find("private-single-sample") == std::string::npos);
+    CHECK(log.find("private-direction-array") == std::string::npos);
     CHECK(log.find(R"("eyeGazePose":"[REDACTED]")") != std::string::npos);
     CHECK(log.find(R"("xr.eye-gaze.sample_count":4)") != std::string::npos);
     CHECK(log.find("private-eye-history") == std::string::npos);

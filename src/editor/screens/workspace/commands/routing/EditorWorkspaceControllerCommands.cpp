@@ -1,15 +1,15 @@
 #include "../../docking/WorkspacePathText.h"
-#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 #include "Horo/Editor/EditorWorkspaceEvents.h"
-#include "Horo/Runtime/Scene/RuntimeSceneView.h"
 #include "Horo/Foundation/Logging/Logger.h"
+#include "Horo/Runtime/Scene/RuntimeSceneView.h"
+#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
 #include "editor/document/EditorViewportPicking.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/core/prefab/hierarchy/PrefabHierarchyTarget.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 
 #include <algorithm>
 #include <optional>
@@ -135,7 +135,7 @@ namespace Horo::Editor {
     }
 
     bool EditorWorkspaceController::ProcessComponentCommand(const EditorWorkspaceViewCommandData &cmd,
-                                                              const NavigationInspectorRequest *navigationRequest) {
+                                                            const NavigationInspectorRequest *navigationRequest) {
         return ProcessObjectPropertyCommand(cmd, navigationRequest) || ProcessBehaviorCommand(cmd);
     }
 

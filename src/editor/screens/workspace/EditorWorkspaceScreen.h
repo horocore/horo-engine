@@ -169,15 +169,18 @@ namespace Horo::Editor::WorkspaceScreenDetail {
 
         Input::InputRouter &router;
         Input::InputContextToken context;
-        Input::GameplayInputFrameBuilder gameplayFrames{Input::ActionId{kGameplayMoveAction}, {}, {}, Input::ActionId{kGameplayInteractAction}};
+        Input::GameplayInputFrameBuilder gameplayFrames{Input::ActionId{kGameplayMoveAction},
+                                                        {},
+                                                        {},
+                                                        Input::ActionId{kGameplayInteractAction}};
         std::optional<Input::InputBindingProfile> previousProfile;
         std::optional<Input::BindingProfilePaths> profilePaths;
 
     private:
         // Keep action identities stable across ticks. An interaction is a pulse, not a synthetic held input.
-        std::array<Gameplay::GameplayInputAction, 2> gameplayActions_{{{Gameplay::GameplayActionId{kGameplayMoveAction}},
-                                                                       {Gameplay::GameplayActionId{kGameplayInteractAction},
-                                                                        1.0F, 0.0F, false, true, false}}};
+        std::array<Gameplay::GameplayInputAction, 2> gameplayActions_{
+            {{Gameplay::GameplayActionId{kGameplayMoveAction}},
+             {Gameplay::GameplayActionId{kGameplayInteractAction}, 1.0F, 0.0F, false, true, false}}};
     };
 
     /** @brief Borrowed contribution catalogs; application-owned panel/status registrations outlive the screen. */

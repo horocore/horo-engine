@@ -144,8 +144,9 @@ namespace Horo::Editor {
     }  // namespace
 
     /** @copydoc BuildWorldBrowserRows */
-    Result<WorldBrowserRows> BuildWorldBrowserRows(const PartitionedWorldDocument &document, const std::span<const Assets::AssetId> openPages,
-                                                  const WorldBrowserQuery &query, const std::stop_token cancellation) {
+    Result<WorldBrowserRows> BuildWorldBrowserRows(const PartitionedWorldDocument &document,
+                                                   const std::span<const Assets::AssetId> openPages, const WorldBrowserQuery &query,
+                                                   const std::stop_token cancellation) {
         if (cancellation.stop_requested())
             return Failure<WorldBrowserRows>(WorldDocumentErrors::Cancelled);
         if (query.search.size() > 256 || query.maximumCells == 0 || query.maximumCells > 65536)

@@ -1,7 +1,7 @@
 #include "editor/screens/workspace/panels/global_dock/panes/platform/PlatformDiagnosticsPane.h"
 
-#include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/EditorGuiContext.h"
+#include "Horo/Editor/EditorUiComponents.h"
 #include "Horo/Editor/Localization/ILocalizationService.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 

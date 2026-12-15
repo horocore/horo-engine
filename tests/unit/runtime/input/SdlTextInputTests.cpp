@@ -12,6 +12,7 @@ namespace {
         void OnInputCaptureCancelled(const CaptureCancellationReason value) noexcept override {
             reason = value;
         }
+
         std::optional<CaptureCancellationReason> reason;
     };
 

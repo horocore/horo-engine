@@ -243,6 +243,13 @@ namespace Horo::Audio {
         return true;
     }
 
+    /** @copydoc AudioResampler::RestoreLinearPhase */
+    void AudioResampler::RestoreLinearPhase(const Detail::AudioRatePhase &phase, const double fraction, const bool exactRate) noexcept {
+        state_->ratePhase = phase;
+        state_->fraction = fraction;
+        state_->exactRate = exactRate;
+    }
+
     /** @copydoc AudioResampler::Reset */
     void AudioResampler::Reset() noexcept {
         if (state_) {

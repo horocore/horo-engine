@@ -175,7 +175,7 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveSlotLifecycle::ExportVerified */
     Result<SaveSlotVerifiedExport> SaveSlotLifecycle::ExportVerified(const SaveSlotLifecycleTarget &target, const std::size_t maximumBytes,
-                                                                    const CancellationToken &cancellation) {
+                                                                     const CancellationToken &cancellation) {
         if (maximumBytes == 0 || !target.generation)
             return Result<SaveSlotVerifiedExport>::Failure(MakeError(SaveErrors::StorageOperationInvalid));
         ArchiveTransfer capture{.maximumBytes = maximumBytes};
@@ -189,8 +189,8 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveSlotLifecycle::ImportVerified */
     Result<SaveSlotLifecycleResult> SaveSlotLifecycle::ImportVerified(const SaveSlotLifecycleRequest &request,
-                                                                     const SaveGameSlotId requiredSourceSlot,
-                                                                     const CancellationToken &cancellation) {
+                                                                      const SaveGameSlotId requiredSourceSlot,
+                                                                      const CancellationToken &cancellation) {
         if (request.kind != SaveSlotLifecycleKind::Import || !requiredSourceSlot.IsValid())
             return Result<SaveSlotLifecycleResult>::Failure(MakeError(SaveErrors::StorageOperationInvalid));
         ArchiveTransfer transfer{.maximumBytes = std::numeric_limits<std::size_t>::max(), .sourceSlot = requiredSourceSlot};
@@ -199,7 +199,7 @@ namespace Horo::Runtime {
 
     /** @copydoc SaveSlotLifecycle::ExecuteWithCapture */
     Result<SaveSlotLifecycleResult> SaveSlotLifecycle::ExecuteWithCapture(const SaveSlotLifecycleRequest &request,
-                                                                         const CancellationToken &cancellation, ArchiveTransfer *capture) {
+                                                                          const CancellationToken &cancellation, ArchiveTransfer *capture) {
         if (!state_)
             return Result<SaveSlotLifecycleResult>::Failure(MakeError(SaveErrors::StorageOperationInvalid));
         try {

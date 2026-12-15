@@ -1,7 +1,6 @@
 #include "FbxMeshParser.h"
 
 #include <AssetErrors.h>
-
 #include <cmath>
 #include <cstddef>
 #include <cstdint>

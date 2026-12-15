@@ -5,7 +5,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
-
 #include <string>
 #include <utility>
 
@@ -37,4 +36,4 @@ namespace Horo::Editor::McpCommandTests {
     inline McpRequest Command(std::string id, std::string tool, Json arguments = Json::object()) {
         return {.id = std::move(id), .method = "tools/call", .params = {{"name", std::move(tool)}, {"arguments", std::move(arguments)}}};
     }
-}
+}  // namespace Horo::Editor::McpCommandTests

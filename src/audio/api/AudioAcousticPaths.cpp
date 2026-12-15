@@ -10,6 +10,16 @@ namespace Horo::Audio {
             return std::isfinite(value) && value >= 0.0F && value <= limit;
         }
 
+        /** @brief Widen before squaring to avoid overflow and rounding valid directions outside the tolerance. */
+        [[nodiscard]] bool ValidDirection(const Math::Vec3 direction) noexcept {
+            if (!Math::IsFinite(direction))
+                return false;
+            const double x = direction.x;
+            const double y = direction.y;
+            const double z = direction.z;
+            return std::abs(x * x + y * y + z * z - 1.0) <= 0.0001;
+        }
+
         /** @brief Never forward partial paths, stale arrivals or inactive provider padding. */
         [[nodiscard]] AudioAcousticPathOutcome Project(const AudioAcousticPathResult &result, const AudioAcousticStatus scalar,
                                                        const AudioAcousticPathQuality &quality) noexcept {
@@ -40,8 +50,7 @@ namespace Horo::Audio {
             return false;
         for (std::size_t index = 0; index < paths.count; ++index) {
             const auto &path = paths.paths[index];
-            if (!Bounded(path.delaySeconds, MaximumAudioAcousticPathDelaySeconds) || !Math::IsFinite(path.direction) ||
-                std::abs(Math::LengthSquared(path.direction) - 1.0F) > 0.0001F)
+            if (!Bounded(path.delaySeconds, MaximumAudioAcousticPathDelaySeconds) || !ValidDirection(path.direction))
                 return false;
             for (const float gain : path.gains)
                 if (!Bounded(gain, 1.0F))
@@ -87,8 +96,12 @@ namespace Horo::Audio {
             if (direct[index].feature != AudioAcousticFeature::Occlusion)
                 return InvalidResult;
         }
-        const AudioAcousticUpdate batch{update.controlUpdate, update.elapsedMilliseconds, update.listener, update.budget,
-                                        std::span{direct}.first(update.results.size()), update.candidates};
+        const AudioAcousticUpdate batch{update.controlUpdate,
+                                        update.elapsedMilliseconds,
+                                        update.listener,
+                                        update.budget,
+                                        std::span{direct}.first(update.results.size()),
+                                        update.candidates};
         if (const auto status = ledger.Advance(batch, report.control); status != Ok)
             return status;
         report.results = {};

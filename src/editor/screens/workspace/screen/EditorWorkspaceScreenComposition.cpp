@@ -1,23 +1,15 @@
-#include "../EditorWorkspaceScreen.h"
-#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
 #include "../EditorWorkspaceController.h"
-#include "EditorWorkspaceDependencies.h"
-#include "editor/gameplay/EditorPlaySaveRetirement.h"
-#include "editor/language/ClangdProvider.h"
-#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
-#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
-#include "EditorPlayState.h"
-#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
-#include "Horo/Editor/WorkspaceLayout.h"
-#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
-#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "../EditorWorkspaceScreen.h"
 #include "../ai/decisions/DecisionGraphDocument.h"
 #include "../ai/queries/preview/EnvironmentQueryPreviewNavigation.h"
 #include "../ai/queries/preview/EnvironmentQueryPreviewPhysics.h"
 #include "../commands/EditorWorkspaceCommandAccess.h"
 #include "../inspection/EditorInspectionPhysics.h"
 #include "../pcg/PCGPreviewWorkspace.h"
+#include "../pcg/PCGWorkspace.h"
 #include "EditorPlaySceneHost.h"
+#include "EditorPlayState.h"
+#include "EditorWorkspaceDependencies.h"
 #include "Horo/AI/DecisionAssetValidation.h"
 #include "Horo/AI/EnvironmentQueryAuthoring.h"
 #include "Horo/AI/EnvironmentQueryContexts.h"
@@ -40,6 +32,7 @@
 #include "Horo/Editor/ProjectMutation.h"
 #include "Horo/Editor/ProposedChangeSet.h"
 #include "Horo/Editor/UiInspectorResources.h"
+#include "Horo/Editor/WorkspaceLayout.h"
 #include "Horo/Editor/WorkspaceLayoutPersistence.h"
 #include "Horo/Editor/WorkspacePanelContext.h"
 #include "Horo/Editor/WorkspacePanelRegistry.h"
@@ -60,13 +53,20 @@
 #include "Horo/Prefab/PrefabErrors.h"
 #include "Horo/Prefab/PrefabValueOverrides.h"
 #include "ScriptModuleHostServices.h"
+#include "editor/core/project_model/SceneObjectPresentation.h"
+#include "editor/gameplay/EditorPlaySaveRetirement.h"
 #include "editor/input/EditorInputActions.h"
+#include "editor/language/ClangdProvider.h"
 #include "editor/renderer/EditorViewportRenderer.h"
+#include "editor/screens/workspace/EditorWorkspaceViewCommandData.h"
+#include "editor/screens/workspace/EditorWorkspaceViewModel.h"
+#include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "editor/screens/workspace/panels/global_dock/GlobalDockBuiltInPanes.h"
 #include "editor/screens/workspace/prefab/hierarchy/PrefabHierarchySources.h"
 #include "editor/screens/workspace/source/EditorSourceReviewCommands.h"
+#include "editor/screens/workspace/source/SourceWorkspacePresentation.h"
 #include "editor/source_editor/SourceReviewOverlay.h"
-#include "../pcg/PCGWorkspace.h"
 
 #include <algorithm>
 #include <array>
@@ -256,7 +256,8 @@ namespace Horo::Editor::WorkspaceScreenDetail {
             .platformDiagnostics = panelServices_.platformDiagnostics,
             .sceneObjectCount = [this]() -> std::optional<AgentSceneCountSnapshot> {
             const auto &model = controller_->ViewModel();
-            if (model.projectRoot.empty() || !model.documentRevision.value || model.HasWorldDocument() || model.playState != EditorPlayState::Idle)
+            if (model.projectRoot.empty() || !model.documentRevision.value || model.HasWorldDocument() ||
+                model.playState != EditorPlayState::Idle)
                 return std::nullopt;
             return AgentSceneCountSnapshot{model.AssetDropFence().replacementEpoch, model.documentRevision.value, model.objects.size()};
         },
@@ -536,7 +537,9 @@ namespace Horo::Editor::WorkspaceScreenDetail {
         const auto *bakeDependencies = services_.TryGetConst<Application::WorldBakeDependencySource>();
         const auto *latticeFactory = services_.TryGetConst<AI::LatticeQueryAuthoringFactory>();
         const auto *contextAccess = services_.TryGetConst<AI::QueryContextProviderAccess>();
-        const auto acquireImporters = [host = &host_](const std::filesystem::path &root) { return host->AcquireImporterCatalog(root); };
+        const auto acquireImporters = [host = &host_](const std::filesystem::path &root) {
+            return host->AcquireImporterCatalog(root);
+        };
         return EditorWorkspaceDependencies{.assets = {.mutableAssetRegistry = projectServices_.assetRegistry,
                                                       .source = std::move(sources.registry),
                                                       .importerCatalog = projectServices_.importerCatalog,

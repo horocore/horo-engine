@@ -35,8 +35,8 @@ namespace Horo::Editor {
 
         /** @brief Offers transient asset creation only when workspace admission allows it. */
         void DrawCreation(const FoliagePaletteFrame &frame, FoliagePaletteIntent &intent, const EditorGuiContext &context) {
-            if (Ui::Button({.label = kFoliagePaletteText.Text(context.localization, "foliage.create_type").c_str(),
-                            .enabled = frame.canCreate}))
+            if (Ui::Button(
+                    {.label = kFoliagePaletteText.Text(context.localization, "foliage.create_type").c_str(), .enabled = frame.canCreate}))
                 intent = {FoliagePaletteAction::CreateType};
             if (Ui::Button({.label = kFoliagePaletteText.Text(context.localization, "foliage.create_layers").c_str(),
                             .variant = Ui::ButtonVariant::Secondary,
@@ -55,7 +55,7 @@ namespace Horo::Editor {
 
     /** @copydoc DrawFoliagePalette */
     FoliagePaletteIntent DrawFoliagePalette(const ImVec2 &position, const ImVec2 &size, const FoliagePaletteFrame &frame,
-                                         const EditorGuiContext &context) {
+                                            const EditorGuiContext &context) {
         FoliagePaletteIntent intent;
         ImGui::SetCursorScreenPos(position);
         ImGui::BeginChild("##foliage_palette", size);

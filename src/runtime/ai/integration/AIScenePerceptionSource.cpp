@@ -360,9 +360,9 @@ namespace Horo::AI {
     /** @copydoc Detail::PerceptionGroupPublication::Prepare */
     Result<std::optional<Detail::PerceptionGroupPublication>> Detail::PerceptionGroupPublication::Prepare(
         PerceptionSpatialBroadphase &spatial, const std::optional<AiScenePerceptionGroupInput> &input,
-        const Runtime::RuntimeSceneView &scene,
-        const std::span<const Runtime::RuntimeEntityView> created, const std::span<const Runtime::EntityRef> destroyed,
-        const std::span<const AgentRuntimeState> additions, const Runtime::SceneStructuralHierarchyView &hierarchy) {
+        const Runtime::RuntimeSceneView &scene, const std::span<const Runtime::RuntimeEntityView> created,
+        const std::span<const Runtime::EntityRef> destroyed, const std::span<const AgentRuntimeState> additions,
+        const Runtime::SceneStructuralHierarchyView &hierarchy) {
         using Publication = Result<std::optional<PerceptionGroupPublication>>;
         const auto previous = spatial.Current();
         const auto retires = [destroyed](const auto &endpoint) {
@@ -402,7 +402,7 @@ namespace Horo::AI {
                 return Publication::Failure(MakeError(AIErrors::PerceptionDependencyMissing));
             std::ranges::sort(prospective, {}, &Runtime::RuntimeEntityView::entity);
             const auto captured = input->positionsWithHierarchy ? input->positionsWithHierarchy(scene, prospective, hierarchy)
-                                                               : input->positions(scene, prospective);
+                                                                : input->positions(scene, prospective);
             if (captured.HasError())
                 return Publication::Failure(captured.ErrorValue());
             const auto &positions = captured.Value();
@@ -669,8 +669,8 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::NeedsPerceptionPollAtSensePoll */
     Result<bool> AiSceneRuntime::NeedsPerceptionPollAtSensePoll(const Runtime::RuntimeSceneView &scene,
-                                                              const PerceptionSpatialBroadphase &spatial, const std::uint64_t tick,
-                                                              const Duration fixedStep) const {
+                                                                const PerceptionSpatialBroadphase &spatial, const std::uint64_t tick,
+                                                                const Duration fixedStep) const {
         using Admission = Result<bool>;
         if (auto owner = CapabilityAtSafePoint().ValidateAtSafePoint(); owner.HasError())
             return Admission::Failure(owner.ErrorValue());
@@ -686,7 +686,8 @@ namespace Horo::AI {
 
     /** @copydoc AiSceneRuntime::PollScenePerception */
     Result<void> AiSceneRuntime::PollScenePerception(const Runtime::RuntimeSceneView &scene, const PerceptionSpatialBroadphase &spatial,
-                                                      const std::uint64_t tick, const Duration fixedStep, const PerceptionEventFeed *events) {
+                                                     const std::uint64_t tick, const Duration fixedStep,
+                                                     const PerceptionEventFeed *events) {
         const auto admission = NeedsPerceptionPollAtSensePoll(scene, spatial, tick, fixedStep);
         if (admission.HasError())
             return Result<void>::Failure(admission.ErrorValue());
@@ -867,8 +868,7 @@ namespace Horo::AI {
         const auto capacity = projection.Validate(*schema);
         if (capacity.HasError())
             return Result<PerceptionPublication>::Failure(capacity.ErrorValue());
-        return Result<PerceptionPublication>::Success(
-            {scene, listener, blackboard, std::move(schema), projection, capacity.Value()});
+        return Result<PerceptionPublication>::Success({scene, listener, blackboard, std::move(schema), projection, capacity.Value()});
     }
 
     /** @copydoc PerceptionPublication::PerceptionPublication */

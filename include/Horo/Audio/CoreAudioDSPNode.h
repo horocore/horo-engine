@@ -19,12 +19,12 @@ namespace Horo::Audio {
 
     /** @brief Sample peaks and gain reduction for one admitted dynamics block, before any device conversion. */
     struct CoreAudioDynamicsMeters final {
-        float inputPeak{};                /**< Maximum absolute input sample across all channels. */
-        float outputPeak{};               /**< Maximum absolute output sample across all channels. */
-        double minimumGain{1.0};          /**< Smallest linked dynamics gain applied, excluding bypass. */
-        std::uint32_t reducedFrames{};    /**< Frames attenuated by attack or release. */
-        std::uint32_t inputOverloads{};   /**< Input samples beyond nominal full scale. */
-        std::uint32_t outputOverloads{};  /**< Output samples that would clip at a device clamp. */
+        float inputPeak{};               /**< Maximum absolute input sample across all channels. */
+        float outputPeak{};              /**< Maximum absolute output sample across all channels. */
+        double minimumGain{1.0};         /**< Smallest linked dynamics gain applied, excluding bypass. */
+        std::uint32_t reducedFrames{};   /**< Frames attenuated by attack or release. */
+        std::uint32_t inputOverloads{};  /**< Input samples beyond nominal full scale. */
+        std::uint32_t outputOverloads{}; /**< Output samples that would clip at a device clamp. */
     };
 
     /**
@@ -47,7 +47,7 @@ namespace Horo::Audio {
      * the fader. Reserve headroom for downstream gain. No inter-sample true-peak guarantee
      * is made. Both use instantaneous attack, a 50 ms exponential gain release toward unity
      * and zero latency. They emit no tail.
-     * Other operations preserve internal headroom. Subnormal outputs/state become positive-zero silence.
+     * Other operations preserve internal headroom. Subnormal inputs, outputs and state become positive-zero silence.
      *
      * Prepare borrows state storage until reprepare/destruction; the host keeps it alive.
      * Process must supply that exact storage base and obey the prepared frame limit. Exact

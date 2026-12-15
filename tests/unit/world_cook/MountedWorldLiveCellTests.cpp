@@ -126,14 +126,15 @@ namespace Horo::WorldCook {
 
             /** @brief Cooks a plan using the selected native descriptors without retaining the cook image. */
             std::shared_ptr<const AI::CookedDecisionPlan> CookPlan(const GameplayWorldSelection *native,
-                                                                 std::vector<std::uint8_t> &cookedNativeGraph) {
+                                                                   std::vector<std::uint8_t> &cookedNativeGraph) {
                 namespace D = AI::DecisionGraphTestSupport;
                 auto source = native ? D::TaskTree(10, 101) : D::TaskTree(10);
                 source.executionTask = D::MakeIdentity<AI::TaskId>(9000);
                 if (!native)
                     return decisions.Compile(std::span{&source, 1}, 10);
-                const auto image = Gameplay::GameModuleHost::PrepareImage(
-                    native->nativeArtifact, {native->moduleId, Gameplay::CurrentGameplayBuildFingerprint(), native->descriptorRevision});
+                const auto image = Gameplay::GameModuleHost::PrepareImage(native->nativeArtifact,
+                                                                          {native->moduleId, Gameplay::CurrentGameplayBuildFingerprint(),
+                                                                           native->descriptorRevision});
                 REQUIRE(image.HasValue());
                 auto nodes = image.Value()->AcquireDecisionNodes();
                 REQUIRE(nodes.HasValue());
@@ -186,7 +187,8 @@ namespace Horo::WorldCook {
                         {.id = id, .type = type, .target = target, .payloadDigest = T::DigestOf(bytes), .payload = bytes});
                     REQUIRE(envelope.HasValue());
                     entries.push_back({id, type, id.ToString() + ".cooked", T::DigestOf(envelope.Value())});
-                    records.push_back({id, type, ProjectPath::Parse(path).Value(), ProjectPath::Parse(std::string{path} + ".horo").Value()});
+                    records.push_back(
+                        {id, type, ProjectPath::Parse(path).Value(), ProjectPath::Parse(std::string{path} + ".horo").Value()});
                     artifacts.push_back(std::move(envelope).Value());
                 };
                 add(manifestId, "core.scene", "Assets/population.horo", payload.Value());
@@ -247,7 +249,7 @@ namespace Horo::WorldCook {
 
         private:
             std::unique_ptr<Platform::DynamicLibrary> image_;
-            void (*observe_)(std::uint32_t *) noexcept{};
+            void (*observe_)(std::uint32_t *) noexcept {};
             std::array<std::uint32_t, 3> counts_{};
         };
 

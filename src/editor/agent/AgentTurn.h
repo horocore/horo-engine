@@ -47,7 +47,7 @@ namespace Horo::Agent {
         std::optional<ModelErrorCode> providerError{};             /**< Structured provider failure without response text or credentials. */
         std::optional<Security::AgentPolicyReason> contextError{}; /**< Structured context admission or freshness denial. */
         std::optional<ModelUsage> finalUsage{};                    /**< Provider-reported counts for the final successful inference only. */
-        std::optional<std::chrono::seconds> retryAfter{};         /**< Bounded retry hint for a throttled provider. */
+        std::optional<std::chrono::seconds> retryAfter{};          /**< Bounded retry hint for a throttled provider. */
     };
 
     /** @brief Optional consented evidence borrowed on the synchronous turn caller's Security policy owner lane. */
@@ -127,7 +127,7 @@ namespace Horo::Agent {
 
     /** @brief Monotonic elapsed times for the stages of an inert plan. */
     struct AgentPlanTiming final {
-        std::chrono::steady_clock::duration inference{};                      /**< Provider call, including validated stream delivery. */
+        std::chrono::steady_clock::duration inference{};                     /**< Provider call, including validated stream delivery. */
         std::optional<std::chrono::steady_clock::duration> toolInspection{}; /**< Host inspection when the draft contains tool intents. */
     };
 

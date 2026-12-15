@@ -334,7 +334,6 @@ namespace {
         Check(replacement.Value().generation == target.Value().generation + 1);
     }
 
-
     TEST_CASE("Compiled graph frame execution resolves only ready generations owned by its frontend",
               "[renderer][render-graph][frontend]") {
         lifecycleState = {};
