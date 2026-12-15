@@ -40,20 +40,22 @@ namespace {
     }
 }  // namespace
 
-int main(int argc, char **argv) try {
-    if (argc != 2 || std::filesystem::exists(argv[1]))
+int main(int argc, char **argv) {
+    try {
+        if (argc != 2 || std::filesystem::exists(argv[1]))
+            return 1;
+        const auto source = Author();
+        const auto target = Target();
+        const auto id = Identity();
+        const std::array members{Require(CookSequenceMember(source, {id, target, ComputeSha256(std::as_bytes(std::span(source)))}))};
+        const std::array chunks{Assets::AssetChunkDefinition{.id = Require(Assets::AssetChunkId::Parse("core")), .assets = {id}}};
+        const auto bytes = Require(Assets::BuildAssetArchive(Require(Assets::AssetChunkPlan::Create(chunks)), target, members));
+        std::ofstream archive(argv[1], std::ios::binary);
+        archive.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        archive.close();
+        return archive ? 0 : 1;
+    } catch (const std::exception &error) {
+        std::cerr << error.what() << '\n';
         return 1;
-    const auto source = Author();
-    const auto target = Target();
-    const auto id = Identity();
-    const std::array members{Require(CookSequenceMember(source, {id, target, ComputeSha256(std::as_bytes(std::span(source)))}))};
-    const std::array chunks{Assets::AssetChunkDefinition{.id = Require(Assets::AssetChunkId::Parse("core")), .assets = {id}}};
-    const auto bytes = Require(Assets::BuildAssetArchive(Require(Assets::AssetChunkPlan::Create(chunks)), target, members));
-    std::ofstream archive(argv[1], std::ios::binary);
-    archive.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    archive.close();
-    return archive ? 0 : 1;
-} catch (const std::exception &error) {
-    std::cerr << error.what() << '\n';
-    return 1;
+    }
 }
