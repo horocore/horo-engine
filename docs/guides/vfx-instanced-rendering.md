@@ -1027,6 +1027,32 @@ before setting a frame budget.
 | 8,192 | 413.32 / 441.30 | 551.98 / 567.97 | 630.74 / 656.21 |
 
 Mesa 25.0.7 llvmpipe with LLVM 19.1.7 passed 48 ordering cases and the eight-cell
-atlas probe. Hardware rasterization, visual comparisons and GPU timing remain
-open under #1781 and #1782. The shader probes do not exercise Metal or the
-production signed cook toolchain.
+atlas probe.
+
+### Offscreen OpenGL image and draw baselines
+
+From a Linux build run `cmake -P ../../tests/cmake/RunVfxRasterProbes.cmake`.
+The probe needs EGL with OpenGL 4.5, glslangValidator, SPIRV-Cross, pytest
+and ModernGL. The C++ fixture packs instances using the production renderer.
+The test compiles both stages of the instanced HLSL shader offline, draws to
+RGBA8, then compares every pixel against independent coverage and color
+expectations with a one-byte tolerance per channel. The four images cover
+a tinted mesh quad, a depth-faded billboard selecting the third atlas cell,
+a fully discarded masked billboard and a horizontal ribbon.
+
+On the same Linux machine, OpenGL llvmpipe with LLVM 19.1.7 and ModernGL 5.13
+passed all four image comparisons. The following median / p95 times are
+microseconds per 128 × 128 frame. Each frame clears, draws batches of 128
+instances on the same grid, then waits for completion. The measurement
+includes Python submission overhead and software rasterization. Each row
+uses 60 timed frames after ten warm-up frames with resident inputs.
+
+| Instances | Mesh | Billboard with atlas and depth | Ribbon |
+| ---: | ---: | ---: | ---: |
+| 128 | 155 / 207 | 145 / 183 | 135 / 206 |
+| 1,024 | 780 / 1,302 | 583 / 667 | 514 / 620 |
+| 8,192 | 3,297 / 3,711 | 3,548 / 3,864 | 2,978 / 3,751 |
+
+These are comparison data for this software driver. Hardware measurements,
+Metal image comparisons and production signed shader cook validation remain
+open under #1781 and #1782.
