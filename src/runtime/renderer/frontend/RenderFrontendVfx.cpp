@@ -44,15 +44,31 @@ namespace Horo::Render {
             return ~((bits & 0x80000000U) ? ~bits : (bits ^ 0x80000000U));
         }
 
-        /** @brief Reads one least-significant-first canonical identity/depth key byte. */
-        std::uint8_t KeyByte(const VfxDrawReference &reference, const RenderWorldSnapshot &snapshot, unsigned byte) noexcept {
-            const auto &batch = snapshot.Batches()[reference.batch];
-            if (byte < 8)
-                return static_cast<std::uint8_t>(snapshot.Instances()[reference.instance].particle >> (8U * byte));
-            const std::array<std::uint32_t, 5> words{batch.id.emitterGeneration, batch.id.emitterSlot, batch.id.effectGeneration,
-                                                     batch.id.effectSlot, reference.depthKey};
-            byte -= 8;
-            return static_cast<std::uint8_t>(words[byte / 4U] >> (8U * (byte % 4U)));
+        /** @brief Least-significant words first, with scene identity common to the entire frame. */
+        using SortKey = std::array<std::uint32_t, 7>;
+
+        SortKey KeyWords(const VfxDrawReference &reference, const RenderWorldSnapshot &snapshot) noexcept {
+            const auto &id = snapshot.Batches()[reference.batch].id;
+            const auto particle = snapshot.Instances()[reference.instance].particle;
+            return {static_cast<std::uint32_t>(particle),
+                    static_cast<std::uint32_t>(particle >> 32),
+                    id.emitterGeneration,
+                    id.emitterSlot,
+                    id.effectGeneration,
+                    id.effectSlot,
+                    reference.depthKey};
+        }
+
+        /** @brief Constant digits leave every stable pass unchanged. Skip their scans and scratch copies. */
+        SortKey VaryingBits(const VfxDrawOrder &order, const RenderWorldSnapshot &snapshot) noexcept {
+            const auto first = KeyWords(order.instances.front(), snapshot);
+            SortKey varying{};
+            for (const auto &reference : order.instances) {
+                const auto key = KeyWords(reference, snapshot);
+                for (std::size_t i = 0; i < key.size(); ++i)
+                    varying[i] |= key[i] ^ first[i];
+            }
+            return varying;
         }
 
         /** @brief Stable LSD radix sort over depth, batch identity, and stable particle identity; never touches simulation. */
@@ -60,11 +76,21 @@ namespace Horo::Render {
                        std::optional<std::uint64_t> budget) {
             using namespace std::chrono;
             const auto start = budget ? steady_clock::now() : steady_clock::time_point{};
+            if (budget && *budget == 0)
+                return false;
+            const auto varying = VaryingBits(order, snapshot);
             scratch.resize(order.instances.size());
-            for (unsigned byte = 0; byte < 28; ++byte) {
+            for (unsigned byte = 0; byte < varying.size() * 4; ++byte) {
+                const auto word = byte / 4;
+                const auto shift = 8 * (byte % 4);
+                if (((varying[word] >> shift) & 0xffU) == 0)
+                    continue;
+                const auto digit = [&](const VfxDrawReference &ref) {
+                    return static_cast<std::uint8_t>(KeyWords(ref, snapshot)[word] >> shift);
+                };
                 std::array<std::size_t, 256> offsets{};
                 for (const auto &reference : order.instances)
-                    ++offsets[KeyByte(reference, snapshot, byte)];
+                    ++offsets[digit(reference)];
                 std::size_t next{};
                 for (auto &offset : offsets) {
                     const auto count = offset;
@@ -72,7 +98,7 @@ namespace Horo::Render {
                     next += count;
                 }
                 for (const auto &reference : order.instances)
-                    scratch[offsets[KeyByte(reference, snapshot, byte)]++] = reference;
+                    scratch[offsets[digit(reference)]++] = reference;
                 order.instances.swap(scratch);
                 if (budget && static_cast<std::uint64_t>(duration_cast<nanoseconds>(steady_clock::now() - start).count()) >= *budget)
                     return false;
