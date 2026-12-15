@@ -59,7 +59,11 @@ provider and retain the immutable asset while using borrowed curves.
 
 `SampleSequenceObject` applies local channels against an unmodified scene
 pose. `BuildSequenceCameraPlan` uses one tick per frame. `SampleClips`
-provides absolute media positions. The host prepares audio lanes and
+provides absolute media positions for one source. Use `CompositeClipPlan`
+for nested playback. Its slots follow depth-first authored order. Two uses
+of the same child have separate parent slots and independent clocks.
+Inactive slots clear their sample on every seek. The expanded graph must
+fit the tier track limit and 65,536 windows. The host prepares audio lanes and
 animation action slots before calling the media adapters. Audio continues
 to use the scheduling boundary described in
 [the sequencer architecture](../architecture/runtime/cinematic-sequencer-architecture.md)

@@ -1292,6 +1292,7 @@ horo_configure_target_header_boundary(HoroCinematicSequenceAsset PUBLIC_HEADERS
     Horo/Cinematic/CinematicTime.h
     Horo/Cinematic/CurveSampling.h
     Horo/Cinematic/SequenceAsset.h
+    Horo/Cinematic/CompositeClipPlan.h
 )
 horo_configure_target_header_boundary(HoroCinematicModel PUBLIC_HEADERS
     Horo/Cinematic/EventTrack.h

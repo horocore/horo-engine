@@ -2,6 +2,7 @@
 
 #include "Horo/Assets/AssetCook.h"
 #include "Horo/Cinematic/CinematicErrors.h"
+#include "Horo/Cinematic/CompositeClipPlan.h"
 
 namespace Horo::Cinematic {
     namespace {
@@ -18,7 +19,7 @@ namespace Horo::Cinematic {
             return Return::Failure(parsed.ErrorValue());
         if (parsed.Value().Data().asset != request.asset)
             return Return::Failure(MakeError(CinematicErrors::SequenceReferenceTypeMismatch));
-        auto plan = BuildSequenceGraphCookPlan(parsed.Value(), request.tier, request.children, request.media);
+        auto plan = CompositeClipPlan::Create(parsed.Value(), request.tier, request.children, request.media);
         if (plan.HasError())
             return Return::Failure(plan.ErrorValue());
         auto serialized = SerializeSequenceAsset(parsed.Value());

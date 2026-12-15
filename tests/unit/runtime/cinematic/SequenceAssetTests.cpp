@@ -1,4 +1,5 @@
 #include "Horo/Cinematic/CinematicErrors.h"
+#include "Horo/Cinematic/CompositeClipPlan.h"
 #include "Horo/Cinematic/SequenceAsset.h"
 
 #include <array>
@@ -479,5 +480,60 @@ namespace Horo::Cinematic {
         data.tracks.front().windows.push_back(window);
         data.tracks.front().keyframeCount = 2;
         RequireError(SequenceAsset::Create(data), CinematicErrors::SequenceSchemaMalformed);
+    }
+}  // namespace Horo::Cinematic
+
+namespace Horo::Cinematic {
+    TEST_CASE("Repeated child occurrences retain distinct clocks and clear inactive media on reverse seeks", "[cinematic][composite]") {
+        auto root = ValidData();
+        root.tracks = {{{1, 1}, SequenceTrackType::SubSequence, 1, {{Asset('2'), SequenceReferenceKind::SubSequence}}, {}, {{0, 11, 11}}},
+                       {{2, 1},
+                        SequenceTrackType::SubSequence,
+                        1,
+                        {{Asset('2'), SequenceReferenceKind::SubSequence}},
+                        {},
+                        {{5, 6, 11, {1, 1}, true}}}};
+        auto child = ValidData();
+        child.asset = Asset('2');
+        child.durationFrames = 11;
+        child.tracks = {{{1, 1}, SequenceTrackType::Audio, 1, {{Asset('3'), SequenceReferenceKind::AudioClip}}, {}, {{0, 11, 11}}},
+                        {{2, 1}, SequenceTrackType::Animation, 1, {{Asset('4'), SequenceReferenceKind::AnimationClip}}, {}, {{0, 11, 11}}}};
+        const std::array media{SequenceResolvedReference{Asset('3'), SequenceReferenceKind::AudioClip,
+                                                         SequenceReferenceAvailability::Available},
+                               SequenceResolvedReference{Asset('4'), SequenceReferenceKind::AnimationClip,
+                                                         SequenceReferenceAvailability::Available}};
+        const auto build = [&] {
+            return CompositeClipPlan::Create(ValidAsset(root), SequenceCookTier::Standard, std::array{ValidAsset(child)}, media);
+        };
+        const auto plan = build();
+        REQUIRE(plan.HasValue());
+        REQUIRE(plan.Value().Size() == 6);
+        std::array<CompositeClipSlot, 6> slots{};
+        REQUIRE(plan.Value().Sample(7, slots).HasValue());
+        const auto forward = slots;
+        CHECK(slots[1].parent == 0);
+        CHECK(slots[4].parent == 3);
+        REQUIRE(slots[1].sample);
+        REQUIRE(slots[4].sample);
+        CHECK(slots[1].sample->frame == 7);
+        CHECK(slots[4].sample->frame == 4);
+        REQUIRE(slots[5].sample);
+        CHECK(slots[5].sample->frame == 4);
+        REQUIRE(plan.Value().Sample(11, slots).HasValue());
+        for (const auto &slot : slots)
+            CHECK_FALSE(slot.sample);
+        REQUIRE(plan.Value().Sample(7, slots).HasValue());
+        CHECK(slots == forward);
+        CHECK(plan.Value().Sample(0, std::span(slots).first(5)).HasError());
+        CHECK(slots == forward);
+        REQUIRE(plan.Value().Sample(4, slots).HasValue());
+        CHECK(slots[1].sample);
+        CHECK_FALSE(slots[4].sample);
+        for (std::uint64_t id = 3; id <= 90; ++id) {
+            auto lane = root.tracks.front();
+            lane.id = {id, 1};
+            root.tracks.push_back(lane);
+        }
+        RequireError(build(), CinematicErrors::SequenceCookTierExceeded);
     }
 }  // namespace Horo::Cinematic
