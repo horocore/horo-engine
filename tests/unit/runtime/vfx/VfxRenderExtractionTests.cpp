@@ -540,3 +540,28 @@ TEST_CASE("Ribbon history breaks at teleports and survives extraction into a new
     REQUIRE(second.snapshot.Instances().size() == 3);
     CHECK(first.snapshot.Instances()[1].position.x == 100);
 }
+
+TEST_CASE("Atlas extraction snapshots normalized particle age and rejects invalid lifetimes", "[vfx][atlas]") {
+    auto binding = Binding(0, VfxParticlePass::Translucent);
+    binding.atlasColumns = 4;
+    binding.atlasRows = 2;
+    binding.softDepthRange = 0.125F;
+    const std::array bindings{binding};
+    auto world = World(bindings);
+    Populate(*world, binding, 1);
+    auto particles = world->Particles(binding.effect, binding.emitter);
+    REQUIRE(particles.HasValue());
+    auto view = particles.Value()->View();
+    REQUIRE(view.HasValue());
+    view.Value().age[0] = 3;
+    view.Value().maximumAge[0] = 4;
+    const auto frame = world->Extract(1, {}, 1);
+    REQUIRE(frame.snapshot.Instances().size() == 1);
+    const auto &instance = frame.snapshot.Instances().front();
+    CHECK(instance.lifetimeFraction == 0.75F);
+    CHECK(instance.atlasColumns == 4);
+    CHECK(instance.atlasRows == 2);
+    CHECK(instance.softDepthRange == 0.125F);
+    view.Value().maximumAge[0] = 0;
+    CHECK(world->Extract(2, {}, 1).report.status == VfxExtractionStatus::InvalidParticleData);
+}

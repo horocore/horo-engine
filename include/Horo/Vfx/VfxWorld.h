@@ -31,8 +31,10 @@ namespace Horo::Vfx {
         Render::VfxPrimitiveTopology topology{Render::VfxPrimitiveTopology::CameraFacingBillboard};
         bool deferredCompatible{};
         bool shadowCaster{};
-        bool photosensitiveFlash{};       /**< Host-prepared classification from the authored emitter. */
-        float ribbonBreakDistance{10.0F}; /**< World-space teleport threshold between consecutive trail sample IDs. */
+        bool photosensitiveFlash{};                  /**< Host-prepared classification from the authored emitter. */
+        float ribbonBreakDistance{10.0F};            /**< World-space teleport threshold between consecutive trail sample IDs. */
+        std::uint16_t atlasColumns{1}, atlasRows{1}; /**< Requires a planar atlas material for multiple cells. */
+        float softDepthRange{};                      /**< Nonzero for translucent particles using a captured depth surface. */
     };
 
     /** @brief Cold ownership binding. Prepare moves the simulator only after all world admission and allocation succeeds.

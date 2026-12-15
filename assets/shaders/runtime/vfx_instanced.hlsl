@@ -33,7 +33,14 @@ VertexOutput VSMain(VertexInput input, uint instanceIndex : SV_InstanceID) {
     // Keep the explicit source convention above paired with this operation;
     // final-target reflection and native qualification own the resulting ABI.
     output.position = mul(float4(input.position, 1.0), ClipFromLocal[instanceIndex]);
+#if HORO_VFX_PLANAR_ATLAS
+    // Local Z is zero for this quad. Use the same multiplication as the position
+    // path to fetch its otherwise unused basis vector across matrix conventions.
+    float4 atlas = mul(float4(0, 0, 1, 0), ClipFromLocal[instanceIndex]);
+    output.uv = input.uv * atlas.xy + atlas.zw;
+#else
     output.uv = input.uv;
+#endif
     output.color = InstanceColor[instanceIndex] * Tint;
     return output;
 }

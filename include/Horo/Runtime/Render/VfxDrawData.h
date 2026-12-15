@@ -28,6 +28,11 @@ namespace Horo::Render {
         std::uint64_t originRevision{};
         std::uint64_t view{};
         std::uint64_t viewGeneration{};
+        /** @brief Optional immutable opaque depth capture in top-left row order, borrowed only during draw preparation.
+         * Samples and projected Z/W use the same clip convention. An absent capture leaves alpha unchanged. */
+        std::span<const float> sceneDepth{};
+        std::uint32_t depthWidth{}, depthHeight{};
+        bool reverseDepth{};
 
         /** @brief Checks finite projection and an orthonormal billboard basis. @return True for usable captured view evidence. */
         [[nodiscard]] bool IsValid() const noexcept;
@@ -36,6 +41,7 @@ namespace Horo::Render {
     /** @brief Canonical column-major clip transform followed by linear RGBA, each occupying complete float4 lanes.
      * @details Mesh geometry retains its authored Z scale; size.x/size.y scale local X/Y and rotation is local Z.
      * Billboard geometry is a centered unit quad: size is its complete width/height and rotation is about the view normal.
+     * For planar atlas draws local Z is zero and column 2 carries UV scale.xy and offset.zw for the atlas shader.
      * Values own no resources or mutable simulation state. This is logical staging data, not permission to upload
      * raw struct bytes: the existing material packer applies final-target reflected offsets, strides and matrix order.
      */

@@ -19,6 +19,11 @@ namespace Horo::Vfx {
         bool ValidBinding(const VfxEmitterPreparation &binding, VfxIdentityScope scene) noexcept {
             using enum Render::VfxParticlePass;
             const bool solid = binding.blend == Opaque || binding.blend == Masked;
+            if (!binding.atlasColumns || !binding.atlasRows || binding.atlasColumns > 256 || binding.atlasRows > 256 ||
+                (binding.topology == Render::VfxPrimitiveTopology::InstancedMesh && (binding.atlasColumns > 1 || binding.atlasRows > 1)) ||
+                !std::isfinite(binding.softDepthRange) || binding.softDepthRange < 0 || binding.softDepthRange > 1 ||
+                (binding.softDepthRange > 0 && binding.blend != Translucent))
+                return false;
             if (binding.topology == Render::VfxPrimitiveTopology::RibbonStrip &&
                 (!std::isfinite(binding.ribbonBreakDistance) || binding.ribbonBreakDistance <= 0 || binding.mesh.IsValid()))
                 return false;
@@ -264,8 +269,17 @@ namespace Horo::Vfx {
             if (particles.TryHandleAt(particle, identity) != CpuParticleReadStatus::Complete) {
                 return false;
             }
+            float lifetime{};
+            if (binding.atlasColumns > 1 || binding.atlasRows > 1) {
+                const auto age = source.age[particle];
+                const auto limit = source.maximumAge[particle];
+                if (!std::isfinite(age) || !std::isfinite(limit) || age < 0 || limit <= 0)
+                    return false;
+                lifetime = std::min(age, limit) / limit;
+            }
             data.instances_.emplace_back(identity.particle.Value(), relative, Math::Vec2{source.sizeX[particle], source.sizeY[particle]},
-                                         source.rotation[particle], source.packedColor[particle]);
+                                         source.rotation[particle], source.packedColor[particle], Math::Vec3{}, binding.atlasColumns,
+                                         binding.atlasRows, lifetime, binding.softDepthRange);
         }
         return true;
     }
