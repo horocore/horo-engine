@@ -10,7 +10,7 @@ set(suites
     HoroBackendOperationRegistryTests HoroBackendServiceRegistryTests # EXT-002
     HoroShaderHotReloadServiceTests HoroDirectionalShadowTests       # RND-011.8, RND-012.6
     HoroAnimationApiTests HoroSceneAnimationRuntimeTests HoroSceneAnimationRuntimeBindingTests # ANI-004.5
-    HoroAudioApiTests HoroAudioEditorPreviewTests HoroAudioCommandTests HoroMixerDocumentTests    # AUD-001, AUD-009.4
+    HoroAudioApiTests HoroAudioPlaybackTests HoroAudioVoiceRenderTests HoroAudioEditorPreviewTests HoroAudioCommandTests HoroMixerDocumentTests    # AUD-001, AUD-009.4
     HoroRuntimeUiDocumentTests HoroRuntimeUiElementTreeTests         # RUI-001
     HoroPhysicsTests HoroPhysicsStateCodecTests HoroPhysicsStateWorldTests # PHY-001, PHY-007.3, CHR-001/002/007.6/007.7
     HoroPrefabTests HoroPrefabSceneExpansionTests                     # PFB-001/002/003.9/008.3

@@ -152,6 +152,16 @@ namespace Horo::Audio {
         return state_->resident != nullptr;
     }
 
+    /** @copydoc AudioVoiceRenderRuntime::PrepareResidentLoop */
+    Result<void> AudioVoiceRenderRuntime::PrepareResidentLoop(AudioVoiceLoop loop) {
+        const auto &published = state_->publications;
+        if (!state_->resident || published.closed.load() || published.generations[0] || published.generations[1])
+            return Result<void>::Failure(MakeError(AudioErrors::VoiceInvalidTransition));
+        if (const auto *error = state_->resident->Apply({state_->voice, AudioVoiceControl::SetLoop, 0, loop}))
+            return Result<void>::Failure(MakeError(*error));
+        return Result<void>::Success();
+    }
+
     /** @copydoc AudioVoiceRenderRuntime::ResamplerLookAhead */
     AudioTimingFrames AudioVoiceRenderRuntime::ResamplerLookAhead() const noexcept {
         return state_->resamplerLookAhead;

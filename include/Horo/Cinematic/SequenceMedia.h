@@ -15,6 +15,15 @@ namespace Horo::Cinematic {
         SequenceFrameRate rate;
     };
 
+    /** @brief Bind an authored key to an admitted audio lane before playback.
+     * @param sample Active window with audio settings. @param binding Resolved media identity.
+     * @param lane Host-owned audio identity. @param sourceDurationNanoseconds Duration reported by the resident media owner.
+     * @return Clip for audio preparation, relative to the window origin, or an identity/readiness error. */
+    [[nodiscard]] Result<Audio::AudioCinematicClip> ResolveSequenceAudioClip(const SequenceClipSample &sample,
+                                                                             const SequenceMediaBinding &binding,
+                                                                             const Audio::AudioCinematicLane &lane,
+                                                                             std::uint64_t sourceDurationNanoseconds);
+
     /** @brief Position an already bound audio lane after its scrub barrier has been acknowledged.
      * @param sample Absolute clip frame. @param binding Resolved media identity. @param frontend Prepared audio owner.
      * @param clip Exact clip used at preparation. @param occurrence Monotonic command identity.

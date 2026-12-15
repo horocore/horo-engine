@@ -34,13 +34,21 @@ namespace Horo::Cinematic {
                 result["channelBinding"] = {{"object", track.binding.object}, {"channel", static_cast<unsigned>(track.binding.channel)}};
             for (const auto &cut : track.cuts)
                 result["cuts"].push_back({{"frame", cut.frame}, {"object", cut.object}});
-            for (const auto &window : track.windows)
+            for (const auto &window : track.windows) {
                 result["windows"].push_back({{"firstFrame", window.firstFrame},
                                              {"duration", window.duration},
                                              {"childDuration", window.childDuration},
                                              {"numerator", window.speed.numerator},
                                              {"denominator", window.speed.denominator},
                                              {"syncToParent", window.syncToParent}});
+                if (window.audio) {
+                    const auto &audio = *window.audio;
+                    result["windows"].back()["audio"] = {{"key", audio.key},
+                                                         {"gain", audio.gain},
+                                                         {"pitch", audio.pitch},
+                                                         {"loop", audio.loop}};
+                }
+            }
             for (const auto &key : track.keys)
                 result["keys"].push_back({{"frame", key.time},
                                           {"value", key.value},

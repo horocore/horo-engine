@@ -62,7 +62,7 @@ namespace Horo::Cinematic {
                 continue;
             const auto &window = *(upper - 1);
             if (time - window.firstFrame < window.duration)
-                output[i].sample = SequenceClipSample{lane.track, lane.reference, window.Sample(time).Value()};
+                output[i].sample = SequenceClipSample{lane.track, lane.reference, window.Sample(time).Value(), window.audio};
         }
         return Result<void>::Success();
     }

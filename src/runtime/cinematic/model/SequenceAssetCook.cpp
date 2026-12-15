@@ -237,7 +237,7 @@ namespace Horo::Cinematic {
                 continue;
             const auto &window = *(upper - 1);
             if (frame - window.firstFrame < window.duration)
-                output[written++] = {track.id, track.references.front(), window.Sample(frame).Value()};
+                output[written++] = {track.id, track.references.front(), window.Sample(frame).Value(), window.audio};
         }
         return Result<std::size_t>::Success(written);
     }
@@ -251,6 +251,12 @@ namespace Horo::Cinematic {
         // Both factors fit in 32 bits. Match the first and last visible samples when stretching.
         const auto scaled =
             syncToParent ? elapsed * (childDuration - 1) / std::max(1U, duration - 1) : elapsed * speed.numerator / speed.denominator;
+        // The audio owner applies pitch before wrapping at the resident source boundary.
+        if (audio && audio->loop) {
+            if (scaled > std::numeric_limits<std::uint32_t>::max())
+                return Failed<std::uint32_t>(CinematicErrors::SequenceSchemaLimitExceeded);
+            return Result<std::uint32_t>::Success(static_cast<std::uint32_t>(scaled));
+        }
         return Result<std::uint32_t>::Success(static_cast<std::uint32_t>(std::min<std::uint64_t>(scaled, childDuration - 1)));
     }
 }  // namespace Horo::Cinematic

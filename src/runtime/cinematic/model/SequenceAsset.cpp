@@ -5,9 +5,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 #include <limits>
 #include <nlohmann/json.hpp>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -185,6 +187,17 @@ namespace Horo::Cinematic {
             return Result<void>::Success();
         }
 
+        Result<SequenceAudioKey> DecodeAudioKey(const Json &value) {
+            if (!HasAllowedFields(value, {"key", "gain", "pitch", "loop"}) || !value.at("gain").is_number() ||
+                !value.at("pitch").is_number() || !value.at("loop").is_boolean())
+                return Failed<SequenceAudioKey>(CinematicErrors::SequenceSchemaMalformed, "Invalid audio key.");
+            const auto key = ReadUnsigned<std::uint64_t>(value.at("key"), "audio.key");
+            if (key.HasError())
+                return Result<SequenceAudioKey>::Failure(key.ErrorValue());
+            return Result<SequenceAudioKey>::Success(
+                {key.Value(), value.at("gain").get<float>(), value.at("pitch").get<float>(), value.at("loop").get<bool>()});
+        }
+
         /** @brief Decode bounded integer clip windows without accepting implicit narrowing. */
         Result<void> DecodeWindows(const Json &windows, SequenceTrackSchema &track, const SequenceSchemaLimits &limits) {
             if (!windows.is_array() || windows.empty() || windows.size() != track.keyframeCount ||
@@ -192,7 +205,8 @@ namespace Horo::Cinematic {
                 return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Invalid clip window count.");
             track.windows.reserve(windows.size());
             for (const auto &value : windows) {
-                if (!HasAllowedFields(value, {"firstFrame", "duration", "childDuration", "numerator", "denominator", "syncToParent"}) ||
+                if (!HasAllowedFields(value, {"firstFrame", "duration", "childDuration", "numerator", "denominator", "syncToParent"},
+                                      {"audio"}) ||
                     !value.at("syncToParent").is_boolean())
                     return Failed<void>(CinematicErrors::SequenceSchemaMalformed, "Invalid clip window fields.");
                 auto first = ReadUnsigned<std::uint64_t>(value.at("firstFrame"), "firstFrame");
@@ -207,6 +221,12 @@ namespace Horo::Cinematic {
                                          child.Value(),
                                          {numerator.Value(), denominator.Value()},
                                          value.at("syncToParent").get<bool>()});
+                if (value.contains("audio")) {
+                    auto audio = DecodeAudioKey(value.at("audio"));
+                    if (audio.HasError())
+                        return Result<void>::Failure(audio.ErrorValue());
+                    track.windows.back().audio = audio.Value();
+                }
             }
             return Result<void>::Success();
         }
@@ -436,10 +456,18 @@ namespace Horo::Cinematic {
                  track.type != SequenceTrackType::Animation))
                 return false;
             std::uint64_t end{};
+            std::set<std::uint64_t> audioKeys;
             for (const auto &window : track.windows) {
                 if (window.firstFrame < end || window.firstFrame >= duration || window.duration > duration - window.firstFrame ||
                     window.Sample(window.firstFrame).HasError())
                     return false;
+                if (window.audio) {
+                    const auto &audio = *window.audio;
+                    if (track.type != SequenceTrackType::Audio || !audio.key || !audioKeys.insert(audio.key).second ||
+                        !std::isfinite(audio.gain) || audio.gain < 0 || audio.gain > 16 || !std::isfinite(audio.pitch) ||
+                        audio.pitch < 0.125F || audio.pitch > 8 || window.Sample(window.firstFrame + window.duration - 1).HasError())
+                        return false;
+                }
                 end = window.firstFrame + window.duration;
             }
             return true;

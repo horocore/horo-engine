@@ -77,6 +77,9 @@ namespace Horo::Tests::VoiceRenderFixture {
             const auto asset = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000001").Value();
             const Cinematic::SequenceMediaBinding binding{{dialogue.track, 1}, asset, {1000, 1}};
             Cinematic::SequenceClipSample sample{binding.track, {asset, Cinematic::SequenceReferenceKind::AudioClip}, 3};
+            sample.audio = Cinematic::SequenceAudioKey{clip.key, clip.gain, clip.pitch, false};
+            CHECK(Cinematic::PrerollSequenceAudio(sample, binding, *c.rig.frontend, clip, 2, clock).HasError());
+            sample.audio->loop = true;
             auto other = binding;
             ++other.track.generation;
             CHECK(Cinematic::PrerollSequenceAudio(sample, other, *c.rig.frontend, clip, 2, clock).HasError());
@@ -87,6 +90,37 @@ namespace Horo::Tests::VoiceRenderFixture {
             c.Expect(position.Value().sequence);
             c.Run({dialogue, 7, 2, 3, Intent::Play});
             CHECK(c.rig.output->left[8] == Catch::Approx(0.5F * std::sqrt(0.5F)));
+        }
+
+        TEST_CASE("Resolved audio keys require resident duration and the exact track", "[audio][frontend][cinematic]") {
+            const auto asset = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000001").Value();
+            const Cinematic::SequenceMediaBinding binding{{dialogue.track, 1}, asset, {1000, 1}};
+            const Cinematic::SequenceClipSample sample{binding.track,
+                                                       {asset, Cinematic::SequenceReferenceKind::AudioClip},
+                                                       3,
+                                                       Cinematic::SequenceAudioKey{7, 0.5F, 1.0F, true}};
+            CHECK(Cinematic::ResolveSequenceAudioClip(sample, binding, dialogue, 0).HasError());
+            auto stale = dialogue;
+            ++stale.track;
+            CHECK(Cinematic::ResolveSequenceAudioClip(sample, binding, stale, 2'000'000).HasError());
+            const auto clip = Cinematic::ResolveSequenceAudioClip(sample, binding, dialogue, 2'000'000);
+            REQUIRE(clip.HasValue());
+            CHECK(clip.Value() == AudioCinematicClip{dialogue, 7, 0, 2'000'000, 0.5F, 1.0F, true});
+            Cinema c(&clip.Value());
+            c.Run({dialogue, 7, 1, 1, Intent::Play});
+            for (unsigned block = 0; block < 35; ++block)
+                c.Render();
+            CHECK(c.rig.output->left[8] == Catch::Approx(0.5F * std::sqrt(0.5F)));
+        }
+
+        TEST_CASE("A non-looping cinematic key overrides the resident voice loop at natural EOF", "[audio][frontend][cinematic]") {
+            const AudioCinematicClip clip{dialogue, 7, 0, 10'666'666, 1.0F, 1.0F, false};
+            Cinema c(&clip);
+            c.Run({dialogue, 7, 1, 1, Intent::Play});
+            REQUIRE(c.rig.output->left[8] > 0);
+            for (unsigned block = 0; block < 34; ++block)
+                c.Render();
+            CHECK(c.rig.output->left[8] == 0);
         }
 
         TEST_CASE("Cinematic scrub cancels a callback-retained start and gates dialogue until acknowledged preroll",

@@ -24,12 +24,26 @@ namespace Horo::Cinematic {
         }
     }  // namespace
 
+    /** @copydoc ResolveSequenceAudioClip */
+    Result<Audio::AudioCinematicClip> ResolveSequenceAudioClip(const SequenceClipSample &sample, const SequenceMediaBinding &binding,
+                                                               const Audio::AudioCinematicLane &lane,
+                                                               std::uint64_t sourceDurationNanoseconds) {
+        using Return = Result<Audio::AudioCinematicClip>;
+        if (!sample.audio || !ClipTime(sample, binding, SequenceReferenceKind::AudioClip) || lane.track != binding.track.stableValue)
+            return Return::Failure(MakeError(CinematicErrors::SequenceSchemaMalformed));
+        if (!sourceDurationNanoseconds || !lane.cue || !lane.revision)
+            return Return::Failure(MakeError(CinematicErrors::SequenceReferenceUnloadable, binding.asset.ToString()));
+        const auto &key = *sample.audio;
+        return Return::Success({lane, key.key, 0, sourceDurationNanoseconds, key.gain, key.pitch, key.loop});
+    }
+
     /** @copydoc PrerollSequenceAudio */
     Result<Audio::AudioCommandAdmission> PrerollSequenceAudio(const SequenceClipSample &sample, const SequenceMediaBinding &binding,
                                                               Audio::AudioFrontend &frontend, const Audio::AudioCinematicClip &clip,
                                                               std::uint64_t occurrence, const Audio::AudioClockCorrelationSnapshot &clock) {
         const auto offset = ClipTime(sample, binding, SequenceReferenceKind::AudioClip);
-        if (!offset || clip.lane.track != binding.track.stableValue ||
+        const SequenceAudioKey prepared{clip.key, clip.gain, clip.pitch, clip.loop};
+        if ((sample.audio && *sample.audio != prepared) || !offset || clip.lane.track != binding.track.stableValue ||
             *offset > std::numeric_limits<std::uint64_t>::max() - clip.startNanoseconds)
             return Result<Audio::AudioCommandAdmission>::Failure(MakeError(CinematicErrors::SequenceSchemaMalformed));
         return frontend.PrerollClip(clip, clip.startNanoseconds + *offset, occurrence, clock);

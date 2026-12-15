@@ -13,6 +13,7 @@
 #include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -123,6 +124,15 @@ namespace Horo::Cinematic {
         constexpr auto operator<=>(const SequenceAssetReference &) const noexcept = default;
     };
 
+    /** @brief Authored audio key. The host resolves the exact cue, revision and device lane. */
+    struct SequenceAudioKey final {
+        std::uint64_t key{};
+        float gain{1.0F};
+        float pitch{1.0F};
+        bool loop{};
+        constexpr auto operator<=>(const SequenceAudioKey &) const noexcept = default;
+    };
+
     /** @brief Closed frame interval mapping for random-access nested playback. */
     struct SubSequenceWindow final {
         std::uint64_t firstFrame{};
@@ -130,6 +140,7 @@ namespace Horo::Cinematic {
         std::uint32_t childDuration{};
         SequenceFrameRate speed{1, 1}; /**< Positive playback multiplier when syncToParent is false. */
         bool syncToParent{};
+        std::optional<SequenceAudioKey> audio;
         constexpr auto operator<=>(const SubSequenceWindow &) const noexcept = default;
         /** @brief Map a parent frame without retaining a playback cursor.
          * @param parentFrame Frame inside this window. @return Child frame or typed range error. */
@@ -141,6 +152,7 @@ namespace Horo::Cinematic {
         TrackId track;
         SequenceAssetReference reference;
         std::uint32_t frame{};
+        std::optional<SequenceAudioKey> audio;
         bool operator==(const SequenceClipSample &) const = default;
     };
 

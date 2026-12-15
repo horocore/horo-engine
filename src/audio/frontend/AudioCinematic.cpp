@@ -14,7 +14,7 @@ namespace Horo::Audio {
 
         bool ValidClip(const AudioCinematicClip &clip) noexcept {
             return ValidLane(clip.lane) && clip.key && clip.durationNanoseconds && std::isfinite(clip.gain) && clip.gain >= 0 &&
-                   std::isfinite(clip.pitch) && clip.pitch > 0 && clip.pitch <= 8;
+                   clip.gain <= 16 && std::isfinite(clip.pitch) && clip.pitch >= 0.125F && clip.pitch <= 8;
         }
 
         /** @brief Both discontinuities discard crossed events and establish a new held baseline. */
@@ -56,11 +56,23 @@ namespace Horo::Audio {
 
     /** @copydoc Internal::AudioFrontendComposition::PrepareClip */
     Result<void> Internal::AudioFrontendComposition::PrepareClip(AudioFrontendResources &resources, const AudioCinematicClip &clip) {
-        if (!ValidClip(clip) || resources.streams)
+        if (!ValidClip(clip) || resources.streams || !resources.voice)
             return Result<void>::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
+        AudioVoiceLoop loop{};
+        if (clip.loop) {
+            // Include the last sample whose start lies inside the half-open clip interval.
+            constexpr std::uint64_t billion = 1'000'000'000;
+            const auto rate = resources.voice->ResamplerLookAhead().sampleRate;
+            if (!rate || clip.durationNanoseconds > std::numeric_limits<std::uint32_t>::max() * billion / rate)
+                return Result<void>::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
+            loop = {true, 0, static_cast<std::uint32_t>((clip.durationNanoseconds * rate + billion - 1) / billion)};
+        }
+        if (auto prepared = resources.voice->PrepareResidentLoop(loop); prepared.HasError())
+            return prepared;
         auto &settings = resources.initialVoice.source.playback;
         settings.gain = clip.gain;
         settings.pitch = clip.pitch;
+        settings.loop = clip.loop;
         settings.playOnStart = false;
         resources.clip = clip;
         return Result<void>::Success();

@@ -546,3 +546,47 @@ namespace Horo::Cinematic {
         RequireError(RepeatedChildPlan(86), CinematicErrors::SequenceCookTierExceeded);
     }
 }  // namespace Horo::Cinematic
+
+namespace Horo::Cinematic {
+    TEST_CASE("Audio key settings survive publication and nested seeks without premature loop clamping", "[cinematic][composite]") {
+        auto data = ValidData();
+        const SequenceAudioKey key{7, 0.5F, 1.25F, true};
+        const SubSequenceWindow window{10, 20, 4, {1, 1}, false, key};
+        data.tracks = {{{1, 1}, SequenceTrackType::Audio, 1, {{Asset('2'), SequenceReferenceKind::AudioClip}}, {}, {window}}};
+        const auto bytes = SerializeSequenceAsset(ValidAsset(data));
+        REQUIRE(bytes.HasValue());
+        const auto parsed = ParseSequenceAsset(bytes.Value());
+        REQUIRE(parsed.HasValue());
+        CHECK(parsed.Value().Data() == data);
+        const std::array media{
+            SequenceResolvedReference{Asset('2'), SequenceReferenceKind::AudioClip, SequenceReferenceAvailability::Available}};
+        const auto plan = CompositeClipPlan::Create(parsed.Value(), SequenceCookTier::Standard, {}, media);
+        REQUIRE(plan.HasValue());
+        std::array<CompositeClipSlot, 1> slots{};
+        std::array<SequenceClipSample, 1> samples{};
+        for (const auto frame : {29, 11, 18, 11, 29}) {
+            REQUIRE(plan.Value().Sample(frame, slots).HasValue());
+            REQUIRE(parsed.Value().SampleClips(frame, samples).Value() == 1);
+            REQUIRE(slots[0].sample == samples[0]);
+            CHECK(samples[0].audio == key);
+            CHECK(samples[0].frame == static_cast<unsigned>(frame - 10));
+        }
+        auto &track = data.tracks[0];
+        SECTION("duplicate key") {
+            track.windows.push_back(window);
+            track.windows.back().firstFrame = 30;
+            track.keyframeCount = 2;
+        }
+        SECTION("invalid pitch") {
+            track.windows.front().audio->pitch = 0;
+        }
+        SECTION("invalid gain") {
+            track.windows.front().audio->gain = -1;
+        }
+        SECTION("wrong lane") {
+            track.type = SequenceTrackType::Animation;
+            track.references[0].kind = SequenceReferenceKind::AnimationClip;
+        }
+        RequireError(SequenceAsset::Create(data), CinematicErrors::SequenceSchemaMalformed);
+    }
+}  // namespace Horo::Cinematic
