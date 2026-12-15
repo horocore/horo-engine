@@ -4,17 +4,20 @@ Run via RunVfxShaderProbes.cmake with pytest and the Python vulkan package.
 A compute wrapper captures vertex colors without a swapchain or rasterizer.
 """
 
-from contextlib import ExitStack
-from pathlib import Path
 import os
 import struct
+from contextlib import ExitStack
+from pathlib import Path
 
 import pytest
-
-vk = pytest.importorskip("vulkan")
-STORAGE = vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
-UNIFORM = vk.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
-BUFFER_BYTES = 10240
+from vfx_vk_support import (
+    BUFFER_BYTES,
+    STORAGE,
+    UNIFORM,
+    create_buffers,
+    make_device,
+    vk,
+)
 
 
 def read_probe(name):
@@ -22,53 +25,6 @@ def read_probe(name):
     if not directory:
         pytest.skip("Compile the vertex probes with RunVfxShaderProbes.cmake")
     return (Path(directory) / (name + ".spv")).read_bytes()
-
-
-def make_device(cleanup):
-    try:
-        instance = vk.vkCreateInstance(vk.VkInstanceCreateInfo(), None)
-    except vk.VkErrorIncompatibleDriver:
-        pytest.skip("Vulkan driver unavailable")
-    cleanup.callback(vk.vkDestroyInstance, instance, None)
-    for gpu in vk.vkEnumeratePhysicalDevices(instance):
-        for family, props in enumerate(vk.vkGetPhysicalDeviceQueueFamilyProperties(gpu)):
-            if props.queueFlags & vk.VK_QUEUE_COMPUTE_BIT:
-                print(vk.vkGetPhysicalDeviceProperties(gpu).deviceName)
-                queue_info = vk.VkDeviceQueueCreateInfo(queueFamilyIndex=family, queueCount=1, pQueuePriorities=[1.0])
-                device = vk.vkCreateDevice(gpu, vk.VkDeviceCreateInfo(pQueueCreateInfos=[queue_info]), None)
-                cleanup.callback(vk.vkDestroyDevice, device, None)
-                return gpu, device, family
-    pytest.skip("No Vulkan compute queue available")
-
-
-def create_buffers(cleanup, gpu, device, kinds):
-    types = vk.vkGetPhysicalDeviceMemoryProperties(gpu)
-    bindings = []
-    buffers = []
-    memory = []
-    for index, kind in enumerate(kinds):
-        bindings.append(
-            vk.VkDescriptorSetLayoutBinding(
-                binding=index, descriptorType=kind, descriptorCount=1, stageFlags=vk.VK_SHADER_STAGE_COMPUTE_BIT
-            )
-        )
-        usage = vk.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT if kind == UNIFORM else vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
-        buffer = vk.vkCreateBuffer(device, vk.VkBufferCreateInfo(size=BUFFER_BYTES, usage=usage), None)
-        r = vk.vkGetBufferMemoryRequirements(device, buffer)
-        flags = vk.VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | vk.VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
-        mt = next(
-            i
-            for i in range(types.memoryTypeCount)
-            if (r.memoryTypeBits & (1 << i)) and (types.memoryTypes[i].propertyFlags & flags) == flags
-        )
-        mem = vk.vkAllocateMemory(device, vk.VkMemoryAllocateInfo(allocationSize=r.size, memoryTypeIndex=mt), None)
-        cleanup.callback(vk.vkFreeMemory, device, mem, None)
-        cleanup.callback(vk.vkDestroyBuffer, device, buffer, None)
-        vk.vkBindBufferMemory(device, buffer, mem, 0)
-        buffers.append(buffer)
-        memory.append(vk.vkMapMemory(device, mem, 0, BUFFER_BYTES, 0))
-        cleanup.callback(vk.vkUnmapMemory, device, mem)
-    return bindings, buffers, memory
 
 
 def create_pipeline(cleanup, device, bindings, code):
@@ -99,9 +55,10 @@ def bind_buffers(cleanup, device, layout, buffers, kinds):
         None,
     )
     cleanup.callback(vk.vkDestroyDescriptorPool, device, pool, None)
-    ds = vk.vkAllocateDescriptorSets(device, vk.VkDescriptorSetAllocateInfo(descriptorPool=pool, pSetLayouts=[layout]))[
-        0
-    ]
+    ds = vk.vkAllocateDescriptorSets(
+        device,
+        vk.VkDescriptorSetAllocateInfo(descriptorPool=pool, pSetLayouts=[layout]),
+    )[0]
     for index, buffer in enumerate(buffers):
         info = vk.VkDescriptorBufferInfo(buffer=buffer, offset=0, range=BUFFER_BYTES)
         write = vk.VkWriteDescriptorSet(dstSet=ds, dstBinding=index, descriptorType=kinds[index], pBufferInfo=[info])
@@ -146,7 +103,25 @@ def compare_atlas(queue, cb, memory):
     struct.pack_into("4f", memory[1], 0, 1, 0.5, 0.25, 0.5)
     for i in range(8):
         struct.pack_into(
-            "16f", memory[0], 64 * i, 2, 0, 0, 0, 0, 4, 0, 0, 0.25, 0.5, (i % 4) / 4, (i // 4) / 2, 3, 4, 5, 1
+            "16f",
+            memory[0],
+            64 * i,
+            2,
+            0,
+            0,
+            0,
+            0,
+            4,
+            0,
+            0,
+            0.25,
+            0.5,
+            (i % 4) / 4,
+            (i // 4) / 2,
+            3,
+            4,
+            5,
+            1,
         )
         struct.pack_into("4f", memory[0], 8192 + 16 * i, 0.5, 1, 1, i / 8)
     vk.vkQueueSubmit(queue, 1, [vk.VkSubmitInfo(pCommandBuffers=[cb])], 0)
@@ -170,7 +145,25 @@ def compare_orders(queue, cb, memory):
     for count in range(1, 17):
         for sign in [-1, 1, 0]:
             struct.pack_into(
-                "12f4I", memory[1], 64, sign or 1, 0, 0, 32, 0, 1, 0, 32, 0, 0, 0, int(sign != 0), count, 16, 17, 1
+                "12f4I",
+                memory[1],
+                64,
+                sign or 1,
+                0,
+                0,
+                32,
+                0,
+                1,
+                0,
+                32,
+                0,
+                0,
+                0,
+                int(sign != 0),
+                count,
+                16,
+                17,
+                1,
             )
             vk.vkQueueSubmit(queue, 1, [vk.VkSubmitInfo(pCommandBuffers=[cb])], 0)
             vk.vkQueueWaitIdle(queue)

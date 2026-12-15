@@ -1030,16 +1030,27 @@ before setting a frame budget.
 Mesa 25.0.7 llvmpipe with LLVM 19.1.7 passed 48 ordering cases and the eight-cell
 atlas probe.
 
-### Offscreen OpenGL image and draw baselines
+### Offscreen Vulkan and OpenGL image baselines
 
 From a Linux build run `cmake -P ../../tests/cmake/RunVfxRasterProbes.cmake`.
 The probe needs EGL with OpenGL 4.5, glslangValidator, SPIRV-Cross, pytest
-and ModernGL. The C++ fixture packs instances using the production renderer.
+and ModernGL. Install the Python vulkan package and a Vulkan graphics ICD
+for the second path. The C++ fixture packs instances using the production renderer.
 The test compiles both stages of the instanced HLSL shader offline, draws to
 RGBA8, then compares every pixel against independent coverage and color
 expectations with a one-byte tolerance per channel. The four images cover
 a tinted mesh quad, a depth-faded billboard selecting the third atlas cell,
 a fully discarded masked billboard and a horizontal ribbon.
+
+Vulkan consumes the SPIR-V stages directly. OpenGL uses the GLSL translation
+of those same stages. Both use the same matrix, color, material, texture and
+vertex inputs. The Vulkan path copies the color attachment to host-coherent
+memory after the render pass. On Linux x86-64, Mesa llvmpipe 25.0.7 passed
+all four 32 × 32 Vulkan images with the Khronos validation layer enabled.
+This covers shader output before compositing. It does not measure native
+GPU timings or exercise platform swapchains.
+
+### OpenGL draw timings
 
 On the same Linux machine, OpenGL llvmpipe with LLVM 19.1.7 and ModernGL 5.13
 passed all four image comparisons. The following median / p95 times are

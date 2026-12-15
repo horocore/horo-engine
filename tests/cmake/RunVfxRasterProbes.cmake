@@ -1,4 +1,4 @@
-# Run from a configured Linux build with EGL, glslang, SPIRV-Cross, pytest and ModernGL.
+# Run from a configured Linux build with EGL, glslang, SPIRV-Cross, pytest, ModernGL and Python vulkan.
 cmake_minimum_required(VERSION 3.25)
 find_program(glslang NAMES glslangValidator REQUIRED)
 find_program(cross NAMES spirv-cross REQUIRED)
@@ -21,5 +21,5 @@ compile_stage(atlas vert VSMain HORO_VFX_PLANAR_ATLAS=1)
 compile_stage(color frag PSMain HORO_VFX_MASKED=0)
 compile_stage(mask frag PSMain HORO_VFX_MASKED=1)
 execute_process(COMMAND "${CMAKE_COMMAND}" -E env "HORO_RASTER_DIR=${output}"
-                "${Python3_EXECUTABLE}" -m pytest -q -rs -s "${probes}/test_vfx_raster.py"
+                "${Python3_EXECUTABLE}" -m pytest -q -rs -s "${probes}/test_vfx_raster.py" "${probes}/test_vfx_vulkan_raster.py"
                 COMMAND_ERROR_IS_FATAL ANY)
