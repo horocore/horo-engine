@@ -1618,6 +1618,12 @@ add_library(HoroEngine::CinematicRuntime ALIAS HoroCinematicRuntime)
 target_compile_features(HoroCinematicRuntime PUBLIC cxx_std_20)
 target_link_libraries(HoroCinematicRuntime PUBLIC HoroEngine::CinematicModel)
 
+add_library(HoroCinematicMediaBridge STATIC runtime/cinematic/media/SequenceMedia.cpp)
+add_library(HoroEngine::CinematicMediaBridge ALIAS HoroCinematicMediaBridge)
+target_compile_features(HoroCinematicMediaBridge PUBLIC cxx_std_20)
+target_link_libraries(HoroCinematicMediaBridge
+        PUBLIC HoroEngine::CinematicSequenceAsset HoroEngine::AnimationRuntime HoroEngine::AudioFrontend)
+
 add_library(HoroCinematicVfxBridge STATIC
         runtime/cinematic/vfx/CinematicVfxEventAdapter.cpp
         runtime/cinematic/vfx/CinematicVfxPayloadPreparation.cpp)

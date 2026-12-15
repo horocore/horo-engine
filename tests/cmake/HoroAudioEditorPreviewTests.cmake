@@ -10,7 +10,7 @@ add_executable(HoroAudioEditorPreviewTests
 target_include_directories(HoroAudioEditorPreviewTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 target_compile_features(HoroAudioEditorPreviewTests PRIVATE cxx_std_20)
 target_link_libraries(HoroAudioEditorPreviewTests PRIVATE
-    HoroEngine::EditorAudioPreview HoroAudioFrontendComposition HoroEngine::AudioNull)
+    HoroEngine::CinematicMediaBridge HoroEngine::EditorAudioPreview HoroAudioFrontendComposition HoroEngine::AudioNull)
 add_dependencies(HoroAudioEditorPreviewTests
     HoroAudioFrontendPublicHeaderConsumer HoroEditorAudioPreviewPublicHeaderConsumer)
 horo_register_catch_test(HoroAudioEditorPreviewTests LABELS "unit;audio;editor;headless;lifecycle")

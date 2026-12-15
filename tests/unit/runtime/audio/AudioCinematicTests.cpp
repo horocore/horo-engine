@@ -1,4 +1,5 @@
 #include "AudioFrontendTestFixture.h"
+#include "Horo/Cinematic/SequenceMedia.h"
 
 #include <catch2/catch_approx.hpp>
 
@@ -73,7 +74,13 @@ namespace Horo::Tests::VoiceRenderFixture {
             auto stale = clip;
             stale.pitch = 2;
             CHECK(c.rig.frontend->PrerollClip(stale, 100, 2, clock).HasError());
-            const auto position = c.rig.frontend->PrerollClip(clip, 3'000'100, 2, clock);
+            const auto asset = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000001").Value();
+            const Cinematic::SequenceMediaBinding binding{{dialogue.track, 1}, asset, {1000, 1}};
+            Cinematic::SequenceClipSample sample{binding.track, {asset, Cinematic::SequenceReferenceKind::AudioClip}, 3};
+            auto other = binding;
+            ++other.track.generation;
+            CHECK(Cinematic::PrerollSequenceAudio(sample, other, *c.rig.frontend, clip, 2, clock).HasError());
+            const auto position = Cinematic::PrerollSequenceAudio(sample, binding, *c.rig.frontend, clip, 2, clock);
             REQUIRE(position.HasValue());
             REQUIRE(position.Value().status == AudioCommandStagingStatus::Ok);
             c.Render();
