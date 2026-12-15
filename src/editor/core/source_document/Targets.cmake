@@ -8,6 +8,7 @@ add_library(HoroEditorSourceDocuments STATIC
     editor/core/source_document/SourceDocumentService.cpp
     editor/core/source_document/SourceDocumentChanges.cpp
     editor/core/source_document/SourceDocumentBatchDisk.cpp
+    editor/core/source_document/SourceDocumentMoves.cpp
     editor/core/source_document/SourceDocumentSave.cpp
     editor/core/source_document/SourceDocumentText.cpp
     editor/core/sequence/SequenceHistory.cpp

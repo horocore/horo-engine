@@ -121,20 +121,10 @@ namespace Horo::Editor::Ui {
             return changed || state.edit != SequenceEdit::None;
         }
 
-        bool DrawLane(const Cinematic::SequenceTrackSchema &track, const std::uint64_t duration, SequenceTimelineState &state,
-                      const float height) {
-            const ImVec2 origin = ImGui::GetCursorScreenPos();
-            const float width = std::max(1.0F, ImGui::GetContentRegionAvail().x);
-            ImGui::InvisibleButton("##lane", {width, height}, ImGuiButtonFlags_EnableNav);
-            const bool changed = ScrubLane(duration, state);
+        /** @brief Collapse adjacent keys that project to the same pixel. */
+        void DrawKeyMarkers(const Cinematic::SequenceTrackSchema &track, std::uint64_t duration, const SequenceTimelineState &state,
+                            ImVec2 origin, float width, float height) {
             auto *draw = ImGui::GetWindowDrawList();
-            draw->AddRectFilled(origin, {origin.x + width, origin.y + height}, Theme::U32(Theme::Bg2()),
-                                Theme::GetActiveTokens().radii.control);
-            constexpr int divisions = 4;
-            for (int tick = 0; tick <= divisions; ++tick) {
-                const float x = origin.x + width * static_cast<float>(tick) / divisions;
-                draw->AddLine({x, origin.y}, {x, origin.y + height}, Theme::U32(Theme::Border()));
-            }
             const auto visible = state.VisibleFrames(duration);
             auto it = std::ranges::lower_bound(track.keys, state.firstFrame, {}, &Cinematic::ScalarCurveKey::time);
             float lastX = origin.x - 2;
@@ -156,6 +146,23 @@ namespace Horo::Editor::Ui {
                 const float x = origin.x + static_cast<float>(fraction) * width;
                 draw->AddLine({x, origin.y}, {x, origin.y + height}, Theme::U32(Theme::Accent()), Theme::GetActiveTokens().sizes.uiScale);
             }
+        }
+
+        bool DrawLane(const Cinematic::SequenceTrackSchema &track, const std::uint64_t duration, SequenceTimelineState &state,
+                      const float height) {
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            const float width = std::max(1.0F, ImGui::GetContentRegionAvail().x);
+            ImGui::InvisibleButton("##lane", {width, height}, ImGuiButtonFlags_EnableNav);
+            const bool changed = ScrubLane(duration, state);
+            auto *draw = ImGui::GetWindowDrawList();
+            draw->AddRectFilled(origin, {origin.x + width, origin.y + height}, Theme::U32(Theme::Bg2()),
+                                Theme::GetActiveTokens().radii.control);
+            constexpr int divisions = 4;
+            for (int tick = 0; tick <= divisions; ++tick) {
+                const float x = origin.x + width * static_cast<float>(tick) / divisions;
+                draw->AddLine({x, origin.y}, {x, origin.y + height}, Theme::U32(Theme::Border()));
+            }
+            DrawKeyMarkers(track, duration, state, origin, width, height);
             if (ImGui::IsItemFocused())
                 draw->AddRect(origin, {origin.x + width, origin.y + height}, Theme::U32(Theme::Accent()),
                               Theme::GetActiveTokens().radii.control, 0, Theme::GetActiveTokens().sizes.uiScale);

@@ -33,6 +33,29 @@ namespace {
             REQUIRE(static_cast<bool>(output));
         }
     };
+
+    /** @brief Record one gesture, traverse it in both directions and move a key. */
+    SequenceHistory::Snapshot RecordAndMove(SequenceHistory &history, const SequenceHistory::Snapshot &initial) {
+        SequenceTimelineState first{.selectedTrack = 11, .value = 1, .edit = SequenceEdit::SetKey};
+        auto last = first;
+        last.playhead = 20;
+        last.value = 5;
+        const std::array recording{first, last};
+        const auto recorded = history.Apply(initial, recording);
+        REQUIRE(recorded.HasValue());
+        CHECK(history.Dirty());
+        CHECK(history.Step(recorded.Value(), false) == initial);
+        CHECK_FALSE(history.Dirty());
+        CHECK(history.Step(initial, true) == recorded.Value());
+        auto move = last;
+        move.edit = SequenceEdit::MoveKey;
+        move.selectedFrame = 0;
+        CHECK(history.Apply(recorded.Value(), std::span(&move, 1)).HasError());
+        move.playhead = 10;
+        auto moved = history.Apply(recorded.Value(), std::span(&move, 1));
+        REQUIRE(moved.HasValue());
+        return moved.Value();
+    }
 }  // namespace
 
 TEST_CASE("Sequence opener owns a persistent typed document with exact revision", "[unit][editor][sequence]") {
@@ -138,44 +161,27 @@ TEST_CASE("Sequence recording, timeline edits and file replacement retain one ex
     REQUIRE(document.HasValue());
     SequenceHistory history;
     const auto initial = std::make_shared<const SequenceDocument>(std::move(document).Value());
-    SequenceTimelineState first{.selectedTrack = 11, .value = 1, .edit = SequenceEdit::SetKey};
-    auto last = first;
-    last.playhead = 20;
-    last.value = 5;
-    const std::array recording{first, last};
-    const auto recorded = history.Apply(initial, recording);
-    REQUIRE(recorded.HasValue());
-    CHECK(history.Dirty());
-    CHECK(history.Step(recorded.Value(), false) == initial);
-    CHECK_FALSE(history.Dirty());
-    CHECK(history.Step(initial, true) == recorded.Value());
-    auto move = last;
-    move.edit = SequenceEdit::MoveKey;
-    move.selectedFrame = 0;
-    CHECK(history.Apply(recorded.Value(), std::span(&move, 1)).HasError());
-    move.playhead = 10;
-    auto moved = history.Apply(recorded.Value(), std::span(&move, 1));
-    REQUIRE(moved.HasValue());
+    const auto moved = RecordAndMove(history, initial);
     Horo::NativeDurableFileSystem files;
     SECTION("A matching file in a different project cannot acquire the draft") {
         Project other;
         other.Write(bytes.Value());
-        CHECK(moved.Value()->Save(opener.ProjectRoot(), other.root / path.filename(), files).HasError());
+        CHECK(moved->Save(opener.ProjectRoot(), other.root / path.filename(), files).HasError());
         CHECK(history.Dirty());
     }
     SECTION("External modifications retain the dirty draft") {
         project.Write(SequenceDocumentTests::Source());
-        CHECK(moved.Value()->Save(opener.ProjectRoot(), path, files).HasError());
+        CHECK(moved->Save(opener.ProjectRoot(), path, files).HasError());
         REQUIRE(history.Dirty());
         const auto disk = SequenceDocument::Open(identity, path);
         REQUIRE(disk.HasValue());
         CHECK(disk.Value().asset.Data() == SequenceDocumentTests::Asset().Data());
     }
     SECTION("Reopened curve and preview agree after moving the first key") {
-        REQUIRE(moved.Value()->Save(opener.ProjectRoot(), path, files).HasValue());
+        REQUIRE(moved->Save(opener.ProjectRoot(), path, files).HasValue());
         const auto disk = SequenceDocument::Open(identity, path);
         REQUIRE(disk.HasValue());
-        CHECK(disk.Value().asset.Data() == moved.Value()->asset.Data());
+        CHECK(disk.Value().asset.Data() == moved->asset.Data());
         const auto curve = ScalarCurveView::Create(disk.Value().asset.Data().tracks[1].keys);
         REQUIRE(curve.HasValue());
         CHECK(curve.Value().Sample(15).Value().value == 3);
