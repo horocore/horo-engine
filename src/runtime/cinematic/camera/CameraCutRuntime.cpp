@@ -27,7 +27,8 @@ namespace Horo::Cinematic {
             keys.push_back({track->id, {cut.frame + 1, 1}, target, static_cast<SequenceTime>(cut.frame)});
         }
         const auto duration = static_cast<SequenceTime>(data.durationFrames);
-        auto plan = SequenceFrameEvaluationPlan::Create(duration, data.playback.loopMode, MaximumFrameLoopCrossings, {}, {}, keys);
+        const auto budget = GetSequenceEvaluationBudget(SequenceCookTier::Compact).Value();
+        auto plan = SequenceFrameEvaluationPlan::Create(duration, data.playback.loopMode, budget.maximumLoopCrossings, {}, {}, keys);
         if (plan.HasError())
             return Return::Failure(plan.ErrorValue());
         return Return::Success({{{player, duration, static_cast<SequenceTime>(frame)}, std::move(plan).Value()}, std::move(bindings)});

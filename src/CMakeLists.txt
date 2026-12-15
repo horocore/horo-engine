@@ -1618,6 +1618,11 @@ add_library(HoroEngine::CinematicRuntime ALIAS HoroCinematicRuntime)
 target_compile_features(HoroCinematicRuntime PUBLIC cxx_std_20)
 target_link_libraries(HoroCinematicRuntime PUBLIC HoroEngine::CinematicModel)
 
+add_library(HoroCinematicPackage STATIC runtime/cinematic/package/SequencePackage.cpp)
+add_library(HoroEngine::CinematicPackage ALIAS HoroCinematicPackage)
+target_compile_features(HoroCinematicPackage PUBLIC cxx_std_20)
+target_link_libraries(HoroCinematicPackage PUBLIC HoroEngine::CinematicSequenceAsset HoroEngine::AssetRuntime)
+
 add_library(HoroCinematicMediaBridge STATIC runtime/cinematic/media/SequenceMedia.cpp)
 add_library(HoroEngine::CinematicMediaBridge ALIAS HoroCinematicMediaBridge)
 target_compile_features(HoroCinematicMediaBridge PUBLIC cxx_std_20)

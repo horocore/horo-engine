@@ -1310,6 +1310,8 @@ horo_configure_target_header_boundary(HoroCinematicRuntime PUBLIC_HEADERS
     Horo/Cinematic/SequencePlaybackRuntime.h
     Horo/Cinematic/SequencePlaybackRuntimeErrors.h
 )
+horo_configure_target_header_boundary(HoroCinematicPackage PUBLIC_HEADERS
+    Horo/Cinematic/SequencePackage.h)
 horo_configure_target_header_boundary(HoroCinematicMediaBridge PUBLIC_HEADERS
     Horo/Cinematic/SequenceMedia.h)
 horo_configure_target_header_boundary(HoroCinematicVfxBridge PUBLIC_HEADERS

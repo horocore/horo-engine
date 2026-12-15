@@ -1,3 +1,5 @@
+#include "Horo/Cinematic/SequencePackage.h"
+#include "Horo/Editor/SequenceDocument.h"
 #include "Horo/Runtime/Camera/CameraErrors.h"
 #include "Horo/Runtime/Scene/RuntimeScene.h"
 #include "editor/core/project_model/EditorViewportAxisView.h"
@@ -12,6 +14,22 @@
 namespace Horo::Editor {
     namespace {
         using namespace Tests::CameraCuts;
+
+        SequenceAsset PackageSequence(const SequenceAsset &input) {
+            const auto source = Take(SerializeSequenceAsset(input));
+            const auto target = Take(AssetCookTargetId::Parse("linux-x64"));
+            const auto id = input.Data().asset;
+            SequencePackageRequest request{.asset = id, .target = target, .cacheKey = ComputeSha256(std::as_bytes(std::span(source)))};
+            const std::array artifacts{Take(CookSequenceMember(source, request))};
+            const std::array chunks{Assets::AssetChunkDefinition{.id = Take(Assets::AssetChunkId::Parse("core")), .assets = {id}}};
+            const auto plan = Take(Assets::AssetChunkPlan::Create(chunks));
+            const auto bytes = Take(Assets::BuildAssetArchive(plan, target, artifacts));
+            const auto provider = Take(Assets::AssetArchiveProvider::Open(bytes, target));
+            request.asset = Take(Assets::AssetId::Parse("00000000-0000-0000-0000-000000000002"));
+            CHECK(CookSequenceMember(source, request).HasError());
+            CHECK(LoadSequenceMember(provider, request.asset).HasError());
+            return Take(LoadSequenceMember(provider, id));
+        }
 
         struct PreviewFixture final {
             Runtime::RuntimeSceneService scene;
@@ -63,6 +81,38 @@ namespace Horo::Editor {
         CHECK(SequenceAsset::Create(data).HasError());
         data.tracks.front().cuts.back() = {9, 0};
         CHECK(SequenceAsset::Create(data).HasError());
+    }
+
+    TEST_CASE("Edited camera keys agree with mounted runtime playback across seeks", "[unit][cinematic][camera][editor][package]") {
+        using namespace Cinematic;
+        PreviewFixture fixture;
+        const auto scene = *fixture.scene.ActiveScene();
+        const auto asset = Take(Assets::AssetId::Parse("00000000-0000-0000-0000-000000000001"));
+        SequenceAssetData data{CurrentSequenceSchemaVersion, asset, {1, 1}, "Mounted angles", 10, {24, 1}};
+        data.tracks.push_back({{2, 1}, SequenceTrackType::CameraCut, 0});
+        SequenceHistory history;
+        const auto initial = std::make_shared<const SequenceDocument>(SequenceDocument{{}, Take(SequenceAsset::Create(data)), {}});
+        const std::array edits{SequenceTimelineState{.playhead = 0, .cameraObject = 1, .edit = SequenceEdit::SetCamera},
+                               SequenceTimelineState{.playhead = 5, .cameraObject = 2, .edit = SequenceEdit::SetCamera}};
+        const auto document = Take(history.Apply(initial, edits));
+        auto preview = Take(BuildSequenceCameraPlan(document->asset, {{1, 1}, {1, 1}}, 0));
+        auto mounted = Take(BuildSequenceCameraPlan(PackageSequence(document->asset), {{1, 1}, {1, 1}}, 0));
+        const CameraCutActivation cuts{preview.bindings, 10, CameraCutEndPolicy::HoldLastUntilPlayerEnd, 1, {1, 1}};
+        REQUIRE(fixture.controller.StartCameraCutPreview(std::move(preview.activation), cuts, {1, 1}).HasValue());
+        auto runtime = Take(CinematicRuntimeService::Create({{1, 1}}));
+        auto camera = Take(Runtime::CameraService::Create({{2, 1}, scene.RuntimeId(), Runtime::CameraViewDomain::Runtime}));
+        const CameraCutActivation settings{mounted.bindings, 10, CameraCutEndPolicy::HoldLastUntilPlayerEnd, 1, {1, 1}};
+        auto playback = Take(CinematicCameraPlayback::Activate(runtime, camera, std::move(mounted.activation), settings, scene));
+        REQUIRE(runtime.Play(playback.Player()).HasValue());
+        std::uint64_t frame{};
+        for (const auto time : {0, 5, 9, 4, 1}) {
+            REQUIRE(fixture.controller.SeekCameraCutPreview(time).HasValue());
+            REQUIRE(runtime.Seek(playback.Player(), time).HasValue());
+            REQUIRE(playback.Publish(scene).HasValue());
+            const auto selection = Take(camera.Commit(++frame, scene, std::nullopt));
+            CHECK(fixture.controller.ViewportScene().camera.position == selection.selected.values.position);
+            CHECK(selection.selected.values.position.x == (time >= 5 ? 20.0F : 10.0F));
+        }
     }
 
     TEST_CASE("Controller scrubbing and runtime blend evaluation publish matching camera values", "[unit][cinematic][camera][editor]") {
