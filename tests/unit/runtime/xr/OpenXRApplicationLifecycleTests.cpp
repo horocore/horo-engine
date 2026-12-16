@@ -4142,6 +4142,8 @@ namespace Horo::Tests::OpenXRApplication {
         const auto stale = fixture.play->ReadInteractionCandidates(sources.Scope(), probes);
         REQUIRE(stale.HasError());
         CHECK(stale.ErrorValue().code.Value() == XR::XRErrors::TrackingSnapshotStale.code.Value());
+        auto character = Character::TestDetail::SpawnedActiveWorldWithController();
+        const auto authority = RequireValue(character.world->IssueCapability());
         bool observedLocomotion{};
         observed->onFixed = [&](const Runtime::FixedStepContext &step) {
             const auto live = RequireValue(fixture.play->ReadInteractionSources(player));
@@ -4153,10 +4155,17 @@ namespace Horo::Tests::OpenXRApplication {
             CHECK_FALSE(evidence.comfort.reducedMotion);
             CHECK(evidence.assignmentRevision != 0);
             XR::XRCharacterLocomotionAdapter unbound;
-            const auto neutral = RequireValue(fixture.play->SubmitLocomotionFrame(live.Scope(), unbound, {}, step));
+            const auto rejected = fixture.play->SubmitLocomotionFrame(live.Scope(), unbound, {}, step);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == XR::XRErrors::IdentityStale.code.Value());
+            auto adapter = RequireValue(
+                XR::XRCharacterLocomotionAdapter::CreateForFixedStep({fixture.scheduler->DispatchSource(), live.Scope().cutoff.session,
+                                                                      player, evidence.assignmentRevision, character.controller, 4.0F},
+                                                                     authority, step));
+            const auto neutral = RequireValue(fixture.play->SubmitLocomotionFrame(live.Scope(), adapter, {}, step));
             CHECK_FALSE(neutral.command);
             CHECK_FALSE(neutral.comfort);
-            CHECK(fixture.play->SubmitLocomotionFrame(sources.Scope(), unbound, {}, step).HasError());
+            CHECK(fixture.play->SubmitLocomotionFrame(sources.Scope(), adapter, {}, step).HasError());
             CHECK(fixture.play->ReadLocomotionEvidence(sources.Scope(), step).HasError());
             {
                 const auto modal =
