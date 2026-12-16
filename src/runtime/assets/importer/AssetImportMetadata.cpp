@@ -4,12 +4,12 @@
 
 #include "Horo/Assets/AssetImportMetadata.h"
 
+#include "Horo/Foundation/FiniteDecimal.h"
 #include "Horo/Foundation/Sha256.h"
 
 #include <AssetErrors.h>
 #include <charconv>
 #include <chrono>
-#include <cmath>
 #include <format>
 #include <fstream>
 #include <limits>
@@ -23,7 +23,7 @@ namespace Horo::Assets {
         constexpr std::uintmax_t kMaximumSourceBytes = 1024ULL * 1024ULL * 1024ULL;
 
         /** @brief Require a complete locale-independent number, including for stored choice indices. */
-        template <typename Number> [[nodiscard]] std::optional<Number> ParseNumber(std::string_view text) {
+        template <typename Number> [[nodiscard]] std::optional<Number> ParseInteger(std::string_view text) {
             Number value{};
             const auto *end = text.data() + text.size();
             const auto [position, error] = std::from_chars(text.data(), end, value);
@@ -43,17 +43,13 @@ namespace Horo::Assets {
                         return ImportSettingValue{false};
                     return std::nullopt;
                 case ImportSettingKind::Integer:
-                    return ParseNumber<std::int64_t>(serialized);
-                case ImportSettingKind::Float: {
-                    const auto value = ParseNumber<double>(serialized);
-                    if (!value || !std::isfinite(*value))
-                        return std::nullopt;
-                    return ImportSettingValue{*value};
-                }
+                    return ParseInteger<std::int64_t>(serialized);
+                case ImportSettingKind::Float:
+                    return ParseFiniteDecimal<double>(serialized);
                 case ImportSettingKind::Text:
                     return ImportSettingValue{serialized};
                 case ImportSettingKind::Choice: {
-                    const auto index = ParseNumber<std::size_t>(serialized);
+                    const auto index = ParseInteger<std::size_t>(serialized);
                     if (!index || *index >= descriptor.choices.size())
                         return std::nullopt;
                     return descriptor.choices[*index].value;

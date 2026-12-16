@@ -110,6 +110,7 @@ horo_configure_target_header_boundary(HoroFoundationCore PUBLIC_HEADERS
     Horo/Foundation/Telemetry/Telemetry.h
     Horo/Foundation/Time.h
     Horo/Foundation/TransparentString.h
+    Horo/Foundation/FiniteDecimal.h
     Horo/Foundation/Utf8.h
     Horo/Math/SceneMath.h
     Horo/Math/SceneVector.h

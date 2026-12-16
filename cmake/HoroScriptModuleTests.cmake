@@ -31,7 +31,7 @@ add_executable(HoroModuleScriptHeadlessTests
     "${PROJECT_SOURCE_DIR}/tests/unit/extensions/ScriptModuleProductRecoveryTests.cpp")
 target_link_libraries(HoroModuleScriptHeadlessTests PRIVATE
     HoroScriptModuleTestReferenceInternal HoroScriptModuleRuntimeInternal
-    HoroLuaScriptModuleRuntime HoroJavaScriptModuleRuntime HoroEditorScriptAuthoringInternal)
+    HoroLuaScriptModuleRuntime HoroJavaScriptModuleRuntime HoroEditorScriptAuthoringInternal HoroEngine::EditorSourceDocuments)
 
 add_executable(HoroModuleScriptProductHostTests
     "${PROJECT_SOURCE_DIR}/tests/unit/editor/EditorPlayModuleScriptTests.cpp"

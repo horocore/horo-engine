@@ -2,9 +2,8 @@
 /** @file EditorColorOptions.h @brief Explicit bounded command-line color settings; no path discovery or renderer fallback. */
 #include "EditorLightingOptions.h"
 #include "EditorViewportColorTypes.h"
+#include "Horo/Foundation/FiniteDecimal.h"
 
-#include <charconv>
-#include <cmath>
 #include <filesystem>
 
 namespace Horo::Editor::Detail {
@@ -24,8 +23,11 @@ namespace Horo::Editor::Detail {
             return true;
         if (value.state != LightingOptionState::Value)
             return false;
-        const auto parsed = std::from_chars(value.value.data(), value.value.data() + value.value.size(), result);
-        return parsed.ec == std::errc{} && parsed.ptr == value.value.data() + value.value.size() && std::isfinite(result);
+        const auto parsed = ParseFiniteDecimal<float>(value.value);
+        if (!parsed)
+            return false;
+        result = *parsed;
+        return true;
     }
 
     /** @brief Admits only the explicit manual/automatic mode names. @param mode Unique option. @param options Selected settings. */

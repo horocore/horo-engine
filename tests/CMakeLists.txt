@@ -1546,7 +1546,7 @@ horo_register_catch_test(HoroOfflineVoronoiTests LABELS "unit;destruction;headle
 
 add_executable(HoroChunkMeshCookTests unit/runtime/destruction/ChunkMeshCookTests.cpp unit/runtime/destruction/ChunkCollisionCookTests.cpp)
 target_compile_features(HoroChunkMeshCookTests PRIVATE cxx_std_20)
-target_link_libraries(HoroChunkMeshCookTests PRIVATE HoroEngine::DestructionPhysicsCook)
+target_link_libraries(HoroChunkMeshCookTests PRIVATE HoroEngine::DestructionPhysicsCook HoroEngine::AssetRuntime)
 horo_register_catch_test(HoroChunkMeshCookTests LABELS "unit;destruction;headless")
 
 add_executable(HoroDestructionSaveTests unit/runtime/destruction/DestructionSaveTests.cpp)
@@ -4243,6 +4243,7 @@ add_executable(HoroFoundationCancellationProgressTests
 target_compile_features(HoroFoundationCancellationProgressTests PRIVATE cxx_std_20)
 target_link_libraries(HoroFoundationCancellationProgressTests PRIVATE HoroEngine::Foundation)
 add_executable(HoroFoundationConfigurationTests
+        unit/foundation/FiniteDecimalTests.cpp
         unit/foundation/ConfigurationTests.cpp
 )
 
