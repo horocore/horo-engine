@@ -16,7 +16,7 @@ def make_device(cleanup, required=vk.VK_QUEUE_COMPUTE_BIT):
     cleanup.callback(vk.vkDestroyInstance, instance, None)
     for gpu in vk.vkEnumeratePhysicalDevices(instance):
         for family, props in enumerate(vk.vkGetPhysicalDeviceQueueFamilyProperties(gpu)):
-            if props.queueFlags & required:
+            if props.queueFlags & required == required:
                 print(vk.vkGetPhysicalDeviceProperties(gpu).deviceName)
                 queue_info = vk.VkDeviceQueueCreateInfo(queueFamilyIndex=family, queueCount=1, pQueuePriorities=[1.0])
                 device = vk.vkCreateDevice(gpu, vk.VkDeviceCreateInfo(pQueueCreateInfos=[queue_info]), None)
@@ -98,3 +98,46 @@ def timestamp_interval(cleanup, gpu, device, family):
         return round(((values[1] - values[0]) & ((1 << bits) - 1)) * period)
 
     return pool, elapsed
+
+
+def create_pipeline(cleanup, device, bindings, code, entry="Check"):
+    layout = vk.vkCreateDescriptorSetLayout(device, vk.VkDescriptorSetLayoutCreateInfo(pBindings=bindings), None)
+    cleanup.callback(vk.vkDestroyDescriptorSetLayout, device, layout, None)
+    pl = vk.vkCreatePipelineLayout(device, vk.VkPipelineLayoutCreateInfo(pSetLayouts=[layout]), None)
+    cleanup.callback(vk.vkDestroyPipelineLayout, device, pl, None)
+    module = vk.vkCreateShaderModule(device, vk.VkShaderModuleCreateInfo(codeSize=len(code), pCode=code), None)
+    cleanup.callback(vk.vkDestroyShaderModule, device, module, None)
+    stage = vk.VkPipelineShaderStageCreateInfo(stage=vk.VK_SHADER_STAGE_COMPUTE_BIT, module=module, pName=entry)
+    pipeline = vk.vkCreateComputePipelines(
+        device, 0, 1, [vk.VkComputePipelineCreateInfo(stage=stage, layout=pl)], None
+    )[0]
+    cleanup.callback(vk.vkDestroyPipeline, device, pipeline, None)
+    return layout, pl, pipeline
+
+
+def bind_buffers(cleanup, device, layout, buffers, kinds, storage_bytes=BUFFER_BYTES):
+    pool = vk.vkCreateDescriptorPool(
+        device,
+        vk.VkDescriptorPoolCreateInfo(
+            maxSets=1,
+            pPoolSizes=[
+                vk.VkDescriptorPoolSize(type=STORAGE, descriptorCount=kinds.count(STORAGE)),
+                vk.VkDescriptorPoolSize(type=UNIFORM, descriptorCount=kinds.count(UNIFORM)),
+            ],
+        ),
+        None,
+    )
+    cleanup.callback(vk.vkDestroyDescriptorPool, device, pool, None)
+    ds = vk.vkAllocateDescriptorSets(
+        device,
+        vk.VkDescriptorSetAllocateInfo(descriptorPool=pool, pSetLayouts=[layout]),
+    )[0]
+    for index, buffer in enumerate(buffers):
+        info = vk.VkDescriptorBufferInfo(
+            buffer=buffer,
+            offset=0,
+            range=storage_bytes if kinds[index] == STORAGE else BUFFER_BYTES,
+        )
+        write = vk.VkWriteDescriptorSet(dstSet=ds, dstBinding=index, descriptorType=kinds[index], pBufferInfo=[info])
+        vk.vkUpdateDescriptorSets(device, 1, [write], 0, None)
+    return ds

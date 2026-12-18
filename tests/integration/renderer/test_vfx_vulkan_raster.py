@@ -18,8 +18,11 @@ from vfx_raster_cases import (
 )
 from vfx_vk_support import (
     BUFFER_BYTES,
+    STORAGE,
     UNIFORM,
+    bind_buffers,
     create_buffers,
+    create_pipeline,
     host_buffer,
     make_device,
     timestamp_interval,
@@ -36,10 +39,11 @@ DST = vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
 
 
 class Raster:
-    def __init__(self, cleanup, size=SIZE):
+    def __init__(self, cleanup, size=SIZE, *, compute=False):
         self.size = size
         self.cleanup = cleanup
-        self.gpu, self.device, self.family = make_device(cleanup, vk.VK_QUEUE_GRAPHICS_BIT)
+        flags = vk.VK_QUEUE_GRAPHICS_BIT | (vk.VK_QUEUE_COMPUTE_BIT if compute else 0)
+        self.gpu, self.device, self.family = make_device(cleanup, flags)
 
     def create(self, constructor, destroy, info):
         handle = constructor(self.device, info, None)
@@ -200,7 +204,7 @@ class Raster:
         )
         return vk.VkPipelineShaderStageCreateInfo(stage=stage, module=module, pName=entry)
 
-    def pipeline(self, layout, render_pass, stages, area):
+    def pipeline(self, layout, render_pass, stages, area, *, particles=False):
         vertex = vk.VkPipelineVertexInputStateCreateInfo(
             pVertexBindingDescriptions=[vk.VkVertexInputBindingDescription(binding=0, stride=20)],
             pVertexAttributeDescriptions=[
@@ -210,14 +214,25 @@ class Raster:
                 ),
             ],
         )
+        topology = vk.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP
+        blend = vk.VkPipelineColorBlendAttachmentState(colorWriteMask=15)
+        if particles:
+            vertex = vk.VkPipelineVertexInputStateCreateInfo()
+            topology = vk.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+            blend = vk.VkPipelineColorBlendAttachmentState(
+                blendEnable=True,
+                srcColorBlendFactor=vk.VK_BLEND_FACTOR_SRC_ALPHA,
+                dstColorBlendFactor=vk.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                srcAlphaBlendFactor=vk.VK_BLEND_FACTOR_ONE,
+                dstAlphaBlendFactor=vk.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+                colorWriteMask=15,
+            )
         state = vk.VkGraphicsPipelineCreateInfo(
             layout=layout,
             renderPass=render_pass,
             pStages=stages,
             pVertexInputState=vertex,
-            pInputAssemblyState=vk.VkPipelineInputAssemblyStateCreateInfo(
-                topology=vk.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP
-            ),
+            pInputAssemblyState=vk.VkPipelineInputAssemblyStateCreateInfo(topology=topology),
             pViewportState=vk.VkPipelineViewportStateCreateInfo(
                 pViewports=[vk.VkViewport(width=self.size, height=self.size, maxDepth=1)],
                 pScissors=[area],
@@ -225,7 +240,7 @@ class Raster:
             pRasterizationState=vk.VkPipelineRasterizationStateCreateInfo(lineWidth=1),
             pMultisampleState=vk.VkPipelineMultisampleStateCreateInfo(rasterizationSamples=1),
             pColorBlendState=vk.VkPipelineColorBlendStateCreateInfo(
-                pAttachments=[vk.VkPipelineColorBlendAttachmentState(colorWriteMask=15)],
+                pAttachments=[blend],
             ),
         )
         pipeline = vk.vkCreateGraphicsPipelines(self.device, 0, 1, [state], None)[0]
@@ -407,3 +422,107 @@ def test_vulkan_draw_time(index, instances):
     with ExitStack() as cleanup:
         pixels = draw(Raster(cleanup, 128), Path(directory), index, False, instances)
         assert any(pixels)
+
+
+def particle_inputs(source, view, count, direction):
+    # The green and blue particles have equal depth. Seed order breaks the tie.
+    source[:] = bytes(len(source))
+    for slot, z, color in [
+        (0, 0.5, 0x00FF0080),
+        (1, 0.25, 0xFF000080),
+        (count - 1, 0.5, 0x0000FF80),
+    ]:
+        for stream, value in [(2, z), (6, 1), (7, 1)]:
+            struct.pack_into("f", source, (stream * count + slot) * 4, value)
+        struct.pack_into("I", source, (12 * count + slot) * 4, color)
+        struct.pack_into("I", source, (16 * count + slot) * 4, 1)
+    identity = [float(i % 5 == 0) for i in range(16)]
+    camera = (direction, 0, 0, SIZE, 0, 1, 0, SIZE, 0, 0, 0, 1)
+    struct.pack_into("28f4I", view, 0, *identity, *camera, count, count, 17, 1)
+
+
+def sort_before_draw(command, layout, pipeline, descriptors):
+    bind = vk.VK_PIPELINE_BIND_POINT_COMPUTE
+    vk.vkCmdBindPipeline(command, bind, pipeline)
+    vk.vkCmdBindDescriptorSets(command, bind, layout, 0, 1, [descriptors], 0, None)
+    vk.vkCmdDispatch(command, 1, 1, 1)
+    barrier = vk.VkMemoryBarrier(
+        srcAccessMask=vk.VK_ACCESS_SHADER_WRITE_BIT,
+        dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT,
+    )
+    vk.vkCmdPipelineBarrier(
+        command,
+        vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        vk.VK_PIPELINE_STAGE_VERTEX_SHADER_BIT,
+        0,
+        1,
+        [barrier],
+        0,
+        None,
+        0,
+        None,
+    )
+
+
+def particle_draw(raster, root, count, direction):
+    args = raster.cleanup, raster.gpu, raster.device
+    kinds = (STORAGE, UNIFORM, STORAGE)
+    size = 17 * count * 4
+    bindings, buffers, data = create_buffers(
+        *args,
+        kinds,
+        vk.VK_SHADER_STAGE_COMPUTE_BIT | vk.VK_SHADER_STAGE_VERTEX_BIT,
+        storage_bytes=size,
+    )
+    particle_inputs(data[0], data[1], count, direction)
+    descriptor, layout, sort = create_pipeline(
+        raster.cleanup,
+        raster.device,
+        bindings,
+        (root / "sort.spv").read_bytes(),
+        "VfxGpuSortMain",
+    )
+    ds = bind_buffers(raster.cleanup, raster.device, descriptor, buffers, kinds, size)
+    image, target = raster.image(
+        SIZE,
+        vk.VK_IMAGE_USAGE_TRANSFER_SRC_BIT | vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+    )
+    render_pass, fb = raster.target(target)
+    area = vk.VkRect2D(extent=vk.VkExtent2D(SIZE, SIZE))
+    ordered = count > 16
+    vertex, entry = ("ordered.spv", "VfxGpuOrderedVSMain") if ordered else ("direct.spv", "VfxGpuVSMain")
+    stages = [
+        raster.stage(root / vertex, vk.VK_SHADER_STAGE_VERTEX_BIT, entry),
+        raster.stage(root / "particle.spv", vk.VK_SHADER_STAGE_FRAGMENT_BIT, "VfxGpuPSMain"),
+    ]
+    pipeline = raster.pipeline(layout, render_pass, stages, area, particles=True)
+    readback, result = host_buffer(*args, vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT, SIZE**2 * 4)
+    command = raster.commands()
+    if ordered:
+        sort_before_draw(command, layout, sort, ds)
+    begin = vk.VkRenderPassBeginInfo(
+        renderPass=render_pass,
+        framebuffer=fb,
+        renderArea=area,
+        pClearValues=[vk.VkClearValue(color=vk.VkClearColorValue(float32=[0, 0, 0, 0]))],
+    )
+    vk.vkCmdBeginRenderPass(command, begin, vk.VK_SUBPASS_CONTENTS_INLINE)
+    bind = vk.VK_PIPELINE_BIND_POINT_GRAPHICS
+    vk.vkCmdBindPipeline(command, bind, pipeline)
+    vk.vkCmdBindDescriptorSets(command, bind, layout, 0, 1, [ds], 0, None)
+    vk.vkCmdDraw(command, 6, count, 0, 0)
+    vk.vkCmdEndRenderPass(command)
+    vk.vkCmdCopyImageToBuffer(command, image, SRC, readback, 1, [region(SIZE)])
+    raster.submit(command)
+    return bytes(result)
+
+
+@pytest.mark.parametrize("count", [16, 17, 2048])
+@pytest.mark.parametrize("direction,rgba", [(1, (32, 64, 128, 224)), (-1, (128, 32, 64, 224))])
+def test_sorted_billboard_composition(count, direction, rgba):
+    directory = os.environ.get("HORO_RASTER_DIR")
+    if not directory:
+        pytest.skip("Run via RunVfxRasterProbes.cmake")
+    with ExitStack() as cleanup:
+        pixels = particle_draw(Raster(cleanup, compute=True), Path(directory), count, direction)
+        assert_frame(pixels, 16, 16, rgba)

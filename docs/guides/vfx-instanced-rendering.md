@@ -1189,6 +1189,16 @@ The probe captures vertex output before rasterization.
 This kernel has a separate interface from the two authenticated simulation
 and draw programs. Its presence does not change the live 16-slot capability.
 
+The raster probe also compares six full Vulkan images after alpha blending.
+It draws three overlapping half-transparent billboards with a depth tie and
+inactive slots in both camera directions. The 16-slot case uses the direct
+vertex shader. At 17 and 2,048 slots, one command buffer dispatches the sort,
+makes shader writes visible to vertex reads and draws six vertices per slot.
+The expected center colors are RGBA8 (32, 64, 128, 224) and (128, 32, 64, 224)
+within one byte per channel. Only the final color image is copied to the host.
+The probe owns these Vulkan bindings independently of the cooked runtime.
+Both probe scripts write JUnit results to `results.xml` in their output directories.
+
 The compute probe records timestamps around one dispatch. On Mesa llvmpipe
 with LLVM 19.1.7 and the Vulkan validation layer, 2,048 slots took 0.874 ms
 at the median and 1.245 ms at p95 across 64 samples after eight warmups.

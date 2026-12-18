@@ -22,6 +22,15 @@ compile_stage(mesh vert VSMain HORO_VFX_PLANAR_ATLAS=0)
 compile_stage(atlas vert VSMain HORO_VFX_PLANAR_ATLAS=1)
 compile_stage(color frag PSMain HORO_VFX_MASKED=0)
 compile_stage(mask frag PSMain HORO_VFX_MASKED=1)
+get_filename_component(runtime "${shader}" DIRECTORY)
+function(compile_particle name source stage entry)
+    execute_process(COMMAND "${glslang}" -D -V -S "${stage}" -e "${entry}"
+                    "${runtime}/${source}.hlsl" -o "${output}/${name}.spv" COMMAND_ERROR_IS_FATAL ANY)
+endfunction()
+compile_particle(sort vfx_gpu_sort comp VfxGpuSortMain)
+compile_particle(ordered vfx_gpu_ordered_draw vert VfxGpuOrderedVSMain)
+compile_particle(direct vfx_gpu_draw vert VfxGpuVSMain)
+compile_particle(particle vfx_gpu_draw frag VfxGpuPSMain)
 execute_process(COMMAND "${CMAKE_COMMAND}" -E env "HORO_RASTER_DIR=${output}"
-                "${Python3_EXECUTABLE}" -m pytest -q -rs -s "${probes}/test_vfx_raster.py" "${probes}/test_vfx_vulkan_raster.py"
+                "${Python3_EXECUTABLE}" -m pytest -q -rs -s --junitxml "${output}/results.xml" "${probes}/test_vfx_raster.py" "${probes}/test_vfx_vulkan_raster.py"
                 COMMAND_ERROR_IS_FATAL ANY)
