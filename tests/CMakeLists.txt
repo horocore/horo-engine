@@ -1904,7 +1904,8 @@ if(HORO_BUILD_NAVIGATION_RECAST_DETOUR)
             HORO_QUALIFICATION_BUILD_TYPE="$<CONFIG>"
             HORO_QUALIFICATION_PLATFORM="${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}")
     target_include_directories(HoroNavigationAssetDataQualificationTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-    target_link_libraries(HoroNavigationAssetDataQualificationTests PRIVATE HoroEngine::NavigationAssetSceneIntegration HoroEngine::NavigationRecastDetour)
+    target_link_libraries(HoroNavigationAssetDataQualificationTests PRIVATE HoroEngine::NavigationAssetSceneIntegration
+            HoroEngine::RuntimeSceneService HoroEngine::NavigationRecastDetour)
     horo_register_catch_test(HoroNavigationAssetDataQualificationTests LABELS "unit;navigation;headless;assets;qualification;provider")
     add_executable(HoroNavigationCrowdDetourTests unit/runtime/navigation/RecastDetourCrowdProviderTests.cpp)
     target_compile_features(HoroNavigationCrowdDetourTests PRIVATE cxx_std_20)

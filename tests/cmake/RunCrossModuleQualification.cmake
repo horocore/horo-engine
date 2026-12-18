@@ -31,8 +31,7 @@ set(suites
     HoroNetworkTransportNullTests HoroNetworkRuntimeTests HoroNetworkApiTests # NET-001/002/003
     HoroNetworkDebuggerTests HoroGlobalDockNetworkPaneTests HoroPlayTopologyTests HoroPlayTopologyModalTests
     HoroNetworkChaosHarnessTests HoroNetworkModeHostIntegrationTests HoroNetworkStreamingInterestTests # NET-007/008
-    HoroNavigationProjectBakeSourceTests HoroNavigationAssetLoadingTests # NAV-003/005
-    HoroNavigationDataQualificationTests HoroNavigationBakeServiceTests HoroNavigationRuntimeQualificationTests # NAV-002/003/004
+    HoroNavigationDataQualificationTests HoroNavigationProjectBakeSourceTests HoroNavigationRuntimeQualificationTests # NAV-002/003/004
     HoroAIFoundationQualificationTests                                # GAI-001
     HoroAITests HoroAINavigationTests HoroRuntimeSaveCaptureSnapshotTests
     HoroGameplayAiTests HoroPrefabAIGroupTests HoroSaveProfileProgressionTests
@@ -62,8 +61,12 @@ set(suites
     HoroTerrainResidencyTests HoroTerrainFoliageClusterTests # TRF-002
     HoroTerrainSculptProducerTests HoroTerrainAssetHostTests HoroTerrainWorkspaceTests # TRF-006.3
 )
+load_cache("${CMAKE_CURRENT_BINARY_DIR}" READ_WITH_PREFIX configured_
+    HORO_BUILD_RENDER_OPENGL HORO_BUILD_NETWORK_GNS HORO_BUILD_NAVIGATION_RECAST_DETOUR)
+if(configured_HORO_BUILD_NAVIGATION_RECAST_DETOUR)
+    list(APPEND suites HoroNavigationBakeServiceTests HoroNavigationAssetLoadingTests HoroNavigationAssetDataQualificationTests) # NAV-003/005
+endif()
 # The injected OpenGL dispatch tests exercise VFX bindings without requiring a display.
-load_cache("${CMAKE_CURRENT_BINARY_DIR}" READ_WITH_PREFIX configured_ HORO_BUILD_RENDER_OPENGL HORO_BUILD_NETWORK_GNS)
 if(configured_HORO_BUILD_RENDER_OPENGL)
     list(APPEND suites HoroRenderOpenGLTests)
 endif()
