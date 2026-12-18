@@ -210,7 +210,7 @@ def test_both_jobs_share_the_complete_pipeline_with_distinct_permissions(
     assert "      packages: read\n" in reader
     assert "packages: write" not in reader
     assert "      packages: write\n" in main
-    timeout = {"shaders": 90, "test": 360, "sonar": 240}[readonly]
+    timeout = {"shaders": "${{ matrix.timeout }}", "test": "360", "sonar": "240"}[readonly]
     assert f"    timeout-minutes: {timeout}\n" in reader
     assert f"    timeout-minutes: {timeout}\n" in main
     for field in fields:
