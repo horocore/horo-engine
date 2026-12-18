@@ -21,7 +21,6 @@ namespace Horo::Character {
         constexpr std::uint32_t BaseBytes = 174;
         constexpr std::uint32_t GroundBytes = 57;
         constexpr std::uint32_t PlatformBytes = 81;
-        constexpr std::uint32_t MaximumControllers = 65536;
         constexpr char ControllerDomain[] = "HORO.CHARACTER.STATE.CONTROLLER.V1";
         constexpr char WorldDomain[] = "HORO.CHARACTER.STATE.WORLD.V1";
 
@@ -262,7 +261,7 @@ namespace Horo::Character {
     /** @copydoc CharacterStateCodecV1::Encode */
     Encoded CharacterStateCodecV1::Encode(const CanonicalCharacterStateV1 &state, CharacterStateLimits limits) {
         const auto count = state.controllers.size();
-        if (count > std::min(limits.controllers, MaximumControllers))
+        if (count > std::min(limits.controllers, CharacterStateLimits::MaximumControllers))
             return Encoded::Failure(MakeError(CharacterErrors::CapacityExceeded));
         if (!ValidCut(state.header))
             return Encoded::Failure(MakeError(CharacterErrors::DescriptorInvalid));
@@ -301,7 +300,7 @@ namespace Horo::Character {
     /** @copydoc CharacterStateCodecV1::Decode */
     Decoded CharacterStateCodecV1::Decode(Bytes bytes, const CharacterCheckpointHeaderV1 &expected,
                                           std::span<const CharacterStateBinding> roster, CharacterStateLimits limits) {
-        if (bytes.size() > limits.bytes || roster.size() > std::min(limits.controllers, MaximumControllers))
+        if (bytes.size() > limits.bytes || roster.size() > std::min(limits.controllers, CharacterStateLimits::MaximumControllers))
             return Decoded::Failure(MakeError(CharacterErrors::CapacityExceeded));
         if (bytes.size() < PrefixBytes)
             return Decoded::Failure(MakeError(CharacterErrors::RequestInvalid));

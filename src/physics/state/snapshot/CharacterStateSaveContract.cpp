@@ -7,6 +7,7 @@
 #include "PhysicsStateSaveContract.h"
 
 #include <algorithm>
+#include <new>
 
 namespace Horo::Physics::Detail {
     namespace {
@@ -33,6 +34,49 @@ namespace Horo::Physics::Detail {
                 .ownedRecords = {Record()}};
     }
 
+    /** @copydoc CharacterStateSaveAdapter::CaptureJoined */
+    Result<CharacterSaveCut> CharacterStateSaveAdapter::CaptureJoined(Character::CharacterWorld &world, PhysicsWorld &physics,
+                                                                      const RuntimeSaveCaptureProvenance &provenance,
+                                                                      const CharacterSaveProfile &profile,
+                                                                      std::span<const Character::CharacterStateSource> sources) {
+        using Outcome = Result<CharacterSaveCut>;
+        if (!provenance.capturedState.IsValid() || !provenance.epoch.IsValid() || !provenance.registryGeneration ||
+            !provenance.sceneRevision || !provenance.sceneIncarnation || sources.empty())
+            return Outcome::Failure(MakeError(SaveErrors::CaptureContextInvalid));
+        if (sources.size() > Character::CharacterStateLimits{}.controllers)
+            return Outcome::Failure(MakeError(SaveErrors::CaptureBudgetExceeded));
+        if (std::ranges::any_of(sources, [&](const auto &source) {
+            return source.controller.sceneGeneration != provenance.sceneIncarnation;
+        }))
+            return Outcome::Failure(MakeError(SaveErrors::CaptureContextInvalid));
+        auto snapshot = physics.CaptureState();
+        if (snapshot.HasError())
+            return Outcome::Failure(std::move(snapshot).ErrorValue());
+        CharacterSaveCut cut{.provenance = provenance, .physics = std::move(snapshot).Value()};
+        cut.expected = {.committedTick = cut.physics->World().completedTick,
+                        .sceneRevision = profile.sceneRevision,
+                        .structuralRevision = provenance.sceneRevision,
+                        .worldIdentity = profile.worldIdentity,
+                        .originRevision = profile.originRevision,
+                        .origin = profile.origin,
+                        .collisionSchema = profile.collisionSchema,
+                        .profileRevision = profile.profileRevision,
+                        .physicsCheckpoint = ComputeSha256(cut.physics->Bytes()),
+                        .determinismFingerprint = cut.physics->Compatibility().build};
+        auto bytes = Character::CaptureCharacterState(world, physics, cut.expected, sources);
+        if (bytes.HasError())
+            return Outcome::Failure(std::move(bytes).ErrorValue());
+        cut.bytes = std::move(bytes).Value();
+        try {
+            cut.roster.reserve(sources.size());
+            for (const auto &source : sources)
+                cut.roster.push_back(source.binding);
+        } catch (const std::bad_alloc &) {
+            return Outcome::Failure(MakeError(SaveErrors::CaptureBudgetExceeded));
+        }
+        return Outcome::Success(std::move(cut));
+    }
+
     /** @copydoc CharacterStateSaveAdapter::PrepareRestore */
     Result<std::unique_ptr<Character::CharacterWorld>> CharacterStateSaveAdapter::PrepareRestore(
         std::unique_ptr<Character::CharacterWorld> candidate, PhysicsWorld &physics,
@@ -43,6 +87,7 @@ namespace Horo::Physics::Detail {
             return Outcome::Failure(restored.ErrorValue());
         const auto &snapshot = restored.Value();
         if (input.expected.committedTick != snapshot->World().completedTick ||
+            input.expected.determinismFingerprint != snapshot->Compatibility().build ||
             input.expected.physicsCheckpoint != ComputeSha256(snapshot->Bytes()))
             return Outcome::Failure(MakeError(Character::CharacterErrors::QuerySnapshotStale));
         return Character::Detail::CharacterSceneFixedAccess::PreparePortableRestore(std::move(candidate), physics, input);
@@ -64,6 +109,7 @@ namespace Horo::Physics::Detail {
             return Outcome::Failure(MakeError(SaveErrors::CaptureBudgetExceeded));
         if (!cut->physics.IsValid() || cut->expected.committedTick != cut->physics->World().completedTick ||
             cut->expected.structuralRevision != context.provenance.sceneRevision ||
+            cut->expected.determinismFingerprint != cut->physics->Compatibility().build ||
             cut->expected.physicsCheckpoint != ComputeSha256(cut->physics->Bytes()))
             return Outcome::Failure(MakeError(SaveErrors::CaptureContextInvalid));
         const auto decoded = Character::CharacterStateCodecV1::Decode(cut->bytes, cut->expected, cut->roster);

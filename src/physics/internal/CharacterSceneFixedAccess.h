@@ -9,6 +9,11 @@
 #include <utility>
 #include <vector>
 
+namespace Horo::Character {
+    struct CharacterStateSource;
+    struct CanonicalCharacterStateV1;
+}  // namespace Horo::Character
+
 namespace Horo::Character::Detail {
     /** @brief Matches one attempt within the exact borrowed Character owner. */
     struct CharacterSceneTickAttempt final {
@@ -109,6 +114,14 @@ namespace Horo::Character::Detail {
     /** @brief Splits the existing command solver from its publication for scheduler-owned composition. */
     class CharacterSceneFixedAccess final {
     public:
+        /** @brief Project only committed controllers into a fresh portable cut, without retaining local replay state.
+         * @param world Active Character owner. @param physics Paired idle solver.
+         * @param roster Full stable mapping. @param output Empty bounded destination with the expected header.
+         * @return Success or typed owner, support or roster failure. Discard the destination on failure.
+         */
+        [[nodiscard]] static Result<void> ProjectPortable(CharacterWorld &world, Physics::PhysicsWorld &physics,
+                                                          std::span<const CharacterStateSource> roster, CanonicalCharacterStateV1 &output);
+
         /** @brief Rebuild the complete Character population after Physics staging and before aggregate publication.
          * @param candidate Private prepared world with the complete newly created roster, consumed on every path.
          * @param physics Paired reconstructed Physics owner. @param input Exact record and verified destination bindings.

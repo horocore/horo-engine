@@ -247,8 +247,10 @@ atomically; standalone or partial Character restore is forbidden.
 
 ### Portable Character continuation
 
-`CaptureCharacterState` takes the owner's bounded checkpoint at a joined
-barrier. The host supplies the exact authored roster and stable Physics body
+`CaptureCharacterState` projects committed controller records at a joined
+barrier. It releases the owner locks before encoding. Portable captures work
+with replay history disabled, consume no checkpoint slots and leave queued
+input untouched. The host supplies the exact authored roster and stable Physics body
 and shape mappings. Capture validates the controller generations and the
 Physics and Character ticks. It emits only stable identities. The global
 position is the exact origin in millimeters plus the binary32 local offset.
@@ -268,7 +270,11 @@ The default budget is 4,096 controllers and 2 MiB. The codec also enforces
 an absolute ceiling of 65,536 controllers.
 
 A participating host registers `CharacterStateSaveDescriptor` after the
-Physics state participant. Its adapter verifies the pinned lease, barrier
+Physics state participant. At the owner barrier, `CaptureJoined` acquires
+one native Physics snapshot, binds its digest and build fingerprint to the
+portable roster, and returns both payloads together. The host supplies its
+content profile and the stable bindings. A rejected projection releases the
+private solver slot. The adapter verifies the pinned lease, barrier
 and structural revision and copies the same payload available to Network.
 The owner supplies a private prepared world and freshly resolved support
 evidence to `CharacterStateSaveAdapter::PrepareRestore` after reconstructing

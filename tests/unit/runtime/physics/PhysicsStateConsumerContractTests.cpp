@@ -8,6 +8,7 @@
 #include "PhysicsStateWorldTestSupport.h"
 #include "SaveCaptureSnapshotTestUtils.h"
 #include "internal/CharacterRestoreInput.h"
+#include "internal/CharacterSceneFixedAccess.h"
 
 #include <algorithm>
 #include <memory>
@@ -21,18 +22,22 @@ namespace Horo::Physics::StateTest {
         public:
             explicit NativePhysicsCapture(PhysicsStateSnapshotLease snapshot) : snapshot_(std::move(snapshot)) {}
 
+            explicit NativePhysicsCapture(std::shared_ptr<const Detail::CharacterSaveCut> cut) : cut_(std::move(cut)) {}
+
             Result<Runtime::CanonicalCaptureDisposition> Capture(const Runtime::CanonicalCaptureContext &,
                                                                  Runtime::ICanonicalCaptureSink &sink) const override {
                 using Outcome = Result<Runtime::CanonicalCaptureDisposition>;
-                if (!snapshot_.IsValid())
+                const auto &snapshot = cut_ ? cut_->physics : snapshot_;
+                if (!snapshot.IsValid())
                     return Outcome::Failure(MakeError(PhysicsErrors::InvalidState));
-                if (auto copied = sink.WriteCopied(Detail::PhysicsStateSaveRecord(), snapshot_->Bytes()); copied.HasError())
+                if (auto copied = sink.WriteCopied(Detail::PhysicsStateSaveRecord(), snapshot->Bytes()); copied.HasError())
                     return Outcome::Failure(copied.ErrorValue());
                 return Outcome::Success(Runtime::CanonicalCaptureDisposition::Captured);
             }
 
         private:
             PhysicsStateSnapshotLease snapshot_;
+            std::shared_ptr<const Detail::CharacterSaveCut> cut_;
         };
 
         struct ControllerFixture final {
@@ -42,7 +47,6 @@ namespace Horo::Physics::StateTest {
             explicit ControllerFixture(WorldFixture &fixture) {
                 Character::CharacterWorldSettingsDescriptor settings;
                 settings.capacities.maximumControllers = 1;
-                settings.history = {2, 131072, 2};
                 const auto publication = fixture.world->PublishedTick();
                 world = Take(Character::CharacterWorld::Prepare({7, fixture.world->Identity(), 1, 1, publication.publicationRevision},
                                                                 Take(Character::CharacterWorldSettings::Capture(settings))));
@@ -73,25 +77,33 @@ namespace Horo::Physics::StateTest {
             }
         };
 
-        Detail::CharacterSaveCut CaptureCut(WorldFixture &fixture, const Runtime::RuntimeSaveCaptureProvenance &provenance,
-                                            const PhysicsStateSnapshotLease &physics) {
-            Detail::CharacterSaveCut cut;
-            cut.provenance = provenance;
-            cut.physics = physics;
-            cut.expected = {.committedTick = physics->World().completedTick,
-                            .sceneRevision = 2,
-                            .structuralRevision = provenance.sceneRevision,
-                            .worldIdentity = 7,
-                            .originRevision = 1,
-                            .collisionSchema = 1,
-                            .profileRevision = 1,
-                            .physicsCheckpoint = ComputeSha256(physics->Bytes()),
-                            .determinismFingerprint = physics->Compatibility().build};
-            cut.roster.push_back({12, 4, 8, 7});
+        Detail::CharacterSaveCut CaptureCut(WorldFixture &fixture, const Runtime::RuntimeSaveCaptureProvenance &provenance) {
+            using Adapter = Detail::CharacterStateSaveAdapter;
+            const Detail::CharacterSaveProfile profile{.sceneRevision = 2,
+                                                       .worldIdentity = 7,
+                                                       .originRevision = 1,
+                                                       .collisionSchema = 1,
+                                                       .profileRevision = 1};
             ControllerFixture actor(fixture);
             actor.Simulate(*fixture.world);
-            const std::array sources{Character::CharacterStateSource{cut.roster.front(), actor.handle, {}, {}}};
-            cut.bytes = Take(Character::CaptureCharacterState(*actor.world, *fixture.world, cut.expected, sources));
+            Test::RequireError(Character::Detail::CharacterSceneFixedAccess::CaptureCheckpoint(*actor.world, *fixture.world),
+                               Character::CharacterErrors::OperationUnsupported);
+            const std::array sources{Character::CharacterStateSource{{12, 4, 8, 7}, actor.handle, {}, {}}};
+            auto other = provenance;
+            ++other.sceneIncarnation;
+            Test::RequireError(Adapter::CaptureJoined(*actor.world, *fixture.world, other, profile, sources),
+                               Runtime::SaveErrors::CaptureContextInvalid);
+            auto stale = profile;
+            ++stale.originRevision;
+            for (int attempt = 0; attempt < 5; ++attempt)
+                Test::RequireError(Adapter::CaptureJoined(*actor.world, *fixture.world, provenance, stale, sources),
+                                   Character::CharacterErrors::QuerySnapshotStale);
+            auto cut = Take(Adapter::CaptureJoined(*actor.world, *fixture.world, provenance, profile, sources));
+            const auto future = cut.expected.committedTick + 1;
+            REQUIRE(actor.world->QueueMovementCommand(Character::TestDetail::Movement(actor.handle, future, future)).HasValue());
+            const auto repeated = Take(Character::CaptureCharacterState(*actor.world, *fixture.world, cut.expected, sources));
+            CHECK(repeated == cut.bytes);
+            CHECK(actor.world->TickStatistics().pendingCommands == 1);
             return cut;
         }
 
@@ -135,6 +147,9 @@ namespace Horo::Physics::StateTest {
             auto mismatched = cut.expected;
             mismatched.physicsCheckpoint.bytes.front() ^= 1;
             Test::RequireError(stage(mismatched), Character::CharacterErrors::QuerySnapshotStale);
+            mismatched = cut.expected;
+            mismatched.determinismFingerprint.bytes.back() ^= 1;
+            Test::RequireError(stage(mismatched), Character::CharacterErrors::QuerySnapshotStale);
             auto resumed = Take(stage(cut.expected));
             REQUIRE(resumed->State() == Character::CharacterWorldState::Prepared);
             Check(resumed->Activate());
@@ -147,18 +162,18 @@ namespace Horo::Physics::StateTest {
                   "[physics][character][save][network]") {
             WorldFixture fixture;
             static_cast<void>(fixture.Configure());
-            const auto physics = fixture.Capture();
             Runtime::CanonicalStateParticipantRegistry registry;
             auto cut = std::make_shared<Detail::CharacterSaveCut>();
             const auto descriptor = Detail::CharacterStateSaveDescriptor();
-            REQUIRE(registry.Register(Detail::PhysicsStateSaveDescriptor(), std::make_shared<NativePhysicsCapture>(physics)).HasValue());
+            REQUIRE(registry.Register(Detail::PhysicsStateSaveDescriptor(), std::make_shared<NativePhysicsCapture>(cut)).HasValue());
             auto adapter = std::make_shared<Detail::CharacterStateSaveAdapter>([cut] {
                 return cut;
             });
             REQUIRE(registry.Register(descriptor, adapter).HasValue());
             const auto participants = Take(registry.Snapshot());
-            const auto provenance = Runtime::CaptureTestSupport::Provenance(participants);
-            *cut = CaptureCut(fixture, provenance, physics);
+            auto provenance = Runtime::CaptureTestSupport::Provenance(participants);
+            provenance.sceneIncarnation = 7;
+            *cut = CaptureCut(fixture, provenance);
             auto builder = Take(Runtime::RuntimeSaveCaptureBuilder::Create(provenance, participants));
             SECTION("wrong barrier") {
                 ++cut->provenance.sceneIncarnation;

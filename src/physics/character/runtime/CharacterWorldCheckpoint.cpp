@@ -27,7 +27,7 @@ namespace Horo::Character::Detail {
         using RestoreResult = Result<RestoredCharacterWorld>;
 
         /** @brief Validate both owner lanes before touching non-atomic solver or registry state. */
-        Result<void> CheckOwners(const auto &impl, const auto &solver, const CancellationToken &lifetime) {
+        Result<void> CheckJoinedOwners(const auto &impl, const auto &solver, const CancellationToken &lifetime) {
             if (auto ready = RequirePlacementMutation(impl); ready.HasError())
                 return ready;
             if (solver.runtime->ownerThread != std::this_thread::get_id())
@@ -35,8 +35,6 @@ namespace Horo::Character::Detail {
             if (impl.state.load() != CharacterWorldState::Active || !solver.HasIdleSolver() ||
                 impl.closedTick.load() != impl.published.completedTick)
                 return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
-            if (!impl.settings.Values().history.Enabled())
-                return Result<void>::Failure(MakeError(CharacterErrors::OperationUnsupported));
             if (lifetime.IsCancellationRequested())
                 return Result<void>::Failure(MakeError(Physics::PhysicsErrors::QueryCancelled));
             const auto &owner = impl.descriptor;
@@ -44,6 +42,15 @@ namespace Horo::Character::Detail {
                 solver.querySceneGeneration != owner.sceneGeneration ||
                 solver.publication.Snapshot().publicationRevision != owner.physicsSnapshotRevision)
                 return Result<void>::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
+            return Result<void>::Success();
+        }
+
+        /** @brief In-process rollback alone requires reserved history storage. */
+        Result<void> CheckOwners(const auto &impl, const auto &solver, const CancellationToken &lifetime) {
+            if (auto joined = CheckJoinedOwners(impl, solver, lifetime); joined.HasError())
+                return joined;
+            if (!impl.settings.Values().history.Enabled())
+                return Result<void>::Failure(MakeError(CharacterErrors::OperationUnsupported));
             return Result<void>::Success();
         }
 
@@ -296,45 +303,58 @@ namespace Horo::Character {
             return Row::Success(std::move(result));
         }
 
-        Payload ProjectRoster(const Detail::CharacterCheckpoint &snapshot, const CharacterCheckpointHeaderV1 &cut,
-                              std::span<const CharacterStateSource> roster, CharacterStateLimits limits) {
-            if (snapshot.published.completedTick != cut.committedTick || snapshot.owner.originGeneration != cut.originRevision ||
-                snapshot.roster.size() != roster.size())
-                return Payload::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
-            CanonicalCharacterStateV1 result{cut, {}};
-            result.controllers.reserve(roster.size());
-            std::vector<std::uint8_t> used(roster.size());
-            for (const auto &source : roster) {
-                const auto found = std::ranges::lower_bound(snapshot.roster, source.controller.slot.index, {}, [](const auto &record) {
-                    return record.publication.controller.slot.index;
-                });
-                if (found == snapshot.roster.end() || found->publication.controller != source.controller)
-                    return Payload::Failure(MakeError(CharacterErrors::HandleStale));
-                const auto index = static_cast<std::size_t>(found - snapshot.roster.begin());
-                if (used[index])
-                    return Payload::Failure(MakeError(CharacterErrors::DescriptorInvalid));
-                used[index] = 1;
-                auto row = ProjectRow(*found, source);
-                if (row.HasError())
-                    return Payload::Failure(row.ErrorValue());
-                result.controllers.push_back(std::move(row).Value());
-            }
-            return CharacterStateCodecV1::Encode(result, limits);
-        }
     }  // namespace
+
+    /** @copydoc Detail::CharacterSceneFixedAccess::ProjectPortable */
+    Result<void> Detail::CharacterSceneFixedAccess::ProjectPortable(CharacterWorld &world, Physics::PhysicsWorld &physics,
+                                                                    std::span<const CharacterStateSource> roster,
+                                                                    CanonicalCharacterStateV1 &output) {
+        auto &impl = *world.impl_;
+        if (auto ready = CheckJoinedOwners(impl, *physics.impl_, {}); ready.HasError())
+            return ready;
+        const auto &cut = output.header;
+        if (physics.PublishedTick().completedTick != cut.committedTick || impl.published.completedTick != cut.committedTick ||
+            impl.descriptor.originGeneration != cut.originRevision)
+            return Result<void>::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
+        if (!output.controllers.empty() || roster.empty() || roster.size() > CharacterStateLimits::MaximumControllers)
+            return Result<void>::Failure(MakeError(CharacterErrors::DescriptorInvalid));
+        const auto queueLock = impl.synchronization.LockCommands();
+        const auto registryLock = impl.synchronization.LockRegistry();
+        const auto publicationLock = impl.synchronization.LockPublication();
+        if (roster.size() != impl.controllers.Statistics().active)
+            return Result<void>::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
+        CharacterPhysicsQueryAdapter adapter(physics);
+        const auto query = adapter.Context(QueryExpectations(impl, cut.committedTick));
+        std::vector<std::uint8_t> used(impl.controllerGenerations.size());
+        output.controllers.reserve(roster.size());
+        for (const auto &source : roster) {
+            const auto *record = impl.controllers.TryResolve(source.controller);
+            if (!record || record->publication.controller != source.controller)
+                return Result<void>::Failure(MakeError(CharacterErrors::HandleStale));
+            auto &seen = used[source.controller.slot.index];
+            if (seen)
+                return Result<void>::Failure(MakeError(CharacterErrors::DescriptorInvalid));
+            seen = 1;
+            if (auto valid = ValidateSupport(*record, query); valid.HasError())
+                return valid;
+            auto row = ProjectRow(*record, source);
+            if (row.HasError())
+                return Result<void>::Failure(std::move(row).ErrorValue());
+            output.controllers.push_back(std::move(row).Value());
+        }
+        return Result<void>::Success();
+    }
 
     /** @copydoc CaptureCharacterState */
     Payload CaptureCharacterState(CharacterWorld &world, Physics::PhysicsWorld &physics, const CharacterCheckpointHeaderV1 &cut,
                                   std::span<const CharacterStateSource> roster, CharacterStateLimits limits) {
-        if (roster.size() > limits.controllers)
+        if (roster.size() > std::min(limits.controllers, CharacterStateLimits::MaximumControllers))
             return Payload::Failure(MakeError(CharacterErrors::CapacityExceeded));
-        auto snapshot = Detail::CharacterSceneFixedAccess::CaptureCheckpoint(world, physics);
-        if (snapshot.HasError())
-            return Payload::Failure(snapshot.ErrorValue());
-        if (physics.PublishedTick().completedTick != cut.committedTick)
-            return Payload::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
         try {
-            return ProjectRoster(*snapshot.Value(), cut, roster, limits);
+            CanonicalCharacterStateV1 result{cut, {}};
+            if (auto projected = Detail::CharacterSceneFixedAccess::ProjectPortable(world, physics, roster, result); projected.HasError())
+                return Payload::Failure(std::move(projected).ErrorValue());
+            return CharacterStateCodecV1::Encode(result, limits);
         } catch (const std::bad_alloc &) {
             return Payload::Failure(MakeError(CharacterErrors::CapacityExceeded));
         }

@@ -1,7 +1,7 @@
 #pragma once
 
 /** @file CharacterStateSaveContract.h @brief Runtime Save boundary for a joined Character and Physics cut. */
-#include "Horo/Physics/CharacterState.h"
+#include "Horo/Physics/CharacterStateProjection.h"
 #include "Horo/Physics/CharacterWorld.h"
 #include "Horo/Physics/PhysicsStateSnapshot.h"
 #include "Horo/Runtime/Save/SaveCaptureSnapshot.h"
@@ -20,6 +20,16 @@ namespace Horo::Physics {
 }
 
 namespace Horo::Physics::Detail {
+    /** @brief Stable content supplied independently of the live solver and process-local controller handles. */
+    struct CharacterSaveProfile final {
+        std::uint64_t sceneRevision{};
+        std::uint64_t worldIdentity{};
+        std::uint64_t originRevision{};
+        Math::WorldCoordinate64 origin;
+        std::uint64_t collisionSchema{};
+        std::uint64_t profileRevision{};
+    };
+
     /** @brief The host pins the same Physics lease emitted by its dependency for this operation. */
     struct CharacterSaveCut final {
         Runtime::RuntimeSaveCaptureProvenance provenance;
@@ -42,6 +52,16 @@ namespace Horo::Physics::Detail {
 
         [[nodiscard]] Result<Runtime::CanonicalCaptureDisposition> Capture(const Runtime::CanonicalCaptureContext &context,
                                                                            Runtime::ICanonicalCaptureSink &sink) const override;
+
+        /** @brief Acquire both participant payloads at the same owner barrier, before either record enters Save.
+         * @param world Active Character owner. @param physics Paired solver configured with stable identity bindings.
+         * @param provenance Scene and registry cut. @param profile Approved content identities.
+         * @param sources Complete authored controller and support bindings. @return One cut or no retained solver slot.
+         */
+        [[nodiscard]] static Result<CharacterSaveCut> CaptureJoined(Character::CharacterWorld &world, PhysicsWorld &physics,
+                                                                    const Runtime::RuntimeSaveCaptureProvenance &provenance,
+                                                                    const CharacterSaveProfile &profile,
+                                                                    std::span<const Character::CharacterStateSource> sources);
 
         /** @brief Stage controllers against the exact reconstructed solver before publishing either owner.
          * @param candidate Fresh controller population detached from gameplay.

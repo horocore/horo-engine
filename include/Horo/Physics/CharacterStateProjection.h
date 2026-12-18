@@ -15,7 +15,7 @@ namespace Horo::Character {
     };
 
     /** @brief Capture the exact spawned population at a joined fixed-step barrier.
-     * @param world Active owner with history enabled. @param physics Paired idle solver.
+     * @param world Active owner. Local replay history is optional. @param physics Paired idle solver.
      * @param cut Pinned world and content evidence. @param roster Ordered authored bindings.
      * @param limits Storage budget. @return Canonical payload without queued input or runtime handles.
      */

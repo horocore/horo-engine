@@ -97,6 +97,7 @@ namespace Horo::Character {
 
     /** @brief Independent host budgets on both sides of the codec. */
     struct CharacterStateLimits final {
+        static constexpr std::uint32_t MaximumControllers = 65536; /**< Absolute version-one roster ceiling. */
         std::uint32_t controllers{4096};
         std::size_t bytes{2 * 1024 * 1024};
     };
