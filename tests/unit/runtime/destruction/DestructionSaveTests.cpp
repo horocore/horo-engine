@@ -46,6 +46,15 @@ namespace Horo::Destruction {
                 adapter = DestructionSaveAdapter::Create(binding, source).Value();
             }
 
+            Sink CaptureChunkWithSupportProgress() {
+                ActivateChunk();
+                source->candidate->supportAnchors = {Id<DestructionChunkId>(2)};
+                source->candidate->supportCursor = 1;
+                Sink sink;
+                REQUIRE(adapter->Capture(Context(), sink).HasValue());
+                return sink;
+            }
+
             DestructionCanonicalArtifactView Artifact() const {
                 return {Content(), source->chunks};
             }
@@ -73,6 +82,16 @@ namespace Horo::Destruction {
                     chunks[i] = Id<DestructionChunkId>(11 + i);
                     rows[i] = {Id<DestructionChunkId>(1 + i), chunks[i]};
                 }
+            }
+
+            void CheckRestored(const DecodedDestructionSaveState &restored, const CanonicalDestructionSnapshot &original,
+                               const DestructionPhysicsCaptureReceipt &motion) const {
+                CHECK(restored.state.content == revision);
+                CHECK(restored.state.masks == original.masks);
+                CHECK(restored.state.supportAnchors == std::vector{chunks[1]});
+                CHECK(restored.state.supportCursor == 1);
+                REQUIRE(restored.physics.has_value());
+                CHECK(restored.physics->activeChunks == motion.activeChunks);
             }
         };
     }  // namespace
@@ -247,12 +266,7 @@ namespace Horo::Destruction {
 
     TEST_CASE("Destruction restore admits only exact or approved lossless chunk revisions", "[unit][destruction][save][restore]") {
         Fixture f;
-        f.ActivateChunk();
-        f.source->candidate->supportAnchors = {Id<DestructionChunkId>(2)};
-        f.source->candidate->supportCursor = 1;
-        Sink sink;
-        REQUIRE(f.adapter->Capture(Context(), sink).HasValue());
-
+        const auto sink = f.CaptureChunkWithSupportProgress();
         auto motion = *f.source->physics;
         DestructionRestoreInput input{.original = f.Artifact(),
                                       .installed = f.Artifact(),
@@ -274,14 +288,8 @@ namespace Horo::Destruction {
         SECTION("Remap retains support progress and requires remapped Physics motion") {
             const auto migrated = prepare();
             REQUIRE(migrated.HasValue());
-            const auto &state = migrated.Value().state;
-            CHECK(state.content == migration.revision);
-            CHECK(state.masks == original.Value().state.masks);
-            CHECK(state.supportAnchors == std::vector{migration.chunks[1]});
-            CHECK(state.supportCursor == 1);
-            REQUIRE(migrated.Value().physics.has_value());
-            CHECK(migrated.Value().physics->activeChunks == motion.activeChunks);
-            REQUIRE(prepare().Value().state == state);
+            migration.CheckRestored(migrated.Value(), original.Value().state, motion);
+            REQUIRE(prepare().Value().state == migrated.Value().state);
             return;
         }
         SECTION("Incomplete mapping") {
