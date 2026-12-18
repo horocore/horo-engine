@@ -1,4 +1,4 @@
-# Run from a configured desktop test build with cmake -P <source>/tests/cmake/RunM3Qualification.cmake.
+# Run from a configured desktop test build with cmake -P <source>/tests/cmake/RunCrossModuleQualification.cmake.
 cmake_minimum_required(VERSION 3.25)
 
 if(NOT EXISTS "${CMAKE_CURRENT_BINARY_DIR}/CTestTestfile.cmake")
@@ -77,5 +77,5 @@ foreach(suite IN LISTS suites)
         message(FATAL_ERROR "No tests discovered for ${suite}")
     endif()
 endforeach()
-execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" ${test_args} --output-on-failure --output-junit m3-results.xml
+execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" ${test_args} --output-on-failure --output-junit cross-module-results.xml
                 COMMAND_ERROR_IS_FATAL ANY)

@@ -105,8 +105,11 @@ The reverse-seek regression checks both ramps against the output PCM at
 
 ## Qualification and remaining coverage
 
-On Linux x86-64, run `tests/cmake/RunM3Qualification.cmake` from the configured
-build directory. The controller tests exercise real viewport and inspector
+From a configured Linux x86-64 desktop test build, run
+`cmake -P <source>/tests/cmake/RunCrossModuleQualification.cmake`.
+CTest writes `cross-module-results.xml` in the build directory.
+
+The controller tests exercise real viewport and inspector
 commands, dirty projections and file replacement. Camera integration tests
 edit and mount an archive in memory and compare seeks with editor preview.
 The separate `HoroSequenceReplay` test starts an author process that creates
