@@ -95,10 +95,33 @@ namespace Horo::Physics::StateTest {
             return cut;
         }
 
+        /** @brief The first resumed frame must reject old input and accept one fresh placement against the restored solver. */
+        void VerifyResumedFrame(Character::CharacterWorld &world, Character::CharacterControllerHandle handle, PhysicsWorld &physics) {
+            Character::CharacterPhysicsQueryAdapter adapter(physics);
+            const auto &owner = world.Descriptor();
+            const auto tick = world.PublishedTick().completedTick + 1;
+            auto input = Character::TestDetail::FixedTick(tick);
+            input.sceneGeneration = owner.sceneGeneration;
+            input.query = adapter.Context({owner.sceneGeneration, owner.identity, owner.physicsWorld, owner.collisionFilterGeneration,
+                                           owner.originGeneration, tick, owner.physicsSnapshotRevision});
+            const auto before = Take(world.ControllerTransform(handle));
+            CHECK(world.QueueMovementCommand(Character::TestDetail::Movement(handle, tick, tick - 1)).HasError());
+            auto destination = before.position;
+            destination.x += 1.0F;
+            const Character::CharacterTeleportRequest teleport{handle, tick, destination};
+            REQUIRE(world.TeleportController(teleport, input.query).HasValue());
+            CHECK(world.TeleportController(teleport, input.query).HasError());
+            Check(world.AdvanceFixedTick(input));
+            CHECK(world.PublishedTick().completedTick == tick);
+            CHECK(Take(world.ControllerTransform(handle)).position == destination);
+        }
+
         void VerifyJoinedRestore(WorldFixture &fixture, const Detail::CharacterSaveCut &cut, std::span<const std::byte> bytes,
                                  std::span<const std::byte> solverBytes) {
+            Character::CharacterControllerHandle restoredHandle;
             const auto stage = [&](const Character::CharacterCheckpointHeaderV1 &expected) {
                 ControllerFixture actor(fixture);
+                restoredHandle = actor.handle;
                 const std::array targets{Character::Detail::CharacterRestoreTarget{actor.handle, {}}};
                 return Detail::CharacterStateSaveAdapter::PrepareRestore(std::move(actor.world), *fixture.world,
                                                                          {bytes, expected, cut.roster, targets});
@@ -117,6 +140,7 @@ namespace Horo::Physics::StateTest {
             Check(resumed->Activate());
             CHECK(resumed->ActiveControllerCount() == 1);
             CHECK(resumed->PublishedTick().completedTick == cut.expected.committedTick);
+            VerifyResumedFrame(*resumed, restoredHandle, *fixture.world);
         }
 
         TEST_CASE("Character Save and Network share bytes paired to one exact native Physics lease",
