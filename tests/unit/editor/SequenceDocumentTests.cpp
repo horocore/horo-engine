@@ -203,6 +203,40 @@ TEST_CASE("Sequence recording, timeline edits and file replacement retain one ex
     }
 }
 
+TEST_CASE("Moving a key across its neighbours keeps the lane ordered and undoable", "[editor][sequence]") {
+    using namespace Horo::Cinematic;
+    const auto asset = ParseSequenceAsset(EmptyPropertySource());
+    REQUIRE(asset.HasValue());
+    const auto initial = std::make_shared<const SequenceDocument>(SequenceDocument{{}, asset.Value(), {}});
+    SequenceHistory history;
+    std::array<SequenceTimelineState, 3> writes{};
+    for (std::size_t i = 0; i < writes.size(); ++i)
+        writes[i] = {.playhead = 10 * i, .selectedTrack = 11, .value = static_cast<float>(i), .edit = SequenceEdit::SetKey};
+    const auto recorded = history.Apply(initial, writes);
+    REQUIRE(recorded.HasValue());
+    auto move = writes.front();
+    move.edit = SequenceEdit::MoveKey;
+    move.playhead = 30;
+    move.selectedFrame = 0;
+    const auto right = history.Apply(recorded.Value(), std::span(&move, 1));
+    REQUIRE(right.HasValue());
+    const auto &keys = right.Value()->asset.Data().tracks[1].keys;
+    REQUIRE(keys.size() == 3);
+    CHECK(keys[0].time == 10);
+    CHECK(keys[1].time == 20);
+    CHECK(keys[2].time == 30);
+    CHECK(keys[2].value == 0);
+    move.playhead = 0;
+    move.selectedFrame = 30;
+    const auto left = history.Apply(right.Value(), std::span(&move, 1));
+    REQUIRE(left.HasValue());
+    CHECK(left.Value()->asset.Data() == recorded.Value()->asset.Data());
+    CHECK(history.Step(left.Value(), false) == right.Value());
+    move.edit = SequenceEdit::DeleteKey;
+    CHECK(history.Apply(right.Value(), std::span(&move, 1)).HasError());
+    CHECK(history.Step(right.Value(), true) == left.Value());
+}
+
 TEST_CASE("A property recording session coalesces changes across frames but never across sessions", "[editor][sequence]") {
     SequenceHistory history;
     const auto initial = std::make_shared<const SequenceDocument>(SequenceDocument{{}, SequenceDocumentTests::Asset(), {}});

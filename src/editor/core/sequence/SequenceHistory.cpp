@@ -71,6 +71,47 @@ namespace Horo::Editor {
             return Result<void>::Success();
         }
 
+        /** @brief Move the complete key, including its handles, shifting only keys crossed by the gesture. */
+        Result<void> MoveKey(std::vector<ScalarCurveKey> &keys, std::vector<ScalarCurveKey>::iterator destination, CurveTime time,
+                             std::uint64_t selectedFrame) {
+            if (!std::in_range<CurveTime>(selectedFrame))
+                return Result<void>::Failure(MakeError(CinematicErrors::CurveMalformed));
+            if (destination != keys.end() && destination->time == time)
+                return Result<void>::Failure(MakeError(CinematicErrors::SequenceSchemaDuplicate));
+            const auto sourceTime = static_cast<CurveTime>(selectedFrame);
+            const auto source = std::ranges::lower_bound(keys, sourceTime, {}, &ScalarCurveKey::time);
+            if (source == keys.end() || source->time != sourceTime)
+                return Result<void>::Failure(MakeError(CinematicErrors::CurveMalformed));
+            source->time = time;
+            if (source < destination)
+                std::rotate(source, source + 1, destination);
+            else
+                std::rotate(destination, source, source + 1);
+            return Result<void>::Success();
+        }
+
+        /** @brief Apply one edit to a validated scalar lane. */
+        Result<void> EditScalarKeys(std::vector<ScalarCurveKey> &keys, const SequenceTimelineState &edit) {
+            const auto time = static_cast<CurveTime>(edit.playhead);
+            const auto key = std::ranges::lower_bound(keys, time, {}, &ScalarCurveKey::time);
+            switch (edit.edit) {
+                case SequenceEdit::SetKey:
+                case SequenceEdit::RecordKey:
+                    return WriteKey(keys, key, time, edit);
+                case SequenceEdit::MoveKey:
+                    return MoveKey(keys, key, time, edit.selectedFrame);
+                case SequenceEdit::DeleteKey:
+                    if (key != keys.end() && key->time == time) {
+                        keys.erase(key);
+                        return Result<void>::Success();
+                    }
+                    break;
+                default:
+                    break;
+            }
+            return Result<void>::Failure(MakeError(CinematicErrors::CurveMalformed));
+        }
+
         /** @brief Edit only explicit property data. Legacy count-only lanes remain intact. */
         Result<void> ChangeKey(SequenceAssetData &data, const SequenceTimelineState &edit) {
             if (edit.edit == SequenceEdit::AddProperty)
@@ -83,28 +124,9 @@ namespace Horo::Editor {
             if (track == data.tracks.end() || edit.playhead >= data.durationFrames || !std::in_range<CurveTime>(edit.playhead) ||
                 (track->keys.empty() && track->keyframeCount != 0))
                 return Result<void>::Failure(MakeError(CinematicErrors::CurveMalformed));
-            auto &keys = track->keys;
-            const auto time = static_cast<CurveTime>(edit.playhead);
-            auto key = std::ranges::lower_bound(keys, time, {}, &ScalarCurveKey::time);
-            if (edit.edit == SequenceEdit::SetKey || edit.edit == SequenceEdit::RecordKey) {
-                if (const auto result = WriteKey(keys, key, time, edit); result.HasError())
-                    return result;
-            } else if (edit.edit == SequenceEdit::DeleteKey && key != keys.end() && key->time == time) {
-                keys.erase(key);
-            } else if (edit.edit == SequenceEdit::MoveKey && std::in_range<CurveTime>(edit.selectedFrame)) {
-                if (key != keys.end() && key->time == time)
-                    return Result<void>::Failure(MakeError(CinematicErrors::SequenceSchemaDuplicate));
-                const auto old = std::ranges::find(keys, static_cast<CurveTime>(edit.selectedFrame), &ScalarCurveKey::time);
-                if (old == keys.end())
-                    return Result<void>::Failure(MakeError(CinematicErrors::CurveMalformed));
-                auto moved = *old;
-                moved.time = time;
-                keys.erase(old);
-                keys.insert(std::ranges::lower_bound(keys, time, {}, &ScalarCurveKey::time), moved);
-            } else {
-                return Result<void>::Failure(MakeError(CinematicErrors::CurveMalformed));
-            }
-            track->keyframeCount = static_cast<std::uint32_t>(keys.size());
+            if (auto changed = EditScalarKeys(track->keys, edit); changed.HasError())
+                return changed;
+            track->keyframeCount = static_cast<std::uint32_t>(track->keys.size());
             return Result<void>::Success();
         }
 
