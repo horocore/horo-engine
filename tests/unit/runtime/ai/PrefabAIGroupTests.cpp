@@ -1,6 +1,8 @@
 #include "AiSceneTestSupport.h"
 #include "Horo/AI/AiReducedPopulation.h"
 
+#include <algorithm>
+
 namespace Horo::AI {
     namespace {
         using namespace TestSupport;
@@ -89,6 +91,58 @@ namespace Horo::AI {
             CHECK(population->EvaluatePromotions({0, 0, 0}, nearby).Value() == 0);
             if (!shutdown)
                 CHECK(resident.runtime.Find(resident.handle).Value().hasRunningTask);
+        }
+
+        TEST_CASE("Missing prefab controllers reject strict admission and preserve authored data in preview", "[unit][ai][prefab]") {
+            GroupFixture fixture;
+            auto &resident = fixture.resident;
+            const auto view = resident.scene->View();
+            auto strict = resident.runtime.MakeStructuralParticipant({});
+            ExpectError(strict->Prepare(view, std::array{fixture.view}, {}), AIErrors::ControllerDescriptorMissing);
+            REQUIRE(resident.runtime.Snapshot().Value().Agents().size() == 2);
+
+            auto preview = std::move(AiSceneRuntime::Create({.missingController = AiMissingControllerPolicy::PreserveInactive})).Value();
+            auto scene = Publish(preview, resident.fixtures.front());
+            auto participant = preview.MakeStructuralParticipant({});
+            auto candidate = participant->Prepare(view, std::array{fixture.view}, {});
+            REQUIRE(candidate.HasValue());
+            REQUIRE(candidate.Value()->ValidatePublication().HasValue());
+            candidate.Value()->Publish();
+            REQUIRE(candidate.Value()->AfterPublication().HasValue());
+            const auto snapshot = preview.Snapshot();
+            REQUIRE(snapshot.HasValue());
+            const auto agents = snapshot.Value().Agents();
+            REQUIRE(agents.size() == 2);
+            const auto found = std::ranges::find(agents, fixture.added.owner, &AiAgentRuntimeRecord::owner);
+            REQUIRE(found != agents.end());
+            CHECK(found->state == AiAgentActivationState::Degraded);
+            CHECK(found->agent == fixture.added.agent.agent);
+            CHECK(found->controller == fixture.added.agent.controller);
+            CHECK_FALSE(found->hasBlackboard);
+            ExpectError(preview.StartTaskAtSafePoint(found->handle, MakeIdentity<TaskId>(42)), AIErrors::HandleInvalid);
+        }
+
+        TEST_CASE("Prefab rollback retains AI work until despawn publishes its cancellation", "[unit][ai][prefab]") {
+            GroupFixture fixture;
+            auto &resident = fixture.resident;
+            auto ai = resident.runtime.CapabilityAtSafePoint();
+            const auto task = ai.StartTask(resident.handle, {MakeIdentity<TaskId>(44)});
+            REQUIRE(task.HasValue());
+            const auto lifetime = ai.CaptureAgentLifetime(resident.handle);
+            REQUIRE(lifetime.HasValue());
+            const auto removed = std::array{resident.fixtures.front().owner};
+            auto staged = fixture.Prepare(removed);
+            REQUIRE(staged->ValidatePublication().HasValue());
+            staged.reset();
+            CHECK_FALSE(lifetime.Value().IsCancellationRequested());
+            REQUIRE(ai.InspectTask(resident.handle, task.Value()).HasValue());
+            staged = fixture.Prepare(removed);
+            REQUIRE(staged->ValidatePublication().HasValue());
+            staged->Publish();
+            CHECK(lifetime.Value().IsCancellationRequested());
+            CHECK(ai.InspectTask(resident.handle, task.Value()).HasError());
+            REQUIRE(staged->AfterPublication().HasValue());
+            CHECK(ai.CaptureAgentLifetime(resident.handle).HasError());
         }
 
         TEST_CASE("AI group replacement reuses retired capacity with a fresh generation", "[unit][ai][prefab][group]") {
