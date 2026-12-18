@@ -31,6 +31,8 @@ namespace {
         Horo::Editor::SequenceTimelineState &state;
         const Horo::Editor::Theme::Fonts &fonts;
 
+        bool disabled{};
+
         bool Draw() const {
             ImGui::NewFrame();
             ImGui::SetNextWindowPos({0, 0});
@@ -47,7 +49,9 @@ namespace {
                                                                          .solo = "Solo",
                                                                          .mute = "Mute",
                                                                          .sample = "Sample"};
+            ImGui::BeginDisabled(disabled);
             const bool changed = Horo::Editor::Ui::SequenceTimeline(source, state, labels, fonts);
+            ImGui::EndDisabled();
             ImGui::End();
             ImGui::Render();
             return changed;
@@ -162,6 +166,51 @@ TEST_CASE_METHOD(TimelineFixture, "Keyboard navigation scrubs focused sequence l
     CHECK_FALSE(keyboard.Press(ImGuiKey_RightArrow));
     CHECK(state.playhead == 1);
     CHECK(source.Data() == authored);
+}
+
+TEST_CASE_METHOD(TimelineFixture, "Disabling a focused sequence lane blocks scrubbing and selection",
+                 "[unit][editor][sequence][keyboard]") {
+    using namespace Horo::Editor;
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    const auto source = SequenceDocumentTests::Asset();
+    SequenceTimelineState state{.firstFrame = 10, .playhead = 19, .zoom = 24.0};
+    LaneKeyboard keyboard{source, state, fonts};
+    keyboard.FocusTable();
+    keyboard.disabled = true;
+    SECTION("Scrub") {
+        CHECK_FALSE(keyboard.Press(ImGuiKey_RightArrow));
+    }
+    SECTION("Jump") {
+        CHECK_FALSE(keyboard.Press(ImGuiKey_End));
+    }
+    SECTION("Select with Enter") {
+        CHECK_FALSE(keyboard.Press(ImGuiKey_Enter));
+    }
+    SECTION("Select with Space") {
+        CHECK_FALSE(keyboard.Press(ImGuiKey_Space));
+    }
+    CHECK(state.playhead == 19);
+    CHECK(state.firstFrame == 10);
+    CHECK(state.selectedTrack == 0);
+    CHECK(state.edit == SequenceEdit::None);
+    keyboard.disabled = false;
+    CHECK_FALSE(keyboard.Draw());
+}
+
+TEST_CASE_METHOD(TimelineFixture, "Disabling a timeline during a drag never moves the selected key", "[unit][editor][sequence][render]") {
+    using namespace Horo::Editor;
+    const auto source = SequenceDocumentTests::Asset();
+    SequenceTimelineState state{.playhead = 19,
+                                .selectedTrack = source.Data().tracks.front().id.stableValue,
+                                .selectedFrame = 0,
+                                .draggingKey = true};
+    LaneKeyboard keyboard{source, state, fonts, true};
+    CHECK(keyboard.Draw());
+    CHECK_FALSE(state.draggingKey);
+    CHECK(state.edit == SequenceEdit::None);
+    keyboard.disabled = false;
+    CHECK_FALSE(keyboard.Draw());
+    CHECK(state.edit == SequenceEdit::None);
 }
 
 TEST_CASE_METHOD(TimelineFixture, "A focused lane can be selected without leaving the current frame",

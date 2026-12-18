@@ -14,8 +14,7 @@ namespace Horo::Editor::Ui {
     namespace {
         /** @brief Scrubs the focused lane by whole frames and keeps the new playhead inside the visible interval. */
         bool ScrubLane(const std::uint64_t duration, SequenceTimelineState &state) {
-            if (duration == 0 || !ImGui::IsItemFocused() || ImGui::GetIO().KeyMods != 0 ||
-                (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0)
+            if (duration == 0 || !ImGui::IsItemFocused() || ImGui::GetIO().KeyMods != 0)
                 return false;
             const auto id = ImGui::GetItemID();
             for (const auto key : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_Home, ImGuiKey_End})
@@ -264,13 +263,41 @@ namespace Horo::Editor::Ui {
             }
         }
 
+        /** @brief Focus can survive a disable. End any in-flight drag without committing its preview. */
+        bool HandleLaneInput(const Cinematic::SequenceTrackSchema &track, std::uint64_t duration, SequenceTimelineState &state,
+                             bool pressed) {
+            const bool disabled = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
+            const bool dragging = state.draggingKey && state.selectedTrack == track.id.stableValue;
+            if (dragging && (disabled || ImGui::IsItemDeactivated())) {
+                state.draggingKey = false;
+                if (!disabled && state.selectedFrame != state.playhead)
+                    state.edit = SequenceEdit::MoveKey;
+                return true;
+            }
+            if (disabled)
+                return false;
+            const bool scrubbed = ScrubLane(duration, state);
+            if (!ImGui::IsItemActive() || !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                return scrubbed || (pressed && ImGui::IsItemActivated() && ImGui::GetIO().KeyMods == 0);
+
+            const float left = ImGui::GetItemRectMin().x;
+            const float width = ImGui::GetItemRectSize().x;
+            if (ImGui::IsItemActivated()) {
+                state.playhead = PickKey(state, duration, track.keys, left, width);
+                SelectKey(track, state);
+                state.draggingKey = std::ranges::binary_search(track.keys, state.playhead, {}, &Cinematic::ScalarCurveKey::time);
+            } else if (!state.draggingKey || ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                state.playhead = state.FrameAt(duration, (ImGui::GetIO().MousePos.x - left) / width);
+            }
+            return true;
+        }
+
         bool DrawLane(const Cinematic::SequenceTrackSchema &track, const std::uint64_t duration, SequenceTimelineState &state,
                       const float height) {
             const ImVec2 origin = ImGui::GetCursorScreenPos();
             const float width = std::max(1.0F, ImGui::GetContentRegionAvail().x);
             const bool pressed = ImGui::InvisibleButton("##lane", {width, height}, ImGuiButtonFlags_EnableNav);
-            const bool activate = pressed && ImGui::IsItemActivated() && ImGui::GetIO().KeyMods == 0;
-            const bool changed = ScrubLane(duration, state) || activate;
+            const bool changed = HandleLaneInput(track, duration, state, pressed);
             auto *draw = ImGui::GetWindowDrawList();
             draw->AddRectFilled(origin, {origin.x + width, origin.y + height}, Theme::U32(Theme::Bg2()),
                                 Theme::GetActiveTokens().radii.control);
@@ -283,22 +310,6 @@ namespace Horo::Editor::Ui {
             if (ImGui::IsItemFocused())
                 draw->AddRect(origin, {origin.x + width, origin.y + height}, Theme::U32(Theme::Accent()),
                               Theme::GetActiveTokens().radii.control, 0, Theme::GetActiveTokens().sizes.uiScale);
-            if (ImGui::IsItemDeactivated() && state.draggingKey && state.selectedTrack == track.id.stableValue) {
-                state.draggingKey = false;
-                if (state.selectedFrame != state.playhead)
-                    state.edit = SequenceEdit::MoveKey;
-                return true;
-            }
-            if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                if (ImGui::IsItemActivated()) {
-                    state.playhead = PickKey(state, duration, track.keys, origin.x, width);
-                    SelectKey(track, state);
-                    state.draggingKey = std::ranges::binary_search(track.keys, state.playhead, {}, &Cinematic::ScalarCurveKey::time);
-                } else if (!state.draggingKey || ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-                    state.playhead = state.FrameAt(duration, (ImGui::GetIO().MousePos.x - origin.x) / width);
-                }
-                return true;
-            }
             return changed;
         }
 
