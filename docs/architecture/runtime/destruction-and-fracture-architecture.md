@@ -704,3 +704,37 @@ representation leaves the Scene. The semantic switch follows the prepared body
 and visibility transfers. Notifications happen after aggregate publication.
 The host supplies the concrete receipts and remains responsible for deferred
 resource destruction and ensuring that old readers retain their leases.
+
+### Streamed cell activation and retirement
+
+`HoroDestructionSceneIntegration` joins an active World Streaming cell, its
+Physics world and optional Render frontend on the serialized Scene lane.
+`PrepareDestructionCell` accepts one exact activation ticket and a strictly
+ordered list of up to 256 chunk bindings. Select one source of collision
+geometry for the complete group. A private group admits up to 1,024 analytic
+or compound shapes. An empty shape list selects existing Physics bindings
+from the same world. Physics owns their lifetime and retires an implicit
+root only after its last body leaves.
+
+The host supplies an aliasing shared pointer into each resident mesh lease
+and retains the cell owner through retirement. A rendered candidate checks
+every chunk mesh against the frontend at final validation. Headless cells
+accept no mesh bindings. The Scene reads one visibility snapshot containing
+either the intact representation or the complete set of chunk bindings.
+The final transfer follows the native body swap. Old snapshots retain their
+mesh leases until readers release them. They grant no authority to address
+a replacement cell.
+
+Begin WST retirement before handing off the chunks. While the exact cell is
+`Evicting`, reserve persistence with the matching ticket, retirement action
+and a newer attempt number. A rejected handoff preserves the resident bodies
+and mesh set. Retry with a fresh attempt. Acknowledge WST retirement only
+after the aggregate publishes and the host has drained dependent resources.
+Shutdown blocks new activations and permits an ordered drain. Replacing the
+ledger or its owner revokes pending activation and stale lookups.
+
+`HoroDestructionCellTests` combines the real residency ledger and canonical
+Physics solver with the renderer's tracking backend. It verifies resource
+readiness, visibility selection, rollback, handoff and lifetime. It does
+not measure GPU presentation. The persistence reservation comes from the
+host and is instrumented in these tests.

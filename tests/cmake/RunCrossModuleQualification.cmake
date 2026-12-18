@@ -37,7 +37,7 @@ set(suites
     HoroAITests HoroAINavigationTests HoroRuntimeSaveCaptureSnapshotTests
     HoroGameplayAiTests HoroPrefabAIGroupTests HoroSaveProfileProgressionTests
     HoroDestructionApiTests HoroDestructionReplicationTests
-    HoroDestructionRuntimeTests HoroDestructionSaveTests HoroDestructionApplicationTests # DFR-003/006
+    HoroDestructionCellTests HoroDestructionRuntimeTests HoroDestructionSaveTests HoroDestructionApplicationTests # DFR-003/006
     HoroRuntimeSaveCloudRevisionMetadataTests HoroPlatformRequestTests # SAV-006, PLS-005
     HoroRuntimeSaveSessionTests HoroRuntimeSaveRestoreTransactionTests HoroSceneRuntimeSaveHandoffTests # SAV-004
     HoroRuntimeSaveParticipantRegistryTests HoroRuntimeSaveTestCompositionsTests HoroRuntimeSaveOperationArbiterTests

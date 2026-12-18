@@ -127,6 +127,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroWorldStreamingTests
     HoroWorldStreamingPublicHeaderConsumer
     HoroStreamingSourcePlannerBenchmark
+    HoroDestructionCellTests
     HoroDestructionSaveTests
     HoroDestructionSavePublicConsumer
     HoroDestructionSaveIntegrationPublicHeaderConsumer

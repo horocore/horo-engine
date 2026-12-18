@@ -136,7 +136,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroPhysicsSceneIntegrationPublicHeaderConsumer",
     "HoroPrefabCookHostPublicHeaderConsumer",
     "HoroWorldStreamingTests", "HoroWorldStreamingPublicHeaderConsumer", "HoroStreamingSourcePlannerBenchmark",
-    "HoroDestructionSaveTests", "HoroDestructionSavePublicConsumer",
+    "HoroDestructionCellTests", "HoroDestructionSaveTests", "HoroDestructionSavePublicConsumer",
     "HoroDestructionSaveIntegrationPublicHeaderConsumer", "HoroDestructionApiPublicHeaderConsumer",
     "HoroDestructionReplicationTests", "HoroDestructionReplicationPublicHeaderConsumer",
     "HoroRuntimeSceneCellPayloadTests", "HoroSceneCellPayloadPublicHeaderConsumer",

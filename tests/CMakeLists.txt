@@ -4972,6 +4972,13 @@ horo_register_catch_test(HoroShaderReflectionCookTests LABELS "unit;renderer;sha
 
 include(cmake/HoroRenderFrontendTests.cmake)
 
+add_executable(HoroDestructionCellTests unit/application/destruction/DestructionCellTests.cpp)
+target_compile_definitions(HoroDestructionCellTests PRIVATE HORO_TEST_PHYSICS_NATIVE=$<BOOL:${HORO_BUILD_PHYSICS_NATIVE}>)
+target_include_directories(HoroDestructionCellTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit/runtime/physics"
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/runtime/renderer" "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroDestructionCellTests PRIVATE HoroEngine::DestructionSceneIntegration HoroRenderFrontendTestSupport)
+horo_register_catch_test(HoroDestructionCellTests LABELS "integration;destruction;physics;renderer;headless")
+
 target_sources(HoroTerrainRenderIntegrationTests PRIVATE unit/runtime/renderer/RenderFrontendTerrainGraphTests.cpp)
 target_link_libraries(HoroTerrainRenderIntegrationTests PRIVATE HoroRenderFrontendTestSupport)
 
