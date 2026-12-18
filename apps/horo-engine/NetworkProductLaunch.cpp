@@ -14,6 +14,7 @@
 #include "NetworkProductLaunchOptions.h"
 #include "NetworkProductTransport.h"
 #include "ProductSourceRevision.h"
+#include "cli_host/CliHostInterrupts.h"
 
 #include <exception>
 #if HORO_PRODUCT_HAS_GNS
@@ -725,16 +726,28 @@ namespace Horo::Application::Internal {
             }
         }
 
-        [[nodiscard]] int RunProductFrames(NetworkProductHost &runtime, const ProductLaunch &launch, const ProductWorlds &worlds) {
+        enum class ProductOutcome {
+            Completed,
+            Interrupted,
+            Failed
+        };
+
+        [[nodiscard]] ProductOutcome RunProductFrames(NetworkProductHost &runtime, const ProductLaunch &launch, const ProductWorlds &worlds,
+                                                      const CancellationToken &stop) {
+            if (stop.IsCancellationRequested())
+                return ProductOutcome::Interrupted;
             if (auto started = runtime.Startup(); started.HasError()) {
                 std::cerr << "horo-engine: product startup failed: " << started.ErrorValue().message << '\n';
-                return 3;
+                return ProductOutcome::Failed;
             }
+            std::cout << "network product started\n" << std::flush;
             for (std::uint32_t frame = 0; frame < launch.frames; ++frame) {
+                if (stop.IsCancellationRequested())
+                    return ProductOutcome::Interrupted;
                 auto advanced = runtime.RunFrame();
                 if (advanced.HasError()) {
                     std::cerr << "horo-engine: product frame failed: " << advanced.ErrorValue().message << '\n';
-                    return 3;
+                    return ProductOutcome::Failed;
                 }
             }
             for (std::size_t index = 0; index < worlds.count; ++index) {
@@ -742,19 +755,18 @@ namespace Horo::Application::Internal {
                 if (auto valid = ValidateProductRolePurpose(launch, role); valid.HasError()) {
                     std::cerr << "horo-engine: product world purpose failed (" << valid.ErrorValue().code.Value()
                               << "): " << valid.ErrorValue().message << '\n';
-                    return 3;
+                    return ProductOutcome::Failed;
                 }
             }
             if (launch.decisionReplay) {
                 if (auto replay = PrintDecisionReplay(*launch.decisionReplay, launch.decisionReplayOutput); replay.HasError()) {
                     std::cerr << "horo-engine: AI replay failed (" << replay.ErrorValue().code.Value()
                               << "): " << replay.ErrorValue().message << '\n';
-                    return 3;
+                    return ProductOutcome::Failed;
                 }
             }
             PrintProductAiHealth(runtime, worlds);
-            runtime.Shutdown();
-            return 0;
+            return ProductOutcome::Completed;
         }
 
         /** @brief Cancels and joins actual project workers before native/code owner retirement. */
@@ -798,6 +810,20 @@ namespace Horo::Application::Internal {
                 }
             }
         }
+
+        int FinishProduct(NetworkProductHost &runtime, const ProductLaunch &launch, const ProductWorlds &worlds,
+                          HeadlessProjectSceneResources *resources, const CancellationToken &stop, std::string_view mode) {
+            const auto outcome = RunProductFrames(runtime, launch, worlds, stop);
+            CloseProductPhysicsOwners(runtime, resources);
+            CloseProductModules(launch);
+            if (outcome == ProductOutcome::Failed)
+                return 3;
+            if (outcome == ProductOutcome::Interrupted)
+                std::cout << "network product stopped in mode " << mode << '\n';
+            else
+                std::cout << "network product completed " << launch.frames << " frames in mode " << mode << '\n';
+            return 0;
+        }
     }  // namespace
 
     int RunNetworkProduct(const std::span<char *> arguments, std::shared_ptr<const NetworkProductAdmission> admission,
@@ -816,6 +842,12 @@ namespace Horo::Application::Internal {
         if (nativeSecurity && launch.Value().role == Net::NetworkProjectRole::Standalone) {
             std::cerr << "horo-engine: native security requires an explicit network role\n";
             return 2;
+        }
+        Cli::CliInvocationStopController stop{std::chrono::milliseconds::zero()};
+        NativeCliInterrupts interrupts;
+        if (auto installed = interrupts.Start(stop); installed.HasError()) {
+            std::cerr << "horo-engine: cannot install product interrupt handlers: " << installed.ErrorValue().message << '\n';
+            return 3;
         }
         std::unique_ptr<HeadlessProjectSceneResources> resources;
         auto scene = ResolveProductScene(launch.Value(), resources);
@@ -839,11 +871,6 @@ namespace Horo::Application::Internal {
                       << "): " << runtime.ErrorValue().message << '\n';
             return 3;
         }
-        auto outcome = RunProductFrames(*runtime.Value(), launch.Value(), worlds);
-        CloseProductPhysicsOwners(*runtime.Value(), resources.get());
-        CloseProductModules(launch.Value());
-        if (outcome == 0)
-            std::cout << "network product completed " << launch.Value().frames << " frames in mode " << arguments[0] << '\n';
-        return outcome;
+        return FinishProduct(*runtime.Value(), launch.Value(), worlds, resources.get(), stop.Token(), arguments.front());
     }
 }  // namespace Horo::Application::Internal
