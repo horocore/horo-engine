@@ -1,3 +1,5 @@
+#include "OpenGLVfxMaterialFixture.inl"
+
 /** @brief Real frontend/extraction with injected GL dispatch; these cases do not execute native shaders. */
 namespace {
     /** @brief Restores terminal fake completion before the frontend unwinds, including fatal assertions. */

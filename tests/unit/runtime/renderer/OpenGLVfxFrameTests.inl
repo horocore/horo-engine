@@ -1,3 +1,5 @@
+#include "OpenGLVfxMaterialFixture.inl"
+
 /** @brief Fault-dispatch ownership tests; no real context, shader execution or GPU pixel evidence. */
 namespace {
     struct VfxSlotFixture final {
