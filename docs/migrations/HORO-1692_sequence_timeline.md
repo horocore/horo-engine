@@ -122,11 +122,14 @@ at the exact combined envelope size.
 
 Both processes now report 47 samples. The test visits all 21 parent
 frames forward and backward, then seeks to parent frames 0, 10, 20, 6
-and 0. Each row gives the parent frame, child frame, translation X and
-intensity. The child frame and translation must equal the parent frame
-divided by two and rounded down. Intensity must remain 3. This checks
-both odd-frame holds and exact endpoints. The runtime samples the
-mounted graph while the preview uses the recorded source directly.
+and 0. Each row gives the parent frame, child frame, translation X,
+intensity and selected camera X. The child frame and translation equal the
+parent frame divided by two and rounded down. Intensity remains 3. The
+author sets cuts on child frames 0, 5 and 10. The camera service must
+publish X = 10 on parent frames 0–9, X = 20 on frames 10–19 and X = 10
+on frame 20. Both directions include the final one-frame cut. The runtime
+samples the mounted graph in the runtime camera domain. The preview
+uses the recorded source in the editor preview domain.
 Linux x86-64 GCC 14 Release builds with the GUI enabled and disabled
 each matched all 47 samples on the headless target.
 

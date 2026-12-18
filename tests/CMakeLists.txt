@@ -1628,9 +1628,11 @@ horo_register_catch_test(HoroCinematicModelTests LABELS "unit;cinematic;headless
 
 add_executable(HoroSequenceAuthor integration/cinematic/SequenceAuthor.cpp)
 target_link_libraries(HoroSequenceAuthor PRIVATE HoroEngine::CinematicPackage HoroEngine::CinematicModel
+    HoroEngine::CinematicCameraRuntime
     HoroEngine::EditorSourceDocuments HoroEngine::EditorWorkspaceLayout HoroEngine::PlatformFileStorage)
 add_executable(HoroSequenceReplay integration/cinematic/SequencePlayer.cpp)
-target_link_libraries(HoroSequenceReplay PRIVATE HoroEngine::CinematicPackage HoroEngine::CinematicModel)
+target_link_libraries(HoroSequenceReplay PRIVATE HoroEngine::CinematicPackage HoroEngine::CinematicModel
+    HoroEngine::CinematicCameraRuntime)
 add_dependencies(HoroSequenceReplay HoroSequenceAuthor)
 add_test(NAME HoroSequenceReplay COMMAND "${CMAKE_COMMAND}"
     "-DAUTHOR=$<TARGET_FILE:HoroSequenceAuthor>" "-DPLAYER=$<TARGET_FILE:HoroSequenceReplay>"
