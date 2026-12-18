@@ -1,5 +1,6 @@
 #include "CameraCutNativeTestSupport.h"
 #include "Horo/Runtime/Render/RenderFrontend.h"
+#include "Horo/Runtime/Render/ShaderCompilerPipelineErrors.h"
 #include "Horo/Runtime/Scene/PrimitiveMesh.h"
 #include "OpenGLBackendModule.h"
 #include "editor/renderer/opengl/EditorGuiRendererOpenGL.h"
@@ -8,6 +9,7 @@
 #include "renderer/RenderBackendDrainTestSupport.h"
 
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <array>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -596,6 +598,62 @@ namespace Horo::Render::OpenGLSmokeTests {
         const std::array passes{RenderPassDescriptor{.id = RenderPassId{1}, .kind = RenderPassKind::Graphics, .staticMesh = pass}};
         REQUIRE(viewport.ExecutePreparedFrame(frame, passes).HasValue());
         REQUIRE(frame.Present().HasValue());
+    }
+
+    void RejectViewportReplacements(IShaderHotReloadTarget &target) {
+        const auto live = Tests::CameraCuts::Take(target.CaptureState());
+        REQUIRE(live.backend == ShaderTargetBackend::OpenGL);
+        std::array<ShaderHotReloadProgramView, 3> family{};
+        auto stale = live;
+        ++stale.liveGeneration;
+        const auto obsolete = target.Prepare(family, stale);
+        REQUIRE(obsolete.HasError());
+        CHECK(obsolete.ErrorValue().code.Value() == ShaderCompilerPipelineErrors::InvalidRequest.code.Value());
+        CancellationSource stop;
+        stop.RequestCancellation();
+        const auto cancelled = target.Prepare(family, live, stop.Token());
+        REQUIRE(cancelled.HasError());
+        CHECK(cancelled.ErrorValue().code.Value() == ShaderCompilerPipelineErrors::CancellationRequested.code.Value());
+        CHECK(target.Prepare(family, live).HasError());
+        CHECK(target.Adopt(nullptr, live).HasError());
+        CHECK(Tests::CameraCuts::Take(target.CaptureState()) == live);
+    }
+
+    TEST_CASE("OpenGL keeps the shadowed viewport intact after rejected program replacements",
+              "[integration][renderer][gpu][shadow][hot-reload]") {
+        const auto quality = GENERATE(DirectionalShadowQuality::Low, DirectionalShadowQuality::Medium, DirectionalShadowQuality::High);
+        constexpr EditorViewportExtent extent{128, 128};
+        auto window = CreateNativeViewportWindow(NativeOutputChange::None);
+        HeadlessOpenGLPresentationPort port{*window};
+        auto frontend = CreateViewportFrontend(port);
+        REQUIRE(gladLoadGL(SDL_GL_GetProcAddress) != 0);
+        RecordOpenGLDevice();
+        EditorViewportRendererOpenGL viewport{*frontend};
+        Editor::EditorViewportLightingProfile lighting{.requested = LightPreparationMode::BaselineForwardCpu};
+        REQUIRE(viewport.RequestLightingProfile(lighting, {}).HasValue());
+        REQUIRE(viewport.RequestDirectionalShadowProfile(MakeDirectionalShadowProfile(quality)).HasValue());
+        REQUIRE(viewport.Initialize().HasValue());
+        auto fixture = CreateViewportScene();
+        const auto scene = fixture.View();
+        REQUIRE(frontend->AttachStaticMeshPassExecutor(viewport).HasValue());
+        const auto target = PrepareViewportTarget(viewport, *frontend, scene, extent);
+        const StaticMeshPassDescriptor pass{.target = target, .extent = {extent.width, extent.height}, .scene = ToSceneView(scene)};
+        viewport.RequestExtent(extent);
+        RenderCaptureFrame(viewport, *frontend, pass, 1);
+        const auto before = ReadViewportPixels(viewport.TextureView(), extent.width, extent.height);
+        RejectViewportReplacements(viewport);
+        viewport.RequestExtent(extent);
+        RenderCaptureFrame(viewport, *frontend, pass, 2);
+        CheckResizedCameraPixels(viewport.TextureView(), extent, pass.scene);
+        const auto after = ReadViewportPixels(viewport.TextureView(), extent.width, extent.height);
+        CHECK(std::ranges::equal(before, after));
+        CHECK(glGetError() == GL_NO_ERROR);
+        frontend->DetachStaticMeshPassExecutor(viewport);
+        Horo::Render::Test::RequireDrainedOwner(*frontend);
+        viewport.Shutdown();
+        frontend.reset();
+        window.reset();
+        SDL_Quit();
     }
 
     /** @brief Compares the top-left crop with the bottom-left native texture rows. */
