@@ -6,13 +6,18 @@
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace Horo::Tests {
     /** @brief Parks the dispatcher outside its ingestion lock for deterministic admission and queue capacity checks. */
     class AdmissionSink final : public Telemetry::ISink {
     public:
-        void Export(const Telemetry::Record &record, const Telemetry::InstrumentDescriptor *) override {
+        explicit AdmissionSink(std::shared_ptr<Telemetry::ISink> downstream) : downstream_(std::move(downstream)) {}
+
+        void Export(const Telemetry::Record &record, const Telemetry::InstrumentDescriptor *descriptor) override {
+            if (downstream_)
+                return downstream_->Export(record, descriptor);
             std::lock_guard lock(mutex_);
             records_.push_back(record);
         }
@@ -25,6 +30,9 @@ namespace Horo::Tests {
                 return released_;
             }))
                 pauseExpired_ = true;
+            lock.unlock();
+            if (downstream_)
+                downstream_->Flush();
         }
 
         /** @brief Waits for actual dispatcher entry, not an assumed scheduling delay. */
@@ -49,6 +57,7 @@ namespace Horo::Tests {
         }
 
     private:
+        const std::shared_ptr<Telemetry::ISink> downstream_;
         mutable std::mutex mutex_;
         std::condition_variable changed_;
         bool paused_{};
@@ -60,7 +69,8 @@ namespace Horo::Tests {
     /** @brief Owns the dispatcher pause and releases it even when a REQUIRE unwinds the test. */
     class AdmissionTelemetryFixture final {
     public:
-        AdmissionTelemetryFixture() {
+        explicit AdmissionTelemetryFixture(std::shared_ptr<Telemetry::ISink> downstream = {})
+            : sink_(std::make_shared<AdmissionSink>(std::move(downstream))) {
             static_cast<void>(Telemetry::Runtime::Shutdown());
         }
 
@@ -91,6 +101,6 @@ namespace Horo::Tests {
         }
 
     private:
-        const std::shared_ptr<AdmissionSink> sink_{std::make_shared<AdmissionSink>()};
+        const std::shared_ptr<AdmissionSink> sink_;
     };
 }  // namespace Horo::Tests
