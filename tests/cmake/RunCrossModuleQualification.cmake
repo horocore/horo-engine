@@ -58,7 +58,7 @@ set(suites
     HoroVfxGpuReflectionTests
     HoroVfxApiTests HoroGpuParticleSimulatorTests HoroVfxGpuGraphTests HoroVfxGpuSimulationTests HoroVfxRenderExtractionTests HoroVfxRenderFrontendIntegrationTests # VFX-003/004/004.3
     HoroTerrainResidencyTests HoroTerrainFoliageClusterTests # TRF-002
-    HoroTerrainSculptProducerTests                                   # TRF-006.3
+    HoroTerrainSculptProducerTests HoroTerrainAssetHostTests HoroTerrainWorkspaceTests # TRF-006.3
 )
 set(config_args)
 set(test_args)
