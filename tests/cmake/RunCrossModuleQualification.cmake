@@ -41,7 +41,7 @@ set(suites
     HoroRuntimeSaveCloudRevisionMetadataTests HoroPlatformRequestTests # SAV-006, PLS-005
     HoroRuntimeSaveSessionTests HoroRuntimeSaveRestoreTransactionTests HoroSceneRuntimeSaveHandoffTests # SAV-004
     HoroEditorPlaySavePrefabTests HoroEditorPlaySaveHostTests HoroEditorPlaySaveCaptureTests HoroEditorPlaySaveRetirementTests
-    HoroRuntimeSaveCanonicalCodecTests HoroRuntimeSaveMigrationTests HoroRuntimeSaveArchiveReaderTests HoroSaveCliWorkflowTests
+    HoroRuntimeSavedSceneBootstrapTests HoroRuntimeSaveCanonicalCodecTests HoroRuntimeSaveMigrationTests HoroRuntimeSaveArchiveReaderTests HoroSaveCliWorkflowTests
     HoroRuntimeSaveParticipantRegistryTests HoroRuntimeSaveTestCompositionsTests HoroRuntimeSaveOperationArbiterTests
     HoroRuntimeSaveSlotCommitTransactionTests HoroRuntimeSaveSlotIndexTests HoroRuntimeSaveSlotLifecycleTests
     HoroRuntimeSaveSlotRecoveryTests HoroRuntimeSaveRepositoryTests HoroSaveRepositoryStorageTests
@@ -70,6 +70,19 @@ if(CONFIG)
 endif()
 execute_process(COMMAND "${CMAKE_COMMAND}" --build . ${config_args} --target ${suites}
                 COMMAND_ERROR_IS_FATAL ANY)
+
+# The Save CLI workflow builds the product used by these launch and shutdown cases.
+list(APPEND suites HoroNetworkStandaloneProductLaunch HoroNetworkGameplayPurposeRequiresAuthority
+     HoroNetworkInvalidProductMode HoroNetworkInvalidProductFrames HoroNetworkInvalidProductEndpoint)
+if(UNIX)
+    list(APPEND suites HoroNetworkProductInterrupt)
+endif()
+load_cache("${CMAKE_CURRENT_BINARY_DIR}" READ_WITH_PREFIX configured_ HORO_BUILD_NETWORK_GNS)
+if(configured_HORO_BUILD_NETWORK_GNS)
+    list(APPEND suites HoroNetworkDedicatedProductLaunch HoroNetworkClientProductLaunch HoroNetworkListenProductLaunch)
+else()
+    list(APPEND suites HoroNetworkUnsupportedProductMode)
+endif()
 
 # The external SDK consumer and the audio callback source check have no in-tree executable.
 list(APPEND suites HoroExtensionSdkExternalConsumerTest HoroAudioCallbackLockPolicyTest)
