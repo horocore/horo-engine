@@ -440,22 +440,23 @@ namespace Horo::Runtime {
                 CHECK(host->publications == 1);
                 CHECK(host->publishedOperation == 2);
                 CHECK(host->publishedRoots == 2);
-                return;
             }
-            SECTION("Session replaced before the commit gate") {
-                const auto loaded = fixture.session->Load(fixture.Operation(2, SaveOperationKind::Load), source).Value();
-                ++host->checkpoint.session;
-                fixture.Finish(loaded);
-                REQUIRE(loaded.Operation().Snapshot()->state == SaveOperationState::Failed);
+            SECTION("Failed loads do not announce a new world") {
+                SECTION("Session replaced before the commit gate") {
+                    const auto loaded = fixture.session->Load(fixture.Operation(2, SaveOperationKind::Load), source).Value();
+                    ++host->checkpoint.session;
+                    fixture.Finish(loaded);
+                    REQUIRE(loaded.Operation().Snapshot()->state == SaveOperationState::Failed);
+                }
+                SECTION("Participant preparation failed") {
+                    source->fail = true;
+                    const auto loaded = fixture.session->Load(fixture.Operation(2, SaveOperationKind::Load), source).Value();
+                    fixture.Finish(loaded);
+                    REQUIRE(loaded.Operation().Snapshot()->state == SaveOperationState::Failed);
+                }
+                CHECK(fixture.value->published.empty());
+                CHECK(host->publications == 0);
             }
-            SECTION("Participant preparation failed") {
-                source->fail = true;
-                const auto loaded = fixture.session->Load(fixture.Operation(2, SaveOperationKind::Load), source).Value();
-                fixture.Finish(loaded);
-                REQUIRE(loaded.Operation().Snapshot()->state == SaveOperationState::Failed);
-            }
-            CHECK(fixture.value->published.empty());
-            CHECK(host->publications == 0);
         }
 
         TEST_CASE("Load presentation releases gameplay only after the actual aggregate owner settles", "[save][session][presentation]") {

@@ -290,29 +290,30 @@ namespace Horo::Destruction {
             REQUIRE(migrated.HasValue());
             migration.CheckRestored(migrated.Value(), original.Value().state, motion);
             REQUIRE(prepare().Value().state == migrated.Value().state);
-            return;
         }
-        SECTION("Incomplete mapping") {
-            input.migration->chunks = std::span{migration.rows}.first(2);
+        SECTION("Rejected migrations preserve the original state") {
+            SECTION("Incomplete mapping") {
+                input.migration->chunks = std::span{migration.rows}.first(2);
+            }
+            SECTION("Aliased destination") {
+                migration.rows[1].destination = migration.chunks[0];
+            }
+            SECTION("Wrong seed schema") {
+                ++input.migration->seedVersion;
+            }
+            SECTION("Missing motion") {
+                input.preparedPhysics = nullptr;
+            }
+            SECTION("Wrong Physics epoch") {
+                ++motion.epoch.value;
+            }
+            SECTION("Cancelled staging") {
+                f.source->cancellation.RequestCancellation();
+            }
+            CHECK(prepare().HasError());
+            CHECK(f.source->runtime.Snapshot().content == Content());
+            CHECK(original.Value().state == *f.source->candidate);
         }
-        SECTION("Aliased destination") {
-            migration.rows[1].destination = migration.chunks[0];
-        }
-        SECTION("Wrong seed schema") {
-            ++input.migration->seedVersion;
-        }
-        SECTION("Missing motion") {
-            input.preparedPhysics = nullptr;
-        }
-        SECTION("Wrong Physics epoch") {
-            ++motion.epoch.value;
-        }
-        SECTION("Cancelled staging") {
-            f.source->cancellation.RequestCancellation();
-        }
-        CHECK(prepare().HasError());
-        CHECK(f.source->runtime.Snapshot().content == Content());
-        CHECK(original.Value().state == *f.source->candidate);
     }
 
     TEST_CASE("Destruction Save rechecks narrower adapter limits after broader owner sealing", "[unit][destruction][save]") {
