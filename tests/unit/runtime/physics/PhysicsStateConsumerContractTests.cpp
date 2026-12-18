@@ -1,4 +1,5 @@
 #include "AllocationProbe.h"
+#include "CharacterStateSaveContract.h"
 #include "Horo/Network/PacketBuffer.h"
 #include "PhysicsStateSaveContract.h"
 #include "PhysicsStateWorldTestSupport.h"
@@ -29,6 +30,68 @@ namespace Horo::Physics::StateTest {
         private:
             PhysicsStateSnapshotLease snapshot_;
         };
+
+        Detail::CharacterSaveCut CaptureCut(const Runtime::RuntimeSaveCaptureProvenance &provenance,
+                                            const PhysicsStateSnapshotLease &physics) {
+            Detail::CharacterSaveCut cut;
+            cut.provenance = provenance;
+            cut.physics = physics;
+            cut.expected = {.committedTick = physics->World().completedTick,
+                            .sceneRevision = 2,
+                            .structuralRevision = provenance.sceneRevision,
+                            .worldIdentity = 7,
+                            .originRevision = 1,
+                            .collisionSchema = 1,
+                            .profileRevision = 1,
+                            .physicsCheckpoint = ComputeSha256(physics->Bytes()),
+                            .determinismFingerprint = physics->Compatibility().build};
+            cut.roster.push_back({12, 4, 8, 7});
+            cut.bytes = Take(Character::CharacterStateCodecV1::Encode({cut.expected, {{.binding = cut.roster.front(), .revision = 1}}}));
+            return cut;
+        }
+
+        TEST_CASE("Character Save and Network share bytes paired to one exact native Physics lease",
+                  "[physics][character][save][network]") {
+            WorldFixture fixture;
+            static_cast<void>(fixture.Configure());
+            const auto physics = fixture.Capture();
+            Runtime::CanonicalStateParticipantRegistry registry;
+            auto cut = std::make_shared<Detail::CharacterSaveCut>();
+            const auto descriptor = Detail::CharacterStateSaveDescriptor();
+            REQUIRE(registry.Register(Detail::PhysicsStateSaveDescriptor(), std::make_shared<NativePhysicsCapture>(physics)).HasValue());
+            auto adapter = std::make_shared<Detail::CharacterStateSaveAdapter>([cut] {
+                return cut;
+            });
+            REQUIRE(registry.Register(descriptor, adapter).HasValue());
+            const auto participants = Take(registry.Snapshot());
+            const auto provenance = Runtime::CaptureTestSupport::Provenance(participants);
+            *cut = CaptureCut(provenance, physics);
+            auto builder = Take(Runtime::RuntimeSaveCaptureBuilder::Create(provenance, participants));
+            SECTION("wrong barrier") {
+                ++cut->provenance.sceneIncarnation;
+                CHECK(builder.CaptureParticipants().HasError());
+                return;
+            }
+            SECTION("different paired snapshot") {
+                cut->expected.physicsCheckpoint.bytes.front() ^= 1;
+                CHECK(builder.CaptureParticipants().HasError());
+                return;
+            }
+            SECTION("verified packet") {
+                Check(builder.CaptureParticipants());
+                const auto snapshot = Take(builder.Seal());
+                REQUIRE(snapshot.Records().size() == 2);
+                const auto records = snapshot.Records();
+                auto found = std::ranges::find_if(records, [&](const auto &row) {
+                    return row.Record().record == descriptor.ownedRecords.front();
+                });
+                REQUIRE(found != records.end());
+                auto pool = Take(Network::PacketBufferPool::Create({1, cut->bytes.size(), 256}));
+                auto packet = Take(pool.Acquire(found->Segment(0)));
+                CHECK(std::ranges::equal(packet.Bytes(), cut->bytes));
+                CHECK(Character::CharacterStateCodecV1::Decode(packet.Bytes(), cut->expected, cut->roster).HasValue());
+            }
+        }
 
         TEST_CASE("Actual native Physics rollback lease Save record and Network packet share one exact canonical payload",
                   "[physics][native][state][consumer][save][network]") {

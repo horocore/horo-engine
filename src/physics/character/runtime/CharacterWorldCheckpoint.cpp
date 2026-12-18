@@ -1,5 +1,6 @@
 #include "../../PhysicsWorldInternal.h"
 #include "CharacterWorldInternal.h"
+#include "Horo/Physics/CharacterStateProjection.h"
 #include "Horo/Physics/PhysicsWorld.h"
 
 #include <algorithm>
@@ -228,3 +229,114 @@ namespace Horo::Character::Detail {
         return RestoreResult::Success(std::move(result));
     }
 }  // namespace Horo::Character::Detail
+
+namespace Horo::Character {
+    namespace {
+        using Payload = Result<std::vector<std::byte>>;
+        using Ground = Result<CharacterGroundState>;
+
+        Ground ProjectSupport(const CharacterMovementResult &movement, const CharacterStateSource &source) {
+            if (!source.shape || !source.shape->id || source.shape->shape != movement.groundShape ||
+                source.body.has_value() != movement.groundBody.has_value())
+                return Ground::Failure(MakeError(CharacterErrors::HandleStale));
+            CharacterGroundState ground;
+            ground.binding.shape = source.shape->id;
+            if (source.body) {
+                if (!source.body->id || source.body->body != *movement.groundBody)
+                    return Ground::Failure(MakeError(CharacterErrors::HandleStale));
+                ground.binding.body = source.body->id;
+            }
+            if (movement.groundSubshape)
+                ground.binding.child = movement.groundSubshape->Value();
+            if (movement.groundSurface)
+                ground.binding.surface = movement.groundSurface->surface;
+            ground.normal = movement.groundNormal;
+            ground.distance = movement.groundDistanceMeters;
+            if (const auto &base = movement.platformAttachment)
+                ground.platform = CharacterPlatformState{base->localContactPoint, base->localContactNormal, base->localRoot,
+                                                         base->sampledBodyPose, base->motion};
+            return Ground::Success(std::move(ground));
+        }
+
+        Result<CharacterControllerStateV1> ProjectRow(const Detail::CharacterControllerRecord &record, const CharacterStateSource &source) {
+            using Row = Result<CharacterControllerStateV1>;
+            const auto &pose = record.publication;
+            CharacterControllerStateV1 result{.binding = source.binding,
+                                              .sourceTick = pose.sourceTick,
+                                              .revision = pose.publicationRevision,
+                                              .movementRevision = record.stateRevision,
+                                              .sequence = record.lastSequence,
+                                              .teleportTick = record.lastTeleportTick,
+                                              .rootMotion = record.lastRootMotion,
+                                              .position = pose.position,
+                                              .heading = pose.heading,
+                                              .up = pose.up,
+                                              .stance = record.stance,
+                                              .revalidateGround = pose.groundingRevalidationRequired};
+            if (result.stance == CharacterStance::Custom) {
+                result.customRadius = record.capsule.radiusMeters;
+                result.customHalfHeight = record.capsule.cylindricalHalfHeightMeters;
+            }
+            if (record.locomotion) {
+                const auto &movement = record.locomotion->movement;
+                result.movementSequence = movement.sequence;
+                result.velocity = movement.achievedVelocityMetersPerSecond;
+                result.gravityVelocity = movement.gravityVelocityMetersPerSecond;
+                result.sliding = movement.sliding;
+                result.collisions = movement.collisions;
+                if (movement.grounded) {
+                    auto support = ProjectSupport(movement, source);
+                    if (support.HasError())
+                        return Row::Failure(support.ErrorValue());
+                    result.ground = std::move(support).Value();
+                }
+            }
+            if (!result.ground && (source.body || source.shape))
+                return Row::Failure(MakeError(CharacterErrors::HandleStale));
+            return Row::Success(std::move(result));
+        }
+
+        Payload ProjectRoster(const Detail::CharacterCheckpoint &snapshot, const CharacterCheckpointHeaderV1 &cut,
+                              std::span<const CharacterStateSource> roster, CharacterStateLimits limits) {
+            if (snapshot.published.completedTick != cut.committedTick || snapshot.owner.originGeneration != cut.originRevision ||
+                snapshot.roster.size() != roster.size())
+                return Payload::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
+            CanonicalCharacterStateV1 result{cut, {}};
+            result.controllers.reserve(roster.size());
+            std::vector<std::uint8_t> used(roster.size());
+            for (const auto &source : roster) {
+                const auto found = std::ranges::lower_bound(snapshot.roster, source.controller.slot.index, {}, [](const auto &record) {
+                    return record.publication.controller.slot.index;
+                });
+                if (found == snapshot.roster.end() || found->publication.controller != source.controller)
+                    return Payload::Failure(MakeError(CharacterErrors::HandleStale));
+                const auto index = static_cast<std::size_t>(found - snapshot.roster.begin());
+                if (used[index])
+                    return Payload::Failure(MakeError(CharacterErrors::DescriptorInvalid));
+                used[index] = 1;
+                auto row = ProjectRow(*found, source);
+                if (row.HasError())
+                    return Payload::Failure(row.ErrorValue());
+                result.controllers.push_back(std::move(row).Value());
+            }
+            return CharacterStateCodecV1::Encode(result, limits);
+        }
+    }  // namespace
+
+    /** @copydoc CaptureCharacterState */
+    Payload CaptureCharacterState(CharacterWorld &world, Physics::PhysicsWorld &physics, const CharacterCheckpointHeaderV1 &cut,
+                                  std::span<const CharacterStateSource> roster, CharacterStateLimits limits) {
+        if (roster.size() > limits.controllers)
+            return Payload::Failure(MakeError(CharacterErrors::CapacityExceeded));
+        auto snapshot = Detail::CharacterSceneFixedAccess::CaptureCheckpoint(world, physics);
+        if (snapshot.HasError())
+            return Payload::Failure(snapshot.ErrorValue());
+        if (physics.PublishedTick().completedTick != cut.committedTick)
+            return Payload::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
+        try {
+            return ProjectRoster(*snapshot.Value(), cut, roster, limits);
+        } catch (const std::bad_alloc &) {
+            return Payload::Failure(MakeError(CharacterErrors::CapacityExceeded));
+        }
+    }
+}  // namespace Horo::Character

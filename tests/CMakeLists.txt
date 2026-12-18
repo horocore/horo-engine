@@ -952,6 +952,7 @@ add_executable(HoroPhysicsTests
         support/AllocationProbe.cpp
         unit/runtime/physics/CharacterFoundationQualificationTests.cpp
         unit/runtime/physics/CharacterControllerContractsTests.cpp
+        unit/runtime/physics/CharacterStateTests.cpp
         unit/runtime/physics/CharacterPropertyFuzzTests.cpp
         unit/runtime/physics/CharacterGeometryPropertyTests.cpp
         unit/runtime/physics/CharacterDiagnosticsTests.cpp

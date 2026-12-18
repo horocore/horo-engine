@@ -1097,6 +1097,8 @@ horo_configure_target_header_boundary(HoroPhysics PUBLIC_HEADERS
     Horo/Physics/CharacterCapability.h
     Horo/Physics/CharacterCommandPipeline.h
     Horo/Physics/CharacterControllerContracts.h
+    Horo/Physics/CharacterState.h
+    Horo/Physics/CharacterStateProjection.h
     Horo/Physics/CharacterDiagnostics.h
     Horo/Physics/CharacterDebugSnapshot.h
     Horo/Physics/CharacterMetrics.h
