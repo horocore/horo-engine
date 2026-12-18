@@ -4552,6 +4552,7 @@ add_executable(HoroSceneDocumentTests
         unit/editor/SceneDocumentExtractionTests.cpp
         unit/editor/EditorXrGeometryTests.cpp
         unit/editor/SceneDocumentPrefabTests.cpp
+        unit/editor/SceneDocumentPrefabUnpackTests.cpp
         unit/editor/SceneDocumentPrefabValueTests.cpp
         unit/editor/PrefabSettingsDocumentTests.cpp
         unit/runtime/prefab/PrefabParserPersistenceFuzzTests.cpp

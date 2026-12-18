@@ -175,17 +175,22 @@ TEST_CASE("Headless scene conversion rejects incomplete expansion without publis
     REQUIRE(ConvertSceneSourceToRuntime({objects, placements}, {1}, {2}).HasError());
 }
 
-TEST_CASE("Materialized prefab members retain disabled components and reject unsupported data", "[native][prefab][unpack]") {
+TEST_CASE("Materialized prefab members reject unsupported payloads instead of discarding them", "[native][prefab][unpack]") {
+    ConversionFixture fixture;
+    const auto payload = ComponentPayload("game.project.custom", "{}", 1);
+    const auto resolver = fixture.Resolver("Root", {payload});
+    const std::vector<SceneObjectSnapshot> objects{{.id = {900}, .name = "Containing scene"}};
+    const std::vector<ScenePrefabInstance> placements{fixture.Placement(7)};
+    const auto projection = BuildScenePrefabProjection({objects, placements}, resolver, fixture.limits).Value();
+    REQUIRE(projection.instances.front().IsSynchronized());
+    CHECK(MaterializePrefabMembers(projection.instances.front(), {resolver, fixture.limits}, {901}).HasError());
+}
+
+TEST_CASE("Materialized prefab members retain disabled components and composed placement", "[native][prefab][unpack]") {
     ConversionFixture fixture;
     SceneObjectComponentSet typed;
     typed.camera = Runtime::CameraComponent{.enabled = false};
-    auto payload = ComponentPayload("game.horo.camera", Detail::ComponentsJson(typed).ToJson().at("camera").dump(), 1);
-    bool supported = true;
-    SECTION("disabled camera remains authored") {}
-    SECTION("opaque payload cannot be discarded") {
-        payload = ComponentPayload("game.project.custom", "{}", 1);
-        supported = false;
-    }
+    const auto payload = ComponentPayload("game.horo.camera", Detail::ComponentsJson(typed).ToJson().at("camera").dump(), 1);
     const auto resolver = fixture.Resolver("Root", {payload});
     const std::vector<SceneObjectSnapshot> objects{{.id = {900}, .name = "Containing scene"}};
     const std::vector<ScenePrefabInstance> placements{fixture.Placement(7)};
@@ -193,10 +198,6 @@ TEST_CASE("Materialized prefab members retain disabled components and reject uns
     const auto &entry = projection.instances.front();
     const ScenePrefabResolutionContext context{resolver, fixture.limits};
     const auto members = MaterializePrefabMembers(entry, context, {901});
-    if (!supported) {
-        CHECK(members.HasError());
-        return;
-    }
     REQUIRE(members.HasValue());
     REQUIRE(members.Value().size() == 2);
     CHECK(members.Value()[0].components.camera == typed.camera);
