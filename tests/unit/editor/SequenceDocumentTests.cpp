@@ -1,4 +1,5 @@
 #include "Horo/Editor/SequenceDocument.h"
+#include "Horo/Editor/SequenceTimelineModel.h"
 #include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Editor/WorkspacePanelHost.h"
 #include "Horo/Foundation/Platform.h"
@@ -270,6 +271,38 @@ TEST_CASE("Camera key edits preserve count-only tracks and undo explicit replace
     CHECK(removed.Value()->asset.Data().tracks[2].cuts.empty());
     CHECK(history.Step(removed.Value(), false) == second.Value());
     CHECK(history.Step(second.Value(), false) == first.Value());
+}
+
+TEST_CASE("Camera edits and history follow authored cuts after legacy lanes", "[editor][sequence]") {
+    using namespace Horo::Cinematic;
+    auto data = SequenceDocumentTests::Asset().Data();
+    data.tracks.push_back({{14, 1}, SequenceTrackType::CameraCut, 0, {}, {}});
+    data.tracks.push_back({{15, 1}, SequenceTrackType::CameraCut, 1, {}, {}});
+    data.tracks.back().cuts.push_back({20, 7});
+    const auto asset = SequenceAsset::Create(data);
+    REQUIRE(asset.HasValue());
+    const auto source = std::make_shared<const SequenceDocument>(SequenceDocument{{}, asset.Value(), {}});
+    SequenceTimelineState edit{.playhead = 20};
+    RestoreTimelineSelection(source->asset, edit);
+    CHECK(edit.cameraObject == 7);
+    SequenceHistory history;
+    edit.edit = SequenceEdit::DeleteCamera;
+    const auto removed = history.Apply(source, std::span(&edit, 1));
+    REQUIRE(removed.HasValue());
+    CHECK(removed.Value()->asset.Data().tracks.back().cuts.empty());
+    const auto restored = history.Step(removed.Value(), false);
+    REQUIRE(restored == source);
+    RestoreTimelineSelection(restored->asset, edit);
+    CHECK(edit.cameraObject == 7);
+    CHECK(history.Step(restored, true) == removed.Value());
+    edit.edit = SequenceEdit::SetCamera;
+    edit.cameraObject = 9;
+    const auto added = history.Apply(removed.Value(), std::span(&edit, 1));
+    REQUIRE(added.HasValue());
+    const auto &tracks = added.Value()->asset.Data().tracks;
+    CHECK(tracks[2].keyframeCount == 1);
+    CHECK(tracks[2].cuts.empty());
+    CHECK(tracks[4].cuts == std::vector<SequenceCameraKey>{{20, 9}});
 }
 
 TEST_CASE("Saving during continuous sequence recording preserves the saved undo boundary", "[editor][sequence]") {

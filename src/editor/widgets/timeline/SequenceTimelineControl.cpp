@@ -1,6 +1,7 @@
 #include "Horo/Editor/SequenceTimelineControl.h"
 
 #include "Horo/Editor/EditorUiComponents.h"
+#include "Horo/Editor/SequenceTimelineModel.h"
 
 #include <algorithm>
 #include <array>
@@ -303,9 +304,9 @@ namespace Horo::Editor::Ui {
 
         /** @brief Do not offer destructive edits on metadata-only camera lanes. */
         bool CameraControls(const Cinematic::SequenceAssetData &data, SequenceTimelineState &state, const SequenceTimelineLabels &labels) {
-            const auto lane =
-                std::ranges::find(data.tracks, Cinematic::SequenceTrackType::CameraCut, &Cinematic::SequenceTrackSchema::type);
-            if (lane != data.tracks.end() && lane->cuts.size() != lane->keyframeCount)
+            const auto index = CameraLaneIndex(data.tracks);
+            const auto *lane = index < data.tracks.size() ? &data.tracks[index] : nullptr;
+            if (lane && lane->cuts.size() != lane->keyframeCount)
                 return false;
             bool changed = false;
             if (ImGui::TreeNodeEx("##camera", ImGuiTreeNodeFlags_SpanAvailWidth, "%s",
@@ -320,7 +321,7 @@ namespace Horo::Editor::Ui {
                     state.edit = SequenceEdit::DeleteCamera;
                 ImGui::TreePop();
             }
-            if (lane != data.tracks.end() && !lane->cuts.empty() && ImGui::Checkbox(labels.preview_camera.c_str(), &state.cameraPreview))
+            if (lane && !lane->cuts.empty() && ImGui::Checkbox(labels.preview_camera.c_str(), &state.cameraPreview))
                 state.edit = SequenceEdit::ToggleCamera;
             return changed || state.edit != SequenceEdit::None;
         }

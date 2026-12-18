@@ -1,5 +1,6 @@
 #include "Horo/Cinematic/CinematicErrors.h"
 #include "Horo/Editor/SequenceDocument.h"
+#include "Horo/Editor/SequenceTimelineModel.h"
 
 #include <algorithm>
 #include <utility>
@@ -23,28 +24,28 @@ namespace Horo::Editor {
 
         /** @brief Author one hard cut. Never replace a legacy lane whose positions are unknown. */
         Result<void> ChangeCamera(SequenceAssetData &data, const SequenceTimelineState &edit) {
-            auto lane = std::ranges::find(data.tracks, SequenceTrackType::CameraCut, &SequenceTrackSchema::type);
-            if (lane == data.tracks.end()) {
+            const auto index = CameraLaneIndex(data.tracks);
+            if (index == data.tracks.size()) {
                 if (edit.edit == SequenceEdit::DeleteCamera)
                     return Result<void>::Failure(MakeError(CinematicErrors::SequenceSchemaMalformed));
                 if (const auto added = AddTrack(data, SequenceTrackType::CameraCut); added.HasError())
                     return added;
-                lane = data.tracks.end() - 1;
             }
-            if (lane->cuts.size() != lane->keyframeCount || edit.playhead >= data.durationFrames)
+            auto &lane = data.tracks[index];
+            if (lane.cuts.size() != lane.keyframeCount || edit.playhead >= data.durationFrames)
                 return Result<void>::Failure(MakeError(CinematicErrors::SequenceSchemaMalformed));
-            auto at = std::ranges::lower_bound(lane->cuts, edit.playhead, {}, &SequenceCameraKey::frame);
-            const bool exists = at != lane->cuts.end() && at->frame == edit.playhead;
+            auto at = std::ranges::lower_bound(lane.cuts, edit.playhead, {}, &SequenceCameraKey::frame);
+            const bool exists = at != lane.cuts.end() && at->frame == edit.playhead;
             if (edit.edit == SequenceEdit::DeleteCamera) {
                 if (!exists)
                     return Result<void>::Failure(MakeError(CinematicErrors::SequenceSchemaMalformed));
-                lane->cuts.erase(at);
+                lane.cuts.erase(at);
             } else if (exists) {
                 at->object = edit.cameraObject;
             } else {
-                lane->cuts.insert(at, {edit.playhead, edit.cameraObject});
+                lane.cuts.insert(at, {edit.playhead, edit.cameraObject});
             }
-            lane->keyframeCount = static_cast<std::uint32_t>(lane->cuts.size());
+            lane.keyframeCount = static_cast<std::uint32_t>(lane.cuts.size());
             return Result<void>::Success();
         }
 
