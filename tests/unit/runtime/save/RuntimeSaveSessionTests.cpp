@@ -221,6 +221,10 @@ namespace Horo::Runtime {
                 value->published.reserve(8);
             }
 
+            void BindNetwork(const std::shared_ptr<IRuntimeNetworkSaveHost> &host) {
+                session = RuntimeSaveSession::CreateSharedWorld(host, jobs, *barrier, participants, generation).Value();
+            }
+
             ~Fixture() {
                 session.reset();
                 jobs.Shutdown(ShutdownPolicy::Cancel);
@@ -339,6 +343,119 @@ namespace Horo::Runtime {
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
             REQUIRE(handoff.calls == 1);
+        }
+
+        class NetworkHost final : public IRuntimeNetworkSaveHost {
+        public:
+            explicit NetworkHost(const Value &live) : live_(live) {}
+
+            NetworkSaveCheckpoint Observe(OperationId) const noexcept override {
+                return checkpoint;
+            }
+
+            void PublishResynchronization(OperationId operation) noexcept override {
+                publishedOperation = operation;
+                publishedRoots = live_.published.size();
+                ++publications;
+            }
+
+            NetworkSaveCheckpoint checkpoint{.session = 2,
+                                             .checkpoint = 3,
+                                             .protocol = 4,
+                                             .checkpointProtocol = 4,
+                                             .authority = NetworkSaveAuthority::ServerQuiesced};
+            OperationId publishedOperation{};
+            std::size_t publishedRoots{};
+            unsigned publications{};
+
+        private:
+            const Value &live_;
+        };
+
+        TEST_CASE("Shared world admission rejects clients and mismatched or active peers before staging", "[save][session][network]") {
+            Fixture fixture;
+            auto host = std::make_shared<NetworkHost>(*fixture.value);
+            fixture.BindNetwork(host);
+            const auto source = std::make_shared<Source>(fixture.store, fixture.value);
+            const auto load = [&] {
+                return fixture.session->Load(fixture.Operation(2, SaveOperationKind::Load), source);
+            };
+            SECTION("Missing host cannot fall back to offline world access") {
+                RequireError(RuntimeSaveSession::CreateSharedWorld(nullptr, fixture.jobs, *fixture.barrier, fixture.participants,
+                                                                   fixture.generation),
+                             SaveErrors::CompositionUnsupported);
+            }
+            SECTION("Client has no world capture or restore authority") {
+                host->checkpoint.authority = NetworkSaveAuthority::Client;
+                RequireError(fixture.session->Save(fixture.Operation(1, SaveOperationKind::Save), std::make_shared<Writer>(fixture.store)),
+                             SaveErrors::PolicyCapabilityUnsupported);
+                RequireError(load(), SaveErrors::PolicyCapabilityUnsupported);
+            }
+            SECTION("Checkpoint belongs to another protocol") {
+                ++host->checkpoint.checkpointProtocol;
+                RequireError(load(), SaveErrors::CommandIncompatible);
+            }
+            SECTION("Peers have not paused replication") {
+                host->checkpoint.authority = NetworkSaveAuthority::ServerLive;
+                RequireError(load(), SaveErrors::LifecycleUnavailable);
+            }
+            SECTION("The host disconnected") {
+                host->checkpoint.session = 0;
+                RequireError(load(), SaveErrors::GenerationStale);
+            }
+            SECTION("An external handoff cannot bypass publication") {
+                RequireError(fixture.session->Load(fixture.Operation(2, SaveOperationKind::Load), source, std::make_shared<Handoff>()),
+                             SaveErrors::CompositionUnsupported);
+            }
+            CHECK(source->stagedThread == std::thread::id{});
+            CHECK(fixture.value->captures == 0);
+            CHECK(host->publications == 0);
+        }
+
+        TEST_CASE("Shared world capture rechecks the checkpoint at the owner barrier", "[save][session][network]") {
+            Fixture fixture;
+            auto host = std::make_shared<NetworkHost>(*fixture.value);
+            fixture.BindNetwork(host);
+            const auto saved = fixture.Save();
+            ++host->checkpoint.checkpoint;
+            fixture.Finish(saved);
+            REQUIRE(saved.Operation().Snapshot()->state == SaveOperationState::Failed);
+            CHECK(fixture.value->captures == 0);
+            CHECK(host->publications == 0);
+        }
+
+        TEST_CASE("Shared world replication waits for all restore participants and the original session", "[save][session][network]") {
+            Fixture fixture;
+            auto host = std::make_shared<NetworkHost>(*fixture.value);
+            fixture.BindNetwork(host);
+            const auto saved = fixture.Save();
+            fixture.Finish(saved);
+            REQUIRE(saved.Operation().Snapshot()->state == SaveOperationState::Completed);
+            REQUIRE(fixture.session->Acknowledge().HasValue());
+            auto source = std::make_shared<Source>(fixture.store, fixture.value);
+            SECTION("Fully published state starts one resynchronization") {
+                const auto loaded = fixture.session->Load(fixture.Operation(2, SaveOperationKind::Load), source).Value();
+                fixture.Finish(loaded);
+                REQUIRE(loaded.Operation().Snapshot()->state == SaveOperationState::Completed);
+                CHECK(host->publications == 1);
+                CHECK(host->publishedOperation == 2);
+                CHECK(host->publishedRoots == 2);
+                return;
+            }
+            SECTION("Session replaced before the commit gate") {
+                const auto loaded = fixture.session->Load(fixture.Operation(2, SaveOperationKind::Load), source).Value();
+                ++host->checkpoint.session;
+                fixture.Finish(loaded);
+                REQUIRE(loaded.Operation().Snapshot()->state == SaveOperationState::Failed);
+            }
+            SECTION("Participant preparation failed") {
+                source->fail = true;
+                const auto loaded = fixture.session->Load(fixture.Operation(2, SaveOperationKind::Load), source).Value();
+                fixture.Finish(loaded);
+                REQUIRE(loaded.Operation().Snapshot()->state == SaveOperationState::Failed);
+            }
+            CHECK(fixture.value->published.empty());
+            CHECK(host->publications == 0);
         }
 
         TEST_CASE("Load presentation releases gameplay only after the actual aggregate owner settles", "[save][session][presentation]") {

@@ -9,6 +9,41 @@
 #include <optional>
 
 namespace Horo::Runtime {
+    /** @brief Current host role and replication state for the requested world. */
+    enum class NetworkSaveAuthority : std::uint8_t {
+        Unavailable,
+        Client,
+        ServerLive,
+        ServerQuiesced
+    };
+
+    /** @brief Host-owned evidence for a shared-world operation, never selected by a client or deserialized as authority. */
+    struct NetworkSaveCheckpoint final {
+        std::uint64_t session{};            /**< Current replication incarnation, changed on disconnect or session replacement. */
+        std::uint64_t checkpoint{};         /**< Exact immutable checkpoint pinned by the host for the operation. */
+        std::uint32_t protocol{};           /**< Active negotiated protocol. */
+        std::uint32_t checkpointProtocol{}; /**< Verified protocol required by the selected checkpoint. */
+        NetworkSaveAuthority authority{};   /**< Only quiesced servers may replace a shared world. */
+        [[nodiscard]] constexpr auto operator<=>(const NetworkSaveCheckpoint &) const noexcept = default;
+    };
+
+    /** @brief Network owner bound to a shared-world session. Client-local profiles use independent profile storage.
+     * @details Owner-lane only. Pin the operation's source through completion and keep peers quiescent through
+     * restore publication. On failure discard the staged checkpoint and retain the prior replication incarnation.
+     */
+    class IRuntimeNetworkSaveHost {
+    public:
+        virtual ~IRuntimeNetworkSaveHost() = default;
+        /** @brief Read current host evidence without side effects. @param operation Exact host-issued request.
+         * @return Current checkpoint or empty evidence after revocation. */
+        [[nodiscard]] virtual NetworkSaveCheckpoint Observe(OperationId operation) const noexcept = 0;
+        /** @brief Fence old packets and prediction history after every restored participant has published.
+         * @param operation Exact committed request. @details Transfer preallocated resync state without callbacks or I/O.
+         * Resume traffic only after peers have synchronized to the new baseline.
+         */
+        virtual void PublishResynchronization(OperationId operation) noexcept = 0;
+    };
+
     /** @brief One operation-owned worker adapter; no live runtime or editor document may be borrowed.
      * @details Prepare receives only detached immutable state and must perform every fallible prepublication step.
      * Commit publishes that preparation transactionally after the operation's cancellation gate. Success certifies
@@ -214,7 +249,7 @@ namespace Horo::Runtime {
      */
     class RuntimeSaveSession final {
     public:
-        /** @brief Compose against explicit runtime owners. @param jobs Scheduler outliving this session.
+        /** @brief Compose an offline session against explicit runtime owners. @param jobs Scheduler outliving this session.
          * @param barrier Actual host mutation/epoch authority outliving this session.
          * @param participants Actual pinned current registry snapshot. @param generation Exact active incarnation.
          * @param limits Qualified capture bounds. @param workerLane Explicit CPU or dedicated I/O lane.
@@ -224,6 +259,19 @@ namespace Horo::Runtime {
                                                                                 SaveRuntimeGeneration generation,
                                                                                 RuntimeSaveCaptureLimits limits = {},
                                                                                 JobResource workerLane = JobResource::Cpu);
+        /** @brief Bind shared-world capture and restore to a trusted network owner.
+         * @param network Required owner of peer quiescence and baseline publication.
+         * @param jobs Scheduler outliving this session. @param barrier Host mutation authority.
+         * @param participants Pinned registry. @param generation Exact runtime incarnation.
+         * @param limits Capture bounds. @param workerLane Detached work lane.
+         * @return Bound session or typed composition error. A missing owner never enables offline behavior.
+         */
+        [[nodiscard]] static Result<std::unique_ptr<RuntimeSaveSession>> CreateSharedWorld(std::shared_ptr<IRuntimeNetworkSaveHost> network,
+                                                                                           JobSystem &jobs, SaveCaptureBarrier &barrier,
+                                                                                           SaveParticipantRegistrySnapshot participants,
+                                                                                           SaveRuntimeGeneration generation,
+                                                                                           RuntimeSaveCaptureLimits limits = {},
+                                                                                           JobResource workerLane = JobResource::Cpu);
         /** @brief Retire on the construction thread; detached closures retain their owned leases. */
         ~RuntimeSaveSession();
         RuntimeSaveSession(const RuntimeSaveSession &) = delete;
@@ -319,5 +367,7 @@ namespace Horo::Runtime {
         std::optional<RuntimeSaveCaptureProvenance> capturePreparedFor_;
         bool preparingCapture_{};
         bool retireAfterCapturePreparation_{};
+        std::shared_ptr<IRuntimeNetworkSaveHost> network_;
+        NetworkSaveCheckpoint checkpoint_{};
     };
 }  // namespace Horo::Runtime

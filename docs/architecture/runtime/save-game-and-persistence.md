@@ -1192,6 +1192,23 @@ peer quiescence/relevance and resynchronization policy are explicit prerequisite
 a server restore; old replication messages are fenced by the new runtime/session
 incarnation. Local cosmetic/client state must not overwrite server gameplay state.
 
+Use `RuntimeSaveSession::CreateSharedWorld` for a listen or dedicated server.
+The ordinary `Create` entry point is for offline worlds. The network owner pins
+the selected checkpoint and its verified protocol to the operation ID. The
+session checks authority and protocol before dispatch. It rejects a missing
+owner, a client request, or an external handoff that would bypass the final
+publication check. Client-local profile data stays in profile storage.
+
+For capture, the owner must still report the same checkpoint at the capture
+barrier. For restore, pause peer admission, replication and prediction before
+submitting the request. Keep the peer set frozen until the operation settles.
+A disconnect or authority change invalidates the session token. The final
+check compares the live token and checkpoint immediately before publication.
+Only after all participant roots have transferred does the owner publish its
+prepared resynchronization state. Discard old prediction and packet history
+and synchronize peers to the new baseline before resuming traffic. On rollback,
+retain the previous world and discard the prepared baseline.
+
 ## Archive, Schema And Product Compatibility
 
 The four version axes are independent:
