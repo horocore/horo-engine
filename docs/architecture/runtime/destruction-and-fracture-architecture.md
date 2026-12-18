@@ -662,3 +662,17 @@ encoded by DFR. Failure, cancellation, stale identity and shutdown emit no new o
 publication. The capture builder owns aggregate rollback and detached record lifetime.
 See [the HORO-1990 migration note](../../migrations/HORO-1990_destruction_save_capture.md)
 for source migration, schema1 layout and explicit host composition obligations.
+
+### Detached destruction restore
+
+`PrepareDestructionRestore` decodes against the original artifact, then validates
+the installed artifact before returning a private candidate. Version one accepts
+an exact match or a registered revision pair with a complete, order-preserving
+stable ID mapping and the same seed schema. This preserves mask positions and
+the support cursor. A split, merge or reorder needs a separate migration policy.
+Active IDs and support anchors move together. The prepared Physics checkpoint
+must independently match the participant, record, source incarnation, epoch,
+target and remapped active set. A rejected candidate changes no live state.
+
+The Scene aggregate owns the subsequent activation gate. Successful decoding
+alone grants no authority to replace live bodies or hide the intact mesh.

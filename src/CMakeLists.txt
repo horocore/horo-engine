@@ -1558,6 +1558,7 @@ target_compile_features(HoroDestructionRuntime PUBLIC cxx_std_20)
 target_link_libraries(HoroDestructionRuntime PUBLIC HoroEngine::DestructionApi)
 
 add_library(HoroDestructionSaveIntegration STATIC
+        runtime/destruction/save/DestructionRestore.cpp
         runtime/destruction/save/DestructionSaveCapture.cpp
         runtime/destruction/save/DestructionSaveCodec.cpp
         runtime/destruction/save/DestructionSaveAdapter.cpp)
