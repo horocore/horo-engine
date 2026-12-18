@@ -159,17 +159,17 @@ namespace Horo::Editor::Ui {
         }
 
         bool KeyControls(const Cinematic::SequenceTrackSchema &track, std::uint64_t duration, SequenceTimelineState &state,
-                         const SequenceTimelineLabels &labels) {
+                         const SequenceTimelineLabels &labels, const Theme::Fonts &fonts) {
             CurveField(labels.value);
             bool changed = ImGui::InputFloat("##value", &state.value);
             if (changed && state.recording && !state.compact)
                 state.edit = SequenceEdit::RecordKey;
             changed |= CurveControls(state, labels);
-            if (ImGui::Button(labels.set_key.c_str()))
+            if (WrappedAction(labels.set_key, "set_key", fonts))
                 state.edit = SequenceEdit::SetKey;
-            if (ImGui::Button(labels.move_key.c_str()))
+            if (WrappedAction(labels.move_key, "move_key", fonts))
                 state.edit = SequenceEdit::MoveKey;
-            if (ImGui::Button(labels.delete_key.c_str()))
+            if (WrappedAction(labels.delete_key, "delete_key", fonts))
                 state.edit = SequenceEdit::DeleteKey;
             const auto id = track.id.stableValue;
             const auto toggle = [&](const std::string &label, std::uint64_t &selection) {
@@ -368,7 +368,8 @@ namespace Horo::Editor::Ui {
         }
 
         /** @brief Draws only delivered track types with vertically scrollable, width-constrained labels. */
-        bool DrawTracks(const Cinematic::SequenceAssetData &data, SequenceTimelineState &state, const SequenceTimelineLabels &labels) {
+        bool DrawTracks(const Cinematic::SequenceAssetData &data, SequenceTimelineState &state, const SequenceTimelineLabels &labels,
+                        const Theme::Fonts &fonts) {
             bool changed = false;
             if (const float height = DesignSystem::MetricsFor(Theme::GetActiveTokens(), ComponentSize::Medium).minimumHeight;
                 ImGui::BeginTable("##tracks", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV,
@@ -399,7 +400,7 @@ namespace Horo::Editor::Ui {
                     if (track.id.stableValue == state.selectedTrack &&
                         (track.type == Cinematic::SequenceTrackType::Property || track.binding.object) &&
                         (!track.keys.empty() || track.keyframeCount == 0))
-                        changed |= KeyControls(track, data.durationFrames, state, labels);
+                        changed |= KeyControls(track, data.durationFrames, state, labels, fonts);
                     ImGui::PopID();
                 }
                 ImGui::EndTable();
@@ -451,6 +452,6 @@ namespace Horo::Editor::Ui {
             ImGui::TextWrapped("%s", labels.unavailable.c_str());
         if (data.tracks.empty())
             ImGui::TextWrapped("%s", labels.empty.c_str());
-        return DrawTracks(data, state, labels) || changed;
+        return DrawTracks(data, state, labels, fonts) || changed;
     }
 }  // namespace Horo::Editor::Ui
