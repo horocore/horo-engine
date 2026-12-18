@@ -77,6 +77,7 @@ namespace Horo::Editor {
 
         /** @brief Mark the current state durable. @param current Saved lease with its fresh revision. */
         void MarkSaved(const Snapshot &current) noexcept {
+            EndRecording();
             if (!history_.empty())
                 history_[cursor_] = current;
             saved_ = cursor_;

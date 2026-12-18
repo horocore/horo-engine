@@ -272,6 +272,28 @@ TEST_CASE("Camera key edits preserve count-only tracks and undo explicit replace
     CHECK(history.Step(second.Value(), false) == first.Value());
 }
 
+TEST_CASE("Saving during continuous sequence recording preserves the saved undo boundary", "[editor][sequence]") {
+    using namespace Horo::Cinematic;
+    SequenceHistory history;
+    const auto source = std::make_shared<const SequenceDocument>(SequenceDocument{{}, SequenceDocumentTests::Asset(), {}});
+    SequenceTimelineState state{.playhead = 3, .recording = true};
+    std::array samples{SequenceHistory::Sample{{7, SequenceChannel::TranslationX}, 2}};
+    const auto first = history.Record(source, state, samples);
+    REQUIRE(first.HasValue());
+    auto saved = std::make_shared<const SequenceDocument>(*first.Value());
+    history.MarkSaved(saved);
+    state.playhead = 6;
+    samples.front().value = 11;
+    const auto next = history.Record(saved, state, samples);
+    REQUIRE(next.HasValue());
+    REQUIRE(history.Dirty());
+    const auto restored = history.Step(next.Value(), false);
+    REQUIRE(restored == saved);
+    CHECK_FALSE(history.Dirty());
+    CHECK(history.Step(restored, true) == next.Value());
+    CHECK(history.Dirty());
+}
+
 TEST_CASE("Bound scene channels remain distinct across reload and failed record batches", "[editor][sequence]") {
     using namespace Horo::Cinematic;
     SequenceHistory history;
