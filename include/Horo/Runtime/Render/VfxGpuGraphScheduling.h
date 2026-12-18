@@ -10,6 +10,12 @@
 namespace Horo::Render {
     struct GpuVfxRenderBatch;
 
+    /** @brief Host-selected limits frozen at frame start, shared across all views and graph builders. */
+    struct VfxGpuSortBudget final {
+        std::uint32_t keys{};         /**< Zero disables sorted GPU draws. */
+        bool requireIsolatedTiming{}; /**< Reject inline sorting when the profile requires a dedicated GPU timestamp interval. */
+    };
+
     /** @brief One immutable emitter contribution; all allowances are the remaining GLOBAL scene budget.
      * @details The preparation receipt is the only simulation handle. It retains no live world pointer or native API object.
      * New work is dispatched once for this builder/frame; repeated views depend on that same compute pass.
@@ -75,7 +81,9 @@ namespace Horo::Render {
     /** @brief Stable offending effect and emitter identities with the exact denied view reservation. */
     struct VfxGpuSortBudgetEvidence final {
         VfxGpuSimulationIdentity identity;
-        std::uint32_t requiredKeys{}, remainingKeys{};
+        std::uint32_t requiredKeys{}, remainingKeys{}; /**< Requested keys and the remaining per-view allowance. */
+        std::uint64_t frameNumber{};
+        std::uint32_t remainingFrameKeys{}; /**< Shared allowance before the failed admission. */
     };
 
     /** @brief Allocation-free expected scheduling failure; owned error projection belongs outside measured frame work. */

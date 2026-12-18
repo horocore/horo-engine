@@ -1029,14 +1029,30 @@ variant or fails admission. Reducing the count preserves the sort requirement,
 even when the variant omits the flag. A separately cooked substitute declares
 its own capabilities.
 
-For each view, pass the remaining GPU key budget in
-`VfxGpuGraphRequest::remainingSortKeys`. Its default of zero admits additive
-and compute-only work. For a successful contribution, subtract
-`VfxGpuGraphSchedule::sortKeys` from the view budget. A sorted draw charges
-the reserved particle capacity, including inactive slots. An overrun returns
+Pass the aggregate GPU key ceiling to `RenderFrontend::BeginFrame` as
+`VfxGpuSortBudget`. For example, the desktop baseline in
+[ADR 125](../adr/125-vfx-transparency-sorting-and-pass-placement.md) allows
+262,144 keys across **all** views. This ceiling is independent of the
+16-slot limit of a single direct draw. The frontend debits the frame only
+after a complete graph append. Two views sharing a compute producer pay once
+each for sorting. Moving the frame scope or switching builders preserves
+the balance. A failed append leaves it unchanged.
+
+For each view, also supply `VfxGpuGraphRequest::remainingSortKeys` and
+subtract the returned `VfxGpuGraphSchedule::sortKeys` from that view's
+allowance after success. Both ceilings default to zero. Additive and
+compute-only work need no sort allowance. A sorted draw charges the entire
+reserved capacity including inactive slots. An overrun returns
 `VfxSortBudgetExceeded` before graph mutation. `SortBudgetEvidence()` retains
-the scene, activation, emitter, buffer, requested keys and available keys.
-The host can retry that pending step with a valid budget or suppress the draw.
+the frame number, scene, activation, emitter, buffer, requested keys and both
+remaining allowances. The host can retry a denied request with an eligible
+view budget or suppress the draw while advancing simulation.
+
+When a profile requires native timing for the isolated sort interval, set
+`VfxGpuSortBudget::requireIsolatedTiming`. The current direct vertex path
+returns `UnsupportedWorkload` for sorted draws under that policy. It has no
+separate sort pass. CPU scheduling time and whole-draw timestamps cannot
+establish GPU sort duration.
 
 ## Reproducible checks
 

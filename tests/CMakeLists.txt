@@ -5010,7 +5010,8 @@ horo_register_catch_test(HoroUiRenderIntegrationTests LABELS "native;renderer;ru
 
 add_executable(HoroVfxRenderFrontendIntegrationTests
     support/AllocationProbe.cpp
-    unit/runtime/renderer/VfxGpuFrontendTests.cpp)
+    unit/runtime/renderer/VfxGpuFrontendTests.cpp
+    unit/runtime/renderer/VfxGpuInventoryTests.cpp)
 target_include_directories(HoroVfxRenderFrontendIntegrationTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(HoroVfxRenderFrontendIntegrationTests PRIVATE
     HoroRenderFrontendResourceAccessInternal HoroEngine::RenderNull HoroEngine::VfxApi)

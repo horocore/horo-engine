@@ -722,10 +722,11 @@ namespace Horo::Render {
         /**
          * @brief Begins one staged frame owned by a move-only recovery scope.
          * @param descriptor Host frame identity and output extent.
+         * @param gpuSortBudget Aggregate GPU sort allowance shared by every view of this frame.
          * @return Frame scope, the original typed backend failure, or a translated
          * backend exception. Destroying the frontend first safely invalidates the scope.
          */
-        [[nodiscard]] Result<RenderFrameScope> BeginFrame(const FrameDescriptor &descriptor);
+        [[nodiscard]] Result<RenderFrameScope> BeginFrame(const FrameDescriptor &descriptor, VfxGpuSortBudget gpuSortBudget = {});
 
         /** @brief Polls exact output readiness on the owner outside an active frame.
          * @param extent Current coalesced framebuffer size. @return Ready, pending value, or original typed failure.
@@ -1248,6 +1249,7 @@ namespace Horo::Render {
         RenderGraphInspectionFeed inspectionFeed_;
         std::uint64_t inspectionRevision_{};
         RenderFrameScope *activeFrameScope_{nullptr};
+        VfxGpuSortBudget remainingGpuSortBudget_{};
         IStaticMeshPassExecutor *staticMeshPassExecutor_{nullptr};
         std::vector<TargetRecord> targets_{{}};
         std::vector<BufferRecord> buffers_{{}};

@@ -250,6 +250,20 @@ namespace Horo::Render {
                     .sortKeys = descriptor.sortedTransparency ? descriptor.layout.capacity : 0U};
         }
 
+        /** @brief The direct vertex kernel sorts inline. A whole draw timestamp cannot isolate sorting cost. */
+        std::optional<VfxGpuGraphSchedulingOutcome> SortRejection(const VfxGpuAppendPlan &plan, std::uint32_t keys,
+                                                                  VfxGpuSortBudget remaining, std::uint64_t frame) noexcept {
+            if (keys == 0)
+                return std::nullopt;
+            if (keys > remaining.keys || keys > plan.request.remainingSortKeys)
+                return VfxGpuGraphSchedulingOutcome::SortFailure(
+                    {plan.record.descriptor.identity, keys, plan.request.remainingSortKeys, frame, remaining.keys});
+            if (remaining.requireIsolatedTiming)
+                return VfxGpuGraphSchedulingOutcome::Failure(RenderGraphExecutionErrors::UnsupportedWorkload,
+                                                             "Inline GPU particle sorting has no isolated timestamp interval.");
+            return std::nullopt;
+        }
+
         bool FitsBudget(const VfxGpuGraphRequest &request, const AppendBudget budget) noexcept {
             return request.remainingDrawCalls >= budget.draws && request.remainingPasses >= budget.passes &&
                    request.remainingUsages >= budget.usages;
@@ -409,9 +423,8 @@ namespace Horo::Render {
     VfxGpuGraphSchedulingOutcome RenderFrontend::AppendVfxGpuPlan(RenderGraphBuilder &builder, Detail::VfxGpuAppendPlan &plan,
                                                                   const std::uint64_t frame) {
         const auto budget = RequiredBudget(plan);
-        if (budget.sortKeys > plan.request.remainingSortKeys)
-            return VfxGpuGraphSchedulingOutcome::SortFailure(
-                {plan.record.descriptor.identity, budget.sortKeys, plan.request.remainingSortKeys});
+        if (auto rejection = SortRejection(plan, budget.sortKeys, remainingGpuSortBudget_, frame))
+            return std::move(*rejection);
         if (!FitsBudget(plan.request, budget))
             return VfxGpuGraphSchedulingOutcome::Failure(RenderGraphExecutionErrors::VfxDrawBudgetExceeded);
         const auto rollback = [&builder, passes = builder.passes_.size(), resources = builder.resources_.size(),
@@ -440,6 +453,7 @@ namespace Horo::Render {
         if (plan.record.acceptedPoint.IsValid())
             plan.schedule.requiredWaits[plan.schedule.requiredWaitCount++] = plan.record.acceptedPoint;
         Detail::CommitVfxGpuPlan(plan, builder.Owner(), frame);
+        remainingGpuSortBudget_.keys -= budget.sortKeys;
         static_cast<void>(transaction.release());
         return VfxGpuGraphSchedulingOutcome::Success(std::move(plan.schedule));
     }

@@ -561,7 +561,7 @@ namespace Horo::Render {
     }
 
     /** @copydoc RenderFrontend::BeginFrame */
-    Result<RenderFrameScope> RenderFrontend::BeginFrame(const FrameDescriptor &descriptor) {
+    Result<RenderFrameScope> RenderFrontend::BeginFrame(const FrameDescriptor &descriptor, VfxGpuSortBudget gpuSortBudget) {
         if (auto admission = RequireOpenOwner(); admission.HasError())
             return Result<RenderFrameScope>::Failure(std::move(admission).ErrorValue());
         if (activeFrameScope_ != nullptr) {
@@ -591,6 +591,7 @@ namespace Horo::Render {
                     MakeFrontendError(FrontendErrors::InvalidFrameToken, "Renderer backend returned an invalid frame token."));
             }
             submissionAllocator_->BeginFrame();
+            remainingGpuSortBudget_ = gpuSortBudget;
             return Result<RenderFrameScope>::Success(RenderFrameScope{*this, *backend_, frame, descriptor.frameNumber});
         } catch (...) {  // NOSONAR(cpp:S2738)
             backend_->AbortActiveFrame();
