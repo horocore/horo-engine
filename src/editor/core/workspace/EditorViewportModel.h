@@ -42,7 +42,7 @@ namespace Horo::Editor {
         ViewportRevision revision;
         EditorViewportCamera camera;
         std::vector<SceneObjectTransformPreview> transformPreviews;
-        std::optional<SceneObjectLightPreview> lightPreview;
+        std::optional<SceneLightPreviewSet> lightPreview;
     };
 
     /** @brief Owns and validates editor-session camera/navigation state. */
@@ -105,6 +105,8 @@ namespace Horo::Editor {
          * @return Success, or a typed validation error without changing preview state.
          */
         [[nodiscard]] Result<void> SetLightPreview(const SceneObjectLightPreview &preview);
+        /** @brief Validate and publish the complete light overlay with one revision change. */
+        [[nodiscard]] Result<void> SetLightPreviews(const SceneLightPreviewSet &previews);
 
         /**
          * @brief Clears the active transient Light-component override.

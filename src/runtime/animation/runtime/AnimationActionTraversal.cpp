@@ -253,7 +253,19 @@ namespace Horo::Animation::Detail {
          * explicit boundary pose. */
         GraphInstanceOutcome Active(GraphInstanceState &state, const std::uint32_t slotIndex, std::int64_t &remaining,
                                     const GraphEvaluationInput &input) {
-            const auto &slot = state.actions.candidateSlots[slotIndex];
+            auto &slot = state.actions.candidateSlots[slotIndex];
+            auto &record = state.actions.candidateRecords[slot.active];
+            if (record.timelineOffset && record.observation.phase == GraphActionPhase::Playing) {
+                const auto &region = state.actions.definitions[record.action].sections[slot.section].region;
+                slot.directionPending = false;
+                slot.sampleTime = {region.begin.ticks + record.timelineOffset->ticks};
+                slot.weight = 1.0F;
+                record.observation.sampleTime = slot.sampleTime;
+                record.observation.weight = slot.weight;
+                state.candidate.players[ActionPlayer(state, slotIndex)].cursor = {*record.timelineOffset, false};
+                remaining = 0;
+                return HoldNotifies(state, slotIndex, input.rate);
+            }
             if (const auto direction = Direction(state, slotIndex, input.rate); direction.HasError())
                 return direction;
             if (state.actions.candidateRecords[slot.active].observation.phase == GraphActionPhase::BlendingOut) {

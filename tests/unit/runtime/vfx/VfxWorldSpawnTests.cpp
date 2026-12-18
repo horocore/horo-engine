@@ -47,6 +47,8 @@ namespace Horo::Vfx {
             auto recipe = SpawnRecipe();
             auto data = recipe.particles->Data();
             data.renderMode = ParticleRenderMode::Mesh;
+            if (blend == Render::MaterialAlphaMode::Translucent)
+                data.sortMode = ParticleSortMode::ByDistance;
             recipe.particles = std::make_shared<const ParticleSystemDescriptor>(Tests::ParticleDescriptor(data));
             recipe.materialBlend = blend;
             recipe.mesh = {.owner = {1}, .slot = 37, .generation = 1};
@@ -415,6 +417,7 @@ namespace Horo::Vfx {
     TEST_CASE("World mesh spawns preserve captured topology material and blend without hot allocations", "[unit][vfx][spawn-world]") {
         const auto mode = GENERATE(std::pair{Render::MaterialAlphaMode::Opaque, Render::VfxParticlePass::Opaque},
                                    std::pair{Render::MaterialAlphaMode::Masked, Render::VfxParticlePass::Masked},
+                                   std::pair{Render::MaterialAlphaMode::Translucent, Render::VfxParticlePass::Translucent},
                                    std::pair{Render::MaterialAlphaMode::Additive, Render::VfxParticlePass::Additive});
         auto recipe = MeshSpawnRecipe(mode.first);
         const auto mesh = recipe.mesh;
@@ -555,5 +558,69 @@ namespace Horo::Vfx {
         CHECK(frame.snapshot.Instances()[0].position == Math::Vec3{10, 20, 30});
         CHECK(frame.snapshot.Instances()[0].size == Math::Vec2{4, 6});
         CHECK(frame.report.reservedDrawCalls == 1);
+    }
+}  // namespace Horo::Vfx
+
+namespace Horo::Vfx {
+    TEST_CASE("Spawned trails retain the prepared material and compact only connected samples", "[unit][vfx][spawn-world]") {
+        auto recipe = SpawnRecipe();
+        auto data = recipe.particles->Data();
+        data.shape = ParticleEmitterShape::Box;
+        data.renderMode = ParticleRenderMode::Ribbon;
+        data.sortMode = ParticleSortMode::ByDistance;
+        recipe.particles = std::make_shared<const ParticleSystemDescriptor>(Tests::ParticleDescriptor(data));
+        recipe.materialBlend = Render::MaterialAlphaMode::Translucent;
+        recipe.atlasColumns = 4;
+        recipe.atlasRows = 2;
+        recipe.softDepthRange = 0.25F;
+        const bool discontinuity = GENERATE(false, true);
+        recipe.ribbonBreakDistance = discontinuity ? 0.0001F : 10.0F;
+        auto extraction = SpawnExtraction();
+        extraction.materialTier = GENERATE(ParticleCookTier::Compact, ParticleCookTier::Standard, ParticleCookTier::Large);
+        auto world = SpawnWorld(std::span{&recipe, 1}, SpawnBudget(), extraction);
+        REQUIRE(Enqueue(*world, SpawnCommand()).status == VfxSpawnStatus::Accepted);
+        REQUIRE(world->UpdateSpawns(1, 0.125F).live == 1);
+        REQUIRE(world->UpdateSpawns(2, 0.25F).live == 1);
+        Horo::Tests::AllocationProbe::Measurement measured;
+        VfxExtractionOutcome frame;
+        {
+            Horo::Tests::AllocationProbe::ScopedMeasurement probe;
+            frame = world->Extract(1, {}, 1);
+            measured = probe.Snapshot();
+        }
+        CHECK(measured.requests == 0);
+        REQUIRE(frame.report.status == VfxExtractionStatus::Complete);
+        CHECK(frame.report.admittedInstances == (discontinuity ? 0 : 1));
+        CHECK(frame.report.reservedDrawCalls == frame.report.admittedInstances);
+        if (discontinuity) {
+            CHECK(frame.snapshot.Batches().empty());
+            CHECK(frame.snapshot.Instances().empty());
+            return;
+        }
+        REQUIRE(frame.snapshot.Batches().size() == 1);
+        CHECK(frame.snapshot.Batches()[0].topology == Render::VfxPrimitiveTopology::RibbonStrip);
+        REQUIRE(frame.snapshot.Instances().size() == 1);
+        const auto &segment = frame.snapshot.Instances().front();
+        CHECK(Math::Length(segment.ribbonAxis) > 0);
+        CHECK(segment.atlasColumns == 4);
+        CHECK(segment.atlasRows == 2);
+        CHECK(segment.softDepthRange == (extraction.materialTier == ParticleCookTier::Compact ? 0.0F : 0.25F));
+        CHECK(segment.lifetimeFraction > 0);
+        CHECK(segment.lifetimeFraction < 1);
+    }
+
+    TEST_CASE("Spawn recipes reject material features outside their draw contract", "[unit][vfx][spawn-world]") {
+        auto recipe = SpawnRecipe();
+        SECTION("atlas without cells") {
+            recipe.atlasColumns = 0;
+        }
+        SECTION("depth fade without translucency") {
+            recipe.softDepthRange = 0.1F;
+        }
+        SECTION("mesh cannot borrow its geometry column for UV animation") {
+            recipe = MeshSpawnRecipe(Render::MaterialAlphaMode::Masked);
+            recipe.atlasRows = 2;
+        }
+        CHECK(VfxWorld::PrepareSpawns(SpawnScope(), std::span{&recipe, 1}, SpawnBudget(), SpawnExtraction()).HasError());
     }
 }  // namespace Horo::Vfx

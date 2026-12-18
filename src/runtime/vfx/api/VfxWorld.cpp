@@ -1,5 +1,6 @@
 #include "Horo/Vfx/VfxWorld.h"
 
+#include "VfxParticleVisual.h"
 #include "VfxWorldCoordinates.h"
 #include "VfxWorldSpawnInternal.h"
 
@@ -19,6 +20,8 @@ namespace Horo::Vfx {
         bool ValidBinding(const VfxEmitterPreparation &binding, VfxIdentityScope scene) noexcept {
             using enum Render::VfxParticlePass;
             const bool solid = binding.blend == Opaque || binding.blend == Masked;
+            if (!Detail::ValidVisual(binding, binding.topology, binding.blend == Translucent))
+                return false;
             return binding.effect.IsValid() && binding.effect.scope == scene && binding.emitter.IsValid() &&
                    binding.emitter.scope == scene && binding.particles.buffer.IsValid() && binding.particles.buffer.scope == scene &&
                    binding.material.IsValid() && binding.blend < Count && binding.topology < Render::VfxPrimitiveTopology::Count &&
@@ -70,7 +73,7 @@ namespace Horo::Vfx {
 
     /** @copydoc VfxRenderExtractor::Prepare */
     Result<VfxRenderExtractor> VfxRenderExtractor::Prepare(const VfxExtractionBudget budget, std::uint32_t gpuBatchCapacity) {
-        if (!ValidExtractionBounds(budget, gpuBatchCapacity))
+        if (budget.materialTier >= ParticleCookTier::Count || !ValidExtractionBounds(budget, gpuBatchCapacity))
             return Result<VfxRenderExtractor>::Failure(MakeError(VfxErrors::LimitExceeded));
         if (const auto bytes =
                 static_cast<std::uint64_t>(budget.frameSlots) *
@@ -129,7 +132,8 @@ namespace Horo::Vfx {
             auto buffer = CpuParticleBuffer::Create(binding.particles);
             if (buffer.HasError())
                 return Result<void>::Failure(buffer.ErrorValue());
-            emitters_.emplace_back(binding, std::move(buffer).Value(), false);
+            auto &emitter = emitters_.emplace_back(binding, std::move(buffer).Value(), false);
+            emitter.binding.softDepthRange = extractor_.budget_.ResolveSoftDepthRange(binding.softDepthRange);
         }
         return Result<void>::Success();
     }
@@ -237,8 +241,12 @@ namespace Horo::Vfx {
             if (particles.TryHandleAt(particle, identity) != CpuParticleReadStatus::Complete) {
                 return false;
             }
+            float lifetime{};
+            if (!Detail::SampleLifetime(binding, source, particle, lifetime))
+                return false;
             data.instances_.emplace_back(identity.particle.Value(), relative, Math::Vec2{source.sizeX[particle], source.sizeY[particle]},
-                                         source.rotation[particle], source.packedColor[particle]);
+                                         source.rotation[particle], source.packedColor[particle], Math::Vec3{}, binding.atlasColumns,
+                                         binding.atlasRows, lifetime, binding.softDepthRange);
         }
         return true;
     }
@@ -266,11 +274,18 @@ namespace Horo::Vfx {
             report.status = VfxExtractionStatus::InvalidParticleData;
             return false;
         }
+        auto emitted = count;
+        if (binding.topology == Render::VfxPrimitiveTopology::RibbonStrip) {
+            emitted = Detail::BuildRibbon(std::span(data.instances_).subspan(first), binding.ribbonBreakDistance);
+            data.instances_.resize(first + emitted);
+            if (!emitted)
+                return true;
+        }
         data.batches_.emplace_back(BatchId(binding), binding.material, binding.mesh, binding.blend, binding.topology,
-                                   binding.deferredCompatible, binding.shadowCaster, first, count);
+                                   binding.deferredCompatible, binding.shadowCaster, first, emitted);
         ++report.admittedBatches;
-        report.admittedInstances += count;
-        report.reservedDrawCalls += draws;
+        report.admittedInstances += emitted;
+        report.reservedDrawCalls += DrawCost(binding, emitted);
         return true;
     }
 

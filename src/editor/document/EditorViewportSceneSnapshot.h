@@ -90,7 +90,7 @@ namespace Horo::Editor {
         std::vector<EditorViewportTransformOverride> stagedTransformOverrides;
         std::vector<Math::Mat4> stagedInstanceWorlds;
         std::array<EditorViewportLightStaging, 2> stagedLights;
-        std::optional<SceneObjectLightPreview> lightOverride;
+        std::optional<SceneLightPreviewSet> lightOverride;
 
         /** @brief Projects the current viewport draw data.
          * @return Immutable borrow valid until this snapshot changes or is destroyed.

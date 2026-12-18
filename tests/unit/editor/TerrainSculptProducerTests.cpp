@@ -119,6 +119,29 @@ TEST_CASE("Terrain sculpt preflight rejects invalid and overbudget commands with
     REQUIRE_FALSE(document.IsDirty());
 }
 
+TEST_CASE("Terrain sculpt rejects invalid source identities and nonfinite retained corners", "[terrain][sculpt]") {
+    auto source = Source();
+    const auto document = Document(source);
+    auto fence = document.Fence();
+    SECTION("Matching empty dataset") {
+        source.dataset = fence.dataset = {};
+    }
+    SECTION("Missing source asset") {
+        source.sourceAsset = {};
+    }
+    SECTION("Matching empty revision") {
+        source.revision = fence.expectedRevision = {};
+    }
+    SECTION("Matching empty capability") {
+        source.capability = fence.capabilityRevision = {};
+    }
+    SECTION("Corner copied to history outside the circular falloff") {
+        source.heightsMeters[2 * source.width + 2] = std::numeric_limits<float>::quiet_NaN();
+    }
+    const std::array stamps{TerrainSculptStamp{4, 4}};
+    CHECK(ProduceTerrainSculpt(source, fence, TerrainEditOperationId::Create(1).Value(), {}, stamps).HasError());
+}
+
 TEST_CASE("Terrain picking uses the cooked nonplanar triangle diagonal", "[terrain][picking]") {
     auto source = Source(2, 2);
     source.heightsMeters = {0, 0, 0, 8};

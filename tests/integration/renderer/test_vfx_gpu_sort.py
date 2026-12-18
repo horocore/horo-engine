@@ -1,0 +1,173 @@
+"""Optional Vulkan probe for the production billboard vertex function.
+
+Run via RunVfxShaderProbes.cmake with pytest and the Python vulkan package.
+A compute wrapper captures vertex colors without a swapchain or rasterizer.
+"""
+
+import os
+import struct
+from contextlib import ExitStack
+from pathlib import Path
+
+import pytest
+from vfx_vk_support import (
+    BUFFER_BYTES,
+    STORAGE,
+    UNIFORM,
+    create_buffers,
+    make_device,
+    vk,
+)
+
+
+def read_probe(name):
+    directory = os.environ.get("HORO_VFX_PROBE_DIR")
+    if not directory:
+        pytest.skip("Compile the vertex probes with RunVfxShaderProbes.cmake")
+    return (Path(directory) / (name + ".spv")).read_bytes()
+
+
+def create_pipeline(cleanup, device, bindings, code):
+    layout = vk.vkCreateDescriptorSetLayout(device, vk.VkDescriptorSetLayoutCreateInfo(pBindings=bindings), None)
+    cleanup.callback(vk.vkDestroyDescriptorSetLayout, device, layout, None)
+    pl = vk.vkCreatePipelineLayout(device, vk.VkPipelineLayoutCreateInfo(pSetLayouts=[layout]), None)
+    cleanup.callback(vk.vkDestroyPipelineLayout, device, pl, None)
+    module = vk.vkCreateShaderModule(device, vk.VkShaderModuleCreateInfo(codeSize=len(code), pCode=code), None)
+    cleanup.callback(vk.vkDestroyShaderModule, device, module, None)
+    stage = vk.VkPipelineShaderStageCreateInfo(stage=vk.VK_SHADER_STAGE_COMPUTE_BIT, module=module, pName="Check")
+    pipeline = vk.vkCreateComputePipelines(
+        device, 0, 1, [vk.VkComputePipelineCreateInfo(stage=stage, layout=pl)], None
+    )[0]
+    cleanup.callback(vk.vkDestroyPipeline, device, pipeline, None)
+    return layout, pl, pipeline
+
+
+def bind_buffers(cleanup, device, layout, buffers, kinds):
+    pool = vk.vkCreateDescriptorPool(
+        device,
+        vk.VkDescriptorPoolCreateInfo(
+            maxSets=1,
+            pPoolSizes=[
+                vk.VkDescriptorPoolSize(type=STORAGE, descriptorCount=2),
+                vk.VkDescriptorPoolSize(type=UNIFORM, descriptorCount=2),
+            ],
+        ),
+        None,
+    )
+    cleanup.callback(vk.vkDestroyDescriptorPool, device, pool, None)
+    ds = vk.vkAllocateDescriptorSets(
+        device,
+        vk.VkDescriptorSetAllocateInfo(descriptorPool=pool, pSetLayouts=[layout]),
+    )[0]
+    for index, buffer in enumerate(buffers):
+        info = vk.VkDescriptorBufferInfo(buffer=buffer, offset=0, range=BUFFER_BYTES)
+        write = vk.VkWriteDescriptorSet(dstSet=ds, dstBinding=index, descriptorType=kinds[index], pBufferInfo=[info])
+        vk.vkUpdateDescriptorSets(device, 1, [write], 0, None)
+    return ds
+
+
+def record_dispatch(cleanup, device, family, pl, pipeline, ds):
+    cp = vk.vkCreateCommandPool(device, vk.VkCommandPoolCreateInfo(queueFamilyIndex=family), None)
+    cleanup.callback(vk.vkDestroyCommandPool, device, cp, None)
+    cb = vk.vkAllocateCommandBuffers(device, vk.VkCommandBufferAllocateInfo(commandPool=cp, commandBufferCount=1))[0]
+    vk.vkBeginCommandBuffer(cb, vk.VkCommandBufferBeginInfo())
+    vk.vkCmdBindPipeline(cb, vk.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline)
+    vk.vkCmdBindDescriptorSets(cb, vk.VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, [ds], 0, None)
+    vk.vkCmdDispatch(cb, 1, 1, 1)
+    vk.vkEndCommandBuffer(cb)
+    return cb
+
+
+def run_probe(code, kinds, verify):
+    with ExitStack() as cleanup:
+        gpu, device, family = make_device(cleanup)
+        queue = vk.vkGetDeviceQueue(device, family, 0)
+        bindings, buffers, memory = create_buffers(cleanup, gpu, device, kinds)
+        layout, pl, pipeline = create_pipeline(cleanup, device, bindings, code)
+        ds = bind_buffers(cleanup, device, layout, buffers, kinds)
+        cb = record_dispatch(cleanup, device, family, pl, pipeline, ds)
+        verify(queue, cb, memory)
+
+
+def test_view_local_sort():
+    code = read_probe("vfx_gpu_draw")
+    run_probe(code, (STORAGE, UNIFORM, STORAGE), compare_orders)
+
+
+def test_flipbook_and_color():
+    code = read_probe("vfx_instanced")
+    run_probe(code, (UNIFORM, UNIFORM, STORAGE), compare_atlas)
+
+
+def compare_atlas(queue, cb, memory):
+    struct.pack_into("4f", memory[1], 0, 1, 0.5, 0.25, 0.5)
+    for i in range(8):
+        struct.pack_into(
+            "16f",
+            memory[0],
+            64 * i,
+            2,
+            0,
+            0,
+            0,
+            0,
+            4,
+            0,
+            0,
+            0.25,
+            0.5,
+            (i % 4) / 4,
+            (i // 4) / 2,
+            3,
+            4,
+            5,
+            1,
+        )
+        struct.pack_into("4f", memory[0], 8192 + 16 * i, 0.5, 1, 1, i / 8)
+    vk.vkQueueSubmit(queue, 1, [vk.VkSubmitInfo(pCommandBuffers=[cb])], 0)
+    vk.vkQueueWaitIdle(queue)
+    for i in range(8):
+        values = struct.unpack_from("12f", memory[2], 48 * i)
+        assert values[:2] == ((i % 4 + 0.5) / 4, (i // 4 + 0.5) / 2)
+        assert values[4:8] == (4, 6, 5, 1)
+        assert values[8:] == (0.5, 0.5, 0.25, i / 16)
+
+
+def compare_orders(queue, cb, memory):
+    # Slot 3 is retired. Duplicate depths must retain the seed identity order.
+    for mapped in memory:
+        mapped[:] = bytes(BUFFER_BYTES)
+    depths = [3, 9, -3, 3, 7, 5, 8, 2, 2, 9, 6, 5, 5, 4, 0, 3]
+    for i, z in enumerate(depths):
+        struct.pack_into("f", memory[0], 4 * (2 * 16 + i), z)
+        struct.pack_into("I", memory[0], 4 * (12 * 16 + i), (i + 1) << 24)
+        struct.pack_into("I", memory[0], 4 * (16 * 16 + i), int(i != 3))
+    for count in range(1, 17):
+        for sign in [-1, 1, 0]:
+            struct.pack_into(
+                "12f4I",
+                memory[1],
+                64,
+                sign or 1,
+                0,
+                0,
+                32,
+                0,
+                1,
+                0,
+                32,
+                0,
+                0,
+                0,
+                int(sign != 0),
+                count,
+                16,
+                17,
+                1,
+            )
+            vk.vkQueueSubmit(queue, 1, [vk.VkSubmitInfo(pCommandBuffers=[cb])], 0)
+            vk.vkQueueWaitIdle(queue)
+            result = list(struct.unpack_from(f"{count}I", memory[2]))
+            order = sorted(range(count), key=lambda i: (i == 3, sign * depths[i])) if sign else range(count)
+            expected = [0 if i == 3 else i + 1 for i in order]
+            assert result == expected, (count, sign, result, expected)

@@ -26,6 +26,7 @@
 #include "editor/screens/workspace/gameplay/PlayWorkspaceInspection.h"
 #include "editor/screens/workspace/panels/viewport/visualizers/light/ViewportLightPresentation.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/sequence/SequenceSceneRecording.h"
 #include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 
 #include <algorithm>
@@ -242,6 +243,7 @@ namespace Horo::Editor {
         if (!WaitForXrPreviewRetirement())
             return;
         InvalidateAgentSceneSelection();
+        StopSequenceRecording(*m_viewModel);
         StopCameraCutPreview();
         LOG_INFO("editor.play_session", "Beginning play session for '%s'...", m_viewModel->projectRoot.c_str());
         if (m_gameplayRegistry == nullptr)

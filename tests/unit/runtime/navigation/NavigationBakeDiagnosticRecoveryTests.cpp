@@ -76,6 +76,23 @@ namespace Horo::Application {
             }
         };
 
+        /** @brief Keep the dispatcher outside its nonblocking queue while seeding a required recovery checkpoint. */
+        struct CheckpointWriter final {
+            std::shared_ptr<PausedDiagnosticSink> sink;
+            TelemetryOwner telemetry;
+            ResumeDispatcher resume;
+
+            explicit CheckpointWriter(const std::shared_ptr<NavigationBakeDiagnostics> &journal)
+                : sink(std::make_shared<PausedDiagnosticSink>(journal)), telemetry(sink), resume(*sink) {
+                sink->Pause();
+            }
+
+            void Flush() {
+                sink->Resume();
+                REQUIRE(Telemetry::Runtime::Flush());
+            }
+        };
+
         /** @brief Private source adapter failure normalized by its owning adapter. */
         class AdapterFailure final : public std::logic_error {
         public:
@@ -163,7 +180,7 @@ namespace Horo::Application {
         const auto scope = NavigationBakeScopeId::ForScene(Asset("2").Bytes()).Value();
         {
             auto journal = NavigationBakeDiagnostics::Create(DiagnosticConfig(directory)).Value();
-            TelemetryOwner telemetry{journal};
+            CheckpointWriter writer{journal};
             IncrementalBakeFixture fixture;
             auto tile = fixture.Tiles().front().key;
             tile.scope = scope;
@@ -172,6 +189,7 @@ namespace Horo::Application {
                                      .stage = "tile-build",
                                      .message = "Scoped tile failure",
                                      .tile = tile}));
+            writer.Flush();
         }
         const auto recovered = NavigationBakeDiagnostics::Create(DiagnosticConfig(directory)).Value()->Snapshot();
         REQUIRE(recovered.records.size() == 1);
@@ -379,7 +397,7 @@ namespace Horo::Application {
             auto journal = NavigationBakeDiagnostics::Create(config).Value();
             IncrementalBakeFixture fixture;
             {
-                TelemetryOwner telemetry(journal);
+                CheckpointWriter writer{journal};
                 REQUIRE(journal->Record({.operation = 1,
                                          .event = NavigationBakeDiagnosticEvent::TileFailed,
                                          .stage = "tile_build",
@@ -387,7 +405,7 @@ namespace Horo::Application {
                                          .tile = fixture.Tiles().front().key,
                                          .source = Source(fixture),
                                          .progress = 0.5F}));
-                REQUIRE(Telemetry::Runtime::Flush());
+                writer.Flush();
             }
             const auto stored = config.history->Snapshot();
             REQUIRE(stored.size() == 1);

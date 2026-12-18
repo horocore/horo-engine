@@ -10,7 +10,8 @@
 #include "Horo/VirtualTexture/PageStore.h"
 #include "Horo/VirtualTexture/TextureReference.h"
 
-#include <atomic>
+#include <memory>
+#include <mutex>
 #include <optional>
 
 namespace Horo {
@@ -36,12 +37,16 @@ namespace Horo::VirtualTexture {
 
         /** @brief Includes the original ownership identity even after its last page lease expires. */
         [[nodiscard]] bool operator==(const PageGenerationId &other) const noexcept {
-            return asset_ == other.asset_ && manifest_ == other.manifest_ && !owner_.owner_before(other.owner_) &&
-                   !other.owner_.owner_before(owner_);
+            return asset_ == other.asset_ && manifest_ == other.manifest_ && SharesOwner(other.owner_);
         }
 
     private:
         friend class PageProvider;
+
+        /** @brief Compares ownership without acquiring another generation lease. */
+        template <typename Owner> [[nodiscard]] bool SharesOwner(const Owner &other) const noexcept {
+            return !owner_.owner_before(other) && !other.owner_before(owner_);
+        }
 
         PageGenerationId(Assets::AssetId asset, Sha256Digest manifest, const std::shared_ptr<const void> &owner) noexcept
             : asset_(asset), manifest_(manifest), owner_(owner) {}
@@ -244,6 +249,9 @@ namespace Horo::VirtualTexture {
         static Result<std::shared_ptr<PageProvider>> Admit(PageGenerationLease generation, PageProviderLimits limits,
                                                            const CancellationToken &cancellation, const Assets::IAssetProvider *compare);
         explicit PageProvider(std::shared_ptr<State> state) noexcept;
-        std::atomic<std::shared_ptr<State>> state_;
+        /** @brief Pins the active generation without holding the provider lock during reads. */
+        [[nodiscard]] std::shared_ptr<State> AcquireState() const noexcept;
+        mutable std::mutex stateMutex_;
+        std::shared_ptr<State> state_;
     };
 }  // namespace Horo::VirtualTexture

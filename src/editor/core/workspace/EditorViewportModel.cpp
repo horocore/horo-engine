@@ -303,7 +303,17 @@ namespace Horo::Editor {
 
     /** @copydoc EditorViewportModel::SetLightPreview */
     Result<void> EditorViewportModel::SetLightPreview(const SceneObjectLightPreview &preview) {
-        if (!preview.object.IsValid() || !IsValidLightComponent(preview.light)) {
+        return SetLightPreviews(SceneLightPreviewSet{preview});
+    }
+
+    /** @copydoc EditorViewportModel::SetLightPreviews */
+    Result<void> EditorViewportModel::SetLightPreviews(const SceneLightPreviewSet &preview) {
+        const auto values = preview.Values();
+        const auto invalid = [](const SceneObjectLightPreview &item) {
+            return !item.object.IsValid() || !IsValidLightComponent(item.light);
+        };
+        if (values.empty() || std::ranges::adjacent_find(values, {}, &SceneObjectLightPreview::object) != values.end() ||
+            std::ranges::any_of(values, invalid)) {
             return Result<void>::Failure(
                 MakeViewportError(ViewportModelErrors::InvalidLightPreview, "Viewport light preview must be valid."));
         }

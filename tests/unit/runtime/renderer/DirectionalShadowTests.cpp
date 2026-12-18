@@ -223,3 +223,32 @@ TEST_CASE("Directional shadow boundary rejects unknown clip depth ranges", "[ren
     Scene scene;
     CHECK(BuildDirectionalShadowFrame(scene.View(), 1.5F, static_cast<Math::ClipDepthRange>(255), {}).HasError());
 }
+
+TEST_CASE("Directional cache checks the entire cascade family before accepting even a cache hit", "[renderer][shadow]") {
+    Scene scene;
+    auto frame = scene.Frame();
+    const auto cache = CommitDirectionalShadowRender(frame, 7, {});
+    REQUIRE(cache.HasValue());
+
+    SECTION("Incomplete family") {
+        --frame.cascadeCount;
+    }
+    SECTION("Incorrect atlas allocation") {
+        ++frame.atlasWidth;
+    }
+    SECTION("Overlapping guarded tiles") {
+        frame.cascades[1].viewport = frame.cascades[0].viewport;
+    }
+    SECTION("Sampling another tile") {
+        frame.cascades[1].atlasScaleBias = frame.cascades[0].atlasScaleBias;
+    }
+    SECTION("Gap between receiver intervals") {
+        frame.cascades[1].splitNear += 0.01F;
+    }
+    SECTION("Unbounded far plane") {
+        frame.cascades.back().splitFar = std::numeric_limits<float>::infinity();
+    }
+    CHECK_FALSE(frame.IsValid(scene.View()));
+    CHECK(CommitDirectionalShadowRender(frame, 7, cache.Value()).HasError());
+    CHECK(CommitDirectionalShadowRender(frame, 8, {}).HasError());
+}

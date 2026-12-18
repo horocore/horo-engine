@@ -1,8 +1,11 @@
 add_library(HoroCinematicSequenceAsset STATIC
         runtime/cinematic/model/CinematicErrors.cpp
         runtime/cinematic/model/CinematicIdentity.cpp
+        runtime/cinematic/model/CurveSampling.cpp
         runtime/cinematic/model/SequenceAsset.cpp
+        runtime/cinematic/model/SequenceAssetWriter.cpp
         runtime/cinematic/model/SequenceAssetCook.cpp
+        runtime/cinematic/model/CompositeClipPlan.cpp
 )
 add_library(HoroEngine::CinematicSequenceAsset ALIAS HoroCinematicSequenceAsset)
 target_compile_features(HoroCinematicSequenceAsset PUBLIC cxx_std_20)

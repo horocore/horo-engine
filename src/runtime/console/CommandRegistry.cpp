@@ -2,6 +2,7 @@
 
 #include "ConsoleParse.h"
 #include "ConsoleText.h"
+#include "Horo/Foundation/FiniteDecimal.h"
 #include "Horo/Foundation/Utf8.h"
 
 #include <algorithm>
@@ -192,10 +193,8 @@ namespace Horo::Debug {
                     break;
                 }
                 case DebugArgumentType::Float: {
-                    double value{};
-                    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-                    if (error == std::errc{} && end == text.data() + text.size() && std::isfinite(value) && InRange(argument, value))
-                        return Result<ArgumentValue>::Success(value);
+                    if (const auto value = ParseFiniteDecimal<double>(text); value && InRange(argument, *value))
+                        return Result<ArgumentValue>::Success(*value);
                     break;
                 }
                 case DebugArgumentType::EntityId: {

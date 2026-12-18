@@ -4670,11 +4670,11 @@ namespace Horo::Editor {
                 LOG_ERROR("editor.runtime", "Runtime host creation failed: %s", createdRuntime.ErrorValue().message.c_str());
                 return std::nullopt;
             }
-#if defined(HORO_HAS_OPENXR_VULKAN_HOST)
             const auto &xrComposition = p.presentation.composition;
+#if defined(HORO_HAS_OPENXR_VULKAN_HOST)
             XrInputOwnerScope xrInputOwner{xrComposition.xrPlay.get()};
 #endif
-            SimulatorInputOwnerScope simulatorInputOwner{p.presentation.composition.simulator.get()};
+            SimulatorInputOwnerScope simulatorInputOwner{xrComposition.simulator.get()};
             auto preparedUi = PrepareEditorUi(p, createdRuntime.Value()->DispatchSource());
             if (!preparedUi)
                 return std::nullopt;

@@ -68,6 +68,27 @@ namespace Horo::Cinematic {
         SequenceTrackApplyFunction apply{};
     };
 
+    /** @brief Adapts a source property curve to ordinary sample, blend and apply stages.
+     * @note Retain the immutable asset, target and binding at stable addresses while using its descriptor.
+     * One player tick represents one source frame. */
+    class SequencePropertyBinding final {
+    public:
+        /** @brief Validate a property lane once at activation. Metadata-only tracks cannot drive a target. */
+        [[nodiscard]] static Result<SequencePropertyBinding> Create(const SequenceTrackSchema &track, void *target,
+                                                                    SequenceTrackApplyFunction apply);
+        /** @brief Borrow this binding for a frame plan. */
+        [[nodiscard]] SequenceFrameTrackDescriptor Descriptor() & noexcept;
+
+    private:
+        SequencePropertyBinding(TrackId track, ScalarCurveView curve, void *target, SequenceTrackApplyFunction apply) noexcept
+            : track_(track), curve_(curve), target_(target), apply_(apply) {}
+
+        TrackId track_;
+        ScalarCurveView curve_;
+        void *target_;
+        SequenceTrackApplyFunction apply_;
+    };
+
     /** @brief Immutable cooked event key used for directed interval crossing. */
     struct SequenceFrameEventKey final {
         TrackId track;

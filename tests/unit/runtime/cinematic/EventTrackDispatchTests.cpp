@@ -1,4 +1,5 @@
 #include "EventTrackTestSupport.h"
+#include "Horo/Cinematic/CompositeClipPlan.h"
 
 namespace Horo::Cinematic {
     using namespace EventTestSupport;
@@ -440,5 +441,110 @@ namespace Horo::Cinematic {
             REQUIRE(dispatcher.Drain(4).Value() == 1);
             CHECK(probe->calls == 1);
         }
+    }
+}  // namespace Horo::Cinematic
+
+namespace Horo::Cinematic {
+    namespace {
+        CompositeClipPlan NestedMediaPlan() {
+            const auto root = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000001").Value();
+            const auto child = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000002").Value();
+            const auto audio = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000003").Value();
+            const auto animation = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000004").Value();
+            SequenceAssetData parent{CurrentSequenceSchemaVersion, root, {1, 1}, "Intro", 11, {24, 1}};
+            parent.tracks = {{Track, SequenceTrackType::Event, 4, {}},
+                             {{20, 1},
+                              SequenceTrackType::SubSequence,
+                              1,
+                              {{child, SequenceReferenceKind::SubSequence}},
+                              {},
+                              {{0, 11, 21, {1, 1}, true}}}};
+            SequenceAssetData nested{CurrentSequenceSchemaVersion, child, {2, 1}, "Take", 21, {48, 1}};
+            nested.tracks =
+                {{{21, 1},
+                  SequenceTrackType::Audio,
+                  1,
+                  {{audio, SequenceReferenceKind::AudioClip}},
+                  {},
+                  {{0, 21, 21, {1, 1}, false, SequenceAudioKey{5, 0.75F, 1.0F, true}}}},
+                 {{22, 1}, SequenceTrackType::Animation, 1, {{animation, SequenceReferenceKind::AnimationClip}}, {}, {{0, 21, 21}}}};
+            const std::array media{SequenceResolvedReference{audio, SequenceReferenceKind::AudioClip,
+                                                             SequenceReferenceAvailability::Available},
+                                   SequenceResolvedReference{animation, SequenceReferenceKind::AnimationClip,
+                                                             SequenceReferenceAvailability::Available}};
+            const auto source = SequenceAsset::Create(std::move(parent));
+            const auto take = SequenceAsset::Create(std::move(nested));
+            REQUIRE(source.HasValue());
+            REQUIRE(take.HasValue());
+            auto plan = CompositeClipPlan::Create(source.Value(), SequenceCookTier::Standard, std::array{take.Value()}, media);
+            REQUIRE(plan.HasValue());
+            return std::move(plan).Value();
+        }
+
+        struct CompositeObservation {
+            std::array<CompositeClipSlot, 3> slots;
+            std::array<std::uint64_t, 2> keys;
+            bool operator==(const CompositeObservation &) const = default;
+        };
+
+        CompositeObservation ReplayComposite(const CompositeClipPlan &media, bool reverse) {
+            auto dispatcher = Dispatcher();
+            auto probe = std::make_shared<HandlerProbe>();
+            Register(dispatcher, probe);
+            std::array sources{Authored(Key), Authored({12, 1}), Authored({13, 1}), Authored({14, 1})};
+            sources[1].time = 4;
+            sources[2].time = 6;
+            sources[3].time = 8;
+            const auto descriptor = Descriptor();
+            const auto cooked = CookScriptEvents(sources, std::span{&descriptor, 1}, ExportSnapshot(), EventRuntimeContext::Headless);
+            REQUIRE(cooked.HasValue());
+            const std::array events{SequenceFrameEventKey{Track, Key, sources[0].time, true},
+                                    SequenceFrameEventKey{Track, {12, 1}, sources[1].time, true},
+                                    SequenceFrameEventKey{Track, {13, 1}, sources[2].time, true},
+                                    SequenceFrameEventKey{Track, {14, 1}, sources[3].time, true}};
+            const auto evaluation = SequenceFrameEvaluationPlan::Create(10, SequenceLoopMode::Once, 4, {}, events, {});
+            REQUIRE(evaluation.HasValue());
+            const SequencePlayerSnapshot snapshot{.handle = {Session, {1, 1}},
+                                                  .state = SequencePlaybackState::Playing,
+                                                  .position = reverse ? 10 : 0,
+                                                  .duration = 10,
+                                                  .rate = {reverse ? -1 : 1, 1},
+                                                  .controlRevision = 2};
+            REQUIRE(dispatcher.Activate(snapshot.handle, cooked.Value(), evaluation.Value(), 0).HasValue());
+            auto initial = MakeSequenceFrameCursor(snapshot, SequenceCursorResetPolicy::SuppressCurrentBoundary);
+            REQUIRE(initial.HasValue());
+            auto cursor = std::move(initial).Value();
+            std::array<SequenceFrameEventOccurrence, 4> occurrences;
+            REQUIRE(dispatcher.BeginTick(1).HasValue());
+            auto result = evaluation.Value().Evaluate(snapshot, 5, cursor, {{}, occurrences, {}},
+                                                      {BorrowedCallbackContext{&dispatcher}, CinematicEventDispatcher::StageHook});
+            REQUIRE(result.HasValue());
+            REQUIRE(result.Value().position == 5);
+            CompositeObservation observation{};
+            REQUIRE(media.Sample(result.Value().position, observation.slots).HasValue());
+            CHECK(probe->calls == 0);
+            REQUIRE(dispatcher.CommitTick().HasValue());
+            REQUIRE(dispatcher.Drain(4).Value() == 2);
+            observation.keys = {probe->deliveredKeys[0], probe->deliveredKeys[1]};
+            return observation;
+        }
+    }  // namespace
+
+    TEST_CASE("Committed events and nested media share the evaluated position across repeated traversals",
+              "[cinematic][event][composite]") {
+        const auto plan = NestedMediaPlan();
+        const auto forward = ReplayComposite(plan, false);
+        const auto backward = ReplayComposite(plan, true);
+        CHECK(forward == ReplayComposite(plan, false));
+        CHECK(backward == ReplayComposite(plan, true));
+        CHECK(forward.keys == std::array<std::uint64_t, 2>{11, 12});
+        CHECK(backward.keys == std::array<std::uint64_t, 2>{14, 13});
+        CHECK(forward.slots == backward.slots);
+        for (const auto &slot : forward.slots) {
+            REQUIRE(slot.sample);
+            CHECK(slot.sample->frame == 10);
+        }
+        CHECK(forward.slots[1].sample->audio == SequenceAudioKey{5, 0.75F, 1.0F, true});
+        CHECK(forward.slots[2].sample->reference.kind == SequenceReferenceKind::AnimationClip);
     }
 }  // namespace Horo::Cinematic

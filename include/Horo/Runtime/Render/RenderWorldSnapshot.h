@@ -52,6 +52,10 @@ namespace Horo::Render {
         Math::Vec2 size{};
         float rotation{};
         std::uint32_t packedColor{};
+        Math::Vec3 ribbonAxis{};                     /**< End minus start for a trail segment. Zero for mesh and billboard draws. */
+        std::uint16_t atlasColumns{1}, atlasRows{1}; /**< Planar atlas variant only. One cell selects the original material. */
+        float lifetimeFraction{};
+        float softDepthRange{}; /**< Fade distance in normalized device depth units. Zero disables fading. */
     };
 
     /** @brief Contiguous complete-emitter slice, validated before snapshot publication. */

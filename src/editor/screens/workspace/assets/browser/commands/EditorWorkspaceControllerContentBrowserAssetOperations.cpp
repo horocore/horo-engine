@@ -7,6 +7,8 @@
 #include "Horo/Editor/BlackboardSchemaDocument.h"
 #include "Horo/Editor/CollisionProjectSettingsSession.h"
 #include "Horo/Editor/ProjectMutation.h"
+#include "Horo/Editor/SequenceDocument.h"
+#include "Horo/Editor/SourceFileOpenService.h"
 #include "Horo/Foundation/Paths.h"
 #include "editor/menu/EditorMenuPlatform.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
@@ -17,6 +19,7 @@
 #include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/assets/browser/EditorWorkspaceControllerContentBrowserInternal.h"
 #include "editor/screens/workspace/prefab/assets/PrefabAssetMutation.h"
+#include "editor/screens/workspace/sequence/SequenceAssetPublication.h"
 
 namespace Horo::Editor {
 
@@ -89,11 +92,11 @@ namespace Horo::Editor {
         };
     }
 
-    /** @copydoc EditorWorkspaceController::PrepareInitialAiAssetDestination */
-    std::optional<std::filesystem::path> EditorWorkspaceController::PrepareInitialAiAssetDestination(std::string_view directoryPath,
-                                                                                                     std::string_view name,
-                                                                                                     std::string_view extension,
-                                                                                                     std::size_t maximumNameBytes) {
+    /** @copydoc EditorWorkspaceController::PrepareAuthoredAssetDestination */
+    std::optional<std::filesystem::path> EditorWorkspaceController::PrepareAuthoredAssetDestination(std::string_view directoryPath,
+                                                                                                    std::string_view name,
+                                                                                                    std::string_view extension,
+                                                                                                    std::size_t maximumNameBytes) {
         const auto directory = NormalizeAbsolute(WorkspaceNativePath(directoryPath));
         const auto root = ProjectLayout::AssetRoot(ProjectRoot());
         if (name.size() > maximumNameBytes || !IsPortableEntryName(name) || !IsContentBrowserDirectoryTargetAllowed(root, directory)) {
@@ -108,6 +111,33 @@ namespace Horo::Editor {
         return directory / WorkspaceNativePath(filename);
     }
 
+    /** @copydoc EditorWorkspaceController::CreateSequenceAsset */
+    void EditorWorkspaceController::CreateSequenceAsset(std::string_view directory, std::string_view name) {
+        using namespace Cinematic;
+        auto &error = m_viewModel->contentBrowserOperationError;
+        if (!m_mutableAssetRegistry || !m_mutations || !m_durableFiles) {
+            error = "workspace.content_browser.operation.unavailable";
+            return;
+        }
+        const auto destination =
+            PrepareAuthoredAssetDestination(directory, name, SequenceDocumentExtension, SequenceSchemaHardLimits::NameBytes);
+        if (!destination)
+            return;
+        constexpr std::string_view failed = "workspace.sequence.create_failed";
+        error = failed;
+        const auto asset = GenerateRandomAssetId(m_mutableAssetRegistry->Snapshot());
+        const auto batch = PrepareSequencePublication(ProjectRoot(), *destination, asset,
+                                                      {.name = std::string(name), .durationFrames = 240, .frameRate = {24, 1}});
+        if (batch.HasError())
+            return;
+        Application::ProjectAssetImportCommitter writer{*m_mutations, *m_durableFiles, m_mutableAssetRegistry};
+        const auto written = writer.CommitAuthored(batch.Value());
+        if (FinishAuthoredAssetPublication(writer.LastReceipt(), written, failed)) {
+            error.clear();
+            OpenSourceFile({.path = *destination, .origin = SourceOpenOrigin::Command, .mode = SourceOpenMode::EmbeddedOnly});
+        }
+    }
+
     /** @copydoc EditorWorkspaceController::CreateContentBrowserEnvironmentQuery */
     void EditorWorkspaceController::CreateContentBrowserEnvironmentQuery(const EnvironmentQueryCreationRequest &request) {
         auto &error = m_viewModel->contentBrowserOperationError;
@@ -116,8 +146,8 @@ namespace Horo::Editor {
             error = "workspace.environment_query.descriptors_unavailable";
             return;
         }
-        const auto destination = PrepareInitialAiAssetDestination(request.directory, request.name, AI::EnvironmentQuerySourceExtension,
-                                                                  AI::EnvironmentQuerySchemaLimits::DisplayNameBytes);
+        const auto destination = PrepareAuthoredAssetDestination(request.directory, request.name, AI::EnvironmentQuerySourceExtension,
+                                                                 AI::EnvironmentQuerySchemaLimits::DisplayNameBytes);
         if (destination)
             PublishInitialEnvironmentQuery(*destination, request, GenerateRandomAssetId(m_mutableAssetRegistry->Snapshot()));
     }
@@ -130,8 +160,8 @@ namespace Horo::Editor {
             error = "workspace.content_browser.operation.unavailable";
             return;
         }
-        const auto destination = PrepareInitialAiAssetDestination(request.directory, request.name, AI::BlackboardSchemaSourceExtension,
-                                                                  AI::BlackboardSchemaAuthoringRow::MaximumLabelBytes);
+        const auto destination = PrepareAuthoredAssetDestination(request.directory, request.name, AI::BlackboardSchemaSourceExtension,
+                                                                 AI::BlackboardSchemaAuthoringRow::MaximumLabelBytes);
         if (destination)
             PublishInitialBlackboard(*destination, request, GenerateRandomAssetId(m_mutableAssetRegistry->Snapshot()));
     }
@@ -144,8 +174,8 @@ namespace Horo::Editor {
             error = "workspace.content_browser.operation.unavailable";
             return;
         }
-        const auto destination = PrepareInitialAiAssetDestination(request.directory, request.name, ".horo_sm",
-                                                                  AI::BlackboardSchemaAuthoringRow::MaximumLabelBytes);
+        const auto destination = PrepareAuthoredAssetDestination(request.directory, request.name, ".horo_sm",
+                                                                 AI::BlackboardSchemaAuthoringRow::MaximumLabelBytes);
         if (destination)
             PublishInitialStateMachine(*destination, request, GenerateRandomAssetId(m_mutableAssetRegistry->Snapshot()));
     }
@@ -163,16 +193,16 @@ namespace Horo::Editor {
             return;
         }
         const auto destination =
-            PrepareInitialAiAssetDestination(request.directory, request.name,
-                                             request.family == AI::DecisionPlanKind::Utility ? ".horo_utility" : ".horo_bt",
-                                             AI::BlackboardSchemaAuthoringRow::MaximumLabelBytes);
+            PrepareAuthoredAssetDestination(request.directory, request.name,
+                                            request.family == AI::DecisionPlanKind::Utility ? ".horo_utility" : ".horo_bt",
+                                            AI::BlackboardSchemaAuthoringRow::MaximumLabelBytes);
         if (destination)
             PublishInitialTaskDecision(*destination, request, GenerateRandomAssetId(m_mutableAssetRegistry->Snapshot()));
     }
 
-    /** @copydoc EditorWorkspaceController::FinishAuthoredAiPublication */
-    bool EditorWorkspaceController::FinishAuthoredAiPublication(const Application::ProjectAssetImportReceipt &receipt,
-                                                                const Result<void> &outcome, std::string_view failureKey) {
+    /** @copydoc EditorWorkspaceController::FinishAuthoredAssetPublication */
+    bool EditorWorkspaceController::FinishAuthoredAssetPublication(const Application::ProjectAssetImportReceipt &receipt,
+                                                                   const Result<void> &outcome, std::string_view failureKey) {
         if (receipt.registryPublished) {
             m_assetRegistry = m_mutableAssetRegistry->Snapshot();
             m_viewModel->assetRegistryRevision = m_assetRegistry.Revision();
@@ -201,6 +231,24 @@ namespace Horo::Editor {
         const auto *source = m_assetRegistry.Find(plan->assetId);
         if (source && source->type.Value() == AI::EnvironmentQuerySourceAssetType)
             return CopyEnvironmentQuerySource(*plan, newId);
+        if (source && source->type.Value() == SequenceSourceType) {
+            constexpr std::string_view failed = "workspace.content_browser.operation.copy_failed";
+            m_viewModel->contentBrowserOperationError = failed;
+            if (plan->companions.size() != 2 || std::ranges::find(plan->companions, plan->sourceSidecar) == plan->companions.end())
+                return false;
+            const auto original = ReadSequenceCopySource(*m_durableFiles, plan->source, plan->assetId);
+            if (original.HasError())
+                return false;
+            const auto batch = PrepareSequencePublication(plan->projectRoot, plan->destination, newId, original.Value().Data());
+            if (batch.HasError())
+                return false;
+            Application::ProjectAssetImportCommitter writer{*m_mutations, *m_durableFiles, m_mutableAssetRegistry};
+            const auto written = writer.CommitAuthored(batch.Value());
+            if (!FinishAuthoredAssetPublication(writer.LastReceipt(), written, failed))
+                return false;
+            m_viewModel->contentBrowserOperationError.clear();
+            return true;
+        }
         auto sidecar = ReadSidecarJson(plan->sourceSidecar);
         if (!sidecar.has_value() || !newId.IsValid()) {
             m_viewModel->contentBrowserOperationError = "workspace.content_browser.operation.copy_failed";

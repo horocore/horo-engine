@@ -1847,6 +1847,35 @@
     "workspace.pcg.authoring.unit_interval": {"text": "Unit interval [0, 1]"},
     "workspace.pcg.authoring.default": {"text": "Exposed default"},
     "workspace.pcg.authoring.pin_default": {"text": "Input pin default"},
+    "workspace.sequence.value": {"text": "Value"},
+    "workspace.sequence.interpolation": {"text": "Interpolation"},
+    "workspace.sequence.constant": {"text": "Constant"},
+    "workspace.sequence.linear": {"text": "Linear"},
+    "workspace.sequence.hermite": {"text": "Hermite spline"},
+    "workspace.sequence.incoming_frames": {"text": "Incoming frames"},
+    "workspace.sequence.outgoing_frames": {"text": "Outgoing frames"},
+    "workspace.sequence.cubic": {"text": "Cubic Bézier"},
+    "workspace.sequence.incoming": {"text": "Incoming offset"},
+    "workspace.sequence.outgoing": {"text": "Outgoing offset"},
+    "workspace.sequence.set_key": {"text": "Set key"},
+    "workspace.sequence.move_key": {"text": "Move selected key here"},
+    "workspace.sequence.delete_key": {"text": "Delete key"},
+    "workspace.sequence.undo": {"text": "Undo"},
+    "workspace.sequence.redo": {"text": "Redo"},
+    "workspace.sequence.record": {"text": "Record value changes"},
+    "workspace.sequence.compact": {"text": "Compact tier preview"},
+    "workspace.sequence.linear_only": {"text": "Compact supports linear editing only. Recording is unavailable."},
+    "workspace.sequence.add_property": {"text": "Add property track"},
+    "workspace.sequence.preview_camera": {"text": "Preview camera cuts"},
+    "workspace.sequence.camera_error": {"text": "Sequence cameras are unavailable in the active scene."},
+    "workspace.sequence.camera_object": {"text": "Camera object ID"},
+    "workspace.sequence.play": {"text": "Play preview"},
+    "workspace.sequence.pause": {"text": "Pause preview"},
+    "workspace.sequence.reload": {"text": "Reload from disk (undo restores draft)"},
+    "workspace.sequence.save": {"text": "Save sequence"},
+    "workspace.sequence.solo": {"text": "Solo"},
+    "workspace.sequence.mute": {"text": "Mute"},
+    "workspace.sequence.sample": {"text": "Preview value"},
     "workspace.sequence.zoom": {
       "text": "Timeline zoom"
     },
@@ -1857,7 +1886,7 @@
       "text": "Playhead frame"
     },
     "workspace.sequence.no_context": {
-      "text": "No scene authoring context. Navigation does not modify the sequence or scene."
+      "text": "Record captures transforms and light intensity at the playhead."
     },
     "workspace.sequence.unavailable": {
       "text": "Some tracks require capabilities not delivered yet; their source data is retained."
@@ -1868,8 +1897,10 @@
     "workspace.sequence.invalid": {
       "text": "The sequence could not be read or validated. Check the source schema and file access."
     },
+    "workspace.sequence.save_failed": {"text": "Sequence save failed. Your draft is open. Check file access and retry."},
+    "workspace.sequence.unconfirmed": {"text": "The sequence may have been replaced. Check the file on disk before reloading. Undo restores your draft."},
     "workspace.sequence.conflict": {
-      "text": "This asset is already open from a different source revision. Close it before opening the changed source."
+      "text": "Could not confirm the source revision. Your draft is still open. Retry saving or reload from disk."
     },
     "workspace.sequence.transform": {
       "text": "Transform"
@@ -1883,6 +1914,7 @@
     "workspace.sequence.event": {
       "text": "Event"
     },
+    "workspace.sequence.animation": {"text": "Skeletal animation"},
     "workspace.sequence.audio": {
       "text": "Audio"
     },
@@ -4533,6 +4565,9 @@
     "workspace.content_browser.action.create_utility": {"text": "Create Utility Graph"},
     "workspace.content_browser.action.create_state_machine": {"text": "Create State Machine"},
     "workspace.content_browser.action.create_environment_query": {"text": "Create Environment Query"},
+    "workspace.content_browser.action.create_sequence": {"text": "Create Sequence"},
+    "workspace.content_browser.create_sequence.name": {"text": "Sequence name"},
+    "workspace.sequence.create_failed": {"text": "Could not create the sequence."},
     "workspace.content_browser.action.create_folder": {"text": "Create Folder"},
     "workspace.content_browser.action.import": {"text": "Import"},
     "workspace.content_browser.action.import_here": {"text": "Import Here"},

@@ -57,16 +57,35 @@ TEST_CASE("Shader compile and target failures preserve the last good complete ge
     REQUIRE(fixture.service->Request(Request(2)).HasValue());
     fixture.Drain();
     const auto lastGood = fixture.Snapshot().lastGood->operation;
-    const auto failure = GENERATE(0, 1, 2);
+    const auto failure = GENERATE(0, 1, 2, 3);
     fixture.adapter->failureMarker = failure == 0 ? 10 : 0;
     fixture.target.failPreparation = failure == 1;
     fixture.target.failAdoption = failure == 2;
+    fixture.target.emptyCandidate = failure == 3;
     REQUIRE(fixture.service->Request(Request(9)).HasValue());
     fixture.Drain();
     CHECK(fixture.target.live == std::vector<std::uint8_t>{2, 3});
     CHECK(fixture.target.adoptions == 1);
     CHECK(fixture.Snapshot().lastGood->operation == lastGood);
     CHECK(fixture.Snapshot().lastResult->outcome == ShaderHotReloadOutcome::Failed);
+}
+
+TEST_CASE("Shader target capture failure during publication preserves the provider error", "[shader][hot_reload]") {
+    Fixture fixture;
+    fixture.adapter->hold = true;
+    fixture.Create();
+    REQUIRE(fixture.service->Request(Request()).HasValue());
+    fixture.AwaitCompiler();
+    fixture.target.failCapture = true;
+    fixture.adapter->hold = false;
+    fixture.Drain();
+    const auto receipt = fixture.Snapshot().lastResult;
+    REQUIRE(receipt);
+    CHECK(receipt->outcome == ShaderHotReloadOutcome::Failed);
+    REQUIRE(receipt->error);
+    CHECK(receipt->error->code.Value() == ShaderHotReloadErrors::TargetFailure.code.Value());
+    CHECK(fixture.target.preparations == 0);
+    CHECK(fixture.target.adoptions == 0);
 }
 
 TEST_CASE("Shader context and device fences reject obsolete results before preparation", "[shader][hot_reload]") {

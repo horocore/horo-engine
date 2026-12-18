@@ -98,7 +98,7 @@ namespace Horo::VirtualTexture {
 
         auto previous = std::exchange(active_, std::move(operation->candidate));
         if (previous) {
-            retiring_ = previous->state_.load();
+            retiring_ = previous->AcquireState();
             previous->Shutdown();
         }
         pending_.reset();
@@ -113,7 +113,7 @@ namespace Horo::VirtualTexture {
         if (const auto pending = pending_.lock())
             pending->stop.RequestCancellation();
         if (active_) {
-            closing_ = active_->state_.load();
+            closing_ = active_->AcquireState();
             active_->Shutdown();
             active_.reset();
         }

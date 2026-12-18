@@ -17,9 +17,9 @@ namespace Horo::Editor {
     namespace Detail {
         /** @copydoc Detail::SourcePath */
         Result<std::filesystem::path> SourcePath(const std::filesystem::path &projectRoot, const DocumentIdentity &identity,
-                                                 const std::filesystem::path &path) {
+                                                 const std::filesystem::path &path, const DocumentKind expectedKind) {
             try {
-                if (!identity.IsValid() || identity.key.kind != DocumentKind::Source || !path.is_absolute())
+                if (!identity.IsValid() || identity.key.kind != expectedKind || !path.is_absolute())
                     return Failure<std::filesystem::path>(SourceDocumentErrors::Invalid);
                 std::error_code error;
                 const auto canonical = std::filesystem::weakly_canonical(path, error);

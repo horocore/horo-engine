@@ -383,8 +383,7 @@ namespace Horo::Editor {
                 !DrawToolbarButton({x, position.y}, "ContentBrowserNewFolder", Ui::UiIcon::CreateNewFolder, true, tooltip.c_str(),
                                    context.theme.fonts.icon))
                 return;
-            state.createFolderBuffer.fill('\0');
-            state.openCreateFolder = true;
+            state.BeginEntry();
         }
     }  // namespace
 

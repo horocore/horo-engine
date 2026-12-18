@@ -1436,7 +1436,6 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: '14.0'
       CC: clang
       CXX: clang++
-      HORO_COMPILER_LAUNCHER: ccache
       CMAKE_BUILD_PARALLEL_LEVEL: 2
       CTEST_PARALLEL_LEVEL: 1
     steps:
@@ -1469,13 +1468,8 @@ jobs:
           xcrun --sdk macosx clang++ -std=c++20 -mmacosx-version-min=14.0 \
             -Werror=unguarded-availability-new "$probe.cpp" -o "$probe"
           "$probe"
-      - name: Restore compatible main caches
-        uses: ./.github/actions/restore-native-cache
-        with:
-          profile: native-tests-v1
-          compiler-storage: registry
-          mode: Debug
-          max-size: 2G
+      # On Intel macOS, Homebrew builds LLVM from source to install ccache.
+      # Use Xcode directly so the SDK build gets the full qualification window.
       - name: Configure reference SDK host
         run: |
           configure_log="$(mktemp)"

@@ -135,6 +135,29 @@ namespace Horo::Cinematic {
         CHECK(fixture.events.empty());
     }
 
+    TEST_CASE("Armed inspector captures only the matching writable property at the playhead", "[cinematic][inspector]") {
+        Fixture fixture;
+        const Editor::InspectorPropertyBindings inspector{fixture.registry};
+        Editor::SequenceTimelineState state{.playhead = 22, .selectedTrack = 44, .recording = true};
+        fixture.component.weight = 0.75F;
+        const auto capture = [&] {
+            return inspector.RecordScalar(state, fixture.tracks[0], fixture.targets[0]);
+        };
+        const auto edit = capture();
+        REQUIRE(edit.HasValue());
+        CHECK(edit.Value().edit == Editor::SequenceEdit::RecordKey);
+        CHECK(edit.Value().selectedTrack == fixture.tracks[0].track.stableValue);
+        CHECK(edit.Value().playhead == 22);
+        CHECK(edit.Value().value == 0.75F);
+        CHECK(inspector.RecordScalar(state, fixture.tracks[0], fixture.targets[1]).HasError());
+        CHECK(inspector.RecordScalar(state, fixture.tracks[1], fixture.targets[1]).HasError());
+        state.compact = true;
+        CHECK(capture().HasError());
+        state.compact = false;
+        state.recording = false;
+        CHECK(capture().HasError());
+    }
+
     TEST_CASE("Required activation surfaces every unresolved typed binding before rejection",
               "[unit][cinematic][property-integration][activation]") {
         Fixture fixture;

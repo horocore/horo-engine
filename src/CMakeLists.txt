@@ -1589,11 +1589,11 @@ target_compile_features(HoroFractureDocument PUBLIC cxx_std_20)
 target_link_libraries(HoroFractureDocument PUBLIC HoroEngine::DestructionApi)
 
 add_library(HoroCinematicModel STATIC
-        runtime/cinematic/model/CurveSampling.cpp
         runtime/cinematic/model/EventTrack.cpp
         runtime/cinematic/model/EventTrackErrors.cpp
         runtime/cinematic/model/PropertyTrack.cpp
         runtime/cinematic/model/TransformTrack.cpp
+        runtime/cinematic/model/SequenceScene.cpp
 )
 add_library(HoroEngine::CinematicModel ALIAS HoroCinematicModel)
 target_compile_features(HoroCinematicModel PUBLIC cxx_std_20)
@@ -1618,6 +1618,17 @@ add_library(HoroCinematicRuntime STATIC
 add_library(HoroEngine::CinematicRuntime ALIAS HoroCinematicRuntime)
 target_compile_features(HoroCinematicRuntime PUBLIC cxx_std_20)
 target_link_libraries(HoroCinematicRuntime PUBLIC HoroEngine::CinematicModel)
+
+add_library(HoroCinematicPackage STATIC runtime/cinematic/package/SequencePackage.cpp)
+add_library(HoroEngine::CinematicPackage ALIAS HoroCinematicPackage)
+target_compile_features(HoroCinematicPackage PUBLIC cxx_std_20)
+target_link_libraries(HoroCinematicPackage PUBLIC HoroEngine::CinematicSequenceAsset HoroEngine::AssetRuntime)
+
+add_library(HoroCinematicMediaBridge STATIC runtime/cinematic/media/SequenceMedia.cpp)
+add_library(HoroEngine::CinematicMediaBridge ALIAS HoroCinematicMediaBridge)
+target_compile_features(HoroCinematicMediaBridge PUBLIC cxx_std_20)
+target_link_libraries(HoroCinematicMediaBridge
+        PUBLIC HoroEngine::CinematicSequenceAsset HoroEngine::AnimationRuntime HoroEngine::AudioFrontend)
 
 add_library(HoroCinematicVfxBridge STATIC
         runtime/cinematic/vfx/CinematicVfxEventAdapter.cpp
@@ -2656,6 +2667,7 @@ target_link_libraries(HoroEditorNativeAssetRegistrySource PUBLIC HoroEngine::Ass
     PRIVATE HoroEngine::ProjectAssetRegistrySource HoroEngine::PlatformProjectReadFiles)
 
 include(editor/ai/BlackboardDocumentTargets.cmake)
+include(editor/screens/workspace/ai/blackboard/UsageReviewTargets.cmake)
 include(editor/audio/PreviewTargets.cmake)
 include(editor/ServiceErrorsTargets.cmake)
 include(editor/input/Targets.cmake)
@@ -2832,7 +2844,6 @@ if (HORO_BUILD_EDITOR_GUI)
     include(editor/screens/workspace/ai/decisions/graph/CanvasTargets.cmake)
     include(editor/screens/workspace/ai/decisions/panels/AuthoringViewTargets.cmake)
     include(editor/screens/workspace/ai/blackboard/PresentationTargets.cmake)
-    include(editor/screens/workspace/ai/blackboard/UsageReviewTargets.cmake)
     include(editor/screens/workspace/ai/queries/AuthoringTargets.cmake)
     include(editor/screens/workspace/ai/queries/SourceTargets.cmake)
     include(editor/widgets/theme/LiveReloadTargets.cmake)
@@ -2913,6 +2924,8 @@ if (HORO_BUILD_EDITOR_GUI)
             editor/screens/workspace/assets/browser/commands/EditorWorkspaceControllerContentBrowserAssetOperations.cpp
             editor/screens/workspace/assets/browser/commands/EditorWorkspaceControllerContentBrowserSourceOperations.cpp
             editor/screens/workspace/sequence/EditorWorkspaceControllerSequence.cpp
+            editor/screens/workspace/sequence/SequenceSceneRecording.cpp
+            editor/screens/workspace/sequence/SequenceAssetPublication.cpp
             editor/screens/workspace/ai/queries/EditorWorkspaceEnvironmentQuery.cpp
             editor/screens/workspace/ai/queries/EditorWorkspaceEnvironmentQueryDocument.cpp
             editor/screens/workspace/ai/queries/EditorWorkspaceEnvironmentQueryExternal.cpp
@@ -3247,6 +3260,7 @@ target_include_directories(HoroBuiltinAssetCookerHostInternal INTERFACE "${HORO_
 target_link_libraries(HoroBuiltinAssetCookerHostInternal INTERFACE HoroEngine::AssetCore)
 
 add_library(HoroPrefabCookHost STATIC
+        application/assets/SequenceCooker.cpp
         application/assets/UiDocumentCooker.cpp
         application/assets/PrefabCookSchemaContext.cpp
         application/assets/PrefabCookSemanticInputs.cpp
@@ -3259,7 +3273,7 @@ add_library(HoroPrefabCookHost STATIC
 add_library(HoroEngine::PrefabCookHost ALIAS HoroPrefabCookHost)
 target_compile_features(HoroPrefabCookHost PUBLIC cxx_std_20)
 target_link_libraries(HoroPrefabCookHost PRIVATE HoroEngine::PrefabProjectSettings HoroEngine::ProjectAiSettings)
-target_link_libraries(HoroPrefabCookHost PRIVATE HoroEngine::AnimationAssetCook HoroUiCanvasSourceHostInternal)
+target_link_libraries(HoroPrefabCookHost PRIVATE HoroEngine::AnimationAssetCook HoroUiCanvasSourceHostInternal HoroEngine::CinematicSequenceAsset)
 target_link_libraries(HoroPrefabCookHost
         PUBLIC HoroEngine::ProjectCompatibility HoroEngine::ReleaseBuild HoroEngine::AssetCore HoroEngine::ProjectMigrations
                HoroPackageSecurity HoroEngine::PrefabAuthoring HoroEngine::SceneCook HoroEngine::SceneRuntimeConversion

@@ -110,6 +110,7 @@ horo_configure_target_header_boundary(HoroFoundationCore PUBLIC_HEADERS
     Horo/Foundation/Telemetry/Telemetry.h
     Horo/Foundation/Time.h
     Horo/Foundation/TransparentString.h
+    Horo/Foundation/FiniteDecimal.h
     Horo/Foundation/Utf8.h
     Horo/Math/SceneMath.h
     Horo/Math/SceneVector.h
@@ -1289,15 +1290,17 @@ horo_configure_target_header_boundary(HoroFractureDocument PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroCinematicSequenceAsset PUBLIC_HEADERS
     Horo/Cinematic/CinematicErrors.h
     Horo/Cinematic/CinematicIdentity.h
-    Horo/Cinematic/SequenceAsset.h
-)
-horo_configure_target_header_boundary(HoroCinematicModel PUBLIC_HEADERS
     Horo/Cinematic/CinematicTime.h
     Horo/Cinematic/CurveSampling.h
+    Horo/Cinematic/SequenceAsset.h
+    Horo/Cinematic/CompositeClipPlan.h
+)
+horo_configure_target_header_boundary(HoroCinematicModel PUBLIC_HEADERS
     Horo/Cinematic/EventTrack.h
     Horo/Cinematic/EventTrackErrors.h
     Horo/Cinematic/PropertyTrack.h
     Horo/Cinematic/TransformTrack.h
+    Horo/Cinematic/SequenceScene.h
 )
 horo_configure_target_header_boundary(HoroCinematicRuntime PUBLIC_HEADERS
     Horo/Cinematic/EventDispatcher.h
@@ -1310,6 +1313,10 @@ horo_configure_target_header_boundary(HoroCinematicRuntime PUBLIC_HEADERS
     Horo/Cinematic/SequencePlaybackRuntime.h
     Horo/Cinematic/SequencePlaybackRuntimeErrors.h
 )
+horo_configure_target_header_boundary(HoroCinematicPackage PUBLIC_HEADERS
+    Horo/Cinematic/SequencePackage.h)
+horo_configure_target_header_boundary(HoroCinematicMediaBridge PUBLIC_HEADERS
+    Horo/Cinematic/SequenceMedia.h)
 horo_configure_target_header_boundary(HoroCinematicVfxBridge PUBLIC_HEADERS
     Horo/Cinematic/VfxEventAdapter.h
 )

@@ -51,6 +51,8 @@ namespace Horo::Render {
                 frame.cascades[index] = std::move(cascade).Value();
             }
             frame.fingerprint = DirectionalShadowDetail::Fingerprint(scene, aspect, depthRange, frame);
+            if (!frame.IsValid(scene))
+                return Outcome::Failure(MakeError(DirectionalShadowErrors::InvalidCoordinates));
             return Outcome::Success(frame);
         }
 
@@ -74,16 +76,43 @@ namespace Horo::Render {
             return Range(profile.depthBias, 0.0F, 0.1F) && Range(profile.slopeBias, 0.0F, 0.1F) && Range(profile.normalBias, 0.0F, 10.0F);
         }
 
-        bool ValidRect(const DirectionalShadowViewport &rect, const DirectionalShadowFrame &frame) noexcept {
-            return rect.width > 0 && rect.height > 0 && rect.x <= frame.atlasWidth && rect.y <= frame.atlasHeight &&
-                   rect.width <= frame.atlasWidth - rect.x && rect.height <= frame.atlasHeight - rect.y;
+        DirectionalShadowAtlasExtent AtlasExtent(const DirectionalShadowProfile &profile) noexcept {
+            return {std::min(profile.cascadeCount, 2U) * profile.tileResolution,
+                    ((profile.cascadeCount + 1U) / 2U) * profile.tileResolution};
         }
 
-        bool ValidCascade(const DirectionalShadowCascade &cascade, const DirectionalShadowFrame &frame) noexcept {
-            return ValidRect(cascade.viewport, frame) && Math::IsFinite(cascade.viewProjection) &&
-                   Math::IsFinite(cascade.cameraRelativeViewProjection) && Range(cascade.splitNear, 0.0F, cascade.splitFar) &&
+        bool ValidTile(const DirectionalShadowFrame &frame, std::uint32_t index) noexcept {
+            DirectionalShadowCascade expected;
+            DirectionalShadowDetail::SetAtlasTile(expected, index, frame.profile, {frame.atlasWidth, frame.atlasHeight});
+            const auto &actual = frame.cascades[index];
+            const auto &rect = actual.viewport;
+            const auto &uv = actual.atlasScaleBias;
+            return rect.x == expected.viewport.x && rect.y == expected.viewport.y && rect.width == expected.viewport.width &&
+                   rect.height == expected.viewport.height && uv.x == expected.atlasScaleBias.x && uv.y == expected.atlasScaleBias.y &&
+                   uv.z == expected.atlasScaleBias.z && uv.w == expected.atlasScaleBias.w;
+        }
+
+        bool ValidCascade(const DirectionalShadowCascade &cascade) noexcept {
+            return Math::IsFinite(cascade.viewProjection) && Math::IsFinite(cascade.cameraRelativeViewProjection) &&
+                   std::isfinite(cascade.splitFar) && cascade.splitNear > 0 && cascade.splitNear < cascade.splitFar &&
                    Range(cascade.blendStart, cascade.splitNear, cascade.splitFar) &&
                    Range(cascade.worldUnitsPerTexel, std::numeric_limits<float>::min(), 100000.0F);
+        }
+
+        bool CompleteFamily(const DirectionalShadowFrame &frame) noexcept {
+            if (!frame.profile.IsValid() || !frame.profile.enabled || frame.cascadeCount != frame.profile.cascadeCount ||
+                frame.fingerprint == 0 || !Math::IsFinite(frame.cameraOrigin))
+                return false;
+            if (AtlasExtent(frame.profile) != DirectionalShadowAtlasExtent{frame.atlasWidth, frame.atlasHeight})
+                return false;
+            for (std::uint32_t index = 0; index < frame.cascadeCount; ++index) {
+                const auto &cascade = frame.cascades[index];
+                if (!ValidCascade(cascade) || !ValidTile(frame, index))
+                    return false;
+                if (index && cascade.splitNear != frame.cascades[index - 1].splitFar)
+                    return false;
+            }
+            return true;
         }
 
         Result<std::optional<DirectionalShadowFrame>> InvalidFrame(const ErrorCodeDescriptor &error) {
@@ -131,21 +160,12 @@ namespace Horo::Render {
             return Result<DirectionalShadowAtlasExtent>::Failure(MakeError(DirectionalShadowErrors::InvalidProfile));
         if (!profile.enabled)
             return Result<DirectionalShadowAtlasExtent>::Success({});
-        const auto columns = std::min(profile.cascadeCount, 2U);
-        return Result<DirectionalShadowAtlasExtent>::Success(
-            {columns * profile.tileResolution, ((profile.cascadeCount + 1U) / 2U) * profile.tileResolution});
+        return Result<DirectionalShadowAtlasExtent>::Success(AtlasExtent(profile));
     }
 
     bool DirectionalShadowFrame::IsValid(const RenderSceneView &scene) const noexcept {
-        if (!profile.IsValid() || !profile.enabled || cascadeCount != profile.cascadeCount || fingerprint == 0)
-            return false;
-        if (lightIndex >= scene.lights.size() || scene.lights[lightIndex].kind != RenderLightKind::Directional)
-            return false;
-        if (atlasWidth == 0 || atlasHeight == 0 || !Math::IsFinite(cameraOrigin))
-            return false;
-        return std::ranges::all_of(std::span(cascades).first(cascadeCount), [&](const auto &cascade) {
-            return ValidCascade(cascade, *this);
-        });
+        return lightIndex < scene.lights.size() && scene.lights[lightIndex].kind == RenderLightKind::Directional &&
+               scene.lights[lightIndex].intensity > Math::DefaultEpsilon && CompleteFamily(*this);
     }
 
     Result<std::optional<DirectionalShadowFrame>> BuildDirectionalShadowFrame(const RenderSceneView &scene, float aspect,
@@ -178,7 +198,7 @@ namespace Horo::Render {
                                                                       std::uint64_t resourceIncarnation,
                                                                       const DirectionalShadowCacheState &previous) {
         using Outcome = Result<DirectionalShadowCacheState>;
-        if (frame.fingerprint == 0 || resourceIncarnation == 0 || frame.cascadeCount == 0)
+        if (resourceIncarnation == 0 || !CompleteFamily(frame))
             return Outcome::Failure(MakeError(DirectionalShadowErrors::InvalidCache));
         if (!DirectionalShadowRenderRequired(frame, resourceIncarnation, previous))
             return Outcome::Success(previous);

@@ -203,3 +203,34 @@ The GPU-enabled Linux CI selection includes this entry and the ordinary command
 suite. High-count budget entries remain separate. The explicit selection also
 avoids relying on the ordinary suite's truncated success output to infer which
 qualification case ran.
+
+## M3 Linux Vulkan evidence for #1775 and #1776
+
+The Release build on Linux x86-64 used GCC 14, Vulkan 1.4.305, Khronos
+validation 1.4.309 and Mesa 25.0.7 llvmpipe (LLVM 19.1.7, 256 bits). This
+adapter executes Vulkan on the CPU. The runner had a four-core CPU quota.
+
+With `HORO_BUILD_RENDER_VULKAN=ON`, `HORO_ENABLE_GPU_SMOKE_TESTS=ON` and
+`BUILD_TESTING=ON`, build the registered command suite and select the exact
+adapter reported by `vulkaninfo --summary`. From the configured build directory
+with the intended ICD and validation layer available, run
+
+```sh
+cmake --build . --target HoroVulkanCommandExecutionSmoke
+export HORO_VULKAN_TEST_DEVICE='llvmpipe (LLVM 19.1.7, 256 bits)'
+ctest -V --no-tests=error -R '^HoroVulkan(VfxGpuParity|CommandExecutionSmoke|VfxGpuBudget)$'
+```
+
+- The registered Vulkan backend passed all four force scenarios over twelve
+  steps each using the pinned revision-one additive shader family. This
+  exercises compute, draw and readback independently of the revision-two
+  view sorting probes. No validation errors were reported.
+- The command suite passed four cases and skipped six. The host lacked
+  reviewed compiler inputs, the instanced material package and a separate
+  transfer queue family. The five headless suites listed in the acceptance
+  audit passed 203 tests including the compute-less profile matrix.
+- **The 65,536-particle budget failed.** The final run measured 42.181 ms
+  median, 109.316 ms p95 and 238.364 ms maximum. Two earlier runs also
+  missed the 16.667 ms threshold at 54.243 and 54.514 ms p95. All observation
+  copy and storage counters remained zero. These software timings cannot
+  establish the budget on the Windows or Metal devices listed above.

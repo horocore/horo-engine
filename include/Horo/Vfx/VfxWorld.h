@@ -31,11 +31,14 @@ namespace Horo::Vfx {
         Render::VfxPrimitiveTopology topology{Render::VfxPrimitiveTopology::CameraFacingBillboard};
         bool deferredCompatible{};
         bool shadowCaster{};
-        bool photosensitiveFlash{}; /**< Host-prepared classification from the authored emitter. */
+        bool photosensitiveFlash{};                  /**< Host-prepared classification from the authored emitter. */
+        float ribbonBreakDistance{10.0F};            /**< World-space teleport threshold between consecutive trail sample IDs. */
+        std::uint16_t atlasColumns{1}, atlasRows{1}; /**< Requires a planar atlas material for multiple cells. */
+        float softDepthRange{};                      /**< Nonzero for translucent particles using a captured depth surface. */
     };
 
     /** @brief Cold ownership binding. Prepare moves the simulator only after all world admission and allocation succeeds.
-     * @details Only the actual supported additive, unsorted billboard direct-draw recipe is admitted.
+     * @details The blend must match the prepared additive or bounded sorted billboard recipe.
      */
     struct VfxGpuEmitterPreparation final {
         EffectSystemId effect;
@@ -103,8 +106,9 @@ namespace Horo::Vfx {
                                          VfxExtractionReport &report) const noexcept;
         [[nodiscard]] bool AppendSpawnEmitter(Detail::VfxSpawnAsset &, Detail::VfxSpawnInstance &, Render::RenderWorldFrameData &,
                                               const Math::WorldCoordinate64 &, VfxExtractionReport &) const noexcept;
-        [[nodiscard]] static bool CopySpawnParticles(Detail::VfxSpawnInstance &, const CpuParticleExtractView &,
-                                                     Render::RenderWorldFrameData &, const Math::WorldCoordinate64 &) noexcept;
+        [[nodiscard]] static bool CopySpawnParticles(const Detail::VfxSpawnAsset &, const Detail::VfxSpawnInstance &,
+                                                     const CpuParticleExtractView &, Render::RenderWorldFrameData &,
+                                                     const Math::WorldCoordinate64 &) noexcept;
 
     private:
         friend class VfxWorld;

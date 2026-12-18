@@ -26,6 +26,18 @@ namespace Horo::Audio {
         bool operator==(const AudioCinematicLane &) const = default;
     };
 
+    /** @brief Prepared clip key. Timeline position is independent from the monotonic device correlation. */
+    struct AudioCinematicClip final {
+        AudioCinematicLane lane;
+        std::uint64_t key{};
+        std::uint64_t startNanoseconds{};
+        std::uint64_t durationNanoseconds{}; /**< Source duration before pitch scaling. */
+        float gain{1.0F};
+        float pitch{1.0F};
+        bool loop{};
+        bool operator==(const AudioCinematicClip &) const = default;
+    };
+
     /** @brief Seek and scrub are cancellation barriers. Preroll positions held media before an explicit play. */
     enum class AudioCinematicIntent : std::uint8_t {
         Play,

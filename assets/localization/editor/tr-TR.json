@@ -1847,6 +1847,35 @@
     "workspace.pcg.authoring.unit_interval": {"text": "Birim aralığı [0, 1]"},
     "workspace.pcg.authoring.default": {"text": "Dışa açık varsayılan"},
     "workspace.pcg.authoring.pin_default": {"text": "Giriş pini varsayılanı"},
+    "workspace.sequence.value": {"text": "Değer"},
+    "workspace.sequence.interpolation": {"text": "Ara değerleme"},
+    "workspace.sequence.constant": {"text": "Sabit"},
+    "workspace.sequence.linear": {"text": "Doğrusal"},
+    "workspace.sequence.hermite": {"text": "Hermite eğrisi"},
+    "workspace.sequence.incoming_frames": {"text": "Giriş kare ofseti"},
+    "workspace.sequence.outgoing_frames": {"text": "Çıkış kare ofseti"},
+    "workspace.sequence.cubic": {"text": "Kübik Bézier"},
+    "workspace.sequence.incoming": {"text": "Giriş ofseti"},
+    "workspace.sequence.outgoing": {"text": "Çıkış ofseti"},
+    "workspace.sequence.set_key": {"text": "Anahtar ekle veya güncelle"},
+    "workspace.sequence.move_key": {"text": "Seçili anahtarı buraya taşı"},
+    "workspace.sequence.delete_key": {"text": "Anahtarı sil"},
+    "workspace.sequence.undo": {"text": "Geri al"},
+    "workspace.sequence.redo": {"text": "Yinele"},
+    "workspace.sequence.record": {"text": "Değer değişikliklerini kaydet"},
+    "workspace.sequence.compact": {"text": "Kompakt katman önizlemesi"},
+    "workspace.sequence.linear_only": {"text": "Kompakt katmanda yalnızca doğrusal düzenleme yapılabilir. Kayıt kullanılamaz."},
+    "workspace.sequence.add_property": {"text": "Özellik kanalı ekle"},
+    "workspace.sequence.preview_camera": {"text": "Kamera kesmelerini önizle"},
+    "workspace.sequence.camera_error": {"text": "Etkin sahnede sekans kameraları kullanılamıyor."},
+    "workspace.sequence.camera_object": {"text": "Kamera nesnesi kimliği"},
+    "workspace.sequence.play": {"text": "Önizlemeyi oynat"},
+    "workspace.sequence.pause": {"text": "Önizlemeyi duraklat"},
+    "workspace.sequence.reload": {"text": "Diskten yükle (geri alarak taslağı kurtarabilirsiniz)"},
+    "workspace.sequence.save": {"text": "Sekansı kaydet"},
+    "workspace.sequence.solo": {"text": "Tek dinle"},
+    "workspace.sequence.mute": {"text": "Sustur"},
+    "workspace.sequence.sample": {"text": "Önizleme değeri"},
     "workspace.sequence.zoom": {
       "text": "Zaman çizelgesi yakınlaştırma"
     },
@@ -1857,7 +1886,7 @@
       "text": "Oynatma kafası karesi"
     },
     "workspace.sequence.no_context": {
-      "text": "Sahne düzenleme bağlamı yok. Gezinme sekansı veya sahneyi değiştirmez."
+      "text": "Kayıt, dönüşümleri ve ışık şiddetini seçili kareye yazar."
     },
     "workspace.sequence.unavailable": {
       "text": "Bazı izler henüz sunulmayan yetenekler gerektirir; kaynak verileri korunur."
@@ -1868,8 +1897,10 @@
     "workspace.sequence.invalid": {
       "text": "Sekans okunamadı veya doğrulanamadı. Kaynak şemasını ve dosya erişimini kontrol edin."
     },
+    "workspace.sequence.save_failed": {"text": "Sekans kaydedilemedi. Taslağınız açık. Dosya erişimini kontrol edip yeniden deneyin."},
+    "workspace.sequence.unconfirmed": {"text": "Sekans dosyası değişmiş olabilir. Yeniden yüklemeden önce diskteki dosyayı kontrol edin. Geri Al ile taslağınızı geri getirebilirsiniz."},
     "workspace.sequence.conflict": {
-      "text": "Bu varlık farklı bir kaynak sürümünden açık. Değişen kaynağı açmadan önce kapatın."
+      "text": "Kaynak sürümü doğrulanamadı. Taslağınız açık kaldı. Kaydetmeyi yeniden deneyin veya diskten yükleyin."
     },
     "workspace.sequence.transform": {
       "text": "Dönüşüm"
@@ -1883,6 +1914,7 @@
     "workspace.sequence.event": {
       "text": "Olay"
     },
+    "workspace.sequence.animation": {"text": "İskelet animasyonu"},
     "workspace.sequence.audio": {
       "text": "Ses"
     },
@@ -4533,6 +4565,9 @@
     "workspace.content_browser.action.create_utility": {"text": "Utility Grafiği Oluştur"},
     "workspace.content_browser.action.create_state_machine": {"text": "Durum Makinesi Oluştur"},
     "workspace.content_browser.action.create_environment_query": {"text": "Ortam Sorgusu Oluştur"},
+    "workspace.content_browser.action.create_sequence": {"text": "Sekans Oluştur"},
+    "workspace.content_browser.create_sequence.name": {"text": "Sekans adı"},
+    "workspace.sequence.create_failed": {"text": "Sekans oluşturulamadı."},
     "workspace.content_browser.action.create_folder": {"text": "Klasör Oluştur"},
     "workspace.content_browser.action.import": {"text": "İçe Aktar"},
     "workspace.content_browser.action.import_here": {"text": "Buraya İçe Aktar"},

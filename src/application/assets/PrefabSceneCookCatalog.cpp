@@ -6,6 +6,7 @@
 #include "PrefabCookBuiltinProjection.h"
 #include "PrefabCookSemanticInputs.h"
 #include "PrefabSceneCookState.h"
+#include "SequenceCooker.h"
 #include "UiDocumentCooker.h"
 
 #include <algorithm>
@@ -478,6 +479,13 @@ namespace Horo::Application::PrefabCookDetail {
                     continue;
                 if (std::ranges::find(contributions, input.record.type, &Assets::CookerContribution::assetType) != contributions.end())
                     continue;
+                if (input.record.type.Value() == "core.sequence") {
+                    auto cooker = MakeSequenceCooker(inputs, target, cancellation);
+                    if (cooker.HasError())
+                        return Return::Failure(cooker.ErrorValue());
+                    contributions.push_back(std::move(cooker).Value());
+                    continue;
+                }
                 if (input.record.type.Value() == Runtime::Ui::UiDocumentAssetTypeName) {
                     contributions.push_back(MakeUiDocumentCooker(inputs.Registry(), target));
                     continue;

@@ -1,5 +1,6 @@
 #include "AudioFrontendState.h"
 
+#include <cmath>
 #include <limits>
 
 namespace Horo::Audio {
@@ -9,6 +10,11 @@ namespace Horo::Audio {
         /** @brief Require a complete resolved media identity, independent of physical voice slots. */
         bool ValidLane(const AudioCinematicLane &lane) noexcept {
             return lane.session && lane.player && lane.track && lane.cue && lane.revision && lane.kind <= AudioCinematicKind::Stem;
+        }
+
+        bool ValidClip(const AudioCinematicClip &clip) noexcept {
+            return ValidLane(clip.lane) && clip.key && clip.durationNanoseconds && std::isfinite(clip.gain) && clip.gain >= 0 &&
+                   clip.gain <= 16 && std::isfinite(clip.pitch) && clip.pitch >= 0.125F && clip.pitch <= 8;
         }
 
         /** @brief Both discontinuities discard crossed events and establish a new held baseline. */
@@ -48,11 +54,56 @@ namespace Horo::Audio {
         }
     }  // namespace
 
+    /** @copydoc Internal::AudioFrontendComposition::PrepareClip */
+    Result<void> Internal::AudioFrontendComposition::PrepareClip(AudioFrontendResources &resources, const AudioCinematicClip &clip) {
+        if (!ValidClip(clip) || resources.streams || !resources.voice)
+            return Result<void>::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
+        AudioVoiceLoop loop{};
+        if (clip.loop) {
+            // Include the last sample whose start lies inside the half-open clip interval.
+            constexpr std::uint64_t billion = 1'000'000'000;
+            const auto rate = resources.voice->ResamplerLookAhead().sampleRate;
+            if (!rate || clip.durationNanoseconds > std::numeric_limits<std::uint32_t>::max() * billion / rate)
+                return Result<void>::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
+            loop = {true, 0, static_cast<std::uint32_t>((clip.durationNanoseconds * rate + billion - 1) / billion)};
+        }
+        if (auto prepared = resources.voice->PrepareResidentLoop(loop); prepared.HasError())
+            return prepared;
+        auto &settings = resources.initialVoice.source.playback;
+        settings.gain = clip.gain;
+        settings.pitch = clip.pitch;
+        settings.loop = clip.loop;
+        settings.playOnStart = false;
+        resources.clip = clip;
+        return Result<void>::Success();
+    }
+
+    /** @copydoc AudioFrontend::PrerollClip */
+    Result<AudioCommandAdmission> AudioFrontend::PrerollClip(const AudioCinematicClip &clip, std::uint64_t timelineNanoseconds,
+                                                             std::uint64_t occurrence, const AudioClockCorrelationSnapshot &correlation) {
+        using Return = Result<AudioCommandAdmission>;
+        if (!state_->resources || state_->resources->clip != clip || !ValidClip(clip) || timelineNanoseconds < clip.startNanoseconds)
+            return Return::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
+        const double scaled = static_cast<double>(timelineNanoseconds - clip.startNanoseconds) * clip.pitch;
+        if (scaled >= 0x1p64)
+            return Return::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
+        auto offset = static_cast<std::uint64_t>(scaled);
+        if (clip.loop)
+            offset %= clip.durationNanoseconds;
+        else if (offset >= clip.durationNanoseconds)
+            return Return::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
+        return ScheduleCinematic({clip.lane, clip.key, correlation.producerGeneration, occurrence, Intent::Preroll,
+                                  correlation.producerNanoseconds, offset},
+                                 correlation);
+    }
+
     /** @copydoc AudioFrontend::BindCinematic */
     Result<void> AudioFrontend::BindCinematic(const AudioCinematicLane &lane, const AudioClockExpectation &clock) {
         auto &c = state_->cinematic;
         if (state_->phase != AudioFrontendPhase::Prepared || state_->resources->streams || c.lane.session)
             return Result<void>::Failure(MakeError(AudioErrors::OperationUnsupported));
+        if (state_->resources->clip && state_->resources->clip->lane != lane)
+            return Result<void>::Failure(MakeError(AudioErrors::PlaybackRequestInvalid));
         if (!ValidLane(lane) || clock.owner != state_->voiceIdentity.owner ||
             clock.epoch != state_->output->open.plannedEpoch.callbackEpoch || !clock.clockGeneration || !clock.discontinuityRevision ||
             !clock.producerClockDomain || !clock.producerGeneration)

@@ -206,6 +206,7 @@ namespace Horo::Editor {
     struct AgentSceneObjectRemoval;
     struct AgentSceneObjectCreation;
     struct AgentSceneLightUpdate;
+    class SceneLightPreviewSet;
     struct EditorBuildCommandEndpoint;
     struct EditorTestCommandEndpoint;
     struct EditorWorkspaceBlackboardState;
@@ -1728,6 +1729,7 @@ namespace Horo::Editor {
         [[nodiscard]] Result<void> StageAgentSceneLights(std::span<const AgentSceneLightUpdate> lights,
                                                          std::vector<SceneObjectReplacement> &changes) const;
         void PreviewLightComponent(SceneObjectId object, const Runtime::LightComponent &light);
+        void PreviewLightComponents(const SceneLightPreviewSet &lights);
         void CancelLightComponentPreview();
         void RefreshViewportLightProjection();
         void RefreshSelectionProjection();
@@ -1912,6 +1914,8 @@ namespace Horo::Editor {
         bool OpenEmbeddedAuthoredDocument(const SourceOpenResult &result);
         /** @brief Handles transient sequence presentation and explicit document lifecycle commands. */
         bool ProcessSequenceDocumentCommand(const EditorWorkspaceViewCommandData &cmd);
+        /** @brief Synchronize an explicitly enabled camera preview with its owning active document. */
+        void UpdateTimelineCamera(struct SequenceWorkspaceDocument &session, std::uint64_t previous, bool toggle);
         /** @brief Loads and focuses one validated embedded UI Canvas source result. */
         void OpenEmbeddedUiCanvasSource(const SourceOpenResult &result);
         void OpenSourceFile(const SourceOpenRequest &request);
@@ -1946,11 +1950,13 @@ namespace Horo::Editor {
         /** @brief Creates a registered EQS source from an explicitly selected existing query. */
         [[nodiscard]] bool CopyEnvironmentQuerySource(const ContentBrowserAssetTransferPlan &plan, Assets::AssetId newId);
 
+        /** @brief Publish and open an initial sequence under the registered Assets root. */
+        void CreateSequenceAsset(std::string_view directory, std::string_view name);
         /** @brief Resolves a portable and currently unoccupied destination in the project's actual Assets root. */
-        [[nodiscard]] std::optional<std::filesystem::path> PrepareInitialAiAssetDestination(std::string_view directory,
-                                                                                            std::string_view name,
-                                                                                            std::string_view extension,
-                                                                                            std::size_t maximumNameBytes);
+        [[nodiscard]] std::optional<std::filesystem::path> PrepareAuthoredAssetDestination(std::string_view directory,
+                                                                                           std::string_view name,
+                                                                                           std::string_view extension,
+                                                                                           std::size_t maximumNameBytes);
         /** @brief Validates the browser request and attempts to create an initial authored Blackboard source. */
         void CreateContentBrowserBlackboard(const BlackboardCreationRequest &request);
         /** @brief Validates the browser request and attempts to author an initial state machine. */
@@ -1980,8 +1986,8 @@ namespace Horo::Editor {
         void PublishInitialEnvironmentQuery(const std::filesystem::path &destination, const EnvironmentQueryCreationRequest &request,
                                             Assets::AssetId newId);
         /** @brief Resolves the authored publication outcome and refreshes the shared browser and registry projection. */
-        [[nodiscard]] bool FinishAuthoredAiPublication(const Application::ProjectAssetImportReceipt &receipt, const Result<void> &outcome,
-                                                       std::string_view failureKey);
+        [[nodiscard]] bool FinishAuthoredAssetPublication(const Application::ProjectAssetImportReceipt &receipt,
+                                                          const Result<void> &outcome, std::string_view failureKey);
         [[nodiscard]] bool CopyContentBrowserAssetTo(const std::filesystem::path &absoluteSource,
                                                      const std::filesystem::path &absoluteDestinationDirectory);
         [[nodiscard]] std::optional<ContentBrowserAssetTransferPlan> PrepareContentBrowserAssetTransfer(

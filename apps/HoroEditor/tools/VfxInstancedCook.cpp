@@ -23,9 +23,9 @@ namespace Horo::Editor::Offline {
         /** @brief Retains the complete actual two-program compilation inventory until publication finishes. */
         struct Family final {
             ShaderTargetRequirement target;
-            std::array<std::string_view, 2> prefixes;
-            std::array<ShaderManifest, 2> manifests;
-            std::array<ShaderCompilationBatch, 2> compiled;
+            std::array<std::string_view, 3> prefixes;
+            std::array<ShaderManifest, 3> manifests;
+            std::array<ShaderCompilationBatch, 3> compiled;
         };
 
         /** @brief Chooses only the agreed closed raster target and exact native tool inputs. */
@@ -72,15 +72,17 @@ namespace Horo::Editor::Offline {
             return bytes.HasError() ? Result<void>::Failure(bytes.ErrorValue()) : Result<void>::Success();
         }
 
-        /** @brief Compiles one explicit ordinary/masked definition from the same bounded canonical source. */
+        /** @brief Compiles one explicit material variant from the same bounded canonical source. */
         Result<ShaderCompilationBatch> Compile(const std::vector<std::uint8_t> &source, const ShaderManifest &manifest,
                                                const ShaderCompilerTargetDescriptor &target, const ShaderCompilerToolIdentity &cross,
-                                               const IShaderCompilerAdapter &adapter, bool masked) {
+                                               const IShaderCompilerAdapter &adapter, bool masked, bool atlas) {
             ShaderCompilationRequest request{.manifest = manifest,
                                              .source = source,
                                              .defines = {{"HORO_VFX_MASKED", masked ? "1" : "0"}},
                                              .targets = {target},
                                              .reflection = ShaderCompilerReflectionRequest{cross, Names(target.requirement.backend)}};
+            if (atlas)
+                request.defines.push_back({"HORO_VFX_PLANAR_ATLAS", "1"});
             ShaderCompilerLimits limits;
             limits.maximumSourceBytes = SourceLimit;
             limits.maximumPayloadBytes = PayloadLimit;
@@ -89,19 +91,22 @@ namespace Horo::Editor::Offline {
             return CompileShaderTargets(request, adapter, {}, limits);
         }
 
-        /** @brief Builds both real variants before allowing any candidate package to be published. */
+        /** @brief Builds ordinary, masked and atlas variants before allowing any candidate package to be published. */
         Result<Family> CompileFamily(VfxInstancedCookBackend backend, const std::vector<std::uint8_t> &source,
                                      const AuthenticatedShaderCookConfiguration &host, const IShaderCompilerAdapter &adapter) {
             const auto target = Target(backend, host.configuration);
             const bool metal = backend == VfxInstancedCookBackend::Metal;
             Family family{.target = target.requirement,
-                          .prefixes = metal ? std::array<std::string_view, 2>{"shaders/runtime/vfx-instanced-metal",
-                                                                              "shaders/runtime/vfx-instanced-masked-metal"}
-                                            : std::array<std::string_view, 2>{"shaders/runtime/vfx-instanced-vulkan",
-                                                                              "shaders/runtime/vfx-instanced-masked-vulkan"}};
+                          .prefixes = metal ? std::array<std::string_view, 3>{"shaders/runtime/vfx-instanced-metal",
+                                                                              "shaders/runtime/vfx-instanced-masked-metal",
+                                                                              "shaders/runtime/vfx-instanced-atlas-metal"}
+                                            : std::array<std::string_view, 3>{"shaders/runtime/vfx-instanced-vulkan",
+                                                                              "shaders/runtime/vfx-instanced-masked-vulkan",
+                                                                              "shaders/runtime/vfx-instanced-atlas-vulkan"}};
             for (std::size_t index = 0; index < family.compiled.size(); ++index) {
                 family.manifests[index] = MakeVfxShaderManifest(target.requirement);
-                auto batch = Compile(source, family.manifests[index], target, host.configuration.tools[2].identity, adapter, index == 1);
+                auto batch =
+                    Compile(source, family.manifests[index], target, host.configuration.tools[2].identity, adapter, index == 1, index == 2);
                 if (batch.HasError())
                     return Result<Family>::Failure(batch.ErrorValue());
                 if (const auto valid = ValidateBatch(batch.Value()); valid.HasError())
@@ -142,7 +147,7 @@ namespace Horo::Editor::Offline {
         /** @brief Delegates inventory, provenance, bounded candidate ownership and no-replace rename to the existing publisher. */
         Result<void> Publish(const std::filesystem::path &destination, const Family &family,
                              const AuthenticatedShaderCookConfiguration &host) {
-            std::array<AtomicShaderCookProgram, 2> programs;
+            std::array<AtomicShaderCookProgram, 3> programs;
             for (std::size_t index = 0; index < programs.size(); ++index)
                 programs[index] = {family.prefixes[index], &family.manifests[index], &family.compiled[index]};
             return PublishAtomicShaderCookPackage(destination,

@@ -19,16 +19,14 @@ namespace Horo::Application {
             return BuildOutputResult::Cancelled;
         }
 
-        Result<void> Current(const Render::IShaderHotReloadTarget &target, Render::ShaderHotReloadTargetState expected) {
+        Result<bool> Current(const Render::IShaderHotReloadTarget &target, Render::ShaderHotReloadTargetState expected) {
             try {
                 auto current = target.CaptureState();
                 if (current.HasError())
-                    return Result<void>::Failure(current.ErrorValue());
-                if (current.Value() != expected)
-                    return Result<void>::Failure(MakeError(ShaderHotReloadErrors::Stale));
-                return Result<void>::Success();
+                    return Result<bool>::Failure(current.ErrorValue());
+                return Result<bool>::Success(current.Value() == expected);
             } catch (...) {
-                return Result<void>::Failure(MakeError(ShaderHotReloadErrors::TargetFailure));
+                return Result<bool>::Failure(MakeError(ShaderHotReloadErrors::TargetFailure));
             }
         }
 
@@ -85,7 +83,10 @@ namespace Horo::Application {
                                                       const ShaderHotReloadDetail::CompiledSet &compiled) {
         using enum Horo::Application::ShaderHotReloadOutcome;
         if (auto current = Current(target, work->target); current.HasError()) {
-            Finish(work, Stale, current.ErrorValue());
+            Finish(work, Failed, current.ErrorValue());
+            return Result<void>::Success();
+        } else if (!current.Value()) {
+            Finish(work, Stale, MakeError(ShaderHotReloadErrors::Stale));
             return Result<void>::Success();
         }
         std::array<Render::ShaderHotReloadProgramView, ShaderHotReloadDetail::MaximumPrograms> programs{};
@@ -100,6 +101,10 @@ namespace Horo::Application {
         }
         if (work->cancellation.Token().IsCancellationRequested()) {
             Finish(work, Cancelled, ShaderHotReloadDetail::CancelledError());
+            return Result<void>::Success();
+        }
+        if (!candidate.Value()) {
+            Finish(work, Failed, MakeError(ShaderHotReloadErrors::TargetFailure));
             return Result<void>::Success();
         }
         auto adopted = Publish(target, std::move(candidate).Value(), work->target);

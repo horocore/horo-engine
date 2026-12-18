@@ -70,8 +70,11 @@ namespace Horo::Editor {
             }
 
             EditorWorkspaceViewCommandData operator()(AssetBrowserNameRequest &&request) const {
-                const auto route = request.action == AssetBrowserNameRequest::Action::Rename ? Command::RenameContentBrowserEntry
-                                                                                             : Command::CreateContentBrowserFolder;
+                auto route = Command::RenameContentBrowserEntry;
+                if (request.action == AssetBrowserNameRequest::Action::CreateFolder)
+                    route = Command::CreateContentBrowserFolder;
+                else if (request.action == AssetBrowserNameRequest::Action::CreateSequence)
+                    route = Command::CreateSequenceAsset;
                 return {.command = route, .stringPayload = std::move(request.path), .secondaryStringPayload = std::move(request.name)};
             }
 

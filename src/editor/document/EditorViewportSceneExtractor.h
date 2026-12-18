@@ -108,4 +108,8 @@ namespace Horo::Editor {
     [[nodiscard]] Result<void> ApplyEditorViewportLightPreview(const Runtime::RuntimeSceneView &scene,
                                                                const SceneObjectLightPreview *preview,
                                                                EditorViewportSceneSnapshot &snapshot);
+    /** @brief Stage a complete set of transient light edits before replacing the published bank. */
+    [[nodiscard]] Result<void> ApplyEditorViewportLightPreviews(const Runtime::RuntimeSceneView &scene,
+                                                                const SceneLightPreviewSet *previews,
+                                                                EditorViewportSceneSnapshot &snapshot);
 }  // namespace Horo::Editor

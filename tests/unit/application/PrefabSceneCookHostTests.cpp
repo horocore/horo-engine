@@ -285,6 +285,70 @@ TEST_CASE("Host prefab cook preserves typed failure when its cancellation races 
     CHECK(records->records.front().message == "Prefab cook preparation failed");
 }
 
+namespace {
+    std::string SequenceSource(AssetId asset, std::optional<AssetId> child = {}) {
+        auto source = nlohmann::json::parse(R"({"schemaVersion":{"major":1,"minor":0},
+            "sequenceId":{"stableValue":1,"generation":1},"name":"Intro",
+            "durationFrames":240,"frameRate":{"numerator":24,"denominator":1},
+            "playback":{"loopMode":"once","clockSource":"committedSimulation","pausePolicy":"followGameplay","dilationPolicy":"sourceNative"},
+            "tracks":[]})");
+        source["assetId"] = asset.ToString();
+        if (child) {
+            auto track = nlohmann::json::parse(R"({"id":{"stableValue":1,"generation":1},"type":"subSequence",
+                "keyframeCount":0,"references":[{"kind":"subSequence"}]})");
+            track["references"][0]["assetId"] = child->ToString();
+            source["tracks"].push_back(track);
+        }
+        return source.dump(2);
+    }
+}  // namespace
+
+TEST_CASE("Host cook publishes nested sequences and retains the previous generation on invalid replacements",
+          "[native][prefab-cook][host][cinematic]") {
+    HostFixture fixture;
+    const auto root = Id("00000000-0000-0000-0000-0000000000e1");
+    const auto child = Id("00000000-0000-0000-0000-0000000000e2");
+    const auto snapshot = fixture.registry.Snapshot();
+    std::vector records(snapshot.Records().begin(), snapshot.Records().end());
+    const auto add = [&](AssetId id, std::string path, std::string source) {
+        fixture.WriteText(path, source);
+        fixture.WriteText(path + ".horo", SidecarJson(id.ToString(), "core.sequence"));
+        records.push_back({.id = id,
+                           .type = Type("core.sequence"),
+                           .sourcePath = ProjectPath::Parse(path).Value(),
+                           .metadataPath = ProjectPath::Parse(path + ".horo").Value()});
+    };
+    add(root, "assets/root.hsequence", SequenceSource(root, child));
+    add(child, "assets/child.hsequence", SequenceSource(child));
+    REQUIRE(fixture.registry.Publish(std::move(records)).status == AssetRegistryBuildStatus::Complete);
+    const auto first = fixture.Cook();
+    REQUIRE(first.HasValue());
+    const auto published = ReadCookGenerationContents(fixture.files, first.Value().generation, 1024U * 1024U);
+    REQUIRE(published.HasValue());
+    const auto &contents = published.Value();
+    const auto found = std::ranges::find(contents.entries, root, &AssetCookManifestEntry::assetId);
+    REQUIRE(found != contents.entries.end());
+    const auto artifact = DecodeCookedArtifact(contents.artifacts[static_cast<std::size_t>(found - contents.entries.begin())]);
+    REQUIRE(artifact.HasValue());
+    CHECK(artifact.Value().type == Type("core.sequence"));
+    const auto &bytes = artifact.Value().payload;
+    CHECK(nlohmann::json::parse(bytes)["tracks"][0]["references"][0]["assetId"] == child.ToString());
+    const auto cached = fixture.Cook();
+    REQUIRE(cached.HasValue());
+    CHECK(cached.Value().cacheHits == contents.entries.size());
+    SECTION("cycle") {
+        fixture.WriteText("assets/child.hsequence", SequenceSource(child, root));
+    }
+    SECTION("identity mismatch") {
+        fixture.WriteText("assets/child.hsequence", SequenceSource(root));
+    }
+    SECTION("wrong reference type") {
+        fixture.WriteText("assets/root.hsequence", SequenceSource(root, TestMeshRecord().id));
+    }
+    REQUIRE(fixture.Cook().HasError());
+    fixture.AssertRetained(first.Value().generation);
+}
+
 TEST_CASE("Host cook publishes registered authored UI documents and tracks their available typed dependencies",
           "[native][prefab-cook][host][runtime_ui]") {
     namespace Ui = Horo::Runtime::Ui;

@@ -56,7 +56,14 @@ namespace Horo::Cinematic {
             bezier[1].tangentIn = {-4, -4.0F};
             auto cubic = ScalarCurveView::Create(bezier);
             REQUIRE(cubic.HasValue());
-            CHECK(Sample(cubic.Value(), 6) == Approx(6.0F).margin(0.005F));
+            CHECK(Sample(cubic.Value(), 6) == 6.0F);
+
+            constexpr auto origin = std::numeric_limits<CurveTime>::max() - 12;
+            for (auto &key : bezier)
+                key.time += origin;
+            auto shifted = ScalarCurveView::Create(bezier);
+            REQUIRE(shifted.HasValue());
+            CHECK(Sample(shifted.Value(), origin + 6) == 6.0F);
 
             std::array hermite{Key(0, 0.0F, CurveInterpolation::HermiteSpline), Key(12, 12.0F)};
             hermite[0].tangentOut = {4, 4.0F};

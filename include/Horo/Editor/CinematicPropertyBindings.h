@@ -4,6 +4,7 @@
  * @brief Inspector property discovery and cinematic Problems/source-navigation adapters. */
 
 #include "Horo/Cinematic/PropertyTrackRuntime.h"
+#include "Horo/Editor/SequenceTimelineState.h"
 #include "Horo/Foundation/BuildOutputStore.h"
 
 namespace Horo::Editor {
@@ -66,6 +67,13 @@ namespace Horo::Editor {
          * @return Typed value or original validating accessor failure.
          */
         [[nodiscard]] Result<Runtime::PropertyBindingValue> Read(const Cinematic::PropertyBindingTargetSnapshot &target) const;
+
+        /** @brief Capture the changed scalar using the live inspector getter and its matching cinematic track.
+         * @param state Armed timeline with current playhead. @param track Resolved destination on the active sequence.
+         * @param target Live inspector selection. @return One record intent for SequenceHistory or a typed rejection. */
+        [[nodiscard]] Result<SequenceTimelineState> RecordScalar(const SequenceTimelineState &state,
+                                                                 const Cinematic::PropertyTrackDescriptor &track,
+                                                                 const Cinematic::PropertyBindingTargetSnapshot &target) const;
 
     private:
         const Runtime::PropertyBindingRegistry &registry_;

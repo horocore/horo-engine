@@ -173,3 +173,51 @@ TEST_CASE("Closed or moved live particle buffers reject extraction without alloc
     CHECK(projectedView.ErrorValue().code.Value() == VfxErrors::ParticleBufferShutDown.code.Value());
     CHECK(projectedHandle.ErrorValue().code.Value() == VfxErrors::ParticleBufferShutDown.code.Value());
 }
+
+TEST_CASE("Translucent sort budget rejects the whole view and permits an exact retry", "[vfx][graph]") {
+    const std::array bindings{Binding(0, VfxParticlePass::Translucent), Binding(1)};
+    auto world = World(bindings);
+    for (const auto &binding : bindings)
+        Populate(*world, binding);
+    const auto snapshot = world->Extract(1, {}, 1).snapshot;
+    auto frontend = Frontend();
+    auto builder = Builder();
+    auto request = Request(*frontend, builder);
+    SECTION("Per-view instance cap") {
+        request.maximumSortInstances = 1;
+    }
+    SECTION("Exhausted wall time") {
+        request.sortBudgetNanoseconds = 0;
+    }
+    const auto rejected = frontend->ScheduleVfx(builder, snapshot, request);
+    REQUIRE(rejected.FailureDescriptor() == &RenderGraphExecutionErrors::VfxSortBudgetExceeded);
+    REQUIRE(rejected.SortBudgetBatch());
+    CHECK(rejected.SortBudgetBatch()->effectSlot == bindings[0].effect.slot);
+    request.sortBudgetNanoseconds.reset();
+    request.maximumSortInstances = 2;
+    const auto admitted = frontend->ScheduleVfx(builder, snapshot, request);
+    REQUIRE(admitted.HasValue());
+    CHECK(admitted.Value().instances == 4);
+    CHECK(admitted.Value().sortedInstances == 2);
+    CHECK(admitted.Value().drawCalls == 2);
+}
+
+TEST_CASE("Equal depth particles retain canonical identity order across constant radix digits", "[vfx][graph][sort]") {
+    const std::array bindings{Binding(257, VfxParticlePass::Translucent), Binding(1, VfxParticlePass::Translucent)};
+    auto world = World(bindings);
+    for (const auto &binding : bindings)
+        Populate(*world, binding, 2);
+    const auto snapshot = world->Extract(1, {}, 1).snapshot;
+    auto frontend = Frontend();
+    auto builder = Builder();
+    auto request = Request(*frontend, builder);
+    request.forward = {1, 0, 0};
+    const auto result = frontend->ScheduleVfx(builder, snapshot, request);
+    REQUIRE(result.HasValue());
+    const auto &refs = std::get<RenderGraphVfx>(result.Value().Workloads().front().workload).order->instances;
+    REQUIRE(refs.size() == 4);
+    for (std::size_t i = 0; i < refs.size(); ++i) {
+        CHECK(snapshot.Batches()[refs[i].batch].id.effectSlot == (i < 2 ? 1 : 257));
+        CHECK(snapshot.Instances()[refs[i].instance].particle == i % 2 + 1);
+    }
+}

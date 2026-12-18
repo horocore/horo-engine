@@ -3,5 +3,5 @@ add_library(HoroEditorCinematicPropertyBindings STATIC
 add_library(HoroEngine::EditorCinematicPropertyBindings ALIAS HoroEditorCinematicPropertyBindings)
 target_compile_features(HoroEditorCinematicPropertyBindings PUBLIC cxx_std_20)
 target_link_libraries(HoroEditorCinematicPropertyBindings
-    PUBLIC HoroEngine::CinematicRuntime HoroEngine::Foundation
+    PUBLIC HoroEngine::CinematicRuntime HoroEngine::Foundation HoroEngine::EditorSequenceTimelineModel
     PRIVATE HoroCinematicSequenceAsset)

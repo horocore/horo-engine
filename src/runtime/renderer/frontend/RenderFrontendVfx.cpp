@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <new>
@@ -43,24 +44,53 @@ namespace Horo::Render {
             return ~((bits & 0x80000000U) ? ~bits : (bits ^ 0x80000000U));
         }
 
-        /** @brief Reads one least-significant-first canonical identity/depth key byte. */
-        std::uint8_t KeyByte(const VfxDrawReference &reference, const RenderWorldSnapshot &snapshot, unsigned byte) noexcept {
-            const auto &batch = snapshot.Batches()[reference.batch];
-            if (byte < 8)
-                return static_cast<std::uint8_t>(snapshot.Instances()[reference.instance].particle >> (8U * byte));
-            const std::array<std::uint32_t, 5> words{batch.id.emitterGeneration, batch.id.emitterSlot, batch.id.effectGeneration,
-                                                     batch.id.effectSlot, reference.depthKey};
-            byte -= 8;
-            return static_cast<std::uint8_t>(words[byte / 4U] >> (8U * (byte % 4U)));
+        /** @brief Least-significant words first, with scene identity common to the entire frame. */
+        using SortKey = std::array<std::uint32_t, 7>;
+
+        SortKey KeyWords(const VfxDrawReference &reference, const RenderWorldSnapshot &snapshot) noexcept {
+            const auto &id = snapshot.Batches()[reference.batch].id;
+            const auto particle = snapshot.Instances()[reference.instance].particle;
+            return {static_cast<std::uint32_t>(particle),
+                    static_cast<std::uint32_t>(particle >> 32),
+                    id.emitterGeneration,
+                    id.emitterSlot,
+                    id.effectGeneration,
+                    id.effectSlot,
+                    reference.depthKey};
+        }
+
+        /** @brief Constant digits leave every stable pass unchanged. Skip their scans and scratch copies. */
+        SortKey VaryingBits(const VfxDrawOrder &order, const RenderWorldSnapshot &snapshot) noexcept {
+            const auto first = KeyWords(order.instances.front(), snapshot);
+            SortKey varying{};
+            for (const auto &reference : order.instances) {
+                const auto key = KeyWords(reference, snapshot);
+                for (std::size_t i = 0; i < key.size(); ++i)
+                    varying[i] |= key[i] ^ first[i];
+            }
+            return varying;
         }
 
         /** @brief Stable LSD radix sort over depth, batch identity, and stable particle identity; never touches simulation. */
-        void SortAlpha(VfxDrawOrder &order, const RenderWorldSnapshot &snapshot, std::vector<VfxDrawReference> &scratch) {
+        bool SortAlpha(VfxDrawOrder &order, const RenderWorldSnapshot &snapshot, std::vector<VfxDrawReference> &scratch,
+                       std::optional<std::uint64_t> budget) {
+            using namespace std::chrono;
+            const auto start = budget ? steady_clock::now() : steady_clock::time_point{};
+            if (budget && *budget == 0)
+                return false;
+            const auto varying = VaryingBits(order, snapshot);
             scratch.resize(order.instances.size());
-            for (unsigned byte = 0; byte < 28; ++byte) {
+            for (unsigned byte = 0; byte < varying.size() * 4; ++byte) {
+                const auto word = byte / 4;
+                const auto shift = 8 * (byte % 4);
+                if (((varying[word] >> shift) & 0xffU) == 0)
+                    continue;
+                const auto digit = [&](const VfxDrawReference &ref) {
+                    return static_cast<std::uint8_t>(KeyWords(ref, snapshot)[word] >> shift);
+                };
                 std::array<std::size_t, 256> offsets{};
                 for (const auto &reference : order.instances)
-                    ++offsets[KeyByte(reference, snapshot, byte)];
+                    ++offsets[digit(reference)];
                 std::size_t next{};
                 for (auto &offset : offsets) {
                     const auto count = offset;
@@ -68,9 +98,12 @@ namespace Horo::Render {
                     next += count;
                 }
                 for (const auto &reference : order.instances)
-                    scratch[offsets[KeyByte(reference, snapshot, byte)]++] = reference;
+                    scratch[offsets[digit(reference)]++] = reference;
                 order.instances.swap(scratch);
+                if (budget && static_cast<std::uint64_t>(duration_cast<nanoseconds>(steady_clock::now() - start).count()) >= *budget)
+                    return false;
             }
+            return true;
         }
 
         /** @brief Determines exact recipe membership from the cooked semantic class. */
@@ -157,8 +190,7 @@ namespace Horo::Render {
         }
 
         /** @brief Builds one complete per-view stage order using retained source values only. */
-        bool PrepareOrder(VfxDrawOrder &order, VfxGraphStage stage, const RenderWorldSnapshot &snapshot, const VfxGraphRequest &request,
-                          std::vector<VfxDrawReference> &scratch) {
+        bool PrepareOrder(VfxDrawOrder &order, VfxGraphStage stage, const RenderWorldSnapshot &snapshot, const VfxGraphRequest &request) {
             order.draws.clear();
             order.nativePrepared = false;
             order.instances.clear();
@@ -176,8 +208,6 @@ namespace Horo::Render {
                     order.instances.push_back({batchIndex, instance, DepthKey(depth)});
                 }
             }
-            if (stage == VfxGraphStage::TranslucentForward)
-                SortAlpha(order, snapshot, scratch);
             return true;
         }
 
@@ -191,11 +221,22 @@ namespace Horo::Render {
             for (std::size_t index = 0; index < stages.size(); ++index) {
                 const auto stage = stages[index];
                 auto &order = slot->orders[index];
-                if (!PrepareOrder(order, stage, snapshot, request, slot->scratch))
+                if (!PrepareOrder(order, stage, snapshot, request))
                     return VfxGraphSchedulingOutcome::Failure(RenderGraphExecutionErrors::InvalidGraph,
                                                               "VFX canonical view depth is nonfinite; no partial batch can be submitted.");
                 if (order.instances.empty())
                     continue;
+                if (stage == TranslucentForward) {
+                    const auto denied = [&](std::size_t index) {
+                        return VfxGraphSchedulingOutcome::SortFailure(RenderGraphExecutionErrors::VfxSortBudgetExceeded,
+                                                                      snapshot.Batches()[order.instances[index].batch].id);
+                    };
+                    if (order.instances.size() > request.maximumSortInstances)
+                        return denied(request.maximumSortInstances);
+                    schedule.sortedInstances = static_cast<std::uint32_t>(order.instances.size());
+                    if (schedule.sortedInstances > 1 && !SortAlpha(order, snapshot, slot->scratch, request.sortBudgetNanoseconds))
+                        return denied(order.instances.size() - 1);
+                }
                 schedule.drawCalls += Detail::CountVfxDrawRuns(order);
                 const auto color = stage == GBuffer ? request.gBuffer : request.sceneColor;
                 const auto depth = stage == Shadow ? request.shadowDepth : request.sceneDepth;

@@ -20,7 +20,9 @@ namespace Horo::Editor {
                                                    EditorWorkspaceViewCommandData &outCommand) const {
         if (!document)
             return false;
-        const SequenceDocumentFrame frame{document->source->identity.instance, document->source->asset, document->timeline};
+        auto timeline = document->timeline;
+        timeline.dirty = document->history.Dirty();
+        const SequenceDocumentFrame frame{document->source->identity.instance, document->source->asset, timeline};
         if (const auto intent = DrawSequenceDocumentView(frame, m_context.localization, m_context.theme.fonts)) {
             outCommand.command = EditorWorkspaceViewCommand::UpdateSequenceTimeline;
             outCommand.documentInstance = intent->document;

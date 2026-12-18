@@ -9,6 +9,7 @@
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/panels/viewport/ViewportSceneReview.h"
 #include "editor/screens/workspace/scene/EditorWorkspaceSceneDocumentState.h"
+#include "editor/screens/workspace/sequence/SequenceSceneRecording.h"
 #include "editor/screens/workspace/viewport/EditorWorkspaceViewportPublication.h"
 
 #include <algorithm>
@@ -87,16 +88,18 @@ namespace Horo::Editor {
                     PreviewObjectTransform(*cmd.objectPayload, *cmd.transformPayload);
                 }
                 break;
-            case EditorWorkspaceViewCommand::CommitObjectTransform:
-                if (cmd.transformUpdates.has_value()) {
-                    HandleDocumentCommandResult(SceneState().commands.Execute(SetSceneObjectTransformsCommand{*cmd.transformUpdates}),
-                                                "Transform objects");
-                } else if (cmd.objectPayload.has_value() && cmd.transformPayload.has_value()) {
-                    HandleDocumentCommandResult(SceneState().commands.Execute(
-                                                    SetSceneObjectTransformCommand{*cmd.objectPayload, *cmd.transformPayload}),
-                                                "Transform object");
-                }
+            case EditorWorkspaceViewCommand::CommitObjectTransform: {
+                if (!cmd.transformUpdates && (!cmd.objectPayload || !cmd.transformPayload))
+                    break;
+                const auto result =
+                    cmd.transformUpdates
+                        ? SceneState().commands.Execute(SetSceneObjectTransformsCommand{*cmd.transformUpdates})
+                        : SceneState().commands.Execute(SetSceneObjectTransformCommand{*cmd.objectPayload, *cmd.transformPayload});
+                if (result.HasValue() && result.Value().committed)
+                    RecordSequenceSceneCommand(*m_viewModel, *m_workspacePanelHost, cmd);
+                HandleDocumentCommandResult(result, cmd.transformUpdates ? "Transform objects" : "Transform object");
                 break;
+            }
             case EditorWorkspaceViewCommand::CancelObjectTransformPreview:
                 CancelObjectTransformPreview();
                 break;

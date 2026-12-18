@@ -40,11 +40,12 @@ namespace Horo::Editor {
         std::string path;
     };
 
-    /** @brief A new name for an existing entry or a new child directory. */
+    /** @brief A new name for an existing entry, folder or sequence. */
     struct AssetBrowserNameRequest final {
         enum class Action {
             Rename,
-            CreateFolder
+            CreateFolder,
+            CreateSequence
         };
         Action action;
         std::string path;

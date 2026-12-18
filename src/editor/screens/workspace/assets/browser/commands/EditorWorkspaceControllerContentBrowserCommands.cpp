@@ -62,6 +62,10 @@ namespace Horo::Editor {
                 if (requests && requests->newEnvironmentQuery)
                     CreateContentBrowserEnvironmentQuery(*requests->newEnvironmentQuery);
                 break;
+            case EditorWorkspaceViewCommand::CreateSequenceAsset:
+                if (cmd.stringPayload && cmd.secondaryStringPayload)
+                    CreateSequenceAsset(*cmd.stringPayload, *cmd.secondaryStringPayload);
+                break;
             case EditorWorkspaceViewCommand::CreateContentBrowserFolder:
                 if (cmd.stringPayload.has_value() && cmd.secondaryStringPayload.has_value())
                     CreateContentBrowserFolder(WorkspaceNativePath(*cmd.stringPayload), *cmd.secondaryStringPayload);

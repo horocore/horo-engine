@@ -29,6 +29,7 @@ namespace Horo::Editor {
         bool canNavigateForward{};
         bool canCreateQuery{};
         bool canCreateBlackboard{};
+        bool canCreateSequence{};
         bool canCreateStateMachine{};
         bool canCreateTask{};
         bool canCreateQueryTree{};

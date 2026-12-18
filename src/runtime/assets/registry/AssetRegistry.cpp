@@ -39,6 +39,7 @@ namespace Horo::Assets {
         constexpr std::uintmax_t kMaximumIndexBytes = 16U * 1024U * 1024U;
         constexpr std::uintmax_t kMaximumSidecarBytes = 1U * 1024U * 1024U;
         constexpr std::size_t kMaximumDiagnostics = 256;
+        constexpr std::string_view kSequenceSourceExtension = ".hsequence";
         constexpr std::string_view kUiCanvasSourceExtension = ".uicanvas";
 
         using TransparentStringSet = std::set<std::string, std::less<>>;
@@ -101,6 +102,7 @@ namespace Horo::Assets {
                                             ".horo"sv,
                                             ".prefab"sv,
                                             ".horoasset"sv,
+                                            kSequenceSourceExtension,
                                             ".uistyle"sv,
                                             ".terrainlayers"sv,
                                             ".foliagetype"sv,
@@ -310,8 +312,9 @@ namespace Horo::Assets {
                     return records;
                 const auto sidecar = scanned.sidecars.find(sourcePath);
                 if (sidecar == scanned.sidecars.end()) {
-                    // Standalone Editor canvases enter the runtime registry only when explicitly paired.
-                    if (PortableFold(Utf8PathText(nativeSource.extension())) != kUiCanvasSourceExtension)
+                    // Standalone editor documents join the registry only after explicit pairing.
+                    const auto extension = PortableFold(Utf8PathText(nativeSource.extension()));
+                    if (extension != kUiCanvasSourceExtension && extension != kSequenceSourceExtension)
                         AddDiagnostic(diagnostics, AssetErrors::SidecarMissing, sourcePath);
                     continue;
                 }

@@ -51,10 +51,12 @@ namespace Horo::Application::ShaderHotReloadTests {
         ShaderHotReloadTargetState state{ShaderTargetBackend::Null, 1, 1};
         std::vector<std::uint8_t> live;
         unsigned preparations{}, adoptions{};
-        bool failPreparation{}, failAdoption{}, wrongThread{};
+        bool failCapture{}, failPreparation{}, emptyCandidate{}, failAdoption{}, wrongThread{};
         const std::thread::id owner{std::this_thread::get_id()};
 
         Result<ShaderHotReloadTargetState> CaptureState() const override {
+            if (failCapture)
+                return Result<ShaderHotReloadTargetState>::Failure(MakeError(ShaderHotReloadErrors::TargetFailure));
             return Result<ShaderHotReloadTargetState>::Success(state);
         }
 
@@ -65,6 +67,8 @@ namespace Horo::Application::ShaderHotReloadTests {
             wrongThread = std::this_thread::get_id() != owner;
             if (failPreparation || expected != state)
                 return Result<std::unique_ptr<IShaderHotReloadCandidate>>::Failure(MakeError(ShaderHotReloadErrors::TargetFailure));
+            if (emptyCandidate)
+                return Result<std::unique_ptr<IShaderHotReloadCandidate>>::Success(nullptr);
             auto candidate = std::make_unique<Candidate>();
             for (const auto &program : programs)
                 candidate->markers.push_back(program.compiled->artifacts.front().payload.front());

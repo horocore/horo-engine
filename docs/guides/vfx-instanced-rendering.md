@@ -874,19 +874,20 @@ same assertion-inclusive scope and do not establish normal-engine FPS or a
 reference-engine performance acceptance budget.
 
 
-#### Prepared mesh spawn recipes
+#### Prepared CPU spawn recipes
 
-CPU `PrepareSpawns` recipes may now supply a host-admitted logical `mesh` handle
-for Mesh descriptors with opaque, masked or additive materials. Additive billboards
-retain an exactly empty mesh handle. Ribbon, translucent, unsupported sorting and
-callback/collision combinations still reject explicitly; no recipe falls back to
-billboards or a different blend class. Cold preparation captures the exact mesh,
-material, topology and pass by value. A structural handle is not native admission
-or ownership: the host retains resources, and frontend draw preparation still
-checks the actual registry generation and geometry/material compatibility.
+`PrepareSpawns` accepts a host-admitted mesh handle for opaque, masked,
+translucent and additive meshes. Billboard and ribbon recipes require an
+empty mesh handle and a translucent or additive material. Translucent
+recipes require `ByDistance`. All other admitted recipes require `None`.
+Cold preparation copies material, topology, pass, atlas grid, fade range
+and ribbon break distance. The host retains the resources. Frontend draw
+preparation checks the actual registry generation and compatibility.
 
-Solid mesh batches reserve two logical extraction credits, additive batches one,
-matching the existing fixed-emitter policy. Insufficient credits omit the whole
+Solid mesh batches reserve two logical extraction credits and additive
+batches reserve one. Translucent batches reserve one credit per potential
+instance to cover interleaved draws. Only connected ribbon segments
+consume final credits. Insufficient credits omit the whole
 batch before copying particles. Native 128-instance draw chunk admission remains
 a separate renderer scheduling budget. Deferred and shadow flags stay false.
 The ADR-128 aggregate CPU ceiling remains 16,384; neither these recipes nor the
@@ -963,3 +964,117 @@ including opaque/masked pixel-depth and reuse/abort checks now at 1080p. A fresh
 16,384-particle additive run also passed and matched all 79 previous cohort fields.
 The isolated manual target remains disabled/excluded by default and unregistered
 with CTest; neither the count sweep nor a throughput threshold runs on each build.
+
+## Trail, atlas and depth controls
+
+An emitter using `RibbonStrip` treats the live pool as a bounded history in
+stable particle ID order. Emit one particle per trail sample. Size X controls
+the full width and the end sample supplies the segment color and opacity.
+Retiring a sample breaks the strip. A gap in IDs, zero-length segment or jump
+past `ribbonBreakDistance` skips the connection. Clear the pool at a reset.
+Extraction compacts the copied frame in place and leaves live particles intact.
+
+For a planar billboard or ribbon, set `atlasColumns` and `atlasRows` to 1–256
+and bind the atlas variant produced by the offline instanced cook. The shader
+uses local Z equal to zero and the third transform column for UV scale and
+offset. The writer preserves the 10,240-byte reflected buffer. Cells run left
+to right then top to bottom over normalized lifetime and clamp to the last
+frame at expiry. Keep both dimensions at one and bind the ordinary material
+for a static texture. Mesh draws require the original full 3D transform.
+
+Select the target particle cook tier in `VfxExtractionBudget::materialTier`
+when preparing the world. The default is Standard for existing hosts. Direct
+and spawned CPU emitters apply this profile once, after validating the
+original material and before publishing any particles. Unknown tiers fail
+world preparation. Color modulation and atlas animation work on all three
+tiers. Compact preserves the original alpha even with depth available.
+Standard and Large use the fade when a capture is available.
+
+For translucent particles set `softDepthRange` in projected depth units. Pass
+an immutable top-left-origin depth image with the same clip convention and
+camera in `VfxDrawView`. Specify dimensions and set `reverseDepth` when needed.
+The fade uses the particle centre and scales the authored alpha. It approximates
+large intersections. An absent capture or nonfinite texel preserves opacity.
+The caller owns the capture for the duration of preparation. No GPU readback
+is initiated. A host without depth capture uses the ordinary opacity path.
+
+## Direct GPU draw sorting
+
+The revision 2 GPU shader supports one bounded translucent emitter per draw.
+Use `ByDistance`, require `SortedTransparency`, and prepare a translucent world
+binding with up to 16 slots. A fixed bitonic network compares view-space depth
+and stable seed slot, placing retired slots last. View forward is up cross right.
+The direct draw does not reorder simulation storage. Separate emitters are
+ordered independently. Larger sorted effects need the CPU radix path. Additive
+draws bypass the network. A revision 1 kernel can still draw additive particles
+and rejects sorted activation. Recook for both Vulkan and Metal before using
+translucency. The GPU bound limits work per draw and does not measure GPU time.
+
+## Reproducible checks
+
+Run these commands from a configured Release build. The optional shader probes
+require glslangValidator, a Vulkan compute queue, pytest and the Python vulkan
+package. They compile test wrappers offline and read back the production vertex
+functions' output. This checks ordering, UVs, position and color before rasterization.
+
+```sh
+cmake --build . --target HoroVfxDrawPackingBenchmark
+./bin/HoroVfxDrawPackingBenchmark
+cmake -P ../../tests/cmake/RunVfxShaderProbes.cmake
+```
+
+On Linux x86-64, GCC 14 Release, AMD EPYC 9V74, a sample run after 20 warm-up
+frames measured the following microseconds per batch across 120 iterations.
+The table reports median and p95 CPU packing time. It excludes simulation,
+sorting, upload, submission and GPU execution. Recheck on the target machine
+before setting a frame budget.
+
+| Instances | Mesh | Billboard with atlas and depth | Ribbon |
+| ---: | ---: | ---: | ---: |
+| 128 | 6.39 / 6.42 | 8.40 / 8.42 | 8.88 / 8.90 |
+| 1,024 | 51.01 / 69.99 | 67.03 / 80.90 | 71.04 / 84.69 |
+| 8,192 | 413.32 / 441.30 | 551.98 / 567.97 | 630.74 / 656.21 |
+
+Mesa 25.0.7 llvmpipe with LLVM 19.1.7 passed 48 ordering cases and the eight-cell
+atlas probe.
+
+### Offscreen Vulkan and OpenGL image baselines
+
+From a Linux build run `cmake -P ../../tests/cmake/RunVfxRasterProbes.cmake`.
+The probe needs EGL with OpenGL 4.5, glslangValidator, SPIRV-Cross, pytest
+and ModernGL. Install the Python vulkan package and a Vulkan graphics ICD
+for the second path. The C++ fixture packs instances using the production renderer.
+The test compiles both stages of the instanced HLSL shader offline, draws to
+RGBA8, then compares every pixel against independent coverage and color
+expectations with a one-byte tolerance per channel. The five images cover
+a tinted mesh quad, a depth-faded billboard selecting the third atlas cell,
+a fully discarded masked billboard, the Compact version of the same atlas
+billboard and a horizontal ribbon. The depth-faded blue billboard has
+alpha 128. Compact keeps the same blue cell at alpha 255.
+
+Vulkan consumes the SPIR-V stages directly. OpenGL uses the GLSL translation
+of those same stages. Both use the same matrix, color, material, texture and
+vertex inputs. The Vulkan path copies the color attachment to host-coherent
+memory after the render pass. On Linux x86-64, Mesa llvmpipe 25.0.7 passed
+all five 32 × 32 Vulkan images with the Khronos validation layer enabled.
+This covers shader output before compositing. It does not measure native
+GPU timings or exercise platform swapchains.
+
+### OpenGL draw timings
+
+On the same Linux machine, OpenGL llvmpipe with LLVM 19.1.7 and ModernGL 5.13
+passed all five image comparisons. The following median / p95 times are
+microseconds per 128 × 128 frame. Each frame clears, draws batches of 128
+instances on the same grid, then waits for completion. The measurement
+includes Python submission overhead and software rasterization. Each row
+uses 60 timed frames after ten warm-up frames with resident inputs.
+
+| Instances | Mesh | Billboard with atlas and depth | Ribbon |
+| ---: | ---: | ---: | ---: |
+| 128 | 155 / 207 | 145 / 183 | 135 / 206 |
+| 1,024 | 780 / 1,302 | 583 / 667 | 514 / 620 |
+| 8,192 | 3,297 / 3,711 | 3,548 / 3,864 | 2,978 / 3,751 |
+
+These are comparison data for this software driver. Hardware measurements,
+Metal image comparisons and production signed shader cook validation remain
+open under #1781 and #1782.

@@ -101,6 +101,38 @@ namespace Horo::Cinematic {
         }
     }  // namespace
 
+    TEST_CASE("Saved property curves match preview across out-of-order frame evaluations", "[unit][cinematic][evaluation][curve]") {
+        const auto assetId = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000001");
+        REQUIRE(assetId.HasValue());
+        SequenceTrackSchema lane{Track(8), SequenceTrackType::Property, 2, {}, {{0, 3.0F}, {8, 19.0F}}};
+        const auto asset = SequenceAsset::Create({CurrentSequenceSchemaVersion, assetId.Value(), {1, 1}, "Shot", 10, {24, 1}, {}, {lane}});
+        REQUIRE(asset.HasValue());
+        const auto saved = SerializeSequenceAsset(asset.Value());
+        REQUIRE(saved.HasValue());
+        const auto opened = ParseSequenceAsset(saved.Value());
+        REQUIRE(opened.HasValue());
+        const auto preview = ScalarCurveView::Create(lane.keys);
+        REQUIRE(preview.HasValue());
+        float target{};
+        const auto apply = [](void *context, float value) noexcept {
+            *static_cast<float *>(context) = value;
+        };
+        auto binding = SequencePropertyBinding::Create(opened.Value().Data().tracks.front(), &target, apply);
+        REQUIRE(binding.HasValue());
+        auto property = std::move(binding).Value();
+        const std::array descriptors{property.Descriptor()};
+        const auto plan = Plan(descriptors);
+        ScratchStorage scratch;
+        HookProbe hooks;
+        for (const auto frame : {7, 2, 9, 0, 5}) {
+            auto cursor = MakeSequenceFrameCursor(Playing(), SequenceCursorResetPolicy::SuppressCurrentBoundary).Value();
+            REQUIRE(plan.Evaluate(Playing(), frame, cursor, scratch.View(), Hooks(hooks)).HasValue());
+            CHECK(target == preview.Value().Sample(frame).Value().value);
+        }
+        lane.keys.clear();
+        CHECK(SequencePropertyBinding::Create(lane, &target, apply).HasError());
+    }
+
     TEST_CASE("Frame evaluation orders sample apply event and camera stages deterministically", "[unit][cinematic][evaluation][order]") {
         std::array<AppliedValue, 8> applied{};
         std::size_t appliedCount = 0;

@@ -234,6 +234,7 @@ namespace Horo::Render::Detail {
         const auto &d = preparation.preparation.descriptor;
         const auto observations = d.readback.enabled ? d.readback.maximumPendingResults : 1u;
         if (const std::array valid{preparation.id.IsValid(), bool(preparation.resourceLease), kernel && kernel->owner == impl_->device,
+                                   !d.sortedTransparency || (kernel && kernel->sortedColor && kernel->sortedDepth),
                                    preparation.deviceIncarnation == impl_->device->incarnation,
                                    preparation.states.size() == VfxGpuStateBufferCount(d), preparation.observations.size() == observations,
                                    SamePlan(plan.Value(), preparation.preparationResources),

@@ -512,3 +512,66 @@ TEST_CASE("Exhausted effect generation stops permanently without wrapping or inv
     CHECK(world->Extract(2, {}, 1).snapshot.Instances().empty());
     CHECK(retained.Instances().size() == 2);
 }
+
+TEST_CASE("Ribbon history breaks at teleports and survives extraction into a new frame", "[vfx][ribbon]") {
+    auto binding = Binding(0);
+    binding.mesh = {};
+    binding.topology = VfxPrimitiveTopology::RibbonStrip;
+    binding.ribbonBreakDistance = 2.0F;
+    const std::array bindings{binding};
+    auto world = World(bindings);
+    Populate(*world, binding, 4);
+    auto particles = world->Particles(binding.effect, binding.emitter);
+    REQUIRE(particles.HasValue());
+    auto view = particles.Value()->View();
+    REQUIRE(view.HasValue());
+    view.Value().positionX[2] = 100;
+    view.Value().positionX[3] = 100;
+    const auto first = world->Extract(1, {}, 1);
+    REQUIRE(first.report.status == VfxExtractionStatus::Complete);
+    REQUIRE(first.snapshot.Instances().size() == 2);
+    CHECK(first.snapshot.Instances()[0].particle == 2);
+    CHECK(first.snapshot.Instances()[1].particle == 4);
+    CHECK(first.snapshot.Instances()[0].position.z == -1.5F);
+    CHECK(first.snapshot.Instances()[0].ribbonAxis.z == -1);
+    view.Value().positionX[2] = 0;
+    view.Value().positionX[3] = 0;
+    const auto second = world->Extract(2, {}, 1);
+    REQUIRE(second.snapshot.Instances().size() == 3);
+    CHECK(first.snapshot.Instances()[1].position.x == 100);
+}
+
+TEST_CASE("Atlas extraction snapshots normalized particle age and rejects invalid lifetimes", "[vfx][atlas]") {
+    auto binding = Binding(0, VfxParticlePass::Translucent);
+    binding.atlasColumns = 4;
+    binding.atlasRows = 2;
+    binding.softDepthRange = 0.125F;
+    const std::array bindings{binding};
+    auto budget = Budget();
+    budget.materialTier = GENERATE(ParticleCookTier::Compact, ParticleCookTier::Standard, ParticleCookTier::Large);
+    auto world = World(bindings, budget);
+    Populate(*world, binding, 1);
+    auto particles = world->Particles(binding.effect, binding.emitter);
+    REQUIRE(particles.HasValue());
+    auto view = particles.Value()->View();
+    REQUIRE(view.HasValue());
+    view.Value().age[0] = 3;
+    view.Value().maximumAge[0] = 4;
+    const auto frame = world->Extract(1, {}, 1);
+    REQUIRE(frame.snapshot.Instances().size() == 1);
+    const auto &instance = frame.snapshot.Instances().front();
+    CHECK(instance.lifetimeFraction == 0.75F);
+    CHECK(instance.atlasColumns == 4);
+    CHECK(instance.atlasRows == 2);
+    CHECK(instance.softDepthRange == (budget.materialTier == ParticleCookTier::Compact ? 0.0F : 0.125F));
+    CHECK(bindings.front().softDepthRange == 0.125F);
+    view.Value().maximumAge[0] = 0;
+    CHECK(world->Extract(2, {}, 1).report.status == VfxExtractionStatus::InvalidParticleData);
+}
+
+TEST_CASE("Unknown particle material profiles fail before world activation", "[vfx][extraction]") {
+    auto budget = Budget();
+    budget.materialTier = ParticleCookTier::Count;
+    const std::array bindings{Binding(0)};
+    CHECK(VfxWorld::Prepare(Scope(), bindings, budget).HasError());
+}

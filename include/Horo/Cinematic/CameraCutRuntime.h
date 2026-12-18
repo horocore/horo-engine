@@ -20,6 +20,18 @@ namespace Horo::Cinematic {
         Runtime::SceneObjectId object;
     };
 
+    /** @brief Camera-only activation shared by the packaged host and the timeline. */
+    struct SequenceCameraPlan final {
+        SequencePlaybackActivation activation;
+        std::vector<CameraCutBinding> bindings;
+    };
+
+    /** @brief Compile the validated camera lane to an ordinary runtime plan with one tick per source frame.
+     * @param source Retained sequence source. @param player Host-issued session and player identity.
+     * @param frame Initial frame. @return Owned plan and bindings or a typed rejection before acquiring camera authority. */
+    [[nodiscard]] Result<SequenceCameraPlan> BuildSequenceCameraPlan(const SequenceAsset &source, SequencePlayerHandle player,
+                                                                     std::uint64_t frame);
+
     /** @brief Camera authority metadata captured together with the immutable playback plan. */
     struct CameraCutActivation final {
         std::span<const CameraCutBinding> bindings; /**< Borrowed only during activation; resolved entity bindings are copied. */

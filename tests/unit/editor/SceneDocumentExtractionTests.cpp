@@ -384,6 +384,13 @@ namespace {
         const auto revision = snapshot.View().lightSnapshotRevision;
         const SceneObjectLightPreview absent{{999999}, objects.component};
         CHECK(ApplyEditorViewportLightPreview(scene->View(), &absent, snapshot).HasError());
+        SceneObjectLightPreview changed{objects.light, objects.component};
+        changed.light.intensity += 10;
+        const SceneLightPreviewSet partial{std::vector{changed, absent}};
+        const SceneLightPreviewSet duplicate{std::vector{changed, changed}};
+        CHECK(ApplyEditorViewportLightPreviews(scene->View(), &partial, snapshot).HasError());
+        CHECK(ApplyEditorViewportLightPreviews(scene->View(), &duplicate, snapshot).HasError());
+        CHECK(snapshot.lights.front().intensity == objects.component.intensity);
         const std::array invalid{valid.front(), SceneObjectTransformPreview{{999999}, {}}};
         CHECK(ApplyEditorViewportTransformPreview(scene->View(), invalid, snapshot).HasError());
         CHECK(snapshot.View().lightSnapshotRevision == revision);

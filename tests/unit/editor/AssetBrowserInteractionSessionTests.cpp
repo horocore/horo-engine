@@ -51,3 +51,25 @@ TEST_CASE("Content Browser interaction session reduces absolute-path actions", "
     REQUIRE(std::holds_alternative<AssetBrowserImportRequest>(import));
     CHECK(std::get<AssetBrowserImportRequest>(import).destination == std::filesystem::path{destination});
 }
+
+TEST_CASE("Sequence creation keeps its directory until the next entry prompt", "[unit][editor][sequence]") {
+    using namespace Horo::Editor;
+    AssetBrowserInteractionSession session;
+    auto directory = AbsoluteTestPath("assets/Scenes");
+    session.OpenCreateSequence(directory);
+    const auto selected = directory;
+    directory.clear();
+    REQUIRE(session.State().sequenceDirectory == selected);
+    const auto command = AssetBrowserInteractionSession::CreateSequence(selected, "Intro");
+    REQUIRE(std::holds_alternative<AssetBrowserNameRequest>(command));
+    const auto &request = std::get<AssetBrowserNameRequest>(command);
+    CHECK(request.action == AssetBrowserNameRequest::Action::CreateSequence);
+    CHECK(request.path == selected);
+    CHECK(request.name == "Intro");
+    CHECK(std::holds_alternative<std::monostate>(AssetBrowserInteractionSession::CreateSequence(selected, "../Intro")));
+    CHECK(std::holds_alternative<std::monostate>(AssetBrowserInteractionSession::CreateSequence("relative", "Intro")));
+    session.State().entryNameBuffer.front() = 'x';
+    session.OpenCreateFolder();
+    CHECK_FALSE(session.State().sequenceDirectory);
+    CHECK(session.State().entryNameBuffer.front() == '\0');
+}

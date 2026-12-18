@@ -1515,7 +1515,8 @@ namespace Horo::Editor {
                 LOG_ERROR("editor.viewport", "Transform preview reapply failed: %s", reapplied.ErrorValue().message.c_str());
         }
         if (m_viewport.Current().lightPreview.has_value()) {
-            const Result<void> reapplied = ApplyEditorViewportLightPreview(*active, &*m_viewport.Current().lightPreview, publication.scene);
+            const Result<void> reapplied =
+                ApplyEditorViewportLightPreviews(*active, &*m_viewport.Current().lightPreview, publication.scene);
             if (reapplied.HasError())
                 LOG_ERROR("editor.viewport", "Light preview reapply failed: %s", reapplied.ErrorValue().message.c_str());
         }

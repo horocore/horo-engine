@@ -58,6 +58,9 @@ namespace Horo::Render {
         RenderGraphResourceId sceneDepth{};
         RenderGraphResourceId shadowDepth{};
         RenderGraphResourceId gBuffer{};
+        /** Maximum translucent instances for this view's fixed-pass radix sort. Zero disables sorting. */
+        std::uint32_t maximumSortInstances{0xffffffffU};
+        std::optional<std::uint64_t> sortBudgetNanoseconds; /**< Optional wall-time deadline checked after each radix pass. */
     };
 
     /** @brief Exact typed work inserted into the graph; merge workloads by pass identity after graph compilation. */
@@ -66,6 +69,7 @@ namespace Horo::Render {
         std::uint32_t recordCount{};
         std::uint32_t drawCalls{};
         std::uint32_t instances{};
+        std::uint32_t sortedInstances{}; /**< Charged translucent work, independent of solid and additive passes. */
 
         /** @brief Returns only inserted semantic passes. @return Stable records owned by this result. */
         [[nodiscard]] std::span<RenderGraphPassWorkload> Workloads() noexcept {
@@ -98,6 +102,18 @@ namespace Horo::Render {
             result.descriptor_ = &descriptor;
             result.context_ = context;
             return result;
+        }
+
+        /** @brief Capture the exact batch that crossed the instance or pass allowance. */
+        [[nodiscard]] static VfxGraphSchedulingOutcome SortFailure(const ErrorCodeDescriptor &descriptor, VfxBatchId batch) noexcept {
+            auto result = Failure(descriptor);
+            result.sortBatch_ = batch;
+            return result;
+        }
+
+        /** @brief Returns the contributing batch for a sort budget denial without allocating diagnostics. */
+        [[nodiscard]] std::optional<VfxBatchId> SortBudgetBatch() const noexcept {
+            return sortBatch_;
         }
 
         /** @brief Preserves an unexpected builder failure. @return Original error without translation. */
@@ -142,5 +158,6 @@ namespace Horo::Render {
         const ErrorCodeDescriptor *descriptor_{};
         std::string_view context_;
         std::optional<Error> original_;
+        std::optional<VfxBatchId> sortBatch_;
     };
 }  // namespace Horo::Render

@@ -5,6 +5,7 @@
 #include "TextureCompatibility.h"
 
 #include <algorithm>
+#include <atomic>
 #include <limits>
 #include <map>
 #include <new>
@@ -282,13 +283,13 @@ namespace Horo::VirtualTexture {
 
     /** @copydoc PageProvider::RetainedEnvelopeBytes */
     std::size_t PageProvider::RetainedEnvelopeBytes() const noexcept {
-        const auto state = state_.load();
+        const auto state = AcquireState();
         return state ? state->envelopeBytes : 0;
     }
 
     /** @copydoc PageProvider::Identity */
     PageGenerationId PageProvider::Identity() const noexcept {
-        const auto state = state_.load();
+        const auto state = AcquireState();
         if (!state || state->closed.load())
             return {};
         const auto &manifest = state->generation->manifest;
@@ -297,16 +298,17 @@ namespace Horo::VirtualTexture {
 
     /** @copydoc PageProvider::Matches */
     bool PageProvider::Matches(const PageReadRequest &expected, const PageReadResult &result) const noexcept {
-        const auto state = state_.load();
-        return state && expected.operation && expected == result.request && expected.generation.owner_.lock() == state &&
-               result.bytes.size() == state->generation->encoding.PageBytes() && result.bytes.size() <= expected.maximumResultBytes &&
-               !state->closed.load();
+        const auto state = AcquireState();
+        if (!state || !expected.operation || expected != result.request)
+            return false;
+        return expected.generation.SharesOwner(state) && result.bytes.size() == state->generation->encoding.PageBytes() &&
+               result.bytes.size() <= expected.maximumResultBytes && !state->closed.load();
     }
 
     /** @copydoc PageProvider::Describe */
     Result<TextureDescriptor> PageProvider::Describe(const TextureReference &reference, const TextureTier admitted) const {
         using Return = Result<TextureDescriptor>;
-        const auto state = state_.load();
+        const auto state = AcquireState();
         if (!state || state->closed.load())
             return Return::Failure(MakeError(PageReadErrors::Closed));
         const auto &generation = *state->generation;
@@ -327,13 +329,13 @@ namespace Horo::VirtualTexture {
     /** @copydoc PageProvider::BeginRead */
     Result<PageReadHandle> PageProvider::BeginRead(PageReadRequest request, CancellationToken cancellation) const {
         using Return = Result<PageReadHandle>;
-        const auto state = state_.load();
+        const auto state = AcquireState();
         if (!state || state->closed.load())
             return Return::Failure(MakeError(PageReadErrors::Closed));
         if (cancellation.IsCancellationRequested())
             return Return::Failure(MakeError(ExtractionCancelled));
         const auto &generation = *state->generation;
-        if (!request.operation || request.generation.owner_.lock() != state)
+        if (!request.operation || !request.generation.SharesOwner(state))
             return Return::Failure(MakeError(ImportErrors::Stale, "Check the operation ID and live provider identity."));
         if (generation.encoding.PageBytes() > request.maximumResultBytes)
             return Return::Failure(MakeError(ImportErrors::Capacity));
@@ -363,7 +365,7 @@ namespace Horo::VirtualTexture {
 
     /** @copydoc PageProvider::Exists */
     Result<bool> PageProvider::Exists(const Assets::AssetId id, const CancellationToken &cancellation) const {
-        const auto state = state_.load();
+        const auto state = AcquireState();
         if (!state || state->closed.load())
             return Result<bool>::Failure(MakeError(PageReadErrors::Closed));
         if (cancellation.IsCancellationRequested())
@@ -374,7 +376,7 @@ namespace Horo::VirtualTexture {
     /** @copydoc PageProvider::Load */
     Result<std::vector<std::uint8_t>> PageProvider::Load(const Assets::AssetId id, const CancellationToken &cancellation) const {
         using Return = Result<std::vector<std::uint8_t>>;
-        const auto state = state_.load();
+        const auto state = AcquireState();
         if (!state || state->closed.load())
             return Return::Failure(MakeError(PageReadErrors::Closed));
         if (cancellation.IsCancellationRequested())
@@ -410,11 +412,22 @@ namespace Horo::VirtualTexture {
         }
     }
 
+    /** @copydoc PageProvider::AcquireState */
+    std::shared_ptr<PageProvider::State> PageProvider::AcquireState() const noexcept {
+        const std::lock_guard lock{stateMutex_};
+        return state_;
+    }
+
     /** @copydoc PageProvider::Shutdown */
     void PageProvider::Shutdown() noexcept {
-        if (auto state = state_.load()) {
-            state->closed.store(true);
-            state_.store(nullptr);
+        // Release the generation outside the lock, including any external storage owners.
+        std::shared_ptr<State> retiring;
+        {
+            const std::lock_guard lock{stateMutex_};
+            if (!state_)
+                return;
+            state_->closed.store(true);
+            retiring = std::move(state_);
         }
     }
 }  // namespace Horo::VirtualTexture

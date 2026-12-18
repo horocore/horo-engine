@@ -8,6 +8,8 @@
 #include "Horo/Animation/AnimationGraph.h"
 #include "Horo/Foundation/CancellationToken.h"
 
+#include <optional>
+
 namespace Horo::Animation {
     /** @brief Fixed implementation ceilings for event payloads, owned queues and traversal scratch. */
     struct AnimationNotifyHardLimits final {
@@ -126,6 +128,7 @@ namespace Horo::Animation {
         GraphActionSectionId startSection{};
         GraphActionQueuePolicy queue{GraphActionQueuePolicy::Queue};
         CancellationToken cancellation{};
+        std::optional<AnimationTime> timelineOffset; /**< Section-relative cinematic pose. Requires IfIdle and explicit owner release. */
     };
 
     /** @brief Complete retained request fact; terminal records live until explicit

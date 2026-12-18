@@ -526,6 +526,15 @@ for cooked media/readiness, and [AUD-008.1 #607](https://github.com/HoroCore/hor
 for sequence-to-sample correlation, transport, seek/preroll and acknowledgements.
 Cinematic does not duplicate or override those Audio decisions.
 
+An authored audio window may supply an `audio` object containing a nonzero
+track-local `key`, linear `gain` in [0, 16], `pitch` in [0.125, 8] and a
+boolean `loop`. Legacy windows without this object use host-supplied settings.
+`ResolveSequenceAudioClip` combines the sampled key with the admitted media
+duration and lane. Before the first voice publication, `PrepareClip` sets the
+resident loop interval and the initial gain and pitch. After a scrub barrier,
+`PrerollSequenceAudio` checks the prepared key before forwarding elapsed time
+to Audio. Audio applies pitch before wrapping the source offset.
+
 ### 6. Sub-Sequence Track
 
 Nests child sequence assets to enable modular cutscene assembly and multi-shot composition:

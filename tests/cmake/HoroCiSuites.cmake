@@ -238,6 +238,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroRuntimeSceneCorePublicHeaderConsumer
     HoroAudioSceneExtractionPublicHeaderConsumer
     HoroCinematicModelTests
+    HoroSequenceReplay
     HoroFractureDocumentTests
     HoroFractureDocumentPublicHeaderConsumer
     HoroCinematicRuntimeTests
@@ -402,6 +403,15 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroNavigationProjectBakeInputNativeTests
     HoroEditorNavigationBakeHostTests
 )
+
+# The headless preset has no dock or game panel. Their isolated profiles still
+# register these tests for focused runs without the full editor.
+if(NOT HORO_BUILD_EDITOR_GUI AND NOT HORO_EDITOR_DOCK_ONLY)
+    list(REMOVE_ITEM HORO_CI_WINDOWS_TARGETS HoroAssetBrowserViewTests HoroEditorAiAuthoringWidgetsTests)
+endif()
+if(NOT HORO_BUILD_EDITOR_GUI AND NOT HORO_EDITOR_GAME_INSPECTION_ONLY)
+    list(REMOVE_ITEM HORO_CI_WINDOWS_TARGETS HoroGameInspectionTests)
+endif()
 
 if(HORO_BUILD_EDITOR_GUI OR HORO_EDITOR_WORLD_COMPOSITION_ONLY)
     list(APPEND HORO_CI_WINDOWS_TARGETS HoroWorldSourceViewportTests)
@@ -665,6 +675,15 @@ endfunction()
 function(horo_finalize_ci_suites)
     add_custom_target(HoroCiAudioRealtimeChecks DEPENDS ${HORO_CI_AUDIO_TARGETS})
     if(HORO_BUILD_INPUT_SDL3)
+        # Ninja treats an unknown dependency as a file. Diagnose missing suite
+        # members at configure time in the CI presets that build the full graph.
+        if(HORO_CI_ISOLATE_TEST_EXECUTABLES AND HORO_BUILD_NAVIGATION_RECAST_DETOUR AND HORO_BUILD_PHYSICS_NATIVE)
+            foreach(member IN LISTS HORO_CI_WINDOWS_TARGETS)
+                if(NOT TARGET "${member}")
+                    message(FATAL_ERROR "HoroCiWindowsChecks requires missing target ${member} (HORO_BUILD_EDITOR_GUI=${HORO_BUILD_EDITOR_GUI})")
+                endif()
+            endforeach()
+        endif()
         add_custom_target(HoroCiWindowsChecks DEPENDS ${HORO_CI_WINDOWS_TARGETS})
         if(WIN32)
             get_property(focused_tests GLOBAL PROPERTY HORO_CI_WINDOWS_FOCUSED_TESTS)

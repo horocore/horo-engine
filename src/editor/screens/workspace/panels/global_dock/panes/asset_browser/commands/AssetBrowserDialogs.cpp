@@ -342,12 +342,12 @@ namespace Horo::Editor {
             PopModalStyle();
         }
 
-        void DrawCreateFolderPopup(AssetBrowserInteractionState &state, const std::string_view directory,
-                                   const AssetBrowserCommandSink &emit, const EditorGuiContext &context) {
+        void DrawCreateEntryPopup(AssetBrowserInteractionState &state, const std::string_view directory,
+                                  const AssetBrowserCommandSink &emit, const EditorGuiContext &context) {
             constexpr const char *popupId = "##ContentBrowserCreateFolder";
-            if (state.openCreateFolder) {
+            if (state.openCreateEntry) {
                 ImGui::OpenPopup(popupId);
-                state.openCreateFolder = false;
+                state.openCreateEntry = false;
             }
             const ImGuiViewport *viewport = ImGui::GetMainViewport();
             const float popupWidth = std::max(160.0F, std::min(460.0F, viewport->WorkSize.x - 32.0F));
@@ -357,10 +357,14 @@ namespace Horo::Editor {
             if (ImGui::BeginPopupModal(popupId, nullptr,
                                        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar |
                                            ImGuiWindowFlags_NoSavedSettings)) {
-                DrawModalHeading(AssetBrowserText.Text(context.localization, "create_folder.title"), context);
-                Ui::FieldLabel(AssetBrowserText.Text(context.localization, "create_folder.name").c_str(), context.theme.fonts);
-                static_cast<void>(Ui::InputTextControl("##ContentBrowserCreateFolderInput", state.createFolderBuffer.data(),
-                                                       state.createFolderBuffer.size(), context.theme.fonts));
+                const bool sequence = state.sequenceDirectory.has_value();
+                const auto action = sequence ? "action.create_sequence" : "action.create_folder";
+                DrawModalHeading(AssetBrowserText.Text(context.localization, sequence ? action : "create_folder.title"), context);
+                Ui::FieldLabel(AssetBrowserText.Text(context.localization, sequence ? "create_sequence.name" : "create_folder.name")
+                                   .c_str(),
+                               context.theme.fonts);
+                static_cast<void>(Ui::InputTextControl("##ContentBrowserCreateFolderInput", state.entryNameBuffer.data(),
+                                                       state.entryNameBuffer.size(), context.theme.fonts));
                 ImGui::Dummy({0.0F, 12.0F});
                 if (Ui::Button({
                         .label = AssetBrowserText.Text(context.localization, "action.cancel").c_str(),
@@ -372,13 +376,14 @@ namespace Horo::Editor {
                 }
                 ImGui::SameLine();
                 if (Ui::Button({
-                        .label = AssetBrowserText.Text(context.localization, "action.create_folder").c_str(),
-                        .size = {112.0F, 32.0F},
+                        .label = AssetBrowserText.Text(context.localization, action).c_str(),
                         .variant = Ui::ButtonVariant::Primary,
-                        .enabled = state.createFolderBuffer[0] != '\0',
+                        .enabled = state.entryNameBuffer[0] != '\0',
                         .font = context.theme.fonts.sans,
                     })) {
-                    emit(AssetBrowserInteractionSession::CreateFolder(directory, state.createFolderBuffer.data()));
+                    const auto name = state.entryNameBuffer.data();
+                    emit(sequence ? AssetBrowserInteractionSession::CreateSequence(*state.sequenceDirectory, name)
+                                  : AssetBrowserInteractionSession::CreateFolder(directory, name));
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::EndPopup();
@@ -822,7 +827,7 @@ namespace Horo::Editor {
         DrawInfoPopup(state, context);
         DrawRenamePopup(state, emit, context);
         DrawDeletePopup(state, emit, context);
-        DrawCreateFolderPopup(state, view.currentDirectory, emit, context);
+        DrawCreateEntryPopup(state, view.currentDirectory, emit, context);
         DrawCreateStateMachinePopup(state, view.decisionSchemas, emit, context);
         DrawCreateTaskDecisionPopup(state, view, emit, context, textInputOwned);
         DrawCreateBlackboardPopup(state, emit, context, textInputOwned);

@@ -96,6 +96,7 @@ namespace Horo::Editor {
             ImGui::EndDisabled();
         }
 
+        constexpr std::string_view CreateSequenceKey = "action.create_sequence";
         constexpr std::string_view CreateBlackboardKey = "action.create_blackboard";
         constexpr std::string_view CreateQueryKey = "action.create_environment_query";
         constexpr std::string_view CreateMachineKey = "action.create_state_machine";
@@ -112,6 +113,7 @@ namespace Horo::Editor {
             const MenuLabel labels[] = {{"action.paste_here"},
                                         {"action.move_here"},
                                         {"action.create_folder"},
+                                        {CreateSequenceKey, view.canCreateSequence},
                                         {CreateBlackboardKey, view.canCreateBlackboard},
                                         {CreateQueryKey, view.canCreateQuery},
                                         {CreateMachineKey, view.canCreateStateMachine},
@@ -149,6 +151,8 @@ namespace Horo::Editor {
             };
             if (create("action.create_folder", "###content_browser_action_create_folder"))
                 session.OpenCreateFolder();
+            if (view.canCreateSequence && create(CreateSequenceKey, "###content_browser_create_sequence"))
+                session.OpenCreateSequence(directory);
             if (view.canCreateBlackboard && create(CreateBlackboardKey, "###content_browser_create_blackboard"))
                 session.OpenCreateBlackboard(directory);
             if (view.canCreateStateMachine && create(CreateMachineKey, "###content_browser_create_state_machine"))

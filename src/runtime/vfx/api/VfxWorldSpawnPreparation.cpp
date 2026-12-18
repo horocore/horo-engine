@@ -1,3 +1,4 @@
+#include "VfxParticleVisual.h"
 #include "VfxWorldSpawnInternal.h"
 
 #include <new>
@@ -16,15 +17,34 @@ namespace Horo::Vfx::SpawnDetail {
                    static_cast<std::uint64_t>(source.simulation.sceneDepth.samples.size()) * sizeof(CpuParticleDepthSample);
         }
 
+        Render::VfxPrimitiveTopology SpawnTopology(ParticleRenderMode mode) noexcept {
+            using enum Render::VfxPrimitiveTopology;
+            switch (mode) {
+                case ParticleRenderMode::Mesh:
+                    return InstancedMesh;
+                case ParticleRenderMode::Billboard:
+                    return CameraFacingBillboard;
+                case ParticleRenderMode::Ribbon:
+                    return RibbonStrip;
+                default:
+                    return Count;
+            }
+        }
+
         /** @brief Admits exact prepared visual recipes without substituting topology, sorting or blend behavior. */
         [[nodiscard]] bool SupportedVisual(const VfxSpawnAssetPreparation &source) noexcept {
             using enum Horo::Render::MaterialAlphaMode;
             const auto mode = source.particles->Data().renderMode;
-            if (mode == ParticleRenderMode::Billboard)
-                return source.mesh == Render::RenderMeshHandle{} && source.materialBlend == Additive;
+            const bool sorted = source.materialBlend == Translucent;
+            if (source.particles->Data().sortMode != (sorted ? ParticleSortMode::ByDistance : ParticleSortMode::None))
+                return false;
+            if (!Detail::ValidVisual(source, SpawnTopology(mode), sorted))
+                return false;
+            if (mode == ParticleRenderMode::Billboard || mode == ParticleRenderMode::Ribbon)
+                return source.mesh == Render::RenderMeshHandle{} && (sorted || source.materialBlend == Additive);
             if (mode != ParticleRenderMode::Mesh || !source.mesh.IsValid())
                 return false;
-            return source.materialBlend == Opaque || source.materialBlend == Masked || source.materialBlend == Additive;
+            return sorted || source.materialBlend == Opaque || source.materialBlend == Masked || source.materialBlend == Additive;
         }
 
         /** @brief Rejects unprepared native/collision/sort paths while preserving the CPU kernel and callback boundary. */
@@ -32,11 +52,13 @@ namespace Horo::Vfx::SpawnDetail {
             const auto &data = source.particles->Data();
             return data.simulationPreference == SimulationPreference::RequireCPU &&
                    data.collisionMode != ParticleCollisionMode::PhysicsWorld && data.collisionMode != ParticleCollisionMode::SceneDepth &&
-                   data.sortMode == ParticleSortMode::None && source.simulation.stageObserver == nullptr && SupportedVisual(source);
+                   source.simulation.stageObserver == nullptr && SupportedVisual(source);
         }
 
         /** @brief Projects only admitted blend classes into the existing immutable renderer pass contract. */
         [[nodiscard]] Render::VfxParticlePass SpawnPass(Render::MaterialAlphaMode blend) noexcept {
+            if (blend == Render::MaterialAlphaMode::Translucent)
+                return Render::VfxParticlePass::Translucent;
             if (blend == Render::MaterialAlphaMode::Opaque)
                 return Render::VfxParticlePass::Opaque;
             if (blend == Render::MaterialAlphaMode::Masked)
@@ -125,9 +147,11 @@ namespace Horo::Vfx::SpawnDetail {
             asset.material = source.material;
             asset.mesh = source.mesh;
             asset.blend = SpawnPass(source.materialBlend);
-            asset.topology = source.particles->Data().renderMode == ParticleRenderMode::Mesh
-                                 ? Render::VfxPrimitiveTopology::InstancedMesh
-                                 : Render::VfxPrimitiveTopology::CameraFacingBillboard;
+            asset.topology = SpawnTopology(source.particles->Data().renderMode);
+            asset.ribbonBreakDistance = source.ribbonBreakDistance;
+            asset.atlasColumns = source.atlasColumns;
+            asset.atlasRows = source.atlasRows;
+            asset.softDepthRange = source.softDepthRange;
             asset.emitter = source.particles->Data().emitter;
             asset.requiredGameplay = source.simulation.requiredGameplay;
             asset.photosensitiveFlash = source.particles->Data().photosensitiveFlash;

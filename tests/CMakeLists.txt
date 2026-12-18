@@ -1486,6 +1486,14 @@ target_include_directories(HoroRuntimeSceneVfxBoundaryTests PRIVATE ${CMAKE_CURR
 target_link_libraries(HoroRuntimeSceneVfxBoundaryTests PRIVATE HoroEngine::RuntimeSceneCore)
 horo_register_catch_test(HoroRuntimeSceneVfxBoundaryTests LABELS "unit;scene;vfx;headless")
 
+add_executable(HoroVfxRasterInputs EXCLUDE_FROM_ALL integration/renderer/VfxRasterInputs.cpp)
+target_compile_features(HoroVfxRasterInputs PRIVATE cxx_std_20)
+target_link_libraries(HoroVfxRasterInputs PRIVATE HoroEngine::RenderApi HoroEngine::VfxApi)
+
+add_executable(HoroVfxDrawPackingBenchmark EXCLUDE_FROM_ALL benchmarks/vfx/DrawPackingBenchmark.cpp)
+target_compile_features(HoroVfxDrawPackingBenchmark PRIVATE cxx_std_20)
+target_link_libraries(HoroVfxDrawPackingBenchmark PRIVATE HoroEngine::RenderApi)
+
 add_executable(HoroVfxCpuSimulationBenchmark EXCLUDE_FROM_ALL benchmarks/vfx/CpuSimulationBenchmark.cpp)
 target_compile_features(HoroVfxCpuSimulationBenchmark PRIVATE cxx_std_20)
 target_include_directories(HoroVfxCpuSimulationBenchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -1538,7 +1546,7 @@ horo_register_catch_test(HoroOfflineVoronoiTests LABELS "unit;destruction;headle
 
 add_executable(HoroChunkMeshCookTests unit/runtime/destruction/ChunkMeshCookTests.cpp unit/runtime/destruction/ChunkCollisionCookTests.cpp)
 target_compile_features(HoroChunkMeshCookTests PRIVATE cxx_std_20)
-target_link_libraries(HoroChunkMeshCookTests PRIVATE HoroEngine::DestructionPhysicsCook)
+target_link_libraries(HoroChunkMeshCookTests PRIVATE HoroEngine::DestructionPhysicsCook HoroEngine::AssetRuntime)
 horo_register_catch_test(HoroChunkMeshCookTests LABELS "unit;destruction;headless")
 
 add_executable(HoroDestructionSaveTests unit/runtime/destruction/DestructionSaveTests.cpp)
@@ -1583,6 +1591,18 @@ target_compile_features(HoroCinematicModelTests PRIVATE cxx_std_20)
 target_include_directories(HoroCinematicModelTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(HoroCinematicModelTests PRIVATE HoroEngine::CinematicModel)
 horo_register_catch_test(HoroCinematicModelTests LABELS "unit;cinematic;headless")
+
+add_executable(HoroSequenceAuthor integration/cinematic/SequenceAuthor.cpp)
+target_link_libraries(HoroSequenceAuthor PRIVATE HoroEngine::CinematicPackage HoroEngine::CinematicModel
+    HoroEngine::EditorSourceDocuments HoroEngine::EditorWorkspaceLayout HoroEngine::PlatformFileStorage)
+add_executable(HoroSequenceReplay integration/cinematic/SequencePlayer.cpp)
+target_link_libraries(HoroSequenceReplay PRIVATE HoroEngine::CinematicPackage HoroEngine::CinematicModel)
+add_dependencies(HoroSequenceReplay HoroSequenceAuthor)
+add_test(NAME HoroSequenceReplay COMMAND "${CMAKE_COMMAND}"
+    "-DAUTHOR=$<TARGET_FILE:HoroSequenceAuthor>" "-DPLAYER=$<TARGET_FILE:HoroSequenceReplay>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunSequenceReplay.cmake")
+set_tests_properties(HoroSequenceReplay PROPERTIES LABELS "integration;cinematic;headless;ci-windows" TIMEOUT 30)
+
 add_executable(HoroCinematicRuntimeTests
         support/AllocationProbe.cpp
         unit/runtime/cinematic/SequenceEvaluationTests.cpp
@@ -3809,7 +3829,7 @@ if (HORO_BUILD_EDITOR_GUI)
     add_executable(HoroCameraCutEditorIntegrationTests unit/runtime/cinematic/CameraCutEditorIntegrationTests.cpp)
     target_compile_features(HoroCameraCutEditorIntegrationTests PRIVATE cxx_std_20)
     target_include_directories(HoroCameraCutEditorIntegrationTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(HoroCameraCutEditorIntegrationTests PRIVATE
+    target_link_libraries(HoroCameraCutEditorIntegrationTests PRIVATE HoroEngine::CinematicPackage HoroEngine::EditorSourceDocuments
         HoroEngine::Gui HoroEngine::EditorRenderExtraction HoroEngine::AISceneIntegration HoroEngine::DecisionCookHost)
     horo_register_catch_test(HoroCameraCutEditorIntegrationTests LABELS "unit;cinematic;camera;editor;headless")
 endif ()
@@ -4223,6 +4243,7 @@ add_executable(HoroFoundationCancellationProgressTests
 target_compile_features(HoroFoundationCancellationProgressTests PRIVATE cxx_std_20)
 target_link_libraries(HoroFoundationCancellationProgressTests PRIVATE HoroEngine::Foundation)
 add_executable(HoroFoundationConfigurationTests
+        unit/foundation/FiniteDecimalTests.cpp
         unit/foundation/ConfigurationTests.cpp
 )
 

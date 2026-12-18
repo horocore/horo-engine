@@ -104,6 +104,9 @@ namespace Horo::Audio {
         [[nodiscard]] AudioVoiceHandle Voice() const noexcept;
         /** @brief Report whether the exclusive owner retains copied resident PCM. @return False for streamed or detached playback. */
         [[nodiscard]] bool HasResidentSource() const noexcept;
+        /** @brief Set the resident loop on the exclusive preparation owner before the first publication.
+         * @param loop Source frame interval or disabled loop. @return Rejection for invalid bounds or an already published voice. */
+        [[nodiscard]] Result<void> PrepareResidentLoop(AudioVoiceLoop loop);
         /** @brief Copies the source converter's immutable preparation bound without reading callback state.
          * @return Input read-ahead in source frames and its rate.
          */

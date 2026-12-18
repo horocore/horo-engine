@@ -34,10 +34,12 @@
 #include "editor/project_model/EditorViewportRevision.h"
 #include "editor/screens/workspace/EditorWorkspaceViewModel.h"
 #include "editor/screens/workspace/ai/WorkspaceAiPresentation.h"
+#include "editor/screens/workspace/assets/browser/ContentBrowserWorkspacePresentation.h"
 #include "editor/screens/workspace/gameplay/GameplayBehaviorRequestValidation.h"
 #include "editor/screens/workspace/prefab/PrefabApplyRecoveryState.h"
 #include "editor/screens/workspace/prefab/assets/PrefabApplyTransaction.h"
 #include "editor/screens/workspace/project_settings/WorkspaceAudioPreviewPresentation.h"
+#include "editor/screens/workspace/sequence/SequenceSceneRecording.h"
 #include "editor/screens/workspace/terrain/TerrainWorkspacePresentation.h"
 #include "extensions/InspectorProviderApproval.h"
 #include "gameplay/EditorWorkspaceGameplayToolingState.h"
@@ -206,6 +208,7 @@ namespace Horo::Editor {
         m_viewModel->Terrain().terrainAssetCreationAvailable =
             terrain.assetFactory && static_cast<bool>(*terrain.assetFactory) && m_mutableAssetRegistry && m_mutations;
         m_viewModel->Ai().blackboardCreationAvailable = m_mutableAssetRegistry && m_mutations && m_durableFiles;
+        m_viewModel->ContentBrowser().canCreateSequence = m_mutableAssetRegistry && m_mutations && m_durableFiles;
         m_viewModel->Ai().environmentQueryCreationAvailable =
             m_environmentQuery->latticeFactory && m_querySchema && m_mutableAssetRegistry && m_mutations && m_durableFiles;
         InitializeWorldBake(dependencies);
@@ -310,6 +313,7 @@ namespace Horo::Editor {
             LOG_ERROR("editor.scene_document", "Default scene validation failed: %s", installed.ErrorValue().message.c_str());
             return false;
         }
+        StopSequenceRecording(*m_viewModel);
         m_defaultScenePath = std::move(projectScene.absolutePath);
         m_sceneFingerprint = std::move(projectScene.fingerprint);
         SceneState().history.Clear();

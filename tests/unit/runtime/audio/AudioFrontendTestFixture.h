@@ -156,14 +156,24 @@ namespace Horo::Tests::VoiceRenderFixture {
             CapturingOutput *output{};
             std::unique_ptr<AudioFrontend> frontend;
 
+            struct ResidentSource {
+                void (*initialize)(std::span<float>){};
+                std::uint32_t rampFrames{1};
+            };
+
             explicit PreviewRig(const std::uint32_t period = 16, const AudioLatencyProfile profile = AudioLatencyProfile::Balanced,
                                 const std::uint64_t formatRevision = 1, const AudioBackendKind reportedKind = AudioBackendKind::NullAudio,
-                                const std::optional<MixerMeterTap> meter = std::nullopt) {
+                                const std::optional<MixerMeterTap> meter = std::nullopt, const AudioCinematicClip *clip = nullptr,
+                                ResidentSource source = {nullptr, 1}) {
                 auto backend = std::make_unique<CapturingOutput>();
                 output = backend.get();
                 output->reportedKind = reportedKind;
                 auto candidate = Output(std::move(backend), period, profile, formatRevision);
-                auto voice = AudioVoiceRenderRuntime::CreateResident(registry, samples.Source(), Playback(), Descriptor());
+                auto playback = Playback();
+                playback.rampFrames = source.rampFrames;
+                if (source.initialize)
+                    source.initialize(samples.pcm);
+                auto voice = AudioVoiceRenderRuntime::CreateResident(registry, samples.Source(), playback, Descriptor());
                 REQUIRE(voice.HasValue());
                 auto mixer = MixerFixture::Profile();
                 mixer.meter = meter;
@@ -173,6 +183,8 @@ namespace Horo::Tests::VoiceRenderFixture {
                                                            Runtime(mixer),
                                                            Plan(Asset(), 1, nullptr, mixer),
                                                            Request()};
+                if (clip)
+                    REQUIRE(Internal::AudioFrontendComposition::PrepareClip(resources, *clip).HasValue());
                 auto created = Internal::AudioFrontendComposition::Create(resources, candidate);
                 REQUIRE(created.HasValue());
                 frontend = std::move(created).Value();

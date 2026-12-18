@@ -72,13 +72,16 @@ namespace VulkanVfxGpuSmoke {
             Hash(root / path, digest);
         Hash(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/shaders/runtime/vfx_simulation.hlsl",
              "sha256:8e57a76ccfdfd633ff7157e8bc86d8f7168f4573b39dd9019e1e9c27bb98b7ba");
-        Hash(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets/shaders/runtime/vfx_gpu_draw.hlsl",
+        Hash(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "tests/fixtures/shaders/vfx_gpu_vulkan_locked/vfx_gpu_draw_v1.hlsl",
              "sha256:dd36b30f3d5ae49a47805b2a75dce0c7ceaa277668641f89f3872e9d97d8e6d0");
     }
 
     CookedVfxGpuProgram Load(const std::filesystem::path &root, VfxGpuProgramRole role, std::string_view prefix) {
         const auto target = Horo::Editor::Offline::VfxGpuVulkanCookTarget();
         auto manifest = MakeVfxGpuShaderManifest(role, target);
+        // This authenticated family predates view-local sorting and exercises only additive draws.
+        if (role == VfxGpuProgramRole::Draw)
+            manifest.sourceRevision = 1;
         auto payload = Read(root / (std::string{prefix} + ".horoshdr"));
         const auto metadata = Read(root / (std::string{prefix} + ".reflection.json"));
         auto bound = Value(DecodeReflectedShaderArtifact(manifest, target, payload, metadata));
@@ -253,9 +256,7 @@ namespace VulkanVfxGpuSmoke {
         /** @brief Prepares real Vulkan execution exclusively from the validated asset's authored observation policy. */
         void Prepare(bool observe = true, bool photosensitiveFlash = false) {
             auto &frontend = *owner_.frontend;
-            const auto bytes = count_ * VfxGpuObservationWords::Bytes;
-            if (observe)
-                Value(frontend.PrepareVfxGpuReadbackStorage({bytes, bytes, bytes, 16, 1}, {1, bytes, 16}, 1024U * 1024U, 5s));
+            const auto policy = observe ? PrepareObservation() : VfxGpuReadbackDescriptor{};
             auto seed = Cpu(forces_, count_);
             Value(seed.Advance({.deltaSeconds = 0, .burstCount = count_, .tick = 0}));
             const auto view = Value(seed.Extract());
@@ -277,11 +278,7 @@ namespace VulkanVfxGpuSmoke {
             info.maximumPendingSteps = 2;
             info.maximumSteps = 128;
             info.maximumDeltaSeconds = Delta;
-            const VfxGpuReadbackDescriptor
-                policy{true, 1,      VfxGpuReadbackPurpose::DiagnosticsCapture, VfxGpuReadbackRequirement::RequiredForVisualEffect,
-                       1,    count_, count_ * VfxGpuObservationWords::Bytes,    1};
-            const auto source =
-                Source(SimulationPreference::RequireGPU, observe ? policy : VfxGpuReadbackDescriptor{}, count_, photosensitiveFlash);
+            const auto source = Source(SimulationPreference::RequireGPU, policy, count_, photosensitiveFlash);
             const auto admission = CookAdmission(source);
             auto logical = Value(GpuParticleSimulator::Create(admission, info));
             CheckReadbackPolicy(logical->Preparation().descriptor.readback, source.Data().gpuReadback);
@@ -522,6 +519,19 @@ namespace VulkanVfxGpuSmoke {
         }
 
     private:
+        /** @brief Reserve storage and declare the same checked byte count in the authored observation policy. */
+        VfxGpuReadbackDescriptor PrepareObservation() {
+            REQUIRE(count_ <= std::numeric_limits<std::uint32_t>::max() / VfxGpuObservationWords::Bytes);
+            const auto bytes = static_cast<std::uint32_t>(count_ * VfxGpuObservationWords::Bytes);
+            Value(owner_.frontend->PrepareVfxGpuReadbackStorage({bytes, bytes, bytes, 16, 1}, {1, bytes, 16}, 1024U * 1024U, 5s));
+            return {.enabled = true,
+                    .purpose = VfxGpuReadbackPurpose::DiagnosticsCapture,
+                    .requirement = VfxGpuReadbackRequirement::RequiredForVisualEffect,
+                    .maximumRecords = count_,
+                    .maximumBytesPerResult = bytes,
+                    .maximumPendingResults = 1};
+        }
+
         NativeOwner &owner_;
         CookedVfxGpuPrograms family_;
         std::span<const CpuParticleForceModule> forces_;

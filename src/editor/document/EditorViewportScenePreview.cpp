@@ -181,16 +181,24 @@ namespace Horo::Editor {
             return nullptr;
         }
 
-        Result<std::size_t> StageLights(const Runtime::RuntimeSceneView &scene, const SceneObjectLightPreview *preview,
+        Result<std::size_t> StageLights(const Runtime::RuntimeSceneView &scene, const SceneLightPreviewSet *previews,
                                         const std::span<const EditorViewportTransformOverride> overrides,
                                         const EditorViewportSceneSnapshot &snapshot, EditorViewportLightStaging &bank) {
             std::size_t count = 0;
+            std::size_t matched{};
+            const auto values = previews ? previews->Values() : std::span<const SceneObjectLightPreview>{};
             for (const auto &source : snapshot.eligibleLights) {
+                const auto it = std::ranges::lower_bound(values, source.object, {}, &SceneObjectLightPreview::object);
+                const auto *preview = it != values.end() && it->object == source.object ? &*it : nullptr;
+                if (preview)
+                    ++matched;
                 const auto result =
                     StageLight(scene, source, preview, overrides, bank, count, snapshot.documentRevision, snapshot.lightColorSourcePolicy);
                 if (result.HasError())
                     return Result<std::size_t>::Failure(result.ErrorValue());
             }
+            if (matched != values.size())
+                return Result<std::size_t>::Failure(MakeError(ViewportSceneErrors::ObjectNotFound));
             return Result<std::size_t>::Success(count);
         }
 
@@ -203,17 +211,6 @@ namespace Horo::Editor {
                 bank.lights.resize(Render::MaximumSceneLights);
                 bank.objects.resize(Render::MaximumSceneLights);
             }
-        }
-
-        Result<void> ValidateLightPreview(const SceneObjectLightPreview *preview, const EditorViewportSceneSnapshot &snapshot) {
-            if (preview == nullptr)
-                return Result<void>::Success();
-            if (!preview->object.IsValid() || !IsValidLightComponent(preview->light))
-                return InvalidPreview();
-            if (std::ranges::find(snapshot.eligibleLights, preview->object, &EditorViewportLightSource::object) ==
-                snapshot.eligibleLights.end())
-                return Result<void>::Failure(MakeError(ViewportSceneErrors::ObjectNotFound));
-            return Result<void>::Success();
         }
 
         /** @brief Checks the three parallel draw columns before appending or removing transient geometry. */
@@ -406,10 +403,26 @@ namespace Horo::Editor {
 
     Result<void> ApplyEditorViewportLightPreview(const Runtime::RuntimeSceneView &scene, const SceneObjectLightPreview *preview,
                                                  EditorViewportSceneSnapshot &snapshot) {
+        if (!preview)
+            return ApplyEditorViewportLightPreviews(scene, nullptr, snapshot);
+        const SceneLightPreviewSet single{*preview};
+        return ApplyEditorViewportLightPreviews(scene, &single, snapshot);
+    }
+
+    /** @copydoc ApplyEditorViewportLightPreviews */
+    Result<void> ApplyEditorViewportLightPreviews(const Runtime::RuntimeSceneView &scene, const SceneLightPreviewSet *preview,
+                                                  EditorViewportSceneSnapshot &snapshot) {
         if (!ValidSnapshot(scene, snapshot))
             return InvalidPreview();
-        if (const auto validation = ValidateLightPreview(preview, snapshot); validation.HasError())
-            return validation;
+        if (preview) {
+            const auto values = preview->Values();
+            if (values.empty() || values.size() > Render::MaximumSceneLights ||
+                std::ranges::adjacent_find(values, {}, &SceneObjectLightPreview::object) != values.end())
+                return InvalidPreview();
+            for (const auto &light : values)
+                if (!light.object.IsValid() || !IsValidLightComponent(light.light))
+                    return InvalidPreview();
+        }
         auto *bank = AvailableBank(snapshot);
         if (bank == nullptr)
             return InvalidPreview();
