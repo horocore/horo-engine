@@ -42,27 +42,6 @@ namespace Horo::Editor::Ui {
             return state.playhead != previous || state.firstFrame != start;
         }
 
-        /** @brief Keep the curve and lane on the same captured key while the playhead moves. */
-        void SelectKey(const Cinematic::SequenceTrackSchema &track, SequenceTimelineState &state) {
-            if (state.selectedTrack != track.id.stableValue) {
-                state.selectedFrame = state.playhead;
-                state.selectedTrack = track.id.stableValue;
-            }
-            const auto cut = std::ranges::find(track.cuts, state.playhead, &Cinematic::SequenceCameraKey::frame);
-            if (cut != track.cuts.end())
-                state.cameraObject = cut->object;
-            const auto key = std::ranges::lower_bound(track.keys, state.playhead, {}, &Cinematic::ScalarCurveKey::time);
-            if (key == track.keys.end() || static_cast<std::uint64_t>(key->time) != state.playhead)
-                return;
-            state.selectedFrame = state.playhead;
-            state.value = key->value;
-            state.incoming = key->tangentIn.valueOffset;
-            state.outgoing = key->tangentOut.valueOffset;
-            state.incomingFrames = key->tangentIn.timeOffset;
-            state.outgoingFrames = key->tangentOut.timeOffset;
-            state.interpolation = state.compact ? Cinematic::CurveInterpolation::Linear : key->interpolation;
-        }
-
         /** @brief Use the same horizontal hit area for a point and its timeline marker. */
         std::uint64_t PickKey(const SequenceTimelineState &state, std::uint64_t duration, std::span<const Cinematic::ScalarCurveKey> keys,
                               float left, float width) {
@@ -207,7 +186,7 @@ namespace Horo::Editor::Ui {
                 const auto curve = Cinematic::ScalarCurveView::Create(track.keys);
                 if (curve.HasValue()) {
                     if (CurvePreview(curve.Value(), duration, state)) {
-                        SelectKey(track, state);
+                        SelectTimelineKey(track, state);
                         changed = true;
                     }
                     auto sample = curve.Value().Sample(static_cast<Cinematic::CurveTime>(state.playhead));
@@ -284,7 +263,7 @@ namespace Horo::Editor::Ui {
             const float width = ImGui::GetItemRectSize().x;
             if (ImGui::IsItemActivated()) {
                 state.playhead = PickKey(state, duration, track.keys, left, width);
-                SelectKey(track, state);
+                SelectTimelineKey(track, state);
                 state.draggingKey = std::ranges::binary_search(track.keys, state.playhead, {}, &Cinematic::ScalarCurveKey::time);
             } else if (!state.draggingKey || ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
                 state.playhead = state.FrameAt(duration, (ImGui::GetIO().MousePos.x - left) / width);
@@ -371,7 +350,7 @@ namespace Horo::Editor::Ui {
                         return track.id.stableValue == state.selectedTrack;
                     });
                     if (lane != data.tracks.end())
-                        SelectKey(*lane, state);
+                        SelectTimelineKey(*lane, state);
                 }
                 if (state.compact) {
                     state.recording = false;
@@ -414,7 +393,7 @@ namespace Horo::Editor::Ui {
                     ImGui::TableSetColumnIndex(1);
                     if (DrawLane(track, data.durationFrames, state, height)) {
                         if (!state.draggingKey && state.edit == SequenceEdit::None)
-                            SelectKey(track, state);
+                            SelectTimelineKey(track, state);
                         changed = true;
                     }
                     if (track.id.stableValue == state.selectedTrack &&

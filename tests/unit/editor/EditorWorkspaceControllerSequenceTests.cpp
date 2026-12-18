@@ -370,3 +370,72 @@ TEST_CASE("Timeline scrubbing previews multiple lights together and restores aut
     CHECK(PreviewIntensity(controller.ViewModel(), ids[0]) == original[0]);
     CHECK(PreviewIntensity(controller.ViewModel(), ids[1]) == original[1]);
 }
+
+TEST_CASE("Timeline history restores the selected key controls and drops removed track filters", "[unit][editor][sequence]") {
+    SequenceProject project;
+    project.Write("take.hsequence", SequenceDocumentTests::Source());
+    HoroEditorWorkspaceControllerPolicyTests::FocusedWorkspaceController controller(project.root);
+    controller.ProcessCommand(Open("take.hsequence"));
+    REQUIRE(controller.ViewModel().sequenceDocuments.size() == 1);
+    const auto timeline = [&] {
+        return controller.ViewModel().sequenceDocuments.front().timeline;
+    };
+    const auto apply = [&](SequenceEdit edit, SequenceTimelineState state) {
+        state.edit = edit;
+        EditorWorkspaceViewCommandData command;
+        command.command = EditorWorkspaceViewCommand::UpdateSequenceTimeline;
+        command.documentInstance = controller.ViewModel().ActiveDocument();
+        command.sequenceTimeline = state;
+        controller.ProcessCommand(command);
+    };
+
+    apply(SequenceEdit::AddProperty, timeline());
+    auto key = timeline();
+    REQUIRE(key.selectedTrack != 0);
+    key.playhead = 5;
+    key.value = 2.5F;
+    key.soloTrack = key.selectedTrack;
+    apply(SequenceEdit::SetKey, key);
+    key.value = 8.0F;
+    key.interpolation = Horo::Cinematic::CurveInterpolation::CubicBezier;
+    key.outgoingFrames = 2;
+    key.outgoing = 1.5F;
+    apply(SequenceEdit::SetKey, key);
+    REQUIRE(timeline().value == 8.0F);
+
+    apply(SequenceEdit::Undo, timeline());
+    CHECK(timeline().value == 2.5F);
+    CHECK(timeline().interpolation == Horo::Cinematic::CurveInterpolation::Linear);
+    CHECK(timeline().outgoingFrames == 0);
+    CHECK(timeline().outgoing == 0);
+    CHECK(timeline().soloTrack == key.selectedTrack);
+    apply(SequenceEdit::Redo, timeline());
+    CHECK(timeline().value == 8.0F);
+    CHECK(timeline().outgoing == 1.5F);
+    CHECK(timeline().outgoingFrames == 2);
+
+    for (int step = 0; step < 3; ++step)
+        apply(SequenceEdit::Undo, timeline());
+    CHECK(timeline().selectedTrack == 0);
+    CHECK(timeline().soloTrack == 0);
+    CHECK(timeline().playhead == 5);
+    apply(SequenceEdit::AddProperty, timeline());
+    CHECK(timeline().selectedTrack == key.selectedTrack);
+    CHECK(timeline().value == 0);
+}
+
+TEST_CASE("History restores the exact camera cut independently of the selected lane", "[unit][editor][sequence]") {
+    auto data = SequenceDocumentTests::Asset().Data();
+    data.tracks[2].cuts = {{5, 73}};
+    const auto restored = Horo::Cinematic::SequenceAsset::Create(std::move(data));
+    REQUIRE(restored.HasValue());
+    SequenceTimelineState state{.playhead = 5, .selectedTrack = 11, .mutedTrack = 99, .cameraPreview = true, .cameraObject = 85};
+    RestoreTimelineSelection(restored.Value(), state);
+    CHECK(state.cameraObject == 73);
+    CHECK_FALSE(state.cameraPreview);
+    CHECK(state.selectedTrack == 11);
+    CHECK(state.mutedTrack == 0);
+    state.playhead = 6;
+    RestoreTimelineSelection(restored.Value(), state);
+    CHECK(state.cameraObject == 0);
+}

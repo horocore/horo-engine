@@ -75,6 +75,15 @@ namespace Horo::Editor {
             return preview;
         }
 
+        /** @brief Preserve uncommitted controls on a history boundary where there is nothing to undo or redo. */
+        void StepTimeline(SequenceWorkspaceDocument &session, SequenceTimelineState &request) {
+            auto restored = session.history.Step(session.source, request.edit == SequenceEdit::Redo);
+            if (restored == session.source)
+                return;
+            session.source = std::move(restored);
+            RestoreTimelineSelection(session.source->asset, request);
+        }
+
         /** @brief Apply one active document intent, keeping failures attached to the original draft. */
         const char *ApplyTimeline(SequenceWorkspaceDocument &session, SequenceTimelineState request, const std::filesystem::path &root,
                                   DurableFileSystem &files) {
@@ -89,9 +98,9 @@ namespace Horo::Editor {
                 session.timeline = {};
                 return nullptr;
             }
-            if (request.edit == SequenceEdit::Undo || request.edit == SequenceEdit::Redo)
-                session.source = session.history.Step(session.source, request.edit == SequenceEdit::Redo);
-            else if (request.edit == SequenceEdit::Save) {
+            if (request.edit == SequenceEdit::Undo || request.edit == SequenceEdit::Redo) {
+                StepTimeline(session, request);
+            } else if (request.edit == SequenceEdit::Save) {
                 if (auto saved = session.Save(root, files); saved.HasError())
                     return SequenceSaveMessage(saved.ErrorValue());
             } else if (request.edit != SequenceEdit::None && request.edit != SequenceEdit::ToggleCamera) {
@@ -102,8 +111,7 @@ namespace Horo::Editor {
                 }
                 session.source = std::move(edited).Value();
             }
-            if (request.edit == SequenceEdit::SetCamera || request.edit == SequenceEdit::DeleteCamera ||
-                request.edit == SequenceEdit::Undo || request.edit == SequenceEdit::Redo)
+            if (request.edit == SequenceEdit::SetCamera || request.edit == SequenceEdit::DeleteCamera)
                 request.cameraPreview = false;
             request.conflict = session.timeline.conflict;
             if (request.edit == SequenceEdit::AddProperty)
