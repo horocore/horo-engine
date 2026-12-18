@@ -3,6 +3,7 @@
 #include "Horo/Runtime/Save/SaveSceneCanonicalState.h"
 #include "SaveArchiveReaderTestHelpers.h"
 #include "SaveCaptureSnapshotTestUtils.h"
+#include "SaveFilesystemTestSupport.h"
 
 #include <algorithm>
 #include <array>
@@ -322,28 +323,66 @@ namespace Horo::Runtime {
             bool reverse_;
         };
 
-        /** @brief Every invocation reopens the bytes, binds a new registry and reconstructs its entire inactive bundle. */
-        void Restore(World &live, const FinalizedSaveArchive &source, Fault fault, bool reverse) {
-            const auto prior = live;
-            const auto archive = SaveArchiveReader{}.Read(source.Archive().bytes);
-            REQUIRE(archive.HasValue());
-            REQUIRE(ValidateSaveSceneCanonicalArchive(archive.Value()).HasValue());
-            Bundle bundle{live, archive.Value().Header().profile, fault};
-            const auto registry = Registry(live);
+        auto BuildReceipts(Bundle &bundle, const ValidatedSaveArchive &archive, bool reverse) {
             std::vector<std::unique_ptr<IStagedRestoreParticipant>> candidates;
             for (std::size_t i = 0; i < Names.size(); ++i) {
                 const auto owner = Owner(i);
-                const auto &owners = archive.Value().Manifest().participants;
+                const auto &owners = archive.Manifest().participants;
                 const auto found = std::ranges::find(owners, owner.participant, &SaveManifestParticipant::participant);
                 REQUIRE(found != owners.end());
                 REQUIRE(found->chunks == owner.ownedRecords);
-                auto chunk = archive.Value().SelectChunk(owner.ownedRecords.front());
+                auto chunk = archive.SelectChunk(owner.ownedRecords.front());
                 REQUIRE(chunk.HasValue());
                 REQUIRE(chunk.Value());
                 candidates.push_back(std::make_unique<Participant>(bundle, i, found->schemaVersion, *std::move(chunk).Value()));
             }
             if (reverse)
                 std::ranges::reverse(candidates);
+            return candidates;
+        }
+
+        void VerifyCommit(StagedRestoreTransaction &transaction, const StagedRestoreActivationEvidence &evidence, Bundle &bundle,
+                          const SaveOperationHandle &handle) {
+            CHECK(bundle.publications == 1);
+            CHECK(bundle.transfers == 3);
+            CHECK(bundle.rollbacks == std::array<unsigned, 3>{});
+            REQUIRE(handle.Snapshot());
+            CHECK(handle.Snapshot()->commit == SaveOperationCommitOutcome::Committed);
+            CHECK(transaction.Activate(evidence, bundle).HasError());
+            CHECK(bundle.publications == 1);
+        }
+
+        void VerifyActivation(StagedRestoreTransaction &transaction, Bundle &bundle, const SaveOperationHandle &handle,
+                              const StagedRestoreContext &context) {
+            const auto fault = bundle.fault;
+            if (fault == Fault::Cancel)
+                REQUIRE(handle.RequestCancellation() == SaveCancellationRequestResult::Requested);
+            if (fault == Fault::ProfileSwitch)
+                bundle.active = Id<GameProfileId>(99);
+            StagedRestoreActivationEvidence evidence{context.registryGeneration, context.sessionGeneration, context.sceneIncarnation};
+            if (fault == Fault::StaleScene)
+                ++evidence.sceneIncarnation;
+            const auto activated = transaction.Activate(evidence, bundle);
+            if (fault == Fault::None) {
+                REQUIRE(activated.HasValue());
+                VerifyCommit(transaction, evidence, bundle, handle);
+                return;
+            }
+            const auto &error = fault == Fault::Cancel          ? SaveErrors::OperationCancelled
+                                : fault == Fault::ProfileSwitch ? SaveErrors::NamespaceStale
+                                                                : SaveErrors::RestoreActivationStale;
+            RequireError(activated, error);
+        }
+
+        /** @brief Every invocation reopens the bytes, binds a new registry and reconstructs its entire inactive bundle. */
+        void Restore(World &live, std::span<const std::byte> source, Fault fault, bool reverse) {
+            const auto prior = live;
+            const auto archive = SaveArchiveReader{}.Read(source);
+            REQUIRE(archive.HasValue());
+            REQUIRE(ValidateSaveSceneCanonicalArchive(archive.Value()).HasValue());
+            Bundle bundle{live, archive.Value().Header().profile, fault};
+            const auto registry = Registry(live);
+            auto candidates = BuildReceipts(bundle, archive.Value(), reverse);
             auto operation =
                 CreateSaveOperation({.operation = 1447, .kind = SaveOperationKind::Load, .maximumCompletionCallbacks = 1}).Value();
             const auto handle = operation.Handle();
@@ -367,29 +406,9 @@ namespace Horo::Runtime {
                 RequireError(prepared, SaveErrors::ReferenceResolutionInvalid);
             } else {
                 REQUIRE(prepared.HasValue());
-                if (fault == Fault::Cancel)
-                    REQUIRE(handle.RequestCancellation() == SaveCancellationRequestResult::Requested);
-                if (fault == Fault::ProfileSwitch)
-                    bundle.active = Id<GameProfileId>(99);
-                StagedRestoreActivationEvidence evidence{registry.Generation(), 2, 100};
-                if (fault == Fault::StaleScene)
-                    ++evidence.sceneIncarnation;
-                const auto activated = transaction.Activate(evidence, bundle);
-                if (fault == Fault::None) {
-                    REQUIRE(activated.HasValue());
-                    CHECK(bundle.publications == 1);
-                    CHECK(bundle.transfers == 3);
-                    CHECK(bundle.rollbacks == std::array<unsigned, 3>{});
-                    REQUIRE(handle.Snapshot());
-                    CHECK(handle.Snapshot()->commit == SaveOperationCommitOutcome::Committed);
-                    CHECK(transaction.Activate(evidence, bundle).HasError());
-                    CHECK(bundle.publications == 1);
+                VerifyActivation(transaction, bundle, handle, context);
+                if (fault == Fault::None)
                     return;
-                }
-                const auto &error = fault == Fault::Cancel          ? SaveErrors::OperationCancelled
-                                    : fault == Fault::ProfileSwitch ? SaveErrors::NamespaceStale
-                                                                    : SaveErrors::RestoreActivationStale;
-                RequireError(activated, error);
             }
             CHECK(bundle.publications == 0);
             CHECK(bundle.transfers == 0);
@@ -399,13 +418,62 @@ namespace Horo::Runtime {
             CHECK(live == prior);
         }
 
+        void PublishWorld(const ProductSaveRoot &root, const SaveNamespaceId &owner, const World &world) {
+            const auto archive = Save(world);
+            auto storage = SaveFilesystemStorage::Open(root, owner);
+            REQUIRE(storage.HasValue());
+            REQUIRE(storage.Value().Replace(ArchiveReaderTest::Header().slot, archive.Bytes()).HasValue());
+        }
+
+        void VerifyRestart(const ProductSaveRoot &root, const SaveNamespaceId &owner, const World &expected) {
+            const auto archive = Save(expected);
+            auto storage = SaveFilesystemStorage::Open(root, owner);
+            REQUIRE(storage.HasValue());
+            const auto bytes = storage.Value().Read(ArchiveReaderTest::Header().slot, archive.Bytes().size());
+            REQUIRE(bytes.HasValue());
+            auto live = Golden();
+            ++live.records[Spawn].value;
+            const auto before = live;
+            Restore(live, bytes.Value(), Fault::Cancel, false);
+            CHECK(live == before);
+            Restore(live, bytes.Value(), Fault::None, true);
+            CHECK(live == expected);
+            const auto repeated = Save(live);
+            CHECK(std::ranges::equal(repeated.Bytes(), archive.Bytes()));
+        }
+
+        TEST_CASE("Client and headless authority restore distinct gameplay graphs from the same slot after restart",
+                  "[runtime][save][world-restore][qualification][headless][authority]") {
+            using namespace SaveFilesystemTest;
+            TemporaryDirectory temporary;
+            FixedEnvironment environment;
+            environment.localApplicationData = (temporary.Path() / "Windows State").string();
+            environment.home = (temporary.Path() / "Home State").string();
+            environment.xdgStateHome = (temporary.Path() / "Linux State").string();
+            const auto header = ArchiveReaderTest::Header();
+            const SaveNamespaceId client{header.product, header.environment, UserProfileOwner{header.user, header.profile}};
+            const SaveNamespaceId server{header.product, header.environment, ServerWorldOwner{Id<ServerStorageOwnerId>(5)}};
+            auto authoritative = Golden();
+            authoritative.records[Spawn].value += 17;
+            authoritative.records[Player].reference = authoritative.graph[Player] = authoritative.graph[Spawn];
+            for (const auto platform : {SaveRootPlatform::Windows, SaveRootPlatform::MacOS, SaveRootPlatform::Linux}) {
+                CAPTURE(platform);
+                const auto root = Resolve({.product = header.product, .platform = platform}, environment);
+                PublishWorld(root, client, Golden());
+                PublishWorld(root, server, authoritative);
+                const auto reopened = Resolve({.product = header.product, .platform = platform}, environment);
+                VerifyRestart(reopened, server, authoritative);
+                VerifyRestart(reopened, client, Golden());
+            }
+        }
+
         TEST_CASE("World restore reconstructs the canonical gameplay graph across independent loads and receipt orders",
                   "[runtime][save][world-restore][qualification]") {
             const auto expected = Golden();
             const auto archive = Save(expected);
             for (const bool reverse : {true, false}) {
                 World live{};
-                Restore(live, archive, Fault::None, reverse);
+                Restore(live, archive.Bytes(), Fault::None, reverse);
                 CHECK(live.records == expected.records);
                 CHECK(live.graph == expected.graph);
                 const auto repeated = Save(live);
@@ -427,11 +495,11 @@ namespace Horo::Runtime {
             if (fault == Fault::StaleGraph)
                 --requested.records[Player].reference.incarnation;
             const auto rejected = Save(requested, fault == Fault::FutureSchema);
-            Restore(live, rejected, fault, true);
+            Restore(live, rejected.Bytes(), fault, true);
             const auto preserved = Save(live);
             CHECK(std::ranges::equal(before.Bytes(), preserved.Bytes()));
             const auto retry = Save(Golden());
-            Restore(live, retry, Fault::None, false);
+            Restore(live, retry.Bytes(), Fault::None, false);
             CHECK(live == Golden());
         }
     }  // namespace
