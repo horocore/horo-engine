@@ -2342,6 +2342,7 @@ add_executable(HoroWorldStreamingTests
         unit/runtime/world_streaming/WorldPartitionDescriptorTests.cpp
         unit/runtime/world_streaming/WorldLayerFilteringTests.cpp
         unit/runtime/world_streaming/WorldLayerOwnershipModelTests.cpp
+        unit/runtime/world_streaming/WorldLayerIdentityTests.cpp
         unit/runtime/world_streaming/WorldLayerStateTests.cpp
         unit/runtime/world_streaming/WorldObjectOwnershipTests.cpp
         unit/runtime/world_streaming/WorldPartitionCapabilityProfileTests.cpp

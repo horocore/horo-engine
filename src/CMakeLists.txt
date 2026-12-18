@@ -1944,6 +1944,7 @@ add_library(HoroWorldStreaming STATIC
         runtime/world_streaming/StreamingSourcePrefetch.cpp
         runtime/world_streaming/WorldLayerFiltering.cpp
         runtime/world_streaming/WorldLayerOwnershipModel.cpp
+        runtime/world_streaming/WorldLayerIdentity.cpp
         runtime/world_streaming/WorldLayerState.cpp
         runtime/world_streaming/WorldObjectOwnership.cpp
         runtime/world_streaming/WorldPartitionCapabilityProfile.cpp

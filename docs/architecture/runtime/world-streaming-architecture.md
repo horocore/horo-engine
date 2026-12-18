@@ -1445,6 +1445,25 @@ state quiescence never substitutes for ownership authority. Invalid, unsupported
 stale, over-capacity, illegal-transition, cancelling and closed inputs return typed
 results without modifying the current record.
 
+### Portable layer and instance identity
+
+Save and Network use the same `WorldLayerIdentity`. The product allocates a stable
+instance ID within each partition and layer and preserves it across remounts. The
+authoring revision identifies the expected content. Epochs, control owners and
+local state revisions stay with the mounted world.
+
+At a safe point, pin the current records and pass them to
+`ProjectWorldLayerIdentities` in layer and instance order. A layer must have one
+consistent publication and content revision. Validation completes before the
+first output write. Editor layers, duplicate keys, stale fences and insufficient
+capacity reject the batch. The caller owns both spans.
+
+On receipt, the host selects the current instance from its registry.
+`ResolveWorldLayerIdentity` checks the complete portable key against that
+instance and returns only its fresh local fence. The receiving system still
+checks session authority, replication ordering and the layer owner's transition
+policy. Neither operation admits work during cancellation or after shutdown.
+
 ### Persistent, non-spatial and dynamic ownership policy
 
 `WorldObjectOwnershipDescriptor` is the inert WST-001.7 policy fact that separates
