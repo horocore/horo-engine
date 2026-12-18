@@ -10,7 +10,7 @@ on 2026-11-19. The original November 13 qualification record follows the matrix.
 | CIN-003.2 | #1723 / HORO-1682 | Closed / In Review | Existing runtime and editor hard-cut entry points are reused. Four-field camera keys retain their original hard-cut behavior. |
 | CIN-003.3 | #1724 / HORO-1683 | Delivered for PR #3566 | Authored duration and curve, Camera-owned pose/lens interpolation, capability admission and live degradation are verified. Windows OpenGL and Vulkan produce the authored dual-view blend. Vulkan also presents the single-view fallback when live resource pressure removes the prior capacity. |
 | CIN-003.4 | #1725 / HORO-1684 | Open / To Do | Current publication resolves both endpoints from one scene borrow. A committed World origin rebase preserves the camera and animated drawable's relative view. Desktop Mounted World replaces a stale packet under the same Scene and renderer owner. Native resize and fullscreen evidence is recorded below. |
-| CIN-003.5 | #1726 / HORO-1685 | Open / To Do | Runtime/editor parity, capability/fallback, malformed input, lens compatibility, cancellation and rebase regressions are added. Execution and native matrix evidence are pending. |
+| CIN-003.5 | #1726 / HORO-1685 | Open / To Do | Runtime/editor parity, capability/fallback, malformed input, lens compatibility, cancellation and rebase regressions are added. See the Linux regression results and retained Windows device evidence below. |
 
 The direct predecessor of CIN-003.3 is CIN-003.2. CIN-003.4 is blocked by
 CIN-003.3. CIN-003.5 has no recorded direct blocked-by relationship, and its
@@ -36,6 +36,26 @@ integrated acceptance needs the blend and presentation outcomes.
 | Metal/macOS | Native GPU smoke | Requires a macOS host and Metal device |
 | Admitted dual-view cross-fade and budget exhaustion | HoroEditorViewportOpenGLSmoke, HoroEditorVulkanPresentationSmoke | On Windows at `91f931272`, both native cross-fade cases passed. The Vulkan case proved bounded rejection/recovery and read the exact GUI-sampled RGBA8 texture. Both cases verified the 50/50 mix of distinct camera rasters. |
 | Live dual-view loss and recovery | HoroCameraCutRuntimeTests, HoroCameraCutEditorIntegrationTests, HoroEditorVulkanPresentationSmoke | Windows runtime and editor tests passed same-position fallback, strict refusal, immutable committed frames and generation fences. The real Vulkan viewport presented and read back the single-view frame at the original authored time after resource pressure reduced native capacity. |
+
+## Linux regression results for PR #3581
+
+GCC Release ran all 50 cases in `HoroCameraCutRuntimeTests`,
+`HoroCameraCutEditorIntegrationTests` and `HoroRenderOriginSceneTests`.
+The public header consumer also built. The packaged hard-cut sequence now
+visits every frame forward and backward. For Linear and SmoothStep requests,
+the editor and runtime compare the selected position at every tick from the
+first authored camera through tick 9 and back. The matrix includes hard-cut
+fallback, single-view fallback and admitted dual-view composition. For each
+dual-view frame it compares the outgoing camera and destination weight.
+
+With `HORO_ENABLE_GPU_SMOKE_TESTS=ON`, the OpenGL viewport executable ran
+`[cinematic]~[display],[cross-fade]` under Xvfb with xfwm4. All three cases
+passed (587 assertions) on Mesa 25.0.7 llvmpipe, OpenGL 4.5. This covers
+512×384 resize, 1280×720 fullscreen and two-raster composition. A bare Xvfb
+server lacked a window manager for the fullscreen acknowledgement.
+The run used software rendering and one virtual display. Physical display
+migration and Metal remain unverified. Vulkan results in the matrix above
+are from the earlier Windows run.
 
 ## Presentation source evidence
 
