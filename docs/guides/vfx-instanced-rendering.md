@@ -1168,3 +1168,36 @@ uses 60 timed frames after ten warm-up frames with resident inputs.
 These are comparison data for this software driver. Hardware measurements,
 Metal image comparisons and production signed shader cook validation remain
 open under #1781 and #1782.
+
+### Vulkan compute sort and draw measurements
+
+`RunVfxShaderProbes.cmake` also exercises the standalone `VfxGpuSortMain`
+compute kernel on an immutable particle buffer. A single 128-thread workgroup
+uses 16 KiB of shared memory. The output is a per-view permutation with
+inactive slots marked `0xffffffff`. Counts above 2,048 leave the output
+untouched. The probe checks both camera directions, ties, signed zero,
+inactive entries, irregular counts, input preservation and the output guard.
+This kernel has a separate interface from the two authenticated simulation
+and draw programs. Its presence does not change the live 16-slot capability.
+
+The compute probe records timestamps around one dispatch. On Mesa llvmpipe
+with LLVM 19.1.7 and the Vulkan validation layer, 2,048 slots took 0.874 ms
+at the median and 1.245 ms at p95 across 64 samples after eight warmups.
+This exceeded the desktop target of 0.65 ms on the software adapter.
+
+`RunVfxRasterProbes.cmake` measures Vulkan rendering on the same 128 × 128
+grid as the OpenGL benchmark. Vulkan queue timestamps enclose the render
+pass only. Texture upload, command recording and pixel readback are outside
+the interval. Each row reports median / p95 in microseconds over 60
+submissions after ten warmups. Unsupported timestamp queries are reported
+separately. The OpenGL table includes host overhead, so these measurements
+cannot be used to rank the two APIs.
+
+| Instances | Mesh | Billboard with atlas and depth | Ribbon |
+| ---: | ---: | ---: | ---: |
+| 128 | 214 / 290 | 242 / 388 | 228 / 355 |
+| 1,024 | 674 / 805 | 639 / 830 | 618 / 1,026 |
+| 8,192 | 3,220 / 5,865 | 3,069 / 4,457 | 2,857 / 3,890 |
+
+These software results cover #1778, #1780, #1781 and #1782 in isolation.
+The native Vulkan and Metal device runs and signed cook integration remain open.

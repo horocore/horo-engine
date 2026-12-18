@@ -22,6 +22,7 @@ from vfx_vk_support import (
     create_buffers,
     host_buffer,
     make_device,
+    timestamp_interval,
     vk,
 )
 
@@ -35,7 +36,8 @@ DST = vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
 
 
 class Raster:
-    def __init__(self, cleanup):
+    def __init__(self, cleanup, size=SIZE):
+        self.size = size
         self.cleanup = cleanup
         self.gpu, self.device, self.family = make_device(cleanup, vk.VK_QUEUE_GRAPHICS_BIT)
 
@@ -182,8 +184,8 @@ class Raster:
             vk.VkFramebufferCreateInfo(
                 renderPass=render_pass,
                 pAttachments=[view],
-                width=SIZE,
-                height=SIZE,
+                width=self.size,
+                height=self.size,
                 layers=1,
             ),
         )
@@ -217,7 +219,7 @@ class Raster:
                 topology=vk.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP
             ),
             pViewportState=vk.VkPipelineViewportStateCreateInfo(
-                pViewports=[vk.VkViewport(width=SIZE, height=SIZE, maxDepth=1)],
+                pViewports=[vk.VkViewport(width=self.size, height=self.size, maxDepth=1)],
                 pScissors=[area],
             ),
             pRasterizationState=vk.VkPipelineRasterizationStateCreateInfo(lineWidth=1),
@@ -248,6 +250,9 @@ class Raster:
 
     def submit(self, command):
         vk.vkEndCommandBuffer(command)
+        self.replay(command)
+
+    def replay(self, command):
         queue = vk.vkGetDeviceQueue(self.device, self.family, 0)
         vk.vkQueueSubmit(queue, 1, [vk.VkSubmitInfo(pCommandBuffers=[command])], vk.VK_NULL_HANDLE)
         vk.vkQueueWaitIdle(queue)
@@ -309,24 +314,24 @@ def shader_stages(raster, root, index, masked):
     ]
 
 
-def draw(raster, root, index, masked):
+def prepare(raster, root, index, masked, grid):
     args = raster.cleanup, raster.gpu, raster.device
     bindings, uniforms, data = create_buffers(*args, (UNIFORM, UNIFORM), STAGES)
-    data[0][:] = bytes(instance_block(root, index))
+    data[0][:] = bytes(instance_block(root, index, grid))
     data[1][:32] = struct.pack("8f", 1, 1, 1, 1, 0.75, 0, 0, 0)
     vertices, mapped = host_buffer(*args, vk.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT)
     mapped[:80] = struct.pack("20f", *QUAD)
     staging, pixels = host_buffer(*args, vk.VK_BUFFER_USAGE_TRANSFER_SRC_BIT)
     pixels[:16] = ATLAS if uses_atlas(index) else WHITE
-    readback, result = host_buffer(*args, vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT)
+    readback, result = host_buffer(*args, vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT, raster.size**2 * 4)
     texture, view = raster.image(2, vk.VK_IMAGE_USAGE_TRANSFER_DST_BIT | vk.VK_IMAGE_USAGE_SAMPLED_BIT)
     image, target = raster.image(
-        SIZE,
+        raster.size,
         vk.VK_IMAGE_USAGE_TRANSFER_SRC_BIT | vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
     )
     layout, ds = raster.descriptors(bindings, uniforms, view)
     render_pass, fb = raster.target(target)
-    area = vk.VkRect2D(extent=vk.VkExtent2D(SIZE, SIZE))
+    area = vk.VkRect2D(extent=vk.VkExtent2D(raster.size, raster.size))
     stages = shader_stages(raster, root, index, masked)
     pipeline = raster.pipeline(layout, render_pass, stages, area)
     command = raster.commands()
@@ -337,16 +342,50 @@ def draw(raster, root, index, masked):
         renderArea=area,
         pClearValues=[vk.VkClearValue(color=vk.VkClearColorValue(float32=[0, 0, 0, 0]))],
     )
+    raster.submit(command)
+    return begin, pipeline, vertices, layout, ds, image, readback, result
+
+
+def draw(raster, root, index, masked, instances=1):
+    grid = instances > 1
+    begin, pipeline, vertices, layout, ds, image, readback, result = prepare(raster, root, index, masked, grid)
+    command = raster.commands()
+    if grid:
+        pool, elapsed = timestamp_interval(raster.cleanup, raster.gpu, raster.device, raster.family)
+        if pool is None:
+            pytest.skip("Graphics queue timestamps unavailable")
+        vk.vkCmdResetQueryPool(command, pool, 0, 2)
+        vk.vkCmdWriteTimestamp(command, vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, pool, 0)
     vk.vkCmdBeginRenderPass(command, begin, vk.VK_SUBPASS_CONTENTS_INLINE)
     bind = vk.VK_PIPELINE_BIND_POINT_GRAPHICS
     vk.vkCmdBindPipeline(command, bind, pipeline)
     vk.vkCmdBindVertexBuffers(command, 0, 1, [vertices], [0])
     vk.vkCmdBindDescriptorSets(command, bind, layout, 0, 1, [ds], 0, None)
-    vk.vkCmdDraw(command, 4, 1, 0, 0)
+    batch = 128 if grid else 1
+    for _ in range(instances // batch):
+        vk.vkCmdDraw(command, 4, batch, 0, 0)
     vk.vkCmdEndRenderPass(command)
-    vk.vkCmdCopyImageToBuffer(command, image, SRC, readback, 1, [region(SIZE)])
+    if grid:
+        vk.vkCmdWriteTimestamp(command, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, pool, 1)
     raster.submit(command)
-    return result[: SIZE * SIZE * 4]
+    if grid:
+        measure_draws(raster, command, elapsed, index, instances)
+    copy = raster.commands()
+    vk.vkCmdCopyImageToBuffer(copy, image, SRC, readback, 1, [region(raster.size)])
+    raster.submit(copy)
+    return result[: raster.size**2 * 4]
+
+
+def measure_draws(raster, command, elapsed, index, instances):
+    durations = []
+    # The initial submission already warmed the pipeline once.
+    for frame in range(1, 70):
+        raster.replay(command)
+        if frame >= 10:
+            durations.append(elapsed() / 1000)
+    durations.sort()
+    mode = ("mesh", "flipbook_depth", "ribbon")[index]
+    print(f"vulkan,{mode},{instances},{durations[29]:.2f},{durations[56]:.2f}")
 
 
 @cases
@@ -357,3 +396,14 @@ def test_vulkan_raster(index, masked, width, height, rgba):
     with ExitStack() as cleanup:
         pixels = draw(Raster(cleanup), Path(directory), index, masked)
         assert_frame(pixels, width, height, rgba)
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+@pytest.mark.parametrize("instances", [128, 1024, 8192])
+def test_vulkan_draw_time(index, instances):
+    directory = os.environ.get("HORO_RASTER_DIR")
+    if not directory:
+        pytest.skip("Run via RunVfxRasterProbes.cmake")
+    with ExitStack() as cleanup:
+        pixels = draw(Raster(cleanup, 128), Path(directory), index, False, instances)
+        assert any(pixels)

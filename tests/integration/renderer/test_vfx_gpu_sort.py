@@ -16,6 +16,7 @@ from vfx_vk_support import (
     UNIFORM,
     create_buffers,
     make_device,
+    timestamp_interval,
     vk,
 )
 
@@ -27,14 +28,14 @@ def read_probe(name):
     return (Path(directory) / (name + ".spv")).read_bytes()
 
 
-def create_pipeline(cleanup, device, bindings, code):
+def create_pipeline(cleanup, device, bindings, code, entry="Check"):
     layout = vk.vkCreateDescriptorSetLayout(device, vk.VkDescriptorSetLayoutCreateInfo(pBindings=bindings), None)
     cleanup.callback(vk.vkDestroyDescriptorSetLayout, device, layout, None)
     pl = vk.vkCreatePipelineLayout(device, vk.VkPipelineLayoutCreateInfo(pSetLayouts=[layout]), None)
     cleanup.callback(vk.vkDestroyPipelineLayout, device, pl, None)
     module = vk.vkCreateShaderModule(device, vk.VkShaderModuleCreateInfo(codeSize=len(code), pCode=code), None)
     cleanup.callback(vk.vkDestroyShaderModule, device, module, None)
-    stage = vk.VkPipelineShaderStageCreateInfo(stage=vk.VK_SHADER_STAGE_COMPUTE_BIT, module=module, pName="Check")
+    stage = vk.VkPipelineShaderStageCreateInfo(stage=vk.VK_SHADER_STAGE_COMPUTE_BIT, module=module, pName=entry)
     pipeline = vk.vkCreateComputePipelines(
         device, 0, 1, [vk.VkComputePipelineCreateInfo(stage=stage, layout=pl)], None
     )[0]
@@ -42,7 +43,7 @@ def create_pipeline(cleanup, device, bindings, code):
     return layout, pl, pipeline
 
 
-def bind_buffers(cleanup, device, layout, buffers, kinds):
+def bind_buffers(cleanup, device, layout, buffers, kinds, storage_bytes=BUFFER_BYTES):
     pool = vk.vkCreateDescriptorPool(
         device,
         vk.VkDescriptorPoolCreateInfo(
@@ -60,33 +61,43 @@ def bind_buffers(cleanup, device, layout, buffers, kinds):
         vk.VkDescriptorSetAllocateInfo(descriptorPool=pool, pSetLayouts=[layout]),
     )[0]
     for index, buffer in enumerate(buffers):
-        info = vk.VkDescriptorBufferInfo(buffer=buffer, offset=0, range=BUFFER_BYTES)
+        info = vk.VkDescriptorBufferInfo(
+            buffer=buffer,
+            offset=0,
+            range=storage_bytes if kinds[index] == STORAGE else BUFFER_BYTES,
+        )
         write = vk.VkWriteDescriptorSet(dstSet=ds, dstBinding=index, descriptorType=kinds[index], pBufferInfo=[info])
         vk.vkUpdateDescriptorSets(device, 1, [write], 0, None)
     return ds
 
 
-def record_dispatch(cleanup, device, family, pl, pipeline, ds):
+def record_dispatch(cleanup, device, family, pl, pipeline, ds, timestamps=None):
     cp = vk.vkCreateCommandPool(device, vk.VkCommandPoolCreateInfo(queueFamilyIndex=family), None)
     cleanup.callback(vk.vkDestroyCommandPool, device, cp, None)
     cb = vk.vkAllocateCommandBuffers(device, vk.VkCommandBufferAllocateInfo(commandPool=cp, commandBufferCount=1))[0]
     vk.vkBeginCommandBuffer(cb, vk.VkCommandBufferBeginInfo())
     vk.vkCmdBindPipeline(cb, vk.VK_PIPELINE_BIND_POINT_COMPUTE, pipeline)
     vk.vkCmdBindDescriptorSets(cb, vk.VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, [ds], 0, None)
+    if timestamps is not None:
+        vk.vkCmdResetQueryPool(cb, timestamps, 0, 2)
+        vk.vkCmdWriteTimestamp(cb, vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps, 0)
     vk.vkCmdDispatch(cb, 1, 1, 1)
+    if timestamps is not None:
+        vk.vkCmdWriteTimestamp(cb, vk.VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, 1)
     vk.vkEndCommandBuffer(cb)
     return cb
 
 
-def run_probe(code, kinds, verify):
+def run_probe(code, kinds, verify, *, entry="Check", storage_bytes=BUFFER_BYTES, timed=False):
     with ExitStack() as cleanup:
         gpu, device, family = make_device(cleanup)
         queue = vk.vkGetDeviceQueue(device, family, 0)
-        bindings, buffers, memory = create_buffers(cleanup, gpu, device, kinds)
-        layout, pl, pipeline = create_pipeline(cleanup, device, bindings, code)
-        ds = bind_buffers(cleanup, device, layout, buffers, kinds)
-        cb = record_dispatch(cleanup, device, family, pl, pipeline, ds)
-        verify(queue, cb, memory)
+        bindings, buffers, memory = create_buffers(cleanup, gpu, device, kinds, storage_bytes=storage_bytes)
+        layout, pl, pipeline = create_pipeline(cleanup, device, bindings, code, entry)
+        ds = bind_buffers(cleanup, device, layout, buffers, kinds, storage_bytes)
+        pool, elapsed = timestamp_interval(cleanup, gpu, device, family) if timed else (None, None)
+        cb = record_dispatch(cleanup, device, family, pl, pipeline, ds, pool)
+        verify(queue, cb, memory, elapsed)
 
 
 def test_view_local_sort():
@@ -99,7 +110,7 @@ def test_flipbook_and_color():
     run_probe(code, (UNIFORM, UNIFORM, STORAGE), compare_atlas)
 
 
-def compare_atlas(queue, cb, memory):
+def compare_atlas(queue, cb, memory, _elapsed):
     struct.pack_into("4f", memory[1], 0, 1, 0.5, 0.25, 0.5)
     for i in range(8):
         struct.pack_into(
@@ -133,7 +144,7 @@ def compare_atlas(queue, cb, memory):
         assert values[8:] == (0.5, 0.5, 0.25, i / 16)
 
 
-def compare_orders(queue, cb, memory):
+def compare_orders(queue, cb, memory, _elapsed):
     # Slot 3 is retired. Duplicate depths must retain the seed identity order.
     for mapped in memory:
         mapped[:] = bytes(BUFFER_BYTES)
@@ -171,3 +182,63 @@ def compare_orders(queue, cb, memory):
             order = sorted(range(count), key=lambda i: (i == 3, sign * depths[i])) if sign else range(count)
             expected = [0 if i == 3 else i + 1 for i in order]
             assert result == expected, (count, sign, result, expected)
+
+
+SORT_CAPACITY = 2048
+
+
+def test_compute_slot_order():
+    run_probe(
+        read_probe("vfx_gpu_sort"),
+        (STORAGE, UNIFORM, STORAGE),
+        compare_compute_slots,
+        entry="VfxGpuSortMain",
+        storage_bytes=17 * SORT_CAPACITY * 4,
+        timed=True,
+    )
+
+
+def compare_compute_slots(queue, cb, memory, elapsed):
+    capacity = SORT_CAPACITY
+    source, view, output = memory
+    source[:] = bytes(len(source))
+    depths = [(i * 43) % 97 - 48 for i in range(capacity)]
+    depths[:4] = [-0.0, 0.0, -3.4e38, 3.4e38]
+    active = [i % 7 != 4 for i in range(capacity)]
+    struct.pack_into(f"{capacity}f", source, 8 * capacity, *depths)
+    struct.pack_into(f"{capacity}I", source, 64 * capacity, *active)
+    original = bytes(source)
+    guard = bytes([0xA5]) * len(output)
+    submit = vk.VkSubmitInfo(pCommandBuffers=[cb])
+    counts = (0, 1, 3, 16, 17, 127, 128, 129, 511, 1025, 2047, capacity, capacity + 1)
+    for count in counts:
+        for sign in (-1, 1):
+            camera = (sign, 0, 0, 32, 0, 1, 0, 32, 0, 0, 0, 1)
+            struct.pack_into("12f4I", view, 64, *camera, count, capacity, 17, 1)
+            output[:] = guard
+            vk.vkQueueSubmit(queue, 1, [submit], 0)
+            vk.vkQueueWaitIdle(queue)
+            assert bytes(source) == original
+            if count > capacity:
+                assert bytes(output) == guard
+                continue
+            live = (i for i in range(count) if active[i])
+            expected = sorted(live, key=lambda i: sign * depths[i])
+            expected.extend([0xFFFFFFFF] * (count - len(expected)))
+            assert list(struct.unpack_from(f"{count}I", output)) == expected
+            assert bytes(output[4 * count :]) == guard[4 * count :]
+    measure_sort(queue, submit, view, capacity, elapsed)
+
+
+def measure_sort(queue, submit, view, capacity, elapsed):
+    if elapsed is None:
+        print("GPU sort timestamps unavailable")
+        return
+    struct.pack_into("I", view, 112, capacity)
+    samples = []
+    for _ in range(72):
+        vk.vkQueueSubmit(queue, 1, [submit], 0)
+        vk.vkQueueWaitIdle(queue)
+        samples.append(elapsed())
+    timings = sorted(samples[8:])
+    print(f"bitonic slots={capacity} samples=64 p50Ns={timings[31]} p95Ns={timings[60]} maxNs={timings[-1]}")

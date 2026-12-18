@@ -11,6 +11,9 @@ foreach(shader IN ITEMS vfx_gpu_draw vfx_instanced)
                     "${probes}/${shader}_probe.hlsl" -o "${output}/${shader}.spv"
                     COMMAND_ERROR_IS_FATAL ANY)
 endforeach()
+execute_process(COMMAND "${glslang}" -D -V -S comp -e VfxGpuSortMain
+                "${shaders}/vfx_gpu_sort.hlsl" -o "${output}/vfx_gpu_sort.spv"
+                COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${CMAKE_COMMAND}" -E env "HORO_VFX_PROBE_DIR=${output}"
                 "${Python3_EXECUTABLE}" -m pytest -q -rs -s "${probes}/test_vfx_gpu_sort.py"
                 COMMAND_ERROR_IS_FATAL ANY)
