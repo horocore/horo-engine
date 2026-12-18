@@ -18,6 +18,7 @@ add_executable(HoroPrefabTests
         unit/runtime/prefab/PrefabSceneIdentityRemapTests.cpp
         unit/runtime/prefab/PrefabSourceResolverTests.cpp
         unit/runtime/prefab/PrefabValueOverrideTests.cpp
+        unit/runtime/prefab/PrefabOverrideReloadTests.cpp
 )
 target_compile_features(HoroPrefabTests PRIVATE cxx_std_20)
 target_link_libraries(HoroPrefabTests PRIVATE HoroEngine::PrefabAuthoring nlohmann_json::nlohmann_json)

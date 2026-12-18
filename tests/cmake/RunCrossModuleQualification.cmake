@@ -13,7 +13,7 @@ set(suites
     HoroRenderBackendRegistryTests HoroShaderHotReloadHostTests
     HoroShaderHotReloadServiceTests HoroDirectionalShadowTests       # RND-011.8, RND-012.6
     HoroAnimationApiTests HoroSceneAnimationRuntimeTests HoroSceneAnimationRuntimeBindingTests # ANI-004.5
-    HoroAudioMixerTests
+    HoroAudioMixerTests HoroAudioRealtimeSafetyHarnessTests HoroAudioWatchdogTests
     HoroAudioApiTests HoroAudioPlaybackTests HoroAudioVoiceRenderTests HoroAudioEditorPreviewTests HoroAudioCommandTests HoroMixerDocumentTests    # AUD-001, AUD-009.4
     HoroRuntimeUiDocumentTests HoroRuntimeUiElementTreeTests         # RUI-001
     HoroPhysicsTests HoroPhysicsStateCodecTests HoroPhysicsStateWorldTests # PHY-001, PHY-007.3, CHR-001/002/007.6/007.7
@@ -24,7 +24,7 @@ set(suites
     HoroPrefabComponentProjectionTests HoroPrefabPhysicsGroupTests HoroCookedPrefabTests HoroPrefabTemplateCookTests
     HoroEditorPrefabApplyTests HoroEditorPrefabHierarchyTests HoroEditorPrefabDocumentSessionTests # PFB-003
     HoroPrefabSpawnServiceTests HoroPrefabPersistenceTests HoroPrefabTemplateProviderTests # PFB-004/005
-    HoroPrefabTests HoroPrefabSceneExpansionTests                     # PFB-001/002/003.9/008.3
+    HoroProjectMigrationIntegrationTests HoroPrefabTests HoroPrefabSceneExpansionTests                     # PFB-001/002/003.9/008.3
     HoroPrefabTemplateCookGenerationTests HoroPrefabSceneCookHostTests # PFB-007.4
     HoroPrefabMetricsTests HoroPrefabReferenceCorpusTests HoroPrefabParserFuzzTests # PFB-008.2/5/6
     HoroPrefabProjectSettingsTests HoroPrefabProjectSettingsHostTests # PFB-006.12
@@ -69,8 +69,8 @@ endif()
 execute_process(COMMAND "${CMAKE_COMMAND}" --build . ${config_args} --target ${suites}
                 COMMAND_ERROR_IS_FATAL ANY)
 
-# The SDK consumer has its own external configure/build test, without an in-tree executable.
-list(APPEND suites HoroExtensionSdkExternalConsumerTest)
+# The external SDK consumer and the audio callback source check have no in-tree executable.
+list(APPEND suites HoroExtensionSdkExternalConsumerTest HoroAudioCallbackLockPolicyTest)
 foreach(ending IN ITEMS LF CRLF)
     foreach(autocrlf IN ITEMS true false)
         list(APPEND suites HoroZepViewportPatch-${ending}-${autocrlf})
