@@ -16,6 +16,14 @@ include(cmake/HoroHostProtocolTests.cmake)
 include(cmake/HoroEditorWorkspaceTests.cmake)
 if(HORO_BUILD_EDITOR_GUI)
     include(cmake/HoroEditorWidgetsTests.cmake)
+    foreach(ending IN ITEMS LF CRLF)
+        foreach(autocrlf IN ITEMS true false)
+            add_test(NAME HoroZepViewportPatch-${ending}-${autocrlf}
+                COMMAND "${CMAKE_COMMAND}" "-DENDING=${ending}" "-DAUTOCRLF=${autocrlf}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunZepViewportPatchTest.cmake")
+            set_tests_properties(HoroZepViewportPatch-${ending}-${autocrlf} PROPERTIES LABELS "unit;editor;cmake" TIMEOUT 30)
+        endforeach()
+    endforeach()
 endif()
 
 add_test(NAME HoroSaveJunitOutputPathTest
