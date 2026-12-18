@@ -8,7 +8,7 @@ endif()
 # Keep ownership with the existing binaries. Several issues exercise different cases in one suite.
 set(suites
     HoroPackageApplicationTests HoroPackageLifecycleTests HoroPackageValidationTests # PKG-001
-    HoroScriptModuleRuntimeAdapterTests HoroModuleScriptHeadlessTests HoroModuleScriptProductHostTests # EXT-005
+    HoroScriptModuleRuntimeAdapterTests HoroModuleScriptHeadlessTests HoroModuleScriptProductHostTests HoroModuleScriptCliTests # EXT-005
     HoroBackendOperationRegistryTests HoroBackendServiceRegistryTests # EXT-002
     HoroRenderBackendRegistryTests HoroShaderHotReloadHostTests
     HoroShaderHotReloadServiceTests HoroDirectionalShadowTests       # RND-011.8, RND-012.6

@@ -1786,3 +1786,19 @@ def test_metal_routing_has_one_runner_setting_and_preserves_fork_and_producer_gu
     assert "vars.HORO_MACOS_METAL_RUNNER || 'macos-latest'" in routing
     assert "Report native Metal device" not in hardware
     assert "metal_test_bundle.py consume" in hardware
+
+
+def test_macos_sdk_runs_each_script_module_host_and_archives_its_results() -> None:
+    job = workflow_job("reference-sdk-macos-x64")
+    script = workflow_bash_script(workflow_step(job, "Validate script module adapters and host lifecycle"))
+    local = (ROOT / "tests/cmake/RunCrossModuleQualification.cmake").read_text(encoding="utf-8")
+    for suite in ("HoroScriptModuleRuntimeAdapterTests", "HoroModuleScriptHeadlessTests",
+                  "HoroModuleScriptProductHostTests", "HoroModuleScriptCliTests"):
+        assert suite in script and suite in local
+    assert '--target "${suites[@]}"' in script
+    assert 'for suite in "${suites[@]}"' in script
+    assert '--no-tests=error' in script and '-R "^${suite}::"' in script
+    assert '--output-junit "script-module-${suite}.xml"' in script
+    upload = workflow_step(job, "Preserve SDK qualification results")
+    assert "build/ci/reference-sdk-ctest.xml" in upload
+    assert "build/ci/script-module-*.xml" in upload

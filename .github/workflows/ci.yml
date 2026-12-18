@@ -1498,12 +1498,24 @@ jobs:
           ctest --test-dir build/ci -C Debug --parallel 1 --output-on-failure --no-tests=error
           -R '^(HoroReferenceExtensionExamplesTest|HoroNativeExtensionServiceTests|HoroNativeExtensionServiceOffLaneRetentionTests|HoroExtensionAbiCConsumer|HoroExtensionSdkExternalConsumerTest|HoroExtensionSdkReconfigureTest)$'
           --output-junit reference-sdk-ctest.xml
+      - name: Validate script module adapters and host lifecycle
+        run: |
+          set -euo pipefail
+          suites=(HoroScriptModuleRuntimeAdapterTests HoroModuleScriptHeadlessTests
+                  HoroModuleScriptProductHostTests HoroModuleScriptCliTests)
+          cmake --build build/ci --config Debug --target "${suites[@]}"
+          for suite in "${suites[@]}"; do
+            ctest --test-dir build/ci -C Debug --parallel 1 --output-on-failure --no-tests=error \
+              -R "^${suite}::" --output-junit "script-module-${suite}.xml"
+          done
       - name: Preserve SDK qualification results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: reference-sdk-macos-x64-${{ github.sha }}
-          path: build/ci/reference-sdk-ctest.xml
+          path: |
+            build/ci/reference-sdk-ctest.xml
+            build/ci/script-module-*.xml
           if-no-files-found: warn
           retention-days: 7
 

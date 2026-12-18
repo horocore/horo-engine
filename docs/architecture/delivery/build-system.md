@@ -503,8 +503,11 @@ cases. Use `test --target` with an explicit filter when the names differ.
 `HoroModuleScriptHeadlessTests` checks in-process extension hosts, source
 admission, and script authoring queries. `HoroModuleScriptProductHostTests`
 checks Editor Play and project recovery. `HoroModuleScriptCliTests` runs the
-scenarios that launch the native `horo-engine` executable. Windows preset
-validation runs all three suites.
+scenarios that launch the native `horo-engine` executable. The Windows preset, macOS
+reference SDK job and local cross-module runner select these three suites and
+`HoroScriptModuleRuntimeAdapterTests` for Lua and JavaScript parity. The macOS
+job requires test discovery for each executable and archives separate JUnit
+files with the SDK results.
 
 ### Changed-file build impact
 
