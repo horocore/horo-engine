@@ -18,7 +18,8 @@ namespace Horo::Application::Internal {
     /** @brief Detached parsing permission only; cannot establish native owner coverage or publication. */
     enum class PlaySavePhysicsReadPolicy : std::uint8_t {
         Unavailable,
-        CanonicalRecordRequired
+        CanonicalRecordRequired,
+        PairedCharacterRequired
     };
 
     /** @brief Detached current core Scene values and explicit durable live/deleted identity records. */
@@ -27,6 +28,7 @@ namespace Horo::Application::Internal {
         std::vector<Runtime::PersistentEntityRecord> identities;
         std::optional<Prefab::PrefabPersistentState> prefabs; /**< Separate owned recipe state, never flattened into definition. */
         std::optional<std::vector<std::byte>> ai; /**< Validated AI record; entity references resolve only in the private Scene. */
+        std::uint64_t characterSceneRevision{};   /**< Source structural revision for the paired Character record only. */
     };
 
     /** @brief Stable single core-Scene owner; other subsystem state requires its own registered adapters. */

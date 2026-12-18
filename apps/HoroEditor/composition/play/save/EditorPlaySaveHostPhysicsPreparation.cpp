@@ -42,13 +42,25 @@ namespace Horo::Application::Internal {
         if (!physics || *schema->physics != Physics::Detail::PhysicsStateSaveDescriptor())
             return Result<void>::Failure(MakeError(Runtime::SaveErrors::ParticipantAdapterMissing));
         const auto added = registry.Register(*schema->physics, std::make_shared<PlaySavePhysicsCapture>(physics));
-        return added.HasError() ? Result<void>::Failure(added.ErrorValue()) : Result<void>::Success();
+        if (added.HasError())
+            return Result<void>::Failure(added.ErrorValue());
+        if (schema->UsesCharacters()) {
+            auto peer = registry.Register(Physics::Detail::CharacterStateSaveDescriptor(), physics->BindCharacters());
+            if (peer.HasError())
+                return Result<void>::Failure(peer.ErrorValue());
+        }
+        return Result<void>::Success();
     }
 
     /** @copydoc EditorPlaySaveHost::State::ReleasePhysicsCapture */
     Result<void> EditorPlaySaveHost::State::ReleasePhysicsCapture() {
         if (!physics)
             return Result<void>::Success();
+        if (schema->UsesCharacters()) {
+            auto peer = registry.Unregister(Physics::Detail::CharacterStateSaveDescriptor().participant);
+            if (peer.HasError())
+                return Result<void>::Failure(peer.ErrorValue());
+        }
         if (const auto removed = registry.Unregister(Physics::Detail::PhysicsStateSaveParticipant()); removed.HasError())
             return Result<void>::Failure(removed.ErrorValue());
         physics->CloseCapture();

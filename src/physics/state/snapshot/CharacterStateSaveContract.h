@@ -30,6 +30,12 @@ namespace Horo::Physics::Detail {
         std::uint64_t profileRevision{};
     };
 
+    /** @brief Compute the exact required header from trusted Scene metadata and the independently decoded solver. */
+    [[nodiscard]] Character::CharacterCheckpointHeaderV1 CharacterSaveHeader(const CharacterSaveProfile &, std::uint64_t structuralRevision,
+                                                                             const PhysicsStateWorldView &,
+                                                                             const PhysicsStateCompatibility &,
+                                                                             std::span<const std::byte> solver);
+
     /** @brief The host pins the same Physics lease emitted by its dependency for this operation. */
     struct CharacterSaveCut final {
         Runtime::RuntimeSaveCaptureProvenance provenance;

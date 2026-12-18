@@ -38,7 +38,7 @@ namespace Horo::Application::Internal {
         };
 
         [[nodiscard]] Result<void> Collect(Runtime::RuntimeSceneView, const PlaySavePhysicsContentLimits &);
-        [[nodiscard]] Result<void> CollectColliders(Runtime::RuntimeSceneView, const Runtime::RuntimeComponentSet &,
+        [[nodiscard]] Result<void> CollectMaterials(Runtime::RuntimeSceneView, const Runtime::RuntimeComponentSet &,
                                                     std::size_t maximumMaterials);
         [[nodiscard]] Result<void> AddMaterial(Runtime::RuntimeSceneView, Assets::AssetId, std::size_t maximum);
         Runtime::SceneDefinitionId definition_;

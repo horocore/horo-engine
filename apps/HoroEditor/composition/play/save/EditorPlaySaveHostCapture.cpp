@@ -28,7 +28,21 @@ namespace Horo::Application::Internal {
         struct PeerCoverage final {
             bool physics{};
             bool ai{};
+            bool character{};
         };
+
+        std::optional<PeerCoverage> ReadCoverage(PlaySavePhysicsReadPolicy physics, bool ai) noexcept {
+            using enum PlaySavePhysicsReadPolicy;
+            switch (physics) {
+                case Unavailable:
+                    return PeerCoverage{.ai = ai};
+                case CanonicalRecordRequired:
+                    return PeerCoverage{.physics = true, .ai = ai};
+                case PairedCharacterRequired:
+                    return PeerCoverage{.physics = true, .ai = ai, .character = true};
+            }
+            return std::nullopt;
+        }
 
         /** @brief Compares every immutable durable descriptor field without substituting a digest for identity. */
         bool SameDescriptor(const GameplayPersistenceDescriptor &a, const GameplayPersistenceDescriptor &b) noexcept {
@@ -56,9 +70,9 @@ namespace Horo::Application::Internal {
 
         /** @brief Rejects native peer fields for which this host profile has no canonical adapter; no metadata grants coverage. */
         bool UnsupportedPeerState(const RuntimeComponentSet &c, PeerCoverage coverage) {
-            return c.characterController || (!coverage.physics && PhysicalState(c)) || NavigationState(c) ||
-                   (!coverage.ai && (c.aiAgent || c.aiController)) || c.animation || c.audioSource || c.audioListener || c.uiCanvas ||
-                   !c.gameplayComponents.empty();
+            return (c.characterController && (!coverage.character || !c.characterController->enabled)) ||
+                   (!coverage.physics && PhysicalState(c)) || NavigationState(c) || (!coverage.ai && (c.aiAgent || c.aiController)) ||
+                   c.animation || c.audioSource || c.audioListener || c.uiCanvas || !c.gameplayComponents.empty();
         }
 
         /** @brief Required peer state cannot disappear behind a successful core Scene record. */
@@ -216,7 +230,9 @@ namespace Horo::Application::Internal {
         if (definition.Entities().size() > MaximumEntities)
             return Result<void>::Failure(MakeError(Runtime::SaveErrors::CaptureBudgetExceeded));
         for (const auto &entity : definition.Entities())
-            if (UnregisteredState(entity.components, gameplay, {.physics = physics && physics->Matches(scene)}))
+            if (UnregisteredState(entity.components, gameplay,
+                                  {.physics = physics && physics->Matches(scene),
+                                   .character = physics && physics->CoversCharacters(scene)}))
                 return Result<void>::Failure(Unsupported());
         return Result<void>::Success();
     }
@@ -224,8 +240,8 @@ namespace Horo::Application::Internal {
     /** @copydoc ValidatePlaySaveCurrentScope */
     Result<void> ValidatePlaySaveCurrentScope(Runtime::RuntimeSceneView scene, std::span<const Editor::PlaySaveGameplayBinding> gameplay,
                                               PlaySavePhysicsReadPolicy physics, bool aiRecord) {
-        using enum Horo::Application::Internal::PlaySavePhysicsReadPolicy;
-        if (physics != Unavailable && physics != CanonicalRecordRequired)
+        const auto coverage = ReadCoverage(physics, aiRecord);
+        if (!coverage)
             return Result<void>::Failure(Unsupported());
         if (!scene.IsCurrent() || scene.SlotCount() > MaximumEntities || scene.BaselineCount() != 0)
             return Result<void>::Failure(MakeError(Runtime::SaveErrors::CaptureContextInvalid));
@@ -235,7 +251,7 @@ namespace Horo::Application::Internal {
                 continue;
             if (!entity->components)
                 return Result<void>::Failure(Unsupported());
-            if (UnregisteredState(*entity->components, gameplay, {physics == CanonicalRecordRequired, aiRecord}))
+            if (UnregisteredState(*entity->components, gameplay, *coverage))
                 return Result<void>::Failure(Unsupported());
         }
         return Result<void>::Success();
@@ -245,13 +261,13 @@ namespace Horo::Application::Internal {
     Result<void> ValidatePlaySaveCoreReadState(const Runtime::RuntimeSceneDefinition &definition,
                                                std::span<const Editor::PlaySaveGameplayBinding> gameplay, PlaySavePhysicsReadPolicy physics,
                                                bool aiRecord) {
-        using enum Horo::Application::Internal::PlaySavePhysicsReadPolicy;
-        if (physics != Unavailable && physics != CanonicalRecordRequired)
+        const auto coverage = ReadCoverage(physics, aiRecord);
+        if (!coverage)
             return Result<void>::Failure(Unsupported());
         if (definition.Entities().size() > MaximumEntities)
             return Result<void>::Failure(Unsupported());
         for (const auto &entity : definition.Entities())
-            if (UnregisteredState(entity.components, gameplay, {physics == CanonicalRecordRequired, aiRecord}))
+            if (UnregisteredState(entity.components, gameplay, *coverage))
                 return Result<void>::Failure(Unsupported());
         return Result<void>::Success();
     }
@@ -259,13 +275,13 @@ namespace Horo::Application::Internal {
     /** @copydoc ValidatePlaySaveCoreStructure */
     Result<void> ValidatePlaySaveCoreStructure(const Runtime::RuntimeSceneDefinition &definition, PlaySavePhysicsReadPolicy physics,
                                                bool aiRecord) {
-        using enum Horo::Application::Internal::PlaySavePhysicsReadPolicy;
-        if (physics != Unavailable && physics != CanonicalRecordRequired)
+        const auto coverage = ReadCoverage(physics, aiRecord);
+        if (!coverage)
             return Result<void>::Failure(Unsupported());
         if (definition.Entities().size() > MaximumEntities)
             return Result<void>::Failure(MakeError(Runtime::SaveErrors::CaptureBudgetExceeded));
         for (const auto &entity : definition.Entities())
-            if (UnsupportedPeerState(entity.components, {physics == CanonicalRecordRequired, aiRecord}))
+            if (UnsupportedPeerState(entity.components, *coverage))
                 return Result<void>::Failure(Unsupported());
         return Result<void>::Success();
     }
@@ -296,13 +312,17 @@ namespace Horo::Application::Internal {
             return Outcome::Failure(MakeError(Runtime::SaveErrors::CaptureContextInvalid));
         if (scene.SlotCount() > MaximumEntities || scene.BaselineCount() != 0)
             return Outcome::Failure(Unsupported());
-        auto definition = CaptureDefinition(scene, baseline, gameplay, inventory, {physics && physics->Matches(scene), aiRecord});
+        const bool character = physics && physics->CoversCharacters(scene);
+        auto definition =
+            CaptureDefinition(scene, baseline, gameplay, inventory, {physics && physics->Matches(scene), aiRecord, character});
         if (definition.HasError())
             return Outcome::Failure(definition.ErrorValue());
         const auto map = CaptureIdentities(scene, baseline, identities, definition.Value().Entities().size());
         if (map.HasError())
             return Outcome::Failure(map.ErrorValue());
-        return Outcome::Success({std::move(definition).Value(), {map.Value().Records().begin(), map.Value().Records().end()}});
+        return Outcome::Success({.definition = std::move(definition).Value(),
+                                 .identities = {map.Value().Records().begin(), map.Value().Records().end()},
+                                 .characterSceneRevision = character ? scene.StructuralRevision() : 0});
     }
 
     /** @copydoc PlaySaveSceneCapture::PlaySaveSceneCapture */

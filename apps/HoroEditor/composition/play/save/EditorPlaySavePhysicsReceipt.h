@@ -11,6 +11,7 @@ namespace Horo::Application::Internal {
         Runtime::StagedRestoreContext context;
         Runtime::RuntimeSceneView scene;
         const Runtime::PersistentEntityIdentityMap &identities;
+        std::shared_ptr<PlaySaveCharacterRecord> characters;
     };
 
     /** @brief Canonical participant over an ACTUAL pending Scene target and actual archive bytes.
@@ -41,6 +42,8 @@ namespace Horo::Application::Internal {
         };
 
         NativeState state_;
+        std::shared_ptr<PlaySaveCharacterRecord> characters_;
+        [[nodiscard]] Result<void> BindCharacterHeader();
 
         [[nodiscard]] Result<void> CheckContext(const Runtime::StagedRestoreContext &) const;
         [[nodiscard]] Result<void> CheckNative() const;

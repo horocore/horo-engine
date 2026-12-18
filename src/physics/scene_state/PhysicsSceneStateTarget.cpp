@@ -80,6 +80,29 @@ namespace Horo::Physics::Detail {
         return PhysicsWorldStateRestartAccess::CaptureReady(*state.Value()->world);
     }
 
+    Result<bool> PhysicsSceneStateTarget::JoinedCaptureReady() const {
+        auto state = JoinedOwner(true);
+        if (state.HasError())
+            return Result<bool>::Failure(state.ErrorValue());
+        return PhysicsWorldStateRestartAccess::CaptureReady(*state.Value()->world);
+    }
+
+    /** @copydoc PhysicsSceneStateTarget::CharacterProfile */
+    Result<CharacterSaveProfile> PhysicsSceneStateTarget::CharacterProfile(const Runtime::RuntimeSceneView &scene) const {
+        using Outcome = Result<CharacterSaveProfile>;
+        const auto state = JoinedOwner(published_);
+        if (state.HasError())
+            return Outcome::Failure(state.ErrorValue());
+        const auto &evidence = state.Value()->evidence;
+        if (!scene.IsCurrent() || scene.RuntimeId() != scene_ || evidence.originGeneration != 1)
+            return Outcome::Failure(MakeError(PhysicsErrors::ProfileUnsupported));
+        return Outcome::Success({.sceneRevision = scene.DefinitionRevision().value,
+                                 .worldIdentity = scene.DefinitionId().value,
+                                 .originRevision = evidence.originGeneration,
+                                 .collisionSchema = evidence.collisionFilterGeneration,
+                                 .profileRevision = scene.DefinitionRevision().value});
+    }
+
     /** @copydoc PhysicsSceneStateTarget::DecodeInput */
     Result<std::unique_ptr<StateDetail::RestartInput>> PhysicsSceneStateTarget::DecodeInput(std::span<const std::byte> bytes,
                                                                                             std::size_t maximumWireBytes,

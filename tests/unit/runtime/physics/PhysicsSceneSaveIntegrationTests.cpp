@@ -2,6 +2,73 @@
 
 namespace Horo::Physics::StateTest {
     namespace {
+        TEST_CASE("Play rejects unpaired records and substituted controller settings before staging",
+                  "[physics][native][save][scene][integration][paired-state]") {
+            using enum PlaySavePhysicsReadPolicy;
+            AssetSceneFixture assets{false, {47}};
+            const auto baseline = ContinuationSceneDefinition(assets.material, assets.materialType, false, SceneControllers::Authored);
+            auto identities = SceneRecords(baseline);
+            std::ranges::sort(identities, {}, &Runtime::PersistentEntityRecord::identity);
+            const auto encoded = Take(EncodePlaySaveScene({.definition = baseline, .identities = identities, .characterSceneRevision = 8}));
+            const auto bytes = encoded.Bytes();
+            CHECK(DecodePlaySaveSceneStructure(bytes, baseline, identities, CanonicalRecordRequired).HasError());
+            CHECK(DecodePlaySaveSceneStructure(bytes.first(bytes.size() - 1), baseline, identities, PairedCharacterRequired).HasError());
+            CHECK(Take(DecodePlaySaveSceneStructure(bytes, baseline, identities, PairedCharacterRequired)).characterSceneRevision == 8);
+
+            Runtime::SceneDefinitionBuilder builder{baseline.Id(), baseline.Revision()};
+            for (auto entity : baseline.Entities()) {
+                if (auto &actor = entity.components.characterController)
+                    actor->movement.maximumSlopeDegrees = 27.0F;
+                builder.Add(std::move(entity));
+            }
+            for (const auto &asset : baseline.AssetDependencies())
+                Check(builder.RequireAsset(asset));
+            const auto changed = Take(std::move(builder).Build());
+            CHECK(DecodePlaySaveSceneStructure(bytes, changed, identities, PairedCharacterRequired).HasError());
+        }
+
+        TEST_CASE("Play saves authored controllers and the solver through the same filesystem slot",
+                  "[physics][native][save][scene][integration][paired-state]") {
+            SceneSaveFixture fixture{false, {}, SceneControllers::Authored};
+            const auto before = Take(fixture.native.Borrow());
+            REQUIRE(before.characterBindings.size() == 2);
+            const auto original = before.scene;
+            const auto handle = before.characterBindings.back().handle;
+            const auto initial = Take(before.character.ControllerTransform(handle)).position;
+            const auto move = [&](std::uint64_t tick) {
+                REQUIRE(
+                    before.character
+                        .QueueMovementCommand(
+                            {.controller = handle, .tick = tick, .sequence = tick, .desiredVelocityMetersPerSecond = Math::Vec3{2, 0, 0}})
+                        .HasValue());
+                Check(fixture.native.AdvanceFixedTick(Duration::FromNanoseconds(16'666'667)));
+            };
+            move(6);
+            const auto saved = Take(before.character.ControllerTransform(handle)).position;
+            REQUIRE(saved != initial);
+            const auto selection = fixture.SaveThenSelect();
+            move(7);
+            for (unsigned index = 0; index < 3; ++index)
+                Check(fixture.native.AdvanceFixedTick(Duration::FromNanoseconds(16'666'667)));
+            CHECK(Take(before.character.ControllerTransform(handle)).position != saved);
+            Check(fixture.save->Request({.kind = Editor::PlaySaveCommandKind::Load, .selection = selection}));
+            fixture.Ready();
+            const auto resumed = Take(fixture.native.Borrow());
+            REQUIRE(resumed.scene != original);
+            REQUIRE(resumed.characterBindings.size() == 2);
+            const auto fresh = resumed.characterBindings.back().handle;
+            CHECK(fresh.sceneGeneration == resumed.scene.value);
+            CHECK(resumed.character.ControllerTransform(handle).HasError());
+            CHECK(Take(resumed.character.ControllerTransform(fresh)).position == saved);
+            CHECK(resumed.physics.PublishedTick().completedTick == 6);
+            CHECK(resumed.character.PublishedTick().completedTick == 6);
+            Check(fixture.native.AdvanceFixedTick(Duration::FromNanoseconds(16'666'667)));
+            CHECK(resumed.character.PublishedTick().completedTick == 7);
+            (void)fixture.SaveThenSelect();
+            fixture.CloseOwners();
+            CHECK(fixture.closed);
+        }
+
         TEST_CASE("Real Physics Save uses the production worker transport and 1481 Scene aggregate final gate",
                   "[physics][native][save][scene][integration]") {
             SceneSaveFixture fixture;

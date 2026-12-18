@@ -16,7 +16,9 @@ namespace Horo::Application::Internal {
                 return Result<void>::Failure(MakeError(Runtime::SaveErrors::ParticipantAdapterMissing));
             if (*schema.physics != Physics::Detail::PhysicsStateSaveDescriptor())
                 return Result<void>::Failure(MakeError(Runtime::SaveErrors::CaptureRegistryStale));
-            return ValidatePlaySaveCurrentScope(scene, gameplay, PlaySavePhysicsReadPolicy::CanonicalRecordRequired, aiRecord);
+            const auto policy = schema.UsesCharacters() ? PlaySavePhysicsReadPolicy::PairedCharacterRequired
+                                                        : PlaySavePhysicsReadPolicy::CanonicalRecordRequired;
+            return ValidatePlaySaveCurrentScope(scene, gameplay, policy, aiRecord);
         }
 
         /** @brief Admits only a real active Play epoch and its complete actual typed state inventory. */

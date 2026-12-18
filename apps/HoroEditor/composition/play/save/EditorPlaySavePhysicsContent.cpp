@@ -29,9 +29,15 @@ namespace Horo::Application::Internal {
         return Result<void>::Success();
     }
 
-    /** @copydoc PlaySavePhysicsContent::CollectColliders */
-    Result<void> PlaySavePhysicsContent::CollectColliders(Runtime::RuntimeSceneView scene, const Runtime::RuntimeComponentSet &components,
+    /** @copydoc PlaySavePhysicsContent::CollectMaterials */
+    Result<void> PlaySavePhysicsContent::CollectMaterials(Runtime::RuntimeSceneView scene, const Runtime::RuntimeComponentSet &components,
                                                           std::size_t maximumMaterials) {
+        if (const auto &actor = components.characterController; actor && actor->enabled) {
+            if (!actor->collision.defaultMaterial)
+                return Result<void>::Failure(MakeError(Physics::PhysicsErrors::MaterialDescriptorInvalid));
+            if (auto added = AddMaterial(scene, actor->collision.defaultMaterial->material, maximumMaterials); added.HasError())
+                return added;
+        }
         for (const auto &collider : components.colliders) {
             if (!collider.enabled)
                 continue;
@@ -52,7 +58,7 @@ namespace Horo::Application::Internal {
             const auto entity = scene.EntityAt(slot);
             if (!entity || !entity->components)
                 continue;
-            if (auto collected = CollectColliders(scene, *entity->components, limits.maximumMaterials); collected.HasError())
+            if (auto collected = CollectMaterials(scene, *entity->components, limits.maximumMaterials); collected.HasError())
                 return collected;
         }
         std::ranges::sort(materials_, {}, &Material::id);

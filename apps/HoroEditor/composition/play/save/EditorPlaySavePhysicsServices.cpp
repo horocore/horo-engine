@@ -49,11 +49,22 @@ namespace Horo::Application::Internal {
             return Result<void>::Failure(remaining.ErrorValue());
         auto statePolicy = policy_.state;
         statePolicy.maximumRetainedBytes = remaining.Value();
-        auto prepared = target.Value().PrepareCapture(identities, statePolicy, content.Value()->Fingerprint(), content.Value());
+        std::optional<Physics::Detail::CharacterSaveProfile> profile;
+        if (characters_) {
+            auto current = target.Value().CharacterProfile(*scene);
+            if (current.HasError())
+                return Result<void>::Failure(current.ErrorValue());
+            profile = current.Value();
+        }
+        auto prepared = profile
+                            ? target.Value().PrepareJoinedCapture(identities, statePolicy, content.Value()->Fingerprint(), content.Value())
+                            : target.Value().PrepareCapture(identities, statePolicy, content.Value()->Fingerprint(), content.Value());
         if (prepared.HasError())
             return Result<void>::Failure(prepared.ErrorValue());
         snapshot_ = {};
         provenance_.reset();
+        cut_.reset();
+        profile_ = profile;
         content_ = std::move(content).Value();
         capture_ = std::move(prepared).Value();
         return Result<void>::Success();
@@ -66,6 +77,9 @@ namespace Horo::Application::Internal {
             return;
         snapshot_ = {};
         provenance_.reset();
+        profile_.reset();
+        cut_.reset();
+        characters_ = false;
         capture_.reset();
         content_.reset();
     }

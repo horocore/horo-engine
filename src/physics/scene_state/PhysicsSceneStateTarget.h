@@ -39,6 +39,9 @@ namespace Horo::Physics::Detail {
         /** @brief Probes only this exact published owner; busy/unticked/incomplete structural publication defers.
          * @return Actual joined completed-tick readiness; lifetime, lane, provider and coverage failures remain typed errors. */
         [[nodiscard]] Result<bool> CaptureReady() const;
+        [[nodiscard]] Result<bool> JoinedCaptureReady() const;
+        /** @brief Bind the unshifted authored Scene to the candidate's actual filter and origin evidence. */
+        [[nodiscard]] Result<CharacterSaveProfile> CharacterProfile(const Runtime::RuntimeSceneView &) const;
 
         /** @brief Actual owner-derived finite limits/profile, followed by SAME canonical pure decode. Never worker-callable. */
         [[nodiscard]] Result<std::unique_ptr<StateDetail::RestartInput>> DecodeInput(std::span<const std::byte>,

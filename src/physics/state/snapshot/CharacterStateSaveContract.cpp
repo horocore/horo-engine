@@ -69,6 +69,23 @@ namespace Horo::Physics::Detail {
                 .ownedRecords = {Record()}};
     }
 
+    /** @copydoc CharacterSaveHeader */
+    Character::CharacterCheckpointHeaderV1 CharacterSaveHeader(const CharacterSaveProfile &profile, std::uint64_t structuralRevision,
+                                                               const PhysicsStateWorldView &world,
+                                                               const PhysicsStateCompatibility &compatibility,
+                                                               std::span<const std::byte> solver) {
+        return {.committedTick = world.completedTick,
+                .sceneRevision = profile.sceneRevision,
+                .structuralRevision = structuralRevision,
+                .worldIdentity = profile.worldIdentity,
+                .originRevision = profile.originRevision,
+                .origin = profile.origin,
+                .collisionSchema = profile.collisionSchema,
+                .profileRevision = profile.profileRevision,
+                .physicsCheckpoint = ComputeSha256(solver),
+                .determinismFingerprint = compatibility.build};
+    }
+
     /** @copydoc CharacterStateSaveAdapter::CaptureJoined */
     Result<CharacterSaveCut> CharacterStateSaveAdapter::CaptureJoined(Character::CharacterWorld &world, PhysicsWorld &physics,
                                                                       const RuntimeSaveCaptureProvenance &provenance,
@@ -79,16 +96,8 @@ namespace Horo::Physics::Detail {
         if (snapshot.HasError())
             return Outcome::Failure(std::move(snapshot).ErrorValue());
         CharacterSaveCut cut{.provenance = provenance, .physics = std::move(snapshot).Value()};
-        cut.expected = {.committedTick = cut.physics->World().completedTick,
-                        .sceneRevision = profile.sceneRevision,
-                        .structuralRevision = provenance.sceneRevision,
-                        .worldIdentity = profile.worldIdentity,
-                        .originRevision = profile.originRevision,
-                        .origin = profile.origin,
-                        .collisionSchema = profile.collisionSchema,
-                        .profileRevision = profile.profileRevision,
-                        .physicsCheckpoint = ComputeSha256(cut.physics->Bytes()),
-                        .determinismFingerprint = cut.physics->Compatibility().build};
+        cut.expected = CharacterSaveHeader(profile, provenance.sceneRevision, cut.physics->World(), cut.physics->Compatibility(),
+                                           cut.physics->Bytes());
         auto bytes = Character::CaptureCharacterState(world, physics, cut.expected, sources);
         if (bytes.HasError())
             return Outcome::Failure(std::move(bytes).ErrorValue());
