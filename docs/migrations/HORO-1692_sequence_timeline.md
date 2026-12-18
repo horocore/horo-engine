@@ -124,8 +124,12 @@ at every frame, including reverse seeks. This covers the headless target.
 The test runs independently of the GUI build option. On Linux x86-64
 with GCC 14 Release, both GUI-enabled and GUI-disabled builds returned
 the same (frame, translation X, intensity) samples: (0, 0, 3), (5, 5, 3),
-(10, 10, 3), (3, 3, 3), (0, 0, 3). It is also included in the Windows
-CI build and test selection. Run `ctest -R '^HoroSequenceReplay$' -V`
+(10, 10, 3), (3, 3, 3), (0, 0, 3). The Windows x64 Debug run on `a76bfc9d5`
+captured the same five samples for each process in
+[the Windows CTest artifact](https://github.com/horocore/horo-engine/actions/runs/50299790581/artifacts/17242319352)
+under `build/ci/ctest.xml`, case `HoroSequenceReplay`. The two executables
+used the headless target. This run predates the expanded composite
+event and camera tests. Run `ctest -R '^HoroSequenceReplay$' -V`
 to capture the host platform and both transcripts.
 
 - Editor preview (#1736) applies light intensity tracks as one set keyed by
