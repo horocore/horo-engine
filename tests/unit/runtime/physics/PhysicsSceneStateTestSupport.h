@@ -18,10 +18,30 @@ namespace Horo::Physics::StateTest {
         return {{128, 2U * 1024U * 1024U}, 3, 256U * 1024U * 1024U};
     }
 
+    enum class SceneControllers {
+        None,
+        Authored
+    };
+
     /** @brief Same logical definition with deliberate physical/entity registration order variation. */
-    inline Runtime::RuntimeSceneDefinition ContinuationSceneDefinition(Assets::AssetId material, Assets::AssetTypeId type, bool reverse) {
+    inline Runtime::RuntimeSceneDefinition ContinuationSceneDefinition(Assets::AssetId material, Assets::AssetTypeId type, bool reverse,
+                                                                       SceneControllers controllers = SceneControllers::None) {
         const auto original = AnalyticVariantDefinition(material, type);
         auto entities = std::vector<Runtime::RuntimeEntityDefinition>(original.Entities().begin(), original.Entities().end());
+        if (controllers == SceneControllers::Authored) {
+            for (const auto id : {5U, 4U}) {
+                Runtime::RuntimeEntityDefinition actor{.object = {id}};
+                actor.localTransform.translation = {static_cast<float>(id) * 3, id == 4 ? 0.43F : 5.0F, 0};
+                auto &controller = actor.components.characterController.emplace();
+                controller.enabled = true;
+                controller.id = {7};
+                controller.collision.profile = Profile();
+                controller.collision.queryChannel = Settings().simulation.schema->QueryChannels().front().id;
+                controller.collision.defaultMaterial =
+                    Runtime::PhysicsColliderMaterialBinding{PhysicsMaterialSlotId::FromValue(1), material};
+                entities.push_back(std::move(actor));
+            }
+        }
         if (reverse)
             std::ranges::reverse(entities);
         Runtime::SceneDefinitionBuilder builder{original.Id(), original.Revision()};
@@ -74,8 +94,9 @@ namespace Horo::Physics::StateTest {
         Runtime::PersistentEntityIdentityMap identities;
         std::shared_ptr<const Application::Internal::PlaySavePhysicsContent> content;
 
-        SceneOwnerFixture(PhysicsRuntime &runtime, std::uint64_t scene, std::uint64_t filterEpoch = 1, bool reverse = false)
-            : assets(false, {scene}), definition(ContinuationSceneDefinition(assets.material, assets.materialType, reverse)),
+        SceneOwnerFixture(PhysicsRuntime &runtime, std::uint64_t scene, std::uint64_t filterEpoch = 1, bool reverse = false,
+                          SceneControllers controllers = SceneControllers::None)
+            : assets(false, {scene}), definition(ContinuationSceneDefinition(assets.material, assets.materialType, reverse, controllers)),
               identities(InitialIdentities(scene)) {
             Check(assets.service.Startup(assets.cancellation.Token()));
             view = assets.Prepare(definition);

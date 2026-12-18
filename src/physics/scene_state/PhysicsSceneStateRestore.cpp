@@ -81,7 +81,8 @@ namespace Horo::Physics::Detail {
     Result<void> PreparedPhysicsSceneRestore::Initialize(PhysicsStructuralState &state,
                                                          const Runtime::PersistentEntityIdentityMap &identities,
                                                          SceneStateStoragePolicy policy, const Sha256Digest &content,
-                                                         std::shared_ptr<const void> contentLease) {
+                                                         std::shared_ptr<const void> contentLease,
+                                                         const CharacterSceneContinuation *controllers) {
         if (!HasSceneStateContent(content, contentLease))
             return Result<void>::Failure(MakeError(PhysicsErrors::ProfileUnsupported));
         auto projection = PhysicsSceneStateProjection::Build(*state.world, state, identities, policy.projection);
@@ -102,11 +103,12 @@ namespace Horo::Physics::Detail {
                                                        .content = fingerprint,
                                                        .contentLease = std::move(contentLease),
                                                        .owners = projection_->OwnerRecords()};
-        return Reconstruct(state, std::move(configuration));
+        return Reconstruct(state, std::move(configuration), controllers);
     }
 
     /** @copydoc PreparedPhysicsSceneRestore::Reconstruct */
-    Result<void> PreparedPhysicsSceneRestore::Reconstruct(PhysicsStructuralState &state, PhysicsStateCaptureConfiguration configuration) {
+    Result<void> PreparedPhysicsSceneRestore::Reconstruct(PhysicsStructuralState &state, PhysicsStateCaptureConfiguration configuration,
+                                                          const CharacterSceneContinuation *controllers) {
         auto bindings = PhysicsWorldStateRestartAccess::Reconstruct(*state.world, *input_, projection_->Routes(), std::move(configuration),
                                                                     cancellation_);
         if (bindings.HasError())
@@ -114,7 +116,9 @@ namespace Horo::Physics::Detail {
         RebindAdmission admission{state};
         if (auto rebound = stagingTables_->Rebind(*projection_, bindings.Value()); rebound.HasError())
             return rebound;
-        if (auto character = target_.RefreshEmptyCharacter(); character.HasError())
+        const auto character =
+            controllers ? target_.InstallControllers(state, *projection_, bindings.Value(), *controllers) : target_.RefreshEmptyCharacter();
+        if (character.HasError())
             return character;
         auto owner = PhysicsWorldStateRestartAccess::ConfigurationOwner(*state.world);
         if (owner.HasError())
@@ -127,6 +131,7 @@ namespace Horo::Physics::Detail {
         configuration_ = std::move(owner).Value();
         configurationBytes_ = bytes.Value();
         publicationRevision_ = state.world->PublishedTick().publicationRevision;
+        joined_ = controllers != nullptr;
         admission.Complete();
         return Result<void>::Success();
     }
@@ -136,12 +141,46 @@ namespace Horo::Physics::Detail {
         std::unique_ptr<StateDetail::RestartInput> input, const Runtime::PersistentEntityIdentityMap &identities,
         SceneStateStoragePolicy policy, const Sha256Digest &content, std::shared_ptr<const void> contentLease,
         const CancellationToken &cancellation) const {
+        return StageRestore(std::move(input), identities, policy, content, std::move(contentLease), cancellation, nullptr);
+    }
+
+    /** @copydoc PhysicsSceneStateTarget::PrepareJoinedRestore */
+    Result<std::shared_ptr<PreparedPhysicsSceneRestore>> PhysicsSceneStateTarget::PrepareJoinedRestore(
+        std::span<const std::byte> solver, std::size_t maximumWireBytes, const CharacterSceneContinuation &controllers,
+        const Runtime::PersistentEntityIdentityMap &identities, SceneStateStoragePolicy policy, const Sha256Digest &content,
+        std::shared_ptr<const void> contentLease, const CancellationToken &cancellation) const {
         using Outcome = Result<std::shared_ptr<PreparedPhysicsSceneRestore>>;
-        auto state = CoveredOwner(false);
+        auto state = JoinedOwner(false);
         if (state.HasError())
             return Outcome::Failure(state.ErrorValue());
-        if (auto pending = PreflightPendingContinuation(); pending.HasError())
-            return Outcome::Failure(pending.ErrorValue());
+        if (cancellation.IsCancellationRequested())
+            return Outcome::Failure(MakeError(PhysicsErrors::StateCancelled));
+        if (candidate_->character_->PublishedTick().completedTick || state.Value()->world->PublishedTick().completedTick)
+            return Outcome::Failure(MakeError(PhysicsErrors::InvalidState));
+        if (solver.size() > maximumWireBytes || controllers.bytes.size() > Character::CharacterStateLimits{}.bytes)
+            return Outcome::Failure(MakeError(PhysicsErrors::CapacityExceeded));
+        if (controllers.expected.physicsCheckpoint != ComputeSha256(solver))
+            return Outcome::Failure(MakeError(PhysicsErrors::ProfileUnsupported));
+        auto input = PhysicsWorldStateRestartAccess::DecodeRestartInput(*state.Value()->world, solver, maximumWireBytes,
+                                                                        policy.maximumRetainedBytes);
+        if (input.HasError())
+            return Outcome::Failure(input.ErrorValue());
+        return StageRestore(std::move(input).Value(), identities, policy, content, std::move(contentLease), cancellation, &controllers);
+    }
+
+    /** @copydoc PhysicsSceneStateTarget::StageRestore */
+    Result<std::shared_ptr<PreparedPhysicsSceneRestore>> PhysicsSceneStateTarget::StageRestore(
+        std::unique_ptr<StateDetail::RestartInput> input, const Runtime::PersistentEntityIdentityMap &identities,
+        SceneStateStoragePolicy policy, const Sha256Digest &content, std::shared_ptr<const void> contentLease,
+        const CancellationToken &cancellation, const CharacterSceneContinuation *controllers) const {
+        using Outcome = Result<std::shared_ptr<PreparedPhysicsSceneRestore>>;
+        auto state = controllers ? JoinedOwner(false) : CoveredOwner(false);
+        if (state.HasError())
+            return Outcome::Failure(state.ErrorValue());
+        if (!controllers) {
+            if (auto pending = PreflightPendingContinuation(); pending.HasError())
+                return Outcome::Failure(pending.ErrorValue());
+        }
         if (!input)
             return Outcome::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
         if (cancellation.IsCancellationRequested())
@@ -150,7 +189,7 @@ namespace Horo::Physics::Detail {
             auto result = std::shared_ptr<PreparedPhysicsSceneRestore>{new PreparedPhysicsSceneRestore{*this}};
             result->input_ = std::move(input);
             result->cancellation_ = cancellation;
-            if (auto prepared = result->Initialize(*state.Value(), identities, policy, content, std::move(contentLease));
+            if (auto prepared = result->Initialize(*state.Value(), identities, policy, content, std::move(contentLease), controllers);
                 prepared.HasError())
                 return Outcome::Failure(prepared.ErrorValue());
             return Outcome::Success(std::move(result));
@@ -168,12 +207,15 @@ namespace Horo::Physics::Detail {
 
     /** @copydoc PreparedPhysicsSceneRestore::CheckPrepared */
     Result<void> PreparedPhysicsSceneRestore::CheckPrepared() const {
-        auto state = target_.CoveredOwner(false);
+        auto state = joined_ ? target_.JoinedOwner(false) : target_.CoveredOwner(false);
         if (state.HasError())
             return Result<void>::Failure(state.ErrorValue());
         if (cancellation_.IsCancellationRequested())
             return Result<void>::Failure(MakeError(PhysicsErrors::StateCancelled));
-        return PhysicsWorldStateRestartAccess::ValidateConfigured(*state.Value()->world, configuration_, publicationRevision_);
+        if (auto current = PhysicsWorldStateRestartAccess::ValidateConfigured(*state.Value()->world, configuration_, publicationRevision_);
+            current.HasError())
+            return current;
+        return joined_ ? target_.CheckJoinedPublication() : Result<void>::Success();
     }
 
     /** @copydoc PreparedPhysicsSceneRestore::RetainedPayloadBytes */

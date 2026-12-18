@@ -37,15 +37,12 @@ namespace Horo::Physics::Detail {
         return Outcome::Success(std::move(state));
     }
 
-    /** @copydoc PhysicsSceneStateTarget::EmptyCharacterOwner */
-    Result<void> PhysicsSceneStateTarget::EmptyCharacterOwner() const {
-        if (!candidate_->characterBindings_.empty() || candidate_->character_->ActiveControllerCount() != 0)
-            return Result<void>::Failure(
-                MakeError(PhysicsErrors::OperationUnsupported, "Canonical Physics Save does not yet own Character continuation."));
+    /** @copydoc PhysicsSceneStateTarget::ValidateCharacterPeer */
+    Result<void> PhysicsSceneStateTarget::ValidateCharacterPeer() const {
         const auto &peer = candidate_->character_->Descriptor();
         const auto &activation = candidate_->evidence_;
         const auto publication = candidate_->physics_->PublishedTick();
-        // Empty peers may retain an older query view. Before the first Physics publication they use the preparation default.
+        // Characters may retain an older query view. Before the first Physics publication they use the preparation default.
         const auto latestQueryRevision = publication.publicationRevision
                                              ? publication.publicationRevision
                                              : Character::CharacterWorldPreparationDescriptor{}.physicsSnapshotRevision;
@@ -67,8 +64,11 @@ namespace Horo::Physics::Detail {
             return Outcome::Failure(MakeError(PhysicsErrors::InvalidState));
         if (state.Value()->world->State() == PhysicsWorldState::ActiveNull)
             return Outcome::Failure(MakeError(PhysicsErrors::OperationUnsupported));
-        if (auto empty = EmptyCharacterOwner(); empty.HasError())
-            return Outcome::Failure(empty.ErrorValue());
+        if (!candidate_->characterBindings_.empty() || candidate_->character_->ActiveControllerCount() != 0)
+            return Outcome::Failure(
+                MakeError(PhysicsErrors::OperationUnsupported, "Populated scenes require a paired Character and Physics checkpoint."));
+        if (auto peer = ValidateCharacterPeer(); peer.HasError())
+            return Outcome::Failure(peer.ErrorValue());
         return state;
     }
 

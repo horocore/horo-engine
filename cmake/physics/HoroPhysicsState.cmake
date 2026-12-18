@@ -71,6 +71,7 @@ target_sources(HoroPhysicsSceneIntegration PRIVATE
     physics/scene/publication/CharacterScenePhysicsState.cpp
     physics/scene_state/PhysicsSceneStateCapture.cpp
     physics/scene_state/PhysicsSceneStateInstall.cpp
+    physics/scene_state/PhysicsSceneCharacterRestore.cpp
     physics/scene_state/projection/PhysicsSceneStateProjection.cpp
     physics/scene_state/projection/PhysicsSceneStateProjectionKeys.cpp
     physics/scene_state/projection/PhysicsSceneStateProjectionOwners.cpp

@@ -1095,6 +1095,7 @@ if(HORO_BUILD_PHYSICS_NATIVE)
     target_sources(HoroPhysicsStateWorldTests PRIVATE
         unit/runtime/physics/PhysicsSceneStateContinuationTests.cpp
         unit/runtime/physics/PhysicsSceneStatePendingOwnerTests.cpp
+        unit/runtime/physics/PhysicsSceneCharacterStateTests.cpp
         unit/runtime/physics/PhysicsStateRestartProcessTests.cpp)
     target_link_libraries(HoroPhysicsStateWorldTests PRIVATE HoroEditorPlaySaveHostInternal HoroScenePhysicsHost
         HoroCharacterScenePlacementInternal)

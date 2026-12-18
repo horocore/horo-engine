@@ -70,7 +70,13 @@ namespace Horo::Character::Detail {
         }
 
         /** @brief A predicted or removed movement base cannot be silently rebound to the current body. */
-        Result<void> ValidateSupport(const CharacterControllerRecord &record, const CharacterPhysicsQueryContext &query) {
+        enum class SupportValidation {
+            ExactPublication,
+            RevalidatePose
+        };
+
+        Result<void> ValidateSupport(const CharacterControllerRecord &record, const CharacterPhysicsQueryContext &query,
+                                     SupportValidation mode = SupportValidation::ExactPublication) {
             if (!record.spawned || record.reservedTeleportTick)
                 return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
             if (!record.locomotion)
@@ -84,7 +90,8 @@ namespace Horo::Character::Detail {
             if (live.HasError())
                 return Result<void>::Failure(live.ErrorValue());
             if (!live.Value() || live.Value()->motion != base->motion || live.Value()->pose != base->sampledBodyPose ||
-                base->physicsSnapshotRevision != query.physicsSnapshotRevision)
+                !base->physicsSnapshotRevision || base->physicsSnapshotRevision > query.physicsSnapshotRevision ||
+                (mode == SupportValidation::ExactPublication && base->physicsSnapshotRevision != query.physicsSnapshotRevision))
                 return Result<void>::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
             return Result<void>::Success();
         }
@@ -335,7 +342,7 @@ namespace Horo::Character {
             if (seen)
                 return Result<void>::Failure(MakeError(CharacterErrors::DescriptorInvalid));
             seen = 1;
-            if (auto valid = ValidateSupport(*record, query); valid.HasError())
+            if (auto valid = ValidateSupport(*record, query, SupportValidation::RevalidatePose); valid.HasError())
                 return valid;
             auto row = ProjectRow(*record, source);
             if (row.HasError())
