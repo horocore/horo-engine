@@ -209,7 +209,9 @@ namespace Horo::WorldStreaming {
         /** @brief Retains the first cleanup disposition and fences publication before adapter calls. */
         [[nodiscard]] Result<void> BeginInterruption(StreamingCellOperationTransition reason);
         /** @brief Revokes every participant before ordered cleanup begins. */
-        void RevokeParticipants() const noexcept;
+        void RevokeParticipants() noexcept;
+        /** @brief Poll at most one retirement adapter. Success with false leaves the dependency barrier pending. */
+        [[nodiscard]] Result<bool> PollNextParticipant(StreamingOwnerFrameBudget &budget, std::uint64_t elapsedNanoseconds);
         /** @brief Releases canonical terminal capacity exactly once. @return Success or the scheduler error. */
         [[nodiscard]] Result<void> ReleaseTerminal();
         /** @brief Excludes aggregate mutation during a rejected activation's receipt rollback without consuming a revision. */

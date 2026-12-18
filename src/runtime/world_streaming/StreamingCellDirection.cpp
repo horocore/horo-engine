@@ -364,10 +364,41 @@ namespace Horo::WorldStreaming {
     }
 
     /** @copydoc StreamingCellDirectionOwner::RevokeParticipants */
-    void StreamingCellDirectionOwner::RevokeParticipants() const noexcept {
+    void StreamingCellDirectionOwner::RevokeParticipants() noexcept {
+        const CommitScope scope{committing_};
         for (const auto &participant : participants_)
             if (participant)
                 participant->RevokeAccess();
+    }
+
+    /** @copydoc StreamingCellDirectionOwner::PollNextParticipant */
+    Result<bool> StreamingCellDirectionOwner::PollNextParticipant(StreamingOwnerFrameBudget &budget, std::uint64_t elapsedNanoseconds) {
+        if (nextRetirement_ == participants_.size())
+            return Result<bool>::Success(true);
+        auto &participant = participants_[nextRetirement_];
+        const auto &expected = requirements_[nextRetirement_];
+        if (!MatchesBinding(*participant, expected, operation_.Handle()))
+            return Internal::Failure<bool>(WorldStreamingErrors::CellDirectionStale);
+        const auto admitted = budget.TryConsume(Scheduler()->Owner(), participant->MaximumRetirementNanoseconds(), elapsedNanoseconds);
+        if (admitted.HasError())
+            return Result<bool>::Failure(admitted.ErrorValue());
+        if (!admitted.Value())
+            return Result<bool>::Success(false);
+        if (!retirementStarted_) {
+            participant->BeginRetirement();
+            retirementStarted_ = true;
+        }
+        auto polled = participant->PollRetirement();
+        if (polled.HasError())
+            return Result<bool>::Failure(polled.ErrorValue());
+        if (!polled.Value())
+            return Result<bool>::Success(false);
+        if (const auto &ack = *polled.Value(); ack.operation != operation_.Handle() || ack.participant != expected)
+            return Internal::Failure<bool>(WorldStreamingErrors::CellDirectionStale);
+        participant.reset();
+        ++nextRetirement_;
+        retirementStarted_ = false;
+        return Result<bool>::Success(nextRetirement_ == participants_.size());
     }
 
     /** @copydoc StreamingCellDirectionOwner::PollRetirement */
@@ -379,33 +410,12 @@ namespace Horo::WorldStreaming {
             return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::CellDirectionLifecycleUnavailable);
         if (budget.Limits().owner != Scheduler()->Owner())
             return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::OwnerFrameStale);
-        if (nextRetirement_ < participants_.size()) {
-            auto &participant = participants_[nextRetirement_];
-            const auto &expected = requirements_[nextRetirement_];
-            if (!MatchesBinding(*participant, expected, operation_.Handle()))
-                return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::CellDirectionStale);
-            const auto admitted = budget.TryConsume(Scheduler()->Owner(), participant->MaximumRetirementNanoseconds(), elapsedNanoseconds);
-            if (admitted.HasError())
-                return Result<StreamingCellOperation>::Failure(admitted.ErrorValue());
-            if (!admitted.Value())
-                return Result<StreamingCellOperation>::Success(operation_);
-            if (!retirementStarted_) {
-                participant->BeginRetirement();
-                retirementStarted_ = true;
-            }
-            auto polled = participant->PollRetirement();
-            if (polled.HasError())
-                return Result<StreamingCellOperation>::Failure(polled.ErrorValue());
-            if (!polled.Value())
-                return Result<StreamingCellOperation>::Success(operation_);
-            if (const auto &ack = *polled.Value(); ack.operation != operation_.Handle() || ack.participant != expected)
-                return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::CellDirectionStale);
-            participant.reset();
-            ++nextRetirement_;
-            retirementStarted_ = false;
-            if (nextRetirement_ < participants_.size())
-                return Result<StreamingCellOperation>::Success(operation_);
-        }
+        const CommitScope scope{committing_};
+        const auto drained = PollNextParticipant(budget, elapsedNanoseconds);
+        if (drained.HasError())
+            return Result<StreamingCellOperation>::Failure(drained.ErrorValue());
+        if (!drained.Value())
+            return Result<StreamingCellOperation>::Success(operation_);
         auto next = AdvanceReservation(StreamingCellOperationTransition::AcknowledgeRetirement);
         if (next.HasError())
             return next;

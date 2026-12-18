@@ -6,6 +6,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -78,14 +79,20 @@ namespace Horo::WorldStreaming::DirectionTestSupport {
         std::uint64_t cost{10};
 
         void RevokeAccess() noexcept override {
+            if (onRetirement)
+                onRetirement();
             log_.revoked.push_back(requirement_.participant.Value());
         }
 
         void BeginRetirement() noexcept override {
+            if (onRetirement)
+                onRetirement();
             log_.started.push_back(requirement_.participant.Value());
         }
 
         Result<std::optional<StreamingCellRetirementAcknowledgement>> PollRetirement() override {
+            if (onRetirement)
+                onRetirement();
             if (failPoll)
                 return Result<std::optional<StreamingCellRetirementAcknowledgement>>::Failure(
                     MakeError(WorldStreamingErrors::CellAssetRequestUnavailable));
@@ -102,6 +109,7 @@ namespace Horo::WorldStreaming::DirectionTestSupport {
                                                                   : operation_});
         }
 
+        std::function<void()> onRetirement;
         bool ready{};
         bool failPoll{};
         std::optional<StreamingCellActivationRequirement> rebound;
