@@ -113,18 +113,27 @@ The controller tests exercise real viewport and inspector
 commands, dirty projections and file replacement. Camera integration tests
 edit and mount an archive in memory and compare seeks with editor preview.
 The separate `HoroSequenceReplay` test starts an author process that creates
-the asset, records a transform channel and light intensity, samples five
-frames, saves the source and cooks `assets.horo`. After the author exits,
+the asset, records a transform channel and light intensity, previews the
+take, saves the source and cooks `assets.horo`. After the author exits,
 a runtime-only executable reads the package from a separate working
 directory. It resolves a 48 fps parent and its recorded 24 fps child.
 The loader must fail when the byte budget is one byte short and succeed
-at the exact combined envelope size. The harness compares both transcripts and the expected pose
-at every frame, including reverse seeks. This covers the headless target.
+at the exact combined envelope size.
 
-The test runs independently of the GUI build option. On Linux x86-64
-with GCC 14 Release, both GUI-enabled and GUI-disabled builds returned
-the same (frame, translation X, intensity) samples: (0, 0, 3), (5, 5, 3),
-(10, 10, 3), (3, 3, 3), (0, 0, 3). The Windows x64 Debug run on `a76bfc9d5`
+Both processes now report 47 samples. The test visits all 21 parent
+frames forward and backward, then seeks to parent frames 0, 10, 20, 6
+and 0. Each row gives the parent frame, child frame, translation X and
+intensity. The child frame and translation must equal the parent frame
+divided by two and rounded down. Intensity must remain 3. This checks
+both odd-frame holds and exact endpoints. The runtime samples the
+mounted graph while the preview uses the recorded source directly.
+Linux x86-64 GCC 14 Release builds with the GUI enabled and disabled
+each matched all 47 samples on the headless target.
+
+The original five-sample test ran on Linux x86-64 with GCC 14 Release
+in both GUI-enabled and GUI-disabled builds. Its child frame, translation
+X and intensity were (0, 0, 3), (5, 5, 3), (10, 10, 3), (3, 3, 3) and
+(0, 0, 3). The Windows x64 Debug run on `a76bfc9d5`
 captured the same five samples for each process in
 [the Windows CTest artifact](https://github.com/horocore/horo-engine/actions/runs/50299790581/artifacts/17242319352)
 under `build/ci/ctest.xml`, case `HoroSequenceReplay`. The two executables
