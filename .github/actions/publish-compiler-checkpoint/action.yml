@@ -19,6 +19,6 @@ runs:
         RUNNER_PLATFORM: ${{ runner.os }}
       run: |
         if [[ "$RUNNER_PLATFORM" == Windows ]]; then
-          sccache --stop-server
+          bash .github/scripts/stop_sccache.sh
         fi
         python3 .github/scripts/compiler_registry.py publish --key "$SOURCE_KEY"

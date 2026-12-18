@@ -30,7 +30,7 @@ runs:
       run: |
         if [[ "$RUNNER_PLATFORM" == Windows ]]; then
           sccache --show-stats
-          sccache --stop-server
+          bash .github/scripts/stop_sccache.sh
         else
           ccache --cleanup
           ccache --show-stats
