@@ -273,6 +273,8 @@ jobs:
         run: |
           glslangValidator --target-env vulkan1.3 -D -V -S comp -e VfxGpuSortMain assets/shaders/runtime/vfx_gpu_sort.hlsl -o "$RUNNER_TEMP/vfx-sort.spv"
           spirv-val --target-env vulkan1.3 "$RUNNER_TEMP/vfx-sort.spv"
+          glslangValidator --target-env vulkan1.3 -D -V -S vert -e VfxGpuOrderedVSMain assets/shaders/runtime/vfx_gpu_ordered_draw.hlsl -o "$RUNNER_TEMP/vfx-ordered.spv"
+          spirv-val --target-env vulkan1.3 "$RUNNER_TEMP/vfx-ordered.spv"
           glslangValidator --target-env vulkan1.3 -V tests/integration/renderer/VulkanPreparation.vert -o "$RUNNER_TEMP/preparation.vert.spv"
           glslangValidator --target-env vulkan1.3 -V tests/integration/renderer/VulkanPreparation.frag -o "$RUNNER_TEMP/preparation.frag.spv"
           glslangValidator --target-env vulkan1.3 -V tests/integration/renderer/VulkanTransform.vert -o "$RUNNER_TEMP/transform.vert.spv"

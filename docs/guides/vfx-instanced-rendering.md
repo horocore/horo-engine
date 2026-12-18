@@ -1177,6 +1177,11 @@ uses 16 KiB of shared memory. The output is a per-view permutation with
 inactive slots marked `0xffffffff`. Counts above 2,048 leave the output
 untouched. The probe checks both camera directions, ties, signed zero,
 inactive entries, irregular counts, input preservation and the output guard.
+A second dispatch calls the ordered vertex entry point after a shader
+write-to-read barrier. It checks every visible particle identity encoded
+in the red and green channels without a host copy of the permutation.
+Inactive and oversized draws must produce transparent clipped vertices.
+The probe captures vertex output before rasterization.
 This kernel has a separate interface from the two authenticated simulation
 and draw programs. Its presence does not change the live 16-slot capability.
 

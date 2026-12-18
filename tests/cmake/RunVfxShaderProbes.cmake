@@ -6,7 +6,7 @@ set(probes "${CMAKE_CURRENT_LIST_DIR}/../integration/renderer")
 set(shaders "${CMAKE_CURRENT_LIST_DIR}/../../assets/shaders/runtime")
 set(output "${CMAKE_CURRENT_BINARY_DIR}/vfx-probes")
 file(MAKE_DIRECTORY "${output}")
-foreach(shader IN ITEMS vfx_gpu_draw vfx_instanced)
+foreach(shader IN ITEMS vfx_gpu_draw vfx_gpu_ordered_draw vfx_instanced)
     execute_process(COMMAND "${glslang}" -D -V -S comp -e Check "-I${shaders}"
                     "${probes}/${shader}_probe.hlsl" -o "${output}/${shader}.spv"
                     COMMAND_ERROR_IS_FATAL ANY)
