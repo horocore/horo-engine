@@ -79,6 +79,28 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc PrefabDocumentSession::ResolveDraft */
+    Result<Prefab::EffectivePrefabCandidate> PrefabDocumentSession::ResolveDraft(const Prefab::PrefabDocument &draft,
+                                                                                 const Sha256Digest &digest,
+                                                                                 const Assets::AssetRegistrySnapshot &registry,
+                                                                                 const Prefab::PrefabSourceResolverSnapshot &dependencies,
+                                                                                 const CancellationToken &cancellation) const {
+        std::vector<Prefab::PrefabDependencySource> sources;
+        for (const auto &dependency : dependencies.Sources())
+            if (dependency.document.Data().assetId != draft.Data().assetId)
+                sources.push_back(dependency);
+        sources.push_back({draft, {draft.Data().projectVersion, digest}});
+        auto resolver = Prefab::BuildPrefabSourceResolverSnapshot(registry, std::move(sources), limits_, {},
+                                                                  dependencies.ValueSchemas()
+                                                                      ? std::make_shared<const Prefab::PrefabValueSchemaSnapshot>(
+                                                                            *dependencies.ValueSchemas())
+                                                                      : nullptr);
+        if (resolver.HasError())
+            return Result<Prefab::EffectivePrefabCandidate>::Failure(resolver.ErrorValue());
+        return resolver.Value().Resolve(draft.Data().assetId, Prefab::PrefabInstanceId::Create(identity_.instance.Value()).Value(), limits_,
+                                        cancellation);
+    }
+
     /** @copydoc PrefabDocumentSession::ActivateStage */
     Result<void> PrefabDocumentSession::ActivateStage(const Assets::AssetRegistrySnapshot &registry,
                                                       const Prefab::PrefabSourceResolverSnapshot &dependencies,
@@ -87,20 +109,7 @@ namespace Horo::Editor {
             return admitted;
         if (preview_.revision == std::numeric_limits<std::uint64_t>::max())
             return Result<void>::Failure(MakeError(Prefab::PrefabErrors::WorkBudgetExceeded));
-        std::vector<Prefab::PrefabDependencySource> sources;
-        for (const auto &dependency : dependencies.Sources())
-            if (dependency.document.Data().assetId != source_->Data().assetId)
-                sources.push_back(dependency);
-        sources.push_back({*source_, {source_->Data().projectVersion, state_}});
-        auto resolver = Prefab::BuildPrefabSourceResolverSnapshot(registry, std::move(sources), limits_, {},
-                                                                  dependencies.ValueSchemas()
-                                                                      ? std::make_shared<const Prefab::PrefabValueSchemaSnapshot>(
-                                                                            *dependencies.ValueSchemas())
-                                                                      : nullptr);
-        if (resolver.HasError())
-            return Result<void>::Failure(resolver.ErrorValue());
-        auto candidate = resolver.Value().Resolve(source_->Data().assetId,
-                                                  Prefab::PrefabInstanceId::Create(identity_.instance.Value()).Value(), limits_);
+        auto candidate = ResolveDraft(*source_, state_, registry, dependencies, {});
         if (candidate.HasError())
             return Result<void>::Failure(candidate.ErrorValue());
         auto definition = Definition(candidate.Value(), limits_, {identity_.instance.Value()}, {preview_.revision + 1});

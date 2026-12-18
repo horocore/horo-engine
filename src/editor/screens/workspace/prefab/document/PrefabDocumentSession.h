@@ -129,6 +129,18 @@ namespace Horo::Editor {
         /** @brief Applies one semantic transaction. @param fence Exact source admission. @param edit Source-owned edit.
          * @return Success or zero-mutation validation/history/stale error. */
         [[nodiscard]] Result<void> Execute(const PrefabDocumentFence &fence, const PrefabSourceEdit &edit);
+        /** @brief Replace the immediate variant parent only after validating the complete new expansion.
+         * @param fence Exact document owner and draft revision.
+         * @param parent Proposed stable parent. Existing overrides must be resolved and reverted before changing assets.
+         * @param registry Registry publication shared by the draft and dependency capture.
+         * @param dependencies Complete immutable candidate dependency graph.
+         * @param cancellation Cooperative preparation cancellation.
+         * @return One undoable source change or a typed rejection preserving the original graph and history.
+         */
+        [[nodiscard]] Result<void> ChangeVariantBase(const PrefabDocumentFence &fence, Prefab::PrefabAssetReference parent,
+                                                     const Assets::AssetRegistrySnapshot &registry,
+                                                     const Prefab::PrefabSourceResolverSnapshot &dependencies,
+                                                     const CancellationToken &cancellation = {});
         /** @brief Prepares a variant or exact nested-placement delta through the canonical resolver, then records one source transaction.
          * @param fence Exact owner/document revision. @param placement Null selects variant, otherwise an existing nested placement.
          * @param sources Actual captured dependency authority. @param edit Typed assignment/revert/rebase or component topology intent.
@@ -240,6 +252,11 @@ namespace Horo::Editor {
         [[nodiscard]] Result<LayerReplacement> Layer(std::optional<Prefab::LocalObjectId> placement) const;
         [[nodiscard]] Result<Edit> Before(const Edit &edit) const;
         [[nodiscard]] Result<std::size_t> EditBytes(const Edit &before, const Edit &after) const;
+        /** @brief Substitute the current draft into a detached graph before validating stage or variant publication. */
+        [[nodiscard]] Result<Prefab::EffectivePrefabCandidate> ResolveDraft(const Prefab::PrefabDocument &draft, const Sha256Digest &digest,
+                                                                            const Assets::AssetRegistrySnapshot &registry,
+                                                                            const Prefab::PrefabSourceResolverSnapshot &dependencies,
+                                                                            const CancellationToken &cancellation) const;
         [[nodiscard]] Result<void> CommitEdit(const Edit &edit);
 
         struct Delta final {
