@@ -1865,6 +1865,7 @@ if(HORO_BUILD_NAVIGATION_RECAST_DETOUR)
     target_compile_features(HoroNavigationAssetLoadingTests PRIVATE cxx_std_20)
     target_include_directories(HoroNavigationAssetLoadingTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
     target_link_libraries(HoroNavigationAssetLoadingTests PRIVATE HoroEngine::NavigationAssetSceneIntegration
+            HoroEngine::RuntimeSceneService
             HoroEngine::NavigationBakeService HoroEngine::NavigationRecastDetour HoroEngine::Platform)
     horo_register_catch_test(HoroNavigationAssetLoadingTests LABELS "unit;navigation;headless;assets;lifecycle;provider")
     add_executable(HoroNavigationAssetDataQualificationTests
