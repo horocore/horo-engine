@@ -17,3 +17,9 @@ target_include_directories(HoroAudioFrontendComposition INTERFACE
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/audio/frontend/include>")
 target_link_libraries(HoroAudioFrontendComposition INTERFACE
         HoroEngine::AudioFrontend HoroEngine::AudioVoiceRender HoroAudioBackendContract)
+
+# The host owns the save binding. Audio callback and device targets remain independent of Runtime Save.
+add_library(HoroAudioSaveIntegration STATIC audio/frontend/AudioSaveAdapter.cpp audio/frontend/AudioSaveRecord.cpp)
+add_library(HoroEngine::AudioSaveIntegration ALIAS HoroAudioSaveIntegration)
+target_compile_features(HoroAudioSaveIntegration PUBLIC cxx_std_20)
+target_link_libraries(HoroAudioSaveIntegration PUBLIC HoroEngine::AudioFrontend HoroEngine::Runtime)

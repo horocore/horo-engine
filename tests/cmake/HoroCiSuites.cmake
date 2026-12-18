@@ -17,6 +17,7 @@ set(HORO_CI_AUDIO_TARGETS
     HoroAudioEditorPreviewTests
     HoroAudioComponentPreviewHostTests
     HoroAudioFrontendPublicHeaderConsumer
+    HoroAudioSaveIntegrationPublicHeaderConsumer
 )
 
 # The full Windows suite remains disabled. Preserve all existing focused checks

@@ -999,6 +999,9 @@ horo_configure_target_header_boundary(HoroAudioVoiceRender PUBLIC_HEADERS
     Horo/Audio/AudioLocalizedVoiceTiming.h
 )
 
+horo_configure_target_header_boundary(HoroAudioSaveIntegration PUBLIC_HEADERS
+    Horo/Audio/AudioSaveAdapter.h
+)
 horo_configure_target_header_boundary(HoroAudioFrontend PUBLIC_HEADERS
     Horo/Audio/AudioFrontend.h
     Horo/Audio/AudioSaveState.h

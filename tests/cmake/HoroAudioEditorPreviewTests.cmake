@@ -5,13 +5,16 @@ add_executable(HoroAudioEditorPreviewTests
     unit/runtime/audio/AudioCinematicTests.cpp
     unit/runtime/audio/AudioGeneratorControlTests.cpp
     unit/runtime/audio/AudioSaveStateTests.cpp
+    unit/runtime/audio/AudioSaveAdapterTests.cpp
     unit/runtime/audio/AudioFrontendStreamTests.cpp
     unit/runtime/audio/AudioFrontendTestFixture.h)
 target_include_directories(HoroAudioEditorPreviewTests PRIVATE ${PROJECT_SOURCE_DIR}/tests/support)
 target_compile_features(HoroAudioEditorPreviewTests PRIVATE cxx_std_20)
 target_link_libraries(HoroAudioEditorPreviewTests PRIVATE
+    HoroEngine::AudioSaveIntegration
     HoroEngine::CinematicMediaBridge HoroEngine::EditorAudioPreview HoroAudioFrontendComposition HoroEngine::AudioNull)
 add_dependencies(HoroAudioEditorPreviewTests
+    HoroAudioSaveIntegrationPublicHeaderConsumer
     HoroAudioFrontendPublicHeaderConsumer HoroEditorAudioPreviewPublicHeaderConsumer)
 horo_register_catch_test(HoroAudioEditorPreviewTests LABELS "unit;audio;editor;headless;lifecycle")
 
