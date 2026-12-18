@@ -12,6 +12,7 @@
 #include <cmath>
 #include <limits>
 #include <new>
+#include <utility>
 
 namespace Horo::Render {
     namespace {
@@ -71,14 +72,43 @@ namespace Horo::Render {
             return varying;
         }
 
+        /** @brief Starts before view key generation. Untimed views never sample the clock. */
+        class SortDeadline final {
+        public:
+            explicit SortDeadline(std::optional<std::uint64_t> budget) noexcept : budget_(budget) {
+                if (budget_)
+                    start_ = Clock::now();
+            }
+
+            [[nodiscard]] bool Expired() noexcept {
+                if (!budget_)
+                    return false;
+                const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start_);
+                elapsed_ = static_cast<std::uint64_t>(elapsed.count());
+                return elapsed_ >= *budget_;
+            }
+
+            [[nodiscard]] std::uint64_t Elapsed() const noexcept {
+                return elapsed_;
+            }
+
+        private:
+            using Clock = std::chrono::steady_clock;
+            Clock::time_point start_{};
+            std::optional<std::uint64_t> budget_;
+            std::uint64_t elapsed_{};
+        };
+
         /** @brief Stable LSD radix sort over depth, batch identity, and stable particle identity; never touches simulation. */
         bool SortAlpha(VfxDrawOrder &order, const RenderWorldSnapshot &snapshot, std::vector<VfxDrawReference> &scratch,
-                       std::optional<std::uint64_t> budget) {
-            using namespace std::chrono;
-            const auto start = budget ? steady_clock::now() : steady_clock::time_point{};
-            if (budget && *budget == 0)
+                       SortDeadline &deadline) {
+            if (deadline.Expired())
                 return false;
+            if (order.instances.size() < 2)
+                return true;
             const auto varying = VaryingBits(order, snapshot);
+            if (deadline.Expired())
+                return false;
             scratch.resize(order.instances.size());
             for (unsigned byte = 0; byte < varying.size() * 4; ++byte) {
                 const auto word = byte / 4;
@@ -100,7 +130,7 @@ namespace Horo::Render {
                 for (const auto &reference : order.instances)
                     scratch[offsets[digit(reference)]++] = reference;
                 order.instances.swap(scratch);
-                if (budget && static_cast<std::uint64_t>(duration_cast<nanoseconds>(steady_clock::now() - start).count()) >= *budget)
+                if (deadline.Expired())
                     return false;
             }
             return true;
@@ -211,6 +241,30 @@ namespace Horo::Render {
             return true;
         }
 
+        /** @brief Capture the source batch before radix passes reorder the view-local references. */
+        std::optional<std::pair<VfxBatchId, VfxSortBudgetEvidence>> CheckAlphaBudget(VfxDrawOrder &order,
+                                                                                     const RenderWorldSnapshot &snapshot,
+                                                                                     const VfxGraphRequest &request,
+                                                                                     Detail::VfxSchedulingSlot &slot,
+                                                                                     SortDeadline &deadline) {
+            const auto keys = static_cast<std::uint32_t>(order.instances.size());
+            const bool exceeded = keys > request.maximumSortInstances;
+            const auto index = exceeded ? request.maximumSortInstances : keys - 1;
+            const auto batch = snapshot.Batches()[order.instances[index].batch].id;
+            if (!exceeded && SortAlpha(order, snapshot, slot.scratch, deadline))
+                return std::nullopt;
+            VfxSortBudgetEvidence evidence{.limit = exceeded ? VfxSortLimit::Instances : VfxSortLimit::CpuTime,
+                                           .frame = request.frame,
+                                           .view = request.view,
+                                           .viewGeneration = request.viewGeneration,
+                                           .keys = keys,
+                                           .maximumKeys = request.maximumSortInstances,
+                                           .deadlineNanoseconds = request.sortBudgetNanoseconds};
+            if (!exceeded)
+                evidence.elapsedNanoseconds = deadline.Elapsed();
+            return std::pair{batch, evidence};
+        }
+
         /** @brief Admits all stage metadata before mutating the recipe graph. */
         VfxGraphSchedulingOutcome PrepareSchedule(const RenderWorldSnapshot &snapshot, const VfxGraphRequest &request,
                                                   const std::shared_ptr<Detail::VfxSchedulingSlot> &slot) {
@@ -221,21 +275,17 @@ namespace Horo::Render {
             for (std::size_t index = 0; index < stages.size(); ++index) {
                 const auto stage = stages[index];
                 auto &order = slot->orders[index];
+                SortDeadline deadline(stage == TranslucentForward ? request.sortBudgetNanoseconds : std::nullopt);
                 if (!PrepareOrder(order, stage, snapshot, request))
                     return VfxGraphSchedulingOutcome::Failure(RenderGraphExecutionErrors::InvalidGraph,
                                                               "VFX canonical view depth is nonfinite; no partial batch can be submitted.");
                 if (order.instances.empty())
                     continue;
                 if (stage == TranslucentForward) {
-                    const auto denied = [&](std::size_t index) {
-                        return VfxGraphSchedulingOutcome::SortFailure(RenderGraphExecutionErrors::VfxSortBudgetExceeded,
-                                                                      snapshot.Batches()[order.instances[index].batch].id);
-                    };
-                    if (order.instances.size() > request.maximumSortInstances)
-                        return denied(request.maximumSortInstances);
+                    if (const auto denied = CheckAlphaBudget(order, snapshot, request, *slot, deadline))
+                        return VfxGraphSchedulingOutcome::SortFailure(RenderGraphExecutionErrors::VfxSortBudgetExceeded, denied->first,
+                                                                      denied->second);
                     schedule.sortedInstances = static_cast<std::uint32_t>(order.instances.size());
-                    if (schedule.sortedInstances > 1 && !SortAlpha(order, snapshot, slot->scratch, request.sortBudgetNanoseconds))
-                        return denied(order.instances.size() - 1);
                 }
                 schedule.drawCalls += Detail::CountVfxDrawRuns(order);
                 const auto color = stage == GBuffer ? request.gBuffer : request.sceneColor;

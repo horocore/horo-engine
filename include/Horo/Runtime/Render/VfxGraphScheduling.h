@@ -60,7 +60,25 @@ namespace Horo::Render {
         RenderGraphResourceId gBuffer{};
         /** Maximum translucent instances for this view's fixed-pass radix sort. Zero disables sorting. */
         std::uint32_t maximumSortInstances{0xffffffffU};
-        std::optional<std::uint64_t> sortBudgetNanoseconds; /**< Optional wall-time deadline checked after each radix pass. */
+        std::optional<std::uint64_t> sortBudgetNanoseconds; /**< CPU deadline covering depth keys and radix passes. */
+    };
+
+    /** @brief The first admission boundary exceeded by a CPU translucent order. */
+    enum class VfxSortLimit : std::uint8_t {
+        Instances,
+        CpuTime
+    };
+
+    /** @brief Allocation-free CPU radix diagnostics for one rejected frame view. */
+    struct VfxSortBudgetEvidence final {
+        VfxSortLimit limit{};
+        std::uint64_t frame{};
+        std::uint64_t view{};
+        std::uint64_t viewGeneration{};
+        std::uint32_t keys{};
+        std::uint32_t maximumKeys{};
+        std::optional<std::uint64_t> deadlineNanoseconds;
+        std::optional<std::uint64_t> elapsedNanoseconds; /**< Absent when a count limit rejected admission. */
     };
 
     /** @brief Exact typed work inserted into the graph; merge workloads by pass identity after graph compilation. */
@@ -105,15 +123,22 @@ namespace Horo::Render {
         }
 
         /** @brief Capture the exact batch that crossed the instance or pass allowance. */
-        [[nodiscard]] static VfxGraphSchedulingOutcome SortFailure(const ErrorCodeDescriptor &descriptor, VfxBatchId batch) noexcept {
+        [[nodiscard]] static VfxGraphSchedulingOutcome SortFailure(const ErrorCodeDescriptor &descriptor, VfxBatchId batch,
+                                                                   std::optional<VfxSortBudgetEvidence> evidence = {}) noexcept {
             auto result = Failure(descriptor);
             result.sortBatch_ = batch;
+            result.sortEvidence_ = evidence;
             return result;
         }
 
         /** @brief Returns the contributing batch for a sort budget denial without allocating diagnostics. */
         [[nodiscard]] std::optional<VfxBatchId> SortBudgetBatch() const noexcept {
             return sortBatch_;
+        }
+
+        /** @brief Returns CPU limit evidence only when the scheduler refused a translucent order. */
+        [[nodiscard]] std::optional<VfxSortBudgetEvidence> SortBudgetEvidence() const noexcept {
+            return sortEvidence_;
         }
 
         /** @brief Preserves an unexpected builder failure. @return Original error without translation. */
@@ -159,5 +184,6 @@ namespace Horo::Render {
         std::string_view context_;
         std::optional<Error> original_;
         std::optional<VfxBatchId> sortBatch_;
+        std::optional<VfxSortBudgetEvidence> sortEvidence_;
     };
 }  // namespace Horo::Render

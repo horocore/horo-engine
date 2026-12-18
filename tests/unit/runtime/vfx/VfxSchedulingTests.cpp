@@ -189,8 +189,25 @@ TEST_CASE("Translucent sort budget rejects the whole view and permits an exact r
     SECTION("Exhausted wall time") {
         request.sortBudgetNanoseconds = 0;
     }
-    const auto rejected = frontend->ScheduleVfx(builder, snapshot, request);
+    VfxGraphSchedulingOutcome rejected;
+    std::size_t allocations{};
+    {
+        Tests::AllocationProbe::ScopedMeasurement measurement;
+        rejected = frontend->ScheduleVfx(builder, snapshot, request);
+        allocations = measurement.Snapshot().requests;
+    }
+    CHECK(allocations == 0);
     REQUIRE(rejected.FailureDescriptor() == &RenderGraphExecutionErrors::VfxSortBudgetExceeded);
+    const auto evidence = rejected.SortBudgetEvidence();
+    REQUIRE(evidence);
+    CHECK(evidence->frame == request.frame);
+    CHECK(evidence->view == request.view);
+    CHECK(evidence->viewGeneration == request.viewGeneration);
+    CHECK(evidence->keys == 2);
+    CHECK(evidence->maximumKeys == request.maximumSortInstances);
+    CHECK(evidence->deadlineNanoseconds == request.sortBudgetNanoseconds);
+    CHECK(evidence->elapsedNanoseconds.has_value() == request.sortBudgetNanoseconds.has_value());
+    CHECK(evidence->limit == (request.sortBudgetNanoseconds ? VfxSortLimit::CpuTime : VfxSortLimit::Instances));
     REQUIRE(rejected.SortBudgetBatch());
     CHECK(rejected.SortBudgetBatch()->effectSlot == bindings[0].effect.slot);
     request.sortBudgetNanoseconds.reset();
@@ -198,6 +215,7 @@ TEST_CASE("Translucent sort budget rejects the whole view and permits an exact r
     const auto admitted = frontend->ScheduleVfx(builder, snapshot, request);
     REQUIRE(admitted.HasValue());
     CHECK(admitted.Value().instances == 4);
+    CHECK_FALSE(admitted.SortBudgetEvidence());
     CHECK(admitted.Value().sortedInstances == 2);
     CHECK(admitted.Value().drawCalls == 2);
 }
@@ -219,5 +237,30 @@ TEST_CASE("Equal depth particles retain canonical identity order across constant
     for (std::size_t i = 0; i < refs.size(); ++i) {
         CHECK(snapshot.Batches()[refs[i].batch].id.effectSlot == (i < 2 ? 1 : 257));
         CHECK(snapshot.Instances()[refs[i].instance].particle == i % 2 + 1);
+    }
+}
+
+TEST_CASE("One translucent key consumes the CPU deadline while additive particles are exempt", "[vfx][graph][sort]") {
+    const auto pass = GENERATE(VfxParticlePass::Translucent, VfxParticlePass::Additive);
+    const std::array bindings{Binding(0, pass)};
+    auto world = World(bindings);
+    Populate(*world, bindings.front(), 1);
+    const auto snapshot = world->Extract(1, {}, 1).snapshot;
+    auto frontend = Frontend();
+    auto builder = Builder();
+    auto request = Request(*frontend, builder);
+    request.sortBudgetNanoseconds = 0;
+    const auto result = frontend->ScheduleVfx(builder, snapshot, request);
+    if (pass == VfxParticlePass::Additive) {
+        REQUIRE(result.HasValue());
+        CHECK(result.Value().sortedInstances == 0);
+        CHECK_FALSE(result.SortBudgetEvidence());
+    } else {
+        REQUIRE(result.FailureDescriptor() == &RenderGraphExecutionErrors::VfxSortBudgetExceeded);
+        const auto evidence = result.SortBudgetEvidence();
+        REQUIRE(evidence);
+        CHECK(evidence->limit == VfxSortLimit::CpuTime);
+        CHECK(evidence->keys == 1);
+        CHECK(evidence->elapsedNanoseconds.has_value());
     }
 }

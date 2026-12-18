@@ -1412,6 +1412,15 @@ implements encoding. Physical execution remains explicitly unavailable here.
 Expected failures retain static descriptor/context references. `ErrorValue()` is the
 explicit diagnostic projection outside measured frame work and preserves the exact
 code/context; unexpected graph failures preserve their original owning error.
+For CPU translucent work, `SortBudgetBatch()` identifies the first batch
+over the key ceiling or the final contributing source batch for a timed view.
+`SortBudgetEvidence()` distinguishes the two limits and records the frame, view,
+view generation, key count and configured ceilings. The optional CPU duration
+covers view-key construction through the last checked radix pass, including
+single-key views. A count refusal has no duration. A request without a deadline
+performs no clock reads. Additive work consumes no sort budget. This per-view
+admission check provides no GPU timestamps or aggregate frame qualification.
+
 Existing static-mesh and other graph callers do not change. The affected callers
 are the newly introduced VFX scene/frontend contract and its regression/public-header
 consumers. These renderer-neutral declarations remain owned by `HoroRenderApi` and
