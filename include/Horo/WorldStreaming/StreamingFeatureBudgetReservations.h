@@ -13,6 +13,7 @@ namespace Horo::WorldStreaming {
     namespace Detail {
         /** @brief Keeps aggregate reservation revisions distinct from policy and composition revisions. */
         struct StreamingFeatureBudgetRevisionTag;
+        class StreamingFeatureBudgetRevisionTestAccess;
     }  // namespace Detail
 
     /** @brief Non-wrapping revision of one aggregate reservation authority. */
@@ -234,7 +235,34 @@ namespace Horo::WorldStreaming {
         [[nodiscard]] const SharedAssetResidencyLedger &SharedAssets() const noexcept;
 
     private:
+        friend class Detail::StreamingFeatureBudgetRevisionTestAccess;
+        friend class StreamingCellDirectionOwner;
         using Matrix = StreamingFeatureBudgetPlan::Matrix;
+
+        /** @brief Private, exact terminal admission; excludes aggregate mutation until completion or scope exit. */
+        class FinalizationPermit final {
+        public:
+            FinalizationPermit(const FinalizationPermit &) = delete;
+            FinalizationPermit &operator=(const FinalizationPermit &) = delete;
+            FinalizationPermit(FinalizationPermit &&other) noexcept;
+            FinalizationPermit &operator=(FinalizationPermit &&) = delete;
+            ~FinalizationPermit();
+            /** @brief Performs the prevalidated no-callback terminal transition and release with one publication. */
+            [[nodiscard]] StreamingCellOperation Complete() && noexcept;
+
+        private:
+            FinalizationPermit(StreamingFeatureBudgetReservations &owner, std::size_t index,
+                               StreamingCellOperationTransition transition) noexcept;
+            StreamingFeatureBudgetReservations *owner_;
+            std::size_t index_;
+            StreamingCellOperationTransition transition_;
+            friend class StreamingFeatureBudgetReservations;
+        };
+
+        /** @brief Validates the exact canonical terminal successor before any irreversible publication. */
+        [[nodiscard]] Result<FinalizationPermit> PrepareFinalization(const StreamingFeatureBudgetContext &context,
+                                                                     const StreamingFeatureBudgetReservation &reservation,
+                                                                     StreamingCellOperationTransition transition);
 
         struct Entry {
             StreamingFeatureBudgetReservation reservation;
@@ -252,6 +280,8 @@ namespace Horo::WorldStreaming {
         [[nodiscard]] Result<std::size_t> Find(const StreamingFeatureBudgetReservation &reservation, bool requireActive = false) const;
         [[nodiscard]] bool Fits(const Matrix &additional) const noexcept;
         void Apply(const Matrix &amounts, bool release) noexcept;
+        /** @brief Returns the remaining peak after the scheduler releases the exact terminal reservation. */
+        void ReleasePeak(std::size_t index) noexcept;
         void Publish() noexcept;
         WorldStreamingRuntimeComposition runtime_;
         SharedAssetResidencyLedger shared_;
@@ -262,5 +292,6 @@ namespace Horo::WorldStreaming {
         std::vector<ChargeSlice> chargeSlices_;
         std::vector<StreamingSharedPeakClaim> claims_;
         std::uint32_t claimLimit_{};
+        bool finalizing_{}; /**< Authority-thread-only exclusion owned by an exact private terminal permit. */
     };
 }  // namespace Horo::WorldStreaming
