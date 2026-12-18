@@ -62,6 +62,12 @@ set(suites
     HoroTerrainResidencyTests HoroTerrainFoliageClusterTests # TRF-002
     HoroTerrainSculptProducerTests HoroTerrainAssetHostTests HoroTerrainWorkspaceTests # TRF-006.3
 )
+# The injected OpenGL dispatch tests exercise VFX bindings without requiring a display.
+load_cache("${CMAKE_CURRENT_BINARY_DIR}" READ_WITH_PREFIX configured_ HORO_BUILD_RENDER_OPENGL HORO_BUILD_NETWORK_GNS)
+if(configured_HORO_BUILD_RENDER_OPENGL)
+    list(APPEND suites HoroRenderOpenGLTests)
+endif()
+
 set(config_args)
 set(test_args)
 if(CONFIG)
@@ -77,7 +83,6 @@ list(APPEND suites HoroNetworkStandaloneProductLaunch HoroNetworkGameplayPurpose
 if(UNIX)
     list(APPEND suites HoroNetworkProductInterrupt)
 endif()
-load_cache("${CMAKE_CURRENT_BINARY_DIR}" READ_WITH_PREFIX configured_ HORO_BUILD_NETWORK_GNS)
 if(configured_HORO_BUILD_NETWORK_GNS)
     list(APPEND suites HoroNetworkDedicatedProductLaunch HoroNetworkClientProductLaunch HoroNetworkListenProductLaunch)
 else()
