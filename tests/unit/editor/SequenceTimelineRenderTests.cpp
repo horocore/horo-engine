@@ -62,6 +62,16 @@ namespace {
             return changed;
         }
 
+        Horo::Editor::SequenceEdit ActivateEdit() const {
+            auto &io = ImGui::GetIO();
+            io.AddKeyEvent(ImGuiKey_Enter, true);
+            CHECK(Draw());
+            const auto requested = std::exchange(state.edit, Horo::Editor::SequenceEdit::None);
+            io.AddKeyEvent(ImGuiKey_Enter, false);
+            CHECK_FALSE(Draw());
+            return requested;
+        }
+
         void FocusTable() const {
             CHECK_FALSE(Draw());
             CHECK_FALSE(Draw());
@@ -183,4 +193,12 @@ TEST_CASE_METHOD(TimelineFixture, "A focused lane can be selected without leavin
     CHECK(state.firstFrame == 0);
     CHECK_FALSE(state.draggingKey);
     CHECK(state.edit == SequenceEdit::None);
+    // Traverse value, interpolation and the two incoming tangent fields.
+    for (int step = 0; step < 5; ++step)
+        CHECK_FALSE(keyboard.Press(ImGuiKey_Tab));
+    CHECK(keyboard.ActivateEdit() == SequenceEdit::SetKey);
+    CHECK_FALSE(keyboard.Press(ImGuiKey_Tab));
+    CHECK(keyboard.ActivateEdit() == SequenceEdit::MoveKey);
+    CHECK_FALSE(keyboard.Press(ImGuiKey_Tab));
+    CHECK(keyboard.ActivateEdit() == SequenceEdit::DeleteKey);
 }
