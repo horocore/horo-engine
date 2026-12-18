@@ -1492,6 +1492,7 @@ set_tests_properties(HoroGameplayVfxSdkContract PROPERTIES LABELS "architecture;
 add_executable(HoroVfxRenderExtractionTests
         support/AllocationProbe.cpp
         unit/runtime/vfx/VfxRenderExtractionTests.cpp
+        unit/runtime/vfx/VfxRibbonHistoryTests.cpp
         unit/runtime/vfx/VfxSchedulingTests.cpp
         unit/runtime/vfx/VfxDrawDataTests.cpp
         unit/runtime/vfx/VfxShaderParametersTests.cpp
