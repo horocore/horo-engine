@@ -1815,3 +1815,15 @@ def test_reference_sdk_qualifies_generated_projects_on_desktop_hosts() -> None:
         assert suite in macos and suite in windows[1] and suite in local
     target = re.search(r"add_custom_target\(HoroReferenceExtensionQualification DEPENDS ([^)]+)\)", registry)
     assert target and "HoroPackagedExtensionActivation" in target[1] and "HoroExtensionAuthorCiStage" in target[1]
+
+
+def test_reference_sdk_uses_the_author_junit_interpreter() -> None:
+    job = workflow_job("reference-sdk-macos-x64")
+    setup = workflow_step(job, "Setup SDK author Python")
+    install = workflow_step(job, "Install SDK author dependency")
+    configure = workflow_step(job, "Configure reference SDK host")
+    assert job.index(setup) < job.index(install) < job.index(configure)
+    assert "actions/setup-python@" in setup
+    assert "python -m pip install" in install and "defusedxml==0.7.1" in install
+    assert 'HORO_QUALIFICATION_PYTHON=$(command -v python)' in install
+    assert '-DPython3_EXECUTABLE="$HORO_QUALIFICATION_PYTHON"' in configure
