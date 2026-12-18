@@ -19,6 +19,9 @@ set(suites
     HoroPhysicsTests HoroPhysicsStateCodecTests HoroPhysicsStateWorldTests # PHY-001, PHY-007.3, CHR-001/002/007.6/007.7
     HoroPhysicsStateHostLifecycleTests HoroPhysicsStateNativeTests
     HoroCharacterInputTests HoroCharacterSceneProductTests HoroCharacterSetupJourneyTests HoroSceneSourceTests
+    HoroSceneRuntimeConversionTests HoroEditorPrefabCreationTests HoroEditorPrefabSourceCaptureTests
+    HoroHierarchyEditSessionTests HoroSettingsModalPresentationTests
+    HoroPrefabComponentProjectionTests HoroPrefabPhysicsGroupTests HoroCookedPrefabTests HoroPrefabTemplateCookTests
     HoroEditorPrefabApplyTests HoroEditorPrefabHierarchyTests HoroEditorPrefabDocumentSessionTests # PFB-003
     HoroPrefabSpawnServiceTests HoroPrefabPersistenceTests HoroPrefabTemplateProviderTests # PFB-004/005
     HoroPrefabTests HoroPrefabSceneExpansionTests                     # PFB-001/002/003.9/008.3
@@ -31,11 +34,16 @@ set(suites
     HoroNavigationProjectBakeSourceTests HoroNavigationAssetLoadingTests # NAV-003/005
     HoroNavigationDataQualificationTests HoroNavigationBakeServiceTests HoroNavigationRuntimeQualificationTests # NAV-002/003/004
     HoroAIFoundationQualificationTests                                # GAI-001
+    HoroAITests HoroRuntimeSaveCaptureSnapshotTests
     HoroGameplayAiTests HoroPrefabAIGroupTests HoroSaveProfileProgressionTests
     HoroDestructionApiTests HoroDestructionReplicationTests
     HoroDestructionRuntimeTests HoroDestructionSaveTests HoroDestructionApplicationTests # DFR-003/006
     HoroRuntimeSaveCloudRevisionMetadataTests HoroPlatformRequestTests # SAV-006, PLS-005
     HoroRuntimeSaveSessionTests HoroRuntimeSaveRestoreTransactionTests HoroSceneRuntimeSaveHandoffTests # SAV-004
+    HoroRuntimeSaveParticipantRegistryTests HoroRuntimeSaveTestCompositionsTests HoroRuntimeSaveOperationArbiterTests
+    HoroRuntimeSaveSlotCommitTransactionTests HoroRuntimeSaveSlotIndexTests HoroRuntimeSaveSlotLifecycleTests
+    HoroRuntimeSaveSlotRecoveryTests HoroRuntimeSaveRepositoryTests HoroSaveRepositoryStorageTests
+    HoroRuntimeSaveStoragePolicyTests HoroRuntimeSaveRootResolverTests HoroRuntimeSaveDiagnosticsTests
     HoroRuntimeSaveOperationTests HoroRuntimeSaveStorageQualificationTests HoroRuntimeSaveTelemetryTests # SAV-001/003/007.11
     HoroNavigationCharacterAdapterTests HoroWorldStreamingPreviewTests
     HoroWorldCookIntegrationTests HoroRuntimeSceneTests # WST-004/005, NAV-005
