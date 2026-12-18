@@ -96,6 +96,34 @@ namespace Horo::Destruction {
                 }
             }
 
+            void InvalidateRestoreInput(DestructionRestoreInput &input, DestructionPhysicsCaptureReceipt &motion,
+                                        CancellationSource &cancellation) {
+                SECTION("Incomplete mapping") {
+                    input.migration->chunks = std::span{rows}.first(2);
+                }
+                SECTION("Aliased destination") {
+                    rows[1].destination = chunks[0];
+                }
+                SECTION("Wrong seed schema") {
+                    ++input.migration->seedVersion;
+                }
+                SECTION("Missing installed content") {
+                    input.installed.canonicalChunks = {};
+                }
+                SECTION("Matching motion from another scene") {
+                    ++input.expected.fence.sceneIncarnation;
+                }
+                SECTION("Missing motion") {
+                    input.preparedPhysics = nullptr;
+                }
+                SECTION("Wrong Physics epoch") {
+                    ++motion.epoch.value;
+                }
+                SECTION("Cancelled staging") {
+                    cancellation.RequestCancellation();
+                }
+            }
+
             void CheckRestored(const DecodedDestructionSaveState &restored, const CanonicalDestructionSnapshot &original,
                                const DestructionPhysicsCaptureReceipt &motion) const {
                 CHECK(restored.state.content == revision);
@@ -343,30 +371,7 @@ namespace Horo::Destruction {
             REQUIRE(prepare().Value().state == migrated.Value().state);
         }
         SECTION("Rejected migrations preserve the original state") {
-            SECTION("Incomplete mapping") {
-                input.migration->chunks = std::span{migration.rows}.first(2);
-            }
-            SECTION("Aliased destination") {
-                migration.rows[1].destination = migration.chunks[0];
-            }
-            SECTION("Wrong seed schema") {
-                ++input.migration->seedVersion;
-            }
-            SECTION("Missing installed content") {
-                input.installed.canonicalChunks = {};
-            }
-            SECTION("Matching motion from another scene") {
-                ++input.expected.fence.sceneIncarnation;
-            }
-            SECTION("Missing motion") {
-                input.preparedPhysics = nullptr;
-            }
-            SECTION("Wrong Physics epoch") {
-                ++motion.epoch.value;
-            }
-            SECTION("Cancelled staging") {
-                f.source->cancellation.RequestCancellation();
-            }
+            migration.InvalidateRestoreInput(input, motion, f.source->cancellation);
             CHECK(prepare().HasError());
             CHECK(f.source->runtime.Snapshot().content == Content());
             CHECK(original.Value().state == *f.source->candidate);
