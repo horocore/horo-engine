@@ -48,14 +48,14 @@ namespace Horo::Render {
             return json;
         }
 
-        void Workgroup(const Json &entry, ShaderStage stage) {
+        void Workgroup(const Json &entry, ShaderStage stage, VfxGpuProgramRole role) {
             for (const auto key : {"workgroup_size_is_spec_constant", "workgroup_size_is_spec_constant_id"})
                 for (const auto &value : Rows(entry, key, 3))
                     if (value != false)
                         throw InvalidEvidence{};
             const auto &group = Rows(entry, "workgroup_size", 3);
             if (stage == ShaderStage::Compute) {
-                if (group != Json::array({64, 1, 1}))
+                if (group != Json::array({GroupWidth(role), 1, 1}))
                     throw InvalidEvidence{};
             } else if (!group.empty())
                 throw InvalidEvidence{};
@@ -68,12 +68,12 @@ namespace Horo::Render {
                 rows.size() != 1 || rows[0].at("name").get_ref<const std::string &>() != EntryName(role, stage.stage) ||
                 rows[0].at("mode") != mode)
                 throw InvalidEvidence{};
-            Workgroup(rows[0], stage.stage);
+            Workgroup(rows[0], stage.stage, role);
         }
 
         void Counts(const Json &json, VfxGpuProgramRole role, ShaderStage stage) {
             const bool fragment = stage == ShaderStage::Fragment;
-            const auto activeStorage = Compute(role) ? 4u : 1u;
+            const auto activeStorage = ResourceNames(role).size() - 1;
             const auto storage = fragment ? 0u : activeStorage;
             if (const auto uniform = fragment ? 0u : 1u;
                 Rows(json, "ssbos", 4).size() != storage || Rows(json, "ubos", 1).size() != uniform)
@@ -120,7 +120,7 @@ namespace Horo::Render {
         }
 
         bool Readonly(VfxGpuProgramRole role, std::size_t index) {
-            return !Compute(role) || index == 0 || index == 2;
+            return !WritableStorage(role, index);
         }
 
         /** @brief Cross names the proven single unnamed runtime member by its actual ordinal; authored binary names remain exact. */
@@ -149,7 +149,7 @@ namespace Horo::Render {
         }
 
         void UniformName(const Json &json, const Json &resource, const BinaryEvidence &binary, VfxGpuProgramRole role) {
-            const auto index = ResourceNames(role).size() - 1;
+            const auto index = UniformIndex(role);
             const auto &name = binary.blockNames.at(index);
             const auto &type = json.at("types").at(resource.at("type").get<std::string>());
             if (resource.at("name") != name || type.at("name") != name)
@@ -164,13 +164,13 @@ namespace Horo::Render {
         }
 
         std::uint32_t UniformOffset(VfxGpuProgramRole role, std::size_t index) {
-            if (Compute(role))
+            if (!UsesView(role))
                 return static_cast<std::uint32_t>(index * 16);
             return index == 0 ? 0u : static_cast<std::uint32_t>(64 + (index - 1) * 16);
         }
 
         const char *UniformType(VfxGpuProgramRole role, std::size_t index) {
-            if (Compute(role) || index == 4)
+            if (!UsesView(role) || index == 4)
                 return "uvec4";
             return index == 0 ? "mat4" : "vec4";
         }
@@ -186,8 +186,8 @@ namespace Horo::Render {
         }
 
         ShaderReflectedParameter UniformField(const Json &field, std::size_t index, VfxGpuProgramRole role, bool rowMajor) {
-            const bool matrix = !Compute(role) && index == 0;
-            const bool integer = Compute(role) || index == 4;
+            const bool matrix = UsesView(role) && index == 0;
+            const bool integer = !UsesView(role) || index == 4;
             const auto offset = UniformOffset(role, index);
             if (field.at("name").get_ref<const std::string &>() != UniformNames(role)[index] ||
                 field.at("type") != UniformType(role, index) || Unsigned(field.at("offset")) != offset)
@@ -195,7 +195,7 @@ namespace Horo::Render {
             Plain(field);
             MatrixPacking(field, matrix, rowMajor);
             return {{static_cast<std::uint32_t>(index + 1)},
-                    {static_cast<std::uint32_t>(ResourceNames(role).size())},
+                    {static_cast<std::uint32_t>(UniformIndex(role) + 1)},
                     integer ? ShaderValueType::Uint32 : ShaderValueType::Float32,
                     static_cast<std::uint8_t>(matrix ? 4 : 1),
                     4,
@@ -209,7 +209,7 @@ namespace Horo::Render {
 
         void Uniform(const Json &json, const Json &resource, const BinaryEvidence &binary, VfxGpuProgramRole role,
                      ShaderReflectionCandidate &candidate) {
-            Placement(resource, ResourceNames(role).size() - 1, Compute(role) ? 96 : 128);
+            Placement(resource, UniformIndex(role), UsesView(role) ? 128 : 96);
             UniformName(json, resource, binary, role);
             if (resource.value("writeonly", false))
                 throw InvalidEvidence{};
@@ -221,7 +221,7 @@ namespace Horo::Render {
         void Resources(const ShaderManifest &manifest, const Json &json, const BinaryEvidence &binary, VfxGpuProgramRole role,
                        ShaderReflectionCandidate &candidate) {
             for (std::size_t i = 0; i < manifest.bindings.size(); ++i) {
-                const bool uniform = i + 1 == manifest.bindings.size();
+                const bool uniform = i == UniformIndex(role);
                 const auto &resource = Bound(json, uniform, static_cast<std::uint32_t>(i));
                 if (uniform)
                     Uniform(json, resource, binary, role, candidate);
@@ -234,7 +234,7 @@ namespace Horo::Render {
                                                     .nativeBinding = Unsigned(resource.at("binding")),
                                                     .nativeName = resource.at("name").get<std::string>()});
             }
-            if (!Compute(role))
+            if (UsesView(role))
                 candidate.parameters.push_back({{100}, {1}, ShaderValueType::Uint32, 1, 1, 1, 0, 0, 0, true, true});
         }
 

@@ -7,20 +7,25 @@ namespace Horo::Render::VfxGpuCookDetail {
     VfxGpuProgramRole Role(const ShaderManifest &manifest) {
         if (manifest.sourceIdentity == "horo/runtime/vfx_simulation.hlsl")
             return VfxGpuProgramRole::Simulation;
-        if (manifest.sourceIdentity == "horo/runtime/vfx_gpu_draw.hlsl")
+        if (manifest.sourceIdentity == "horo/runtime/vfx_gpu_draw.hlsl") {
+            if (!manifest.entryPoints.empty() && manifest.entryPoints.front().name == "VfxGpuOrderedVSMain")
+                return VfxGpuProgramRole::OrderedDraw;
             return VfxGpuProgramRole::Draw;
+        }
+        if (manifest.sourceIdentity == "horo/runtime/vfx_gpu_sort.hlsl")
+            return VfxGpuProgramRole::Sort;
         throw InvalidEvidence{};
     }
 
     bool Compute(VfxGpuProgramRole role) noexcept {
-        return role == VfxGpuProgramRole::Simulation;
+        return role == VfxGpuProgramRole::Simulation || role == VfxGpuProgramRole::Sort;
     }
 
     std::string_view EntryName(VfxGpuProgramRole role, ShaderStage stage) {
         if (Compute(role) && stage == ShaderStage::Compute)
-            return "SimulateParticles";
+            return role == VfxGpuProgramRole::Sort ? "VfxGpuSortMain" : "SimulateParticles";
         if (!Compute(role) && stage == ShaderStage::Vertex)
-            return "VfxGpuVSMain";
+            return role == VfxGpuProgramRole::OrderedDraw ? "VfxGpuOrderedVSMain" : "VfxGpuVSMain";
         if (!Compute(role) && stage == ShaderStage::Fragment)
             return "VfxGpuPSMain";
         throw InvalidEvidence{};
@@ -29,8 +34,11 @@ namespace Horo::Render::VfxGpuCookDetail {
     std::span<const std::string_view> ResourceNames(VfxGpuProgramRole role) {
         static constexpr std::array<std::string_view, 5> compute{"SourceParticles", "DestinationParticles", "ForceWords", "Observations",
                                                                  "SimulationParameters"};
+        static constexpr std::array<std::string_view, 3> ordered{"ParticleWords", "ViewParameters", "OrderedSlots"};
+        if (role == VfxGpuProgramRole::Sort || role == VfxGpuProgramRole::OrderedDraw)
+            return ordered;
         static constexpr std::array<std::string_view, 2> draw{"ParticleWords", "ViewParameters"};
-        return Compute(role) ? std::span<const std::string_view>{compute} : std::span<const std::string_view>{draw};
+        return !UsesView(role) ? std::span<const std::string_view>{compute} : std::span<const std::string_view>{draw};
     }
 
     std::span<const std::string_view> UniformNames(VfxGpuProgramRole role) {
@@ -42,7 +50,7 @@ namespace Horo::Render::VfxGpuCookDetail {
                                                                  "TargetGenerationAndSchema"};
         static constexpr std::array<std::string_view, 5> draw{"ViewProjection", "CameraRightAndWidth", "CameraUpAndHeight", "OriginDelta",
                                                               "ParticleLayout"};
-        return Compute(role) ? std::span<const std::string_view>{compute} : std::span<const std::string_view>{draw};
+        return !UsesView(role) ? std::span<const std::string_view>{compute} : std::span<const std::string_view>{draw};
     }
 }  // namespace Horo::Render::VfxGpuCookDetail
 
@@ -76,6 +84,8 @@ namespace Horo::Render {
     bool VfxGpuCookDetail::CanonicalInterface(const ShaderManifest &manifest, const ShaderTargetRequirement &target,
                                               std::span<const ShaderReflectionBindingName> names) {
         const auto role = VfxGpuCookDetail::Role(manifest);
+        if (target.backend != ShaderTargetBackend::Vulkan && (role == VfxGpuProgramRole::Sort || role == VfxGpuProgramRole::OrderedDraw))
+            return false;
         return Canonical(manifest, target, role) && SameNames(names, role);
     }
 

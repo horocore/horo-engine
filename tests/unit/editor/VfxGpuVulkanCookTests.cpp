@@ -238,11 +238,15 @@ TEST_CASE("Vulkan producer rejects malformed family and preserves foreign public
     CHECK(std::filesystem::is_empty(scratch));
 }
 
-TEST_CASE("Vulkan producer uses both canonical actual asset paths and complete target flags", "[vfx][cook][vulkan]") {
+TEST_CASE("Vulkan producer uses all canonical asset paths and complete target flags", "[vfx][cook][vulkan]") {
     OutputRoot root;
     CHECK(VfxGpuVulkanCookSourcePath(root.path, 0).Value() == root.path / "assets/shaders/runtime/vfx_simulation.hlsl");
     CHECK(VfxGpuVulkanCookSourcePath(root.path, 1).Value() == root.path / "assets/shaders/runtime/vfx_gpu_draw.hlsl");
-    CHECK(VfxGpuVulkanCookSourcePath(root.path, 2).HasError());
+    CHECK(VfxGpuVulkanCookSourcePath(root.path, 2).Value() == root.path / "assets/shaders/runtime/vfx_gpu_sort.hlsl");
+    CHECK(VfxGpuVulkanCookSourcePath(root.path, 3).Value() == root.path / "assets/shaders/runtime/vfx_gpu_draw.hlsl");
+    CHECK(VfxGpuVulkanCookSourcePath(root.path, 4).HasError());
+    CHECK(VfxGpuVulkanCookPrefixes()[2] == "shaders/runtime/vfx-gpu-sort-vulkan");
+    CHECK(VfxGpuVulkanCookPrefixes()[3] == "shaders/runtime/vfx-gpu-ordered-draw-vulkan");
     const auto target = VfxGpuVulkanCookTarget();
     CHECK(target.supportsCompute);
     CHECK(target.supportsStorageResources);

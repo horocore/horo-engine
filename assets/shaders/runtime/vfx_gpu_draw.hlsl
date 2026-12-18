@@ -91,3 +91,13 @@ VertexOutput VfxGpuVSMain(uint vertex : SV_VertexID, uint slot : SV_InstanceID) 
 float4 VfxGpuPSMain(VertexOutput input) : SV_Target0 {
     return input.color;
 }
+
+// Consume the per-view permutation after the sort dispatch has completed.
+StructuredBuffer<uint> OrderedSlots : register(t2, space0);
+
+VertexOutput VfxGpuOrderedVSMain(uint vertex : SV_VertexID, uint rank : SV_InstanceID) {
+    uint slot = 0xffffffffu;
+    if (rank < ParticleLayout.x && ParticleLayout.x <= 2048u && ParticleLayout.x <= ParticleLayout.y)
+        slot = OrderedSlots[rank];
+    return BillboardVertex(vertex, slot);
+}

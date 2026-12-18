@@ -1,4 +1,4 @@
-#include "vfx_gpu_ordered_draw.hlsl"
+#include "vfx_gpu_draw.hlsl"
 
 RWStructuredBuffer<uint> Output : register(u3, space0);
 [numthreads(128, 1, 1)]

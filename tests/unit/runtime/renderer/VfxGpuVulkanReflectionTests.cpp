@@ -123,3 +123,59 @@ TEST_CASE("Vulkan VFX requires exact ordinal-zero Cross names for genuine unname
     for (const auto name : {"_m1", "word", "value"})
         CHECK(Normalize(capture, Replace(original, "\"name\" : \"_m0\"", std::string{"\"name\" : \""} + name + "\"")).HasError());
 }
+
+namespace {
+    std::string JsonCapture(std::string_view file) {
+        const auto bytes = Read(file);
+        return {bytes.begin(), bytes.end()};
+    }
+
+    Result<NormalizedShaderReflection> NormalizeOrdering(VfxGpuProgramRole role, std::string json) {
+        const bool compute = role == VfxGpuProgramRole::Sort;
+        const auto stage = compute ? ShaderStage::Compute : ShaderStage::Vertex;
+        const auto manifest = MakeVfxGpuShaderManifest(role, Target());
+        const auto &entry = manifest.entryPoints.front().name;
+        const auto vertex = role == VfxGpuProgramRole::Draw ? "direct.spv" : "ordered.spv";
+        std::vector<ShaderArtifactStage> stages{{stage, entry, Read(compute ? "sort.spv" : vertex)}};
+        std::vector<SpirvReflectionStage> reflection{{stage, entry, std::move(json)}};
+        if (!compute) {
+            stages.push_back({ShaderStage::Fragment, "VfxGpuPSMain", Read("particle.spv")});
+            reflection.push_back({ShaderStage::Fragment, "VfxGpuPSMain", JsonCapture("particle.json")});
+        }
+        auto payload = PackageShaderArtifactStages(ShaderTargetBackend::Vulkan, ShaderPayloadFormat::SpirV16, stages, 1024 * 1024);
+        REQUIRE(payload.HasValue());
+        CompiledShaderArtifact compiled{.backend = ShaderTargetBackend::Vulkan,
+                                        .payloadFormat = ShaderPayloadFormat::SpirV16,
+                                        .payload = std::move(payload).Value()};
+        CHECK(VfxGpuNativePayload(compiled, role, stage).HasValue());
+        const auto wrong = role == VfxGpuProgramRole::OrderedDraw ? VfxGpuProgramRole::Draw : VfxGpuProgramRole::OrderedDraw;
+        CHECK(VfxGpuNativePayload(compiled, wrong, stage).HasError());
+        return NormalizeVfxGpuVulkanReflection(manifest, Target(), reflection, VfxGpuShaderReflectionNames(role), compiled);
+    }
+}  // namespace
+
+TEST_CASE("Vulkan particle ordering uses a shared view and a single writable permutation", "[renderer][vfx][vulkan][reflection]") {
+    using enum VfxGpuProgramRole;
+    for (const auto role : {Sort, OrderedDraw}) {
+        CAPTURE(role);
+        const auto json = JsonCapture(role == Sort ? "sort.json" : "ordered.json");
+        const auto result = NormalizeOrdering(role, json);
+        REQUIRE(result.HasValue());
+        const auto &bindings = result.Value().bindings;
+        REQUIRE(bindings.size() == 3);
+        CHECK(bindings[0].access == ShaderResourceAccess::ReadOnly);
+        CHECK(bindings[1].kind == ShaderResourceKind::UniformBuffer);
+        CHECK(bindings[2].access == (role == Sort ? ShaderResourceAccess::ReadWrite : ShaderResourceAccess::ReadOnly));
+        REQUIRE(result.Value().parameters.size() == 6);
+        CHECK(result.Value().parameters[0].matrixStride == 16);
+        CHECK(NormalizeOrdering(role, Replace(json, "OrderedSlots", "ForeignSlots")).HasError());
+        CHECK(NormalizeOrdering(role, Replace(json, "\"binding\" : 2", "\"binding\" : 1")).HasError());
+    }
+    CHECK(NormalizeOrdering(Sort, Replace(JsonCapture("sort.json"), "128,", "64,")).HasError());
+}
+
+TEST_CASE("Vulkan direct particle draw accepts the camera cross product emitted by DXC", "[renderer][vfx][vulkan][reflection]") {
+    const auto direct = NormalizeOrdering(VfxGpuProgramRole::Draw, JsonCapture("direct.json"));
+    REQUIRE(direct.HasValue());
+    CHECK(direct.Value().bindings.size() == 2);
+}

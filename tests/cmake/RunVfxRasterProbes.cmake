@@ -28,7 +28,7 @@ function(compile_particle name source stage entry)
                     "${runtime}/${source}.hlsl" -o "${output}/${name}.spv" COMMAND_ERROR_IS_FATAL ANY)
 endfunction()
 compile_particle(sort vfx_gpu_sort comp VfxGpuSortMain)
-compile_particle(ordered vfx_gpu_ordered_draw vert VfxGpuOrderedVSMain)
+compile_particle(ordered vfx_gpu_draw vert VfxGpuOrderedVSMain)
 compile_particle(direct vfx_gpu_draw vert VfxGpuVSMain)
 compile_particle(particle vfx_gpu_draw frag VfxGpuPSMain)
 execute_process(COMMAND "${CMAKE_COMMAND}" -E env "HORO_RASTER_DIR=${output}"

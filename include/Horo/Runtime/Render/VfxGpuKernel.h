@@ -6,6 +6,7 @@
 #include "Horo/Runtime/Render/VfxGpuSimulation.h"
 
 #include <memory>
+#include <optional>
 
 namespace Horo::Render {
     /** @brief Logical canonical compute bindings; native placement is always read from final-artifact reflection. */
@@ -79,7 +80,9 @@ namespace Horo::Render {
     /** @brief Canonical entry family; renderer selection never chooses a source or runtime compiler. */
     enum class VfxGpuProgramRole : std::uint8_t {
         Simulation,
-        Draw
+        Draw,
+        Sort,
+        OrderedDraw
     };
 
     /** @brief Host-owned actual compiled artifact and exact final reflection for one canonical role. */
@@ -90,10 +93,17 @@ namespace Horo::Render {
         ShaderReflectionCandidate reflection;
     };
 
+    /** @brief A sort dispatch and its consuming vertex program must be supplied as one pair. */
+    struct CookedVfxGpuOrdering final {
+        CookedVfxGpuProgram sort;
+        CookedVfxGpuProgram orderedDraw;
+    };
+
     /** @brief Required atomic family; neither a compute-only program nor a CPU draw substitute admits this path. */
     struct CookedVfxGpuPrograms final {
         CookedVfxGpuProgram simulation;
         CookedVfxGpuProgram draw;
+        std::optional<CookedVfxGpuOrdering> ordering{};
     };
 
     /** @brief Native complete-family pipeline lease; backend subclasses stay private and submitted journals retain their own use. */
@@ -150,7 +160,7 @@ namespace Horo::Render {
     };
 
     /** @brief Creates one exact portable interface for an explicitly selected target, without compiling or registering anything.
-     * @param role Simulation (SimulateParticles) or Draw (VfxGpuVSMain/VfxGpuPSMain).
+     * @param role Canonical simulation, direct draw, sort or ordered draw program.
      * @param target Captured target requirement, including actual storage/compute admission.
      * @return Inert canonical manifest; native preparation must additionally validate actual cooked/native ABI evidence.
      */
@@ -161,7 +171,7 @@ namespace Horo::Render {
     [[nodiscard]] std::vector<ShaderReflectionBindingName> VfxGpuShaderReflectionNames(VfxGpuProgramRole role);
     /** @brief Borrows one exact canonical stage from the existing bounded HOROSHDR artifact envelope.
      * @param artifact Actual caller-owned package. @param role Canonical complete-family role.
-     * @param stage Compute for Simulation, Vertex/Fragment for Draw.
+     * @param stage Compute for simulation and sort, vertex or fragment for either draw.
      * @return Native stage bytes only; duplicate/foreign entries, trailing bytes and unsupported stages fail typed validation.
      */
     [[nodiscard]] Result<std::span<const std::uint8_t>> VfxGpuNativePayload(const CompiledShaderArtifact &artifact, VfxGpuProgramRole role,
