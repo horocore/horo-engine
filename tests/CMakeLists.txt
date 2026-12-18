@@ -799,13 +799,13 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND Python3_Interpreter_FOUND)
     set_tests_properties(HoroXRPackageLaunchContract PROPERTIES TIMEOUT 25 LABELS "xr;native;qualification")
 endif()
 
-if(UNIX AND Python3_Interpreter_FOUND)
+if(UNIX)
     set(_interrupt_mode standalone)
     if(HORO_BUILD_NETWORK_GNS)
         set(_interrupt_mode dedicated 127.0.0.1:38984 --transport-qualification)
     endif()
     add_test(NAME HoroNetworkProductInterrupt
-        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/integration/network_product_interrupt.py"
+        COMMAND /bin/sh "${PROJECT_SOURCE_DIR}/tests/integration/network_product_interrupt.sh"
             "$<TARGET_FILE:horo-engine>" ${_interrupt_mode})
     set_tests_properties(HoroNetworkProductInterrupt PROPERTIES TIMEOUT 25 LABELS "integration;network;headless;product"
         RESOURCE_LOCK horo-gns-native-loopback)
