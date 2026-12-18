@@ -332,35 +332,35 @@ namespace {
     /** @brief Reads/writes actual native fixture state through the existing scoped Gameplay visitor, never component memory. */
     class NativeFields final : public Gameplay::IBehaviorPersistenceVisitor {
     public:
-        bool write{};
-        std::uint64_t value{42};
+        std::optional<Tests::GameplayBehaviorDurableFields> replacement;
         std::vector<Tests::GameplayBehaviorDurableFields> fields;
 
         Result<void> Visit(std::span<const Gameplay::BehaviorRestoreInstance> instances) override {
             for (const auto &instance : instances) {
                 auto *actual = dynamic_cast<Tests::IGameplayBehaviorDurableFixture *>(instance.implementation);
                 REQUIRE(actual);
-                if (write)
-                    actual->SetDurableFields({value, {}, {}});
+                if (replacement)
+                    actual->SetDurableFields(*replacement);
                 fields.push_back(actual->DurableFields());
             }
             return Result<void>::Success();
         }
     };
 
-    std::vector<Tests::GameplayBehaviorDurableFields> VisitNative(Fixture &fixture, bool write, std::uint64_t value) {
+    std::vector<Tests::GameplayBehaviorDurableFields> VisitNative(Fixture &fixture,
+                                                                  std::optional<Tests::GameplayBehaviorDurableFields> replacement = {}) {
         NativeFields visitor;
-        visitor.write = write;
-        visitor.value = value;
+        visitor.replacement = std::move(replacement);
         const auto identities = Take(fixture.services->Inventory()->Identities());
         auto target =
             Take(fixture.behaviorOwner->BindingForActive(Take(Gameplay::BehaviorTypeId::Parse("game.tests.dynamic_mover")), identities));
-        if (write)
+        if (visitor.replacement)
             Accept(fixture.host->BeginMutation());
-        Accept(target.Visit(visitor));
-        if (write)
+        auto visited = target.Visit(visitor);
+        if (visitor.replacement)
             Accept(fixture.host->EndMutation());
-        return visitor.fields;
+        Accept(std::move(visited));
+        return std::move(visitor.fields);
     }
 }  // namespace
 
@@ -371,7 +371,7 @@ TEST_CASE("Real native dynamic prefab Save Load preserves owned state and lifecy
     const auto initial = Take(f.services->Inventory()->Capture());
     REQUIRE(initial.prefabs.instances.size() == 1);
     const auto identity = initial.prefabs.instances[0].identity;
-    REQUIRE(VisitNative(f, true, 73).size() == 1);
+    REQUIRE(VisitNative(f, Tests::GameplayBehaviorDurableFields{73, {}, {}}).size() == 1);
     const auto page = f.Save();
     const auto selection = Take(f.host->Snapshot()->manager->Command(SaveManagerCommandKind::Load, page.rows[0].slot));
     f.Despawn(instance);
@@ -388,7 +388,7 @@ TEST_CASE("Real native dynamic prefab Save Load preserves owned state and lifecy
     CHECK(f.probe->control.behaviorEnabled == enabled);
     CHECK(f.probe->control.behaviorStarted == started);
     CHECK(f.probe->control.behaviorPrehooks > prehooks);
-    const auto fields = VisitNative(f, false, 0);
+    const auto fields = VisitNative(f);
     REQUIRE(fields.size() == 1);
     CHECK(fields[0].value == 73);
     const auto restored = Take(f.context->FindPersistent(identity));
@@ -403,14 +403,49 @@ TEST_CASE("Real native dynamic prefab Save Load preserves owned state and lifecy
     CHECK(f.Save().rows.size() == 3);
 }
 
+TEST_CASE("Native Play resolves a saved prefab behavior to its child across repeated Scene replacements",
+          "[editor][play][save][prefab][native][end-to-end][reference]") {
+    Fixture f{true};
+    const auto original = f.Spawn();
+    const auto inventory = Take(f.services->Inventory()->Capture());
+    REQUIRE(inventory.prefabs.instances.size() == 1);
+    const auto &instance = inventory.prefabs.instances.front();
+    REQUIRE(instance.members.size() == 2);
+    const auto &child = instance.members.back().record;
+    const Gameplay::BehaviorEntityRestoreTarget peer{{Runtime::Test::Id<SaveWorldId>(1), child.identity}, child.generation.value};
+    REQUIRE(VisitNative(f, Tests::GameplayBehaviorDurableFields{73, peer, {}}).size() == 1);
+    const auto page = f.Save();
+    REQUIRE(page.rows.size() == 1);
+    f.Despawn(original);
+    for (int pass = 0; pass < 2; ++pass) {
+        CAPTURE(pass);
+        const auto previous = f.scenes.ActiveScene()->RuntimeId();
+        const auto selection = Take(f.host->Snapshot()->manager->Command(SaveManagerCommandKind::Load, page.rows.front().slot));
+        Accept(f.host->Request({.kind = Editor::PlaySaveCommandKind::Load, .selection = selection}));
+        f.Ready("Reload native child reference");
+        REQUIRE(f.scenes.ActiveScene()->RuntimeId() != previous);
+        const auto restored = VisitNative(f);
+        REQUIRE(restored.size() == 1);
+        CHECK(restored.front().value == 73);
+        const auto &resolved = restored.front().resolvedPeer;
+        REQUIRE(resolved);
+        CHECK(resolved->identity == child.identity);
+        CHECK(resolved->incarnation == child.generation.value);
+        const auto current = Take(f.services->Inventory()->Identities());
+        const auto entity = Take(current.Resolve(resolved->identity, child.generation));
+        CHECK(Take(f.scenes.ActiveScene()->Get(entity)).localTransform->translation.y == 4);
+        REQUIRE(VisitNative(f, Tests::GameplayBehaviorDurableFields{99, {}, {}}).size() == 1);
+    }
+}
+
 TEST_CASE("Real native dynamic prefab restore faults preserve the last live Scene and permit an actual retry",
           "[editor][play][save][prefab][native][rollback]") {
     Fixture f{true};
     const auto instance = f.Spawn();
-    REQUIRE(VisitNative(f, true, 57).size() == 1);
+    REQUIRE(VisitNative(f, Tests::GameplayBehaviorDurableFields{57, {}, {}}).size() == 1);
     const auto page = f.Save();
     const auto slot = page.rows[0].slot;
-    REQUIRE(VisitNative(f, true, 91).size() == 1);
+    REQUIRE(VisitNative(f, Tests::GameplayBehaviorDurableFields{91, {}, {}}).size() == 1);
     const auto currentScene = f.scenes.ActiveScene()->RuntimeId();
     const auto identity = Take(f.services->Inventory()->Capture()).prefabs.instances[0].identity;
     SECTION("typed prehook failure") {
@@ -432,14 +467,14 @@ TEST_CASE("Real native dynamic prefab restore faults preserve the last live Scen
     });
     CHECK(f.scenes.ActiveScene()->RuntimeId() == currentScene);
     CHECK(Take(f.context->FindPersistent(identity)).Root() == instance.Root());
-    const auto unchanged = VisitNative(f, false, 0);
+    const auto unchanged = VisitNative(f);
     REQUIRE(unchanged.size() == 1);
     CHECK(unchanged[0].value == 91);
     f.probe->control.restoreFailure = 0;
     selection = Take(f.host->Snapshot()->manager->Command(SaveManagerCommandKind::Load, slot));
     Accept(f.host->Request({.kind = Editor::PlaySaveCommandKind::Load, .selection = selection}));
     f.Ready("Load private reconstruction and owner restore");
-    const auto restored = VisitNative(f, false, 0);
+    const auto restored = VisitNative(f);
     REQUIRE(restored.size() == 1);
     CHECK(restored[0].value == 57);
 }
