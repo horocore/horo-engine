@@ -48,7 +48,7 @@ namespace Horo::Physics::Detail {
                                                                                      std::size_t maximumWireBytes,
                                                                                      std::size_t maximumRetainedBytes) const;
         [[nodiscard]] Result<std::shared_ptr<PreparedPhysicsSceneCapture>> PrepareCapture(const Runtime::PersistentEntityIdentityMap &,
-                                                                                          SceneStateStoragePolicy,
+                                                                                          const SceneStateStoragePolicy &,
                                                                                           const Sha256Digest &authenticatedContent,
                                                                                           std::shared_ptr<const void> contentLease) const;
         /** @brief Decode the solver record for a pending scene with authored controllers, before any native change. */
@@ -58,16 +58,16 @@ namespace Horo::Physics::Detail {
 
         /** @brief Reserve a paired capture for a populated authored controller roster. Physics-only capture stays unavailable. */
         [[nodiscard]] Result<std::shared_ptr<PreparedPhysicsSceneCapture>> PrepareJoinedCapture(
-            const Runtime::PersistentEntityIdentityMap &, SceneStateStoragePolicy, const Sha256Digest &authenticatedContent,
+            const Runtime::PersistentEntityIdentityMap &, const SceneStateStoragePolicy &, const Sha256Digest &authenticatedContent,
             std::shared_ptr<const void> contentLease) const;
         [[nodiscard]] Result<std::shared_ptr<PreparedPhysicsSceneRestore>> PrepareRestore(
-            std::unique_ptr<StateDetail::RestartInput>, const Runtime::PersistentEntityIdentityMap &, SceneStateStoragePolicy,
+            std::unique_ptr<StateDetail::RestartInput>, const Runtime::PersistentEntityIdentityMap &, const SceneStateStoragePolicy &,
             const Sha256Digest &authenticatedContent, std::shared_ptr<const void> contentLease, const CancellationToken &) const;
 
         /** @brief Restore both private owners from an authenticated paired checkpoint or reject the pending Scene. */
         [[nodiscard]] Result<std::shared_ptr<PreparedPhysicsSceneRestore>> PrepareJoinedRestore(
             std::unique_ptr<StateDetail::RestartInput>, const CharacterSceneContinuation &, const Runtime::PersistentEntityIdentityMap &,
-            SceneStateStoragePolicy, const Sha256Digest &authenticatedContent, std::shared_ptr<const void> contentLease,
+            const SceneStateStoragePolicy &, const Sha256Digest &authenticatedContent, std::shared_ptr<const void> contentLease,
             const CancellationToken &) const;
 
     private:
@@ -81,10 +81,11 @@ namespace Horo::Physics::Detail {
         [[nodiscard]] Result<void> CheckJoinedPublication() const;
         [[nodiscard]] Result<std::shared_ptr<PreparedPhysicsSceneCapture>> ConfigureCapture(const PhysicsStructuralState &,
                                                                                             const Runtime::PersistentEntityIdentityMap &,
-                                                                                            SceneStateStoragePolicy, const Sha256Digest &,
+                                                                                            const SceneStateStoragePolicy &,
+                                                                                            const Sha256Digest &,
                                                                                             std::shared_ptr<const void>) const;
         [[nodiscard]] Result<std::shared_ptr<PreparedPhysicsSceneRestore>> StageRestore(
-            std::unique_ptr<StateDetail::RestartInput>, const Runtime::PersistentEntityIdentityMap &, SceneStateStoragePolicy,
+            std::unique_ptr<StateDetail::RestartInput>, const Runtime::PersistentEntityIdentityMap &, const SceneStateStoragePolicy &,
             const Sha256Digest &, std::shared_ptr<const void>, const CancellationToken &, const CharacterSceneContinuation *) const;
         void InstallBindings(PhysicsStructuralState &, PhysicsSceneStateRebind &) noexcept;
         [[nodiscard]] Result<void> RefreshEmptyCharacter() const;
@@ -112,7 +113,7 @@ namespace Horo::Physics::Detail {
         explicit PreparedPhysicsSceneCapture(PhysicsSceneStateTarget target) : target_(std::move(target)) {}
 
         [[nodiscard]] Result<void> Initialize(const PhysicsStructuralState &, const Runtime::PersistentEntityIdentityMap &,
-                                              SceneStateStoragePolicy, const Sha256Digest &, std::shared_ptr<const void>);
+                                              const SceneStateStoragePolicy &, const Sha256Digest &, std::shared_ptr<const void>);
         PhysicsSceneStateTarget target_;
         std::unique_ptr<PhysicsSceneStateProjection> projection_;
         std::weak_ptr<PhysicsWorldSnapshotState> configuration_;
@@ -134,9 +135,9 @@ namespace Horo::Physics::Detail {
         explicit PreparedPhysicsSceneRestore(PhysicsSceneStateTarget target) : target_(std::move(target)) {}
 
         [[nodiscard]] Result<void> Initialize(PhysicsStructuralState &, const Runtime::PersistentEntityIdentityMap &,
-                                              SceneStateStoragePolicy, const Sha256Digest &, std::shared_ptr<const void>,
+                                              const SceneStateStoragePolicy &, const Sha256Digest &, std::shared_ptr<const void>,
                                               const CharacterSceneContinuation *);
-        [[nodiscard]] Result<std::size_t> PrepareTables(const PhysicsStructuralState &, SceneStateStoragePolicy);
+        [[nodiscard]] Result<std::size_t> PrepareTables(const PhysicsStructuralState &, const SceneStateStoragePolicy &);
         [[nodiscard]] Result<void> Reconstruct(PhysicsStructuralState &, PhysicsStateCaptureConfiguration,
                                                const CharacterSceneContinuation *);
         PhysicsSceneStateTarget target_;

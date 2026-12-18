@@ -9,7 +9,7 @@ namespace Horo::Physics::Detail {
     /** @copydoc PreparedPhysicsSceneCapture::Initialize */
     Result<void> PreparedPhysicsSceneCapture::Initialize(const PhysicsStructuralState &state,
                                                          const Runtime::PersistentEntityIdentityMap &identities,
-                                                         SceneStateStoragePolicy policy, const Sha256Digest &content,
+                                                         const SceneStateStoragePolicy &policy, const Sha256Digest &content,
                                                          std::shared_ptr<const void> contentLease) {
         if (!HasSceneStateContent(content, contentLease))
             return Result<void>::Failure(MakeError(PhysicsErrors::ProfileUnsupported));
@@ -43,7 +43,7 @@ namespace Horo::Physics::Detail {
 
     /** @copydoc PhysicsSceneStateTarget::PrepareCapture */
     Result<std::shared_ptr<PreparedPhysicsSceneCapture>> PhysicsSceneStateTarget::PrepareCapture(
-        const Runtime::PersistentEntityIdentityMap &identities, SceneStateStoragePolicy policy, const Sha256Digest &content,
+        const Runtime::PersistentEntityIdentityMap &identities, const SceneStateStoragePolicy &policy, const Sha256Digest &content,
         std::shared_ptr<const void> contentLease) const {
         using Outcome = Result<std::shared_ptr<PreparedPhysicsSceneCapture>>;
         auto state = CoveredOwner(true);
@@ -71,7 +71,7 @@ namespace Horo::Physics::Detail {
 
     /** @copydoc PhysicsSceneStateTarget::PrepareJoinedCapture */
     Result<std::shared_ptr<PreparedPhysicsSceneCapture>> PhysicsSceneStateTarget::PrepareJoinedCapture(
-        const Runtime::PersistentEntityIdentityMap &identities, SceneStateStoragePolicy policy, const Sha256Digest &content,
+        const Runtime::PersistentEntityIdentityMap &identities, const SceneStateStoragePolicy &policy, const Sha256Digest &content,
         std::shared_ptr<const void> contentLease) const {
         const auto state = JoinedOwner(true);
         if (state.HasError())
@@ -81,7 +81,7 @@ namespace Horo::Physics::Detail {
 
     /** @copydoc PhysicsSceneStateTarget::ConfigureCapture */
     Result<std::shared_ptr<PreparedPhysicsSceneCapture>> PhysicsSceneStateTarget::ConfigureCapture(
-        const PhysicsStructuralState &state, const Runtime::PersistentEntityIdentityMap &identities, SceneStateStoragePolicy policy,
+        const PhysicsStructuralState &state, const Runtime::PersistentEntityIdentityMap &identities, const SceneStateStoragePolicy &policy,
         const Sha256Digest &content, std::shared_ptr<const void> contentLease) const {
         using Outcome = Result<std::shared_ptr<PreparedPhysicsSceneCapture>>;
         try {

@@ -56,7 +56,8 @@ namespace Horo::Physics::Detail {
     }  // namespace
 
     /** @copydoc PreparedPhysicsSceneRestore::PrepareTables */
-    Result<std::size_t> PreparedPhysicsSceneRestore::PrepareTables(const PhysicsStructuralState &state, SceneStateStoragePolicy policy) {
+    Result<std::size_t> PreparedPhysicsSceneRestore::PrepareTables(const PhysicsStructuralState &state,
+                                                                   const SceneStateStoragePolicy &policy) {
         using Outcome = Result<std::size_t>;
         if (state.revision == std::numeric_limits<std::uint64_t>::max())
             return Outcome::Failure(MakeError(PhysicsErrors::GenerationExhausted));
@@ -80,7 +81,7 @@ namespace Horo::Physics::Detail {
     /** @copydoc PreparedPhysicsSceneRestore::Initialize */
     Result<void> PreparedPhysicsSceneRestore::Initialize(PhysicsStructuralState &state,
                                                          const Runtime::PersistentEntityIdentityMap &identities,
-                                                         SceneStateStoragePolicy policy, const Sha256Digest &content,
+                                                         const SceneStateStoragePolicy &policy, const Sha256Digest &content,
                                                          std::shared_ptr<const void> contentLease,
                                                          const CharacterSceneContinuation *controllers) {
         if (!HasSceneStateContent(content, contentLease))
@@ -139,7 +140,7 @@ namespace Horo::Physics::Detail {
     /** @copydoc PhysicsSceneStateTarget::PrepareRestore */
     Result<std::shared_ptr<PreparedPhysicsSceneRestore>> PhysicsSceneStateTarget::PrepareRestore(
         std::unique_ptr<StateDetail::RestartInput> input, const Runtime::PersistentEntityIdentityMap &identities,
-        SceneStateStoragePolicy policy, const Sha256Digest &content, std::shared_ptr<const void> contentLease,
+        const SceneStateStoragePolicy &policy, const Sha256Digest &content, std::shared_ptr<const void> contentLease,
         const CancellationToken &cancellation) const {
         return StageRestore(std::move(input), identities, policy, content, std::move(contentLease), cancellation, nullptr);
     }
@@ -160,7 +161,7 @@ namespace Horo::Physics::Detail {
     /** @copydoc PhysicsSceneStateTarget::PrepareJoinedRestore */
     Result<std::shared_ptr<PreparedPhysicsSceneRestore>> PhysicsSceneStateTarget::PrepareJoinedRestore(
         std::unique_ptr<StateDetail::RestartInput> input, const CharacterSceneContinuation &controllers,
-        const Runtime::PersistentEntityIdentityMap &identities, SceneStateStoragePolicy policy, const Sha256Digest &content,
+        const Runtime::PersistentEntityIdentityMap &identities, const SceneStateStoragePolicy &policy, const Sha256Digest &content,
         std::shared_ptr<const void> contentLease, const CancellationToken &cancellation) const {
         using Outcome = Result<std::shared_ptr<PreparedPhysicsSceneRestore>>;
         if (cancellation.IsCancellationRequested())
@@ -180,7 +181,7 @@ namespace Horo::Physics::Detail {
     /** @copydoc PhysicsSceneStateTarget::StageRestore */
     Result<std::shared_ptr<PreparedPhysicsSceneRestore>> PhysicsSceneStateTarget::StageRestore(
         std::unique_ptr<StateDetail::RestartInput> input, const Runtime::PersistentEntityIdentityMap &identities,
-        SceneStateStoragePolicy policy, const Sha256Digest &content, std::shared_ptr<const void> contentLease,
+        const SceneStateStoragePolicy &policy, const Sha256Digest &content, std::shared_ptr<const void> contentLease,
         const CancellationToken &cancellation, const CharacterSceneContinuation *controllers) const {
         using Outcome = Result<std::shared_ptr<PreparedPhysicsSceneRestore>>;
         auto state = controllers ? JoinedOwner(false) : CoveredOwner(false);
