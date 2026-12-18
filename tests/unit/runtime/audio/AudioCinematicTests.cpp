@@ -1,7 +1,10 @@
 #include "AudioFrontendTestFixture.h"
 #include "Horo/Cinematic/SequenceMedia.h"
+#include "NestedMediaTestSupport.h"
 
+#include <algorithm>
 #include <catch2/catch_approx.hpp>
+#include <cmath>
 
 namespace Horo::Tests::VoiceRenderFixture {
     namespace {
@@ -127,6 +130,65 @@ namespace Horo::Tests::VoiceRenderFixture {
             for (std::uint32_t i = 0; i < ramp; ++i)
                 CHECK(left[i] == Catch::Approx(-0.5F * pan * static_cast<float>(i + 1) / ramp));
             CHECK(left.back() == Catch::Approx(-0.5F * pan));
+        }
+
+        /** @brief Sample the same nested take as the event dispatcher, including its animation sibling. */
+        Cinematic::SequenceClipSample DialogueAt(const Cinematic::CompositeClipPlan &plan, std::uint64_t frame) {
+            std::array<Cinematic::CompositeClipSlot, 3> slots{};
+            REQUIRE(plan.Sample(frame, slots).HasValue());
+            REQUIRE(slots[1].sample);
+            REQUIRE(slots[2].sample);
+            CHECK(slots[1].sample->frame == frame * 2);
+            CHECK(slots[1].sample->frame == slots[2].sample->frame);
+            return *slots[1].sample;
+        }
+
+        /** @brief Check every output sample across a ramp, including the steady part of the block. */
+        void CheckDialogueRamp(const Cinema &cinema, float from, float to) {
+            const auto &output = *cinema.rig.output;
+            for (std::size_t i = 0; i < output.left.size(); ++i) {
+                CAPTURE(i);
+                const auto weight = std::min(1.0F, static_cast<float>(i + 1) / 8.0F);
+                const auto expected = std::lerp(from, to, weight);
+                CHECK(output.left[i] == Catch::Approx(expected));
+                CHECK(output.right[i] == Catch::Approx(expected));
+            }
+        }
+
+        TEST_CASE("Nested dialogue follows reverse and repeated seeks without a second voice start", "[audio][frontend][cinematic]") {
+            const auto plan = Cinematic::MediaTestSupport::NestedMediaPlan({10, 1});
+            const auto first = DialogueAt(plan, 0);
+            const Cinematic::SequenceMediaBinding binding{first.track, first.reference.asset, {48, 1}};
+            const auto clip = Cinematic::ResolveSequenceAudioClip(first, binding, dialogue, 8'000'000);
+            REQUIRE(clip.HasValue());
+            // Each three parent frames advance by 125 ms, or 5 ms modulo the 8 ms loop.
+            Cinema c(&clip.Value(), {[](std::span<float> pcm) {
+                std::fill_n(pcm.begin(), 48, 0.125F);
+                std::fill_n(pcm.begin() + 96, 48, -0.5F);
+                std::fill_n(pcm.begin() + 240, 48, 0.75F);
+                std::fill_n(pcm.begin() + 336, 48, -0.25F);
+            }, 8});
+            constexpr std::array levels{0.125F, 0.75F, -0.5F, -0.25F};
+            std::uint64_t generation = 1;
+            float previous = 0;
+            for (const auto index : {0U, 1U, 2U, 3U, 2U, 1U, 0U, 3U, 3U}) {
+                CAPTURE(index, generation);
+                const auto sample = DialogueAt(plan, 3 * index);
+                c.Run({dialogue, clip.Value().key, ++generation, 1, Intent::Scrub});
+                CheckDialogueRamp(c, previous, 0);
+                const auto clock = Clock(generation, c.rig.output->null->SampleFrame());
+                const auto staged = Cinematic::PrerollSequenceAudio(sample, binding, *c.rig.frontend, clip.Value(), 2, clock);
+                REQUIRE(staged.HasValue());
+                REQUIRE(staged.Value().status == AudioCommandStagingStatus::Ok);
+                c.Render();
+                c.Expect(staged.Value().sequence);
+                CheckDialogueRamp(c, 0, 0);
+                const AudioCinematicRequest play{dialogue, clip.Value().key, generation, 3, Intent::Play};
+                c.Run(play);
+                CHECK(c.Submit(play).HasError());
+                previous = levels[index] * 0.75F * std::sqrt(0.5F);
+                CheckDialogueRamp(c, 0, previous);
+            }
         }
 
         TEST_CASE("Resolved audio keys require resident duration and the exact track", "[audio][frontend][cinematic]") {

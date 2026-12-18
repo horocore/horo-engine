@@ -1,5 +1,5 @@
 #include "EventTrackTestSupport.h"
-#include "Horo/Cinematic/CompositeClipPlan.h"
+#include "support/NestedMediaTestSupport.h"
 
 #include <algorithm>
 
@@ -448,41 +448,6 @@ namespace Horo::Cinematic {
 
 namespace Horo::Cinematic {
     namespace {
-        CompositeClipPlan NestedMediaPlan() {
-            const auto root = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000001").Value();
-            const auto child = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000002").Value();
-            const auto audio = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000003").Value();
-            const auto animation = Assets::AssetId::Parse("00000000-0000-0000-0000-000000000004").Value();
-            SequenceAssetData parent{CurrentSequenceSchemaVersion, root, {1, 1}, "Intro", 11, {24, 1}};
-            parent.tracks = {{Track, SequenceTrackType::Event, 4, {}},
-                             {{20, 1},
-                              SequenceTrackType::SubSequence,
-                              1,
-                              {{child, SequenceReferenceKind::SubSequence}},
-                              {},
-                              {{0, 11, 21, {1, 1}, true}}}};
-            SequenceAssetData nested{CurrentSequenceSchemaVersion, child, {2, 1}, "Take", 21, {48, 1}};
-            nested.tracks =
-                {{{21, 1},
-                  SequenceTrackType::Audio,
-                  1,
-                  {{audio, SequenceReferenceKind::AudioClip}},
-                  {},
-                  {{0, 21, 21, {1, 1}, false, SequenceAudioKey{5, 0.75F, 1.0F, true}}}},
-                 {{22, 1}, SequenceTrackType::Animation, 1, {{animation, SequenceReferenceKind::AnimationClip}}, {}, {{0, 21, 21}}}};
-            const std::array media{SequenceResolvedReference{audio, SequenceReferenceKind::AudioClip,
-                                                             SequenceReferenceAvailability::Available},
-                                   SequenceResolvedReference{animation, SequenceReferenceKind::AnimationClip,
-                                                             SequenceReferenceAvailability::Available}};
-            const auto source = SequenceAsset::Create(std::move(parent));
-            const auto take = SequenceAsset::Create(std::move(nested));
-            REQUIRE(source.HasValue());
-            REQUIRE(take.HasValue());
-            auto plan = CompositeClipPlan::Create(source.Value(), SequenceCookTier::Standard, std::array{take.Value()}, media);
-            REQUIRE(plan.HasValue());
-            return std::move(plan).Value();
-        }
-
         struct CompositeObservation {
             std::array<CompositeClipSlot, 3> slots;
             std::array<std::uint64_t, 4> keys{};
@@ -537,7 +502,7 @@ namespace Horo::Cinematic {
 
     TEST_CASE("Committed events and nested media share the evaluated position across repeated traversals",
               "[cinematic][event][composite]") {
-        const auto plan = NestedMediaPlan();
+        const auto plan = Horo::Cinematic::MediaTestSupport::NestedMediaPlan(Track);
         // Visit all positions out of order, including both endpoints and each exact event boundary.
         for (const SequenceTime frame : {5, 0, 10, 2, 8, 3, 7, 1, 9, 6, 4}) {
             CAPTURE(frame);
