@@ -150,34 +150,48 @@ namespace Horo::Render {
             return true;
         }
 
-        /** @brief Capture the source batch before radix passes reorder the view-local references. */
-        std::optional<std::pair<VfxBatchId, VfxSortBudgetEvidence>> CheckAlphaBudget(VfxDrawOrder &order,
-                                                                                     const RenderWorldSnapshot &snapshot,
-                                                                                     const VfxGraphRequest &request,
-                                                                                     Detail::VfxSchedulingSlot &slot,
-                                                                                     Detail::SortDeadline &deadline) {
-            const auto keys = static_cast<std::uint32_t>(order.instances.size());
-            const bool exceeded = keys > request.maximumSortInstances;
-            const auto index = exceeded ? request.maximumSortInstances : keys - 1;
-            const auto batch = snapshot.Batches()[order.instances[index].batch].id;
-            if (!exceeded && Detail::SortAlpha(order, snapshot, slot.scratch, deadline))
+        struct AlphaOverflow final {
+            VfxBatchId batch;
+            std::uint32_t keys;
+        };
+
+        /** @brief Check whole batches before computing any view keys. Keep the first offender and total demand. */
+        std::optional<AlphaOverflow> FindAlphaOverflow(const RenderWorldSnapshot &snapshot, std::uint32_t limit) noexcept {
+            if (snapshot.Instances().size() <= limit)
                 return std::nullopt;
-            VfxSortBudgetEvidence evidence{.limit = exceeded ? VfxSortLimit::Instances : VfxSortLimit::CpuTime,
-                                           .frame = request.frame,
-                                           .view = request.view,
-                                           .viewGeneration = request.viewGeneration,
-                                           .keys = keys,
-                                           .maximumKeys = request.maximumSortInstances,
-                                           .deadlineNanoseconds = request.sortBudgetNanoseconds};
-            if (!exceeded)
-                evidence.elapsedNanoseconds = deadline.Elapsed();
-            return std::pair{batch, evidence};
+            std::uint32_t keys{};
+            std::optional<VfxBatchId> first;
+            for (const auto &batch : snapshot.Batches()) {
+                if (batch.blend != VfxParticlePass::Translucent)
+                    continue;
+                keys += batch.instanceCount;
+                if (!first && keys > limit)
+                    first = batch.id;
+            }
+            if (!first)
+                return std::nullopt;
+            return AlphaOverflow{*first, keys};
+        }
+
+        VfxGraphSchedulingOutcome SortFailure(const VfxGraphRequest &request, VfxBatchId batch, std::uint32_t keys,
+                                              std::optional<std::uint64_t> elapsed = {}) {
+            const VfxSortBudgetEvidence evidence{.limit = elapsed ? VfxSortLimit::CpuTime : VfxSortLimit::Instances,
+                                                 .frame = request.frame,
+                                                 .view = request.view,
+                                                 .viewGeneration = request.viewGeneration,
+                                                 .keys = keys,
+                                                 .maximumKeys = request.maximumSortInstances,
+                                                 .deadlineNanoseconds = request.sortBudgetNanoseconds,
+                                                 .elapsedNanoseconds = elapsed};
+            return VfxGraphSchedulingOutcome::SortFailure(RenderGraphExecutionErrors::VfxSortBudgetExceeded, batch, evidence);
         }
 
         /** @brief Admits all stage metadata before mutating the recipe graph. */
         VfxGraphSchedulingOutcome PrepareSchedule(const RenderWorldSnapshot &snapshot, const VfxGraphRequest &request,
                                                   const std::shared_ptr<Detail::VfxSchedulingSlot> &slot) {
             using enum VfxGraphStage;
+            if (const auto denied = FindAlphaOverflow(snapshot, request.maximumSortInstances))
+                return SortFailure(request, denied->batch, denied->keys);
             VfxGraphSchedule schedule;
             schedule.instances = static_cast<std::uint32_t>(snapshot.Instances().size());
             constexpr std::array stages{Shadow, Depth, GBuffer, OpaqueForward, TranslucentForward, AdditiveForward};
@@ -191,10 +205,11 @@ namespace Horo::Render {
                 if (order.instances.empty())
                     continue;
                 if (stage == TranslucentForward) {
-                    if (const auto denied = CheckAlphaBudget(order, snapshot, request, *slot, deadline))
-                        return VfxGraphSchedulingOutcome::SortFailure(RenderGraphExecutionErrors::VfxSortBudgetExceeded, denied->first,
-                                                                      denied->second);
+                    // Preserve source attribution before radix passes reorder the view-local references.
+                    const auto batch = snapshot.Batches()[order.instances.back().batch].id;
                     schedule.sortedInstances = static_cast<std::uint32_t>(order.instances.size());
+                    if (!Detail::SortAlpha(order, snapshot, slot->scratch, deadline))
+                        return SortFailure(request, batch, schedule.sortedInstances, deadline.Elapsed());
                 }
                 schedule.drawCalls += Detail::CountVfxDrawRuns(order);
                 const auto color = stage == GBuffer ? request.gBuffer : request.sceneColor;

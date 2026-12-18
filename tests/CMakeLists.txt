@@ -1515,6 +1515,13 @@ add_executable(HoroVfxRasterInputs EXCLUDE_FROM_ALL integration/renderer/VfxRast
 target_compile_features(HoroVfxRasterInputs PRIVATE cxx_std_20)
 target_link_libraries(HoroVfxRasterInputs PRIVATE HoroEngine::RenderApi HoroEngine::VfxApi)
 
+# Manual timing only. Shared runners can verify ordering and typed denials but cannot qualify frame budgets.
+add_executable(HoroVfxAlphaSchedulingBenchmark EXCLUDE_FROM_ALL benchmarks/vfx/AlphaSchedulingBenchmark.cpp)
+target_compile_features(HoroVfxAlphaSchedulingBenchmark PRIVATE cxx_std_20)
+target_include_directories(HoroVfxAlphaSchedulingBenchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(HoroVfxAlphaSchedulingBenchmark PRIVATE HoroEngine::VfxApi HoroEngine::RuntimeScene
+        HoroEngine::RenderFrontend HoroEngine::RenderNull Catch2::Catch2WithMain)
+
 add_executable(HoroVfxDrawPackingBenchmark EXCLUDE_FROM_ALL benchmarks/vfx/DrawPackingBenchmark.cpp)
 target_compile_features(HoroVfxDrawPackingBenchmark PRIVATE cxx_std_20)
 target_link_libraries(HoroVfxDrawPackingBenchmark PRIVATE HoroEngine::RenderApi)

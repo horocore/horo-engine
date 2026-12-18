@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <catch2/generators/catch_generators.hpp>
+#include <limits>
 #include <utility>
 
 using namespace Horo;
@@ -219,6 +220,38 @@ TEST_CASE("Translucent sort budget rejects the whole view and permits an exact r
     CHECK_FALSE(admitted.SortBudgetEvidence());
     CHECK(admitted.Value().sortedInstances == 2);
     CHECK(admitted.Value().drawCalls == 2);
+}
+
+TEST_CASE("Alpha admission rejects the first excess batch before computing depth keys", "[vfx][graph][sort]") {
+    const std::array bindings{Binding(0, VfxParticlePass::Translucent), Binding(1), Binding(2, VfxParticlePass::Translucent),
+                              Binding(3, VfxParticlePass::Translucent)};
+    auto world = World(bindings);
+    for (const auto &binding : bindings)
+        Populate(*world, binding);
+    const auto snapshot = world->Extract(1, {}, 1).snapshot;
+    auto frontend = Frontend();
+    auto builder = Builder();
+    auto request = Request(*frontend, builder);
+    request.maximumSortInstances = 2;
+    request.sortBudgetNanoseconds = 0;
+    // Finite inputs whose dot product would overflow if the denied view reached key construction.
+    constexpr auto far = std::numeric_limits<float>::max();
+    request.camera = {far, 0, far};
+    request.forward = {0.70710677F, 0, 0.70710677F};
+    const auto denied = frontend->ScheduleVfx(builder, snapshot, request);
+    REQUIRE(denied.FailureDescriptor() == &RenderGraphExecutionErrors::VfxSortBudgetExceeded);
+    REQUIRE(denied.SortBudgetBatch());
+    CHECK(denied.SortBudgetBatch()->effectSlot == bindings[2].effect.slot);
+    const auto evidence = denied.SortBudgetEvidence();
+    REQUIRE(evidence);
+    CHECK(evidence->keys == 6);
+    CHECK(evidence->limit == VfxSortLimit::Instances);
+    CHECK_FALSE(evidence->elapsedNanoseconds);
+    request.maximumSortInstances = 6;
+    request.sortBudgetNanoseconds.reset();
+    CHECK(frontend->ScheduleVfx(builder, snapshot, request).FailureDescriptor() == &RenderGraphExecutionErrors::InvalidGraph);
+    request.camera = {};
+    REQUIRE(frontend->ScheduleVfx(builder, snapshot, request).HasValue());
 }
 
 TEST_CASE("Equal depth particles retain canonical identity order across constant radix digits", "[vfx][graph][sort]") {
