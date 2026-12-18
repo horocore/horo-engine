@@ -60,6 +60,63 @@ namespace Horo::Editor {
             CHECK(ConvertSceneDocumentToRuntime(document.Snapshot(), {20}, changed, Limits(), &schemas).HasError());
         }
 
+        void CheckEditedChildProjection(const SceneDocument &document, const Prefab::PrefabSourceResolverSnapshot &sources,
+                                        const Prefab::PrefabValueSchemaSnapshot &schemas) {
+            const auto bytes = SceneSource::EncodeSceneSource({document.Objects(), document.PrefabInstances()});
+            const auto decoded = SceneSource::DecodeSceneSource(bytes);
+            REQUIRE(decoded.HasValue());
+            CHECK(decoded.Value().prefabInstances.front() == document.PrefabInstances().front());
+            const auto runtime = ConvertSceneDocumentToRuntime(document.Snapshot(), {20}, sources, Limits(), &schemas);
+            REQUIRE(runtime.HasValue());
+            REQUIRE(runtime.Value().Entities().size() == 2);
+            CHECK_FALSE(runtime.Value().Entities().front().components.navigationAgent);
+        }
+
+        TEST_CASE("Scene child edits share history and serialization with value overrides", "[editor][prefab][hierarchy]") {
+            SceneDocument document;
+            EditorHistory history;
+            SceneDocumentCommandExecutor commands{document, history};
+            SceneDocumentPrefabValueCommands values{document, history};
+            const auto created =
+                commands.Execute(CreateScenePrefabInstanceCommand{Prefab::PrefabAssetReference::Create(Asset()).Value(), {}, {}});
+            REQUIRE(created.HasValue());
+            const auto instance = *created.Value().prefabInstance;
+            const auto sources = Sources();
+            const auto source = sources.Resolve(Asset(), instance, Limits()).Value();
+            const auto schemas = Schemas();
+            EditScenePrefabValueCommand value{instance,
+                                              document.Revision(),
+                                              source.Revision(),
+                                              schemas.Revision(),
+                                              {Prefab::PrefabValueEditKind::Assign, Property(), false},
+                                              document.ReplacementEpoch()};
+            REQUIRE(values.Execute(value, sources, &schemas, Limits()).HasValue());
+            const auto original = document.PrefabInstances().front();
+            EditScenePrefabHierarchyCommand hierarchy{instance,
+                                                      document.Revision(),
+                                                      source.Revision(),
+                                                      schemas.Revision(),
+                                                      {{{7}, 1, Prefab::AddPrefabChild{{}, "Child", {}}}},
+                                                      document.ReplacementEpoch()};
+            REQUIRE(values.Execute(hierarchy, sources, &schemas, Limits()).HasValue());
+            const auto edited = document.PrefabInstances().front();
+            CHECK(edited.valueOverrides == original.valueOverrides);
+            CHECK(edited.hierarchyOverrides == hierarchy.changes);
+            CHECK(values.Execute(hierarchy, sources, &schemas, Limits()).HasError());
+            CheckEditedChildProjection(document, sources, schemas);
+            REQUIRE(commands.Undo().HasValue());
+            CHECK(document.PrefabInstances().front() == original);
+            REQUIRE(commands.Redo().HasValue());
+            CHECK(document.PrefabInstances().front() == edited);
+            RevertScenePrefabOverridesCommand revert{instance,           document.Revision(),       source.Revision(),
+                                                     schemas.Revision(), AllScenePrefabOverrides{}, document.ReplacementEpoch()};
+            REQUIRE(values.Execute(revert, sources, &schemas, Limits()).HasValue());
+            CHECK(document.PrefabInstances().front().hierarchyOverrides.empty());
+            CHECK_FALSE(document.PrefabInstances().front().valueOverrides);
+            REQUIRE(commands.Undo().HasValue());
+            CHECK(document.PrefabInstances().front() == edited);
+        }
+
         TEST_CASE("Prefab component replacement shares canonical document history persistence and runtime admission",
                   "[unit][editor][prefab][topology][history]") {
             SceneDocument document;

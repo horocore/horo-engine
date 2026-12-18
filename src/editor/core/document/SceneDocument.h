@@ -262,6 +262,16 @@ namespace Horo::Editor {
         Math::Transform rootTransform;
     };
 
+    /** @brief Replace the full instance child edit set. Empty changes revert to the source topology. */
+    struct EditScenePrefabHierarchyCommand final {
+        Prefab::PrefabInstanceId instance;
+        DocumentRevision expectedRevision;
+        Prefab::PrefabResolutionRevision expectedSource;
+        Sha256Digest expectedSchema;
+        std::vector<Prefab::PrefabHierarchyDelta> changes;
+        std::uint64_t expectedReplacementEpoch{};
+    };
+
     /** @brief Revision-fenced semantic instance value edit, prepared against explicit source/schema owners. */
     struct EditScenePrefabValueCommand final {
         Prefab::PrefabInstanceId instance;
@@ -481,6 +491,16 @@ namespace Horo::Editor {
          * @param document Canonical document outliving this adapter. @param history Its sole history owner, also outliving this adapter.
          */
         SceneDocumentPrefabValueCommands(SceneDocument &document, EditorHistory &history) noexcept;
+        /** @brief Validate and commit an entire placement hierarchy without modifying its source.
+         * @param command Replacement edits and exact owner fences. @param sources Immutable source publication.
+         * @param schemas Current schema metadata. @param limits Current project ceilings.
+         * @param cancellation Cooperative preparation cancellation. @return One reversible edit or no mutation.
+         */
+        [[nodiscard]] Result<SceneCommandResult> Execute(const EditScenePrefabHierarchyCommand &command,
+                                                         const Prefab::PrefabSourceResolverSnapshot &sources,
+                                                         const Prefab::PrefabValueSchemaSnapshot *schemas,
+                                                         const Prefab::PrefabLimitProfile &limits,
+                                                         const CancellationToken &cancellation = {});
         /** @brief Resolve and atomically commit one instance-local assignment, revert or rebase.
          * @param command Typed intent with exact document/source/schema fences.
          * @param sources Immutable source context explicitly composed by the application.

@@ -17,6 +17,21 @@ namespace Horo::Editor {
             return MakeError(SceneTransactionError(reason));
         }
 
+        /** @brief Include the detached buffers copied along with each placement in the preparation ceiling. */
+        bool ChargePlacements(std::span<const ScenePrefabInstance> placements, std::size_t limit, std::size_t &bytes) noexcept {
+            if (placements.size() > (limit - bytes) / sizeof(ScenePrefabInstance))
+                return false;
+            bytes += placements.size_bytes();
+            for (const auto &placement : placements) {
+                const auto values = EstimateOverrideMemoryBytes(placement.valueOverrides);
+                const auto hierarchy = EstimateHierarchyMemoryBytes(placement.hierarchyOverrides);
+                if (values > limit - bytes || hierarchy > limit - bytes - values)
+                    return false;
+                bytes += values + hierarchy;
+            }
+            return true;
+        }
+
         /** @brief Keeps a proposed root readable under the same object ceiling as its opening snapshot. */
         bool FitsSnapshotLimit(const std::size_t objects, const std::size_t instances, const std::size_t children,
                                const std::size_t limit) noexcept {
@@ -174,9 +189,8 @@ namespace Horo::Editor {
             !limits.maximumPreparedBytes || limits.maximumPreparedBytes > 64 * 1024 * 1024 ||
             !ChargeObjects(state_->document->Objects(), limits.maximumPreparedBytes, bytes))
             return Result<SceneTransactionSnapshot>::Failure(Rejected(SceneTransactionFailure::Capacity));
-        if (prefabCount > (limits.maximumPreparedBytes - bytes) / sizeof(ScenePrefabInstance))
+        if (!ChargePlacements(state_->document->m_prefabInstances, limits.maximumPreparedBytes, bytes))
             return Result<SceneTransactionSnapshot>::Failure(Rejected(SceneTransactionFailure::Capacity));
-        bytes += prefabCount * sizeof(ScenePrefabInstance);
         if (childCount > (limits.maximumPreparedBytes - bytes) / sizeof(SceneChildReference))
             return Result<SceneTransactionSnapshot>::Failure(Rejected(SceneTransactionFailure::Capacity));
         auto value = state_->document->Snapshot();
@@ -197,9 +211,8 @@ namespace Horo::Editor {
         if (!FitsSnapshotLimit(state_->document->Objects().size(), state_->document->m_prefabInstances.size(),
                                state_->document->m_childScenes.size(), limits.maximumSnapshotObjects) ||
             !ChargeObjects(state_->document->Objects(), limits.maximumPreparedBytes / 3, rootBytes) ||
-            state_->document->m_prefabInstances.size() > (limits.maximumPreparedBytes / 3 - rootBytes) / sizeof(ScenePrefabInstance))
+            !ChargePlacements(state_->document->m_prefabInstances, limits.maximumPreparedBytes / 3, rootBytes))
             return Result<std::size_t>::Failure(Rejected(Capacity));
-        rootBytes += state_->document->m_prefabInstances.size() * sizeof(ScenePrefabInstance);
         if (state_->history->m_impl->memoryBytes > (limits.maximumPreparedBytes - rootBytes * 3) / 2)
             return Result<std::size_t>::Failure(Rejected(Capacity));
         std::size_t incomingBytes{};
@@ -419,7 +432,7 @@ namespace Horo::Editor {
         const auto budget = PreparationBudget({}, {});
         if (budget.HasError())
             return Return::Failure(budget.ErrorValue());
-        if (EstimateOverrideMemoryBytes(copy.valueOverrides) > budget.Value() / 4)
+        if (EstimateOverrideMemoryBytes(copy.valueOverrides) + EstimateHierarchyMemoryBytes(copy.hierarchyOverrides) > budget.Value() / 4)
             return Return::Failure(Rejected(SceneTransactionFailure::Capacity));
         auto id = AllocatePrefabInstanceId(document.m_nextPrefabInstanceId);
         if (id.HasError())

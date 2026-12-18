@@ -8,7 +8,8 @@
 
 namespace Horo::Editor::SceneDocumentDetail {
     [[nodiscard]] inline std::size_t EstimateTypedDeltaMemoryBytes(const CreatedPrefabInstanceDelta &delta) noexcept {
-        return sizeof(delta) + EstimateOverrideMemoryBytes(delta.instance.valueOverrides);
+        return sizeof(delta) + EstimateOverrideMemoryBytes(delta.instance.valueOverrides) +
+               EstimateHierarchyMemoryBytes(delta.instance.hierarchyOverrides);
     }
 
     template <typename Delta> [[nodiscard]] std::size_t EstimateTypedDeltaMemoryBytes(const Delta &) noexcept {
@@ -22,7 +23,8 @@ namespace Horo::Editor::SceneDocumentDetail {
     [[nodiscard]] inline std::size_t EstimateTypedDeltaMemoryBytes(const DeletedPrefabInstancesDelta &delta) noexcept {
         std::size_t bytes = sizeof(delta) + delta.instances.size() * sizeof(IndexedPrefabInstance);
         for (const auto &instance : delta.instances)
-            bytes += EstimateOverrideMemoryBytes(instance.instance.valueOverrides);
+            bytes += EstimateOverrideMemoryBytes(instance.instance.valueOverrides) +
+                     EstimateHierarchyMemoryBytes(instance.instance.hierarchyOverrides);
         return bytes;
     }
 
@@ -54,7 +56,8 @@ namespace Horo::Editor::SceneDocumentDetail {
             bytes += EstimateSceneObjectOwnedMemoryBytes(object.object);
         bytes += delta.prefabInstances.size() * sizeof(IndexedPrefabInstance);
         for (const auto &instance : delta.prefabInstances)
-            bytes += EstimateOverrideMemoryBytes(instance.instance.valueOverrides);
+            bytes += EstimateOverrideMemoryBytes(instance.instance.valueOverrides) +
+                     EstimateHierarchyMemoryBytes(instance.instance.hierarchyOverrides);
         return bytes;
     }
 

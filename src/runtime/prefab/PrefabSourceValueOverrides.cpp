@@ -12,7 +12,9 @@ namespace Horo::Prefab {
          * succeeds. */
         static EffectivePrefabCandidate Publish(const EffectivePrefabCandidate &source, std::vector<ResolvedPrefabObject> objects,
                                                 const Sha256Digest &digest) {
-            return EffectivePrefabCandidate{source.RootAsset(), source.Revision(), std::move(objects), digest, source.Metrics()};
+            EffectivePrefabCandidate candidate{source.RootAsset(), source.Revision(), std::move(objects), digest, source.Metrics()};
+            candidate.hierarchy_ = source.HierarchyOverrides();
+            return candidate;
         }
     };
 

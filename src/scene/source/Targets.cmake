@@ -35,6 +35,7 @@ add_library(HoroSceneSource STATIC
         ${CMAKE_CURRENT_LIST_DIR}/SceneSourceNavigationSourceParsing.cpp
         ${CMAKE_CURRENT_LIST_DIR}/SceneSourcePhysicsParsing.cpp
         ${CMAKE_CURRENT_LIST_DIR}/SceneSourceScene.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/SceneSourceHierarchy.cpp
         ${CMAKE_CURRENT_LIST_DIR}/SceneSourceGenerated.cpp
         ${CMAKE_CURRENT_LIST_DIR}/NavigationAgentJson.cpp
 )

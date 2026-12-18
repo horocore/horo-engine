@@ -8,6 +8,7 @@
 #include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Prefab/PrefabCompositionOrigin.h"
 #include "Horo/Prefab/PrefabDependencyGraph.h"
+#include "Horo/Prefab/PrefabHierarchyOverrideTypes.h"
 #include "Horo/Prefab/PrefabResolvedObject.h"
 
 #include <memory>
@@ -71,7 +72,13 @@ namespace Horo::Prefab {
          * unmodified source expansion. */
         [[nodiscard]] Sha256Digest ValueOverridesDigest() const noexcept;
 
+        /** @brief Exact hierarchy intent, empty for an unmodified source hierarchy. */
+        [[nodiscard]] const std::vector<PrefabHierarchyDelta> &HierarchyOverrides() const noexcept {
+            return hierarchy_;
+        }
+
     private:
+        friend class PrefabHierarchyResolver;
         friend class PrefabValueOverrideResolver;
         friend class PrefabSourceLayerResolver;
         friend class PrefabSourceResolverSnapshot;
@@ -84,6 +91,7 @@ namespace Horo::Prefab {
         PrefabResolutionRevision revision_{};
         std::vector<ResolvedPrefabObject> objects_;
         Sha256Digest valueOverrides_{};
+        std::vector<PrefabHierarchyDelta> hierarchy_;
         PrefabMetricHandles metrics_;
     };
 

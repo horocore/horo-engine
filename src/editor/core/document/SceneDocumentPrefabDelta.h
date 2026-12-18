@@ -15,7 +15,12 @@ namespace Horo::Editor::SceneDocumentDetail {
 
     inline void ApplyPrefabTypedDelta(std::vector<ScenePrefabInstance> &instances, const PrefabInstanceValuesDelta &delta) {
         auto prepared = delta.after;
-        FindPrefabInstance(instances, delta.instance)->valueOverrides.swap(prepared);
+        const auto instance = FindPrefabInstance(instances, delta.instance);
+        if (delta.hierarchy) {
+            auto hierarchy = delta.hierarchy->after;
+            instance->hierarchyOverrides.swap(hierarchy);
+        }
+        instance->valueOverrides.swap(prepared);
     }
 
     inline void ApplyPrefabTypedDelta(std::vector<ScenePrefabInstance> &instances, const PrefabInstanceReparentDelta &delta) {
@@ -51,7 +56,12 @@ namespace Horo::Editor::SceneDocumentDetail {
 
     inline void RevertPrefabTypedDelta(std::vector<ScenePrefabInstance> &instances, const PrefabInstanceValuesDelta &delta) {
         auto prepared = delta.before;
-        FindPrefabInstance(instances, delta.instance)->valueOverrides.swap(prepared);
+        const auto instance = FindPrefabInstance(instances, delta.instance);
+        if (delta.hierarchy) {
+            auto hierarchy = delta.hierarchy->before;
+            instance->hierarchyOverrides.swap(hierarchy);
+        }
+        instance->valueOverrides.swap(prepared);
     }
 
     inline void RevertPrefabTypedDelta(std::vector<ScenePrefabInstance> &instances, const PrefabInstanceReparentDelta &delta) {

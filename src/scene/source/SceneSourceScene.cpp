@@ -99,6 +99,7 @@ namespace Horo::SceneSource::Detail {
                 value["generated"] = SceneGeneratedOwnershipJson(*object.generated);
             objects.push_back(std::move(value));
         }
+        bool hasHierarchy{};
         WireJson prefabInstances = WireJson::array();
         for (const ScenePrefabInstance &instance : snapshot.prefabInstances) {
             WireJson value{
@@ -114,10 +115,15 @@ namespace Horo::SceneSource::Detail {
                     throw std::invalid_argument("Scene contains invalid prefab value override storage.");
                 value["valueOverrides"] = std::move(encoded).Value();
             }
+            if (!instance.hierarchyOverrides.empty()) {
+                value["hierarchyOverrides"] = HierarchyJson(instance.hierarchyOverrides);
+                hasHierarchy = true;
+            }
             prefabInstances.push_back(std::move(value));
         }
         const bool hasChildren = !snapshot.childScenes.empty();
-        WireJson root{{"schemaVersion", hasChildren ? kChildSceneSchemaVersion : RequiredSceneSchema(snapshot.objects)},
+        const auto schema = hasChildren ? kChildSceneSchemaVersion : RequiredSceneSchema(snapshot.objects);
+        WireJson root{{"schemaVersion", hasHierarchy ? kHierarchySceneSchemaVersion : schema},
                       {"objects", std::move(objects)},
                       {"prefabInstances", std::move(prefabInstances)}};
         if (hasChildren)
@@ -262,7 +268,7 @@ namespace Horo::SceneSource::Detail {
             return schema == kSceneSchemaVersion || schema == kCharacterSceneSchemaVersion ||
                    schema == kNavigationSourceSceneSchemaVersion ||
                    (schema.is_number_unsigned() && (schema == kAnimationSceneSchemaVersion || schema == kUiCanvasSceneSchemaVersion ||
-                                                    schema == kChildSceneSchemaVersion));
+                                                    schema == kChildSceneSchemaVersion || schema == kHierarchySceneSchemaVersion));
         }
 
         /** @brief Checks bounded object/prefab inventory independently from feature-version admission. */
@@ -278,16 +284,43 @@ namespace Horo::SceneSource::Detail {
             return !KnownSceneSchema(document) || InvalidSceneInventory(document);
         }
 
+        Result<void> ParsePlacements(const Json &document, ParsedScene &scene) {
+            const bool hierarchySchema = document["schemaVersion"] == kHierarchySceneSchemaVersion;
+            bool foundHierarchy{};
+            if (document.contains("prefabInstances")) {
+                scene.prefabInstances.reserve(document["prefabInstances"].size());
+                for (const auto &value : document["prefabInstances"]) {
+                    auto instance = ParseScenePrefabInstance(value);
+                    if (instance.HasError())
+                        return Result<void>::Failure(instance.ErrorValue());
+                    auto placement = std::move(instance).Value();
+                    if (value.contains("hierarchyOverrides")) {
+                        if (!hierarchySchema)
+                            return Result<void>::Failure(PersistenceError(SceneInvalid, "Prefab child edits require scene schema 7."));
+                        auto changes = ParseHierarchy(value["hierarchyOverrides"]);
+                        if (changes.HasError())
+                            return Result<void>::Failure(changes.ErrorValue());
+                        placement.hierarchyOverrides = std::move(changes).Value();
+                        foundHierarchy = true;
+                    }
+                    scene.prefabInstances.push_back(std::move(placement));
+                }
+            }
+            if (hierarchySchema && !foundHierarchy)
+                return Result<void>::Failure(PersistenceError(SceneInvalid, "Scene schema 7 requires prefab child edits."));
+            return Result<void>::Success();
+        }
+
         /** @brief Decodes only the schema's supported direct child mode and rejects downgraded or ignored references. */
         Result<void> ParseChildReferences(const Json &document, const SceneChildReadMode mode, ParsedScene &scene) {
-            const bool childSchema = document["schemaVersion"] == kChildSceneSchemaVersion;
+            const bool childSchema = document["schemaVersion"] >= kChildSceneSchemaVersion;
             const auto children = document.find("childScenes");
-            if (!childSchema && children == document.end())
+            if (document["schemaVersion"] != kChildSceneSchemaVersion && children == document.end())
                 return Result<void>::Success();
             if (!childSchema || children == document.end() || !children->is_array() || children->empty() ||
                 children->size() > Runtime::MaximumActivatedSceneInstances)
                 return Result<void>::Failure(
-                    PersistenceError(SceneInvalid, "Scene child references require a bounded nonempty schema 6 list."));
+                    PersistenceError(SceneInvalid, "Scene child references require a bounded nonempty list in schema 6 or later."));
             if (mode != SceneChildReadMode::Activated)
                 return Result<void>::Failure(PersistenceError(SceneChildReferencesUnsupported, "This consumer has no child Scene owner."));
 
@@ -337,15 +370,8 @@ namespace Horo::SceneSource::Detail {
             if (const auto required = RequiredSceneSchema(scene.objects); document["schemaVersion"].get<std::uint32_t>() < required)
                 return Result<ParsedScene>::Failure(
                     PersistenceError(SceneInvalid, std::format("Scene component features require source schema {} or newer.", required)));
-            if (document.contains("prefabInstances")) {
-                scene.prefabInstances.reserve(document["prefabInstances"].size());
-                for (const Json &value : document["prefabInstances"]) {
-                    auto instance = ParseScenePrefabInstance(value);
-                    if (instance.HasError())
-                        return Result<ParsedScene>::Failure(instance.ErrorValue());
-                    scene.prefabInstances.push_back(std::move(instance).Value());
-                }
-            }
+            if (auto placements = ParsePlacements(document, scene); placements.HasError())
+                return Result<ParsedScene>::Failure(placements.ErrorValue());
             std::ranges::sort(scene.unsupportedComponentOwners, {}, &SceneObjectId::value);
             const auto duplicates = std::ranges::unique(scene.unsupportedComponentOwners);
             scene.unsupportedComponentOwners.erase(duplicates.begin(), duplicates.end());

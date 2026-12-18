@@ -1,4 +1,5 @@
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Prefab/PrefabHierarchyOverrides.h"
 #include "Horo/Prefab/PrefabValueOverrides.h"
 #include "editor/core/document/PrefabOverrideScope.h"
 #include "editor/core/document/SceneDocumentInternal.h"
@@ -80,13 +81,105 @@ namespace Horo::Editor {
             return Return::Success(std::move(prepared));
         }
 
-        /** @brief Capture the complete semantic before/after value state and its bounded ownership before publication. */
-        SceneCommandDelta CaptureValueDelta(const ScenePrefabInstance &instance, const std::optional<Prefab::PrefabValueOverrideSet> &after,
-                                            const std::uint64_t epoch) {
-            PrefabInstanceValuesDelta values{instance.instanceId, instance.valueOverrides, after};
-            values.ownedBytes = EstimateOverrideMemoryBytes(values.before) + EstimateOverrideMemoryBytes(values.after);
-            values.replacementEpoch = epoch;
-            return SceneCommandDelta{std::move(values)};
+        SceneCommandResult PlacementChange(DocumentRevision revision, DocumentStateId state, Prefab::PrefabInstanceId instance) {
+            return {{}, revision, state, DocumentChangeKind::PrefabInstanceValuesChanged, {}, true, instance, {instance}};
+        }
+
+        using Changes = std::vector<Prefab::PrefabHierarchyDelta>;
+
+        /** @brief Keep value-only edits independent of the size of the existing hierarchy. */
+        struct PreparedOverrides {
+            std::optional<Prefab::PrefabValueOverrideSet> values;
+            std::optional<Changes> hierarchy;
+
+            SceneCommandDelta Capture(const ScenePrefabInstance &instance, std::uint64_t epoch) const {
+                PrefabInstanceValuesDelta delta{instance.instanceId, instance.valueOverrides, values};
+                delta.ownedBytes = EstimateOverrideMemoryBytes(delta.before) + EstimateOverrideMemoryBytes(delta.after);
+                delta.replacementEpoch = epoch;
+                if (hierarchy) {
+                    delta.hierarchy.emplace(instance.hierarchyOverrides, *hierarchy);
+                    delta.ownedBytes +=
+                        EstimateHierarchyMemoryBytes(delta.hierarchy->before) + EstimateHierarchyMemoryBytes(delta.hierarchy->after);
+                }
+                return SceneCommandDelta{std::move(delta)};
+            }
+
+            void Commit(ScenePrefabInstance &instance) noexcept {
+                instance.valueOverrides.swap(values);
+                if (hierarchy)
+                    instance.hierarchyOverrides.swap(*hierarchy);
+            }
+        };
+
+        /** @brief Full revert and explicit replacement are the only commands that can change child topology. */
+        template <class Command>
+        std::span<const Prefab::PrefabHierarchyDelta> SelectedHierarchy(const ScenePrefabInstance &instance, const Command &command) {
+            if constexpr (std::is_same_v<Command, EditScenePrefabHierarchyCommand>)
+                return command.changes;
+            if constexpr (std::is_same_v<Command, RevertScenePrefabOverridesCommand>)
+                if (std::holds_alternative<AllScenePrefabOverrides>(command.target))
+                    return {};
+            return instance.hierarchyOverrides;
+        }
+
+        template <class Command>
+        PreparedOverrides PrepareReplacement(const ScenePrefabInstance &instance, const Command &command,
+                                             Prefab::PrefabValueOverrideSet set) {
+            PreparedOverrides replacement;
+            if (!set.IsEmpty())
+                replacement.values = std::move(set);
+            if constexpr (std::is_same_v<Command, EditScenePrefabHierarchyCommand> ||
+                          std::is_same_v<Command, RevertScenePrefabOverridesCommand>) {
+                const auto selected = SelectedHierarchy(instance, command);
+                if (!std::ranges::equal(selected, instance.hierarchyOverrides)) {
+                    Changes changes(selected.begin(), selected.end());
+                    std::ranges::sort(changes, {}, &Prefab::PrefabHierarchyDelta::child);
+                    if (changes != instance.hierarchyOverrides)
+                        replacement.hierarchy = std::move(changes);
+                }
+            }
+            return replacement;
+        }
+
+        /** @brief Prevent a removed or reassigned child from silently stranding a value or component edit. */
+        Result<Prefab::PrefabValueOverrideResolution> CheckRetainedValues(const ScenePrefabInstance &instance,
+                                                                          const Prefab::EffectivePrefabCandidate &source,
+                                                                          const Prefab::PrefabValueSchemaSnapshot *schemas,
+                                                                          const Prefab::PrefabLimitProfile &limits,
+                                                                          const CancellationToken &cancellation) {
+            using Return = Result<Prefab::PrefabValueOverrideResolution>;
+            if (!instance.valueOverrides)
+                return Return::Success({});
+            auto resolution = Prefab::ResolvePrefabValueOverrides(source, *instance.valueOverrides, schemas, limits, cancellation);
+            if (resolution.HasError())
+                return resolution;
+            if (!resolution.Value().effective || resolution.Value().rebased.HasUnresolved())
+                return Return::Failure(MakeError(Prefab::PrefabErrors::OverrideConflict));
+            auto retained = std::move(resolution).Value();
+            retained.rebased = *instance.valueOverrides;
+            return Return::Success(std::move(retained));
+        }
+
+        Result<Prefab::PrefabValueOverrideResolution> PrepareComponentBatch(const ScenePrefabInstance &instance,
+                                                                            const EditScenePrefabComponentsCommand &command,
+                                                                            const Prefab::EffectivePrefabCandidate &source,
+                                                                            const Prefab::PrefabValueSchemaSnapshot *schemas,
+                                                                            const Prefab::PrefabLimitProfile &limits,
+                                                                            const CancellationToken &cancellation) {
+            if (command.edits.empty() || command.edits.size() > 1024)
+                return Result<Prefab::PrefabValueOverrideResolution>::Failure(MakeError(Prefab::PrefabErrors::WorkBudgetExceeded));
+            auto current = instance.valueOverrides;
+            std::optional<Prefab::PrefabValueOverrideResolution> result;
+            for (const auto &edit : command.edits) {
+                auto prepared = Prefab::PreparePrefabComponentEdit(source, current, edit, schemas, limits, cancellation);
+                if (prepared.HasError())
+                    return prepared;
+                if (!prepared.Value().effective || prepared.Value().rebased.HasUnresolved())
+                    return Result<Prefab::PrefabValueOverrideResolution>::Failure(MakeError(Prefab::PrefabErrors::OverrideSourceStale));
+                result.emplace(std::move(prepared).Value());
+                current = result->rebased;
+            }
+            return Result<Prefab::PrefabValueOverrideResolution>::Success(std::move(*result));
         }
 
         /** @brief Prepare a detached instance edit only after the exact schema and complete source publication match. */
@@ -105,24 +198,19 @@ namespace Horo::Editor {
             if (source.Value().Revision() != command.expectedSource)
                 return Result<Prefab::PrefabValueOverrideResolution>::Failure(
                     MakeError(Prefab::PrefabErrors::OverrideSourceStale, "Prefab source changed before override preparation."));
-            if constexpr (std::is_same_v<Command, RevertScenePrefabOverridesCommand>)
+            const auto selected = SelectedHierarchy(instance, command);
+            if (!selected.empty()) {
+                source = Prefab::ResolvePrefabHierarchyOverrides(source.Value(), command.instance, selected, limits, cancellation);
+                if (source.HasError())
+                    return Result<Prefab::PrefabValueOverrideResolution>::Failure(source.ErrorValue());
+            }
+            if constexpr (std::is_same_v<Command, EditScenePrefabHierarchyCommand>)
+                return CheckRetainedValues(instance, source.Value(), schemas, limits, cancellation);
+            else if constexpr (std::is_same_v<Command, RevertScenePrefabOverridesCommand>)
                 return PrepareInstanceRevert(instance, command, source.Value(), schemas, limits, cancellation);
-            else if constexpr (std::is_same_v<Command, EditScenePrefabComponentsCommand>) {
-                if (command.edits.empty() || command.edits.size() > 1024)
-                    return Result<Prefab::PrefabValueOverrideResolution>::Failure(MakeError(Prefab::PrefabErrors::WorkBudgetExceeded));
-                auto current = instance.valueOverrides;
-                std::optional<Prefab::PrefabValueOverrideResolution> result;
-                for (const auto &edit : command.edits) {
-                    auto prepared = Prefab::PreparePrefabComponentEdit(source.Value(), current, edit, schemas, limits, cancellation);
-                    if (prepared.HasError())
-                        return prepared;
-                    if (!prepared.Value().effective || prepared.Value().rebased.HasUnresolved())
-                        return Result<Prefab::PrefabValueOverrideResolution>::Failure(MakeError(Prefab::PrefabErrors::OverrideSourceStale));
-                    result.emplace(std::move(prepared).Value());
-                    current = result->rebased;
-                }
-                return Result<Prefab::PrefabValueOverrideResolution>::Success(std::move(*result));
-            } else if constexpr (std::is_same_v<Command, EditScenePrefabValueCommand>)
+            else if constexpr (std::is_same_v<Command, EditScenePrefabComponentsCommand>)
+                return PrepareComponentBatch(instance, command, source.Value(), schemas, limits, cancellation);
+            else if constexpr (std::is_same_v<Command, EditScenePrefabValueCommand>)
                 return Prefab::PreparePrefabValueEdit(source.Value(), instance.valueOverrides, command.edit, schemas, limits, cancellation);
             else
                 return Prefab::PreparePrefabComponentEdit(source.Value(), instance.valueOverrides, command.edit, schemas, limits,
@@ -151,33 +239,21 @@ namespace Horo::Editor {
             auto prepared = PrepareInstanceValues(*instance.Value(), command, sources, schemas, limits, cancellation);
             if (prepared.HasError())
                 return Result<SceneCommandResult>::Failure(prepared.ErrorValue());
-            auto resolution = std::move(prepared).Value();
-            auto &set = resolution.rebased;
-            std::optional<Prefab::PrefabValueOverrideSet> after;
-            if (!set.IsEmpty())
-                after = std::move(set);
-            if (after == instance.Value()->valueOverrides)
+            auto after = PrepareReplacement(*instance.Value(), command, std::move(prepared).Value().rebased);
+            if (!after.hierarchy && after.values == instance.Value()->valueOverrides)
                 return Result<SceneCommandResult>::Success(PrefabNoOpResult(m_document.m_revision, m_document.m_state, command.instance,
                                                                             DocumentChangeKind::PrefabInstanceValuesChanged));
-            auto delta = CaptureValueDelta(*instance.Value(), after, m_document.m_replacementEpoch);
+            auto delta = after.Capture(*instance.Value(), m_document.m_replacementEpoch);
             if (auto valid = ValidateHistoryDelta(delta, 1); valid.HasError())
                 return Result<SceneCommandResult>::Failure(valid.ErrorValue());
             const auto bytes = EstimateMemoryBytes(delta, 1);
-            std::vector affected{command.instance};
-            SceneCommandResult result{{},
-                                      {m_document.m_revision.value + 1},
-                                      {m_document.m_nextStateId},
-                                      DocumentChangeKind::PrefabInstanceValuesChanged,
-                                      {},
-                                      true,
-                                      command.instance,
-                                      affected};
-            HistoryRecord entry{m_document.m_state, result.state, std::move(delta), {}, bytes, std::move(affected)};
+            auto result = PlacementChange({m_document.m_revision.value + 1}, {m_document.m_nextStateId}, command.instance);
+            HistoryRecord entry{m_document.m_state, result.state, std::move(delta), {}, bytes, result.affectedPrefabInstances};
             m_history.m_impl->undo.reserve(m_history.m_impl->undo.size() + 1);
             if (cancellation.IsCancellationRequested())
                 return Result<SceneCommandResult>::Failure(MakeError(Prefab::PrefabErrors::Cancelled));
             // All allocation, validation and cancellation work precedes this owner-thread publication.
-            instance.Value()->valueOverrides.swap(after);
+            after.Commit(*instance.Value());
             m_document.m_revision = result.revision;
             m_document.m_state = result.state;
             ++m_document.m_nextStateId;
@@ -186,6 +262,14 @@ namespace Horo::Editor {
         } catch (const std::bad_alloc &) {
             return Result<SceneCommandResult>::Failure(MakeError(Prefab::PrefabErrors::ExpansionCacheAllocationFailed));
         }
+    }
+
+    Result<SceneCommandResult> SceneDocumentPrefabValueCommands::Execute(const EditScenePrefabHierarchyCommand &command,
+                                                                         const Prefab::PrefabSourceResolverSnapshot &sources,
+                                                                         const Prefab::PrefabValueSchemaSnapshot *schemas,
+                                                                         const Prefab::PrefabLimitProfile &limits,
+                                                                         const CancellationToken &cancellation) {
+        return ExecuteEdit(command, sources, schemas, limits, cancellation);
     }
 
     /** @copydoc SceneDocumentPrefabValueCommands::Execute(const EditScenePrefabValueCommand&,const
@@ -246,12 +330,17 @@ namespace Horo::Editor {
             if (instance == m_document.m_prefabInstances.end())
                 return Result<SceneCommandResult>::Failure(MakeError(Prefab::PrefabErrors::OverrideOrphan));
             auto prepared = undo ? delta.before : delta.after;
+            Changes hierarchy;
+            if (delta.hierarchy)
+                hierarchy = undo ? delta.hierarchy->before : delta.hierarchy->after;
             auto result = HistoryCommandResult(m_document, entry, undo ? DocumentChangeKind::Undone : DocumentChangeKind::Redone);
             result.revision = {m_document.m_revision.value + 1};
             result.state = undo ? entry.beforeState : entry.afterState;
             to.reserve(to.size() + 1);
             // Retained history remains authoritative until the prepared owned state is ready.
             instance->valueOverrides.swap(prepared);
+            if (delta.hierarchy)
+                instance->hierarchyOverrides.swap(hierarchy);
             m_document.m_revision = result.revision;
             m_document.m_state = result.state;
             to.push_back(std::move(from.back()));

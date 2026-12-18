@@ -9,7 +9,8 @@ namespace Horo::Prefab {
     struct PrefabValueSnapshotRevision final {
         PrefabResolutionRevision source;
         Sha256Digest schema;
-        Sha256Digest delta; /**< Zero denotes absent instance intent, distinct from a present empty envelope. */
+        Sha256Digest delta;                          /**< Zero denotes absent instance intent, distinct from a present empty envelope. */
+        std::vector<PrefabHierarchyDelta> hierarchy; /**< Active child edits for this exact inspection baseline. */
         [[nodiscard]] bool operator==(const PrefabValueSnapshotRevision &) const noexcept = default;
     };
 
