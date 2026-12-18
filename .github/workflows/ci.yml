@@ -1496,7 +1496,7 @@ jobs:
       - name: Validate reference packages and native lifecycle
         run: >-
           ctest --test-dir build/ci -C Debug --parallel 1 --output-on-failure --no-tests=error
-          -R '^(HoroReferenceExtensionExamplesTest|HoroNativeExtensionServiceTests|HoroNativeExtensionServiceOffLaneRetentionTests|HoroExtensionAbiCConsumer|HoroExtensionSdkExternalConsumerTest|HoroExtensionSdkReconfigureTest)$'
+          -R '^(HoroReferenceExtensionExamplesTest|HoroNativeExtensionServiceTests|HoroNativeExtensionServiceOffLaneRetentionTests|HoroExtensionAbiCConsumer|HoroExtensionSdkExternalConsumerTest|HoroExtensionSdkReconfigureTest|HoroExtensionScaffoldsTest|HoroExtensionAuthorCiTest)$'
           --output-junit reference-sdk-ctest.xml
       - name: Validate script module adapters and host lifecycle
         run: |

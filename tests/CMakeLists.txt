@@ -139,6 +139,7 @@ set_tests_properties(HoroExtensionScaffoldsTest PROPERTIES
 
 add_test(NAME HoroExtensionAuthorCiTest
     COMMAND "${CMAKE_COMMAND}"
+        "-DHORO_HOST_PROCESSOR=${CMAKE_HOST_SYSTEM_PROCESSOR}"
         "-DHORO_EXTENSION_SDK_PACKAGE_DIR=${HORO_EXTENSION_SDK_PACKAGE_DIR}"
         "-DPYTHON_EXECUTABLE=${Python3_EXECUTABLE}"
         "-DHORO_TEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/extension-author-ci"
@@ -7393,7 +7394,7 @@ target_include_directories(HoroReferenceExtensionCliTests PRIVATE
 target_link_libraries(HoroReferenceExtensionCliTests PRIVATE HoroEngine::CliHost HoroEngine::Extensions HoroEngine::Foundation
     HoroEngine::Platform HoroEngine::Security HoroHostSignatureDocuments MbedTLS::mbedcrypto Catch2::Catch2WithMain nlohmann_json::nlohmann_json)
 add_dependencies(HoroReferenceExtensionCliTests horo-engine)
-add_custom_target(HoroReferenceExtensionQualification DEPENDS HoroReferenceExtensionActivation
+add_custom_target(HoroReferenceExtensionQualification DEPENDS HoroReferenceExtensionActivation HoroPackagedExtensionActivation
     HoroReferenceExtensionCliTests HoroNativeExtensionServiceTests HoroExtensionAuthorCiStage)
 add_test(NAME HoroReferenceExtensionExamplesTest COMMAND "${CMAKE_COMMAND}"
     "-DHORO_REFERENCE_EXAMPLE_SOURCE=${PROJECT_SOURCE_DIR}/examples/modules"
@@ -7413,7 +7414,7 @@ set_tests_properties(HoroReferenceExtensionExamplesTest PROPERTIES TIMEOUT 600 R
 
 # The Windows preset selects explicit CPU contracts by label.
 set_property(TEST HoroExtensionSdkExternalConsumerTest HoroExtensionSdkReconfigureTest
-    APPEND PROPERTY LABELS ci-windows)
+    HoroExtensionScaffoldsTest HoroExtensionAuthorCiTest APPEND PROPERTY LABELS ci-windows)
 
 # Canonical prefab source layers reuse the real authoring/document/cook owners.
 target_sources(HoroPrefabTests PRIVATE unit/runtime/prefab/PrefabLayerOverrideTests.cpp)

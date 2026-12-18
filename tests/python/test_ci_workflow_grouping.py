@@ -1802,3 +1802,16 @@ def test_macos_sdk_runs_each_script_module_host_and_archives_its_results() -> No
     upload = workflow_step(job, "Preserve SDK qualification results")
     assert "build/ci/reference-sdk-ctest.xml" in upload
     assert "build/ci/script-module-*.xml" in upload
+
+
+def test_reference_sdk_qualifies_generated_projects_on_desktop_hosts() -> None:
+    job = workflow_job("reference-sdk-macos-x64")
+    macos = workflow_step(job, "Validate reference packages and native lifecycle")
+    registry = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
+    windows = re.search(r"set_property\(TEST HoroExtensionSdkExternalConsumerTest ([^)]+)\)", registry)
+    assert windows and "APPEND PROPERTY LABELS ci-windows" in windows[1]
+    local = (ROOT / "tests/cmake/RunCrossModuleQualification.cmake").read_text(encoding="utf-8")
+    for suite in ("HoroExtensionScaffoldsTest", "HoroExtensionAuthorCiTest"):
+        assert suite in macos and suite in windows[1] and suite in local
+    target = re.search(r"add_custom_target\(HoroReferenceExtensionQualification DEPENDS ([^)]+)\)", registry)
+    assert target and "HoroPackagedExtensionActivation" in target[1] and "HoroExtensionAuthorCiStage" in target[1]

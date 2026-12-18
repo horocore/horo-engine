@@ -68,7 +68,7 @@ if(CONFIG)
     list(APPEND config_args --config "${CONFIG}")
     list(APPEND test_args -C "${CONFIG}")
 endif()
-execute_process(COMMAND "${CMAKE_COMMAND}" --build . ${config_args} --target ${suites}
+execute_process(COMMAND "${CMAKE_COMMAND}" --build . ${config_args} --target HoroReferenceExtensionQualification ${suites}
                 COMMAND_ERROR_IS_FATAL ANY)
 
 # The Save CLI workflow builds the product used by these launch and shutdown cases.
@@ -84,8 +84,10 @@ else()
     list(APPEND suites HoroNetworkUnsupportedProductMode)
 endif()
 
-# The external SDK consumer and the audio callback source check have no in-tree executable.
-list(APPEND suites HoroExtensionSdkExternalConsumerTest HoroAudioCallbackLockPolicyTest)
+# The reference target stages the SDK tools and activation hosts used by the source-free projects.
+list(APPEND suites HoroExtensionSdkExternalConsumerTest HoroExtensionSdkReconfigureTest
+     HoroExtensionScaffoldsTest HoroExtensionAuthorCiTest HoroReferenceExtensionExamplesTest
+     HoroNativeExtensionServiceTests HoroNativeExtensionServiceOffLaneRetentionTests HoroAudioCallbackLockPolicyTest)
 foreach(ending IN ITEMS LF CRLF)
     foreach(autocrlf IN ITEMS true false)
         list(APPEND suites HoroZepViewportPatch-${ending}-${autocrlf})
