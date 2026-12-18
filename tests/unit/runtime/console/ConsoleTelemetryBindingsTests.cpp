@@ -1,3 +1,4 @@
+#include "../../../support/AdmissionTelemetryFixture.h"
 #include "Horo/Debug/ConsoleProduct.h"
 #include "Horo/Debug/ConsoleTelemetryBindings.h"
 #include "Horo/Foundation/OperationStore.h"
@@ -5,41 +6,12 @@
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
-#include <mutex>
+#include <memory>
 
 using namespace Horo;
 using namespace Horo::Debug;
 
 namespace {
-    class EventSink final : public Telemetry::ISink {
-    public:
-        void Export(const Telemetry::Record &record, const Telemetry::InstrumentDescriptor *) override {
-            std::lock_guard lock(mutex);
-            records.push_back(record);
-        }
-
-        void Flush() override {}
-
-        std::vector<Telemetry::Record> Snapshot() {
-            std::lock_guard lock(mutex);
-            return records;
-        }
-
-    private:
-        std::mutex mutex;
-        std::vector<Telemetry::Record> records;
-    };
-
-    struct TelemetryLifetime final {
-        TelemetryLifetime() {
-            (void)Telemetry::Runtime::Shutdown();
-        }
-
-        ~TelemetryLifetime() {
-            (void)Telemetry::Runtime::Shutdown();
-        }
-    };
-
     class AuditedQuery final : public ICommandHandler {
     public:
         int calls{};
@@ -53,7 +25,7 @@ namespace {
 }  // namespace
 
 TEST_CASE("Console audit uses real telemetry admission and excludes sensitive values and ambient context", "[console][telemetry]") {
-    TelemetryLifetime lifetime;
+    Tests::AdmissionTelemetryFixture telemetry;
     auto audit = CreateConsoleTelemetryAudit();
     const std::array<DebugArgumentDescriptor, 1> arguments{{{"token", {}, DebugArgumentType::String, true, {}, true}}};
     const std::array descriptors{DebugCommandDescriptor{1, "game.secret", "Test audit boundary", "game.secret <token>", arguments,
@@ -71,15 +43,17 @@ TEST_CASE("Console audit uses real telemetry admission and excludes sensitive va
     CHECK(executor.Value()->Submit("game.secret private-token", {}).HasError());
     CHECK(handler->calls == 0);
 #if HORO_ENABLE_TELEMETRY
-    auto sink = std::make_shared<EventSink>();
-    REQUIRE(Telemetry::Runtime::Initialize({}, sink));
+    REQUIRE(telemetry.Start({.queueCapacity = 1}));
     {
         Log::LogContext ambient("account", "private-account");
         REQUIRE(executor.Value()->Submit("game.secret private-token", {}).HasValue());
     }
-    REQUIRE(Telemetry::Runtime::Flush(std::chrono::seconds{2}));
+    const auto before = Telemetry::Runtime::GetStatistics();
+    CHECK(executor.Value()->Submit("game.secret private-token", {}).HasError());
+    CHECK(Telemetry::Runtime::GetStatistics().queueFullDrops == before.queueFullDrops + 1);
+    REQUIRE(telemetry.Drain());
     CHECK(handler->calls == 1);
-    const auto records = sink->Snapshot();
+    const auto records = telemetry.Records();
     REQUIRE(records.size() == 1);
     CHECK(records[0].context.Fields().empty());
     CHECK(records[0].subsystem == "runtime.console");
@@ -97,7 +71,7 @@ TEST_CASE("Console audit uses real telemetry admission and excludes sensitive va
 }
 
 TEST_CASE("Console metrics queries authoritative availability without exposing instrument metadata", "[console][telemetry][profile]") {
-    TelemetryLifetime lifetime;
+    Tests::AdmissionTelemetryFixture telemetry;
     RegistryPolicy policy;
     policy.profile = CompiledConsoleProfile();
     policy.limits.outputBytes = 512;
@@ -117,8 +91,8 @@ TEST_CASE("Console metrics queries authoritative availability without exposing i
     }
     REQUIRE(bindings.Value().size() == 1);
 #if HORO_ENABLE_TELEMETRY
-    auto sink = std::make_shared<EventSink>();
-    REQUIRE(Telemetry::Runtime::Initialize({}, sink));
+    REQUIRE(telemetry.Start());
+    REQUIRE(telemetry.Drain());
     auto instrument = Telemetry::Runtime::RegisterGauge({.name = "private_descriptor_name", .subsystem = "private_subsystem"});
     REQUIRE(Telemetry::Runtime::SetAvailability(instrument, Telemetry::MetricAvailabilityState::UnsupportedByBackend));
 #endif
