@@ -137,3 +137,20 @@ to capture the host platform and both transcripts.
   in-memory undo history is session-local.
 - Platform qualification (#1740) still needs packaged application runs on
   other supported desktop platforms and their native renderer backends.
+
+### Composite track and keyboard regressions
+
+On Linux x86-64, run `HoroCinematicRuntimeTests "[composite]"` to replay
+the event and nested media fixture. The 24 fps parent spans frames 0 to
+10. Every position is evaluated twice from each end in a non-monotonic
+order. Audio and animation must both resolve to twice the parent frame.
+The event handler must remain silent before commit, then report exactly
+the keys crossed in traversal order, including a key at the destination.
+The Linux run passed 916 assertions. Device audio continuity is tested
+separately by `HoroAudioEditorPreviewTests "[cinematic]"`.
+
+In the editor timeline, Enter or Space selects the focused lane at the
+current frame. Tab reaches the value and interpolation controls and the
+set, move and delete actions. The keyboard regression exercises these
+requests without moving the playhead or starting a pointer drag.
+English and Turkish layout tests exercise 100%, 150% and 200% UI scale.
