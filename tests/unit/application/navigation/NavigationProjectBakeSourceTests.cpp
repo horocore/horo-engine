@@ -1,4 +1,5 @@
 #include "Horo/Application/NavigationSceneBakeGeometry.h"
+#include "Horo/Assets/AssetRegistryReadSnapshot.h"
 #include "navigation/NavigationProjectBakeSourceFixture.h"
 #include "navigation/NavigationSceneSourceFixture.h"
 

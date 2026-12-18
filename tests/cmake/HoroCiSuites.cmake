@@ -33,6 +33,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroFoundationResultTests
     HoroDynamicLibraryTests
     HoroRuntimeSaveIdentityTests
+    HoroRuntimeSaveTelemetryTests
     HoroRuntimeSaveParticipantRegistryTests
     HoroRuntimeSaveCaptureSnapshotTests
     HoroRuntimeSaveOperationTests
@@ -497,6 +498,10 @@ function(horo_ci_catch_labels target)
     if(target IN_LIST HORO_CI_AUDIO_TARGETS)
         list(APPEND ARG_LABELS realtime-safety)
         list(APPEND ARG_PROPERTIES TIMEOUT 90)
+    endif()
+    # The AI integration case launches multiple headless processes across 50+ Catch sections.
+    if(WIN32 AND target STREQUAL "HoroGameplayPhysicsTests")
+        list(APPEND ARG_PROPERTIES TIMEOUT 240)
     endif()
     if(target IN_LIST HORO_CI_WINDOWS_TARGETS)
         list(APPEND ARG_LABELS ci-windows)

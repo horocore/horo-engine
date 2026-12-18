@@ -191,12 +191,13 @@ namespace Horo::Physics::Detail {
             const auto updateError =
                 canonical.native.system->Update(fixedDeltaSeconds, 1, canonical.native.scratch.get(), canonical.native.jobs.get());
             std::optional<Error> diagnostic = canonical.diagnostics.Drain();
-            if (diagnostic.has_value() && (diagnostic->code.Value() == PhysicsErrors::SolverAssertionFailed.code.Value() ||
-                                           diagnostic->code.Value() == PhysicsErrors::SolverFatalCondition.code.Value()))
-                return Result<CanonicalStepOutcome>::Failure(std::move(*diagnostic));
+            // Jolt also asserts on a nonzero update result in Debug. Preserve the explicit capacity error.
             if (updateError != JPH::EPhysicsUpdateError::None)
                 return Result<CanonicalStepOutcome>::Failure(
                     MakeError(PhysicsErrors::CapacityExceeded, "Canonical fixed tick exhausted required contact or pair storage."));
+            if (diagnostic.has_value() && (diagnostic->code.Value() == PhysicsErrors::SolverAssertionFailed.code.Value() ||
+                                           diagnostic->code.Value() == PhysicsErrors::SolverFatalCondition.code.Value()))
+                return Result<CanonicalStepOutcome>::Failure(std::move(*diagnostic));
             return Result<CanonicalStepOutcome>::Success({.diagnostic = std::move(diagnostic)});
         }
     }
