@@ -18,7 +18,8 @@ namespace Horo::WorldStreaming {
             if (evidence.revision < state.latestResidencyRevision)
                 return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
             // Polling an older clock must not revive a preload whose published plan already expired during staging.
-            if (serviceTimeMilliseconds < state.lastServiceTime || evidence.sampledAtServiceMilliseconds > serviceTimeMilliseconds ||
+            if (serviceTimeMilliseconds < std::max(state.lastServiceTime, state.lastTravelPollTime) ||
+                evidence.sampledAtServiceMilliseconds > serviceTimeMilliseconds ||
                 serviceTimeMilliseconds - evidence.sampledAtServiceMilliseconds > maximumEvidenceAgeMilliseconds)
                 return Failure<void>(WorldStreamingErrors::PartitionRegistryStale);
             std::optional<StreamingCellId> previous;
@@ -41,7 +42,8 @@ namespace Horo::WorldStreaming {
                                                                         const StreamingSourceRevision revision,
                                                                         const StreamingTravelResidencyEvidence &evidence,
                                                                         const std::uint64_t serviceTimeMilliseconds,
-                                                                        const std::uint64_t maximumEvidenceAgeMilliseconds) const {
+                                                                        const std::uint64_t maximumEvidenceAgeMilliseconds,
+                                                                        const std::optional<std::uint64_t> deadlineMilliseconds) const {
         if (registration.state_.get() != state_.get())
             return Failure<StreamingTravelReadiness>(WorldStreamingErrors::SourceOwnerStale);
         const auto &source = registration.Owner();
@@ -60,13 +62,16 @@ namespace Horo::WorldStreaming {
         // A failed validation must never supersede the last accepted residency publication.
         const auto accept = [&](const StreamingTravelReadiness readiness) {
             state_->latestResidencyRevision = evidence.revision;
+            state_->lastTravelPollTime = serviceTimeMilliseconds;
             return Result<StreamingTravelReadiness>::Success(readiness);
         };
+        const bool expired = deadlineMilliseconds && serviceTimeMilliseconds >= *deadlineMilliseconds;
         if (state_->publication.publishedRevision != state_->revision || serviceTimeMilliseconds < state_->publication.publishedTime ||
             serviceTimeMilliseconds - state_->publication.publishedTime > state_->config.limits.maximumPlanAgeMilliseconds)
-            return accept(StreamingTravelReadiness::Pending);
+            return accept(expired ? StreamingTravelReadiness::TimedOut : StreamingTravelReadiness::Pending);
         bool destinationFound = false;
-        bool pending = false;
+        bool missingResidency = false;
+        bool awaitingActivation = false;
         for (const auto &contribution : state_->publishedContributions) {
             if (contribution.source.owner != source || contribution.source.revision != revision || contribution.predicted)
                 continue;
@@ -76,17 +81,22 @@ namespace Horo::WorldStreaming {
                 return value.fence.cell;
             });
             if (fact == evidence.cells.end() || fact->fence.cell != contribution.cell.cell) {
-                pending = true;
+                missingResidency = true;
                 continue;
             }
             if (fact->state == StreamingCellState::Failed)
                 return accept(StreamingTravelReadiness::Failed);
-            const bool sufficient = fact->state == StreamingCellState::Active ||
-                                    (request.residency == StreamingDesiredResidency::Loaded && fact->state == StreamingCellState::Resident);
-            pending = pending || !sufficient;
+            if (fact->state == StreamingCellState::Resident)
+                awaitingActivation = request.residency == StreamingDesiredResidency::Activated;
+            else if (fact->state != StreamingCellState::Active)
+                missingResidency = true;
         }
         if (!destinationFound)
             return Failure<StreamingTravelReadiness>(WorldStreamingErrors::PartitionRegistryUnavailable);
-        return accept(pending ? StreamingTravelReadiness::Pending : StreamingTravelReadiness::Ready);
+        if (missingResidency)
+            return accept(expired ? StreamingTravelReadiness::TimedOut : StreamingTravelReadiness::Pending);
+        if (awaitingActivation)
+            return accept(expired ? StreamingTravelReadiness::Degraded : StreamingTravelReadiness::Pending);
+        return accept(StreamingTravelReadiness::Ready);
     }
 }  // namespace Horo::WorldStreaming

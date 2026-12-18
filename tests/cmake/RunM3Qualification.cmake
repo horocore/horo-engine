@@ -7,6 +7,8 @@ endif()
 
 # Keep ownership with the existing binaries. Several issues exercise different cases in one suite.
 set(suites
+    HoroPackageApplicationTests HoroPackageLifecycleTests HoroPackageValidationTests # PKG-001
+    HoroScriptModuleRuntimeAdapterTests HoroModuleScriptHeadlessTests HoroModuleScriptProductHostTests # EXT-005
     HoroBackendOperationRegistryTests HoroBackendServiceRegistryTests # EXT-002
     HoroRenderBackendRegistryTests HoroShaderHotReloadHostTests
     HoroShaderHotReloadServiceTests HoroDirectionalShadowTests       # RND-011.8, RND-012.6
@@ -17,15 +19,25 @@ set(suites
     HoroPhysicsTests HoroPhysicsStateCodecTests HoroPhysicsStateWorldTests # PHY-001, PHY-007.3, CHR-001/002/007.6/007.7
     HoroPhysicsStateHostLifecycleTests HoroPhysicsStateNativeTests
     HoroCharacterInputTests HoroCharacterSceneProductTests HoroCharacterSetupJourneyTests HoroSceneSourceTests
+    HoroEditorPrefabApplyTests HoroEditorPrefabHierarchyTests HoroEditorPrefabDocumentSessionTests # PFB-003
+    HoroPrefabSpawnServiceTests HoroPrefabPersistenceTests HoroPrefabTemplateProviderTests # PFB-004/005
     HoroPrefabTests HoroPrefabSceneExpansionTests                     # PFB-001/002/003.9/008.3
     HoroPrefabTemplateCookGenerationTests HoroPrefabSceneCookHostTests # PFB-007.4
     HoroPrefabMetricsTests HoroPrefabReferenceCorpusTests HoroPrefabParserFuzzTests # PFB-008.2/5/6
     HoroPrefabProjectSettingsTests HoroPrefabProjectSettingsHostTests # PFB-006.12
     HoroNetworkTransportNullTests HoroNetworkRuntimeTests HoroNetworkApiTests # NET-001/002/003
+    HoroNetworkDebuggerTests HoroGlobalDockNetworkPaneTests HoroPlayTopologyTests HoroPlayTopologyModalTests
+    HoroNetworkChaosHarnessTests HoroNetworkModeHostIntegrationTests HoroNetworkStreamingInterestTests # NET-007/008
+    HoroNavigationProjectBakeSourceTests HoroNavigationAssetLoadingTests # NAV-003/005
     HoroNavigationDataQualificationTests HoroNavigationBakeServiceTests HoroNavigationRuntimeQualificationTests # NAV-002/003/004
     HoroAIFoundationQualificationTests                                # GAI-001
+    HoroGameplayAiTests HoroPrefabAIGroupTests HoroSaveProfileProgressionTests
+    HoroDestructionRuntimeTests HoroDestructionSaveTests HoroDestructionApplicationTests # DFR-003/006
+    HoroRuntimeSaveCloudRevisionMetadataTests HoroPlatformRequestTests # SAV-006, PLS-005
+    HoroRuntimeSaveRestoreTransactionTests HoroSceneRuntimeSaveHandoffTests # SAV-004
     HoroRuntimeSaveOperationTests HoroRuntimeSaveStorageQualificationTests HoroRuntimeSaveTelemetryTests # SAV-001/003/007.11
     HoroNavigationCharacterAdapterTests HoroWorldStreamingPreviewTests
+    HoroWorldCookIntegrationTests HoroRuntimeSceneTests # WST-004/005, NAV-005
     HoroWorldStreamingTests HoroRuntimeSceneCellPayloadTests         # WST-003/005
     HoroCinematicModelTests HoroSequenceReplay HoroCinematicPropertyIntegrationTests HoroCinematicVfxIntegrationTests HoroCameraCutEditorIntegrationTests
     HoroSourceFileOpenServiceTests HoroEditorSequenceDocumentViewTests HoroEditorWorkspaceControllerTests
@@ -33,8 +45,10 @@ set(suites
     HoroAssetRegistryTests HoroAssetBrowserInteractionSessionTests HoroAssetBrowserViewTests
     HoroEditorLocalizationServiceTests HoroEditorLocalizationIntegrationTests
     HoroCameraCutRuntimeTests HoroCinematicRuntimeTests HoroEditorSequenceTimelineTests # CIN-003/004/005
+    HoroGameplayVfxPipelineTests HoroGameplayVfxHostCommitTests HoroGameplayVfxConfiguredHostTests
     HoroVfxGpuReflectionTests
     HoroVfxApiTests HoroGpuParticleSimulatorTests HoroVfxGpuGraphTests HoroVfxGpuSimulationTests HoroVfxRenderExtractionTests HoroVfxRenderFrontendIntegrationTests # VFX-003/004/004.3
+    HoroTerrainResidencyTests HoroTerrainFoliageClusterTests # TRF-002
     HoroTerrainSculptProducerTests                                   # TRF-006.3
 )
 set(config_args)
@@ -48,6 +62,11 @@ execute_process(COMMAND "${CMAKE_COMMAND}" --build . ${config_args} --target ${s
 
 # The SDK consumer has its own external configure/build test, without an in-tree executable.
 list(APPEND suites HoroExtensionSdkExternalConsumerTest)
+foreach(ending IN ITEMS LF CRLF)
+    foreach(autocrlf IN ITEMS true false)
+        list(APPEND suites HoroZepViewportPatch-${ending}-${autocrlf})
+    endforeach()
+endforeach()
 list(JOIN suites "|" alternatives)
 list(APPEND test_args -R "^(${alternatives})(::|$)" --no-tests=error)
 execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" ${test_args} --show-only

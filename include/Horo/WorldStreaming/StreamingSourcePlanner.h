@@ -10,6 +10,7 @@
 #include "Horo/WorldStreaming/WorldPartitionRegistry.h"
 
 #include <memory>
+#include <optional>
 #include <span>
 
 namespace Horo::WorldStreaming {
@@ -139,7 +140,9 @@ namespace Horo::WorldStreaming {
     enum class StreamingTravelReadiness : std::uint8_t {
         Pending,
         Ready,
-        Failed
+        Failed,
+        Degraded, /**< Deadline reached with all destinations resident but activation incomplete. */
+        TimedOut  /**< Deadline reached without a current plan or full residency. */
     };
 
     struct StreamingSourcePlannerState;
@@ -240,13 +243,16 @@ namespace Horo::WorldStreaming {
          * @param evidence Fresh authority facts. Revisions may repeat but cannot regress within a partition binding.
          * @param serviceTimeMilliseconds Current monotonic time.
          * @param maximumEvidenceAgeMilliseconds Explicit positive freshness bound.
-         * @return Ready only for actual sufficient destination facts, Pending, Failed, or typed invalid/stale/lifecycle failure.
+         * @param deadlineMilliseconds Optional absolute service time for this travel attempt. Without it polling can stay pending.
+         * @return Current readiness. At or after the deadline only Pending becomes Degraded or TimedOut.
+         *         Neither outcome authorizes activation. The caller owns cancellation and retry.
          */
         [[nodiscard]] Result<StreamingTravelReadiness> PollTravel(const StreamingSourceRegistration &source,
                                                                   StreamingSourceRevision revision,
                                                                   const StreamingTravelResidencyEvidence &evidence,
                                                                   std::uint64_t serviceTimeMilliseconds,
-                                                                  std::uint64_t maximumEvidenceAgeMilliseconds) const;
+                                                                  std::uint64_t maximumEvidenceAgeMilliseconds,
+                                                                  std::optional<std::uint64_t> deadlineMilliseconds = std::nullopt) const;
         /** @brief Withdraws all sources and plans; retained receipts become inert. @return Typed lane failure or success. */
         [[nodiscard]] Result<void> Shutdown();
 
