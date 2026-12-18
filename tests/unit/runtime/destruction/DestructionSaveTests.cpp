@@ -55,6 +55,18 @@ namespace Horo::Destruction {
                 return sink;
             }
 
+            DestructionRestoreBinding Expected() const {
+                const auto snapshot = source->runtime.Snapshot();
+                const auto provenance = Provenance(1);
+                const DestructionSaveCaptureFence fence{provenance.sceneIncarnation,
+                                                        provenance.sceneRevision,
+                                                        provenance.epoch,
+                                                        Id<DestructionCapabilityRevision>(1),
+                                                        Id<DestructionAuthorityEpoch>(1),
+                                                        source->cancellation.Token()};
+                return {fence, snapshot.target, snapshot.revision, snapshot.configurationRevision, snapshot.effectiveFeatures};
+            }
+
             DestructionCanonicalArtifactView Artifact() const {
                 return {Content(), source->chunks};
             }
@@ -264,6 +276,45 @@ namespace Horo::Destruction {
         REQUIRE(sink.bytes.empty());
     }
 
+    TEST_CASE("Intact destruction restore requires the independent host binding", "[unit][destruction][save][restore]") {
+        Fixture f;
+        const auto before = f.source->runtime.Snapshot();
+        const auto capture = f.Capture();
+        auto expected = f.Expected();
+        const auto prepare = [&] {
+            auto reader = Runtime::CanonicalValueReader::Create(capture.Records()[0].Segment(0)).Value();
+            return PrepareDestructionRestore(reader, {.original = f.Artifact(), .installed = f.Artifact(), .expected = expected});
+        };
+        REQUIRE(prepare().HasValue());
+        const auto reject = [&](const ErrorCodeDescriptor &error) {
+            const auto result = prepare();
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == error.code.Value());
+            CHECK(f.source->runtime.Snapshot() == before);
+            expected = f.Expected();
+        };
+        ++expected.fence.sceneIncarnation;
+        reject(DestructionErrors::StaleGeneration);
+        ++expected.fence.epoch.value;
+        reject(DestructionErrors::StaleGeneration);
+        expected.target.generation = Id<DestructionGeneration>(2);
+        reject(DestructionErrors::StaleGeneration);
+        expected.fence.authority = Id<DestructionAuthorityEpoch>(2);
+        reject(DestructionErrors::StaleGeneration);
+        ++expected.fence.sceneRevision;
+        reject(DestructionErrors::StaleRevision);
+        expected.revision = Id<DestructionStateRevision>(before.revision.Value() + 1);
+        reject(DestructionErrors::StaleRevision);
+        expected.configuration = Id<DestructionConfigurationRevision>(before.configurationRevision.Value() + 1);
+        reject(DestructionErrors::StaleConfiguration);
+        expected.fence.capabilityRevision = Id<DestructionCapabilityRevision>(2);
+        reject(DestructionErrors::StaleConfiguration);
+        expected.effectiveFeatures = {};
+        reject(DestructionErrors::FeatureUnsatisfied);
+        f.source->cancellation.RequestCancellation();
+        reject(DestructionErrors::CancelledBeforeCommit);
+    }
+
     TEST_CASE("Destruction restore admits only exact or approved lossless chunk revisions", "[unit][destruction][save][restore]") {
         Fixture f;
         const auto sink = f.CaptureChunkWithSupportProgress();
@@ -271,7 +322,7 @@ namespace Horo::Destruction {
         DestructionRestoreInput input{.original = f.Artifact(),
                                       .installed = f.Artifact(),
                                       .preparedPhysics = &motion,
-                                      .cancellation = f.source->cancellation.Token()};
+                                      .expected = f.Expected()};
         const auto prepare = [&] {
             return PrepareDestructionRestore(Runtime::CanonicalValueReader::Create(sink.bytes).Value(), input);
         };
@@ -300,6 +351,12 @@ namespace Horo::Destruction {
             }
             SECTION("Wrong seed schema") {
                 ++input.migration->seedVersion;
+            }
+            SECTION("Missing installed content") {
+                input.installed.canonicalChunks = {};
+            }
+            SECTION("Matching motion from another scene") {
+                ++input.expected.fence.sceneIncarnation;
             }
             SECTION("Missing motion") {
                 input.preparedPhysics = nullptr;

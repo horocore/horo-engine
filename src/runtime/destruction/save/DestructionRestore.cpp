@@ -9,6 +9,21 @@ namespace Horo::Destruction {
     namespace {
         using Candidate = Result<DecodedDestructionSaveState>;
 
+        /** @brief Bind even an intact object without a Physics checkpoint to its independently selected owner. */
+        Result<void> ValidateBinding(const DecodedDestructionSaveState &saved, const DestructionRestoreBinding &expected) {
+            const auto &fence = expected.fence;
+            if (saved.fence.sceneIncarnation != fence.sceneIncarnation || saved.fence.epoch != fence.epoch ||
+                saved.fence.authority != fence.authority || saved.state.target != expected.target)
+                return Result<void>::Failure(MakeError(DestructionErrors::StaleGeneration));
+            if (saved.fence.sceneRevision != fence.sceneRevision || saved.state.revision != expected.revision)
+                return Result<void>::Failure(MakeError(DestructionErrors::StaleRevision));
+            if (saved.fence.capabilityRevision != fence.capabilityRevision || saved.state.configuration != expected.configuration)
+                return Result<void>::Failure(MakeError(DestructionErrors::StaleConfiguration));
+            if (saved.state.effectiveFeatures != expected.effectiveFeatures)
+                return Result<void>::Failure(MakeError(DestructionErrors::FeatureUnsatisfied));
+            return Result<void>::Success();
+        }
+
         /** @brief Require a complete one-to-one mapping so masks and partial support traversal retain their meaning. */
         bool Compatible(const DestructionRestoreInput &input, const DestructionCanonicalSeed &seed) {
             const auto &from = input.original;
@@ -48,12 +63,14 @@ namespace Horo::Destruction {
     Result<DecodedDestructionSaveState> PrepareDestructionRestore(Runtime::CanonicalValueReader source,
                                                                   const DestructionRestoreInput &input,
                                                                   const DestructionCanonicalLimits &limits) {
-        if (input.cancellation.IsCancellationRequested())
+        if (input.expected.fence.cancellation.IsCancellationRequested())
             return Candidate::Failure(MakeError(DestructionErrors::CancelledBeforeCommit));
         auto decoded = DecodeDestructionSaveState(std::move(source), input.original, limits);
         if (decoded.HasError())
             return decoded;
         auto candidate = std::move(decoded).Value();
+        if (auto bound = ValidateBinding(candidate, input.expected); bound.HasError())
+            return Candidate::Failure(std::move(bound).ErrorValue());
         if (!Compatible(input, candidate.state.seed))
             return Candidate::Failure(MakeError(DestructionErrors::ReplicationIncompatible));
         if (input.migration) {
@@ -66,7 +83,7 @@ namespace Horo::Destruction {
         }
         if (!Paired(candidate.physics, input.preparedPhysics))
             return Candidate::Failure(MakeError(DestructionErrors::StaleGeneration));
-        if (input.cancellation.IsCancellationRequested())
+        if (input.expected.fence.cancellation.IsCancellationRequested())
             return Candidate::Failure(MakeError(DestructionErrors::CancelledBeforeCommit));
         return Candidate::Success(std::move(candidate));
     }

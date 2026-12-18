@@ -666,7 +666,11 @@ for source migration, schema1 layout and explicit host composition obligations.
 ### Detached destruction restore
 
 `PrepareDestructionRestore` decodes against the original artifact, then validates
-the installed artifact before returning a private candidate. Version one accepts
+the installed artifact before returning a private candidate. The aggregate plan
+independently pins the saved scene incarnation and revision, capture epoch,
+target generation, state revision, authority, configuration, capability revision
+and effective features. This check also applies to intact objects without motion.
+The host owns the cancellation token throughout preparation. Version one accepts
 an exact match or a registered revision pair with a complete, order-preserving
 stable ID mapping and the same seed schema. This preserves mask positions and
 the support cursor. A split, merge or reorder needs a separate migration policy.

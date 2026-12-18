@@ -24,13 +24,25 @@ namespace Horo::Destruction {
         std::uint32_t version{1};
     };
 
+    /** @brief Source identities pinned independently by the aggregate restore plan before reading participant bytes.
+     * @details The fence carries the host cancellation token. The revision is the expected saved revision,
+     * not the current live revision which may have advanced since capture.
+     */
+    struct DestructionRestoreBinding final {
+        DestructionSaveCaptureFence fence;
+        DestructionHandle target;
+        DestructionStateRevision revision;
+        DestructionConfigurationRevision configuration;
+        DestructionFeatureSet effectiveFeatures;
+    };
+
     /** @brief Immutable host observations borrowed only through restore preparation. */
     struct DestructionRestoreInput final {
         DestructionCanonicalArtifactView original;
         DestructionCanonicalArtifactView installed;
         std::optional<DestructionRestoreMigration> migration;
         const DestructionPhysicsCaptureReceipt *preparedPhysics{}; /**< From the staged Physics checkpoint. */
-        CancellationToken cancellation;
+        DestructionRestoreBinding expected;
     };
 
     /** @brief Prepare detached semantics for aggregate publication alongside the matching staged Physics owner.
