@@ -194,6 +194,7 @@ namespace Horo::Editor::SceneDocumentDetail {
         std::vector<SceneObjectReplacementDelta> objects;
         std::optional<CreatedPrefabInstanceDelta> prefabCreation;
         std::vector<PrefabInstanceValuesDelta> prefabValues;
+        std::optional<DeletedPrefabInstancesDelta> prefabRemoval;
     };
 
     using SceneCommandDelta =

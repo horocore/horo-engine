@@ -74,6 +74,28 @@ namespace Horo::Editor {
         [[nodiscard]] Result<SceneTransactionResult> ApplyReviewedReplacements(const SceneTransactionContext &approval,
                                                                                ReplacementPreview preview);
 
+        /** @brief Paste a detached placement under an editable parent in the current document.
+         * @param context Current writable owner session and revision.
+         * @param copy Copied source, placement and overrides. Its occurrence ID is never reused.
+         * @param parent Destination in the containing scene, empty for root.
+         * @return Newly assigned placement identity or a rejection without consuming history or identity.
+         */
+        [[nodiscard]] Result<Prefab::PrefabInstanceId> PastePrefab(const SceneTransactionContext &context,
+                                                                   SceneSource::ScenePrefabInstance copy,
+                                                                   std::optional<SceneSource::SceneObjectId> parent);
+
+        /** @brief Replace one exact editable placement and append its materialized members in a single undo step.
+         * @param context Current writable owner session and revision.
+         * @param expected Resolved placement including the original overrides.
+         * @param members Contiguous fresh object IDs in parent-first order, beginning at the document's next ID.
+         * @param limits Admission bounds for this edit.
+         * @return Published document state or a rejection with no partial changes.
+         */
+        [[nodiscard]] Result<SceneTransactionResult> UnpackPrefab(const SceneTransactionContext &context,
+                                                                  const SceneSource::ScenePrefabInstance &expected,
+                                                                  std::vector<SceneSource::SceneObjectSnapshot> members,
+                                                                  SceneTransactionLimits limits = {});
+
         /** @brief Fully reserved subtree-to-instance replacement; no authored state changes before CommitPrefabReplacement. */
         class PrefabReplacement final {
         public:

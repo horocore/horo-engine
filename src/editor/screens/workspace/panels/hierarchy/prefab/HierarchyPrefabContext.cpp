@@ -9,20 +9,23 @@ namespace Horo::Editor {
                                                const EditorGuiContext &context) const {
         using enum PrefabHierarchyAction;
         const auto *target = editSession_.PrefabTarget(id);
-        if (target == nullptr)
+        if (!eligible || !target)
             return;
-        if (eligible && Ui::ContextMenuItem(context.localization.Get("editor", "workspace.hierarchy.prefab.open_source").c_str(), nullptr,
-                                            context.theme.fonts))
-            emit(editSession_.PrefabCommand(id, OpenSource));
-        if (eligible && Ui::ContextMenuItem(context.localization.Get("editor", "workspace.hierarchy.prefab.locate_instance").c_str(),
-                                            nullptr, context.theme.fonts))
-            emit(editSession_.PrefabCommand(id, LocateInstance));
+        const auto item = [&](const char *key, const PrefabHierarchyAction action, const bool enabled = true) {
+            if (Ui::ContextMenuItem(context.localization.Get("editor", key).c_str(), nullptr, context.theme.fonts,
+                                    Ui::ContextMenuItemTone::Normal, {}, enabled))
+                emit(editSession_.PrefabCommand(id, action));
+        };
+        item("workspace.hierarchy.prefab.open_source", OpenSource);
+        item("workspace.hierarchy.prefab.locate_instance", LocateInstance);
+        if (target->member)
+            return;
         Ui::ContextMenuSeparator();
-        if (eligible && !target->member &&
-            Ui::ContextMenuItem(context.localization.Get("editor", "workspace.hierarchy.duplicate").c_str(), nullptr, context.theme.fonts))
-            emit(editSession_.PrefabCommand(id, DuplicateInstance));
-        if (eligible && !target->member &&
-            Ui::ContextMenuItem(context.localization.Get("editor", "workspace.hierarchy.delete").c_str(), "Delete", context.theme.fonts,
+        item("workspace.hierarchy.duplicate", DuplicateInstance);
+        item("workspace.hierarchy.prefab.copy", CopyInstance);
+        item("workspace.hierarchy.prefab.paste", PasteInstance, editSession_.CanPastePrefab());
+        item("workspace.hierarchy.prefab.unpack", UnpackInstance);
+        if (Ui::ContextMenuItem(context.localization.Get("editor", "workspace.hierarchy.delete").c_str(), "Delete", context.theme.fonts,
                                 Ui::ContextMenuItemTone::Danger))
             emit(editSession_.PrefabCommand(id, DeleteInstance));
     }

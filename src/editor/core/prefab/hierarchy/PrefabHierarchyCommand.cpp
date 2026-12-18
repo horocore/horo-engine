@@ -37,6 +37,12 @@ namespace Horo::Editor {
             case OpenSource:
             case LocateInstance:
                 break;
+            case UnpackInstance:
+                if (entry->failure || entry->valueInspectionFailure)
+                    return Result<const PrefabHierarchyEntry *>::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
+                [[fallthrough]];
+            case CopyInstance:
+            case PasteInstance:
             case DuplicateInstance:
             case DeleteInstance:
             case ReparentInstance:
