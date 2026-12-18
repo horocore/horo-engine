@@ -79,6 +79,25 @@ authenticated family via `HORO_VFX_GPU_ASSET_ROOT` as the equivalence fixture.
 Record the macOS version and build as its driver context alongside the emitted
 measurements. A missing package or native device remains a visible evidence gap.
 
+## Collecting a native adapter report
+
+Run the following command from a writable build directory with a freshly
+built smoke executable. Set `SMOKE` to the absolute path of
+`HoroVulkanCommandExecutionSmoke` or `HoroMetalGraphExecutionSmoke`.
+For Vulkan, set `HORO_VULKAN_TEST_DEVICE` to the exact adapter name.
+For Metal, set `HORO_VFX_GPU_ASSET_ROOT` to the absolute cooked package root.
+
+```sh
+cmake -DSMOKE="$SMOKE" -P ../../tests/cmake/RunVfxGpuQualification.cmake
+```
+
+Each invocation creates a separate `vfx-gpu-*` directory with the host OS,
+executable digest, console logs and Catch JUnit output for both checks.
+Keep the directory with the build revision and device inventory. The command
+returns a failure for missing, skipped or failed cases, Vulkan validation
+errors and missing high-count timing data. It attempts both checks even if
+the first one fails. A software adapter run exercises the harness only.
+
 ## Compute-less tier matrix
 
 The `HoroVfxApiTests` qualification case exercises Baseline, Standard, High and
