@@ -134,8 +134,24 @@ namespace Horo::WorldStreaming {
         [[nodiscard]] Result<StreamingCellOperation> Advance(const StreamingCellOperation &expected,
                                                              StreamingCellOperationTransition transition);
         /**
+         * @brief Stage the Scene and feature providers of the admitted composition before publishing a cell.
+         * @param composition Authority whose scheduler owns the attempt and keeps service replacement fenced.
+         * @param owner Mounted partition lifetime captured during preparation.
+         * @param revision Captured service composition revision. @param activation Unique transaction identity.
+         * @param required Complete Scene and required feature bindings, excluding retirement-only readers.
+         * @param receipts Owned prepared resources. Every rejection rolls them back.
+         * @return A transaction for CommitActivation or a typed lifecycle, binding or admission error.
+         */
+        [[nodiscard]] Result<StreamingCellActivationTransaction> PrepareActivation(
+            const WorldStreamingRuntimeComposition &composition, const StreamingRuntimeOwnerToken &owner,
+            StreamingRuntimeCompositionRevision revision, StreamingCellActivationId activation,
+            std::span<const StreamingCellActivationRequirement> required,
+            std::vector<std::unique_ptr<IStreamingCellActivationReceipt>> receipts);
+
+        /**
          * @brief Publishes an activation using the current canonical snapshot, then completes the operation once.
-         * @param transaction Complete prepared activation receipt set. @param point Current host safe point.
+         * @param transaction Complete prepared activation receipts, each backed by a matching retirement participant. @param point Current
+         * host safe point.
          * @param budget Unique shared owner-frame budget. @param elapsedNanoseconds Monotonic elapsed owner-service time.
          * @return Success or the preserved activation/scheduler error. Frame deferral retains the attempt and its scheduler charge;
          *          interrupted attempts revoke/transfer prepared resources to retirement.

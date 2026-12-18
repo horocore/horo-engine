@@ -2135,6 +2135,18 @@ boundary. The authority supplies the complete required Scene/provider participan
 set and transfers exactly one prepared, generation-fenced receipt for each entry.
 Preparation validates identities, immutable service revisions, exact operation
 fences, uniqueness and a mandatory receipt ceiling before any live state changes.
+
+For a mounted composition, `StreamingCellDirectionOwner::PrepareActivation`
+checks the exact scheduler instance, owner, partition epoch and composition
+revision while the operation retains its reservation. The Scene participates
+in every publication. The host supplies the required Render, Physics,
+Navigation, Terrain, Foliage, Audio and Gameplay services as feature adapters
+for the cell. Planner and asset-provider bindings cannot publish Scene state.
+Each publisher must also have a retirement participant at the same service
+revision. Additional retirement-only readers retain dependency order.
+After a frame deferral, commit checks the receipt identities and operation
+fences again before charging the frame or publishing anything.
+
 The move-only transaction owns every receipt until it publishes all of them in
 canonical participant order at `CommitDeferredLifecycleChanges`, or rolls all of
 them back in reverse order. Publication is a bounded no-fail transfer; it performs

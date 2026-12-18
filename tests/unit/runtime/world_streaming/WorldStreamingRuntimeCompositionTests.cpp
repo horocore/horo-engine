@@ -1,9 +1,11 @@
 #include "Horo/WorldStreaming/WorldStreamingErrors.h"
 #include "Horo/WorldStreaming/WorldStreamingRuntimeComposition.h"
+#include "StreamingCellDirectionTestSupport.h"
 #include "WorldStreamingTestUtils.h"
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <initializer_list>
 #include <type_traits>
 #include <utility>
 
@@ -69,6 +71,51 @@ namespace Horo::WorldStreaming {
                                                              .generation = IdentityFrom<StreamingGeneration>(1)}},
                                                   StreamingCellOperationKind::Activate)
                 .Value();
+        }
+
+        TEST_CASE("An admitted composition stages only its current Scene and feature services", "[unit][world_streaming][providers]") {
+            namespace Support = DirectionTestSupport;
+            auto composition = Composition();
+            Support::ParticipantLog log;
+            Support::Participants participants;
+            const auto config = Support::Config(StreamingCellOperationKind::Activate);
+            for (const auto id : {40, 30, 20, 10})
+                Support::Add(participants, log, config, id);
+            auto direction = StreamingCellDirectionOwner::Create(composition.Scheduler(), config, participants).Value();
+            Support::Forward(direction, StreamingCellOperationTransition::BeginPreparation);
+            Support::Forward(direction, StreamingCellOperationTransition::BeginActivation);
+            const auto stage = [&](const WorldStreamingRuntimeComposition &authority, const StreamingRuntimeCompositionRevision revision,
+                                   std::initializer_list<std::uint64_t> ids) {
+                std::vector<StreamingCellActivationRequirement> required;
+                std::vector<std::unique_ptr<IStreamingCellActivationReceipt>> receipts;
+                for (const auto id : ids) {
+                    required.push_back(Support::Requirement(id));
+                    receipts.push_back(std::make_unique<Support::ActivationReceipt>(direction.Operation().Handle(), log, required.back()));
+                }
+                log.rolledBack = false;
+                return direction.PrepareActivation(authority, authority.Owner(), revision, IdentityFrom<StreamingCellActivationId>(1),
+                                                   required, std::move(receipts));
+            };
+            const auto revision = composition.Revision();
+            const auto stale = WorldStreamingErrors::CellActivationStale;
+            RequireError(stage(Composition(), revision, {30, 40}), stale);
+            CHECK(log.rolledBack);
+            RequireError(stage(composition, IdentityFrom<StreamingRuntimeCompositionRevision>(2), {30, 40}), stale);
+            RequireError(stage(composition, revision, {40}), stale);
+            RequireError(stage(composition, revision, {30, 10}), stale);
+            RequireError(stage(composition, revision, {30, 20}), stale);
+            CHECK(log.rolledBack);
+            CHECK_FALSE(log.published);
+            auto prepared = stage(composition, revision, {40, 30}).Value();
+            auto frame = StreamingOwnerFrameBudget::Create({composition.Scheduler().Owner(), IdentityFrom<StreamingOwnerWorkRevision>(1),
+                                                            IdentityFrom<StreamingOwnerFrameId>(1), 1000, 100})
+                             .Value();
+            REQUIRE(direction.CommitActivation(prepared, StreamingCellActivationCommitPoint::CommitDeferredLifecycleChanges, frame, 0)
+                        .HasValue());
+            CHECK(log.published);
+            CHECK_FALSE(log.rolledBack);
+            CHECK(direction.TakeSucceededParticipants().Value().size() == 4);
+            CHECK(log.leases == 0);
         }
 
         static_assert(!std::is_copy_constructible_v<WorldStreamingRuntimeComposition>);

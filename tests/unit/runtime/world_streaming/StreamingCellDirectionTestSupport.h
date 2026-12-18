@@ -134,10 +134,12 @@ namespace Horo::WorldStreaming::DirectionTestSupport {
 
     class ActivationReceipt final : public IStreamingCellActivationReceipt {
     public:
-        ActivationReceipt(const StreamingCellOperationHandle operation, ParticipantLog &log) : operation_(operation), log_(log) {}
+        ActivationReceipt(const StreamingCellOperationHandle operation, ParticipantLog &log,
+                          StreamingCellActivationRequirement binding = DirectionTestSupport::Requirement(1))
+            : operation_(operation), log_(log), binding_(binding) {}
 
         StreamingCellActivationRequirement Requirement() const noexcept override {
-            return Horo::WorldStreaming::DirectionTestSupport::Requirement(1);
+            return binding_;
         }
 
         StreamingCellOperationHandle Operation() const noexcept override {
@@ -160,6 +162,7 @@ namespace Horo::WorldStreaming::DirectionTestSupport {
     private:
         StreamingCellOperationHandle operation_;
         ParticipantLog &log_;
+        StreamingCellActivationRequirement binding_;
     };
 
     inline StreamingCellActivationTransaction Prepared(StreamingCellDirectionOwner &owner, ParticipantLog &log) {

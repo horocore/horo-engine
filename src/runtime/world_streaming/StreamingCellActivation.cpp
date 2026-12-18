@@ -161,7 +161,10 @@ namespace Horo::WorldStreaming {
             Rollback();
             return Internal::Failure<void>(WorldStreamingErrors::CellActivationLifecycleUnavailable);
         }
-        if (!expected.Handle().IsValid() || expected.Handle() != context_.operation.Handle() ||
+        const bool current = std::ranges::equal(receipts_, requirements_, [&](const auto &receipt, const auto &requirement) {
+            return receipt->Requirement() == requirement && receipt->Operation() == context_.operation.Handle();
+        });
+        if (!current || !expected.Handle().IsValid() || expected.Handle() != context_.operation.Handle() ||
             expected.Kind() != context_.operation.Kind() || expected.State() != context_.operation.State() ||
             expected.Outcome() != context_.operation.Outcome()) {
             Rollback();
