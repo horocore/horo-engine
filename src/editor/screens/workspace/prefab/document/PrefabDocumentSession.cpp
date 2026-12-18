@@ -210,7 +210,18 @@ namespace Horo::Editor {
                 return Result<void>::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
             if (*original.composition->variantParent == parent)
                 return Result<void>::Success();
-            auto draft = ReparentVariant(original, parent, dependencies, limits_);
+            return CommitResolvedDraft(ReparentVariant(original, parent, dependencies, limits_), registry, dependencies, cancellation);
+        } catch (const std::bad_alloc &) {
+            return Result<void>::Failure(MakeError(Prefab::PrefabErrors::ExpansionCacheAllocationFailed));
+        }
+    }
+
+    /** @brief Rebuild the complete proposed graph before recording any source history. */
+    Result<void> PrefabDocumentSession::CommitResolvedDraft(Result<Prefab::PrefabDocument> draft,
+                                                            const Assets::AssetRegistrySnapshot &registry,
+                                                            const Prefab::PrefabSourceResolverSnapshot &dependencies,
+                                                            const CancellationToken &cancellation) {
+        try {
             if (draft.HasError())
                 return Result<void>::Failure(draft.ErrorValue());
             auto digest = Digest(draft.Value());

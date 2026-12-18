@@ -1,6 +1,7 @@
 #include "../../support/AllocationProbe.h"
 #include "../../support/SceneAllocationQualification.h"
 #include "../runtime/prefab/PrefabLayerOverrideTestSupport.h"
+#include "Horo/Prefab/PrefabHierarchyOverrides.h"
 #include "PrefabDocumentSessionTestSupport.h"
 
 #include <fstream>
@@ -44,6 +45,41 @@ namespace Horo::Editor {
                                                   Prefab::PrefabValueEdit{kind, Property(), value});
         }
     }  // namespace
+
+    TEST_CASE("Stage hierarchy edits preserve nested mounts and publish one reversible source transaction", "[editor][prefab][hierarchy]") {
+        Fixture fixture;
+        OpenLayer(fixture, true);
+        Graph graph;
+        const auto initial = fixture.document->Snapshot();
+        graph.sources.push_back({*initial.source, initial.sourceRevision});
+        const auto dependencies = graph.Snapshot();
+        const auto instance = Take(Prefab::PrefabInstanceId::Create(initial.fence.instance.Value()));
+        Prefab::PrefabHierarchyOverrides edits{initial.source->Data().assetId,
+                                               instance,
+                                               {{{7}, 1, Prefab::AddPrefabChild{{}, "Child", {}}}}};
+        const auto apply = [&] {
+            return fixture.document->ApplyStageHierarchy(initial.fence, edits, graph.registry.Snapshot(), dependencies);
+        };
+        const auto collision = apply();
+        REQUIRE(collision.HasError());
+        CHECK(collision.ErrorValue().code.Value() == Prefab::PrefabErrors::OverrideConflict.code.Value());
+        CHECK_FALSE(fixture.document->Snapshot().canUndo);
+        edits.changes.front().child = {8};
+        edits.changes.push_back({{9}, 2, Prefab::AddPrefabChild{{8}, "Leaf", {}}});
+        const auto applied = apply();
+        INFO((applied.HasError() ? applied.ErrorValue().message : "Hierarchy accepted"));
+        REQUIRE(applied.HasValue());
+        const auto changed = fixture.document->Snapshot();
+        REQUIRE(changed.dirty);
+        REQUIRE(changed.source->Data().objects.size() == 3);
+        CHECK(changed.source->Data().composition == initial.source->Data().composition);
+        CHECK(changed.source->Data().objects.back().parentLocalId == Prefab::LocalObjectId{8});
+        CHECK(apply().HasError());
+        REQUIRE(fixture.document->Replay(changed.fence, false).HasValue());
+        CHECK(fixture.document->Snapshot().source->Data() == initial.source->Data());
+        REQUIRE(fixture.document->Replay(fixture.document->Snapshot().fence, true).HasValue());
+        CHECK(fixture.document->Snapshot().source->Data() == changed.source->Data());
+    }
 
     TEST_CASE("Variant base replacement validates the proposed ancestry before changing source history", "[editor][prefab][layer]") {
         Fixture fixture;

@@ -1594,6 +1594,7 @@ Horo/Prefab/PrefabDependencyGraph.h
     Horo/Prefab/PrefabDiagnostics.h
     Horo/Prefab/PrefabDebugSnapshot.h
     Horo/Prefab/PrefabDocument.h
+    Horo/Prefab/PrefabHierarchyOverrides.h
     Horo/Prefab/PrefabExpansionCache.h
     Horo/Prefab/PrefabSceneIdentityRemap.h
     Horo/Prefab/PrefabSourceResolver.h

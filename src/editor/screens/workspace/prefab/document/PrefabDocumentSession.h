@@ -26,6 +26,10 @@ namespace Horo {
     class DurableFileSystem;
 }
 
+namespace Horo::Prefab {
+    struct PrefabHierarchyOverrides;
+}
+
 namespace Horo::Editor {
     class DocumentRecoveryService;
     class ProjectMutationCoordinator;
@@ -129,6 +133,15 @@ namespace Horo::Editor {
         /** @brief Applies one semantic transaction. @param fence Exact source admission. @param edit Source-owned edit.
          * @return Success or zero-mutation validation/history/stale error. */
         [[nodiscard]] Result<void> Execute(const PrefabDocumentFence &fence, const PrefabSourceEdit &edit);
+        /** @brief Apply one hierarchy edit from this document's stage to its concrete source.
+         * @param fence Current source identity and revision. @param edits Stage-local child operations.
+         * @param registry Current registry authority. @param dependencies Complete graph for the proposed hierarchy.
+         * @param cancellation Cooperative preparation token. @return One reversible source edit or no change.
+         */
+        [[nodiscard]] Result<void> ApplyStageHierarchy(const PrefabDocumentFence &fence, const Prefab::PrefabHierarchyOverrides &edits,
+                                                       const Assets::AssetRegistrySnapshot &registry,
+                                                       const Prefab::PrefabSourceResolverSnapshot &dependencies,
+                                                       const CancellationToken &cancellation = {});
         /** @brief Replace the immediate variant parent only after validating the complete new expansion.
          * @param fence Exact document owner and draft revision.
          * @param parent Proposed stable parent. Existing overrides must be resolved and reverted before changing assets.
@@ -257,6 +270,9 @@ namespace Horo::Editor {
                                                                             const Assets::AssetRegistrySnapshot &registry,
                                                                             const Prefab::PrefabSourceResolverSnapshot &dependencies,
                                                                             const CancellationToken &cancellation) const;
+        [[nodiscard]] Result<void> CommitResolvedDraft(Result<Prefab::PrefabDocument> draft, const Assets::AssetRegistrySnapshot &registry,
+                                                       const Prefab::PrefabSourceResolverSnapshot &dependencies,
+                                                       const CancellationToken &cancellation);
         [[nodiscard]] Result<void> CommitEdit(const Edit &edit);
 
         struct Delta final {

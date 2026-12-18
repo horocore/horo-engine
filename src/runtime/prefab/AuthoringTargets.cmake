@@ -28,6 +28,7 @@ add_library(HoroPrefabAuthoring STATIC
         runtime/prefab/PrefabDocumentCanonicalInput.cpp
         runtime/prefab/PrefabDocumentOverrideLayers.cpp
         runtime/prefab/PrefabDocument.cpp
+        runtime/prefab/PrefabHierarchyOverrides.cpp
         runtime/prefab/PrefabDocumentSerialization.cpp
         runtime/prefab/PrefabSceneIdentityRemap.cpp
         runtime/prefab/PrefabSourceResolver.cpp
