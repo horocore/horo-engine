@@ -2149,8 +2149,29 @@ provider text.
 
 ## Qualification And Implementation Status
 
-The following are required implementation tests, not test suites delivered by this
-documentation change:
+### Gameplay world reconstruction
+
+From a configured desktop test build, run
+`cmake -P <source>/tests/cmake/RunCrossModuleQualification.cmake`.
+The runner checks discovery before running CTest. Review the following cases
+in `cross-module-results.xml` for [#1447](https://github.com/horocore/horo-engine/issues/1447).
+
+| Boundary | Evidence |
+| --- | --- |
+| Canonical world | `HoroRuntimeSaveRestoreTransactionTests` reconstructs an authored parent, a player and a spawned child in both receipt orders. The graph and re-encoded bytes must match. A failed fixup, missing definition, stale scene, profile switch or cancellation must leave the previous bytes intact. |
+| Editor Play | `HoroEditorPlaySavePrefabTests` saves a native behavior referencing its cooked prefab child. After despawn, two loads of the same slot must resolve the child in fresh scenes, even after the live behavior changes between loads. |
+| Cooked content | `HoroRuntimeSavedSceneBootstrapTests` closes the original installation, republishes an approved replacement through two independent headless scene services and checks the logical scene ID, substitution diagnostic and canonical hash after each save. |
+| Compatibility | `HoroRuntimeSaveMigrationTests`, `HoroRuntimeSaveArchiveReaderTests` and `HoroSaveCliWorkflowTests` cover schema transitions, archive admission and stale or replaced slot data. |
+| Authority | `HoroRuntimeSaveSessionTests` checks the server checkpoint at capture and publication. `HoroSaveProfileProgressionTests` checks that an older world cannot rewind independent progression. |
+
+The headless fixture uses a mounted asset archive and an in-process scene service.
+The native Play fixture uses the actual game module and filesystem slots.
+Character and Physics continuation has separate paired adapter tests. The
+Physics-only Play path still rejects a populated Character owner.
+
+### Broader storage and lifecycle requirements
+
+The remaining qualification checklist covers the wider save system.
 
 - Authoring/recovery/workspace/account isolation, PIE namespace separation and
   headless exclusion of UI/client profile data.

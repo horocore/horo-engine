@@ -217,16 +217,23 @@ TEST_CASE("Capture preparation allocation failure preserves the published world 
     REQUIRE(fixture.barrier->Acknowledge(91).HasValue());
 }
 
+namespace {
+    SaveContentProjectPolicy RecapturePolicy(SaveContentProjectPolicy policy) {
+        policy.compatibility.saveSchemaVersions.direct = {SceneContentTest::V<SaveSchemaVersion>(2),
+                                                          SceneContentTest::V<SaveSchemaVersion>(2)};
+        const auto schema = SceneContentTest::V<ParticipantSchemaVersion>();
+        policy.compatibility.participants = {{SaveParticipantId::Parse("project.state").Value(), {{schema, schema}, {}}, true, {}}};
+        return policy;
+    }
+}  // namespace
+
 TEST_CASE("Declared current owner cannot disappear from a recaptured manifest and valid retry preserves the last good world",
           "[scene][save][content]") {
     WorldFixture original;
     auto captured = original.Capture();
     auto written = captured.ReSave(original.Header(), SceneContentTest::V<ArchiveFormatVersion>());
     REQUIRE(written.HasValue());
-    auto policy = original.source.policy;
-    policy.compatibility.saveSchemaVersions.direct = {SceneContentTest::V<SaveSchemaVersion>(2), SceneContentTest::V<SaveSchemaVersion>(2)};
-    const auto schema = SceneContentTest::V<ParticipantSchemaVersion>();
-    policy.compatibility.participants = {{SaveParticipantId::Parse("project.state").Value(), {{schema, schema}, {}}, true, {}}};
+    const auto policy = RecapturePolicy(original.source.policy);
     WorldFixture fixture{{}, {}, written.Value().Archive(), policy};
     const auto scene = fixture.service->ActiveScene()->RuntimeId();
     SECTION("required current owner absent from registry") {
@@ -279,10 +286,7 @@ TEST_CASE("Cooked baseline substitution preserves logical declaration and sealed
     const auto &logical = std::get<SaveAssetContentRequirement>(declarations.Value().front().content);
     CHECK(logical.asset == Assets::AssetId::FromBytes(fixture.source.descriptor.baseScene.Bytes()));
     CHECK(logical.envelopeDigest == fixture.source.descriptor.contentDigest);
-    auto policy = fixture.source.policy;
-    policy.compatibility.saveSchemaVersions.direct = {SceneContentTest::V<SaveSchemaVersion>(2), SceneContentTest::V<SaveSchemaVersion>(2)};
-    const auto schema = SceneContentTest::V<ParticipantSchemaVersion>();
-    policy.compatibility.participants = {{SaveParticipantId::Parse("project.state").Value(), {{schema, schema}, {}}, true, {}}};
+    const auto policy = RecapturePolicy(fixture.source.policy);
     auto proof =
         ReconciledSaveContent::Prepare(*fixture.source.installed, written.Value().Archive(), policy, fixture.source.cancellation.Token());
     REQUIRE(proof.HasValue());
@@ -293,4 +297,37 @@ TEST_CASE("Cooked baseline substitution preserves logical declaration and sealed
                                            &fixture.source.decoder);
     REQUIRE(next.HasValue());
     CHECK(fixture.source.decoder.observed == replacement);
+}
+
+TEST_CASE("Remounted cooked substitutions keep the canonical world across fresh headless publications",
+          "[scene][save][content][substitution][qualification]") {
+    const auto replacement = Assets::AssetId::FromBytes(SceneTest::Id<SaveBaseSceneId>(77).Bytes());
+    SceneContentTest::Fixture substituted{false, SceneContentTest::SceneType(), {7, 3}, replacement};
+    WorldFixture original{{}, {}, substituted.archive, substituted.policy, substituted.provider};
+    const auto format = SceneContentTest::V<ArchiveFormatVersion>();
+    const auto header = original.Header();
+    const auto policy = RecapturePolicy(original.source.policy);
+    const auto saved = original.Capture(12, SaveDegradedWorldPolicy::PreserveOpaque).ReSave(header, format);
+    REQUIRE(saved.HasValue());
+    auto archive = saved.Value().Archive();
+    original.service->Shutdown();
+    original.source.installed->Close();
+    for (const auto identity : {13, 14}) {
+        CAPTURE(identity);
+        WorldFixture restored{{}, {}, archive, policy, substituted.provider};
+        REQUIRE(restored.source.decoder.observed == replacement);
+        REQUIRE(restored.service->ActiveScene());
+        CHECK(restored.service->ActiveScene()->DefinitionId() == original.source.descriptor.definition);
+        const auto snapshot = restored.Capture(static_cast<std::uint8_t>(identity), SaveDegradedWorldPolicy::PreserveOpaque);
+        REQUIRE(snapshot.Diagnostics().size() == 1);
+        CHECK(snapshot.Diagnostics().front().replacement == replacement);
+        const auto next = snapshot.ReSave(restored.Header(), format);
+        REQUIRE(next.HasValue());
+        CHECK(next.Value().Summary().canonicalState == saved.Value().Summary().canonicalState);
+        archive = next.Value().Archive();
+        const auto read = SaveArchiveReader{}.Read(archive.bytes);
+        REQUIRE(read.HasValue());
+        CHECK(read.Value().Header().baseScene == header.baseScene);
+        CHECK(ValidateSaveSceneCanonicalArchive(read.Value()).HasValue());
+    }
 }
