@@ -1647,6 +1647,19 @@ def impact_git(monkeypatch, tmp_path):
     return git
 
 
+def test_impact_excludes_only_root_compiler_caches(impact_git, tmp_path):
+    shutil.copyfile(REPOSITORY_ROOT / ".gitignore", tmp_path / ".gitignore")
+    impact_git("add", ".gitignore")
+    impact_git("commit", "-qm", "base")
+    sources = [Path("src/.ccache/example.cpp"), Path("src/.sccache/example.cpp"), Path("src/new.cpp")]
+    for path in [Path(".ccache/0/0/stats"), Path(".sccache/a/b/object"), *sources]:
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.touch()
+    assert dev._impact_git_paths(None) == sorted(sources)
+    assert dev._impact_git_paths("HEAD") == sorted(sources)
+
+
 def test_impact_dirty_selects_local_inputs_without_sweeping_committed_changes(impact_git, tmp_path):
     git = impact_git
     src = tmp_path / "src"
