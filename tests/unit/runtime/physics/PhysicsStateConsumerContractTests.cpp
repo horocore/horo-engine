@@ -9,6 +9,7 @@
 #include "SaveCaptureSnapshotTestUtils.h"
 #include "internal/CharacterRestoreInput.h"
 #include "internal/CharacterSceneFixedAccess.h"
+#include "world/state/PhysicsWorldStateRestartAccess.h"
 
 #include <algorithm>
 #include <memory>
@@ -156,6 +157,24 @@ namespace Horo::Physics::StateTest {
             CHECK(resumed->ActiveControllerCount() == 1);
             CHECK(resumed->PublishedTick().completedTick == cut.expected.committedTick);
             VerifyResumedFrame(*resumed, restoredHandle, *fixture.world);
+        }
+
+        TEST_CASE("Character support identities must resolve to their own configured Physics handles", "[physics][save][character]") {
+            using Access = Detail::PhysicsWorldStateRestartAccess;
+            WorldFixture fixture;
+            const auto shape = fixture.shapes.front();
+            const auto body = fixture.bodies.front();
+            CHECK_FALSE(Access::MatchesSupport(*fixture.world, shape, body));
+            static_cast<void>(fixture.Configure());
+            CHECK(Access::MatchesSupport(*fixture.world, shape, body));
+            CHECK(Access::MatchesSupport(*fixture.world, shape, std::nullopt));
+            auto wrongShape = shape;
+            wrongShape.id = fixture.shapes.back().id;
+            CHECK_FALSE(Access::MatchesSupport(*fixture.world, wrongShape, body));
+            auto wrongBody = body;
+            wrongBody.id = fixture.bodies.back().id;
+            CHECK_FALSE(Access::MatchesSupport(*fixture.world, shape, wrongBody));
+            CHECK_FALSE(Access::MatchesSupport(*fixture.world, {}, std::nullopt));
         }
 
         TEST_CASE("Character Save and Network share bytes paired to one exact native Physics lease",

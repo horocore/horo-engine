@@ -2,6 +2,7 @@
 
 #include "../../internal/CharacterRestoreInput.h"
 #include "../../internal/CharacterSceneFixedAccess.h"
+#include "../../world/state/PhysicsWorldStateRestartAccess.h"
 #include "Horo/Physics/PhysicsWorld.h"
 #include "Horo/Runtime/Save/SaveErrors.h"
 #include "PhysicsStateSaveContract.h"
@@ -19,6 +20,40 @@ namespace Horo::Physics::Detail {
 
         SaveRecordId Record() {
             return SaveRecordId::Parse("81b078b5-393c-48af-a298-34a16a9ac542").Value();
+        }
+
+        bool MatchesSupport(const PhysicsWorld &world, const Character::Detail::CharacterRestoreTarget &target) noexcept {
+            if (!target.support)
+                return true;
+            const auto &resolved = target.support->resolution;
+            if (resolved.body.has_value() != (resolved.binding.body != 0))
+                return false;
+            std::optional<PhysicsStateBodyBinding> body;
+            if (resolved.body)
+                body = PhysicsStateBodyBinding{resolved.binding.body, *resolved.body};
+            return PhysicsWorldStateRestartAccess::MatchesSupport(world, {resolved.binding.shape, resolved.shape}, body);
+        }
+
+        /** @brief Pin the solver only for the current Scene and verify support IDs against its configured handle map. */
+        Result<PhysicsStateSnapshotLease> CaptureSolver(PhysicsWorld &physics, const RuntimeSaveCaptureProvenance &provenance,
+                                                        std::span<const Character::CharacterStateSource> sources) {
+            using Outcome = Result<PhysicsStateSnapshotLease>;
+            if (!provenance.capturedState.IsValid() || !provenance.epoch.IsValid() || !provenance.registryGeneration ||
+                !provenance.sceneRevision || !provenance.sceneIncarnation || sources.empty())
+                return Outcome::Failure(MakeError(SaveErrors::CaptureContextInvalid));
+            if (sources.size() > Character::CharacterStateLimits{}.controllers)
+                return Outcome::Failure(MakeError(SaveErrors::CaptureBudgetExceeded));
+            if (std::ranges::any_of(sources, [&](const auto &source) {
+                return source.controller.sceneGeneration != provenance.sceneIncarnation;
+            }))
+                return Outcome::Failure(MakeError(SaveErrors::CaptureContextInvalid));
+            auto snapshot = physics.CaptureState();
+            if (snapshot.HasError())
+                return snapshot;
+            for (const auto &source : sources)
+                if (source.shape && !PhysicsWorldStateRestartAccess::MatchesSupport(physics, *source.shape, source.body))
+                    return Outcome::Failure(MakeError(Character::CharacterErrors::HandleStale));
+            return snapshot;
         }
     }  // namespace
 
@@ -40,16 +75,7 @@ namespace Horo::Physics::Detail {
                                                                       const CharacterSaveProfile &profile,
                                                                       std::span<const Character::CharacterStateSource> sources) {
         using Outcome = Result<CharacterSaveCut>;
-        if (!provenance.capturedState.IsValid() || !provenance.epoch.IsValid() || !provenance.registryGeneration ||
-            !provenance.sceneRevision || !provenance.sceneIncarnation || sources.empty())
-            return Outcome::Failure(MakeError(SaveErrors::CaptureContextInvalid));
-        if (sources.size() > Character::CharacterStateLimits{}.controllers)
-            return Outcome::Failure(MakeError(SaveErrors::CaptureBudgetExceeded));
-        if (std::ranges::any_of(sources, [&](const auto &source) {
-            return source.controller.sceneGeneration != provenance.sceneIncarnation;
-        }))
-            return Outcome::Failure(MakeError(SaveErrors::CaptureContextInvalid));
-        auto snapshot = physics.CaptureState();
+        auto snapshot = CaptureSolver(physics, provenance, sources);
         if (snapshot.HasError())
             return Outcome::Failure(std::move(snapshot).ErrorValue());
         CharacterSaveCut cut{.provenance = provenance, .physics = std::move(snapshot).Value()};
@@ -90,6 +116,11 @@ namespace Horo::Physics::Detail {
             input.expected.determinismFingerprint != snapshot->Compatibility().build ||
             input.expected.physicsCheckpoint != ComputeSha256(snapshot->Bytes()))
             return Outcome::Failure(MakeError(Character::CharacterErrors::QuerySnapshotStale));
+        if (input.targets.size() > Character::CharacterStateLimits::MaximumControllers)
+            return Outcome::Failure(MakeError(Character::CharacterErrors::CapacityExceeded));
+        for (const auto &target : input.targets)
+            if (!MatchesSupport(physics, target))
+                return Outcome::Failure(MakeError(Character::CharacterErrors::HandleStale));
         return Character::Detail::CharacterSceneFixedAccess::PreparePortableRestore(std::move(candidate), physics, input);
     }
 
