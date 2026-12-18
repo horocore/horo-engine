@@ -236,13 +236,18 @@ namespace Horo::Render {
             std::uint32_t passes{};
             std::uint32_t usages{};
             std::uint32_t draws{};
+            std::uint32_t sortKeys{};
         };
 
         AppendBudget RequiredBudget(const VfxGpuAppendPlan &plan) noexcept {
             const AppendBudget compute = plan.dispatch ? AppendBudget{1, 4, 0} : AppendBudget{};
             if (plan.request.suppressDraw)
                 return compute;
-            return {compute.passes + 1, compute.usages + 2 + (plan.request.depth.IsValid() ? 1U : 0U), 1};
+            const auto &descriptor = plan.record.descriptor;
+            return {.passes = compute.passes + 1,
+                    .usages = compute.usages + 2 + (plan.request.depth.IsValid() ? 1U : 0U),
+                    .draws = 1,
+                    .sortKeys = descriptor.sortedTransparency ? descriptor.layout.capacity : 0U};
         }
 
         bool FitsBudget(const VfxGpuGraphRequest &request, const AppendBudget budget) noexcept {
@@ -404,6 +409,9 @@ namespace Horo::Render {
     VfxGpuGraphSchedulingOutcome RenderFrontend::AppendVfxGpuPlan(RenderGraphBuilder &builder, Detail::VfxGpuAppendPlan &plan,
                                                                   const std::uint64_t frame) {
         const auto budget = RequiredBudget(plan);
+        if (budget.sortKeys > plan.request.remainingSortKeys)
+            return VfxGpuGraphSchedulingOutcome::SortFailure(
+                {plan.record.descriptor.identity, budget.sortKeys, plan.request.remainingSortKeys});
         if (!FitsBudget(plan.request, budget))
             return VfxGpuGraphSchedulingOutcome::Failure(RenderGraphExecutionErrors::VfxDrawBudgetExceeded);
         const auto rollback = [&builder, passes = builder.passes_.size(), resources = builder.resources_.size(),
@@ -426,6 +434,7 @@ namespace Horo::Render {
         if (const auto *observation = PrepareObservation(*vfxGpuStorage_, plan))
             return VfxGpuGraphSchedulingOutcome::Failure(*observation);
         plan.schedule.drawCalls = budget.draws;
+        plan.schedule.sortKeys = budget.sortKeys;
         plan.schedule.usages = budget.usages;
         plan.schedule.dispatched = plan.dispatch;
         if (plan.record.acceptedPoint.IsValid())

@@ -1019,6 +1019,15 @@ variant or fails admission. Reducing the count preserves the sort requirement,
 even when the variant omits the flag. A separately cooked substitute declares
 its own capabilities.
 
+For each view, pass the remaining GPU key budget in
+`VfxGpuGraphRequest::remainingSortKeys`. Its default of zero admits additive
+and compute-only work. For a successful contribution, subtract
+`VfxGpuGraphSchedule::sortKeys` from the view budget. A sorted draw charges
+the reserved particle capacity, including inactive slots. An overrun returns
+`VfxSortBudgetExceeded` before graph mutation. `SortBudgetEvidence()` retains
+the scene, activation, emitter, buffer, requested keys and available keys.
+The host can retry that pending step with a valid budget or suppress the draw.
+
 ## Reproducible checks
 
 Run these commands from a configured Release build. The optional shader probes
