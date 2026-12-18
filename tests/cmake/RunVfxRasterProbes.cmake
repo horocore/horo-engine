@@ -8,7 +8,9 @@ set(shader "${CMAKE_CURRENT_LIST_DIR}/../../assets/shaders/runtime/vfx_instanced
 set(output "${CMAKE_CURRENT_BINARY_DIR}/vfx-raster")
 file(MAKE_DIRECTORY "${output}")
 execute_process(COMMAND "${CMAKE_COMMAND}" --build . --target HoroVfxRasterInputs COMMAND_ERROR_IS_FATAL ANY)
-execute_process(COMMAND "${CMAKE_CURRENT_BINARY_DIR}/bin/HoroVfxRasterInputs"
+find_program(raster_inputs NAMES HoroVfxRasterInputs PATHS "${CMAKE_CURRENT_BINARY_DIR}/bin"
+             "${CMAKE_CURRENT_BINARY_DIR}/tests" NO_DEFAULT_PATH REQUIRED)
+execute_process(COMMAND "${raster_inputs}"
                 OUTPUT_FILE "${output}/inputs.txt" COMMAND_ERROR_IS_FATAL ANY)
 function(compile_stage name stage entry define)
     execute_process(COMMAND "${glslang}" -D -V -S "${stage}" -e "${entry}" "-D${define}"

@@ -1136,24 +1136,28 @@ and ModernGL. Install the Python vulkan package and a Vulkan graphics ICD
 for the second path. The C++ fixture packs instances using the production renderer.
 The test compiles both stages of the instanced HLSL shader offline, draws to
 RGBA8, then compares every pixel against independent coverage and color
-expectations with a one-byte tolerance per channel. The five images cover
+expectations with a one-byte tolerance per channel. The ten images cover
 a tinted mesh quad, a depth-faded billboard selecting the third atlas cell,
 a fully discarded masked billboard, the Compact version of the same atlas
 billboard and a horizontal ribbon. The depth-faded blue billboard has
 alpha 128. Compact keeps the same blue cell at alpha 255.
+The additional checks cover the first cell at full opacity, the second
+cell at exactly the mask cutoff, the last cell at normalized age one,
+the third cell with reversed depth and zero opacity at equal depths.
+The last case checks that the original red channel survives before blending.
 
 Vulkan consumes the SPIR-V stages directly. OpenGL uses the GLSL translation
 of those same stages. Both use the same matrix, color, material, texture and
 vertex inputs. The Vulkan path copies the color attachment to host-coherent
 memory after the render pass. On Linux x86-64, Mesa llvmpipe 25.0.7 passed
-all five 32 × 32 Vulkan images with the Khronos validation layer enabled.
+all ten 32 × 32 Vulkan images with the Khronos validation layer enabled.
 This covers shader output before compositing. It does not measure native
 GPU timings or exercise platform swapchains.
 
 ### OpenGL draw timings
 
 On the same Linux machine, OpenGL llvmpipe with LLVM 19.1.7 and ModernGL 5.13
-passed all five image comparisons. The following median / p95 times are
+passed all ten image comparisons. The following median / p95 times are
 microseconds per 128 × 128 frame. Each frame clears, draws batches of 128
 instances on the same grid, then waits for completion. The measurement
 includes Python submission overhead and software rasterization. Each row

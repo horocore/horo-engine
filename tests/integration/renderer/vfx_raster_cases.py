@@ -11,7 +11,7 @@ ATLAS = bytes.fromhex("ff0000ff 00ff00ff 0000ffff ffffffff")
 
 
 def uses_atlas(index):
-    return index in (1, 3)
+    return index in (1, 3, 4, 5, 6, 7, 8)
 
 
 cases = pytest.mark.parametrize(
@@ -21,6 +21,11 @@ cases = pytest.mark.parametrize(
         pytest.param(1, False, 16, 16, (0, 0, 32, 128), id="billboard-flipbook-depth"),
         pytest.param(1, True, 0, 0, (0, 0, 0, 0), id="alpha-cutoff"),
         pytest.param(3, False, 16, 16, (0, 0, 32, 255), id="compact-billboard-preserves-alpha"),
+        pytest.param(4, False, 16, 16, (128, 0, 0, 255), id="first-cell-full-depth"),
+        pytest.param(5, True, 16, 16, (0, 64, 0, 191), id="second-cell-exact-cutoff"),
+        pytest.param(6, False, 16, 16, (128, 64, 32, 255), id="final-cell-at-end-of-life"),
+        pytest.param(7, False, 16, 16, (0, 0, 32, 128), id="reverse-depth-third-cell"),
+        pytest.param(8, False, 16, 16, (128, 0, 0, 0), id="coincident-depth-zero-opacity"),
         pytest.param(2, False, 24, 4, (128, 64, 32, 255), id="horizontal-ribbon"),
     ],
 )
