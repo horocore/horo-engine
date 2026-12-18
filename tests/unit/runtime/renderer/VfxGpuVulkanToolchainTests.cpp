@@ -36,15 +36,36 @@ namespace {
             const auto role = std::filesystem::path{request.executable}.filename().string();
             roles.push_back(role);
             CHECK(std::ranges::find(request.arguments, "--msl") == request.arguments.end());
-            if (role == "dxc")
-                Write(After(request, "-Fo"), Captured("compute.spv"));
-            else if (role == "spirv-cross") {
+            if (role == "dxc") {
+                const auto entry = After(request, "-E").string();
+                const auto capture = CaptureFor(entry);
+                REQUIRE_FALSE(capture.empty());
+                Write(After(request, "-Fo"), Captured(capture + ".spv"));
+            } else if (role == "spirv-cross") {
                 REQUIRE(std::ranges::find(request.arguments, "--reflect") != request.arguments.end());
-                REQUIRE(Read(request.arguments[0]) == Captured("compute.spv"));
-                Write(After(request, "--output"), Captured("compute.json"));
+                const auto code = Read(request.arguments[0]);
+                const auto capture = std::ranges::find_if(captures, [&](const auto &row) {
+                    return code == Captured(std::string{row.second} + ".spv");
+                });
+                REQUIRE(capture != captures.end());
+                Write(After(request, "--output"), Captured(std::string{capture->second} + ".json"));
             } else
                 REQUIRE(role == "spirv-val");
             return Result<ExternalProcessResult>::Success({ProcessTerminationReason::Exited, 0});
+        }
+
+    private:
+        static constexpr std::array<std::pair<std::string_view, std::string_view>, 5> captures{{{"SimulateParticles", "compute"},
+                                                                                                {"VfxGpuSortMain", "sort"},
+                                                                                                {"VfxGpuOrderedVSMain", "ordered"},
+                                                                                                {"VfxGpuVSMain", "direct"},
+                                                                                                {"VfxGpuPSMain", "particle"}}};
+
+        static std::string CaptureFor(std::string_view entry) {
+            for (const auto &[name, file] : captures)
+                if (entry == name)
+                    return std::string{file};
+            return {};
         }
     };
 }  // namespace
@@ -66,17 +87,35 @@ TEST_CASE("Vulkan VFX compiler uses two compiler identities and independent Cros
                                               .platformTriple = configuration.hostPlatform,
                                               .intermediateEnvironment = ShaderIntermediateEnvironment::Vulkan13SpirV16,
                                               .tools = {configuration.tools[0].identity, configuration.tools[1].identity}};
-    ShaderCompilationRequest request{.manifest = MakeVfxGpuShaderManifest(VfxGpuProgramRole::Simulation, target),
-                                     .source = Read(std::filesystem::path{HORO_PROJECT_SOURCE_DIR} /
-                                                    "assets/shaders/runtime/vfx_simulation.hlsl"),
-                                     .targets = {descriptor},
-                                     .reflection =
-                                         ShaderCompilerReflectionRequest{configuration.tools[2].identity,
-                                                                         VfxGpuShaderReflectionNames(VfxGpuProgramRole::Simulation)}};
-    const auto result = CompileShaderTargets(request, adapter.Value(), {});
-    INFO((result.HasError() ? result.ErrorValue().message : "Scripted routing accepted genuine capture bytes."));
-    REQUIRE(result.HasValue());
-    REQUIRE(result.Value().artifacts.size() == 1);
-    REQUIRE(result.Value().artifacts[0].reflection != nullptr);
-    CHECK((processes->roles == std::vector<std::string>{"dxc", "spirv-val", "spirv-cross"}));
+    const auto compile = [&](VfxGpuProgramRole role) {
+        CAPTURE(role);
+        const auto source = std::filesystem::path{HORO_PROJECT_SOURCE_DIR} / "assets" / VfxGpuShaderSource(role);
+        ShaderCompilationRequest request{.manifest = MakeVfxGpuShaderManifest(role, target),
+                                         .source = Read(source),
+                                         .targets = {descriptor},
+                                         .reflection = ShaderCompilerReflectionRequest{configuration.tools[2].identity,
+                                                                                       VfxGpuShaderReflectionNames(role)}};
+        processes->roles.clear();
+        const auto result = CompileShaderTargets(request, adapter.Value(), {});
+        INFO((result.HasError() ? result.ErrorValue().message : "Scripted routing accepted genuine capture bytes."));
+        REQUIRE(result.HasValue());
+        REQUIRE(result.Value().artifacts.size() == 1);
+        const auto &artifact = result.Value().artifacts.front();
+        REQUIRE(artifact.reflection);
+        const auto &r = artifact.reflection->reflection;
+        for (const auto tool : {"dxc", "spirv-val", "spirv-cross"})
+            CHECK(std::ranges::count(processes->roles, tool) == static_cast<std::ptrdiff_t>(request.manifest.entryPoints.size()));
+        return CookedVfxGpuProgram{request.manifest,
+                                   target,
+                                   artifact,
+                                   {r.backend, r.interfaceSchemaVersion, r.bindings, r.parameters, r.stageInterface, r.targetBindings,
+                                    r.sourceMap}};
+    };
+    using enum VfxGpuProgramRole;
+    CookedVfxGpuPrograms programs{compile(Simulation), compile(Draw)};
+    REQUIRE(ValidateCookedVfxGpuPrograms(programs, ShaderTargetBackend::Vulkan).HasValue());
+    programs.ordering = CookedVfxGpuOrdering{compile(Sort), compile(OrderedDraw)};
+    REQUIRE(ValidateCookedVfxGpuPrograms(programs, ShaderTargetBackend::Vulkan).HasValue());
+    programs.ordering->orderedDraw = programs.draw;
+    CHECK(ValidateCookedVfxGpuPrograms(programs, ShaderTargetBackend::Vulkan).HasError());
 }

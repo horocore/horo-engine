@@ -2,6 +2,7 @@
 #include "Horo/Runtime/Render/ShaderReflectionErrors.h"
 #include "VfxGpuVulkanReflection.h"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
@@ -130,13 +131,15 @@ namespace {
         return {bytes.begin(), bytes.end()};
     }
 
-    Result<NormalizedShaderReflection> NormalizeOrdering(VfxGpuProgramRole role, std::string json) {
+    Result<NormalizedShaderReflection> NormalizeOrdering(VfxGpuProgramRole role, std::string json, std::vector<std::uint8_t> module = {}) {
         const bool compute = role == VfxGpuProgramRole::Sort;
         const auto stage = compute ? ShaderStage::Compute : ShaderStage::Vertex;
         const auto manifest = MakeVfxGpuShaderManifest(role, Target());
         const auto &entry = manifest.entryPoints.front().name;
         const auto vertex = role == VfxGpuProgramRole::Draw ? "direct.spv" : "ordered.spv";
-        std::vector<ShaderArtifactStage> stages{{stage, entry, Read(compute ? "sort.spv" : vertex)}};
+        if (module.empty())
+            module = Read(compute ? "sort.spv" : vertex);
+        std::vector<ShaderArtifactStage> stages{{stage, entry, std::move(module)}};
         std::vector<SpirvReflectionStage> reflection{{stage, entry, std::move(json)}};
         if (!compute) {
             stages.push_back({ShaderStage::Fragment, "VfxGpuPSMain", Read("particle.spv")});
@@ -178,4 +181,28 @@ TEST_CASE("Vulkan direct particle draw accepts the camera cross product emitted 
     const auto direct = NormalizeOrdering(VfxGpuProgramRole::Draw, JsonCapture("direct.json"));
     REQUIRE(direct.HasValue());
     CHECK(direct.Value().bindings.size() == 2);
+}
+
+TEST_CASE("Vulkan sort rejects altered shared capacity and barrier semantics even with original Cross JSON",
+          "[renderer][vfx][vulkan][reflection]") {
+    // Change only a literal operand in a four-word OpConstant instruction.
+    for (const auto literal : {2048u, 264u}) {
+        CAPTURE(literal);
+        auto module = Read("sort.spv");
+        bool changed = false;
+        for (std::size_t offset = 5 * sizeof(std::uint32_t); offset + 16 <= module.size(); offset += 4) {
+            if (module[offset] != 43 || module[offset + 1] || module[offset + 2] != 4 || module[offset + 3])
+                continue;
+            const auto operand = module.begin() + static_cast<std::ptrdiff_t>(offset + 12);
+            const std::array<std::uint8_t, 4> expected{static_cast<std::uint8_t>(literal & 255), static_cast<std::uint8_t>(literal >> 8), 0,
+                                                       0};
+            if (std::equal(expected.begin(), expected.end(), operand)) {
+                *operand ^= 1;
+                changed = true;
+                break;
+            }
+        }
+        REQUIRE(changed);
+        CHECK(NormalizeOrdering(VfxGpuProgramRole::Sort, JsonCapture("sort.json"), std::move(module)).HasError());
+    }
 }
