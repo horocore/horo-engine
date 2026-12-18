@@ -1029,8 +1029,15 @@ variant or fails admission. Reducing the count preserves the sort requirement,
 even when the variant omits the flag. A separately cooked substitute declares
 its own capabilities.
 
-Pass the aggregate GPU key ceiling to `RenderFrontend::BeginFrame` as
-`VfxGpuSortBudget`. For example, the desktop baseline in
+Pass a `VfxSortBudget` to `RenderFrontend::BeginFrame` to constrain all
+views in a staged frame. The `cpuKeys` and optional `cpuNanoseconds` limits
+combine with the tighter per-view limits. The CPU key allowance is debited
+on success. CPU time spent sorting cannot be recovered on a later graph
+failure. A timed translucent schedule reports `sortNanoseconds`. Unmeasured
+and additive-only schedules leave it empty. Outside a staged frame the host
+continues to own aggregation across independent recipe builds.
+
+Set `VfxSortBudget::gpu` to the desired `VfxGpuSortBudget`. For example, the desktop baseline in
 [ADR 125](../adr/125-vfx-transparency-sorting-and-pass-placement.md) allows
 262,144 keys across **all** views. This ceiling is independent of the
 16-slot limit of a single direct draw. The frontend debits the frame only

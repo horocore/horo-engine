@@ -133,10 +133,11 @@ namespace Horo::Render {
     RenderFrameScope::RenderFrameScope(RenderFrameScope &&other) noexcept
         : owner_(std::exchange(other.owner_, nullptr)), backend_(std::exchange(other.backend_, nullptr)),
           frame_(std::exchange(other.frame_, {})), hostFrame_(std::exchange(other.hostFrame_, 0)),
-          executed_(std::exchange(other.executed_, false)), guiComposed_(std::exchange(other.guiComposed_, false)),
-          completionLease_(std::exchange(other.completionLease_, nullptr)), uiComposed_(std::exchange(other.uiComposed_, false)),
-          uiComposing_(std::exchange(other.uiComposing_, false)), parallelWork_(std::move(other.parallelWork_)),
-          parallelGraphWork_(std::move(other.parallelGraphWork_)), reconstructionHistories_(std::move(other.reconstructionHistories_)),
+          remainingSortBudget_(other.remainingSortBudget_), executed_(std::exchange(other.executed_, false)),
+          guiComposed_(std::exchange(other.guiComposed_, false)), completionLease_(std::exchange(other.completionLease_, nullptr)),
+          uiComposed_(std::exchange(other.uiComposed_, false)), uiComposing_(std::exchange(other.uiComposing_, false)),
+          parallelWork_(std::move(other.parallelWork_)), parallelGraphWork_(std::move(other.parallelGraphWork_)),
+          reconstructionHistories_(std::move(other.reconstructionHistories_)),
           reconstructionGraphTail_(std::exchange(other.reconstructionGraphTail_, {})),
           reconstructionHistoryCount_(std::exchange(other.reconstructionHistoryCount_, 0)) {
         if (owner_ != nullptr) {
@@ -152,6 +153,7 @@ namespace Horo::Render {
             backend_ = std::exchange(other.backend_, nullptr);
             frame_ = std::exchange(other.frame_, {});
             hostFrame_ = std::exchange(other.hostFrame_, 0);
+            remainingSortBudget_ = other.remainingSortBudget_;
             executed_ = std::exchange(other.executed_, false);
             guiComposed_ = std::exchange(other.guiComposed_, false);
             completionLease_ = std::exchange(other.completionLease_, nullptr);
@@ -255,8 +257,8 @@ namespace Horo::Render {
     }
 
     RenderFrameScope::RenderFrameScope(RenderFrontend &owner, IRenderBackend &backend, const FrameToken frame,
-                                       const std::uint64_t hostFrame) noexcept
-        : owner_(&owner), backend_(&backend), frame_(frame), hostFrame_(hostFrame) {
+                                       const std::uint64_t hostFrame, VfxSortBudget sortBudget) noexcept
+        : owner_(&owner), backend_(&backend), frame_(frame), hostFrame_(hostFrame), remainingSortBudget_(sortBudget) {
         owner.activeFrameScope_ = this;
     }
 
@@ -561,7 +563,7 @@ namespace Horo::Render {
     }
 
     /** @copydoc RenderFrontend::BeginFrame */
-    Result<RenderFrameScope> RenderFrontend::BeginFrame(const FrameDescriptor &descriptor, VfxGpuSortBudget gpuSortBudget) {
+    Result<RenderFrameScope> RenderFrontend::BeginFrame(const FrameDescriptor &descriptor, VfxSortBudget sortBudget) {
         if (auto admission = RequireOpenOwner(); admission.HasError())
             return Result<RenderFrameScope>::Failure(std::move(admission).ErrorValue());
         if (activeFrameScope_ != nullptr) {
@@ -591,8 +593,7 @@ namespace Horo::Render {
                     MakeFrontendError(FrontendErrors::InvalidFrameToken, "Renderer backend returned an invalid frame token."));
             }
             submissionAllocator_->BeginFrame();
-            remainingGpuSortBudget_ = gpuSortBudget;
-            return Result<RenderFrameScope>::Success(RenderFrameScope{*this, *backend_, frame, descriptor.frameNumber});
+            return Result<RenderFrameScope>::Success(RenderFrameScope{*this, *backend_, frame, descriptor.frameNumber, sortBudget});
         } catch (...) {  // NOSONAR(cpp:S2738)
             backend_->AbortActiveFrame();
             return Result<RenderFrameScope>::Failure(

@@ -186,9 +186,17 @@ namespace Horo::Render {
             return VfxGraphSchedulingOutcome::SortFailure(RenderGraphExecutionErrors::VfxSortBudgetExceeded, batch, evidence);
         }
 
+        /** @brief Combine a view's own limits with the remaining staged-frame allowance. */
+        VfxGraphRequest ConstrainSort(VfxGraphRequest view, const VfxSortBudget &remaining) {
+            view.maximumSortInstances = std::min(view.maximumSortInstances, remaining.cpuKeys);
+            if (remaining.cpuNanoseconds && (!view.sortBudgetNanoseconds || *remaining.cpuNanoseconds < *view.sortBudgetNanoseconds))
+                view.sortBudgetNanoseconds = remaining.cpuNanoseconds;
+            return view;
+        }
+
         /** @brief Admits all stage metadata before mutating the recipe graph. */
         VfxGraphSchedulingOutcome PrepareSchedule(const RenderWorldSnapshot &snapshot, const VfxGraphRequest &request,
-                                                  const std::shared_ptr<Detail::VfxSchedulingSlot> &slot) {
+                                                  const std::shared_ptr<Detail::VfxSchedulingSlot> &slot, VfxSortBudget &remaining) {
             using enum VfxGraphStage;
             if (const auto denied = FindAlphaOverflow(snapshot, request.maximumSortInstances))
                 return SortFailure(request, denied->batch, denied->keys);
@@ -208,8 +216,10 @@ namespace Horo::Render {
                     // Preserve source attribution before radix passes reorder the view-local references.
                     const auto batch = snapshot.Batches()[order.instances.back().batch].id;
                     schedule.sortedInstances = static_cast<std::uint32_t>(order.instances.size());
-                    if (!Detail::SortAlpha(order, snapshot, slot->scratch, deadline))
-                        return SortFailure(request, batch, schedule.sortedInstances, deadline.Elapsed());
+                    const bool sorted = Detail::SortAlpha(order, snapshot, slot->scratch, deadline);
+                    schedule.sortNanoseconds = deadline.ChargeElapsed(remaining.cpuNanoseconds);
+                    if (!sorted)
+                        return SortFailure(request, batch, schedule.sortedInstances, schedule.sortNanoseconds);
                 }
                 schedule.drawCalls += Detail::CountVfxDrawRuns(order);
                 const auto color = stage == GBuffer ? request.gBuffer : request.sceneColor;
@@ -358,7 +368,9 @@ namespace Horo::Render {
         });
         if (available == vfxScheduling_->slots.end())
             return VfxGraphSchedulingOutcome::Failure(RenderGraphExecutionErrors::VfxViewsRetained);
-        auto schedule = PrepareSchedule(snapshot, request, *available);
+        VfxSortBudget standalone;
+        auto &remaining = activeFrameScope_ ? activeFrameScope_->remainingSortBudget_ : standalone;
+        auto schedule = PrepareSchedule(snapshot, ConstrainSort(request, remaining), *available, remaining);
         if (schedule.HasError())
             return schedule;
         if (auto valid = ValidateVfxRecipe(builder, request, schedule.Value()); valid.HasError())
@@ -372,6 +384,7 @@ namespace Horo::Render {
         std::unique_ptr<RenderGraphBuilder, decltype(rollback)> transaction{&builder, rollback};
         if (auto appended = AppendVfxSchedule(builder, schedule.Value(), request); appended.HasError())
             return VfxGraphSchedulingOutcome::Failure(std::move(appended).ErrorValue());
+        remaining.cpuKeys -= schedule.Value().sortedInstances;
         static_cast<void>(transaction.release());
         return schedule;
     }

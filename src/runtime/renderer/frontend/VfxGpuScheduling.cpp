@@ -423,7 +423,7 @@ namespace Horo::Render {
     VfxGpuGraphSchedulingOutcome RenderFrontend::AppendVfxGpuPlan(RenderGraphBuilder &builder, Detail::VfxGpuAppendPlan &plan,
                                                                   const std::uint64_t frame) {
         const auto budget = RequiredBudget(plan);
-        if (auto rejection = SortRejection(plan, budget.sortKeys, remainingGpuSortBudget_, frame))
+        if (auto rejection = SortRejection(plan, budget.sortKeys, activeFrameScope_->remainingSortBudget_.gpu, frame))
             return std::move(*rejection);
         if (!FitsBudget(plan.request, budget))
             return VfxGpuGraphSchedulingOutcome::Failure(RenderGraphExecutionErrors::VfxDrawBudgetExceeded);
@@ -453,7 +453,7 @@ namespace Horo::Render {
         if (plan.record.acceptedPoint.IsValid())
             plan.schedule.requiredWaits[plan.schedule.requiredWaitCount++] = plan.record.acceptedPoint;
         Detail::CommitVfxGpuPlan(plan, builder.Owner(), frame);
-        remainingGpuSortBudget_.keys -= budget.sortKeys;
+        activeFrameScope_->remainingSortBudget_.gpu.keys -= budget.sortKeys;
         static_cast<void>(transaction.release());
         return VfxGpuGraphSchedulingOutcome::Success(std::move(plan.schedule));
     }

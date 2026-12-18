@@ -145,6 +145,13 @@ namespace Horo::Render {
         }
     };
 
+    /** @brief Host-selected limits shared by all particle views in a staged frame. */
+    struct VfxSortBudget final {
+        std::uint32_t cpuKeys{0xffffffffU};          /**< Per-view caps and reserved scratch still apply. */
+        std::optional<std::uint64_t> cpuNanoseconds; /**< Elapsed CPU work is charged even if the graph is rejected. */
+        VfxGpuSortBudget gpu;
+    };
+
     /**
      * @brief Move-only owner of one begun backend frame until presentation or abort.
      *
@@ -394,7 +401,8 @@ namespace Horo::Render {
         friend class RenderFrontend;
         friend class UiPaintProgram;
 
-        RenderFrameScope(RenderFrontend &owner, IRenderBackend &backend, FrameToken frame, std::uint64_t hostFrame) noexcept;
+        RenderFrameScope(RenderFrontend &owner, IRenderBackend &backend, FrameToken frame, std::uint64_t hostFrame,
+                         VfxSortBudget sortBudget) noexcept;
         /** @brief Common graph admission preserving one authoritative native completion lease. */
         [[nodiscard]] Result<void> ExecuteGraphInternal(const CompiledRenderGraphExecution &graph,
                                                         std::span<const RenderGraphPassWorkload> workloads, UiRenderSubmission *ui,
@@ -464,6 +472,7 @@ namespace Horo::Render {
         IRenderBackend *backend_{nullptr};
         FrameToken frame_{};
         std::uint64_t hostFrame_{};
+        VfxSortBudget remainingSortBudget_{};
         bool executed_{false};
         bool guiComposed_{false};
         IRenderGraphResourceLease *completionLease_{nullptr}; /**< Borrowed exact active frame lease; backend owns retirement. */
@@ -722,11 +731,11 @@ namespace Horo::Render {
         /**
          * @brief Begins one staged frame owned by a move-only recovery scope.
          * @param descriptor Host frame identity and output extent.
-         * @param gpuSortBudget Aggregate GPU sort allowance shared by every view of this frame.
+         * @param sortBudget Aggregate CPU and GPU sort allowance shared by every view of this frame.
          * @return Frame scope, the original typed backend failure, or a translated
          * backend exception. Destroying the frontend first safely invalidates the scope.
          */
-        [[nodiscard]] Result<RenderFrameScope> BeginFrame(const FrameDescriptor &descriptor, VfxGpuSortBudget gpuSortBudget = {});
+        [[nodiscard]] Result<RenderFrameScope> BeginFrame(const FrameDescriptor &descriptor, VfxSortBudget sortBudget = {});
 
         /** @brief Polls exact output readiness on the owner outside an active frame.
          * @param extent Current coalesced framebuffer size. @return Ready, pending value, or original typed failure.
@@ -1249,7 +1258,6 @@ namespace Horo::Render {
         RenderGraphInspectionFeed inspectionFeed_;
         std::uint64_t inspectionRevision_{};
         RenderFrameScope *activeFrameScope_{nullptr};
-        VfxGpuSortBudget remainingGpuSortBudget_{};
         IStaticMeshPassExecutor *staticMeshPassExecutor_{nullptr};
         std::vector<TargetRecord> targets_{{}};
         std::vector<BufferRecord> buffers_{{}};

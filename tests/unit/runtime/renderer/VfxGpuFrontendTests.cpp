@@ -150,7 +150,7 @@ namespace Horo::Render::ProtocolFake {
                 const auto keys = descriptor.layout.capacity;
                 const bool sorted = descriptor.sortedTransparency && !suppress;
                 auto frame = Value(frontend->BeginFrame({.frameNumber = ++frameNumber, .outputExtent = {16, 16}},
-                                                        {.keys = sorted ? keys : 0U, .requireIsolatedTiming = !sorted}));
+                                                        {.gpu = {.keys = sorted ? keys : 0U, .requireIsolatedTiming = !sorted}}));
                 auto builder = Value(RenderGraphBuilder::Create({.maxPasses = 4, .maxResources = 5, .maxUsages = 8, .maxDependencies = 8}));
                 auto request = ViewRequest(builder);
                 if (sorted) {
@@ -170,7 +170,8 @@ namespace Horo::Render::ProtocolFake {
             /** @brief Retry an unsubmitted step in a new frame without minting another logical step. */
             void CheckFrameBudget() {
                 const auto keys = receipt.Descriptor().layout.capacity;
-                auto frame = Value(frontend->BeginFrame({.frameNumber = ++frameNumber, .outputExtent = {16, 16}}, {.keys = 2 * keys}));
+                auto frame =
+                    Value(frontend->BeginFrame({.frameNumber = ++frameNumber, .outputExtent = {16, 16}}, {.gpu = {.keys = 2 * keys}}));
                 auto builder =
                     Value(RenderGraphBuilder::Create({.maxPasses = 8, .maxResources = 8, .maxUsages = 16, .maxDependencies = 16}));
                 auto request = ViewRequest(builder);
@@ -194,7 +195,7 @@ namespace Horo::Render::ProtocolFake {
             void CheckTimingRequirement() {
                 const auto keys = receipt.Descriptor().layout.capacity;
                 auto frame = Value(frontend->BeginFrame({.frameNumber = ++frameNumber, .outputExtent = {16, 16}},
-                                                        {.keys = keys, .requireIsolatedTiming = true}));
+                                                        {.gpu = {.keys = keys, .requireIsolatedTiming = true}}));
                 auto builder = Value(RenderGraphBuilder::Create({.maxPasses = 4, .maxResources = 5, .maxUsages = 8, .maxDependencies = 8}));
                 auto request = ViewRequest(builder);
                 request.remainingSortKeys = keys;

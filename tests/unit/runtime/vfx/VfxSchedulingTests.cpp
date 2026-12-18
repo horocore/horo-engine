@@ -222,6 +222,67 @@ TEST_CASE("Translucent sort budget rejects the whole view and permits an exact r
     CHECK(admitted.Value().drawCalls == 2);
 }
 
+TEST_CASE("A staged frame shares CPU sort limits across independent view graphs", "[vfx][graph][sort]") {
+    const std::array bindings{Binding(0, VfxParticlePass::Translucent), Binding(1)};
+    auto world = World(bindings);
+    for (const auto &binding : bindings)
+        Populate(*world, binding);
+    const auto snapshot = world->Extract(1, {}, 1).snapshot;
+    auto frontend = Frontend();
+    auto first = Builder();
+    auto second = Builder();
+    auto request = Request(*frontend, first);
+    auto other = Request(*frontend, second);
+    other.view = 2;
+    constexpr std::uint64_t ample = 1'000'000'000;
+    auto frame = frontend->BeginFrame({.frameNumber = 1, .outputExtent = {16, 16}}, {.cpuKeys = 2, .cpuNanoseconds = ample});
+    REQUIRE(frame.HasValue());
+    request.remainingDrawCalls = 1;
+    const auto rejectedDraw = frontend->ScheduleVfx(first, snapshot, request);
+    REQUIRE(rejectedDraw.FailureDescriptor() == &RenderGraphExecutionErrors::VfxDrawBudgetExceeded);
+    request.remainingDrawCalls = 2;
+    const auto accepted = frontend->ScheduleVfx(first, snapshot, request);
+    REQUIRE(accepted.HasValue());
+    REQUIRE(accepted.Value().sortNanoseconds);
+    CHECK(accepted.Value().sortedInstances == 2);
+    auto moved = std::move(frame).Value();
+    const auto rejected = frontend->ScheduleVfx(second, snapshot, other);
+    REQUIRE(rejected.FailureDescriptor() == &RenderGraphExecutionErrors::VfxSortBudgetExceeded);
+    const auto evidence = rejected.SortBudgetEvidence();
+    REQUIRE(evidence);
+    CHECK(evidence->view == other.view);
+    CHECK(evidence->maximumKeys == 0);
+    REQUIRE(evidence->deadlineNanoseconds);
+    CHECK(*evidence->deadlineNanoseconds <= ample - *accepted.Value().sortNanoseconds);
+    CHECK_FALSE(evidence->elapsedNanoseconds);
+}
+
+TEST_CASE("A zero frame deadline blocks alpha while additive draws stay unmetered", "[vfx][graph][sort]") {
+    const auto blend = GENERATE(VfxParticlePass::Translucent, VfxParticlePass::Additive);
+    const std::array bindings{Binding(0, blend)};
+    auto world = World(bindings);
+    Populate(*world, bindings.front());
+    const auto snapshot = world->Extract(1, {}, 1).snapshot;
+    auto frontend = Frontend();
+    auto builder = Builder();
+    auto request = Request(*frontend, builder);
+    request.sortBudgetNanoseconds = 1'000'000'000;
+    auto frame = frontend->BeginFrame({.frameNumber = 1, .outputExtent = {16, 16}}, {.cpuKeys = 2, .cpuNanoseconds = 0});
+    REQUIRE(frame.HasValue());
+    const auto outcome = frontend->ScheduleVfx(builder, snapshot, request);
+    if (blend == VfxParticlePass::Additive) {
+        REQUIRE(outcome.HasValue());
+        CHECK_FALSE(outcome.Value().sortNanoseconds);
+        return;
+    }
+    REQUIRE(outcome.FailureDescriptor() == &RenderGraphExecutionErrors::VfxSortBudgetExceeded);
+    const auto evidence = outcome.SortBudgetEvidence();
+    REQUIRE(evidence);
+    CHECK(evidence->limit == VfxSortLimit::CpuTime);
+    CHECK(evidence->deadlineNanoseconds == 0);
+    CHECK(evidence->elapsedNanoseconds.has_value());
+}
+
 TEST_CASE("Alpha admission rejects the first excess batch before computing depth keys", "[vfx][graph][sort]") {
     const std::array bindings{Binding(0, VfxParticlePass::Translucent), Binding(1), Binding(2, VfxParticlePass::Translucent),
                               Binding(3, VfxParticlePass::Translucent)};
