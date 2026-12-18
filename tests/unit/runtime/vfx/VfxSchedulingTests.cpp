@@ -2,6 +2,7 @@
 #include "VfxRenderTestSupport.h"
 #include "support/AllocationProbe.h"
 
+#include <algorithm>
 #include <catch2/generators/catch_generators.hpp>
 #include <utility>
 
@@ -263,4 +264,70 @@ TEST_CASE("One translucent key consumes the CPU deadline while additive particle
         CHECK(evidence->keys == 1);
         CHECK(evidence->elapsedNanoseconds.has_value());
     }
+}
+
+TEST_CASE("A compacted translucent emitter restores the particle tie order before sorting by depth", "[vfx][graph][sort]") {
+    const std::array bindings{Binding(0, VfxParticlePass::Translucent)};
+    auto world = World(bindings);
+    Populate(*world, bindings.front(), 4);
+    auto *particles = world->Particles(bindings.front().effect, bindings.front().emitter).Value();
+    REQUIRE(particles->Kill(particles->HandleAt(0).Value()).HasValue());
+    const auto snapshot = world->Extract(1, {}, 1).snapshot;
+    REQUIRE(snapshot.Instances().size() == 3);
+    REQUIRE(snapshot.Instances().front().particle == 4);
+    auto frontend = Frontend();
+    auto builder = Builder();
+    auto request = Request(*frontend, builder);
+    request.forward = {1, 0, 0};
+    const auto result = frontend->ScheduleVfx(builder, snapshot, request);
+    REQUIRE(result.HasValue());
+    const auto &refs = std::get<RenderGraphVfx>(result.Value().Workloads().front().workload).order->instances;
+    REQUIRE(refs.size() == 3);
+    for (std::size_t index = 0; index < refs.size(); ++index)
+        CHECK(snapshot.Instances()[refs[index].instance].particle == index + 2);
+}
+
+TEST_CASE("An isolated alpha batch reserves one draw per uniform block at each CPU sort ceiling", "[vfx][graph][sort]") {
+    const auto count = GENERATE(128U, 129U, 8192U, 16384U, 32768U);
+    const auto draws = static_cast<std::uint32_t>((count + MaximumVfxDrawInstances - 1) / MaximumVfxDrawInstances);
+    auto binding = Binding(0, VfxParticlePass::Translucent);
+    binding.particles.capacity = count;
+    constexpr auto storage = 64U * 1024U * 1024U;
+    auto world = World(std::array{binding}, {1, count, draws, 2, storage});
+    Populate(*world, binding, count);
+    auto particles = world->Particles(binding.effect, binding.emitter).Value()->View().Value();
+    for (std::uint32_t index = 0; index < count; ++index)
+        particles.positionZ[index] = -static_cast<float>(1 + ((index * 2654435761U) % count));
+    const auto extracted = world->Extract(1, {}, 1);
+    REQUIRE(extracted.report.status == VfxExtractionStatus::Complete);
+    CHECK(extracted.report.reservedDrawCalls == draws);
+    auto frontend = Frontend();
+    REQUIRE(frontend->PrepareVfxScheduling({count, 1, storage}).HasValue());
+    auto builder = Builder();
+    auto request = Request(*frontend, builder);
+    request.maximumInstances = count;
+    request.maximumSortInstances = count;
+    request.remainingDrawCalls = draws;
+    const auto result = frontend->ScheduleVfx(builder, extracted.snapshot, request);
+    REQUIRE(result.HasValue());
+    CHECK(result.Value().drawCalls == draws);
+    CHECK(result.Value().sortedInstances == count);
+    const auto &refs = std::get<RenderGraphVfx>(result.Value().Workloads().front().workload).order->instances;
+    REQUIRE(refs.size() == count);
+    CHECK(std::ranges::is_sorted(refs, {}, &VfxDrawReference::depthKey));
+}
+
+TEST_CASE("CPU extraction accounts for each extra uniform block in every material pass", "[vfx][graph][budget]") {
+    const auto pass = GENERATE(VfxParticlePass::Additive, VfxParticlePass::Opaque, VfxParticlePass::Masked);
+    constexpr auto count = static_cast<std::uint32_t>(MaximumVfxDrawInstances + 1);
+    const auto draws = pass == VfxParticlePass::Additive ? 2U : 6U;
+    auto binding = Binding(0, pass);
+    binding.particles.capacity = count;
+    const auto exact = GENERATE(false, true);
+    auto world = World(std::array{binding}, {2, count, exact ? draws : draws - 1, 2, 1'000'000});
+    Populate(*world, binding, count);
+    const auto extracted = world->Extract(1, {}, 1);
+    CHECK(extracted.report.status == (exact ? VfxExtractionStatus::Complete : VfxExtractionStatus::BudgetExceeded));
+    CHECK(extracted.report.reservedDrawCalls == (exact ? draws : 0));
+    CHECK(extracted.snapshot.Instances().size() == (exact ? count : 0));
 }

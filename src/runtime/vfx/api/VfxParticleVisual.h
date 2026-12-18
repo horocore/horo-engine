@@ -9,6 +9,18 @@
 #include <span>
 
 namespace Horo::Vfx::Detail {
+    /** @brief A single admitted batch cannot interleave with another material. Multiple alpha batches can split at every key. */
+    [[nodiscard]] inline std::uint32_t ReservedDraws(Render::VfxParticlePass blend, std::uint32_t count, std::uint32_t maximumBatches,
+                                                     bool shadowCaster = false) noexcept {
+        using enum Render::VfxParticlePass;
+        if (blend == Translucent && maximumBatches > 1)
+            return count;
+        constexpr auto capacity = static_cast<std::uint32_t>(Render::MaximumVfxDrawInstances);
+        const auto chunks = count / capacity + (count % capacity != 0);
+        const auto passes = (blend == Opaque || blend == Masked) ? 2U : 1U;
+        return chunks * (passes + static_cast<std::uint32_t>(shadowCaster));
+    }
+
     /** @brief The same material and strip restrictions apply before either owner reserves frame storage. */
     inline bool ValidVisual(const auto &recipe, Render::VfxPrimitiveTopology topology, bool translucent) noexcept {
         if (!recipe.atlasColumns || !recipe.atlasRows || recipe.atlasColumns > 256 || recipe.atlasRows > 256 ||

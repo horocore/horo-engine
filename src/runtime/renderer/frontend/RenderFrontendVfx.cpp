@@ -3,12 +3,12 @@
 #include "Horo/Runtime/Render/RenderGraphExecutionErrors.h"
 #include "Horo/Runtime/Render/VfxFrameUpload.h"
 #include "RenderGraphResourceLeasePool.h"
+#include "VfxAlphaSort.h"
 #include "VfxSchedulingStorage.h"
 
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <chrono>
 #include <cmath>
 #include <limits>
 #include <new>
@@ -43,97 +43,6 @@ namespace Horo::Render {
                 value = 0;
             const auto bits = std::bit_cast<std::uint32_t>(value);
             return ~((bits & 0x80000000U) ? ~bits : (bits ^ 0x80000000U));
-        }
-
-        /** @brief Least-significant words first, with scene identity common to the entire frame. */
-        using SortKey = std::array<std::uint32_t, 7>;
-
-        SortKey KeyWords(const VfxDrawReference &reference, const RenderWorldSnapshot &snapshot) noexcept {
-            const auto &id = snapshot.Batches()[reference.batch].id;
-            const auto particle = snapshot.Instances()[reference.instance].particle;
-            return {static_cast<std::uint32_t>(particle),
-                    static_cast<std::uint32_t>(particle >> 32),
-                    id.emitterGeneration,
-                    id.emitterSlot,
-                    id.effectGeneration,
-                    id.effectSlot,
-                    reference.depthKey};
-        }
-
-        /** @brief Constant digits leave every stable pass unchanged. Skip their scans and scratch copies. */
-        SortKey VaryingBits(const VfxDrawOrder &order, const RenderWorldSnapshot &snapshot) noexcept {
-            const auto first = KeyWords(order.instances.front(), snapshot);
-            SortKey varying{};
-            for (const auto &reference : order.instances) {
-                const auto key = KeyWords(reference, snapshot);
-                for (std::size_t i = 0; i < key.size(); ++i)
-                    varying[i] |= key[i] ^ first[i];
-            }
-            return varying;
-        }
-
-        /** @brief Starts before view key generation. Untimed views never sample the clock. */
-        class SortDeadline final {
-        public:
-            explicit SortDeadline(std::optional<std::uint64_t> budget) noexcept : budget_(budget) {
-                if (budget_)
-                    start_ = Clock::now();
-            }
-
-            [[nodiscard]] bool Expired() noexcept {
-                if (!budget_)
-                    return false;
-                const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start_);
-                elapsed_ = static_cast<std::uint64_t>(elapsed.count());
-                return elapsed_ >= *budget_;
-            }
-
-            [[nodiscard]] std::uint64_t Elapsed() const noexcept {
-                return elapsed_;
-            }
-
-        private:
-            using Clock = std::chrono::steady_clock;
-            Clock::time_point start_{};
-            std::optional<std::uint64_t> budget_;
-            std::uint64_t elapsed_{};
-        };
-
-        /** @brief Stable LSD radix sort over depth, batch identity, and stable particle identity; never touches simulation. */
-        bool SortAlpha(VfxDrawOrder &order, const RenderWorldSnapshot &snapshot, std::vector<VfxDrawReference> &scratch,
-                       SortDeadline &deadline) {
-            if (deadline.Expired())
-                return false;
-            if (order.instances.size() < 2)
-                return true;
-            const auto varying = VaryingBits(order, snapshot);
-            if (deadline.Expired())
-                return false;
-            scratch.resize(order.instances.size());
-            for (unsigned byte = 0; byte < varying.size() * 4; ++byte) {
-                const auto word = byte / 4;
-                const auto shift = 8 * (byte % 4);
-                if (((varying[word] >> shift) & 0xffU) == 0)
-                    continue;
-                const auto digit = [&](const VfxDrawReference &ref) {
-                    return static_cast<std::uint8_t>(KeyWords(ref, snapshot)[word] >> shift);
-                };
-                std::array<std::size_t, 256> offsets{};
-                for (const auto &reference : order.instances)
-                    ++offsets[digit(reference)];
-                std::size_t next{};
-                for (auto &offset : offsets) {
-                    const auto count = offset;
-                    offset = next;
-                    next += count;
-                }
-                for (const auto &reference : order.instances)
-                    scratch[offsets[digit(reference)]++] = reference;
-                order.instances.swap(scratch);
-                if (deadline.Expired())
-                    return false;
-            }
-            return true;
         }
 
         /** @brief Determines exact recipe membership from the cooked semantic class. */
@@ -246,12 +155,12 @@ namespace Horo::Render {
                                                                                      const RenderWorldSnapshot &snapshot,
                                                                                      const VfxGraphRequest &request,
                                                                                      Detail::VfxSchedulingSlot &slot,
-                                                                                     SortDeadline &deadline) {
+                                                                                     Detail::SortDeadline &deadline) {
             const auto keys = static_cast<std::uint32_t>(order.instances.size());
             const bool exceeded = keys > request.maximumSortInstances;
             const auto index = exceeded ? request.maximumSortInstances : keys - 1;
             const auto batch = snapshot.Batches()[order.instances[index].batch].id;
-            if (!exceeded && SortAlpha(order, snapshot, slot.scratch, deadline))
+            if (!exceeded && Detail::SortAlpha(order, snapshot, slot.scratch, deadline))
                 return std::nullopt;
             VfxSortBudgetEvidence evidence{.limit = exceeded ? VfxSortLimit::Instances : VfxSortLimit::CpuTime,
                                            .frame = request.frame,
@@ -275,7 +184,7 @@ namespace Horo::Render {
             for (std::size_t index = 0; index < stages.size(); ++index) {
                 const auto stage = stages[index];
                 auto &order = slot->orders[index];
-                SortDeadline deadline(stage == TranslucentForward ? request.sortBudgetNanoseconds : std::nullopt);
+                Detail::SortDeadline deadline(stage == TranslucentForward ? request.sortBudgetNanoseconds : std::nullopt);
                 if (!PrepareOrder(order, stage, snapshot, request))
                     return VfxGraphSchedulingOutcome::Failure(RenderGraphExecutionErrors::InvalidGraph,
                                                               "VFX canonical view depth is nonfinite; no partial batch can be submitted.");

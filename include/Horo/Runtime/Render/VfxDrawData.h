@@ -12,9 +12,6 @@
 #include <cstddef>
 
 namespace Horo::Render {
-    /** @brief Maximum instances in one material-uniform draw, subject to selected-device block-size admission. */
-    inline constexpr std::size_t MaximumVfxDrawInstances = 128;
-
     /** @brief Immutable camera evidence in the same render-origin coordinates as the particle snapshot.
      * @details Projection already contains the selected backend's clip-depth convention. The host captures
      * right/up from the actual view; the renderer never guesses an up axis or selects a backend.

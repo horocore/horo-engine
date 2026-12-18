@@ -1398,6 +1398,15 @@ keeps the old workspace intact. Scheduling never grows this storage or changes t
 selected backend. Saturation returns `VfxViewsRetained`; an unprepared or undersized
 workspace returns `VfxSchedulingCapacity`. The host decides whether and when to retry.
 
+CPU extraction reserves each 128-instance uniform block for every applicable
+pass. With a one-batch extraction limit, sorted particles always share a draw
+run. A 32,768-particle translucent batch therefore needs 256 draws. With
+multiple batches allowed, depth interleaving can still require one draw per
+particle. The frontend skips identity radix passes only for a single source
+batch whose particle IDs are already ordered. A swap removal can break that
+order, so the check runs on each frozen view. The sort tests cover the
+128/129 boundary, all three ADR-125 CPU key ceilings and compacted buffers.
+
 Each prepared slot holds six finite semantic index orders and one radix scratch
 array. Actual `RenderGraphVfx` payloads alias these orders and retain their exact
 source `RenderWorldSnapshot` separately. A slot is reusable only after every workload

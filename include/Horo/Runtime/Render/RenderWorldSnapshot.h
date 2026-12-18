@@ -8,6 +8,7 @@
 #include "Horo/Runtime/Render/VfxGpuFrameValues.h"
 
 #include <compare>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -19,6 +20,9 @@ namespace Horo::Vfx {
 }
 
 namespace Horo::Render {
+    /** @brief Maximum instances in one material-uniform draw, subject to selected-device block-size admission. */
+    inline constexpr std::size_t MaximumVfxDrawInstances = 128;
+
     /** @brief Cooked semantic blend class; contains no recipe or backend selection. */
     enum class VfxParticlePass : std::uint8_t {
         Opaque,
