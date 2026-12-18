@@ -998,6 +998,16 @@ large intersections. An absent capture or nonfinite texel preserves opacity.
 The caller owns the capture for the duration of preparation. No GPU readback
 is initiated. A host without depth capture uses the ordinary opacity path.
 
+The OpenGL material smoke test checks this fade at the framebuffer.
+A translucent blue billboard with alpha 128/255 covers a red surface.
+The test supplies a flat depth capture through that surface and sets the
+fade range to twice the projected gap. Standard and Large must blend blue
+at 64/255. Compact and Standard without a capture must retain 128/255.
+The same pixels also check additive green and preserved depth. All four
+cases passed on Linux using Mesa llvmpipe 25.0.7 with an OpenGL 4.5 context.
+The depth input is synthetic. The test reads the resulting pixels from
+the rendered target and does not measure hardware throughput.
+
 ## Direct GPU draw sorting
 
 The revision 2 GPU shader supports one bounded translucent emitter per draw.
