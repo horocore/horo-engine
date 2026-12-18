@@ -7,18 +7,24 @@ namespace Horo::Physics::StateTest {
             auto target = Take(receiver.host.PendingStateTarget(receiver.view.RuntimeId()));
             const auto &content = receiver.content;
             const auto bytes = cut.physics->Bytes();
+            const auto prepare = [&](const Detail::CharacterSceneContinuation &record) {
+                auto input = Take(target.DecodeJoinedInput(bytes, bytes.size(), SceneStoragePolicy().maximumRetainedBytes));
+                return target.PrepareJoinedRestore(std::move(input), record, receiver.identities, SceneStoragePolicy(),
+                                                   content->Fingerprint(), content, {});
+            };
             auto mismatched = cut.expected;
             mismatched.physicsCheckpoint.bytes.front() ^= 1;
-            Test::RequireError(target.PrepareJoinedRestore(bytes, bytes.size(), {cut.bytes, mismatched}, receiver.identities,
-                                                           SceneStoragePolicy(), content->Fingerprint(), content, {}),
-                               PhysicsErrors::ProfileUnsupported);
+            Test::RequireError(prepare({cut.bytes, mismatched}), PhysicsErrors::ProfileUnsupported);
+            mismatched = cut.expected;
+            ++mismatched.committedTick;
+            Test::RequireError(prepare({cut.bytes, mismatched}), PhysicsErrors::ProfileUnsupported);
+            mismatched = cut.expected;
+            mismatched.determinismFingerprint.bytes.front() ^= 1;
+            Test::RequireError(prepare({cut.bytes, mismatched}), PhysicsErrors::ProfileUnsupported);
             Check(receiver.candidate->ValidatePublication());
             auto broken = cut.bytes;
             broken.back() ^= std::byte{1};
-            REQUIRE(target
-                        .PrepareJoinedRestore(bytes, bytes.size(), {broken, cut.expected}, receiver.identities, SceneStoragePolicy(),
-                                              content->Fingerprint(), content, {})
-                        .HasError());
+            REQUIRE(prepare({broken, cut.expected}).HasError());
             REQUIRE(receiver.candidate->ValidatePublication().HasError());
             CHECK_FALSE(receiver.host.HasPublishedScene());
         }
@@ -30,7 +36,9 @@ namespace Horo::Physics::StateTest {
             const auto bytes = cut.physics->Bytes();
             Test::RequireError(target.DecodeInput(bytes, bytes.size(), SceneStoragePolicy().maximumRetainedBytes),
                                PhysicsErrors::OperationUnsupported);
-            const auto restored = Take(target.PrepareJoinedRestore(bytes, bytes.size(), {cut.bytes, cut.expected}, receiver.identities,
+            auto input = Take(target.DecodeJoinedInput(bytes, bytes.size(), SceneStoragePolicy().maximumRetainedBytes));
+            Check(content->ValidateMaterials(input->Construction()));
+            const auto restored = Take(target.PrepareJoinedRestore(std::move(input), {cut.bytes, cut.expected}, receiver.identities,
                                                                    SceneStoragePolicy(), content->Fingerprint(), content, {}));
             Check(restored->ValidateAndArm());
             receiver.Publish();

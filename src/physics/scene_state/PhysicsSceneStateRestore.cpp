@@ -144,28 +144,37 @@ namespace Horo::Physics::Detail {
         return StageRestore(std::move(input), identities, policy, content, std::move(contentLease), cancellation, nullptr);
     }
 
-    /** @copydoc PhysicsSceneStateTarget::PrepareJoinedRestore */
-    Result<std::shared_ptr<PreparedPhysicsSceneRestore>> PhysicsSceneStateTarget::PrepareJoinedRestore(
-        std::span<const std::byte> solver, std::size_t maximumWireBytes, const CharacterSceneContinuation &controllers,
-        const Runtime::PersistentEntityIdentityMap &identities, SceneStateStoragePolicy policy, const Sha256Digest &content,
-        std::shared_ptr<const void> contentLease, const CancellationToken &cancellation) const {
-        using Outcome = Result<std::shared_ptr<PreparedPhysicsSceneRestore>>;
+    /** @copydoc PhysicsSceneStateTarget::DecodeJoinedInput */
+    Result<std::unique_ptr<StateDetail::RestartInput>> PhysicsSceneStateTarget::DecodeJoinedInput(std::span<const std::byte> solver,
+                                                                                                  std::size_t maximumWireBytes,
+                                                                                                  std::size_t maximumRetainedBytes) const {
+        using Outcome = Result<std::unique_ptr<StateDetail::RestartInput>>;
         auto state = JoinedOwner(false);
         if (state.HasError())
             return Outcome::Failure(state.ErrorValue());
+        if (state.Value()->world->PublishedTick().completedTick)
+            return Outcome::Failure(MakeError(PhysicsErrors::InvalidState));
+        return PhysicsWorldStateRestartAccess::DecodeRestartInput(*state.Value()->world, solver, maximumWireBytes, maximumRetainedBytes);
+    }
+
+    /** @copydoc PhysicsSceneStateTarget::PrepareJoinedRestore */
+    Result<std::shared_ptr<PreparedPhysicsSceneRestore>> PhysicsSceneStateTarget::PrepareJoinedRestore(
+        std::unique_ptr<StateDetail::RestartInput> input, const CharacterSceneContinuation &controllers,
+        const Runtime::PersistentEntityIdentityMap &identities, SceneStateStoragePolicy policy, const Sha256Digest &content,
+        std::shared_ptr<const void> contentLease, const CancellationToken &cancellation) const {
+        using Outcome = Result<std::shared_ptr<PreparedPhysicsSceneRestore>>;
         if (cancellation.IsCancellationRequested())
             return Outcome::Failure(MakeError(PhysicsErrors::StateCancelled));
-        if (candidate_->character_->PublishedTick().completedTick || state.Value()->world->PublishedTick().completedTick)
-            return Outcome::Failure(MakeError(PhysicsErrors::InvalidState));
-        if (solver.size() > maximumWireBytes || controllers.bytes.size() > Character::CharacterStateLimits{}.bytes)
+        if (!input || controllers.bytes.empty())
+            return Outcome::Failure(MakeError(PhysicsErrors::DescriptorInvalid));
+        if (controllers.bytes.size() > Character::CharacterStateLimits{}.bytes)
             return Outcome::Failure(MakeError(PhysicsErrors::CapacityExceeded));
-        if (controllers.expected.physicsCheckpoint != ComputeSha256(solver))
+        const auto &saved = controllers.expected;
+        const auto &solver = input->Envelope();
+        if (saved.committedTick != solver.world.completedTick || saved.determinismFingerprint != solver.compatibility.build ||
+            saved.physicsCheckpoint != ComputeSha256(input->Bytes()))
             return Outcome::Failure(MakeError(PhysicsErrors::ProfileUnsupported));
-        auto input = PhysicsWorldStateRestartAccess::DecodeRestartInput(*state.Value()->world, solver, maximumWireBytes,
-                                                                        policy.maximumRetainedBytes);
-        if (input.HasError())
-            return Outcome::Failure(input.ErrorValue());
-        return StageRestore(std::move(input).Value(), identities, policy, content, std::move(contentLease), cancellation, &controllers);
+        return StageRestore(std::move(input), identities, policy, content, std::move(contentLease), cancellation, &controllers);
     }
 
     /** @copydoc PhysicsSceneStateTarget::StageRestore */
@@ -177,6 +186,8 @@ namespace Horo::Physics::Detail {
         auto state = controllers ? JoinedOwner(false) : CoveredOwner(false);
         if (state.HasError())
             return Outcome::Failure(state.ErrorValue());
+        if (controllers && state.Value()->world->PublishedTick().completedTick)
+            return Outcome::Failure(MakeError(PhysicsErrors::InvalidState));
         if (!controllers) {
             if (auto pending = PreflightPendingContinuation(); pending.HasError())
                 return Outcome::Failure(pending.ErrorValue());

@@ -48,6 +48,11 @@ namespace Horo::Physics::Detail {
                                                                                           SceneStateStoragePolicy,
                                                                                           const Sha256Digest &authenticatedContent,
                                                                                           std::shared_ptr<const void> contentLease) const;
+        /** @brief Decode the solver record for a pending scene with authored controllers, before any native change. */
+        [[nodiscard]] Result<std::unique_ptr<StateDetail::RestartInput>> DecodeJoinedInput(std::span<const std::byte>,
+                                                                                           std::size_t maximumWireBytes,
+                                                                                           std::size_t maximumRetainedBytes) const;
+
         /** @brief Reserve a paired capture for a populated authored controller roster. Physics-only capture stays unavailable. */
         [[nodiscard]] Result<std::shared_ptr<PreparedPhysicsSceneCapture>> PrepareJoinedCapture(
             const Runtime::PersistentEntityIdentityMap &, SceneStateStoragePolicy, const Sha256Digest &authenticatedContent,
@@ -58,9 +63,9 @@ namespace Horo::Physics::Detail {
 
         /** @brief Restore both private owners from an authenticated paired checkpoint or reject the pending Scene. */
         [[nodiscard]] Result<std::shared_ptr<PreparedPhysicsSceneRestore>> PrepareJoinedRestore(
-            std::span<const std::byte> solver, std::size_t maximumWireBytes, const CharacterSceneContinuation &,
-            const Runtime::PersistentEntityIdentityMap &, SceneStateStoragePolicy, const Sha256Digest &authenticatedContent,
-            std::shared_ptr<const void> contentLease, const CancellationToken &) const;
+            std::unique_ptr<StateDetail::RestartInput>, const CharacterSceneContinuation &, const Runtime::PersistentEntityIdentityMap &,
+            SceneStateStoragePolicy, const Sha256Digest &authenticatedContent, std::shared_ptr<const void> contentLease,
+            const CancellationToken &) const;
 
     private:
         PhysicsSceneStateTarget(PhysicsSceneActivationCandidate &, std::shared_ptr<PhysicsStructuralState>, bool published) noexcept;
