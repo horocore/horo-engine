@@ -1542,7 +1542,8 @@ target_compile_features(HoroDestructionRuntimeTests PRIVATE cxx_std_20)
 target_link_libraries(HoroDestructionRuntimeTests PRIVATE HoroEngine::DestructionRuntime)
 horo_register_catch_test(HoroDestructionRuntimeTests LABELS "unit;destruction;headless")
 
-add_executable(HoroDestructionApplicationTests unit/application/destruction/DestructionEventDispatcherTests.cpp)
+add_executable(HoroDestructionApplicationTests unit/application/destruction/DestructionEventDispatcherTests.cpp
+        unit/application/destruction/DestructionScenePublicationTests.cpp)
 target_compile_features(HoroDestructionApplicationTests PRIVATE cxx_std_20)
 target_link_libraries(HoroDestructionApplicationTests PRIVATE HoroEngine::DestructionApplication)
 horo_register_catch_test(HoroDestructionApplicationTests LABELS "unit;destruction;headless")

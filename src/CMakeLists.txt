@@ -1566,10 +1566,12 @@ add_library(HoroEngine::DestructionSaveIntegration ALIAS HoroDestructionSaveInte
 target_compile_features(HoroDestructionSaveIntegration PUBLIC cxx_std_20)
 target_link_libraries(HoroDestructionSaveIntegration PUBLIC HoroEngine::DestructionRuntime HoroEngine::Runtime)
 
-add_library(HoroDestructionApplication STATIC application/destruction/DestructionEventDispatcher.cpp)
+add_library(HoroDestructionApplication STATIC application/destruction/DestructionEventDispatcher.cpp
+        application/destruction/DestructionScenePublication.cpp)
 add_library(HoroEngine::DestructionApplication ALIAS HoroDestructionApplication)
 target_compile_features(HoroDestructionApplication PUBLIC cxx_std_20)
-target_link_libraries(HoroDestructionApplication PUBLIC HoroEngine::DestructionRuntime)
+target_link_libraries(HoroDestructionApplication PUBLIC HoroEngine::DestructionRuntime
+        HoroEngine::RuntimeSceneCore HoroEngine::WorldPartitionModel)
 
 add_library(HoroDestructionReplication STATIC
         runtime/destruction/network/DestructionReplicationDescriptor.cpp

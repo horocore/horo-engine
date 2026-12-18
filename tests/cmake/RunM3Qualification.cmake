@@ -32,6 +32,7 @@ set(suites
     HoroNavigationDataQualificationTests HoroNavigationBakeServiceTests HoroNavigationRuntimeQualificationTests # NAV-002/003/004
     HoroAIFoundationQualificationTests                                # GAI-001
     HoroGameplayAiTests HoroPrefabAIGroupTests HoroSaveProfileProgressionTests
+    HoroDestructionApiTests HoroDestructionReplicationTests
     HoroDestructionRuntimeTests HoroDestructionSaveTests HoroDestructionApplicationTests # DFR-003/006
     HoroRuntimeSaveCloudRevisionMetadataTests HoroPlatformRequestTests # SAV-006, PLS-005
     HoroRuntimeSaveSessionTests HoroRuntimeSaveRestoreTransactionTests HoroSceneRuntimeSaveHandoffTests # SAV-004

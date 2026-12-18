@@ -676,3 +676,19 @@ target and remapped active set. A rejected candidate changes no live state.
 
 The Scene aggregate owns the subsequent activation gate. Successful decoding
 alone grants no authority to replace live bodies or hide the intact mesh.
+
+### Scene publication of prepared chunk owners
+
+`PrepareDestructionScenePublication` composes the owner receipts for a streamed
+destructible into one `SceneStructuralCandidate`. The host supplies the exact
+authored cell fence, content, authority, generation, revision and retry identity.
+Each receipt must check its live authority at final validation. Scene calls
+validation and publication at the same drained safe point. A rejected candidate
+drops its private leases without changing the prior representations.
+
+Physics is mandatory. A rendered profile also requires Render. Retirement
+requires the persistent owner to confirm its durable handoff before any live
+representation leaves the Scene. The semantic switch follows the prepared body
+and visibility transfers. Notifications happen after aggregate publication.
+The host supplies the concrete receipts and remains responsible for deferred
+resource destruction and ensuring that old readers retain their leases.

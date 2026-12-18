@@ -1280,6 +1280,7 @@ horo_configure_target_header_boundary(HoroDestructionSaveIntegration PUBLIC_HEAD
     Horo/Destruction/DestructionRestore.h
     Horo/Destruction/DestructionSaveCapture.h)
 horo_configure_target_header_boundary(HoroDestructionApplication PUBLIC_HEADERS
+    Horo/Destruction/DestructionScenePublication.h
     Horo/Destruction/DestructionEventDispatcher.h
 )
 horo_configure_target_header_boundary(HoroDestructionReplication PUBLIC_HEADERS
