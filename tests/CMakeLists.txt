@@ -1240,6 +1240,7 @@ horo_register_catch_test(HoroAISightTests LABELS "unit;ai;sight;headless")
 
 add_executable(HoroAINavigationTests
     unit/runtime/ai/EnvironmentQueryNavigationTests.cpp
+    unit/runtime/ai/AINavigationRestoreTests.cpp
     unit/runtime/ai/AINavigationMovementTaskTests.cpp
     ${PROJECT_SOURCE_DIR}/examples/gameplay-ai/host/GuardCover.cpp)
 target_compile_features(HoroAINavigationTests PRIVATE cxx_std_20)

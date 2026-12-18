@@ -4,6 +4,7 @@
 #include "Horo/AI/AIErrors.h"
 #include "Horo/AI/EnvironmentQueryExecution.h"
 #include "Horo/Navigation/NavigationErrors.h"
+#include "NavigationCoordinates.h"
 
 #include <algorithm>
 #include <array>
@@ -18,25 +19,6 @@ namespace Horo::AI {
             return left.snapshot == right.snapshot && left.world == right.world && left.topology == right.topology &&
                    left.obstacleRevision == right.obstacleRevision && left.filterRevision == right.filterRevision &&
                    left.profileRevision == right.profileRevision && left.originRevision == right.originRevision;
-        }
-
-        /** @brief Rounds an exact provider-local point to millimeters before adding the integer global origin. */
-        [[nodiscard]] std::optional<Math::WorldCoordinate64> SurfacePoint(std::array<std::int64_t, 3> origin,
-                                                                          const Math::Vec3 local) noexcept {
-            const std::array axes{local.x, local.y, local.z};
-            constexpr auto Minimum = std::numeric_limits<std::int64_t>::min();
-            constexpr auto Maximum = std::numeric_limits<std::int64_t>::max();
-            constexpr double Lower = static_cast<double>(Minimum);
-            for (std::size_t axis = 0; axis < axes.size(); ++axis) {
-                const auto millimeters = std::round(static_cast<double>(axes[axis]) * 1000.0);
-                if (!std::isfinite(millimeters) || millimeters < Lower || millimeters >= -Lower)
-                    return std::nullopt;
-                const auto offset = static_cast<std::int64_t>(millimeters);
-                if ((offset > 0 && origin[axis] > Maximum - offset) || (offset < 0 && origin[axis] < Minimum - offset))
-                    return std::nullopt;
-                origin[axis] += offset;
-            }
-            return Math::WorldCoordinate64::FromMillimeters(origin[0], origin[1], origin[2]);
         }
 
         /** @brief Translates complete path evidence without promoting a partial search to no-path. */
@@ -64,22 +46,6 @@ namespace Horo::AI {
                     return Sample::Failure(MakeError(AIErrors::EnvironmentQueryContextInvalid));
             }
             return Sample::Success(sample);
-        }
-
-        /** @brief Subtracts the exact frame origin before narrowing and refuses points that lose millimeter identity. */
-        Result<Math::Vec3> NavigationPoint(const Math::WorldCoordinate64 &point, const Math::WorldCoordinate64 &origin) {
-            const auto axes = point.Millimeters();
-            const auto base = origin.Millimeters();
-            const auto meters = [&](const std::size_t axis) {
-                const auto high = static_cast<std::uint64_t>(std::max(axes[axis], base[axis]));
-                const auto low = static_cast<std::uint64_t>(std::min(axes[axis], base[axis]));
-                const auto magnitude = static_cast<float>(static_cast<double>(high - low) / 1000.0);
-                return axes[axis] < base[axis] ? -magnitude : magnitude;
-            };
-            const Math::Vec3 local{meters(0), meters(1), meters(2)};
-            if (SurfacePoint(base, local) != point)
-                return Result<Math::Vec3>::Failure(MakeError(Math::WorldCoordinateErrors::CoordinateOutOfRange));
-            return Result<Math::Vec3>::Success(local);
         }
 
         /** @brief Bounded sampling bound to one live cooked Navigation publication and exact Scene querier. */
@@ -135,7 +101,7 @@ namespace Horo::AI {
                 const auto tick = current->publication.tick;
                 if (tick >= deadline_)
                     return Result<bool>::Success(false);
-                const auto destination = NavigationPoint(*point, origin_);
+                const auto destination = Detail::NavigationPoint(*point, origin_);
                 if (destination.HasError())
                     return Result<bool>::Failure(destination.ErrorValue());
                 const auto deadline = tick + std::min(deadlineTicks_, deadline_ - tick);
@@ -245,7 +211,7 @@ namespace Horo::AI {
         QueryGenerationResult result{.provenance = output.provenance};
         const auto origin = surface.origin.Millimeters();
         for (const auto &hit : samples) {
-            if (const auto point = SurfacePoint(origin, hit.position))
+            if (const auto point = Detail::SurfacePoint(origin, hit.position))
                 output.items[result.itemCount++] = *point;
             else
                 ++result.invalidCoordinateCount;
@@ -292,7 +258,7 @@ namespace Horo::AI {
         surface.caller_ = access->caller;
         surface.capabilityRevision_ = capabilities.revision;
         surface.origin_ = access->origin;
-        const auto local = NavigationPoint(center, surface.origin_);
+        const auto local = Detail::NavigationPoint(center, surface.origin_);
         if (local.HasError())
             return Bound::Failure(local.ErrorValue());
         surface.request_ = {publication.source.world, publication.source.topology, local.Value(), radius, {kind, quality, limits}};
@@ -526,7 +492,7 @@ namespace Horo::AI {
         if (access->deadlineTicks == 0 || !access->filter.IsValid() || !access->publication.activation.IsValid())
             return Admission::Failure(MakeError(Navigation::NavigationErrors::CapabilityDescriptorInvalid));
 
-        const auto local = NavigationPoint(*start, access->origin);
+        const auto local = Detail::NavigationPoint(*start, access->origin);
         if (local.HasError())
             return Admission::Failure(local.ErrorValue());
         auto source =
@@ -543,8 +509,8 @@ namespace Horo::AI {
                                                                const CancellationToken &cancellation) {
         if (cancellation.IsCancellationRequested())
             return Result<QueryTestSample>::Failure(MakeError(Navigation::NavigationErrors::QueryCancelled));
-        const auto localStart = NavigationPoint(start, {});
-        const auto localDestination = NavigationPoint(destination, {});
+        const auto localStart = Detail::NavigationPoint(start, {});
+        const auto localDestination = Detail::NavigationPoint(destination, {});
         if (localStart.HasError() || localDestination.HasError())
             return Result<QueryTestSample>::Failure(localStart.HasError() ? localStart.ErrorValue() : localDestination.ErrorValue());
         request.start = localStart.Value();

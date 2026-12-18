@@ -1364,6 +1364,7 @@ target_link_libraries(HoroAISightIntegration PUBLIC HoroEngine::AISceneIntegrati
 add_library(HoroAINavigationIntegration STATIC
     runtime/ai/integration/EnvironmentQueryNavigation.cpp
     runtime/ai/integration/AINavigationIntentDispatch.cpp
+    runtime/ai/integration/AINavigationRestore.cpp
     runtime/ai/integration/AINavigationMovementTask.cpp)
 add_library(HoroEngine::AINavigationIntegration ALIAS HoroAINavigationIntegration)
 target_compile_features(HoroAINavigationIntegration PUBLIC cxx_std_20)
