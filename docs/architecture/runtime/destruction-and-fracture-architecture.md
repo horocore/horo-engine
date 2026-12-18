@@ -678,8 +678,16 @@ Active IDs and support anchors move together. The prepared Physics checkpoint
 must independently match the participant, record, source incarnation, epoch,
 target and remapped active set. A rejected candidate changes no live state.
 
-The Scene aggregate owns the subsequent activation gate. Successful decoding
-alone grants no authority to replace live bodies or hide the intact mesh.
+`PrepareDestructionSceneRestore` accepts a Physics reservation and, for rendered
+scenes, a Render reservation. Leave `preparedPhysics` unset. The reservation
+supplies the checkpoint both during decoding and at final validation. The
+destination ticket must match the restored target, installed content, authority
+and revision. Each attempt owns a separate read-only root. On the serialized
+Scene thread, `Published()` remains null until the body and visibility transfers
+commit. It stays null on cancellation, stale motion, replacement or rollback.
+Retain the root with the exact scene occurrence after the candidate retires.
+The host owns the concrete body and mesh reservations and must recheck the
+streaming generation and attempt at the drained Scene safe point.
 
 ### Scene publication of prepared chunk owners
 

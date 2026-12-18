@@ -53,9 +53,7 @@ namespace Horo::Destruction {
         bool Paired(const std::optional<DestructionPhysicsCaptureReceipt> &saved, const DestructionPhysicsCaptureReceipt *prepared) {
             if (!saved || !prepared)
                 return !saved && !prepared;
-            return saved->participant == prepared->participant && saved->checkpoint == prepared->checkpoint &&
-                   saved->epoch == prepared->epoch && saved->sceneIncarnation == prepared->sceneIncarnation &&
-                   saved->target == prepared->target && saved->activeChunks == prepared->activeChunks;
+            return *saved == *prepared;
         }
     }  // namespace
 

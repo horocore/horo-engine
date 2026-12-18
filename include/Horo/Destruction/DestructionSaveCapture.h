@@ -24,6 +24,8 @@ namespace Horo::Destruction {
         Runtime::CanonicalCaptureEpoch epoch;
         DestructionHandle target;
         std::vector<DestructionChunkId> activeChunks;
+
+        bool operator==(const DestructionPhysicsCaptureReceipt &) const = default;
     };
 
     /** @brief Complete source fence captured at one serialized owner phase. */

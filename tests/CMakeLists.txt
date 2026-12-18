@@ -1573,10 +1573,11 @@ target_compile_features(HoroChunkMeshCookTests PRIVATE cxx_std_20)
 target_link_libraries(HoroChunkMeshCookTests PRIVATE HoroEngine::DestructionPhysicsCook HoroEngine::AssetRuntime)
 horo_register_catch_test(HoroChunkMeshCookTests LABELS "unit;destruction;headless")
 
-add_executable(HoroDestructionSaveTests unit/runtime/destruction/DestructionSaveTests.cpp)
+add_executable(HoroDestructionSaveTests unit/runtime/destruction/DestructionSaveTests.cpp
+        unit/runtime/destruction/DestructionSceneRestoreTests.cpp)
 target_compile_features(HoroDestructionSaveTests PRIVATE cxx_std_20)
 target_include_directories(HoroDestructionSaveTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-target_link_libraries(HoroDestructionSaveTests PRIVATE HoroEngine::DestructionSaveIntegration)
+target_link_libraries(HoroDestructionSaveTests PRIVATE HoroEngine::DestructionSaveIntegration HoroEngine::DestructionApplication)
 horo_register_catch_test(HoroDestructionSaveTests LABELS "unit;destruction;save;headless;ci-windows;sonar-coverage")
 add_executable(HoroDestructionSavePublicConsumer support/DestructionSavePublicConsumer.cpp)
 target_compile_features(HoroDestructionSavePublicConsumer PRIVATE cxx_std_20)
