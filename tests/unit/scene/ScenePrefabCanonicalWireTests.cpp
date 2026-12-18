@@ -296,8 +296,9 @@ TEST_CASE("Scene hierarchy intent selects schema seven and normalizes unordered 
         rows[0]["futureField"] = true;
     }
     CHECK(DecodeSceneSource(wire.dump()).HasError());
-    changes.clear();
-    CHECK(EncodeSceneSource(view) == legacy);
+    auto reopened = decoded.Value();
+    reopened.prefabInstances.front().hierarchyOverrides.clear();
+    CHECK(EncodeSceneSource({reopened.objects, reopened.prefabInstances}) == legacy);
 }
 
 TEST_CASE("Scene child overrides survive cached expansion without contaminating a peer or source publication",
@@ -376,8 +377,12 @@ TEST_CASE("Missing prefab child keeps authored intent and blocks publication unt
     CHECK(entry.authored.hierarchyOverrides == edits);
     CHECK_FALSE(entry.expanded);
     CHECK(ConvertSceneSourceToRuntime(view, {5}, {7}, resolver.Value(), fixture.limits).HasError());
-    const auto recovered = ConvertSceneSourceToRuntime(view, {5}, {7}, request.resolver, fixture.limits);
+    const auto saved = EncodeSceneSource({scene.objects, std::span{&entry.authored, 1}});
+    REQUIRE(saved == bytes);
+    const auto reopened = DecodeSceneSource(saved);
+    REQUIRE(reopened.HasValue());
+    const auto recovered = ConvertSceneSourceToRuntime({reopened.Value().objects, reopened.Value().prefabInstances}, {5}, {7},
+                                                       request.resolver, fixture.limits);
     REQUIRE(recovered.HasValue());
     CHECK(recovered.Value().Entities().size() == 2);
-    CHECK(EncodeSceneSource(view) == bytes);
 }
