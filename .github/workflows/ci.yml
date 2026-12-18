@@ -188,6 +188,8 @@ jobs:
           HoroRenderVulkanTests HoroPipelineCacheTests HoroShaderPermutationTests HoroMaterialBindingTests HoroMaterialBindingPublicHeaderConsumer
           HoroRenderGraphTests HoroRenderGraphWorkloadTests HoroRenderFrontendTests HoroRenderBackendRegistryTests
           HoroUiRenderIntegrationTests HoroTerrainRenderIntegrationTests HoroVfxRenderFrontendIntegrationTests
+          HoroGpuParticleSimulatorTests HoroVfxGpuSimulationTests HoroVfxGpuGraphTests
+          HoroVfxGpuVulkanReflectionTests HoroVfxGpuVulkanToolchainTests HoroVfxGpuVulkanCookTests
           HoroXROpenXRHostInterfaceConsumer --parallel 2
       - name: Build the matching Vulkan editor composition
         if: runner.os == 'Linux'
@@ -266,7 +268,7 @@ jobs:
       - name: Run Vulkan native-call and lifecycle regressions
         run: >-
           ctest --test-dir build/ci --no-tests=error --parallel 1 --timeout 90 --output-on-failure
-          -R '^(HoroMultiviewSceneExtractionTests::|HoroMultiviewSceneExtractionPublicHeaderConsumer$|HoroXRApiTests::|HoroXRCoreTests::|HoroXROpenXRTests::|HoroRenderVulkanTests::|HoroPipelineCacheTests::|HoroShaderPermutationTests::|HoroMaterialBindingTests::|HoroMaterialBindingPublicHeaderConsumer$|HoroRenderGraphTests::|HoroRenderGraphWorkloadTests::|HoroRenderFrontendTests::|HoroRenderBackendRegistryTests::|HoroUiRenderIntegrationTests::|HoroTerrainRenderIntegrationTests::|HoroVfxRenderFrontendIntegrationTests::)'
+          -R '^(HoroMultiviewSceneExtractionTests::|HoroMultiviewSceneExtractionPublicHeaderConsumer$|HoroXRApiTests::|HoroXRCoreTests::|HoroXROpenXRTests::|HoroRenderVulkanTests::|HoroPipelineCacheTests::|HoroShaderPermutationTests::|HoroMaterialBindingTests::|HoroMaterialBindingPublicHeaderConsumer$|HoroRenderGraphTests::|HoroRenderGraphWorkloadTests::|HoroRenderFrontendTests::|HoroRenderBackendRegistryTests::|HoroUiRenderIntegrationTests::|HoroTerrainRenderIntegrationTests::|HoroVfxRenderFrontendIntegrationTests::|HoroGpuParticleSimulatorTests::|HoroVfxGpuSimulationTests::|HoroVfxGpuGraphTests::|HoroVfxGpuVulkanReflectionTests::|HoroVfxGpuVulkanToolchainTests::|HoroVfxGpuVulkanCookTests::)'
           --output-junit ctest.xml
       - name: Compile Vulkan shaders
         if: runner.os == 'Linux'

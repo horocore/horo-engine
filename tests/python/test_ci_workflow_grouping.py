@@ -1619,7 +1619,9 @@ def test_vulkan_shader_qualification_keeps_material_packing_and_native_transform
     assert build_targets is not None
     expected_targets |= {"HoroRenderGraphTests", "HoroRenderGraphWorkloadTests", "HoroRenderFrontendTests", "HoroRenderBackendRegistryTests",
                          "HoroUiRenderIntegrationTests", "HoroTerrainRenderIntegrationTests",
-                         "HoroVfxRenderFrontendIntegrationTests", "HoroXROpenXRHostInterfaceConsumer"}
+                         "HoroVfxRenderFrontendIntegrationTests", "HoroXROpenXRHostInterfaceConsumer",
+                         "HoroGpuParticleSimulatorTests", "HoroVfxGpuSimulationTests", "HoroVfxGpuGraphTests",
+                         "HoroVfxGpuVulkanReflectionTests", "HoroVfxGpuVulkanToolchainTests", "HoroVfxGpuVulkanCookTests"}
     assert set(build_targets.group(1).split()) == expected_targets
     regression = workflow_step(shader_workflow, "Run Vulkan native-call and lifecycle regressions")
     test_selection = re.search(r"ctest --test-dir build/ci .*?\s+-R '([^']+)'", regression, re.S)
