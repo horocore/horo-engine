@@ -127,7 +127,7 @@ jobs:
       contents: read
       packages: read
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.timeout }}
     strategy: &shader_strategy
       fail-fast: false
       # Share hosted capacity across concurrent PRs without adding shards.
@@ -135,11 +135,14 @@ jobs:
       matrix:
         include:
           - os: ubuntu-26.04
+            # Linux also builds the editor and exercises signed OpenXR packages on lavapipe.
+            timeout: 150
             preset: ci-linux-debug
             cc: gcc
             cxx: g++
             launcher: ccache
           - os: windows-2022
+            timeout: 90
             preset: ci-windows-debug
             cc: cl
             cxx: cl
@@ -1596,7 +1599,7 @@ jobs:
       contents: read
       packages: write
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.timeout }}
     defaults: *shader_defaults
     env: *shader_environment
     strategy: *shader_strategy

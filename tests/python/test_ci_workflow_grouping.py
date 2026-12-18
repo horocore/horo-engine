@@ -1338,11 +1338,19 @@ def test_audio_keeps_both_modes_and_all_platforms() -> None:
         assert preset("testPresets", name)["filter"]["exclude"]["label"] == "gui|tooling"
 
 
+def test_shader_timeout_accounts_for_signed_linux_xr_lifecycle() -> None:
+    native_job = workflow_job("shaders")
+    for job in (native_job, workflow_job("shaders-main")):
+        assert "timeout-minutes: ${{ matrix.timeout }}" in job
+    linux, windows = native_job.split("os: ubuntu-26.04", 1)[1].split("os: windows-2022", 1)
+    assert "timeout: 150" in linux
+    assert "timeout: 90" in windows
+    assert 'if(target STREQUAL "HoroRenderVulkanTests" AND TARGET HoroScriptedOpenXRLoader)\n' \
+        '        list(APPEND ARG_PROPERTIES TIMEOUT 240)' in SUITES
+
+
 def test_shader_job_keeps_vulkan_native_commands_in_the_same_build() -> None:
     native_job = workflow_job("shaders")
-    assert "os: ubuntu-26.04" in native_job
-    assert "os: windows-2022" in native_job
-    assert "timeout-minutes: 90" in native_job
     assert "-DHORO_BUILD_RENDER_VULKAN=ON" in native_job
     assert "-DHORO_BUILD_EDITOR_GUI=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}" in native_job
     assert "-DHORO_ENABLE_GPU_SMOKE_TESTS=ON" in native_job
