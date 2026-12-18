@@ -2286,6 +2286,7 @@ add_executable(HoroWorldStreamingTests
         unit/runtime/world_streaming/FallbackStreamingProviderTests.cpp
         unit/runtime/world_streaming/StreamingBudgetModelTests.cpp
         unit/runtime/world_streaming/StreamingFeatureBudgetReservationsTests.cpp
+        unit/runtime/world_streaming/StreamingDirectionFinalizationTests.cpp
         unit/runtime/world_streaming/SharedAssetResidencyTests.cpp
         unit/runtime/world_streaming/StreamingCellOperationTests.cpp
         unit/runtime/world_streaming/StreamingCellCandidateTests.cpp
@@ -5717,6 +5718,7 @@ add_executable(HoroRuntimeSaveTestCompositionsTests
 target_compile_features(HoroRuntimeSaveTestCompositionsTests PRIVATE cxx_std_20)
 target_link_libraries(HoroRuntimeSaveTestCompositionsTests PRIVATE HoroEngine::SaveTestCompositions)
 add_executable(HoroRuntimeSceneTests
+        unit/runtime/scene/RuntimeSceneTrackedBaselineCancellationTests.cpp
         unit/runtime/scene/RuntimeSceneIdentityCursorTests.cpp
         unit/runtime/scene/NavigationSceneComponentsTests.cpp
         unit/runtime/scene/NavigationSceneSourcesTests.cpp

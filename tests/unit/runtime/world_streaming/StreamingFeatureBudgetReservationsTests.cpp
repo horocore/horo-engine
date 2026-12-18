@@ -1,5 +1,6 @@
 #include "Horo/WorldStreaming/StreamingFairQueue.h"
 #include "Horo/WorldStreaming/StreamingFeatureBudgetReservations.h"
+#include "StreamingFeatureBudgetTestSupport.h"
 #include "WorldStreamingTestUtils.h"
 
 #include <algorithm>
@@ -13,49 +14,7 @@ namespace Horo::WorldStreaming {
         using TestSupport::IdentityFrom;
         using TestSupport::RequireError;
         using namespace WorldStreamingErrors;
-        using Feature = StreamingBudgetFeature;
-        using Axis = StreamingBudgetDimension;
-
-        [[nodiscard]] StreamingBudgetAmounts Amounts(const std::uint64_t cpu = 0, const std::uint64_t gpu = 0,
-                                                     const std::uint64_t staging = 0, const std::uint64_t io = 0,
-                                                     const std::uint64_t scratch = 0, const std::uint64_t retired = 0,
-                                                     const std::uint64_t work = 0) {
-            const std::array values{cpu, gpu, staging, io, scratch, retired, work};
-            std::array<StreamingBudgetAmount, StreamingBudgetDimensionCount> amounts{};
-            for (std::size_t i = 0; i < values.size(); ++i)
-                amounts[i] = {static_cast<Axis>(i), values[i]};
-            return StreamingBudgetAmounts::Create(amounts).Value();
-        }
-
-        [[nodiscard]] StreamingBudgetPolicy Aggregate(const std::uint64_t cap = 100) {
-            std::array<StreamingBudgetLimit, StreamingBudgetDimensionCount> limits{};
-            for (std::size_t i = 0; i < limits.size(); ++i)
-                limits[i] = {static_cast<Axis>(i), cap, cap};
-            return StreamingBudgetPolicy::Create(IdentityFrom<StreamingBudgetPolicyRevision>(3), limits, std::chrono::milliseconds{2})
-                .Value();
-        }
-
-        [[nodiscard]] auto Slices(const std::uint64_t each = 20) {
-            const auto amount = Amounts(each, each, each, each, each, each, each);
-            return std::array{StreamingFeatureBudgetAmount{Feature::Terrain, amount},
-                              StreamingFeatureBudgetAmount{Feature::Foliage, amount},
-                              StreamingFeatureBudgetAmount{Feature::Navigation, amount},
-                              StreamingFeatureBudgetAmount{Feature::Physics, amount}};
-        }
-
-        [[nodiscard]] auto PlanEntries(const Feature feature = Feature::Terrain, const StreamingBudgetAmounts &amount = Amounts()) {
-            const auto zero = Amounts();
-            std::array entries{StreamingFeatureBudgetAmount{Feature::Terrain, zero}, StreamingFeatureBudgetAmount{Feature::Foliage, zero},
-                               StreamingFeatureBudgetAmount{Feature::Navigation, zero},
-                               StreamingFeatureBudgetAmount{Feature::Physics, zero}, StreamingFeatureBudgetAmount{Feature::General, zero}};
-            entries[static_cast<std::size_t>(feature)].amounts = amount;
-            return entries;
-        }
-
-        [[nodiscard]] StreamingFeatureBudgetPlan Plan(const Feature feature = Feature::Terrain,
-                                                      const StreamingBudgetAmounts &amount = Amounts()) {
-            return StreamingFeatureBudgetPlan::Create(PlanEntries(feature, amount)).Value();
-        }
+        using namespace FeatureBudgetTestSupport;
 
         [[nodiscard]] StreamingCellOperation Operation(const std::uint64_t id = 1, const std::uint64_t generation = 1) {
             return StreamingCellOperation::Create({IdentityFrom<StreamingCellOperationId>(id),
@@ -70,52 +29,6 @@ namespace Horo::WorldStreaming {
         [[nodiscard]] SharedAssetKey Key(const std::uint8_t id = 1) {
             return {TestSupport::Asset(id), IdentityFrom<SharedAssetRevision>(1)};
         }
-
-        struct Host final {
-            int service{};
-
-            [[nodiscard]] auto Bindings() const {
-                return std::array{StreamingRuntimeServiceBinding{IdentityFrom<StreamingRuntimeServiceId>(1),
-                                                                 IdentityFrom<StreamingRuntimeServiceRevision>(1),
-                                                                 StreamingRuntimeServiceRole::Planner, &service},
-                                  StreamingRuntimeServiceBinding{IdentityFrom<StreamingRuntimeServiceId>(2),
-                                                                 IdentityFrom<StreamingRuntimeServiceRevision>(1),
-                                                                 StreamingRuntimeServiceRole::AssetProvider, &service},
-                                  StreamingRuntimeServiceBinding{IdentityFrom<StreamingRuntimeServiceId>(3),
-                                                                 IdentityFrom<StreamingRuntimeServiceRevision>(1),
-                                                                 StreamingRuntimeServiceRole::SceneRuntime, &service},
-                                  StreamingRuntimeServiceBinding{IdentityFrom<StreamingRuntimeServiceId>(4),
-                                                                 IdentityFrom<StreamingRuntimeServiceRevision>(1),
-                                                                 StreamingRuntimeServiceRole::FeatureAdapter, &service}};
-            }
-
-            [[nodiscard]] StreamingFeatureBudgetConfig Config(const std::uint32_t operations = 4, const std::uint32_t entries = 4,
-                                                              const std::uint32_t leases = 8) const {
-                return {1,
-                        {TestSupport::WorldOwner(),
-                         IdentityFrom<StreamingRuntimeCompositionRevision>(1),
-                         IdentityFrom<StreamingSchedulerLedgerId>(9),
-                         {operations,
-                          10,
-                          {.profile = WorldPartitionProjectProfile::Standalone,
-                           .revision = IdentityFrom<StreamingConcurrencyRevision>(1),
-                           .loads = operations,
-                           .activations = operations,
-                           .retirements = operations}},
-                         4},
-                        entries,
-                        leases};
-            }
-
-            [[nodiscard]] StreamingFeatureBudgetReservations Ledger(const std::uint32_t operations = 4, const std::uint32_t entries = 4,
-                                                                    const std::uint32_t leases = 8) const {
-                auto result =
-                    StreamingFeatureBudgetReservations::Create(Config(operations, entries, leases), Bindings(),
-                                                               StreamingFeatureBudgetPolicy::Create(Aggregate(), Slices()).Value());
-                REQUIRE(result.HasValue());
-                return std::move(result).Value();
-            }
-        };
 
         [[nodiscard]] Result<StreamingFeatureBudgetReservation> Admit(StreamingFeatureBudgetReservations &ledger,
                                                                       const StreamingFeatureBudgetPlan &plan = Plan(),
@@ -216,6 +129,40 @@ namespace Horo::WorldStreaming {
             REQUIRE(ledger.Release(ledger.Context(), operation).HasValue());
             REQUIRE(ledger.Used(Axis::CpuResidentBytes).Value() == 0);
             REQUIRE(ledger.State() == StreamingSchedulerAdmissionState::Closed);
+        }
+
+        TEST_CASE("Aggregate direction owns one admission and retains peaks through exact retirement",
+                  "[unit][world_streaming][feature_budget][direction]") {
+            Host host;
+            auto ledger = host.Ledger(1);
+            const auto config = DirectionTestSupport::Config();
+            DirectionTestSupport::ParticipantLog log;
+            DirectionTestSupport::Participants participants;
+            auto &participant = DirectionTestSupport::Add(participants, log, config, 1);
+            auto created = StreamingCellDirectionOwner::Create(ledger, config, Plan(Feature::Terrain, Amounts(12)),
+                                                               config.operation.Handle().fence, participants);
+            REQUIRE(created.HasValue());
+            auto owner = std::move(created).Value();
+            REQUIRE(participants.empty());
+            REQUIRE(ledger.Runtime().Scheduler().ReservedCount() == 1);
+            REQUIRE(ledger.Runtime().Scheduler().ReservedCapacityUnits() == config.capacityUnits);
+            REQUIRE(ledger.Used(Axis::CpuResidentBytes).Value() == 12);
+            DirectionTestSupport::Forward(owner, StreamingCellOperationTransition::BeginPreparation);
+            DirectionTestSupport::Demand(owner, StreamingDesiredResidency::Unloaded);
+            auto frame =
+                StreamingOwnerFrameBudget::Create({ledger.Runtime().Scheduler().Owner(), IdentityFrom<StreamingOwnerWorkRevision>(1),
+                                                   IdentityFrom<StreamingOwnerFrameId>(1), 10000, 1000})
+                    .Value();
+            REQUIRE(owner.PollRetirement(frame, 0).Value().State() == StreamingCellOperationState::Retiring);
+            REQUIRE(ledger.Used(Axis::CpuResidentBytes).Value() == 12);
+            REQUIRE(ledger.Runtime().Scheduler().ReservedCount() == 1);
+            participant.ready = true;
+            REQUIRE(owner.PollRetirement(frame, 0).Value().Outcome() == StreamingCellOperationOutcome::Cancelled);
+            REQUIRE(ledger.Used(Axis::CpuResidentBytes).Value() == 0);
+            REQUIRE(ledger.Runtime().Scheduler().ReservedCount() == 0);
+            REQUIRE(owner.TakeTerminalResult().HasValue());
+            RequireError(owner.TakeTerminalResult(), CellDirectionLifecycleUnavailable);
+            RequireError(owner.PollRetirement(frame, 0), CellDirectionLifecycleUnavailable);
         }
 
         TEST_CASE("Feature slices partition global capacity and general remainder without overflow",
