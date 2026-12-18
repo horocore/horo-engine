@@ -271,7 +271,11 @@ A participating host registers `CharacterStateSaveDescriptor` after the
 Physics state participant. Its adapter verifies the pinned lease, barrier
 and structural revision and copies the same payload available to Network.
 The owner supplies a private prepared world and freshly resolved support
-evidence to `PreparePortableRestore` after reconstructing Physics. A blocked
+evidence to `CharacterStateSaveAdapter::PrepareRestore` after reconstructing
+Physics. This requires a spare capture slot in the detached solver. The
+adapter checks the committed tick and SHA-256 of the entire reconstructed
+snapshot against the paired record before calling `PreparePortableRestore`.
+An exhausted slot budget or mismatch aborts staging. A blocked
 capsule, stale support or missing descriptor rejects the candidate. A load
 preserves the teleport watermark and discards queued commands. It never
 issues a synthetic teleport or replays a movement event. The returned

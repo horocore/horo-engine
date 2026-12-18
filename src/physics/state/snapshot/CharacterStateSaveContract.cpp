@@ -1,5 +1,8 @@
 #include "CharacterStateSaveContract.h"
 
+#include "../../internal/CharacterRestoreInput.h"
+#include "../../internal/CharacterSceneFixedAccess.h"
+#include "Horo/Physics/PhysicsWorld.h"
 #include "Horo/Runtime/Save/SaveErrors.h"
 #include "PhysicsStateSaveContract.h"
 
@@ -28,6 +31,21 @@ namespace Horo::Physics::Detail {
                 .limits = {Character::CharacterStateLimits{}.bytes, 1, 1},
                 .dependencies = {PhysicsStateSaveParticipant()},
                 .ownedRecords = {Record()}};
+    }
+
+    /** @copydoc CharacterStateSaveAdapter::PrepareRestore */
+    Result<std::unique_ptr<Character::CharacterWorld>> CharacterStateSaveAdapter::PrepareRestore(
+        std::unique_ptr<Character::CharacterWorld> candidate, PhysicsWorld &physics,
+        const Character::Detail::CharacterRestoreInput &input) {
+        using Outcome = Result<std::unique_ptr<Character::CharacterWorld>>;
+        const auto restored = physics.CaptureState();
+        if (restored.HasError())
+            return Outcome::Failure(restored.ErrorValue());
+        const auto &snapshot = restored.Value();
+        if (input.expected.committedTick != snapshot->World().completedTick ||
+            input.expected.physicsCheckpoint != ComputeSha256(snapshot->Bytes()))
+            return Outcome::Failure(MakeError(Character::CharacterErrors::QuerySnapshotStale));
+        return Character::Detail::CharacterSceneFixedAccess::PreparePortableRestore(std::move(candidate), physics, input);
     }
 
     /** @copydoc Runtime::ICanonicalStateAdapter::Capture */

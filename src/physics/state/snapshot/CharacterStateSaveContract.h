@@ -2,6 +2,7 @@
 
 /** @file CharacterStateSaveContract.h @brief Runtime Save boundary for a joined Character and Physics cut. */
 #include "Horo/Physics/CharacterState.h"
+#include "Horo/Physics/CharacterWorld.h"
 #include "Horo/Physics/PhysicsStateSnapshot.h"
 #include "Horo/Runtime/Save/SaveCaptureSnapshot.h"
 
@@ -9,6 +10,14 @@
 #include <memory>
 #include <thread>
 #include <utility>
+
+namespace Horo::Character::Detail {
+    struct CharacterRestoreInput;
+}
+
+namespace Horo::Physics {
+    class PhysicsWorld;
+}
 
 namespace Horo::Physics::Detail {
     /** @brief The host pins the same Physics lease emitted by its dependency for this operation. */
@@ -33,6 +42,16 @@ namespace Horo::Physics::Detail {
 
         [[nodiscard]] Result<Runtime::CanonicalCaptureDisposition> Capture(const Runtime::CanonicalCaptureContext &context,
                                                                            Runtime::ICanonicalCaptureSink &sink) const override;
+
+        /** @brief Stage controllers against the exact reconstructed solver before publishing either owner.
+         * @param candidate Fresh controller population detached from gameplay.
+         * @param physics Reconstructed solver with a spare snapshot slot for verification.
+         * @param input Canonical record, independent content requirements and fresh support bindings.
+         * @return Prepared Character owner or typed rejection without activating the staged world.
+         */
+        [[nodiscard]] static Result<std::unique_ptr<Character::CharacterWorld>> PrepareRestore(
+            std::unique_ptr<Character::CharacterWorld> candidate, PhysicsWorld &physics,
+            const Character::Detail::CharacterRestoreInput &input);
 
     private:
         Source source_;
