@@ -17,12 +17,18 @@ namespace Horo::Render {
     namespace {
         using namespace Detail;
 
+        std::optional<std::array<Sha256Digest, 2>> OrderingKeys(const CookedVfxGpuPrograms &programs) noexcept {
+            if (!programs.ordering)
+                return std::nullopt;
+            return std::array{programs.ordering->sort.artifact.artifactKey, programs.ordering->orderedDraw.artifact.artifactKey};
+        }
+
         bool SamePreparation(const VfxGpuRecord &record, const VfxGpuSimulationPreparation &preparation,
                              const CookedVfxGpuPrograms &programs) noexcept {
             return !record.released && SameVfxGpuIdentity(record.descriptor.identity, preparation.descriptor.identity) &&
                    record.descriptor.initializationDigest == preparation.descriptor.initializationDigest &&
                    record.simulationProgram == programs.simulation.artifact.artifactKey &&
-                   record.drawProgram == programs.draw.artifact.artifactKey;
+                   record.drawProgram == programs.draw.artifact.artifactKey && record.orderingPrograms == OrderingKeys(programs);
         }
 
         Result<VfxGpuRecord *> FindExisting(VfxGpuStorage &storage, const VfxGpuSimulationPreparation &preparation,
@@ -61,7 +67,8 @@ namespace Horo::Render {
 
         /** @brief Checks the exact optional uniform plan without overflowing its slot/stride product. */
         bool ArenaShape(const NativeVfxGpuPreparationResources &plan) noexcept {
-            return plan.parameterArena.usage == RenderBufferUsage::Uniform &&
+            const auto usage = plan.parameterArena.usage;
+            return (usage == RenderBufferUsage::Uniform || usage == (RenderBufferUsage::Uniform | RenderBufferUsage::Storage)) &&
                    plan.parameterArena.access == RenderBufferAccess::HostVisible && plan.operationSlots > 0 &&
                    plan.parameterStrideBytes >= 128 && plan.parameterStrideBytes % 16 == 0 &&
                    plan.operationSlots <= std::numeric_limits<std::size_t>::max() / plan.parameterStrideBytes &&
@@ -106,6 +113,9 @@ namespace Horo::Render {
                                                              const CookedVfxGpuPrograms &programs,
                                                              const VfxGpuSimulationDescriptor &descriptor) {
             using Outcome = Result<NativePreparationPlan>;
+            if (descriptor.sortedTransparency && descriptor.layout.capacity > MaximumInlineSortedGpuParticles && !programs.ordering)
+                return Outcome::Failure(
+                    MakeError(FrontendErrors::ResourceUnsupported, "Large sorted draws require both particle ordering programs."));
             const auto kernel = backend.RealizeVfxGpuPrograms(programs);
             if (kernel.HasError())
                 return Outcome::Failure(kernel.ErrorValue());
@@ -278,6 +288,7 @@ namespace Horo::Render {
         record->deviceIncarnation = backend_->Capabilities().support.deviceIncarnation;
         record->simulationProgram = programs.simulation.artifact.artifactKey;
         record->drawProgram = programs.draw.artifact.artifactKey;
+        record->orderingPrograms = OrderingKeys(programs);
         record->lifetime = lifetime;
         record->kernel = nativePlan.Value().kernel;
         record->preparationResources = nativePlan.Value().resources;

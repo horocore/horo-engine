@@ -250,17 +250,27 @@ namespace Horo::Render {
                     .sortKeys = descriptor.sortedTransparency ? descriptor.layout.capacity : 0U};
         }
 
-        /** @brief The direct vertex kernel sorts inline. A whole draw timestamp cannot isolate sorting cost. */
-        std::optional<VfxGpuGraphSchedulingOutcome> SortRejection(const VfxGpuAppendPlan &plan, std::uint32_t keys,
-                                                                  VfxGpuSortBudget remaining, std::uint64_t frame) noexcept {
+        /** @brief Charge completed hardware samples before graph mutation. Reserve a full cold allowance until the first sample. */
+        std::optional<VfxGpuGraphSchedulingOutcome> SortRejection(VfxGpuAppendPlan &plan, std::uint32_t keys, VfxGpuSortBudget remaining,
+                                                                  std::uint64_t frame) noexcept {
             if (keys == 0)
                 return std::nullopt;
             if (keys > remaining.keys || keys > plan.request.remainingSortKeys)
                 return VfxGpuGraphSchedulingOutcome::SortFailure(
                     {plan.record.descriptor.identity, keys, plan.request.remainingSortKeys, frame, remaining.keys});
-            if (remaining.requireIsolatedTiming)
+            const auto timing = plan.record.native->SortTiming();
+            plan.schedule.previousSort = timing;
+            if ((remaining.requireIsolatedTiming || remaining.nanoseconds) && !timing.supported)
                 return VfxGpuGraphSchedulingOutcome::Failure(RenderGraphExecutionErrors::UnsupportedWorkload,
-                                                             "Inline GPU particle sorting has no isolated timestamp interval.");
+                                                             "GPU particle ordering requires isolated timestamp support.");
+            if (!remaining.nanoseconds)
+                return std::nullopt;
+            const auto allowance = *remaining.nanoseconds;
+            const auto estimate = timing.samples ? timing.nanoseconds : std::max<std::uint64_t>(1, allowance);
+            if (estimate > allowance)
+                return VfxGpuGraphSchedulingOutcome::SortFailure(
+                    {plan.record.descriptor.identity, keys, plan.request.remainingSortKeys, frame, remaining.keys, estimate, allowance});
+            plan.schedule.reservedSortNanoseconds = estimate;
             return std::nullopt;
         }
 
@@ -453,7 +463,10 @@ namespace Horo::Render {
         if (plan.record.acceptedPoint.IsValid())
             plan.schedule.requiredWaits[plan.schedule.requiredWaitCount++] = plan.record.acceptedPoint;
         Detail::CommitVfxGpuPlan(plan, builder.Owner(), frame);
-        activeFrameScope_->remainingSortBudget_.gpu.keys -= budget.sortKeys;
+        auto &remaining = activeFrameScope_->remainingSortBudget_.gpu;
+        remaining.keys -= budget.sortKeys;
+        if (remaining.nanoseconds)
+            *remaining.nanoseconds -= plan.schedule.reservedSortNanoseconds;
         static_cast<void>(transaction.release());
         return VfxGpuGraphSchedulingOutcome::Success(std::move(plan.schedule));
     }

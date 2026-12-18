@@ -1015,15 +1015,17 @@ Use `ByDistance`, require `SortedTransparency`, and prepare a translucent world
 binding with up to 16 slots. A fixed bitonic network compares view-space depth
 and stable seed slot, placing retired slots last. View forward is up cross right.
 The direct draw does not reorder simulation storage. Separate emitters are
-ordered independently. Larger sorted effects need the CPU radix path. Additive
+ordered independently. Vulkan can dispatch a workgroup for larger effects. Additive
 draws bypass the network. A revision 1 kernel can still draw additive particles
 and rejects sorted activation. Recook for both Vulkan and Metal before using
 translucency. The GPU bound limits work per draw and does not measure GPU time.
 
 When resolving a distance-sorted GPU particle source, include
 `VfxCapability::GpuSorting` in the required GPU capabilities. The resolver
-checks the entire reserved capacity against `MaximumSortedGpuParticles`.
-For example, a 17-slot source with `PreferGPU` and an eligible CPU kernel keeps
+checks the entire reserved capacity against both the tier and device
+`maximumGpuSortKeysPerDraw` and the absolute `MaximumSortedGpuParticles`
+limit. Leave the default of 16 for a direct-only package or Metal.
+With that default, a 17-slot source with `PreferGPU` and an eligible CPU kernel keeps
 all 17 slots on the CPU. With `RequireGPU`, it needs a compatible authored
 variant or fails admission. Reducing the count preserves the sort requirement,
 even when the variant omits the flag. A separately cooked substitute declares
@@ -1060,6 +1062,22 @@ When a profile requires native timing for the isolated sort interval, set
 returns `UnsupportedWorkload` for sorted draws under that policy. It has no
 separate sort pass. CPU scheduling time and whole-draw timestamps cannot
 establish GPU sort duration.
+
+With the four-program Vulkan package, set the effective limit up to 2,048
+when the graphics queue supports compute. Counts of 17 through 2,048 use an
+isolated dispatch. Each in-flight operation reserves a view block followed
+by one uint32 index per slot. The stride respects both uniform and storage
+alignment. Include the full arena in the retained memory allowance. The
+backend rejects insufficient capacity before dispatch.
+
+Vulkan writes timestamps around the sort dispatch and reads them only after
+the accepted submission retires. `previousSort` carries the last available
+measurement and sample count for that emitter. Setting `gpu.nanoseconds`
+also requires timestamp support. The scheduler reserves the full remaining
+allowance for a cold dispatch and the last measured duration thereafter.
+A failed append consumes nothing. An overrun reports the estimate and
+remaining nanoseconds alongside the emitter identity. This feedback policy
+cannot interrupt GPU work that is already in flight.
 
 ## Reproducible checks
 
@@ -1186,10 +1204,10 @@ write-to-read barrier. It checks every visible particle identity encoded
 in the red and green channels without a host copy of the permutation.
 Inactive and oversized draws must produce transparent clipped vertices.
 The probe captures vertex output before rasterization.
-This kernel has a separate interface from the two authenticated simulation
-and draw programs. Its presence does not change the live 16-slot capability.
+The Vulkan cooker emits this kernel and its matching ordered vertex program
+together. The independent probe does not establish package authentication.
 
-The raster probe also compares six full Vulkan images after alpha blending.
+The raster probe compares six full Vulkan images after alpha blending for each of glslang and DXC. It binds the second dynamic arena slot and checks the first slot stays untouched.
 It draws three overlapping half-transparent billboards with a depth tie and
 inactive slots in both camera directions. The 16-slot case uses the direct
 vertex shader. At 17 and 2,048 slots, one command buffer dispatches the sort,

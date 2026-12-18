@@ -23,6 +23,21 @@ namespace Horo::Render::Detail {
         float timestampPeriodNs{};
     };
 
+    struct VulkanTimestampDispatch {
+        PFN_vkCreateQueryPool create{};
+        PFN_vkDestroyQueryPool destroy{};
+        PFN_vkCmdResetQueryPool reset{};
+        PFN_vkCmdWriteTimestamp2 write{};
+        PFN_vkGetQueryPoolResults results{};
+
+        [[nodiscard]] bool IsComplete() const noexcept {
+            return create && destroy && reset && write && results;
+        }
+    };
+
+    [[nodiscard]] bool ValidTimestampProperties(const VulkanCommandQueue &queue) noexcept;
+    [[nodiscard]] std::chrono::nanoseconds VulkanTimestampDuration(const VulkanCommandQueue &queue, std::uint64_t begin, std::uint64_t end);
+
     /** @brief Non-reused owner-local command identity; no native handle crosses RenderApi. */
     struct VulkanCommandTicket {
         std::uint64_t value{};
@@ -80,6 +95,7 @@ namespace Horo::Render::Detail {
         [[nodiscard]] Result<VulkanCommandTicket> Begin(RenderQueueId queue, bool measureGpuDuration = false);
         /** @brief Checks whether this exact selected queue has a prepared timestamp pool. */
         [[nodiscard]] Result<bool> SupportsGpuDuration(RenderQueueId queue) const;
+        [[nodiscard]] VulkanTimestampDispatch TimestampFunctions() const noexcept;
         /** @brief Reads retained GPU duration for an exact completed submission after Poll without waiting.
          * @return No sample for pending, unmeasured, unavailable or evicted timing. Invalid ownership or identity is an error. */
         [[nodiscard]] Result<std::optional<std::chrono::nanoseconds>> GpuDuration(RenderTimelinePoint completion) const;

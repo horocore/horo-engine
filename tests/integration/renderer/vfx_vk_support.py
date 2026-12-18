@@ -8,13 +8,16 @@ UNIFORM = vk.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
 BUFFER_BYTES = 10240
 
 
-def make_device(cleanup, required=vk.VK_QUEUE_COMPUTE_BIT):
+def make_device(cleanup, required=vk.VK_QUEUE_COMPUTE_BIT, *, api_version=vk.VK_API_VERSION_1_0):
     try:
-        instance = vk.vkCreateInstance(vk.VkInstanceCreateInfo(), None)
+        app = vk.VkApplicationInfo(apiVersion=api_version)
+        instance = vk.vkCreateInstance(vk.VkInstanceCreateInfo(pApplicationInfo=app), None)
     except vk.VkErrorIncompatibleDriver:
         pytest.skip("Vulkan driver unavailable")
     cleanup.callback(vk.vkDestroyInstance, instance, None)
     for gpu in vk.vkEnumeratePhysicalDevices(instance):
+        if vk.vkGetPhysicalDeviceProperties(gpu).apiVersion < api_version:
+            continue
         for family, props in enumerate(vk.vkGetPhysicalDeviceQueueFamilyProperties(gpu)):
             if props.queueFlags & required == required:
                 print(vk.vkGetPhysicalDeviceProperties(gpu).deviceName)
@@ -116,13 +119,21 @@ def create_pipeline(cleanup, device, bindings, code, entry="Check"):
 
 
 def bind_buffers(cleanup, device, layout, buffers, kinds, storage_bytes=BUFFER_BYTES):
+    descriptors = [
+        (buffer, 0, storage_bytes if kind == STORAGE else BUFFER_BYTES)
+        for buffer, kind in zip(buffers, kinds, strict=True)
+    ]
+    return bind_ranges(cleanup, device, layout, descriptors, kinds)
+
+
+def bind_ranges(cleanup, device, layout, descriptors, kinds):
     pool = vk.vkCreateDescriptorPool(
         device,
         vk.VkDescriptorPoolCreateInfo(
             maxSets=1,
             pPoolSizes=[
-                vk.VkDescriptorPoolSize(type=STORAGE, descriptorCount=kinds.count(STORAGE)),
-                vk.VkDescriptorPoolSize(type=UNIFORM, descriptorCount=kinds.count(UNIFORM)),
+                vk.VkDescriptorPoolSize(type=kind, descriptorCount=kinds.count(kind))
+                for kind in sorted(set(kinds))
             ],
         ),
         None,
@@ -132,12 +143,8 @@ def bind_buffers(cleanup, device, layout, buffers, kinds, storage_bytes=BUFFER_B
         device,
         vk.VkDescriptorSetAllocateInfo(descriptorPool=pool, pSetLayouts=[layout]),
     )[0]
-    for index, buffer in enumerate(buffers):
-        info = vk.VkDescriptorBufferInfo(
-            buffer=buffer,
-            offset=0,
-            range=storage_bytes if kinds[index] == STORAGE else BUFFER_BYTES,
-        )
+    for index, (buffer, offset, size) in enumerate(descriptors):
+        info = vk.VkDescriptorBufferInfo(buffer=buffer, offset=offset, range=size)
         write = vk.VkWriteDescriptorSet(dstSet=ds, dstBinding=index, descriptorType=kinds[index], pBufferInfo=[info])
         vk.vkUpdateDescriptorSets(device, 1, [write], 0, None)
     return ds

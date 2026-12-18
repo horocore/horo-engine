@@ -20,7 +20,7 @@ from vfx_vk_support import (
     BUFFER_BYTES,
     STORAGE,
     UNIFORM,
-    bind_buffers,
+    bind_ranges,
     create_buffers,
     create_pipeline,
     host_buffer,
@@ -39,11 +39,11 @@ DST = vk.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
 
 
 class Raster:
-    def __init__(self, cleanup, size=SIZE, *, compute=False):
+    def __init__(self, cleanup, size=SIZE, *, compute=False, api_version=vk.VK_API_VERSION_1_0):
         self.size = size
         self.cleanup = cleanup
         flags = vk.VK_QUEUE_GRAPHICS_BIT | (vk.VK_QUEUE_COMPUTE_BIT if compute else 0)
-        self.gpu, self.device, self.family = make_device(cleanup, flags)
+        self.gpu, self.device, self.family = make_device(cleanup, flags, api_version=api_version)
 
     def create(self, constructor, destroy, info):
         handle = constructor(self.device, info, None)
@@ -441,11 +441,17 @@ def particle_inputs(source, view, count, direction):
     struct.pack_into("28f4I", view, 0, *identity, *camera, count, count, 17, 1)
 
 
-def sort_before_draw(command, layout, pipeline, descriptors):
+def sort_before_draw(command, layout, pipeline, descriptors, offsets, pool):
     bind = vk.VK_PIPELINE_BIND_POINT_COMPUTE
     vk.vkCmdBindPipeline(command, bind, pipeline)
-    vk.vkCmdBindDescriptorSets(command, bind, layout, 0, 1, [descriptors], 0, None)
+    vk.vkCmdBindDescriptorSets(command, bind, layout, 0, 1, [descriptors], len(offsets), offsets)
+    stage = vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+    if pool:
+        vk.vkCmdResetQueryPool(command, pool, 0, 2)
+        vk.vkCmdWriteTimestamp(command, stage, pool, 0)
     vk.vkCmdDispatch(command, 1, 1, 1)
+    if pool:
+        vk.vkCmdWriteTimestamp(command, stage, pool, 1)
     barrier = vk.VkMemoryBarrier(
         srcAccessMask=vk.VK_ACCESS_SHADER_WRITE_BIT,
         dstAccessMask=vk.VK_ACCESS_SHADER_READ_BIT,
@@ -464,17 +470,32 @@ def sort_before_draw(command, layout, pipeline, descriptors):
     )
 
 
+def particle_arena(raster, count, direction):
+    """Use slot one so ignoring either dynamic offset corrupts the expected image."""
+    args = raster.cleanup, raster.gpu, raster.device
+    limits = vk.vkGetPhysicalDeviceProperties(raster.gpu).limits
+    alignment = max(16, limits.minUniformBufferOffsetAlignment, limits.minStorageBufferOffsetAlignment)
+    order = max(128, limits.minStorageBufferOffsetAlignment)
+    stride = (order + 4 * count + alignment - 1) // alignment * alignment
+    storage = vk.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+    size = 17 * count * 4
+    particles, source = host_buffer(*args, storage, size)
+    arena, data = host_buffer(*args, storage | vk.VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, stride * 2)
+    data[:] = bytes(len(data))
+    particle_inputs(source, memoryview(data)[stride:], count, direction)
+    descriptors = [(particles, 0, size), (arena, 0, 128), (arena, order, 4 * count)]
+    return descriptors, [stride, stride], data
+
+
 def particle_draw(raster, root, count, direction):
     args = raster.cleanup, raster.gpu, raster.device
-    kinds = (STORAGE, UNIFORM, STORAGE)
-    size = 17 * count * 4
-    bindings, buffers, data = create_buffers(
-        *args,
-        kinds,
-        vk.VK_SHADER_STAGE_COMPUTE_BIT | vk.VK_SHADER_STAGE_VERTEX_BIT,
-        storage_bytes=size,
-    )
-    particle_inputs(data[0], data[1], count, direction)
+    kinds = (STORAGE, vk.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
+    stages = vk.VK_SHADER_STAGE_COMPUTE_BIT | vk.VK_SHADER_STAGE_VERTEX_BIT
+    bindings = [
+        vk.VkDescriptorSetLayoutBinding(binding=i, descriptorType=kind, descriptorCount=1, stageFlags=stages)
+        for i, kind in enumerate(kinds)
+    ]
+    descriptors, offsets, arena = particle_arena(raster, count, direction)
     descriptor, layout, sort = create_pipeline(
         raster.cleanup,
         raster.device,
@@ -482,7 +503,7 @@ def particle_draw(raster, root, count, direction):
         (root / "sort.spv").read_bytes(),
         "VfxGpuSortMain",
     )
-    ds = bind_buffers(raster.cleanup, raster.device, descriptor, buffers, kinds, size)
+    ds = bind_ranges(raster.cleanup, raster.device, descriptor, descriptors, kinds)
     image, target = raster.image(
         SIZE,
         vk.VK_IMAGE_USAGE_TRANSFER_SRC_BIT | vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
@@ -499,7 +520,8 @@ def particle_draw(raster, root, count, direction):
     readback, result = host_buffer(*args, vk.VK_BUFFER_USAGE_TRANSFER_DST_BIT, SIZE**2 * 4)
     command = raster.commands()
     if ordered:
-        sort_before_draw(command, layout, sort, ds)
+        pool, elapsed = timestamp_interval(*args, raster.family)
+        sort_before_draw(command, layout, sort, ds, offsets, pool)
     begin = vk.VkRenderPassBeginInfo(
         renderPass=render_pass,
         framebuffer=fb,
@@ -509,20 +531,32 @@ def particle_draw(raster, root, count, direction):
     vk.vkCmdBeginRenderPass(command, begin, vk.VK_SUBPASS_CONTENTS_INLINE)
     bind = vk.VK_PIPELINE_BIND_POINT_GRAPHICS
     vk.vkCmdBindPipeline(command, bind, pipeline)
-    vk.vkCmdBindDescriptorSets(command, bind, layout, 0, 1, [ds], 0, None)
+    vk.vkCmdBindDescriptorSets(command, bind, layout, 0, 1, [ds], len(offsets), offsets)
     vk.vkCmdDraw(command, 6, count, 0, 0)
     vk.vkCmdEndRenderPass(command)
     vk.vkCmdCopyImageToBuffer(command, image, SRC, readback, 1, [region(SIZE)])
     raster.submit(command)
+    assert not any(arena[: offsets[0]])
+    if ordered and pool:
+        duration = elapsed()
+        assert duration > 0
+        print(f"sort_ns,{root.name},{count},{direction},{duration}")
     return bytes(result)
 
 
 @pytest.mark.parametrize("count", [16, 17, 2048])
 @pytest.mark.parametrize("direction,rgba", [(1, (32, 64, 128, 224)), (-1, (128, 32, 64, 224))])
-def test_sorted_billboard_composition(count, direction, rgba):
+@pytest.mark.parametrize("compiler", ["glslang", "dxc"])
+def test_sorted_billboard_composition(count, direction, rgba, compiler):
     directory = os.environ.get("HORO_RASTER_DIR")
     if not directory:
         pytest.skip("Run via RunVfxRasterProbes.cmake")
+    root = Path(directory)
+    version = vk.VK_API_VERSION_1_0
+    if compiler == "dxc":
+        root = Path(__file__).resolve().parents[2] / "fixtures" / "shaders" / "vfx_gpu_compute_locked"
+        version = vk.VK_MAKE_VERSION(1, 3, 0)
     with ExitStack() as cleanup:
-        pixels = particle_draw(Raster(cleanup, compute=True), Path(directory), count, direction)
+        raster = Raster(cleanup, compute=True, api_version=version)
+        pixels = particle_draw(raster, root, count, direction)
         assert_frame(pixels, 16, 16, rgba)

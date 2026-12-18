@@ -14,6 +14,7 @@ namespace Horo::Render {
     struct VfxGpuSortBudget final {
         std::uint32_t keys{};         /**< Zero disables sorted GPU draws. */
         bool requireIsolatedTiming{}; /**< Reject inline sorting when the profile requires a dedicated GPU timestamp interval. */
+        std::optional<std::uint64_t> nanoseconds; /**< Shared estimate allowance. A cold draw reserves the entire allowance. */
     };
 
     /** @brief One immutable emitter contribution; all allowances are the remaining GLOBAL scene budget.
@@ -60,6 +61,9 @@ namespace Horo::Render {
         bool observationOmitted{}; /**< An explicitly optional requested observation was omitted by unavailable/pressure admission. */
         std::uint32_t sortKeys{};  /**< Subtract from the view allowance only after successful admission. */
 
+        VfxGpuSortTiming previousSort;           /**< Measured after completion, independent of the current submission. */
+        std::uint64_t reservedSortNanoseconds{}; /**< Admission estimate, never reported as a measured duration. */
+
         /** @brief Borrows only inserted semantic passes. @return Stable records owned by this result. */
         [[nodiscard]] std::span<const RenderGraphPassWorkload> Workloads() const noexcept {
             return std::span{records}.first(recordCount);
@@ -84,6 +88,7 @@ namespace Horo::Render {
         std::uint32_t requiredKeys{}, remainingKeys{}; /**< Requested keys and the remaining per-view allowance. */
         std::uint64_t frameNumber{};
         std::uint32_t remainingFrameKeys{}; /**< Shared allowance before the failed admission. */
+        std::uint64_t requiredNanoseconds{}, remainingNanoseconds{};
     };
 
     /** @brief Allocation-free expected scheduling failure; owned error projection belongs outside measured frame work. */

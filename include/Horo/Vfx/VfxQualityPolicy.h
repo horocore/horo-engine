@@ -112,13 +112,14 @@ namespace Horo::Vfx {
 
     /** @brief Finite resource ceilings expressed independently by unit. */
     struct VfxResourceLimits final {
-        std::uint32_t maximumParticles{};    /**< Aggregate particle count. */
-        std::uint32_t maximumDecals{};       /**< Aggregate logical decal count. */
-        std::uint32_t maximumLights{};       /**< Aggregate VFX transient light count. */
-        std::uint32_t maximumVolumes{};      /**< Aggregate volumetric-effect count. */
-        std::uint64_t maximumMemoryBytes{};  /**< Total admitted bytes. */
-        double maximumCpuWorkMilliseconds{}; /**< Finite positive CPU work budget. */
-        double maximumGpuWorkMilliseconds{}; /**< Finite positive GPU work budget. */
+        std::uint32_t maximumParticles{};            /**< Aggregate particle count. */
+        std::uint32_t maximumDecals{};               /**< Aggregate logical decal count. */
+        std::uint32_t maximumLights{};               /**< Aggregate VFX transient light count. */
+        std::uint32_t maximumVolumes{};              /**< Aggregate volumetric-effect count. */
+        std::uint64_t maximumMemoryBytes{};          /**< Total admitted bytes. */
+        double maximumCpuWorkMilliseconds{};         /**< Finite positive CPU work budget. */
+        double maximumGpuWorkMilliseconds{};         /**< Finite positive GPU work budget. */
+        std::uint32_t maximumGpuSortKeysPerDraw{16}; /**< Effective device and package bound. Defaults to direct billboard sorting. */
     };
 
     /** @brief Owned immutable effective VFX facts and device/host limits. */

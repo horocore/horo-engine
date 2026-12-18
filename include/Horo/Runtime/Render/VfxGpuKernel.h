@@ -114,10 +114,22 @@ namespace Horo::Render {
 
     class IRenderGraphResourceLease;
 
+    /** @brief Last retired isolated sort dispatch on this simulation. Zero samples means no measurement yet. */
+    struct VfxGpuSortTiming final {
+        bool supported{};
+        std::uint64_t nanoseconds{};
+        std::uint64_t samples{};
+    };
+
     /** @brief Backend-owned exact simulation/ring lease; private native state never crosses the renderer boundary. */
     class IResidentVfxGpuSimulation {
     public:
         virtual ~IResidentVfxGpuSimulation() = default;
+
+        [[nodiscard]] virtual VfxGpuSortTiming SortTiming() const noexcept {
+            return {};
+        }
+
         /** @brief Returns the actual retained native-owner object and CPU vector-capacity payload bytes after cold preparation.
          * @details Excludes allocator/control-block overhead and native driver memory; it is not an exact RSS measurement.
          * The frontend separately accounts native backing and its own retained payloads in the shared ledger.
@@ -133,8 +145,9 @@ namespace Horo::Render {
 
     /** @brief Cold native parameter-storage requirements fulfilled through ordinary frontend buffer ownership.
      * @details No arena uses zero byteSize, operationSlots and parameterStrideBytes. Otherwise the descriptor must be exactly
-     * Uniform/HostVisible, with operationSlots positive and byteSize equal to their checked product with parameterStrideBytes.
-     * The stride is at least 128 bytes and aligned to 16 bytes. Native adapters may impose additional device alignment.
+     * Uniform/HostVisible (also Storage for a per-operation permutation), with operationSlots positive and byteSize equal to their checked
+     * product with parameterStrideBytes. The stride is at least 128 bytes and aligned to 16 bytes. Native adapters may impose additional
+     * device alignment.
      */
     struct NativeVfxGpuPreparationResources final {
         RenderBufferDescriptor parameterArena;

@@ -128,6 +128,13 @@ namespace Horo::Render::Detail {
         selected->properties = properties;
         selected->incarnation = incarnation;
         selected->frames = frames;
+        const auto timed = std::ranges::find_if(queues, [](const auto &queue) {
+            return queue.supportsGraphics && queue.supportsCompute && ValidTimestampProperties(queue);
+        });
+        if (timed != queues.end()) {
+            selected->sortQueue = *timed;
+            selected->timestamps = commands.TimestampFunctions();
+        }
         if (!LoadNative(*selected, resolver))
             return Result<void>::Failure(MakeError(VulkanBackendErrors::EntryPointMissing));
         impl_->kernels.reserve(4096);
@@ -146,13 +153,18 @@ namespace Horo::Render::Detail {
             return Outcome::Failure(access.ErrorValue());
         if (!VfxGpuStateBufferCount(descriptor))
             return Outcome::Failure(VulkanVfxGpuInvalid("Invalid pending particle-step bound."));
-        const auto alignment = std::max<VkDeviceSize>(16, impl_->device->properties.limits.minUniformBufferOffsetAlignment);
-        const auto stride = (VkDeviceSize{128} + alignment - 1) / alignment * alignment;
+        const auto &limits = impl_->device->properties.limits;
+        const bool ordered = UsesParticlePermutation(descriptor);
+        const auto storageAlignment = ordered ? limits.minStorageBufferOffsetAlignment : VkDeviceSize{1};
+        const auto alignment = std::max<VkDeviceSize>({16, limits.minUniformBufferOffsetAlignment, storageAlignment});
+        const auto bytes =
+            ordered ? ParticlePermutationOffset(limits) + sizeof(std::uint32_t) * descriptor.layout.capacity : VfxGpuDrawWords::Bytes;
+        const auto stride = (bytes + alignment - 1) / alignment * alignment;
+        const auto usage = ordered ? RenderBufferUsage::Uniform | RenderBufferUsage::Storage : RenderBufferUsage::Uniform;
         const auto slots = std::uint64_t{impl_->device->frames} * RenderGraphLimits::HardMaxPasses + descriptor.maximumPendingSteps;
         if (stride > std::numeric_limits<std::uint32_t>::max() || slots > std::numeric_limits<std::uint32_t>::max() / stride)
             return Outcome::Failure(MakeError(VulkanBackendErrors::ResourceUnsupported, "Native dynamic-uniform offsets exceed uint32."));
-        NativeVfxGpuPreparationResources plan{{static_cast<std::size_t>(slots * stride), RenderBufferUsage::Uniform,
-                                               RenderBufferAccess::HostVisible},
+        NativeVfxGpuPreparationResources plan{{static_cast<std::size_t>(slots * stride), usage, RenderBufferAccess::HostVisible},
                                               static_cast<std::uint32_t>(slots),
                                               static_cast<std::uint32_t>(stride)};
         if (plan.parameterArena.byteSize > descriptor.maximumRetainedBytes)

@@ -11,7 +11,7 @@ namespace Horo::Render::Detail {
 
         struct Modules final {
             std::shared_ptr<VulkanVfxGpuDevice> owner;
-            std::array<VkShaderModule, 3> values{};
+            std::array<VkShaderModule, 6> values{};
 
             explicit Modules(const std::shared_ptr<VulkanVfxGpuDevice> &device) noexcept : owner(device) {}
 
@@ -34,12 +34,14 @@ namespace Horo::Render::Detail {
                 return Result<void>::Failure(VulkanVfxGpuInvalid("Native particle SPIR-V is not a word stream."));
             std::vector<std::uint32_t> words(payload.Value().size() / 4);
             std::memcpy(words.data(), payload.Value().data(), payload.Value().size());
-            const auto entry = stage == ShaderStage::Compute  ? "SimulateParticles"
-                               : stage == ShaderStage::Vertex ? "VfxGpuVSMain"
-                                                              : "VfxGpuPSMain";
+            const auto entry = std::ranges::find(program.manifest.entryPoints, stage, [](const auto &point) {
+                return point.stage;
+            });
+            if (entry == program.manifest.entryPoints.end())
+                return Result<void>::Failure(VulkanVfxGpuInvalid("Missing particle shader stage."));
             RenderShaderModuleDescriptor descriptor;
             descriptor.stage = stage;
-            descriptor.entryPoint = entry;
+            descriptor.entryPoint = entry->name;
             if (!VulkanShaderDetail::HasEntry(words, descriptor))
                 return Result<void>::Failure(VulkanVfxGpuInvalid("Particle SPIR-V entry or instruction bounds differ from its package."));
             const VkShaderModuleCreateInfo info{.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
@@ -66,8 +68,22 @@ namespace Horo::Render::Detail {
             return Result<void>::Success();
         }
 
+        Result<void> CreateLayout(const VulkanVfxGpuDevice &owner, std::span<const VkDescriptorSetLayoutBinding> bindings,
+                                  VkDescriptorSetLayout &set, VkPipelineLayout &layout) {
+            const VkDescriptorSetLayoutCreateInfo info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+                                                       .bindingCount = static_cast<std::uint32_t>(bindings.size()),
+                                                       .pBindings = bindings.data()};
+            if (const auto made =
+                    Check(owner.native.createSetLayout(owner.device, &info, nullptr, &set), "vkCreateDescriptorSetLayout particle");
+                made.HasError())
+                return made;
+            const VkPipelineLayoutCreateInfo pipeline{.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                                                      .setLayoutCount = 1,
+                                                      .pSetLayouts = &set};
+            return Check(owner.native.createLayout(owner.device, &pipeline, nullptr, &layout), "vkCreatePipelineLayout particle");
+        }
+
         Result<void> Layout(VulkanVfxGpuKernel &kernel, bool compute) {
-            const auto &owner = *kernel.owner;
             std::array<VkDescriptorSetLayoutBinding, 5> bindings{};
             const auto count = compute ? 5u : 2u;
             for (std::uint32_t i = 0; i < count; ++i)
@@ -77,19 +93,17 @@ namespace Horo::Render::Detail {
                                .descriptorCount = 1,
                                .stageFlags =
                                    static_cast<VkShaderStageFlags>(compute ? VK_SHADER_STAGE_COMPUTE_BIT : VK_SHADER_STAGE_VERTEX_BIT)};
-            auto &set = compute ? kernel.computeSet : kernel.drawSet;
-            const VkDescriptorSetLayoutCreateInfo info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-                                                       .bindingCount = count,
-                                                       .pBindings = bindings.data()};
-            if (const auto made =
-                    Check(owner.native.createSetLayout(owner.device, &info, nullptr, &set), "vkCreateDescriptorSetLayout particle");
-                made.HasError())
-                return made;
-            const VkPipelineLayoutCreateInfo pipeline{.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-                                                      .setLayoutCount = 1,
-                                                      .pSetLayouts = &set};
-            return Check(owner.native.createLayout(owner.device, &pipeline, nullptr, compute ? &kernel.computeLayout : &kernel.drawLayout),
-                         "vkCreatePipelineLayout particle");
+            return CreateLayout(*kernel.owner, std::span{bindings}.first(count), compute ? kernel.computeSet : kernel.drawSet,
+                                compute ? kernel.computeLayout : kernel.drawLayout);
+        }
+
+        Result<void> OrderedLayout(VulkanVfxGpuKernel &kernel) {
+            constexpr auto stages = VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_VERTEX_BIT;
+            constexpr std::array<VkDescriptorSetLayoutBinding, 3> bindings{
+                {{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, stages, nullptr},
+                 {1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1, stages, nullptr},
+                 {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, 1, stages, nullptr}}};
+            return CreateLayout(*kernel.owner, bindings, kernel.orderedSet, kernel.orderedLayout);
         }
 
         struct DrawState final {
@@ -149,56 +163,91 @@ namespace Horo::Render::Detail {
             }
         };
 
-        Result<void> Pipelines(VulkanVfxGpuKernel &kernel, const Modules &modules, bool supportsSorting) {
-            auto &owner = *kernel.owner;
-            const VkComputePipelineCreateInfo compute{.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-                                                      .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-                                                                .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                                                                .module = modules.values[0],
-                                                                .pName = "SimulateParticles"},
-                                                      .layout = kernel.computeLayout};
-            if (const auto made = Check(owner.native.createCompute(owner.device, VK_NULL_HANDLE, 1, &compute, nullptr, &kernel.compute),
-                                        "vkCreateComputePipelines particle");
-                made.HasError())
-                return made;
+        Result<void> ComputePipeline(const VulkanVfxGpuDevice &owner, VkShaderModule module, const char *entry, VkPipelineLayout layout,
+                                     VkPipeline &output) {
+            const VkComputePipelineCreateInfo info{.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+                                                   .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                                                             .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                                                             .module = module,
+                                                             .pName = entry},
+                                                   .layout = layout};
+            return Check(owner.native.createCompute(owner.device, VK_NULL_HANDLE, 1, &info, nullptr, &output),
+                         "vkCreateComputePipelines particle");
+        }
+
+        Result<void> BillboardPipelines(const Modules &modules, bool ordered, bool sorted, VkPipelineLayout layout, VkPipeline &color,
+                                        VkPipeline &withDepth) {
+            const auto &owner = *modules.owner;
             const std::array<VkPipelineShaderStageCreateInfo, 2> stages{{{.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                                                                           .stage = VK_SHADER_STAGE_VERTEX_BIT,
-                                                                          .module = modules.values[1],
-                                                                          .pName = "VfxGpuVSMain"},
+                                                                          .module = modules.values[ordered ? 4 : 1],
+                                                                          .pName = ordered ? "VfxGpuOrderedVSMain" : "VfxGpuVSMain"},
                                                                          {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                                                                           .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-                                                                          .module = modules.values[2],
+                                                                          .module = modules.values[ordered ? 5 : 2],
                                                                           .pName = "VfxGpuPSMain"}}};
             DrawState state;
-            for (const auto sorted : {false, true}) {
-                if (sorted && !supportsSorting)
-                    continue;
-                state.attachment.srcColorBlendFactor = sorted ? VK_BLEND_FACTOR_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
-                state.attachment.dstColorBlendFactor = sorted ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
-                state.attachment.dstAlphaBlendFactor = state.attachment.dstColorBlendFactor;
-                for (const auto depth : {false, true}) {
-                    auto &pipeline =
-                        sorted ? (depth ? kernel.sortedDepth : kernel.sortedColor) : (depth ? kernel.drawDepth : kernel.drawColor);
-                    auto info = state.Info(kernel.drawLayout, stages, depth);
-                    if (const auto made = Check(owner.native.createGraphics(owner.device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline),
-                                                "vkCreateGraphicsPipelines particle");
-                        made.HasError())
-                        return made;
-                }
+            state.attachment.srcColorBlendFactor = sorted ? VK_BLEND_FACTOR_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
+            state.attachment.dstColorBlendFactor = sorted ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
+            state.attachment.dstAlphaBlendFactor = state.attachment.dstColorBlendFactor;
+            for (const auto depth : {false, true}) {
+                auto info = state.Info(layout, stages, depth);
+                auto &pipeline = depth ? withDepth : color;
+                if (auto made = Check(owner.native.createGraphics(owner.device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline),
+                                      "vkCreateGraphicsPipelines particle");
+                    made.HasError())
+                    return made;
             }
             return Result<void>::Success();
         }
-    }  // namespace
 
-    namespace {
-        Result<void> PrepareFamily(VulkanVfxGpuKernel &kernel, const CookedVfxGpuPrograms &programs, const Modules &modules) {
+        bool OrderedBindings(const CookedVfxGpuProgram &program) {
+            const auto &bindings = program.artifact.reflection->reflection.targetBindings;
+            return bindings.size() == 3 && std::ranges::all_of(bindings, [](const auto &row) {
+                return row.active && row.nativeSpace == 0 && row.nativeBinding < 3 && row.id == ShaderBindingId{row.nativeBinding + 1};
+            });
+        }
+
+        Result<void> PrepareOrdering(VulkanVfxGpuKernel &kernel, const CookedVfxGpuOrdering &ordering, Modules &modules) {
+            using enum VfxGpuProgramRole;
+            const auto &limits = kernel.owner->properties.limits;
+            if (limits.maxComputeWorkGroupInvocations < 128 || limits.maxComputeWorkGroupSize[0] < 128 ||
+                limits.maxComputeSharedMemorySize < 16384 || !limits.maxDescriptorSetStorageBuffersDynamic ||
+                !OrderedBindings(ordering.sort) || !OrderedBindings(ordering.orderedDraw))
+                return Result<void>::Failure(
+                    VulkanVfxGpuInvalid("Particle ordering requires a 128-thread workgroup, 16 KiB shared memory and matching bindings."));
+            if (auto made = Module(modules, 3, ordering.sort, Sort, ShaderStage::Compute); made.HasError())
+                return made;
+            if (auto made = Module(modules, 4, ordering.orderedDraw, OrderedDraw, ShaderStage::Vertex); made.HasError())
+                return made;
+            if (auto made = Module(modules, 5, ordering.orderedDraw, OrderedDraw, ShaderStage::Fragment); made.HasError())
+                return made;
+            if (auto ready = OrderedLayout(kernel); ready.HasError())
+                return ready;
+            if (auto ready = ComputePipeline(*kernel.owner, modules.values[3], "VfxGpuSortMain", kernel.orderedLayout, kernel.sort);
+                ready.HasError())
+                return ready;
+            return BillboardPipelines(modules, true, true, kernel.orderedLayout, kernel.orderedColor, kernel.orderedDepth);
+        }
+
+        Result<void> PrepareFamily(VulkanVfxGpuKernel &kernel, const CookedVfxGpuPrograms &programs, Modules &modules) {
             if (auto ready = Mappings(kernel, programs); ready.HasError())
                 return ready;
-            if (auto ready = Layout(kernel, true); ready.HasError())
+            for (bool compute : {true, false})
+                if (auto ready = Layout(kernel, compute); ready.HasError())
+                    return ready;
+            if (auto ready = ComputePipeline(*kernel.owner, modules.values[0], "SimulateParticles", kernel.computeLayout, kernel.compute);
+                ready.HasError())
                 return ready;
-            if (auto ready = Layout(kernel, false); ready.HasError())
+            if (auto ready = BillboardPipelines(modules, false, false, kernel.drawLayout, kernel.drawColor, kernel.drawDepth);
+                ready.HasError())
                 return ready;
-            return Pipelines(kernel, modules, programs.draw.manifest.sourceRevision >= 2);
+            if (programs.draw.manifest.sourceRevision < 2)
+                return Result<void>::Success();
+            if (auto ready = BillboardPipelines(modules, false, true, kernel.drawLayout, kernel.sortedColor, kernel.sortedDepth);
+                ready.HasError())
+                return ready;
+            return programs.ordering ? PrepareOrdering(kernel, *programs.ordering, modules) : Result<void>::Success();
         }
     }  // namespace
 
@@ -209,17 +258,17 @@ namespace Horo::Render::Detail {
     void VulkanVfxGpuKernel::Reset() noexcept {
         if (!owner)
             return;
-        for (auto *pipeline : {&compute, &drawColor, &drawDepth, &sortedColor, &sortedDepth})
+        for (auto *pipeline : {&compute, &drawColor, &drawDepth, &sortedColor, &sortedDepth, &sort, &orderedColor, &orderedDepth})
             if (*pipeline) {
                 owner->native.destroyPipeline(owner->device, *pipeline, nullptr);
                 *pipeline = {};
             }
-        for (auto *layout : {&computeLayout, &drawLayout})
+        for (auto *layout : {&computeLayout, &drawLayout, &orderedLayout})
             if (*layout) {
                 owner->native.destroyLayout(owner->device, *layout, nullptr);
                 *layout = {};
             }
-        for (auto *set : {&computeSet, &drawSet})
+        for (auto *set : {&computeSet, &drawSet, &orderedSet})
             if (*set) {
                 owner->native.destroySetLayout(owner->device, *set, nullptr);
                 *set = {};

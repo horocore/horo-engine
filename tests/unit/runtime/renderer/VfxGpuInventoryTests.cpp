@@ -40,6 +40,22 @@ namespace Horo::Render::ProtocolFake {
         return Result<VfxGpuPreparationReceipt>::Failure(Failure());
     }
 
+    TEST_CASE("FAKE retries cannot replace the ordering family of a live GPU source", "[vfx-gpu][frontend][protocol-fake]") {
+        auto audit = std::make_shared<Audit>();
+        auto frontend = Create(audit);
+        Vfx::Tests::GpuSeedFixture seed;
+        auto logical = seed.Prepare();
+        REQUIRE(PrepareCold(*frontend, *logical).HasValue());
+        CookedVfxGpuPrograms replacement;
+        replacement.ordering.emplace();
+        const auto changed = frontend->PrepareVfxGpuSimulation(logical->Preparation(), replacement, logical->LifetimeCancellation());
+        REQUIRE(changed.HasError());
+        CHECK(changed.ErrorValue().code.Value() == VfxGpuSimulationErrors::InvalidPreparation.code.Value());
+        CHECK(PrepareCold(*frontend, *logical).HasValue());
+        REQUIRE(frontend->BeginShutdown().HasValue());
+        CHECK(Value(frontend->PollDrain()) == RenderBackendDrainProgress::Drained);
+    }
+
     TEST_CASE("FAKE cold canonical inventory rollback reaps actual registry pins before a frame-free retry",
               "[vfx-gpu][frontend][protocol-fake][rollback]") {
         Vfx::Tests::GpuSeedFixture seed;

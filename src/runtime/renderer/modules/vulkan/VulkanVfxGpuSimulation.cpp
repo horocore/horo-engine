@@ -56,7 +56,7 @@ namespace Horo::Render::Detail {
             }
             auto arena =
                 resources.CaptureVfxGpuBuffer(source.parameterArena, source.id.owner, source.preparationResources.parameterArena.byteSize,
-                                              RenderBufferUsage::Uniform, true);
+                                              source.preparationResources.parameterArena.usage, true);
             if (arena.HasError())
                 return Result<void>::Failure(arena.ErrorValue());
             simulation.arena = std::move(arena).Value();
@@ -66,11 +66,12 @@ namespace Horo::Render::Detail {
         Result<void> DescriptorPool(VulkanVfxGpuSimulation &simulation) {
             const auto n = simulation.descriptor.maximumPendingSteps;
             const auto draws = static_cast<std::uint32_t>(simulation.states.size());
-            const std::array<VkDescriptorPoolSize, 2> sizes{
-                {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, n * 4 + draws}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, n + draws}}};
+            const std::array<VkDescriptorPoolSize, 3> sizes{{{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, n * 4 + draws},
+                                                             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, n + draws},
+                                                             {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, draws}}};
             const VkDescriptorPoolCreateInfo info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                                                   .maxSets = n + draws,
-                                                  .poolSizeCount = 2,
+                                                  .poolSizeCount = UsesParticlePermutation(simulation.descriptor) ? 3u : 2u,
                                                   .pPoolSizes = sizes.data()};
             const auto result = simulation.owner->native.createPool(simulation.owner->device, &info, nullptr, &simulation.pool);
             return result == VK_SUCCESS ? Result<void>::Success()
@@ -79,7 +80,9 @@ namespace Horo::Render::Detail {
 
         Result<void> Sets(VulkanVfxGpuSimulation &simulation, bool compute) {
             auto &sets = compute ? simulation.computeSets : simulation.drawSets;
-            const auto layout = compute ? simulation.kernel->computeSet : simulation.kernel->drawSet;
+            const auto drawLayout =
+                UsesParticlePermutation(simulation.descriptor) ? simulation.kernel->orderedSet : simulation.kernel->drawSet;
+            const auto layout = compute ? simulation.kernel->computeSet : drawLayout;
             std::vector<VkDescriptorSetLayout> layouts(sets.size(), layout);
             const VkDescriptorSetAllocateInfo info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                                                    .descriptorPool = simulation.pool,
@@ -91,20 +94,26 @@ namespace Horo::Render::Detail {
         }
 
         void DrawSets(VulkanVfxGpuSimulation &simulation) {
+            const bool ordered = UsesParticlePermutation(simulation.descriptor);
+            const auto count = ordered ? 3u : 2u;
+            const auto &limits = simulation.owner->properties.limits;
+            constexpr std::array types{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
+                                       VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC};
             for (std::size_t i = 0; i < simulation.states.size(); ++i) {
-                const std::array<VkDescriptorBufferInfo, 2> buffers{
+                const std::array<VkDescriptorBufferInfo, 3> buffers{
                     {{simulation.states[i].capture.resource.buffer, 0, simulation.descriptor.layout.byteCount},
-                     {simulation.arena.resource.buffer, 0, VfxGpuDrawWords::Bytes}}};
-                std::array<VkWriteDescriptorSet, 2> writes{};
-                for (std::size_t binding = 0; binding < 2; ++binding)
+                     {simulation.arena.resource.buffer, 0, VfxGpuDrawWords::Bytes},
+                     {simulation.arena.resource.buffer, ParticlePermutationOffset(limits),
+                      sizeof(std::uint32_t) * simulation.descriptor.layout.capacity}}};
+                std::array<VkWriteDescriptorSet, 3> writes{};
+                for (std::uint32_t binding = 0; binding < count; ++binding)
                     writes[binding] = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                        .dstSet = simulation.drawSets[i],
-                                       .dstBinding = simulation.kernel->drawBindings[binding],
+                                       .dstBinding = ordered ? binding : simulation.kernel->drawBindings[binding],
                                        .descriptorCount = 1,
-                                       .descriptorType =
-                                           binding ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                       .descriptorType = types[binding],
                                        .pBufferInfo = &buffers[binding]};
-                simulation.owner->native.updateSets(simulation.owner->device, 2, writes.data(), 0, nullptr);
+                simulation.owner->native.updateSets(simulation.owner->device, count, writes.data(), 0, nullptr);
             }
         }
 
@@ -152,6 +161,24 @@ namespace Horo::Render::Detail {
             }
         }
 
+        Result<void> PrepareSortQueries(VulkanVfxGpuSimulation &simulation) {
+            const auto &owner = *simulation.owner;
+            if (!UsesParticlePermutation(simulation.descriptor) || !owner.timestamps.IsComplete())
+                return Result<void>::Success();
+            const VkQueryPoolCreateInfo info{.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+                                             .queryType = VK_QUERY_TYPE_TIMESTAMP,
+                                             .queryCount = simulation.plan.operationSlots * 2u};
+            VkQueryPool pool{};
+            const auto result = owner.timestamps.create(owner.device, &info, nullptr, &pool);
+            if (result == VK_ERROR_DEVICE_LOST)
+                return Result<void>::Failure(VulkanVfxGpuNativeFailure("vkCreateQueryPool particle sorting", result));
+            if (result == VK_SUCCESS && pool) {
+                simulation.sortQueries = pool;
+                simulation.sortTiming.supported = true;
+            }
+            return Result<void>::Success();
+        }
+
         Result<void> InitializeSimulation(VulkanVfxGpuSimulation &simulation) {
             const auto &d = simulation.descriptor;
             try {
@@ -162,6 +189,8 @@ namespace Horo::Render::Detail {
                 simulation.receipts.resize(d.maximumPendingSteps * 2);
                 simulation.computeSets.resize(d.maximumPendingSteps);
                 simulation.drawSets.resize(simulation.states.size());
+                if (auto timed = PrepareSortQueries(simulation); timed.HasError())
+                    return timed;
                 return PrepareVulkanVfxGpuDescriptors(simulation);
             } catch (const std::bad_alloc &) {
                 return Result<void>::Failure(MakeError(VulkanBackendErrors::ResourceCreationFailed));
@@ -197,6 +226,11 @@ namespace Horo::Render::Detail {
 
     void VulkanVfxGpuSimulation::ReleaseNative() noexcept {
         stopped = true;
+        if (sortQueries) {
+            owner->timestamps.destroy(owner->device, sortQueries, nullptr);
+            sortQueries = {};
+            sortTiming = {};
+        }
         if (pool) {
             owner->native.destroyPool(owner->device, pool, nullptr);
             pool = {};
@@ -235,6 +269,7 @@ namespace Horo::Render::Detail {
         const auto observations = d.readback.enabled ? d.readback.maximumPendingResults : 1u;
         if (const std::array valid{preparation.id.IsValid(), bool(preparation.resourceLease), kernel && kernel->owner == impl_->device,
                                    !d.sortedTransparency || (kernel && kernel->sortedColor && kernel->sortedDepth),
+                                   !UsesParticlePermutation(d) || (kernel && kernel->sort && kernel->orderedColor && kernel->orderedDepth),
                                    preparation.deviceIncarnation == impl_->device->incarnation,
                                    preparation.states.size() == VfxGpuStateBufferCount(d), preparation.observations.size() == observations,
                                    SamePlan(plan.Value(), preparation.preparationResources),

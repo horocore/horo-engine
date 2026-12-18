@@ -173,7 +173,7 @@ namespace Horo::Vfx {
         };
 
         /** @brief Reject unavailable execution paths before reserving memory or evaluating time budgets. */
-        [[nodiscard]] Fit CheckDomain(const VfxCapabilities &capabilities, const LimitRequest &request,
+        [[nodiscard]] Fit CheckDomain(const VfxCapabilities &capabilities, const VfxQualityPolicy &policy, const LimitRequest &request,
                                       const VfxCapabilityMask &required) noexcept {
             if (request.domain == ResolvedSimulationDomain::CPU)
                 return capabilities.Support(VfxCapability::CpuSimulation) == VfxCapabilitySupport::Available ? Fit::Accepted
@@ -182,9 +182,11 @@ namespace Horo::Vfx {
                 capabilities.Support(VfxCapability::GpuSimulation) != VfxCapabilitySupport::Available ||
                 !HasCapabilities(capabilities, required))
                 return Fit::Unsupported;
-            // Direct draws sort the full reserved capacity, including inactive slots.
+            // Sort the entire preparation, including inactive slots. Neither a tier nor a device can enlarge the kernel.
+            const auto sortLimit = std::min({capabilities.Limits().maximumGpuSortKeysPerDraw, policy.Limits().maximumGpuSortKeysPerDraw,
+                                             Render::MaximumSortedGpuParticles});
             if (request.category == VfxEffectCategory::Particle && required[static_cast<std::size_t>(VfxCapability::GpuSorting)] &&
-                request.count > Render::MaximumSortedGpuParticles)
+                request.count > sortLimit)
                 return Fit::Limit;
             return Fit::Accepted;
         }
@@ -193,7 +195,7 @@ namespace Horo::Vfx {
                                      const VfxCapabilityMask &required, std::uint64_t &memoryBytes) noexcept {
             using enum Fit;
             using enum ResolvedSimulationDomain;
-            if (const auto fit = CheckDomain(capabilities, request, required); fit != Accepted)
+            if (const auto fit = CheckDomain(capabilities, policy, request, required); fit != Accepted)
                 return fit;
             if (const auto countLimit =
                     std::min(CategoryLimit(capabilities.Limits(), request.category), CategoryLimit(policy.Limits(), request.category));

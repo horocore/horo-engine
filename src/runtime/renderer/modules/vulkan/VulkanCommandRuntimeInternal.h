@@ -97,19 +97,7 @@ namespace Horo::Render::Detail {
 
         Dispatch dispatch;
 
-        struct TimestampDispatch {
-            PFN_vkCreateQueryPool create{};
-            PFN_vkDestroyQueryPool destroy{};
-            PFN_vkCmdResetQueryPool reset{};
-            PFN_vkCmdWriteTimestamp2 write{};
-            PFN_vkGetQueryPoolResults results{};
-
-            [[nodiscard]] bool IsComplete() const noexcept {
-                return create && destroy && reset && write && results;
-            }
-        };
-
-        TimestampDispatch timestamps;
+        VulkanTimestampDispatch timestamps;
 
         VkDevice device{VK_NULL_HANDLE};
         std::thread::id owner;

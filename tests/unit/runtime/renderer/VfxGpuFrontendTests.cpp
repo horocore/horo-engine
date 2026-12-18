@@ -192,6 +192,28 @@ namespace Horo::Render::ProtocolFake {
                 CheckDeniedView(moved, builder, request, 0);
             }
 
+            void CheckSortDuration(bool cold) {
+                const auto keys = receipt.Descriptor().layout.capacity;
+                audit->Sim()->timing = cold ? VfxGpuSortTiming{true} : VfxGpuSortTiming{true, 600, 1};
+                auto frame = Value(frontend->BeginFrame({.frameNumber = ++frameNumber, .outputExtent = {16, 16}},
+                                                        {.gpu = {.keys = keys * 2, .requireIsolatedTiming = true, .nanoseconds = 1000}}));
+                auto builder =
+                    Value(RenderGraphBuilder::Create({.maxPasses = 8, .maxResources = 8, .maxUsages = 16, .maxDependencies = 16}));
+                auto request = ViewRequest(builder);
+                request.remainingSortKeys = keys;
+                const auto first = frame.ScheduleVfxGpu(builder, request);
+                REQUIRE(first.HasValue());
+                CHECK(first.Value().previousSort.samples == (cold ? 0u : 1u));
+                CHECK(first.Value().reservedSortNanoseconds == (cold ? 1000u : 600u));
+                request.view.originDelta.x = 1;
+                const auto denied = RejectWithoutAllocating(frame, builder, request);
+                REQUIRE(denied.SortBudgetEvidence());
+                const auto &evidence = *denied.SortBudgetEvidence();
+                CHECK(evidence.remainingFrameKeys == keys);
+                CHECK(evidence.remainingNanoseconds == (cold ? 0u : 400u));
+                CHECK(evidence.requiredNanoseconds == (cold ? 1u : 600u));
+            }
+
             void CheckTimingRequirement() {
                 const auto keys = receipt.Descriptor().layout.capacity;
                 auto frame = Value(frontend->BeginFrame({.frameNumber = ++frameNumber, .outputExtent = {16, 16}},
@@ -320,6 +342,13 @@ namespace Horo::Render::ProtocolFake {
         fixture.Next();
         fixture.CheckFrameBudget();
         fixture.CheckFrameBudget();
+    }
+
+    TEST_CASE("GPU sorting reserves cold and measured time across views without allocating", "[vfx-gpu][frontend][protocol-fake]") {
+        const auto cold = GENERATE(false, true);
+        Fixture fixture(false, true, Vfx::ParticleSortMode::ByDistance);
+        fixture.Next();
+        fixture.CheckSortDuration(cold);
     }
 
     TEST_CASE("Inline GPU sorting cannot claim isolated hardware timing", "[vfx-gpu][frontend][protocol-fake]") {
