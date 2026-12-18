@@ -1,3 +1,4 @@
+#include "Horo/Runtime/Render/VfxGpuFrameValues.h"
 #include "Horo/Vfx/CpuParticleSimulator.h"
 #include "Horo/Vfx/VfxQualityPolicy.h"
 #include "support/VfxTestSupport.h"
@@ -336,6 +337,66 @@ namespace Horo::Vfx {
         requirements = Requirements(SimulationPreference::RequireGPU, 2);
         requirements.bytesPerElement = std::numeric_limits<std::uint64_t>::max();
         CheckError(ResolveSimulationDomain(capabilities, policy, Request(capabilities, policy, requirements)), VfxErrors::LimitExceeded);
+    }
+
+    TEST_CASE("Sorted GPU particles respect the direct draw limit before selecting a domain", "[unit][vfx][quality]") {
+        const auto capabilities = Capabilities();
+        const auto policy = Policy();
+        constexpr auto ceiling = Render::MaximumSortedGpuParticles;
+        auto requirements = Requirements(SimulationPreference::RequireGPU, ceiling);
+        requirements.requiredGpuCapabilities = Required({VfxCapability::GpuSorting});
+        const auto resolve = [&] {
+            return ResolveSimulationDomain(capabilities, policy, Request(capabilities, policy, requirements));
+        };
+
+        const auto exact = resolve();
+        REQUIRE(exact.HasValue());
+        CHECK(exact.Value().domain == ResolvedSimulationDomain::GPU);
+        requirements.requestedCount = ceiling + 1;
+        CheckError(resolve(), VfxErrors::LimitExceeded);
+
+        requirements.preference = SimulationPreference::PreferGPU;
+        const auto cpu = resolve();
+        REQUIRE(cpu.HasValue());
+        CHECK(cpu.Value().domain == ResolvedSimulationDomain::CPU);
+        CHECK(cpu.Value().selectedCount == ceiling + 1);
+        CHECK(cpu.Value().degradation == VfxDegradation::None);
+
+        requirements.requiredGpuCapabilities = {};
+        const auto unsorted = resolve();
+        REQUIRE(unsorted.HasValue());
+        CHECK(unsorted.Value().domain == ResolvedSimulationDomain::GPU);
+    }
+
+    TEST_CASE("Reduced GPU counts retain the primary sort requirement", "[unit][vfx][quality]") {
+        const auto capabilities = Capabilities();
+        const auto policy = Policy();
+        constexpr auto ceiling = Render::MaximumSortedGpuParticles;
+        auto primary = Requirements(SimulationPreference::RequireGPU, ceiling + 2);
+        primary.requiredGpuCapabilities = Required({VfxCapability::GpuSorting});
+        const VfxFallbackVariant oversized{.stableId = 1,
+                                           .category = VfxEffectCategory::Particle,
+                                           .degradation = VfxDegradation::ReducedCount,
+                                           .domain = ResolvedSimulationDomain::GPU,
+                                           .selectedCount = ceiling + 1,
+                                           .bytesPerElement = 64,
+                                           .workMilliseconds = 1.0};
+        auto admitted = oversized;
+        admitted.stableId = 2;
+        admitted.selectedCount = ceiling;
+        const std::array variants{oversized, admitted};
+        const auto result = ResolveSimulationDomain(capabilities, policy, Request(capabilities, policy, primary, variants));
+        REQUIRE(result.HasValue());
+        CHECK(result.Value().selectedVariantId == admitted.stableId);
+        CHECK(result.Value().selectedCount == ceiling);
+        CHECK(result.Value().selectedMemoryBytes == ceiling * admitted.bytesPerElement);
+        CHECK(result.Value().degradation == VfxDegradation::ReducedCount);
+
+        auto facts = Facts();
+        facts[static_cast<std::size_t>(VfxCapability::GpuSorting)].support = VfxCapabilitySupport::Unsupported;
+        const auto unsupported = VfxCapabilities::Create(CapabilityRevision(), facts, Limits()).Value();
+        CheckError(ResolveSimulationDomain(unsupported, policy, Request(unsupported, policy, primary, variants)),
+                   VfxErrors::MissingVariant);
     }
 
     TEST_CASE("Authored degradations use fixed kind and stable identity ordering", "[unit][vfx][quality]") {

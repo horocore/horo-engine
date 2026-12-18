@@ -1010,6 +1010,15 @@ draws bypass the network. A revision 1 kernel can still draw additive particles
 and rejects sorted activation. Recook for both Vulkan and Metal before using
 translucency. The GPU bound limits work per draw and does not measure GPU time.
 
+When resolving a distance-sorted GPU particle source, include
+`VfxCapability::GpuSorting` in the required GPU capabilities. The resolver
+checks the entire reserved capacity against `MaximumSortedGpuParticles`.
+For example, a 17-slot source with `PreferGPU` and an eligible CPU kernel keeps
+all 17 slots on the CPU. With `RequireGPU`, it needs a compatible authored
+variant or fails admission. Reducing the count preserves the sort requirement,
+even when the variant omits the flag. A separately cooked substitute declares
+its own capabilities.
+
 ## Reproducible checks
 
 Run these commands from a configured Release build. The optional shader probes
