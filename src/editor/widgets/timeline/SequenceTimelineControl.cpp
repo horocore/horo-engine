@@ -268,8 +268,9 @@ namespace Horo::Editor::Ui {
                       const float height) {
             const ImVec2 origin = ImGui::GetCursorScreenPos();
             const float width = std::max(1.0F, ImGui::GetContentRegionAvail().x);
-            ImGui::InvisibleButton("##lane", {width, height}, ImGuiButtonFlags_EnableNav);
-            const bool changed = ScrubLane(duration, state);
+            const bool pressed = ImGui::InvisibleButton("##lane", {width, height}, ImGuiButtonFlags_EnableNav);
+            const bool activate = pressed && ImGui::IsItemActivated() && ImGui::GetIO().KeyMods == 0;
+            const bool changed = ScrubLane(duration, state) || activate;
             auto *draw = ImGui::GetWindowDrawList();
             draw->AddRectFilled(origin, {origin.x + width, origin.y + height}, Theme::U32(Theme::Bg2()),
                                 Theme::GetActiveTokens().radii.control);

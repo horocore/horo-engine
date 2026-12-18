@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <imgui.h>
+#include <utility>
 
 namespace {
     struct TimelineFixture {
@@ -22,6 +23,53 @@ namespace {
 
         ~TimelineFixture() {
             ImGui::DestroyContext();
+        }
+    };
+
+    struct LaneKeyboard final {
+        const Horo::Cinematic::SequenceAsset &source;
+        Horo::Editor::SequenceTimelineState &state;
+        const Horo::Editor::Theme::Fonts &fonts;
+
+        bool Draw() const {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos({0, 0});
+            ImGui::SetNextWindowSize({800, 700});
+            ImGui::Begin("Timeline", nullptr, ImGuiWindowFlags_NoSavedSettings);
+            static const Horo::Editor::Ui::SequenceTimelineLabels labels{.value = "Value",
+                                                                         .interpolation = "Interpolation",
+                                                                         .modes = {"Constant", "Linear", "Cubic", "Hermite"},
+                                                                         .incomingFrames = "Frames",
+                                                                         .incoming = "Incoming",
+                                                                         .set_key = "Set key",
+                                                                         .move_key = "Move key",
+                                                                         .delete_key = "Delete key",
+                                                                         .solo = "Solo",
+                                                                         .mute = "Mute",
+                                                                         .sample = "Sample"};
+            const bool changed = Horo::Editor::Ui::SequenceTimeline(source, state, labels, fonts);
+            ImGui::End();
+            ImGui::Render();
+            return changed;
+        }
+
+        bool Press(ImGuiKey key) const {
+            auto &io = ImGui::GetIO();
+            io.AddKeyEvent(key, true);
+            const bool changed = Draw();
+            io.AddKeyEvent(key, false);
+            CHECK_FALSE(Draw());
+            return changed;
+        }
+
+        void FocusTable() const {
+            CHECK_FALSE(Draw());
+            CHECK_FALSE(Draw());
+            // Tab through zoom, scroll and playhead, then enter the scrollable track table.
+            for (int step = 0; step < 4; ++step)
+                CHECK_FALSE(Press(ImGuiKey_Tab));
+            CHECK_FALSE(Press(ImGuiKey_Enter));
+            CHECK_FALSE(Draw());
         }
     };
 }  // namespace
@@ -77,54 +125,62 @@ TEST_CASE_METHOD(TimelineFixture, "Keyboard navigation scrubs focused sequence l
     const auto source = SequenceDocumentTests::Asset();
     const auto authored = source.Data();
     SequenceTimelineState state{.firstFrame = 10, .playhead = 19, .zoom = 24.0};
-    const auto draw = [&] {
-        ImGui::NewFrame();
-        ImGui::SetNextWindowPos({0, 0});
-        ImGui::SetNextWindowSize({800, 700});
-        ImGui::Begin("Timeline", nullptr, ImGuiWindowFlags_NoSavedSettings);
-        const bool changed = Ui::SequenceTimeline(source, state, {}, fonts);
-        ImGui::End();
-        ImGui::Render();
-        return changed;
-    };
-    const auto press = [&](const ImGuiKey key) {
-        io.AddKeyEvent(key, true);
-        const bool changed = draw();
-        io.AddKeyEvent(key, false);
-        CHECK_FALSE(draw());
-        return changed;
-    };
-
-    CHECK_FALSE(draw());
-    CHECK_FALSE(draw());
-    // Tab through zoom, scroll and playhead, then enter the scrollable track table.
-    for (int step = 0; step < 4; ++step)
-        CHECK_FALSE(press(ImGuiKey_Tab));
-    CHECK_FALSE(press(ImGuiKey_Enter));
-    CHECK_FALSE(draw());
-    CHECK(press(ImGuiKey_RightArrow));
+    LaneKeyboard keyboard{source, state, fonts};
+    keyboard.FocusTable();
+    CHECK(keyboard.Press(ImGuiKey_RightArrow));
     CHECK(state.playhead == 20);
     CHECK(state.firstFrame == 11);
-    CHECK(press(ImGuiKey_End));
+    CHECK(keyboard.Press(ImGuiKey_End));
     CHECK(state.playhead == 239);
     CHECK(state.firstFrame == 230);
-    CHECK_FALSE(press(ImGuiKey_RightArrow));
-    CHECK(press(ImGuiKey_LeftArrow));
+    CHECK_FALSE(keyboard.Press(ImGuiKey_RightArrow));
+    CHECK(keyboard.Press(ImGuiKey_LeftArrow));
     CHECK(state.playhead == 238);
-    CHECK(press(ImGuiKey_Home));
+    CHECK(keyboard.Press(ImGuiKey_Home));
     CHECK(state.playhead == 0);
     CHECK(state.firstFrame == 0);
-    CHECK_FALSE(press(ImGuiKey_LeftArrow));
-    CHECK_FALSE(press(ImGuiKey_DownArrow));
-    CHECK(press(ImGuiKey_RightArrow));
+    CHECK_FALSE(keyboard.Press(ImGuiKey_LeftArrow));
+    CHECK_FALSE(keyboard.Press(ImGuiKey_DownArrow));
+    CHECK(keyboard.Press(ImGuiKey_RightArrow));
     CHECK(state.playhead == 1);
     io.AddKeyEvent(ImGuiMod_Ctrl, true);
-    CHECK_FALSE(press(ImGuiKey_RightArrow));
+    CHECK_FALSE(keyboard.Press(ImGuiKey_RightArrow));
     io.AddKeyEvent(ImGuiMod_Ctrl, false);
-    CHECK_FALSE(draw());
+    CHECK_FALSE(keyboard.Draw());
     CHECK(state.playhead == 1);
-    CHECK_FALSE(press(ImGuiKey_Escape));
-    CHECK_FALSE(press(ImGuiKey_RightArrow));
+    CHECK_FALSE(keyboard.Press(ImGuiKey_Escape));
+    CHECK_FALSE(keyboard.Press(ImGuiKey_RightArrow));
     CHECK(state.playhead == 1);
     CHECK(source.Data() == authored);
+}
+
+TEST_CASE_METHOD(TimelineFixture, "A focused lane can be selected without leaving the current frame",
+                 "[unit][editor][sequence][keyboard]") {
+    using namespace Horo::Editor;
+    ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    auto data = SequenceDocumentTests::Asset().Data();
+    auto &track = data.tracks.front();
+    track.type = Horo::Cinematic::SequenceTrackType::Property;
+    track.keys = {{0, 3.5F}, {15, 2.0F}};
+    const auto source = Horo::Cinematic::SequenceAsset::Create(std::move(data)).Value();
+    SequenceTimelineState state{.playhead = 0};
+    LaneKeyboard keyboard{source, state, fonts};
+    keyboard.FocusTable();
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+    CHECK_FALSE(keyboard.Press(ImGuiKey_Space));
+    CHECK(state.selectedTrack == 0);
+    ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+    CHECK_FALSE(keyboard.Draw());
+    SECTION("Enter") {
+        CHECK(keyboard.Press(ImGuiKey_Enter));
+    }
+    SECTION("Space") {
+        CHECK(keyboard.Press(ImGuiKey_Space));
+    }
+    CHECK(state.selectedTrack == source.Data().tracks.front().id.stableValue);
+    CHECK(state.value == 3.5F);
+    CHECK(state.playhead == 0);
+    CHECK(state.firstFrame == 0);
+    CHECK_FALSE(state.draggingKey);
+    CHECK(state.edit == SequenceEdit::None);
 }
