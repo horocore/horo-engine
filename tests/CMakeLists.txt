@@ -7404,7 +7404,7 @@ target_link_libraries(HoroReferenceExtensionCliTests PRIVATE HoroEngine::CliHost
     HoroEngine::Platform HoroEngine::Security HoroHostSignatureDocuments MbedTLS::mbedcrypto Catch2::Catch2WithMain nlohmann_json::nlohmann_json)
 add_dependencies(HoroReferenceExtensionCliTests horo-engine)
 add_custom_target(HoroReferenceExtensionQualification DEPENDS HoroReferenceExtensionActivation HoroPackagedExtensionActivation
-    HoroReferenceExtensionCliTests HoroNativeExtensionServiceTests HoroExtensionAuthorCiStage)
+    HoroReferenceExtensionCliTests HoroNativeExtensionServiceTests HoroExtensionAuthorCiStage HoroExtensionAbiCConsumer)
 add_test(NAME HoroReferenceExtensionExamplesTest COMMAND "${CMAKE_COMMAND}"
     "-DHORO_REFERENCE_EXAMPLE_SOURCE=${PROJECT_SOURCE_DIR}/examples/modules"
     "-DHORO_EXTENSION_SDK_PACKAGE_DIR=${HORO_EXTENSION_SDK_PACKAGE_DIR}"
@@ -7423,7 +7423,7 @@ set_tests_properties(HoroReferenceExtensionExamplesTest PROPERTIES TIMEOUT 600 R
 
 # The Windows preset selects explicit CPU contracts by label.
 set_property(TEST HoroExtensionSdkExternalConsumerTest HoroExtensionSdkReconfigureTest
-    HoroExtensionScaffoldsTest HoroExtensionAuthorCiTest APPEND PROPERTY LABELS ci-windows)
+    HoroExtensionScaffoldsTest HoroExtensionAuthorCiTest HoroExtensionAbiCConsumer APPEND PROPERTY LABELS ci-windows)
 
 # Canonical prefab source layers reuse the real authoring/document/cook owners.
 target_sources(HoroPrefabTests PRIVATE unit/runtime/prefab/PrefabLayerOverrideTests.cpp)

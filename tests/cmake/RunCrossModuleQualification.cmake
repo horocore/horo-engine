@@ -90,7 +90,7 @@ else()
 endif()
 
 # The reference target stages the SDK tools and activation hosts used by the source-free projects.
-list(APPEND suites HoroExtensionSdkExternalConsumerTest HoroExtensionSdkReconfigureTest
+list(APPEND suites HoroExtensionAbiCConsumer HoroExtensionSdkExternalConsumerTest HoroExtensionSdkReconfigureTest
      HoroExtensionScaffoldsTest HoroExtensionAuthorCiTest HoroReferenceExtensionExamplesTest
      HoroNativeExtensionServiceTests HoroNativeExtensionServiceOffLaneRetentionTests HoroAudioCallbackLockPolicyTest)
 foreach(ending IN ITEMS LF CRLF)

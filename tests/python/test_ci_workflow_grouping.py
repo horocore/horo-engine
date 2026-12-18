@@ -1811,10 +1811,12 @@ def test_reference_sdk_qualifies_generated_projects_on_desktop_hosts() -> None:
     windows = re.search(r"set_property\(TEST HoroExtensionSdkExternalConsumerTest ([^)]+)\)", registry)
     assert windows and "APPEND PROPERTY LABELS ci-windows" in windows[1]
     local = (ROOT / "tests/cmake/RunCrossModuleQualification.cmake").read_text(encoding="utf-8")
-    for suite in ("HoroExtensionScaffoldsTest", "HoroExtensionAuthorCiTest"):
+    for suite in ("HoroExtensionScaffoldsTest", "HoroExtensionAuthorCiTest", "HoroExtensionAbiCConsumer"):
         assert suite in macos and suite in windows[1] and suite in local
     target = re.search(r"add_custom_target\(HoroReferenceExtensionQualification DEPENDS ([^)]+)\)", registry)
-    assert target and "HoroPackagedExtensionActivation" in target[1] and "HoroExtensionAuthorCiStage" in target[1]
+    assert target
+    for dependency in ("HoroPackagedExtensionActivation", "HoroExtensionAuthorCiStage", "HoroExtensionAbiCConsumer"):
+        assert dependency in target[1]
 
 
 def test_reference_sdk_uses_the_author_junit_interpreter() -> None:
