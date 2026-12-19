@@ -44,6 +44,38 @@ namespace Horo::UiTemplates {
         CHECK(catalog.Value().ValidateProperty(Kind(), property, UiTemplateValue{rejected}).HasError());
     }
 
+    TEST_CASE("Template catalog pins a single binding schema per provider type regardless of contribution order",
+              "[runtime_ui][template][headless]") {
+        const auto provider = Provider();
+        const auto versionTwo = [&](const UiBindingProviderTypeId &type) {
+            UiBindingSchemaVersion version{2, 0, 0};
+            version.fingerprint = ComputeUiBindingSchemaFingerprint(type, version, provider.Properties());
+            auto schema = UiBindingProviderSchema::Create(
+                {type, provider.OwnerModule(), version, provider.Properties(), provider.AllowedScopes(), provider.Flags()});
+            REQUIRE(schema.HasValue());
+            return std::move(schema).Value();
+        };
+        auto source = Source(1);
+        source.parameters.front().kind = UiTemplateValueKind::Binding;
+        source.parameters.front().targets = {
+            UiTemplateAttachmentTarget{source.root, Identity<UiStylePropertyId>(1), UiTemplateValueKind::Binding}};
+        source.parameters.front().defaultValue = Binding(provider);
+        UiTemplateSchemaSnapshot schemas{{Kind()},
+                                         {{Kind(), Identity<UiStylePropertyId>(1), UiTemplateValueKind::Binding, "", {}}},
+                                         {provider, versionTwo(UiBindingProviderTypeId::Parse("game.hud.team").Value())}};
+        REQUIRE(UiTemplateCatalog::Create({source}, schemas, {}).HasValue());
+        SECTION("compatible provider last") {
+            schemas.bindingProviders.front() = versionTwo(provider.Type());
+            schemas.bindingProviders.back() = provider;
+        }
+        SECTION("compatible provider first") {
+            schemas.bindingProviders.back() = versionTwo(provider.Type());
+        }
+        const auto rejected = UiTemplateCatalog::Create({source}, schemas, {});
+        REQUIRE(rejected.HasError());
+        CHECK(rejected.ErrorValue().code.Value() == UiErrors::TemplateGraphInvalid.code.Value());
+    }
+
     TEST_CASE("Template binding default budgets reject each nonfinite numeric component before catalog publication",
               "[runtime_ui][template][headless][failure]") {
         const auto provider = Provider();

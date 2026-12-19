@@ -9,6 +9,7 @@
 #include <memory>
 #include <new>
 #include <set>
+#include <string_view>
 
 namespace Horo::UiTemplates {
     namespace {
@@ -67,6 +68,11 @@ namespace Horo::UiTemplates {
                     return Invalid("Template element schema identities are invalid or duplicated.");
                 if (!types.insert(type).second)
                     return Invalid("Template element schema identities are invalid or duplicated.");
+            }
+            std::set<std::string_view> providerTypes;
+            for (const auto &provider : schemas.bindingProviders) {
+                if (!provider.Type().IsValid() || !providerTypes.insert(provider.Type().Value()).second)
+                    return Invalid("Template binding provider types are invalid or duplicated.");
             }
             return ValidateSchemaProperties(schemas, types);
         }
