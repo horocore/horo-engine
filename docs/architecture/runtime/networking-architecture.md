@@ -108,6 +108,11 @@ failure retains the old pair. Shutdown revokes role views first and releases
 participants in reverse construction order. Host-provided factories remain
 responsible for their concrete worker, lease, and native-resource teardown.
 
+Travel copies the validated world set before invoking service factories. A
+callback cannot start another replacement during preparation. Shutdown during
+construction, preparation or activation unwinds detached services in reverse
+order without publishing them.
+
 The private application `ClientSessionOwner` retains the exact shared
 `PeerSessionLifecycle` supplied by the host trust authority. Its explicitly
 selected `NetworkProductSessionClock` retains its source and defines a positive

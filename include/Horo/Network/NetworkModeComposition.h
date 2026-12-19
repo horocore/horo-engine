@@ -320,6 +320,11 @@ namespace Horo::Network {
         [[nodiscard]] Result<void> StageBoundWorlds(std::span<const Entry> entries, std::span<const NetworkModeWorld> replacements = {});
         void ReleaseEntries() noexcept;
         [[nodiscard]] std::size_t WorldIndex(NetworkModeWorldKind kind) const noexcept;
+        /** @brief Check topology, generations and session before invoking any service callback. */
+        [[nodiscard]] Result<void> ValidateTravel(std::span<const NetworkModeWorld> requested, Runtime::RuntimePhase phase,
+                                                  std::optional<NetworkOperationGeneration> admittedClientSession) const;
+        /** @brief Complete both service phases in order and stop before the next callback on shutdown. */
+        [[nodiscard]] Result<void> ActivateTravelServices(std::span<Entry> entries);
         [[nodiscard]] Result<void> AppendTravelEntry(std::array<Entry, 5> &prepared, std::size_t &count,
                                                      const NetworkModeServiceRequest &request);
         [[nodiscard]] Result<std::size_t> PrepareTravelEntries(std::span<const NetworkModeWorld> replacements,
@@ -340,6 +345,7 @@ namespace Horo::Network {
         std::array<NetworkModeWorld, 2> travelWorlds_{};
         std::size_t travelEntryCount_{};
         std::optional<Error> travelFailure_;
+        bool preparingTravel_{}; /**< Synchronous factory and activation callbacks are in progress. */
         bool travelPending_{};
         std::array<std::optional<NetworkOperationGeneration>, 2> sessions_{};
         std::array<std::optional<NetworkOperationGeneration>, 2> lastSessions_{};

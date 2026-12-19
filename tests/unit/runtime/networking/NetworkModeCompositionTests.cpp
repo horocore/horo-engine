@@ -8,8 +8,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace Horo::Network {
@@ -60,6 +62,7 @@ namespace Horo::Network {
             std::vector<NetworkModeServiceRequest> activated;
             std::vector<NetworkModeServiceRequest> stopped;
             std::vector<Runtime::RuntimePhase> phases;
+            std::function<void()> onCreate, onPrepare, onActivate;
             NetworkModeServiceKind failPrepare{NetworkModeServiceKind::Count};
             NetworkModeServiceKind failActivate{NetworkModeServiceKind::Count};
         };
@@ -70,6 +73,8 @@ namespace Horo::Network {
 
             Result<void> Prepare() override {
                 calls_->prepared.push_back(request_);
+                if (calls_->onPrepare)
+                    calls_->onPrepare();
                 if (calls_->failPrepare == request_.service)
                     return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeUnavailable, "Injected prepare failure."));
                 return Result<void>::Success();
@@ -77,6 +82,8 @@ namespace Horo::Network {
 
             Result<void> Activate() override {
                 calls_->activated.push_back(request_);
+                if (calls_->onActivate)
+                    calls_->onActivate();
                 if (calls_->failActivate == request_.service)
                     return Result<void>::Failure(MakeError(NetworkErrors::NetworkModeUnavailable, "Injected activate failure."));
                 return Result<void>::Success();
@@ -106,6 +113,8 @@ namespace Horo::Network {
             for (auto &factory : factories.services) {
                 factory = [calls](const NetworkModeServiceRequest request) -> Result<std::unique_ptr<INetworkModeService>> {
                     calls->created.push_back(request);
+                    if (calls->onCreate)
+                        calls->onCreate();
                     return Result<std::unique_ptr<INetworkModeService>>::Success(std::make_unique<Service>(calls, request));
                 };
             }
@@ -256,6 +265,85 @@ namespace Horo::Network {
         CHECK(host.Role(NetworkModeWorldKind::AuthorityServer, next[0].scene).Value().authority.IsValid());
         host.Shutdown();
         RequireError(host.Travel(next, Runtime::RuntimePhase::CommitDeferredLifecycleChanges), NetworkErrors::NetworkModeUnavailable);
+    }
+
+    TEST_CASE("Travel freezes the validated generation before invoking replacement factories", "[unit][network][mode][travel]") {
+        constexpr auto kind = NetworkModeWorldKind::Standalone;
+        const std::array original{World(kind, 1)};
+        const auto replacement = World(kind, 2);
+        std::array requested{replacement};
+        const auto calls = std::make_shared<Calls>();
+        auto host = Compose(Fixture(NetworkProjectRole::Standalone).Plan(original).Value(), Factories(calls), calls).Value();
+        REQUIRE(host.Start().HasValue());
+        calls->created.clear();
+        calls->onCreate = [&] {
+            requested = original;
+        };
+        REQUIRE(host.Travel(requested, Runtime::RuntimePhase::CommitDeferredLifecycleChanges).HasValue());
+        REQUIRE(calls->created.size() == 2);
+        CHECK(calls->created[0].scene == replacement.scene);
+        CHECK(calls->created[1].scene == replacement.scene);
+        CHECK(host.Role(kind, replacement.scene).HasValue());
+        CHECK(host.Role(kind, original.front().scene).HasError());
+    }
+
+    TEST_CASE("A factory cannot publish a later travel generation inside an earlier replacement", "[unit][network][mode][travel]") {
+        constexpr auto kind = NetworkModeWorldKind::Standalone;
+        constexpr auto phase = Runtime::RuntimePhase::CommitDeferredLifecycleChanges;
+        const std::array original{World(kind, 1)};
+        const std::array requested{World(kind, 2)};
+        const std::array later{World(kind, 3)};
+        const auto calls = std::make_shared<Calls>();
+        auto host = Compose(Fixture(NetworkProjectRole::Standalone).Plan(original).Value(), Factories(calls), calls).Value();
+        REQUIRE(host.Start().HasValue());
+        bool attempted{};
+        calls->onCreate = [&] {
+            if (std::exchange(attempted, true))
+                return;
+            CHECK(host.Travel(later, phase).HasError());
+            CHECK(host.Role(kind, original.front().scene).HasValue());
+        };
+        REQUIRE(host.Travel(requested, phase).HasValue());
+        REQUIRE(attempted);
+        REQUIRE(host.Role(kind, requested.front().scene).HasValue());
+        REQUIRE(host.Travel(later, phase).HasValue());
+        CHECK(host.Role(kind, later.front().scene).HasValue());
+    }
+
+    TEST_CASE("Shutdown from a replacement callback retires detached travel services once", "[unit][network][mode][travel]") {
+        constexpr auto kind = NetworkModeWorldKind::Standalone;
+        const std::array original{World(kind, 1)};
+        const std::array requested{World(kind, 2)};
+        const auto calls = std::make_shared<Calls>();
+        auto host = Compose(Fixture(NetworkProjectRole::Standalone).Plan(original).Value(), Factories(calls), calls).Value();
+        REQUIRE(host.Start().HasValue());
+        calls->created.clear();
+        calls->prepared.clear();
+        calls->activated.clear();
+        const auto stop = [&] {
+            host.Shutdown();
+        };
+        SECTION("factory") {
+            calls->onCreate = stop;
+        }
+        SECTION("prepare") {
+            calls->onPrepare = stop;
+        }
+        SECTION("activate") {
+            calls->onActivate = stop;
+        }
+        RequireError(host.Travel(requested, Runtime::RuntimePhase::CommitDeferredLifecycleChanges), NetworkErrors::NetworkModeShuttingDown);
+        CHECK_FALSE(host.ServicesStarted());
+        CHECK_FALSE(host.TravelInProgress());
+        CHECK(calls->created.size() == (calls->onCreate ? 1U : 2U));
+        CHECK(calls->prepared.size() == (calls->onCreate ? 0U : calls->onPrepare ? 1U : 2U));
+        CHECK(calls->activated.size() == (calls->onActivate ? 1U : 0U));
+        host.Shutdown();
+        for (const auto &candidate : calls->created) {
+            CHECK(std::ranges::count_if(calls->stopped, [&](const auto &entry) {
+                return entry.service == candidate.service && entry.scene == candidate.scene;
+            }) == 1);
+        }
     }
 
     TEST_CASE("Aggregate listen travel retains both old worlds after candidate failure", "[unit][network][mode][rollback]") {
