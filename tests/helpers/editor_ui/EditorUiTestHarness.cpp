@@ -11,6 +11,20 @@ namespace Horo::Tests {
     namespace {
         std::atomic_bool gHarnessActive{false};
 
+        /** @brief Keep the first failure and copy its diagnostic while the throwing coroutine still owns it. */
+        void CaptureFailure(EditorUiScenarioResult &result) {
+            if (result.exception)
+                return;
+            result.exception = std::current_exception();
+            try {
+                throw;
+            } catch (const std::exception &error) {
+                result.exceptionMessage = error.what();
+            } catch (...) {
+                result.exceptionMessage = "Non-standard UI exception";
+            }
+        }
+
         [[nodiscard]] Input::Key MapKey(const ImGuiKey key) noexcept {
             switch (key) {
                 case ImGuiKey_A:
@@ -110,7 +124,7 @@ namespace Horo::Tests {
                     childContext->SetRef(reference.c_str());
                 operation(*childContext);
             } catch (...) {
-                result.exception = std::current_exception();
+                CaptureFailure(result);
                 childContext->Abort = true;
             }
         };
@@ -276,7 +290,7 @@ namespace Horo::Tests {
                 bridge.BeginEditorFrame();
                 gui(context);
             } catch (...) {
-                result.exception = std::current_exception();
+                CaptureFailure(result);
                 coroutineAbortRequested.store(true, std::memory_order_release);
             }
         };
@@ -284,7 +298,7 @@ namespace Horo::Tests {
             try {
                 test(context, result);
             } catch (...) {
-                result.exception = std::current_exception();
+                CaptureFailure(result);
                 coroutineAbortRequested.store(true, std::memory_order_release);
             }
         };
@@ -309,7 +323,7 @@ namespace Horo::Tests {
                 surface_->Present();
                 ImGuiTestEngine_PostSwap(engine_);
             } catch (...) {
-                result.exception = std::current_exception();
+                CaptureFailure(result);
                 ImGuiTestEngine_AbortCurrentTest(engine_);
                 break;
             }
@@ -335,6 +349,8 @@ namespace Horo::Tests {
         ImGuiTextBuffer log;
         registered->Output.Log.ExtractLinesForVerboseLevels(ImGuiTestVerboseLevel_Error, ImGuiTestVerboseLevel_Trace, &log);
         result.testEngineLog = log.c_str();
+        if (result.exception)
+            result.testEngineLog += "\nUI exception: " + result.exceptionMessage;
         return result;
     }
 

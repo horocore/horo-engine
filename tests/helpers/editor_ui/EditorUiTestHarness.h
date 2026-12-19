@@ -61,6 +61,7 @@ namespace Horo::Tests {
         bool frameBudgetExceeded{false};
         bool cancelled{false};
         std::exception_ptr exception;
+        std::string exceptionMessage;
         std::string testEngineLog;
         std::vector<UiScenarioStepResult> steps;
 

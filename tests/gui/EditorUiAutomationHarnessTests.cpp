@@ -227,13 +227,23 @@ TEST_CASE("UI harness transfers coroutine exceptions after joining", "[ui][imgui
 
     REQUIRE(result.exception != nullptr);
     REQUIRE_FALSE(result.Succeeded());
-    std::string message;
-    try {
-        std::rethrow_exception(result.exception);
-    } catch (const std::exception &error) {
-        message = error.what();
-    }
-    REQUIRE(message == "scenario failure");
+    REQUIRE(result.exceptionMessage == "scenario failure");
+    REQUIRE(result.testEngineLog.find("scenario failure") != std::string::npos);
+}
+
+TEST_CASE("UI harness retains non-standard exceptions for the owner", "[ui][imgui][editor]") {
+    struct ScenarioFailure {};
+
+    Horo::Tests::EditorUiTestHarness harness{Horo::Tests::CreateHeadlessEditorUiTestSurface()};
+    const auto result = harness.Run("horo_harness", "nonstandard_exception", [](ImGuiTestContext *) {
+    }, [](ImGuiTestContext *) {
+        throw ScenarioFailure{};
+    });
+
+    REQUIRE_FALSE(result.Succeeded());
+    REQUIRE(result.exception != nullptr);
+    REQUIRE(result.exceptionMessage == "Non-standard UI exception");
+    REQUIRE_THROWS_AS(std::rethrow_exception(result.exception), ScenarioFailure);
 }
 
 TEST_CASE("UI harness aborts after a GUI coroutine exception", "[ui][imgui][editor]") {
@@ -246,6 +256,7 @@ TEST_CASE("UI harness aborts after a GUI coroutine exception", "[ui][imgui][edit
     });
 
     REQUIRE(result.exception != nullptr);
+    REQUIRE(result.exceptionMessage == "GUI frame failure");
     REQUIRE_FALSE(result.frameBudgetExceeded);
     REQUIRE_FALSE(result.Succeeded());
 }
