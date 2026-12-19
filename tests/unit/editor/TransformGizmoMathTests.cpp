@@ -79,6 +79,32 @@ TEST_CASE("Move gizmo maps a world displacement through the parent inverse", "[u
     REQUIRE((Math::NearlyEqual(outcome.Value().worldPosition, resolvedPosition, 1e-5F)));
 }
 
+TEST_CASE("Move gizmo preserves local edits below the world position resolution", "[unit][editor][viewport][gizmo]") {
+    const Math::Transform parent{.translation = {16777216.0F, -16777216.0F, 0.0F}, .scale = {2.0F, 0.5F, 1.0F}};
+    auto request = MakeRequest();
+    request.initialLocalTransform.translation = {0.125F, -0.25F, 1.0F};
+    request.parentWorldTransform = parent.ToMatrix();
+    request.initialWorldTransform = Math::Multiply(request.parentWorldTransform, request.initialLocalTransform.ToMatrix());
+    TransformGizmoMathUpdate update;
+    auto expected = request.initialLocalTransform.translation;
+    SECTION("stationary pointer leaves the local transform intact") {}
+    SECTION("axis drag maps only the displacement through the parent scale") {
+        update.projectedPixels = 25.0F;
+        expected.x += 0.25F;
+    }
+    SECTION("plane drag preserves the untouched component") {
+        request.axis = 4;
+        update.worldTranslation = Math::Vec3{1.0F, 0.25F, -0.5F};
+        expected.y += 0.5F;
+        expected.z -= 0.5F;
+    }
+    const auto session = BeginTransformGizmoMath(request);
+    REQUIRE(session.HasValue());
+    const auto outcome = EvaluateTransformGizmoMath(session.Value(), update);
+    REQUIRE(outcome.HasValue());
+    CHECK(Math::NearlyEqual(outcome.Value().localTransform.translation, expected, 1e-6F));
+}
+
 TEST_CASE("Move gizmo plane drag stays on its plane and maps through the parent", "[unit][editor][viewport][gizmo]") {
     const Math::Transform parent{
         .translation = {4.0F, -2.0F, 1.0F},
