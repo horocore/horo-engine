@@ -816,6 +816,49 @@ namespace Horo::XR {
             RequireFailureIdentity(XRMultiviewScene::Create(input, active), XRErrors::CoordinateSpaceIncompatible);
         }
 
+        TEST_CASE("XR World canvas eyes agree on the same timed reference transform", "[unit][xr][multiview][world-canvas]") {
+            PlanFixture fixture;
+            bool compatible = false;
+            float offset = 3.0F;
+            auto orientation = Math::Quaternion::Identity();
+            SECTION("One reference cannot translate differently for the second eye") {
+                offset = 3.064F;
+            }
+            SECTION("One reference cannot rotate differently for the second eye") {
+                orientation = Math::Quaternion::FromEulerRadians({0, 0.1F, 0});
+            }
+            SECTION("A quaternion sign change preserves placement") {
+                orientation = {0, 0, 0, -1};
+                compatible = true;
+            }
+            SECTION("Independent reference identities may have different placements") {
+                ++fixture.views[1].pose.target.id.slot.index;
+                offset = 3.064F;
+                compatible = true;
+            }
+            SECTION("Distinct runtime samples may update the same reference") {
+                fixture.views[1].pose.time.runtimeSample = Horo::Tests::IdentityValue<XRRuntimeTime>(91);
+                offset = 3.064F;
+                compatible = true;
+            }
+            const auto plan = fixture.Create();
+            const auto active = MultiviewOwner(fixture);
+            auto right = fixture.views[1].pose;
+            right.source = right.target;
+            right.target = Space(fixture.session, XRSpaceKind::World, 99);
+            right.components.positionMeters.value = Math::Vec3{offset, 0, 0};
+            right.components.orientation.value = orientation;
+            const auto sample = XRPoseSample::Create(right, fixture.session, fixture.origin);
+            REQUIRE(sample.HasValue());
+            const std::array origins{OriginSample(fixture, 0), sample.Value()};
+            const XRMultiviewSceneInput input{.plan = plan, .referenceToWorld = origins, .publication = active.renderer};
+            const auto scene = XRMultiviewScene::Create(input, active);
+            if (compatible)
+                REQUIRE(scene.HasValue());
+            else
+                RequireFailureIdentity(scene, XRErrors::ViewPlanInvalid);
+        }
+
         TEST_CASE("XR World canvas eyes must share one exact calibrated World space", "[unit][xr][multiview][world-canvas]") {
             PlanFixture fixture;
             auto &rightEye = fixture.views[1].pose;
