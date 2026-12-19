@@ -1,4 +1,5 @@
 #include "AllocationProbe.h"
+#include "Horo/Network/NetworkAuthoredScenePage.h"
 #include "Horo/Network/ReplicationSnapshotHistory.h"
 #include "ReplicationInboundApplyTestSupport.h"
 
@@ -36,13 +37,17 @@ namespace Horo::Network {
                 REQUIRE(link.Advance(Link::Scope(), tick, events).Value() == 0);
             }
 
-            void Deliver(const MessageEnvelope &record, std::size_t expectedCopies, const auto &receive) {
+            void Send(const MessageEnvelope &record, std::size_t expectedCopies) {
                 const auto connection = host.peer.connection;
                 const auto sent = link.Send(Link::Scope(), connection, ChannelId{}, TransportTrafficClass::Reliable, 0, record.payload);
                 REQUIRE(sent.HasValue());
                 REQUIRE(sent.Value().copyCount == expectedCopies);
                 if (!expectedCopies)
                     REQUIRE(sent.Value().outcome == DeterministicSendOutcome::SimulatedLoss);
+            }
+
+            void Receive(std::size_t expectedCopies, const auto &receive) {
+                const auto connection = host.peer.connection;
                 const auto count = link.Advance(Link::Scope(), ++tick, events).Value();
                 REQUIRE(count == expectedCopies);
                 for (std::size_t i = 0; i < count; ++i) {
@@ -58,12 +63,115 @@ namespace Horo::Network {
                 }
             }
 
+            void Deliver(const MessageEnvelope &record, std::size_t expectedCopies, const auto &receive) {
+                Send(record, expectedCopies);
+                Receive(expectedCopies, receive);
+            }
+
             void State(const MessageEnvelope &record, std::size_t copies = 2) {
                 Deliver(record, copies, [&](const auto &received, std::size_t) {
                     REQUIRE(host.Stage(received).HasValue());
                 });
             }
         };
+
+        /** @brief The same authored root resolves to different process-local entities on each side of travel. */
+        struct TravelScene {
+            ReplicationWorldActivationDescriptor world;
+            std::shared_ptr<Runtime::RuntimeScene> scene;
+            std::array<ReplicationAuthoredSceneObject, 1> roots{};
+
+            TravelScene(Runtime::SceneRuntimeId id, ReplicationExecutionRole role) : world(World(2, role)) {
+                world.scene = id;
+                Runtime::SceneDefinitionBuilder builder{Runtime::SceneDefinitionId{2}, {1}};
+                Runtime::RuntimeEntityDefinition root;
+                root.object = Runtime::SceneObjectId{1};
+                builder.Add(root);
+                scene = Runtime::RuntimeScene::Create(std::move(builder).Build().Value(), id).Value();
+                roots.front() = {scene->View().Find(root.object).value(), {SchemaId(10), {1, 0}, root.object}};
+            }
+
+            ReplicationWorldWorkRequest Work() const {
+                return {world.scene, world.session, Runtime::RuntimePhase::CommitDeferredLifecycleChanges, 2, {}};
+            }
+        };
+
+        /** @brief Publish the new authority inventory and reconstruct the binding only from delivered page bytes. */
+        ReplicationAuthoredSceneInventory DeliverInventory(ImpairedReplica &replica, const TravelScene &server) {
+            auto &world = replica.host.sender.lifecycle;
+            REQUIRE(world.StageAuthoredScene(server.world, server.roots).HasValue());
+            REQUIRE(world.CommitAtSafePoint(server.world.scene, server.world.session).HasValue());
+            const auto inventory = CaptureReplicationAuthoredScene(world.Acquire(server.Work()).Value()).Value();
+            MessageEnvelope message;
+            message.payload = EncodeNetworkAuthoredScenePage(MakeNetworkAuthoredScenePage(inventory, 0, 1).Value()).Value();
+            NetworkAuthoredSceneAssembly assembly{server.world.session, server.world.authority};
+            replica.Deliver(message, 2, [&](const auto &received, std::size_t copy) {
+                const auto page = DecodeNetworkAuthoredScenePage(received.payload).Value();
+                CHECK(assembly.Append(page).HasValue() == (copy == 0));
+            });
+            return assembly.Take().Value();
+        }
+
+        /** @brief Install a fresh one-object receiver with the replacement mapping and no prior codec or baseline. */
+        void InstallTravelReceiver(ApplyFixture &host, const TravelScene &client) {
+            auto authority = host.Authority();
+            authority.scene = client.world.scene;
+            authority.networkSession = client.world.session;
+            authority.epoch = client.world.authority;
+            const auto lease = host.world.Acquire(client.Work()).Value();
+            REQUIRE(lease.Mapping().Entries().size() == 1);
+            const auto &mapping = lease.Mapping().Entries().front();
+            REQUIRE(mapping.entity == client.roots.front().entity);
+            const auto &schema = mapping.provenance;
+            const std::array fields{SceneReplicationFieldBinding{FieldIdValue(1), SceneReplicationProperty::TranslationX}};
+            auto owner = SceneReplicationApplyOwner::Create(client.scene, schema.schema, schema.schemaVersion, fields).Value();
+            auto inbound = ReplicationInboundApply::Create(authority, host.world, owner, 22, {1, 1, ImpairedReplica::StateBytes, 256},
+                                                           ReplicationInboundApplyMode::InitialSnapshot)
+                               .Value();
+            const ReplicationRoleBinding recipient{ReplicationRoleRevision::Create(1).Value(),
+                                                   authority.networkSession,
+                                                   mapping.object,
+                                                   schema.schema,
+                                                   schema.schemaVersion,
+                                                   client.world.role,
+                                                   authority.localRecipient,
+                                                   std::nullopt};
+            auto role = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(recipient).Value());
+            auto codec = std::shared_ptr<ReplicationStateCodec>{
+                ReplicationStateCodec::Create(host.sender.registry, recipient, ReplicationRecordKind::Spawn, 1).Value()};
+            REQUIRE(inbound->RegisterObject(mapping, role, codec).HasValue());
+            REQUIRE(host.inbound->Shutdown().HasValue());
+            host.inbound = std::move(inbound);
+            host.owner = std::move(owner);
+            host.roles = {std::move(role), nullptr};
+            host.codecs = {std::move(codec), nullptr};
+        }
+
+        /** @brief Capture the new authority occurrence independently of the previous world's source and codec. */
+        MessageEnvelope CaptureTravelSpawn(ApplyFixture &host, NetworkObjectId id, double value) {
+            auto &sender = host.sender;
+            const auto pin = Read(sender.lifecycle, 2);
+            const auto mapping = pin.Resolve(id).Value();
+            const auto &schema = mapping.provenance;
+            const ReplicationRoleBinding authority{ReplicationRoleRevision::Create(1).Value(),
+                                                   pin.Descriptor().session,
+                                                   id,
+                                                   schema.schema,
+                                                   schema.schemaVersion,
+                                                   ReplicationExecutionRole::AuthorityServer,
+                                                   {},
+                                                   {}};
+            const auto recipient = authority.ProjectRecipient(host.Authority().localRecipient).Value();
+            const auto codec = ReplicationStateCodec::Create(sender.registry, recipient, ReplicationRecordKind::Spawn, 1).Value();
+            const auto source = std::make_shared<Owner>();
+            const std::array targets{ReplicationCaptureTarget{mapping, source}};
+            const auto capture = ReplicationStateCapture::Prepare(pin, sender.registry, targets).Value();
+            source->Commit(2, value);
+            REQUIRE(capture->CaptureAtCommit(pin, 2).Value().published == 1);
+            MessageEnvelope fresh;
+            fresh.payload = codec->Encode(capture->Latest(id).Value()).Value();
+            return fresh;
+        }
 
         /** @brief Build a detached receiver for the authority's projection, then retire the previous routes. */
         void InstallProjection(ApplyFixture &host, const ReplicationRoleBinding &publication) {
@@ -259,6 +367,64 @@ namespace Horo::Network {
         const auto published = host.scene->View();
         CHECK(host.Apply().Value().applied == 0);
         CHECK(published.IsCurrent());
+    }
+
+    TEST_CASE("In-flight spawn copies cannot populate a replacement Scene that reuses the authored slot",
+              "[network][apply][qualification]") {
+        ImpairedReplica replica{ReplicationInboundApplyMode::InitialSnapshot};
+        auto &host = replica.host;
+        host.Capture(1, 7, 9);
+        const auto oldSpawn = host.Message(0);
+        replica.State(oldSpawn);
+        replica.State(host.Message(1), 0);
+        REQUIRE_FALSE(host.Apply().Value().initialPublished);
+        replica.State(host.Message(1));
+        REQUIRE(host.Apply().Value().applied == 2);
+        const auto oldView = host.scene->View();
+        const auto oldRoot = host.sender.capture->Latest(Object().object).Value();
+        const auto oldWorld = host.world.Acquire(host.Work()).Value();
+
+        const TravelScene server{{12}, ReplicationExecutionRole::AuthorityServer};
+        const TravelScene client{{11}, ReplicationExecutionRole::SimulatedClient};
+        const auto inventory = DeliverInventory(replica, server);
+        REQUIRE_FALSE(oldRoot->IsCurrent());
+        REQUIRE(inventory.objects.size() == 1);
+        const auto id = inventory.objects.front().object;
+        REQUIRE(id.Slot() == Object().object.Slot());
+        REQUIRE(id.Epoch() != Object().object.Epoch());
+        CancellationSource cancel;
+        REQUIRE(host.world.StageReplicaAuthoredScene(client.world, client.roots, inventory, cancel.Token()).HasValue());
+        cancel.RequestCancellation();
+        TestSupport::RequireError(host.world.CommitAtSafePoint(client.world.scene, client.world.session),
+                                  NetworkErrors::ReplicationWorldCancelled);
+        REQUIRE(oldWorld.HasCurrentMapping());
+        REQUIRE(host.world.CommittedObjectCount() == 2);
+        REQUIRE(oldView.IsCurrent());
+
+        replica.Send(oldSpawn, 2);
+        REQUIRE(host.world.StageReplicaAuthoredScene(client.world, client.roots, inventory).HasValue());
+        REQUIRE(host.world.CommitAtSafePoint(client.world.scene, client.world.session).HasValue());
+        REQUIRE(oldWorld.IsRevoked());
+        InstallTravelReceiver(host, client);
+        const auto before = client.scene->View();
+        replica.Receive(2, [&](const auto &received, std::size_t) {
+            TestSupport::RequireError(host.Stage(received), ReplicationStateErrors::Stale);
+        });
+        REQUIRE_FALSE(host.inbound->ApplyAtSafePoint(client.Work(), 23).Value().initialPublished);
+        REQUIRE(before.IsCurrent());
+
+        replica.State(CaptureTravelSpawn(host, id, 19));
+        REQUIRE(before.IsCurrent());
+        const auto result = host.inbound->ApplyAtSafePoint(client.Work(), 23).Value();
+        CHECK(result.initialPublished);
+        CHECK(result.applied == 1);
+        const auto published = client.scene->View();
+        CHECK(published.Get(client.roots.front().entity).Value().localTransform->translation.x == 19.0F);
+        CHECK(host.inbound->ApplyAtSafePoint(client.Work(), 23).Value().applied == 0);
+        CHECK(published.IsCurrent());
+        CHECK(oldView.IsCurrent());
+        CHECK(host.Value(0) == 7.0F);
+        CHECK(host.Value(1) == 9.0F);
     }
 
     TEST_CASE("Queued duplicate updates cannot cross ownership, travel or disconnect boundaries", "[network][apply][qualification]") {
