@@ -353,7 +353,10 @@ namespace Horo::Runtime::Ui {
                                                         const UiRenderProjection &projection, const UiAnimationFrameLease &frame) {
         if (!frame.MatchesSourceTree(tree))
             return Failure<UiRenderSnapshot>(UiErrors::HandleOwnerMismatch);
-        if (const auto &layout = frame.Layout().Descriptor();
+        const auto geometry = frame.FindViewGeometry(descriptor.view);
+        if (!geometry)
+            return Failure<UiRenderSnapshot>(UiErrors::HandleOwnerMismatch);
+        if (const auto &layout = geometry->layout.Descriptor();
             frame.Clocks().updateSequence == 0 || layout.instance != descriptor.instance || layout.canvas != descriptor.canvas ||
             layout.document != descriptor.document || layout.sources.document != descriptor.documentRevision ||
             layout.sources.tree != descriptor.treeRevision || layout.interaction != descriptor.interactionRevision)
