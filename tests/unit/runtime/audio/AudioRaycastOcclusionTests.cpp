@@ -87,6 +87,45 @@ namespace Horo::Audio {
             }
         };
 
+        TEST_CASE("An occlusion provider cannot replace the active query batch from either adapter callback",
+                  "[audio][acoustic][raycast]") {
+            struct ReentrantPhase final : IAudioOcclusionQueryPhase {
+                Room &room;
+                mutable Status reconfigure{};
+                Status nested{};
+                Status retire{};
+
+                explicit ReentrantPhase(Room &scene) : room(scene) {}
+
+                bool IsCurrent(AudioAcousticProviderId, std::uint64_t, std::uint64_t) const noexcept override {
+                    auto replacement = room.capabilities;
+                    ++replacement.generation;
+                    reconfigure = room.control.ConfigureProvider(replacement);
+                    return true;
+                }
+
+                void Trace(std::span<const AudioAcousticQuery> queries, std::span<AudioRaycastHit> hits) noexcept override {
+                    nested = room.control.QueryPhysics(room.wall);
+                    retire = room.control.RetireSource({owner, 1, 1});
+                    room.wall.Trace(queries, hits);
+                }
+            };
+
+            Room room;
+            ReentrantPhase phase(room);
+            std::array candidates{room.Source(1, 3)};
+            room.Tick(1, candidates);
+            REQUIRE(room.control.QueryPhysics(phase) == Status::Ok);
+            CHECK(phase.reconfigure == Status::ModeMismatch);
+            CHECK(phase.nested == Status::ModeMismatch);
+            CHECK(phase.retire == Status::ModeMismatch);
+            CHECK(room.wall.calls == 1);
+            room.Tick(2);
+            CHECK(room.Read().hit.material == material);
+            CHECK(room.control.RetireSource({owner, 1, 1}) == Status::Ok);
+            CHECK_FALSE(room.control.Current({owner, 1, 1}, room.listener));
+        }
+
         TEST_CASE("Occlusion traces only the admitted priority batch at the explicit control-thread physics phase",
                   "[audio][acoustic][raycast]") {
             Room room;
