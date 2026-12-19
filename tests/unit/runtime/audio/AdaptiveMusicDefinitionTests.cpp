@@ -75,6 +75,31 @@ namespace Horo::Audio {
             REQUIRE(score.definition.entry == score.source);
         }
 
+        TEST_CASE("Shared music segments do not merge requested state pairs or retain overrides", "[audio][commands][music]") {
+            Score score;
+            const auto other = Stable<AdaptiveMusicStateId>(5);
+            const auto enter = Stable<AdaptiveMusicRuleId>(11);
+            const auto leave = Stable<AdaptiveMusicRuleId>(12);
+            auto &definition = score.definition;
+            definition.states.push_back({other, score.loop});
+            definition.rules.push_back({enter, score.source, other, Bar, AudioMusicFallback::Reject, 2, 10, {{score.intensity, 0.75F, 1}}});
+            definition.rules.push_back({leave, other, score.destination, Marker, AudioMusicFallback::NextBoundary, 4, 20, {}});
+
+            auto toOther = score.request;
+            toOther.to = other;
+            auto fromOther = score.request;
+            fromOther.from = other;
+            const std::array high{AdaptiveMusicValue{score.intensity, 1}};
+            CHECK(SelectAdaptiveMusicRule(definition, score.request, high).rule == score.alternate);
+            CHECK(SelectAdaptiveMusicRule(definition, toOther, high) ==
+                  AdaptiveMusicSelection{Status::Selected, enter, score.loop, Bar, AudioMusicFallback::Reject, 2});
+            CHECK(SelectAdaptiveMusicRule(definition, toOther).status == Status::NoMatch);
+            CHECK(SelectAdaptiveMusicRule(definition, fromOther) ==
+                  AdaptiveMusicSelection{Status::Selected, leave, score.loop, Marker, AudioMusicFallback::NextBoundary, 4});
+            CHECK(SelectAdaptiveMusicRule(definition, score.request).rule == score.basic);
+            CHECK(definition.entry == score.source);
+        }
+
         TEST_CASE("Equal priorities use stable IDs independently of authoring and input order", "[audio][commands][music]") {
             Score score;
             auto competitor = score.definition.rules.back();
