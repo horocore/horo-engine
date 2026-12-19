@@ -20,7 +20,8 @@ namespace Horo::Application::Internal {
      * @param registry Existing immutable command authority. @param query Explicit retained application query capability.
      * @return Owned read-only binding, empty when absent, or typed descriptor/capability failure without querying the service.
      * No producer, transport, session admission, control capability or remote endpoint is created or discovered.
-     * Construct and execute on the common command owner; shared query lifetime covers accepted queued inspections.
+     * Construct and execute on the common command owner. The binding retains the registry and query, rechecks
+     * the caller's permission and empty argument list, and discards results cancelled during the read.
      * The common executor must own an audit adapter; rejected audit admission precedes any network query or operation record.
      */
     [[nodiscard]] Result<std::vector<Debug::CommandBinding>> BindNetworkConsoleInspection(

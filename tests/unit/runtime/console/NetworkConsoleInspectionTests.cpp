@@ -3,7 +3,9 @@
 #include "NetworkConsoleOverlay.h"
 
 #include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <functional>
 #include <stdexcept>
 #include <thread>
 
@@ -33,24 +35,32 @@ namespace {
             None,
             Capacity,
             State,
-            Revision
+            Revision,
+            MissingGeneration
         };
         std::shared_ptr<NetworkDebuggerService> service{std::make_shared<NetworkDebuggerService>(std::chrono::hours{1})};
         mutable std::size_t queries{};
         Malformed malformed{};
         bool throws{};
+        std::function<void()> duringQuery;
 
         NetworkDebuggerProjection Query() const override {
             ++queries;
             if (throws)
                 throw std::runtime_error("private producer exception");
             auto projection = service->Query();
+            if (duringQuery)
+                duringQuery();
             if (malformed == Malformed::Capacity)
                 projection.snapshot.capture.size = projection.snapshot.capture.records.size() + 1;
             if (malformed == Malformed::State)
                 projection.state = static_cast<NetworkDebuggerState>(255);
             if (malformed == Malformed::Revision)
                 projection.snapshot.revision = 0;
+            if (malformed == Malformed::MissingGeneration) {
+                projection.snapshot.source.sceneGeneration = 0;
+                projection.state = NetworkDebuggerState::Detached;
+            }
             return projection;
         }
     };
@@ -179,6 +189,71 @@ TEST_CASE("Network console handlers reject foreign cancelled and malformed inspe
     handler.reset();
     bindings.clear();
     CHECK(lifetime.expired());
+}
+
+TEST_CASE("A retained status binding rechecks developer permission and rejects arguments before reading", "[console][network][host]") {
+    auto query = std::make_shared<ObservedQuery>();
+    auto registry = Registry();
+    std::weak_ptr lifetime = registry;
+    auto bindings = BindNetworkConsoleInspection(registry, query).Value();
+    registry.reset();
+    CHECK_FALSE(lifetime.expired());
+    auto &handler = bindings.front().handler;
+    const auto denied = handler->Execute({}, {}, {}, nullptr);
+    REQUIRE(denied.HasError());
+    CHECK(denied.ErrorValue().code.Value() == MakeCommandError(CommandError::PermissionDenied).code.Value());
+    const std::array args{ArgumentValue{std::string{"private-player-data"}}};
+    const auto invalid = handler->Execute({3}, args, {}, nullptr);
+    REQUIRE(invalid.HasError());
+    CHECK(invalid.ErrorValue().code.Value() == MakeCommandError(CommandError::Usage).code.Value());
+    CHECK(invalid.ErrorValue().message.find("private-player-data") == std::string::npos);
+    CHECK(query->queries == 0);
+    CHECK(handler->Execute({3}, {}, {}, nullptr).HasValue());
+    CHECK(query->queries == 1);
+    bindings.clear();
+    CHECK(lifetime.expired());
+}
+
+TEST_CASE("Status inspection discards cancelled reads and incomplete source generations", "[console][network][host]") {
+    auto query = std::make_shared<ObservedQuery>();
+    auto handler = BindNetworkConsoleInspection(Registry(), query).Value().front().handler;
+    REQUIRE(query->service->Begin(2, 5, true));
+    REQUIRE(query->service->Publish(query->service->Query().snapshot.source));
+    SECTION("owner cancellation while the capability is reading") {
+        CancellationSource source;
+        query->duringQuery = [&] {
+            source.RequestCancellation();
+        };
+        const auto result = handler->Execute({3}, {}, source.Token(), nullptr);
+        REQUIRE(result.HasError());
+        CHECK(IsJobCancelled(result.ErrorValue()));
+    }
+    SECTION("retirement during a read keeps the query alive until cancellation is observed") {
+        CancellationSource source;
+        std::weak_ptr lifetime = query;
+        bool retained{};
+        query->duringQuery = [&] {
+            source.RequestCancellation();
+            handler.reset();
+            query.reset();
+            retained = !lifetime.expired();
+        };
+        const auto result = handler->Execute({3}, {}, source.Token(), nullptr);
+        REQUIRE(result.HasError());
+        CHECK(IsJobCancelled(result.ErrorValue()));
+        CHECK(retained);
+        CHECK(lifetime.expired());
+    }
+    SECTION("a partial source cannot be presented as detached") {
+        query->malformed = ObservedQuery::Malformed::MissingGeneration;
+        CHECK(handler->Execute({3}, {}, {}, nullptr).HasError());
+        query->service->Producer().Detach();
+        CHECK(handler->Execute({3}, {}, {}, nullptr).HasError());
+        query->malformed = ObservedQuery::Malformed::None;
+        const auto detached = handler->Execute({3}, {}, {}, nullptr);
+        REQUIRE(detached.HasValue());
+        CHECK(detached.Value().text.find("state=detached") != std::string::npos);
+    }
 }
 
 TEST_CASE("Network overlay reads only visible bounded summaries at four Hz and preserves valid state on failed queries",
