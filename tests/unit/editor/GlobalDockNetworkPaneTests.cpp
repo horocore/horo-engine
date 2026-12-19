@@ -65,6 +65,13 @@ namespace {
             return nullptr;
         }
 
+        ImGuiWindow *Details() const {
+            for (auto *window : ImGui::GetCurrentContext()->Windows)
+                if (window->Active && std::strstr(window->Name, "##NetworkDetails"))
+                    return window;
+            return nullptr;
+        }
+
         ImVec2 ChipPosition(std::string_view target) const {
             const auto *toolbar = Toolbar();
             REQUIRE(toolbar);
@@ -191,7 +198,9 @@ TEST_CASE("Net pane disabled stale and narrow localized states never present a l
     REQUIRE(harness.Toolbar()->Size.x <= 180);
     const auto metrics = ResolveGlobalDockPaneMetrics();
     REQUIRE(harness.Toolbar()->DC.CursorStartPos.x >= harness.Toolbar()->Pos.x + metrics.contentPadding - 0.1F);
-    REQUIRE(harness.Toolbar()->DC.CursorStartPos.y >= harness.Toolbar()->Pos.y + 7.0F);
+    const float topPadding = (metrics.toolbarHeight - metrics.controlHeight) * 0.5F;
+    REQUIRE(topPadding > 0.0F);
+    REQUIRE(harness.Toolbar()->DC.CursorStartPos.y == harness.Toolbar()->Pos.y + topPadding);
     REQUIRE(pane.Projection().state == Application::NetworkDebuggerState::Stale);
     for (auto state : {Application::NetworkDebuggerState::Detached, Application::NetworkDebuggerState::Disabled,
                        Application::NetworkDebuggerState::Stale, Application::NetworkDebuggerState::Live})
@@ -574,6 +583,110 @@ TEST_CASE("Object inspection refreshes details by exact occurrence through row c
     CHECK(harness.visibleText.find("14:84:2") == std::string::npos);
 }
 
+TEST_CASE("Object and source links revalidate the rendered mapping during activation", "[unit][editor][gui][network][object_link]") {
+    using namespace Horo::Network;
+
+    struct Host final : Application::INetworkDebuggerQuery, Application::INetworkObjectNavigation {
+        Application::NetworkDebuggerProjection rendered;
+        Application::NetworkDebuggerProjection current;
+        bool switchOnQuery{};
+        mutable unsigned queries{};
+        unsigned reveals{};
+        bool authored{};
+
+        Application::NetworkDebuggerProjection Query() const override {
+            return switchOnQuery && ++queries > 1 ? current : rendered;
+        }
+
+        bool Reveal(NetworkDiagnosticSource source, std::uint64_t revision, NetworkSessionGeneration session, NetworkObjectId object,
+                    bool fromSource) override {
+            ++reveals;
+            authored = fromSource;
+            CHECK(source == rendered.snapshot.source);
+            CHECK(revision == rendered.snapshot.revision);
+            CHECK(session == rendered.snapshot.objects.session);
+            CHECK(object == rendered.snapshot.objects.records[0].object);
+            return true;
+        }
+    } host;
+
+    Harness harness;
+    Application::NetworkDebuggerService service;
+    REQUIRE(service.Begin(88, 5, true));
+    const auto source = service.Producer().Source();
+    NetworkObjectPage page;
+    page.session = NetworkSessionGeneration::Create(91).Value();
+    page.recipient = NetworkPeerId::Create(52).Value();
+    page.mappingRevision = 1;
+    page.size = page.total = 1;
+    auto &item = page.records[0];
+    item.object = NetworkObjectId::Create(ReplicationAuthorityEpoch::Create(14).Value(), 84, 1).Value();
+    item.entityGeneration = 3;
+    item.authoredObject = 7;
+    item.schema = ReplicationSchemaId::Create(99234).Value();
+    item.version = {1, 0};
+    REQUIRE(service.Producer().Observe(source, page));
+    REQUIRE(service.Publish(source));
+    host.rendered = host.current = service.Query();
+    GlobalDockNetworkPane pane;
+    const std::array endpoints{GlobalDockNetworkPane::Endpoint{.query = &host, .navigation = &host}};
+    REQUIRE(pane.AttachSources(endpoints));
+    harness.Draw(pane);
+    harness.Draw(pane);
+    harness.Click(pane, "objects");
+    harness.Draw(pane);
+    harness.SelectLastRow(pane);
+    auto *details = harness.Details();
+    REQUIRE(details);
+    bool allowed = false;
+    bool authored = false;
+    auto &next = host.current.snapshot;
+    SECTION("live entity") {
+        allowed = true;
+    }
+    SECTION("live authored source") {
+        allowed = authored = true;
+    }
+    SECTION("disabled") {
+        host.current.state = Application::NetworkDebuggerState::Disabled;
+    }
+    SECTION("expired publication") {
+        host.current.state = Application::NetworkDebuggerState::Stale;
+    }
+    SECTION("new scene") {
+        ++next.source.sceneGeneration;
+    }
+    SECTION("new publication") {
+        ++next.revision;
+    }
+    SECTION("different recipient") {
+        next.objects.recipient = NetworkPeerId::Create(53).Value();
+    }
+    SECTION("different mapping") {
+        ++next.objects.mappingRevision;
+    }
+    SECTION("reused entity") {
+        ++next.objects.records[0].entityGeneration;
+    }
+    SECTION("replaced occurrence") {
+        next.objects.records[0].object = item.object.NextGeneration().Value();
+    }
+    SECTION("withdrawn authored source") {
+        authored = true;
+        next.objects.records[0].authoredObject = 0;
+    }
+    SECTION("page removed") {
+        next.objects = {};
+    }
+
+    host.switchOnQuery = true;
+    ImGui::ActivateItemByID(details->GetID(authored ? "objects.source" : "objects.entity"));
+    harness.Draw(pane);
+    CHECK(host.reveals == (allowed ? 1 : 0));
+    if (allowed)
+        CHECK(host.authored == authored);
+}
+
 TEST_CASE("RPC source navigation requires the selected live redacted occurrence", "[unit][editor][gui][network][rpc_source]") {
     using namespace Horo::Network;
 
@@ -665,10 +778,7 @@ TEST_CASE("RPC source navigation requires the selected live redacted occurrence"
     harness.Click(pane, "rpc_log");
     harness.Draw(pane);
     harness.SelectLastRow(pane);
-    ImGuiWindow *details{};
-    for (auto *window : ImGui::GetCurrentContext()->Windows)
-        if (window->Active && std::strstr(window->Name, "##NetworkDetails"))
-            details = window;
+    auto *details = harness.Details();
     REQUIRE(details);
     REQUIRE_FALSE(navigation.selected);
     if (stale)

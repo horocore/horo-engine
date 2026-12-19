@@ -1415,8 +1415,10 @@ pins. An absent or different schema version leaves the mapping visible as unknow
 A publication without inspection clears the page. A changed world or recipient
 resets paging. The panel searches the displayed page. Row selection follows the
 exact epoch, slot and generation and is cleared on recipient or source changes.
-Optional navigation is an editor host capability. Re-resolve the exact selected
-object against the stamped revision before revealing an entity or authored source.
+Optional navigation is an editor host capability. On activation the pane
+queries the source again and checks the publication, recipient, mapping page
+and selected occurrence against the rendered evidence. The host must still
+re-resolve the object before revealing an entity or authored source.
 
 An independent 64-event RPC log records registered peer receipts, gameplay
 execution and retirement. Global size, session and thread guards still run before

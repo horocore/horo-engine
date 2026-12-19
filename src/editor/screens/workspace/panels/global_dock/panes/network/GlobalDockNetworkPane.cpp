@@ -11,6 +11,7 @@
 #include <array>
 #include <format>
 #include <string>
+#include <tuple>
 #include <type_traits>
 
 namespace Horo::Editor {
@@ -129,6 +130,26 @@ namespace Horo::Editor {
 
         constexpr std::array ObjectRoles{"role.standalone", "role.authority", "role.autonomous", "role.simulated"};
         constexpr std::array ObjectCadence{"unavailable", "cadence.irrelevant", "cadence.active", "cadence.reduced", "cadence.dormant"};
+
+        /** @brief Match navigation evidence against the current recipient page without retaining a world lease. */
+        bool CurrentObject(const Network::NetworkDebuggerSnapshot &shown, const Network::NetworkObjectRecord &record,
+                           const Application::NetworkDebuggerProjection &current) {
+            const auto &snapshot = current.snapshot;
+            if (current.state != Application::NetworkDebuggerState::Live || !snapshot.attached || !snapshot.enabled ||
+                snapshot.source != shown.source || snapshot.revision != shown.revision)
+                return false;
+            const auto pageIdentity = [](const Network::NetworkObjectPage &page) {
+                return std::tie(page.session, page.recipient, page.mappingRevision, page.first, page.size, page.total);
+            };
+            const auto &page = snapshot.objects;
+            if (pageIdentity(page) != pageIdentity(shown.objects) || page.size > page.records.size())
+                return false;
+            const auto identity = [](const Network::NetworkObjectRecord &item) {
+                return std::tie(item.object, item.entityIndex, item.entityGeneration, item.authoredObject, item.schema, item.version);
+            };
+            const auto records = std::span{page.records}.first(page.size);
+            return std::ranges::find(records, identity(record), identity) != records.end();
+        }
 
         /** @brief Searchable only by metadata, never by replicated values. */
         std::string DescribeRecord(const Network::NetworkObjectRecord &r, const EditorGuiContext &context) {
@@ -544,8 +565,11 @@ namespace Horo::Editor {
             if (authored && !r.authoredObject)
                 continue;
             const auto *key = authored ? "objects.source" : "objects.entity";
-            if (Ui::TextLink(key, text(key).c_str(), context.theme.fonts.sansCompact, Theme::TextPx::Label()))
+            if (!Ui::TextLink(key, text(key).c_str(), context.theme.fonts.sansCompact, Theme::TextPx::Label()))
+                continue;
+            if (CurrentObject(s, r, query_->Query()))
                 (void)navigation->Reveal(s.source, s.revision, s.objects.session, r.object, authored);
+            return;
         }
     }
 
