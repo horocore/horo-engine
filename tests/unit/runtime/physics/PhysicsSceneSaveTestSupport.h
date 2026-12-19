@@ -76,8 +76,9 @@ namespace Horo::Physics::StateTest {
             std::uint64_t frame{};
             bool closed{};
 
-            explicit SceneSaveFixture(bool withPrefabs = false, Math::Vec3 colliderTranslation = {})
-                : definition(ContinuationSceneDefinition(assets.material, assets.materialType, true)) {
+            explicit SceneSaveFixture(bool withPrefabs = false, Math::Vec3 colliderTranslation = {},
+                                      SceneControllers controllers = SceneControllers::None)
+                : definition(ContinuationSceneDefinition(assets.material, assets.materialType, true, controllers)) {
                 try {
                     Initialize(withPrefabs, colliderTranslation);
                 } catch (...) {

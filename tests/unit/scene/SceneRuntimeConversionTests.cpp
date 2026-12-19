@@ -55,6 +55,17 @@ namespace {
                     .rootTransform = {.translation = {10, 0, 0}}};
         }
     };
+
+    /** @brief Build canonical component envelopes for both runtime conversion and authoring tests. */
+    RawComponentPayload ComponentPayload(const std::string_view type, const std::string &bytes, const std::uint64_t occurrence) {
+        RawComponentPayload result{.instance = PrefabComponentInstanceId::Create(occurrence).Value(),
+                                   .component = {.typeId = Gameplay::ComponentTypeId::Parse(type).Value(),
+                                                 .schemaVersion = 1,
+                                                 .encoding = Gameplay::ComponentPayloadEncoding::CanonicalJson}};
+        for (const unsigned char value : bytes)
+            result.component.payload.push_back(static_cast<std::byte>(value));
+        return result;
+    }
 }  // namespace
 
 TEST_CASE("Headless retained conversion fences source changes until a fresh projection is resolved", "[native][prefab-cook]") {
@@ -164,6 +175,40 @@ TEST_CASE("Headless scene conversion rejects incomplete expansion without publis
     REQUIRE(ConvertSceneSourceToRuntime({objects, placements}, {1}, {2}).HasError());
 }
 
+TEST_CASE("Materialized prefab members reject unsupported payloads instead of discarding them", "[native][prefab][unpack]") {
+    ConversionFixture fixture;
+    const auto payload = ComponentPayload("game.project.custom", "{}", 1);
+    const auto resolver = fixture.Resolver("Root", {payload});
+    const std::vector<SceneObjectSnapshot> objects{{.id = {900}, .name = "Containing scene"}};
+    const std::vector<ScenePrefabInstance> placements{fixture.Placement(7)};
+    const auto projection = BuildScenePrefabProjection({objects, placements}, resolver, fixture.limits).Value();
+    REQUIRE(projection.instances.front().IsSynchronized());
+    CHECK(MaterializePrefabMembers(projection.instances.front(), {resolver, fixture.limits}, {901}).HasError());
+}
+
+TEST_CASE("Materialized prefab members retain disabled components and composed placement", "[native][prefab][unpack]") {
+    ConversionFixture fixture;
+    SceneObjectComponentSet typed;
+    typed.camera = Runtime::CameraComponent{.enabled = false};
+    const auto payload = ComponentPayload("game.horo.camera", Detail::ComponentsJson(typed).ToJson().at("camera").dump(), 1);
+    const auto resolver = fixture.Resolver("Root", {payload});
+    const std::vector<SceneObjectSnapshot> objects{{.id = {900}, .name = "Containing scene"}};
+    const std::vector<ScenePrefabInstance> placements{fixture.Placement(7)};
+    const auto projection = BuildScenePrefabProjection({objects, placements}, resolver, fixture.limits).Value();
+    const auto &entry = projection.instances.front();
+    const ScenePrefabResolutionContext context{resolver, fixture.limits};
+    const auto members = MaterializePrefabMembers(entry, context, {901});
+    REQUIRE(members.HasValue());
+    REQUIRE(members.Value().size() == 2);
+    CHECK(members.Value()[0].components.camera == typed.camera);
+    CHECK(members.Value()[0].parent == SceneObjectId{900});
+    CHECK(members.Value()[0].localTransform == placements.front().rootTransform);
+    CHECK(members.Value()[1].parent == SceneObjectId{901});
+    CHECK(members.Value()[1].localTransform.translation == Math::Vec3{0, 4, 0});
+    CHECK(MaterializePrefabMembers(entry, context, {0}).HasError());
+    CHECK(MaterializePrefabMembers(entry, context, {std::numeric_limits<std::uint64_t>::max()}).HasError());
+}
+
 TEST_CASE("Prefab Physics local endpoints reject wide Scene IDs instead of aliasing a local object", "[native][prefab-cook][physics]") {
     ConversionFixture fixture;
     const auto endpoint = GENERATE(std::uint64_t{3}, (std::uint64_t{1} << 32U) | 3U, std::numeric_limits<std::uint64_t>::max());
@@ -177,20 +222,13 @@ TEST_CASE("Prefab Physics local endpoints reject wide Scene IDs instead of alias
                                .materials = {{Physics::PhysicsMaterialSlotId::FromValue(1),
                                               Assets::AssetId::Parse("00000000-0000-0000-0000-000000000002").Value()}}});
     const auto json = Detail::ComponentsJson(typed).ToJson();
-    const auto payload = [](const std::string_view type, const std::string &bytes, const std::uint64_t occurrence) {
-        RawComponentPayload result{.instance = PrefabComponentInstanceId::Create(occurrence).Value(),
-                                   .component = {.typeId = Gameplay::ComponentTypeId::Parse(type).Value(),
-                                                 .schemaVersion = 1,
-                                                 .encoding = Gameplay::ComponentPayloadEncoding::CanonicalJson}};
-        for (const unsigned char value : bytes)
-            result.component.payload.push_back(static_cast<std::byte>(value));
-        return result;
-    };
     const auto resolver = fixture.Resolver("Physics", {},
-                                           {payload("game.horo.rigid_body", json.at("rigidBody").dump(), 1),
-                                            payload("game.horo.collider", json.at("colliders").at(0).dump(), 2)});
+                                           {ComponentPayload("game.horo.rigid_body", json.at("rigidBody").dump(), 1),
+                                            ComponentPayload("game.horo.collider", json.at("colliders").at(0).dump(), 2)});
     const std::vector<SceneObjectSnapshot> objects{{.id = {900}, .name = "Containing scene"}};
     const std::vector<ScenePrefabInstance> placements{fixture.Placement(7)};
+    const auto projection = BuildScenePrefabProjection({objects, placements}, resolver, fixture.limits).Value();
+    const auto members = MaterializePrefabMembers(projection.instances.front(), {resolver, fixture.limits}, {901});
     const auto converted = ConvertSceneSourceToRuntime({objects, placements}, {1}, {2}, resolver, fixture.limits);
     std::string diagnostic;
     if (converted.HasError())
@@ -199,12 +237,17 @@ TEST_CASE("Prefab Physics local endpoints reject wide Scene IDs instead of alias
     INFO(diagnostic);
     if (endpoint > std::numeric_limits<std::uint32_t>::max()) {
         REQUIRE(converted.HasError());
+        REQUIRE(members.HasError());
         bool rejectedWideIdentity{};
         for (const Error *error = &converted.ErrorValue(); error; error = error->cause.Get())
             rejectedWideIdentity = rejectedWideIdentity || error->code.Value() == PrefabErrors::ReferenceRewriteInvalid.code.Value();
         CHECK(rejectedWideIdentity);
     } else {
         REQUIRE(converted.HasValue());
+        REQUIRE(members.HasValue());
+        REQUIRE(members.Value().size() == 2);
+        REQUIRE(members.Value()[1].components.colliders.size() == 1);
+        CHECK(members.Value()[1].components.colliders.front().body.object.value == members.Value()[1].id.value);
         const auto &child = converted.Value().Entities()[2];
         REQUIRE(child.components.colliders.size() == 1);
         CHECK(child.components.colliders.front().body.object == child.object);

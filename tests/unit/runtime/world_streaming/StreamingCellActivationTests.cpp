@@ -1,11 +1,14 @@
 #include "Horo/WorldStreaming/StreamingCellActivation.h"
 #include "Horo/WorldStreaming/WorldStreamingErrors.h"
 #include "StreamingCellCandidateTestSupport.h"
+#include "StreamingCellDirectionTestSupport.h"
 #include "WorldStreamingTestUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <ranges>
 #include <utility>
 #include <vector>
 
@@ -26,7 +29,7 @@ namespace Horo::WorldStreaming {
                 : requirement_(requirement), operation_(operation), log_(log) {}
 
             StreamingCellActivationRequirement Requirement() const noexcept override {
-                return requirement_;
+                return replacement.value_or(requirement_);
             }
 
             StreamingCellOperationHandle Operation() const noexcept override {
@@ -50,6 +53,7 @@ namespace Horo::WorldStreaming {
             }
 
             std::uint64_t cost{10};
+            std::optional<StreamingCellActivationRequirement> replacement;
 
         private:
             StreamingCellActivationRequirement requirement_;
@@ -93,6 +97,76 @@ namespace Horo::WorldStreaming {
             for (const auto requirement : requirements)
                 receipts.push_back(std::make_unique<TestReceipt>(requirement, operation, log));
             return receipts;
+        }
+
+        TEST_CASE("Cell publication requires a matching lifetime for every provider in the active set",
+                  "[unit][world_streaming][activation][providers]") {
+            namespace Support = DirectionTestSupport;
+            auto scheduler = Support::Scheduler();
+            auto config = Support::Config(StreamingCellOperationKind::Activate);
+            const std::vector providers{Requirement(1), Requirement(2), Requirement(3), Requirement(4),
+                                        Requirement(5), Requirement(6), Requirement(7)};
+            config.maximumParticipants = providers.size();
+            Support::Participants participants;
+            Support::ParticipantLog leases;
+            for (const auto &provider : std::views::reverse(providers))
+                Support::Add(participants, leases, config, provider.participant.Value()).ready = true;
+            auto owner = StreamingCellDirectionOwner::Create(scheduler, config, participants).Value();
+            Support::Forward(owner, StreamingCellOperationTransition::BeginPreparation);
+            Support::Forward(owner, StreamingCellOperationTransition::BeginActivation);
+            auto budget = StreamingOwnerFrameBudget::Create({scheduler.Owner(), IdentityFrom<StreamingOwnerWorkRevision>(1),
+                                                             IdentityFrom<StreamingOwnerFrameId>(1), 10000, 1000})
+                              .Value();
+            const auto context = Context(owner.Operation(), StreamingCellActivationLifecycle::Active, providers.size());
+            constexpr auto point = StreamingCellActivationCommitPoint::CommitDeferredLifecycleChanges;
+            for (std::size_t index{}; index < providers.size(); ++index) {
+                auto stale = providers;
+                stale[index] = Requirement(index + 1, 2);
+                ReceiptLog log;
+                auto transaction =
+                    StreamingCellActivationTransaction::Prepare(context, stale, Receipts(stale, owner.Operation().Handle(), log)).Value();
+                RequireError(owner.CommitActivation(transaction, point, budget, 0), WorldStreamingErrors::CellDirectionStale);
+                CHECK(log.published.empty());
+                CHECK(log.rolledBack == std::vector<std::uint64_t>{7, 6, 5, 4, 3, 2, 1});
+                CHECK(budget.ConsumedUnits() == 0);
+                CHECK(scheduler.ReservedCount() == 1);
+            }
+            ReceiptLog log;
+            auto transaction =
+                StreamingCellActivationTransaction::Prepare(context, providers, Receipts(providers, owner.Operation().Handle(), log))
+                    .Value();
+            REQUIRE(owner.CommitActivation(transaction, point, budget, 0).HasValue());
+            CHECK(log.published == std::vector<std::uint64_t>{1, 2, 3, 4, 5, 6, 7});
+            auto resident = owner.TakeSucceededParticipants().Value();
+            REQUIRE(resident.size() == providers.size());
+            CHECK(resident.front()->Requirement() == providers.back());
+            resident.clear();
+            CHECK(leases.leases == 0);
+            CHECK(scheduler.ReservedCount() == 0);
+        }
+
+        TEST_CASE("A receipt rebound while awaiting the safe point invalidates the entire publication",
+                  "[unit][world_streaming][activation][providers]") {
+            auto budget =
+                StreamingOwnerFrameBudget::Create({IdentityFrom<StreamingSchedulerLedgerId>(1), IdentityFrom<StreamingOwnerWorkRevision>(1),
+                                                   IdentityFrom<StreamingOwnerFrameId>(1), 10000, 1000})
+                    .Value();
+            const auto operation = Activating();
+            const std::vector required{Requirement(1), Requirement(2)};
+            ReceiptLog log;
+            auto receipts = Receipts(required, operation.Handle(), log);
+            auto &provider = static_cast<TestReceipt &>(*receipts.back());
+            auto transaction = StreamingCellActivationTransaction::Prepare(Context(operation), required, std::move(receipts)).Value();
+            constexpr auto active = StreamingCellActivationLifecycle::Active;
+            RequireError(transaction.Commit(operation, StreamingCellActivationCommitPoint::PreUpdate, active, budget, 0),
+                         WorldStreamingErrors::CellActivationSafePointUnavailable);
+            provider.replacement = Requirement(2, 2);
+            RequireError(transaction.Commit(operation, StreamingCellActivationCommitPoint::CommitDeferredLifecycleChanges, active, budget,
+                                            0),
+                         WorldStreamingErrors::CellActivationStale);
+            CHECK(log.published.empty());
+            CHECK(log.rolledBack == std::vector<std::uint64_t>{2, 1});
+            CHECK(budget.ConsumedUnits() == 0);
         }
 
         TEST_CASE("Cell activation publishes the complete set once in canonical order at the Scene safe point",

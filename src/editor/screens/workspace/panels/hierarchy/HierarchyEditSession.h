@@ -113,6 +113,9 @@ namespace Horo::Editor {
         [[nodiscard]] const PrefabHierarchyTarget *PrefabTarget(HierarchyNodeId id) const noexcept;
         /** @brief Borrows cached ownership/status metadata without per-frame lookup allocation or source access. */
         [[nodiscard]] const PrefabHierarchyEntry *PrefabEntry(HierarchyNodeId id) const noexcept;
+        /** @brief Whether the active document has a placement on its own clipboard. */
+        [[nodiscard]] bool CanPastePrefab() const noexcept;
+
         /** @brief Captures a revision-fenced prefab action without granting the panel mutation authority. */
         [[nodiscard]] HierarchyEditIntent PrefabCommand(HierarchyNodeId id, PrefabHierarchyAction action) const;
 

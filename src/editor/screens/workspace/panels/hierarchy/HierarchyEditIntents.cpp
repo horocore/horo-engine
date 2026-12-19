@@ -10,6 +10,11 @@
 namespace Horo::Editor {
     using SceneSource::SceneObjectId;
 
+    /** @copydoc HierarchyEditSession::CanPastePrefab */
+    bool HierarchyEditSession::CanPastePrefab() const noexcept {
+        return m_prefabProjection && m_prefabProjection->canPasteInstance;
+    }
+
     /** @copydoc HierarchyEditSession::SelectCommand */
     HierarchyEditIntent HierarchyEditSession::SelectCommand(const HierarchyNodeId id, const HierarchySelectionGesture gesture) {
         if (PrefabTarget(id) != nullptr)

@@ -176,3 +176,17 @@ exercises the asynchronous application service independently. Passing these
 headless tests does not establish real-driver reload, editor keyboard
 interaction or visual equivalence. Those require a qualified developer
 composition and an actual selected backend/device run; report each separately.
+
+### OpenGL replacement rejection
+
+Run `HoroEditorViewportOpenGLSmoke "[hot-reload]"` in an OpenGL desktop
+test build with GPU smoke tests enabled. The test renders a directional
+light at low, medium and high shadow quality. It then submits stale,
+cancelled and incomplete program families and an empty adoption candidate.
+The live generation must stay unchanged. A second rendered frame must
+match every pixel of the first frame and show the expected box silhouette.
+
+The Linux Xvfb run with Mesa llvmpipe 25.0.7 passed 162 assertions across
+the three profiles. This exercises the production OpenGL viewport on a
+software driver. Successful compilation and adoption of a replacement on
+a physical GPU still need a configured developer toolchain and device.

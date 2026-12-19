@@ -21,6 +21,9 @@ add_library(HoroPhysics STATIC
         physics/character/controller/CharacterCapabilityInternal.h
         physics/character/runtime/CharacterWorld.cpp
         physics/character/runtime/CharacterWorldCheckpoint.cpp
+        physics/character/runtime/CharacterStateCodec.cpp
+        physics/character/runtime/CharacterStateProjection.cpp
+        physics/character/runtime/CharacterPortableRestore.cpp
         physics/character/runtime/CharacterWorldResimulation.cpp
         physics/character/runtime/CharacterWorldCommandPipeline.cpp
         physics/character/runtime/CharacterWorldCommandInternal.h

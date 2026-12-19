@@ -1,10 +1,10 @@
 #include "Horo/Terrain/TerrainPayloadManifest.h"
+#include "Horo/Terrain/TerrainTileCook.h"
 #include "support/TypedIdentityTestSupport.h"
 
 #include <algorithm>
 #include <barrier>
 #include <catch2/catch_test_macros.hpp>
-#include <chrono>
 #include <limits>
 #include <thread>
 
@@ -420,7 +420,6 @@ namespace Horo::Terrain {
             std::barrier started(2);
             std::jthread canceller([&] {
                 started.arrive_and_wait();
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 cancellation.RequestCancellation();
             });
             // Check the initial state before releasing the canceller; either thread may run first afterward.
@@ -431,7 +430,7 @@ namespace Horo::Terrain {
             } else {
                 const auto &artifact = cooked.Value().Artifacts().front();
                 const auto checked = VerifyTerrainSourceArtifactPayload(artifact.payload, artifact.digest, cancellation.Token());
-                CHECK(checked.HasError());
+                ErrorIs(checked, TerrainTileCookErrors::Cancelled);
                 CHECK(cancellation.Token().IsCancellationRequested());
             }
         }

@@ -1,4 +1,6 @@
+#include "Horo/Assets/AssetRegistry.h"
 #include "Horo/Prefab/PrefabErrors.h"
+#include "Horo/Prefab/PrefabHierarchyOverrides.h"
 #include "PrefabDocumentSession.h"
 
 #include <algorithm>
@@ -6,6 +8,22 @@
 #include <type_traits>
 
 namespace Horo::Editor {
+    /** @copydoc PrefabDocumentSession::ApplyStageHierarchy */
+    Result<void> PrefabDocumentSession::ApplyStageHierarchy(const PrefabDocumentFence &fence, const Prefab::PrefabHierarchyOverrides &edits,
+                                                            const Assets::AssetRegistrySnapshot &registry,
+                                                            const Prefab::PrefabSourceResolverSnapshot &dependencies,
+                                                            const CancellationToken &cancellation) {
+        if (auto admitted = Admit(fence); admitted.HasError())
+            return admitted;
+        if (dependencies.RegistryRevision() != registry.Revision())
+            return Result<void>::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
+        const auto instance = Prefab::PrefabInstanceId::Create(fence.instance.Value());
+        if (instance.HasError())
+            return Result<void>::Failure(instance.ErrorValue());
+        return CommitResolvedDraft(Prefab::PreparePrefabHierarchyOverrides(*source_, instance.Value(), edits, limits_, cancellation),
+                                   registry, dependencies, cancellation);
+    }
+
     /** @copydoc PrefabDocumentSession::Layer */
     Result<PrefabDocumentSession::LayerReplacement> PrefabDocumentSession::Layer(
         const std::optional<Prefab::LocalObjectId> placement) const {

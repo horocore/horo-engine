@@ -1,3 +1,4 @@
+#include "Horo/Prefab/PrefabHierarchyOverrides.h"
 #include "Horo/Prefab/PrefabValueSnapshot.h"
 #include "ScenePrefabProjectionContext.h"
 
@@ -28,6 +29,23 @@ namespace Horo::SceneSource::Detail {
             } else
                 entry.debugCaptureFailure = std::move(snapshot).ErrorValue();
         }
+
+        /** @brief Keep the shared clean expansion intact and retain authored edits even on conflict. */
+        bool ApplyHierarchy(ScenePrefabInstanceProjection &entry, const Prefab::PrefabLimitProfile &limits,
+                            const CancellationToken &cancellation) {
+            if (entry.authored.hierarchyOverrides.empty())
+                return true;
+            auto hierarchy = Prefab::ResolvePrefabHierarchyOverrides(*entry.expanded, entry.authored.instanceId,
+                                                                     entry.authored.hierarchyOverrides, limits, cancellation);
+            if (hierarchy.HasError()) {
+                entry.failure = std::move(hierarchy).ErrorValue();
+                entry.expanded.reset();
+                AddInstanceContext(*entry.failure, entry);
+                return false;
+            }
+            entry.expanded = std::move(hierarchy).Value();
+            return true;
+        }
     }  // namespace
 
     /** @copydoc ApplyInstanceValues */
@@ -35,6 +53,8 @@ namespace Horo::SceneSource::Detail {
                              const Prefab::PrefabLimitProfile &limits, ScenePrefabDebugCaptureBudget &debugBudget,
                              const CancellationToken &cancellation) {
         if (!entry.expanded)
+            return;
+        if (!ApplyHierarchy(entry, limits, cancellation))
             return;
         entry.valueSnapshot.reset();
         entry.valueInspectionFailure.reset();
@@ -90,7 +110,8 @@ namespace Horo::SceneSource::Detail {
                 return Result<void>::Failure(bytes.ErrorValue());
             expected = ComputeSha256(std::as_bytes(std::span(bytes.Value().data(), bytes.Value().size())));
         }
-        if (!entry.expanded || entry.expanded->ValueOverridesDigest() != expected)
+        if (!entry.expanded || entry.expanded->ValueOverridesDigest() != expected ||
+            entry.expanded->HierarchyOverrides() != entry.authored.hierarchyOverrides)
             return Result<void>::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
         return Result<void>::Success();
     }

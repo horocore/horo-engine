@@ -106,7 +106,7 @@ namespace Horo::Editor {
         auto playback = Take(CinematicCameraPlayback::Activate(runtime, camera, std::move(mounted.activation), settings, scene));
         REQUIRE(runtime.Play(playback.Player()).HasValue());
         std::uint64_t frame{};
-        for (const auto time : {0, 5, 9, 4, 1}) {
+        for (const auto time : {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0}) {
             REQUIRE(fixture.controller.SeekCameraCutPreview(time).HasValue());
             REQUIRE(runtime.Seek(playback.Player(), time).HasValue());
             REQUIRE(playback.Publish(scene).HasValue());
@@ -152,6 +152,54 @@ namespace Horo::Editor {
         }
         fixture.controller.StopCameraCutPreview();
         CHECK(fixture.controller.ViewportScene().camera.IsValid());
+    }
+
+    TEST_CASE("Dual camera scrubbing matches runtime selection and weights in both directions across capacity tiers",
+              "[unit][cinematic][camera][editor][cross-fade]") {
+        using namespace Cinematic;
+        using namespace Runtime;
+        const auto curve = GENERATE(CameraBlendCurve::Linear, CameraBlendCurve::SmoothStep);
+        const auto tier =
+            GENERATE(CameraTransitionTier::HardCut, CameraTransitionTier::SingleViewBlend, CameraTransitionTier::DualViewCrossFade);
+        const auto support =
+            tier == CameraTransitionTier::HardCut ? CameraTransitionSupport::HardCutOnly : CameraTransitionSupport::SingleViewBlend;
+        const bool dual = tier == CameraTransitionTier::DualViewCrossFade;
+        PreviewFixture fixture;
+        const auto scene = *fixture.scene.ActiveScene();
+        const CameraViewContext preview{{1, 1}, scene.RuntimeId(), CameraViewDomain::EditorPreview};
+        const CameraViewContext game{{2, 1}, scene.RuntimeId(), CameraViewDomain::Runtime};
+        const auto admission = [dual](const CameraViewContext &context) -> std::optional<CameraCrossFadeAdmission> {
+            if (dual)
+                return CameraCrossFadeAdmission{context, 9, 2};
+            return std::nullopt;
+        };
+        auto runtime = Take(CinematicRuntimeService::Create({{1, 1}}));
+        auto camera = Take(CameraService::Create(game, support, admission(game)));
+        const auto activation =
+            TransitionActivation(CameraTransitionTier::DualViewCrossFade, curve, CameraTransitionFallback::LinearThenHardCut, 3);
+        auto playback = Take(CinematicCameraPlayback::Activate(runtime, camera, activation, fixture.Settings(), scene));
+        REQUIRE(runtime.Play(playback.Player()).HasValue());
+        REQUIRE(
+            fixture.controller.StartCameraCutPreview(activation, fixture.Settings(), preview.view, support, admission(preview)).HasValue());
+        std::uint64_t frame{};
+        for (const auto time : {2, 3, 4, 5, 6, 7, 8, 9, 8, 7, 6, 5, 4, 3, 2}) {
+            CAPTURE(time, tier, curve);
+            REQUIRE(fixture.controller.SeekCameraCutPreview(time).HasValue());
+            REQUIRE(runtime.Seek(playback.Player(), time).HasValue());
+            REQUIRE(playback.Publish(scene).HasValue());
+            const auto selection = Take(camera.Commit(++frame, scene, std::nullopt));
+            const auto view = fixture.controller.ViewportScene().View();
+            CHECK(view.camera.position == selection.selected.values.position);
+            if (time == 6 || time == 7)
+                CHECK(selection.crossFade.has_value() == dual);
+            if (tier == CameraTransitionTier::HardCut)
+                CHECK(selection.selected.values.position.x == (time < 5 ? 10.0F : 20.0F));
+            REQUIRE(view.cameraCrossFade.has_value() == selection.crossFade.has_value());
+            if (selection.crossFade) {
+                CHECK(view.cameraCrossFade->source.position == selection.crossFade->source.position);
+                CHECK(view.cameraCrossFade->destinationWeight == selection.crossFade->destinationWeight);
+            }
+        }
     }
 
     TEST_CASE("Editor and runtime camera blends stay in sync after a scene coordinate shift", "[unit][cinematic][camera][editor][rebase]") {

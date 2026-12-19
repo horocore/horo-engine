@@ -707,23 +707,23 @@ namespace Horo::Application::CharacterSceneProductTest {
             std::promise<void> release_;
         };
 
+        /** @brief Advance the scene while giving asynchronous cell and path workers time to publish. */
+        void AwaitScenePublication(NativeNavigationProductWorld &product, const std::string_view reason, const auto &condition) {
+            INFO(reason);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+            while (!condition()) {
+                REQUIRE(std::chrono::steady_clock::now() < deadline);
+                product.RunFrame();
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+        }
+
         /** @brief Qualifies queued Navigation work across two incarnations of the same cooked cell agent. */
         void CheckStreamedQueryRetirement(NativeNavigationProductWorld &product, HeldNavigationWorker &paths,
                                           const Internal::CommittedWorldInitialCell &demand, const Runtime::SceneObjectId querierObject,
                                           const AI::AgentId agent, const AI::BlackboardKeyId output,
                                           const Math::WorldCoordinate64 destination) {
             using namespace AI;
-            const auto until = [&](const std::string_view reason, const auto &condition) {
-                INFO(reason);
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
-                for (std::size_t frame = 0; frame < 80 && std::chrono::steady_clock::now() < deadline; ++frame) {
-                    if (condition())
-                        return;
-                    product.RunFrame();
-                    std::this_thread::yield();
-                }
-                REQUIRE(condition());
-            };
             const auto queued = [&](const JobId excluded = 0) -> JobId {
                 const auto snapshot = paths.jobs.SnapshotIfChanged(0);
                 if (!snapshot)
@@ -744,7 +744,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             const auto read = [&] {
                 return Internal::InspectHeadlessDecisionValue(product.PhysicsService(), agent, output);
             };
-            until("first cell queues one real Navigation request", [&] {
+            AwaitScenePublication(product, "first cell queues one real Navigation request", [&] {
                 return queued() != 0;
             });
             const auto oldRequest = queued();
@@ -755,7 +755,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             CHECK_FALSE(firstOutput.Value());
 
             REQUIRE(Internal::WithdrawHeadlessWorldCell(product.SceneService(), demand.occurrence).HasValue());
-            until("the old querier loses its publication at the structural cutoff", [&] {
+            AwaitScenePublication(product, "the old querier loses its publication at the structural cutoff", [&] {
                 return !activeScene().Find(querierObject);
             });
             const auto detachedOutput = read();
@@ -769,7 +769,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(terminal);
             REQUIRE(terminal->state == JobState::Cancelled);
             REQUIRE(Internal::RequestHeadlessWorldCell(product.SceneService(), demand).HasValue());
-            until("the remounted querier queues its own Navigation request", [&] {
+            AwaitScenePublication(product, "the remounted querier queues its own Navigation request", [&] {
                 return queued(oldRequest) != 0;
             });
             const auto newRequest = queued(oldRequest);
@@ -781,7 +781,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(replacementOutput.HasValue());
             CHECK_FALSE(replacementOutput.Value());
             paths.Release();
-            until("the replacement Navigation job reaches its terminal fence", [&] {
+            AwaitScenePublication(product, "the replacement Navigation job reaches its terminal fence", [&] {
                 const auto completed = paths.jobs.Find(newRequest);
                 return completed && completed->terminalResult;
             });
@@ -790,7 +790,7 @@ namespace Horo::Application::CharacterSceneProductTest {
             REQUIRE(completed->state == JobState::Succeeded);
 
             std::optional<BlackboardValue> winner;
-            until("only the replacement publishes its reachable point", [&] {
+            AwaitScenePublication(product, "only the replacement publishes its reachable point", [&] {
                 const auto failure = Internal::InspectHeadlessDecisionFailure(product.PhysicsService());
                 REQUIRE(failure.HasValue());
                 if (failure.Value())
@@ -1335,16 +1335,12 @@ namespace Horo::Application::CharacterSceneProductTest {
         }
         if (mountedVisibility) {
             std::optional<Runtime::EntityRef> mountedActor;
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{3};
-            for (std::size_t frame = 0; frame < 80 && std::chrono::steady_clock::now() < deadline; ++frame) {
+            AwaitScenePublication(product, "the mounted cell publishes its querier", [&] {
                 const auto current = Internal::InspectHeadlessScene(product.SceneService());
                 REQUIRE(current);
                 mountedActor = current->Find(querierObject);
-                if (mountedActor)
-                    break;
-                product.RunFrame();
-                std::this_thread::yield();
-            }
+                return mountedActor.has_value();
+            });
             REQUIRE(mountedActor);
             const auto current = Internal::InspectHeadlessScene(product.SceneService());
             REQUIRE(current);

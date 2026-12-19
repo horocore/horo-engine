@@ -1364,6 +1364,7 @@ target_link_libraries(HoroAISightIntegration PUBLIC HoroEngine::AISceneIntegrati
 add_library(HoroAINavigationIntegration STATIC
     runtime/ai/integration/EnvironmentQueryNavigation.cpp
     runtime/ai/integration/AINavigationIntentDispatch.cpp
+    runtime/ai/integration/AINavigationRestore.cpp
     runtime/ai/integration/AINavigationMovementTask.cpp)
 add_library(HoroEngine::AINavigationIntegration ALIAS HoroAINavigationIntegration)
 target_compile_features(HoroAINavigationIntegration PUBLIC cxx_std_20)
@@ -1558,6 +1559,7 @@ target_compile_features(HoroDestructionRuntime PUBLIC cxx_std_20)
 target_link_libraries(HoroDestructionRuntime PUBLIC HoroEngine::DestructionApi)
 
 add_library(HoroDestructionSaveIntegration STATIC
+        runtime/destruction/save/DestructionRestore.cpp
         runtime/destruction/save/DestructionSaveCapture.cpp
         runtime/destruction/save/DestructionSaveCodec.cpp
         runtime/destruction/save/DestructionSaveAdapter.cpp)
@@ -1565,10 +1567,19 @@ add_library(HoroEngine::DestructionSaveIntegration ALIAS HoroDestructionSaveInte
 target_compile_features(HoroDestructionSaveIntegration PUBLIC cxx_std_20)
 target_link_libraries(HoroDestructionSaveIntegration PUBLIC HoroEngine::DestructionRuntime HoroEngine::Runtime)
 
-add_library(HoroDestructionApplication STATIC application/destruction/DestructionEventDispatcher.cpp)
+add_library(HoroDestructionApplication STATIC application/destruction/DestructionEventDispatcher.cpp
+        application/destruction/DestructionScenePublication.cpp
+        application/destruction/DestructionSceneRestore.cpp)
 add_library(HoroEngine::DestructionApplication ALIAS HoroDestructionApplication)
 target_compile_features(HoroDestructionApplication PUBLIC cxx_std_20)
-target_link_libraries(HoroDestructionApplication PUBLIC HoroEngine::DestructionRuntime)
+target_link_libraries(HoroDestructionApplication PUBLIC HoroEngine::DestructionRuntime HoroEngine::DestructionSaveIntegration
+        HoroEngine::RuntimeSceneCore HoroEngine::WorldPartitionModel)
+
+add_library(HoroDestructionSceneIntegration STATIC application/destruction/DestructionCell.cpp)
+add_library(HoroEngine::DestructionSceneIntegration ALIAS HoroDestructionSceneIntegration)
+target_compile_features(HoroDestructionSceneIntegration PUBLIC cxx_std_20)
+target_link_libraries(HoroDestructionSceneIntegration PUBLIC HoroEngine::DestructionApplication
+        HoroEngine::Physics HoroEngine::RenderFrontend HoroEngine::WorldStreaming)
 
 add_library(HoroDestructionReplication STATIC
         runtime/destruction/network/DestructionReplicationDescriptor.cpp
@@ -1940,6 +1951,7 @@ add_library(HoroWorldStreaming STATIC
         runtime/world_streaming/StreamingSourcePrefetch.cpp
         runtime/world_streaming/WorldLayerFiltering.cpp
         runtime/world_streaming/WorldLayerOwnershipModel.cpp
+        runtime/world_streaming/WorldLayerIdentity.cpp
         runtime/world_streaming/WorldLayerState.cpp
         runtime/world_streaming/WorldObjectOwnership.cpp
         runtime/world_streaming/WorldPartitionCapabilityProfile.cpp

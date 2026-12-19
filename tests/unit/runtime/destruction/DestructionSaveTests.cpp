@@ -1,4 +1,5 @@
 #include "DestructionSaveFixture.h"
+#include "Horo/Destruction/DestructionRestore.h"
 
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
@@ -28,6 +29,44 @@ namespace Horo::Destruction {
             std::shared_ptr<Source> source = std::make_shared<Source>();
             std::shared_ptr<DestructionSaveAdapter> adapter = DestructionSaveAdapter::Create(Binding(), source).Value();
 
+            void ActivateChunk() {
+                source->Damage();
+                source->candidate = source->State();
+                source->candidate->masks.broken[0] = std::byte{1};
+                source->candidate->masks.active[0] = std::byte{1};
+                const auto physicsParticipant = Runtime::SaveParticipantId::Parse("horo.physics").Value();
+                source->physics = DestructionPhysicsCaptureReceipt{physicsParticipant,
+                                                                   SaveId<Runtime::SaveRecordId>(2),
+                                                                   1,
+                                                                   {10},
+                                                                   source->runtime.Snapshot().target,
+                                                                   {Id<DestructionChunkId>(1)}};
+                auto binding = Binding();
+                binding.physicsParticipant = physicsParticipant;
+                adapter = DestructionSaveAdapter::Create(binding, source).Value();
+            }
+
+            Sink CaptureChunkWithSupportProgress() {
+                ActivateChunk();
+                source->candidate->supportAnchors = {Id<DestructionChunkId>(2)};
+                source->candidate->supportCursor = 1;
+                Sink sink;
+                REQUIRE(adapter->Capture(Context(), sink).HasValue());
+                return sink;
+            }
+
+            DestructionRestoreBinding Expected() const {
+                const auto snapshot = source->runtime.Snapshot();
+                const auto provenance = Provenance(1);
+                const DestructionSaveCaptureFence fence{provenance.sceneIncarnation,
+                                                        provenance.sceneRevision,
+                                                        provenance.epoch,
+                                                        Id<DestructionCapabilityRevision>(1),
+                                                        Id<DestructionAuthorityEpoch>(1),
+                                                        source->cancellation.Token()};
+                return {fence, snapshot.target, snapshot.revision, snapshot.configurationRevision, snapshot.effectiveFeatures};
+            }
+
             DestructionCanonicalArtifactView Artifact() const {
                 return {Content(), source->chunks};
             }
@@ -39,6 +78,60 @@ namespace Horo::Destruction {
                 auto builder = Runtime::RuntimeSaveCaptureBuilder::Create(Provenance(participants.Generation()), participants).Value();
                 REQUIRE(builder.CaptureParticipants().HasValue());
                 return builder.Seal().Value();
+            }
+        };
+
+        struct MigrationFixture final {
+            FractureArtifactContentIdentity revision;
+            std::array<DestructionChunkId, 3> chunks{};
+            std::array<DestructionChunkRemap, 3> rows{};
+
+            MigrationFixture() {
+                auto digest = Content().SemanticDigest();
+                digest.bytes[0] = 4;
+                revision = FractureArtifactContentIdentity::Create(Content().Asset(), Id<FractureContentRevision>(2), digest).Value();
+                for (std::size_t i = 0; i < rows.size(); ++i) {
+                    chunks[i] = Id<DestructionChunkId>(11 + i);
+                    rows[i] = {Id<DestructionChunkId>(1 + i), chunks[i]};
+                }
+            }
+
+            void InvalidateRestoreInput(DestructionRestoreInput &input, DestructionPhysicsCaptureReceipt &motion,
+                                        CancellationSource &cancellation) {
+                SECTION("Incomplete mapping") {
+                    input.migration->chunks = std::span{rows}.first(2);
+                }
+                SECTION("Aliased destination") {
+                    rows[1].destination = chunks[0];
+                }
+                SECTION("Wrong seed schema") {
+                    ++input.migration->seedVersion;
+                }
+                SECTION("Missing installed content") {
+                    input.installed.canonicalChunks = {};
+                }
+                SECTION("Matching motion from another scene") {
+                    ++input.expected.fence.sceneIncarnation;
+                }
+                SECTION("Missing motion") {
+                    input.preparedPhysics = nullptr;
+                }
+                SECTION("Wrong Physics epoch") {
+                    ++motion.epoch.value;
+                }
+                SECTION("Cancelled staging") {
+                    cancellation.RequestCancellation();
+                }
+            }
+
+            void CheckRestored(const DecodedDestructionSaveState &restored, const CanonicalDestructionSnapshot &original,
+                               const DestructionPhysicsCaptureReceipt &motion) const {
+                CHECK(restored.state.content == revision);
+                CHECK(restored.state.masks == original.masks);
+                CHECK(restored.state.supportAnchors == std::vector{chunks[1]});
+                CHECK(restored.state.supportCursor == 1);
+                REQUIRE(restored.physics.has_value());
+                CHECK(restored.physics->activeChunks == motion.activeChunks);
             }
         };
     }  // namespace
@@ -193,20 +286,7 @@ namespace Horo::Destruction {
 
     TEST_CASE("Destruction Save pairs active semantics to explicitly named same epoch Physics participation", "[unit][destruction][save]") {
         Fixture f;
-        f.source->Damage();
-        f.source->candidate = f.source->State();
-        f.source->candidate->masks.broken[0] = std::byte{1};
-        f.source->candidate->masks.active[0] = std::byte{1};
-        const auto physicsParticipant = Runtime::SaveParticipantId::Parse("horo.physics").Value();
-        f.source->physics = DestructionPhysicsCaptureReceipt{physicsParticipant,
-                                                             SaveId<Runtime::SaveRecordId>(2),
-                                                             1,
-                                                             {10},
-                                                             f.source->runtime.Snapshot().target,
-                                                             {Id<DestructionChunkId>(1)}};
-        auto binding = Binding();
-        binding.physicsParticipant = physicsParticipant;
-        f.adapter = DestructionSaveAdapter::Create(binding, f.source).Value();
+        f.ActivateChunk();
         Sink sink;
         REQUIRE(f.adapter->Capture(Context(), sink).HasValue());
         const auto decoded = DecodeDestructionSaveState(Runtime::CanonicalValueReader::Create(sink.bytes).Value(), f.Artifact());
@@ -222,6 +302,80 @@ namespace Horo::Destruction {
         ++f.source->physics->epoch.value;
         REQUIRE(f.adapter->Capture(Context(), sink).HasError());
         REQUIRE(sink.bytes.empty());
+    }
+
+    TEST_CASE("Intact destruction restore requires the independent host binding", "[unit][destruction][save][restore]") {
+        Fixture f;
+        const auto before = f.source->runtime.Snapshot();
+        const auto capture = f.Capture();
+        auto expected = f.Expected();
+        const auto prepare = [&] {
+            auto reader = Runtime::CanonicalValueReader::Create(capture.Records()[0].Segment(0)).Value();
+            return PrepareDestructionRestore(reader, {.original = f.Artifact(), .installed = f.Artifact(), .expected = expected});
+        };
+        REQUIRE(prepare().HasValue());
+        const auto reject = [&](const ErrorCodeDescriptor &error) {
+            const auto result = prepare();
+            REQUIRE(result.HasError());
+            CHECK(result.ErrorValue().code.Value() == error.code.Value());
+            CHECK(f.source->runtime.Snapshot() == before);
+            expected = f.Expected();
+        };
+        ++expected.fence.sceneIncarnation;
+        reject(DestructionErrors::StaleGeneration);
+        ++expected.fence.epoch.value;
+        reject(DestructionErrors::StaleGeneration);
+        expected.target.generation = Id<DestructionGeneration>(2);
+        reject(DestructionErrors::StaleGeneration);
+        expected.fence.authority = Id<DestructionAuthorityEpoch>(2);
+        reject(DestructionErrors::StaleGeneration);
+        ++expected.fence.sceneRevision;
+        reject(DestructionErrors::StaleRevision);
+        expected.revision = Id<DestructionStateRevision>(before.revision.Value() + 1);
+        reject(DestructionErrors::StaleRevision);
+        expected.configuration = Id<DestructionConfigurationRevision>(before.configurationRevision.Value() + 1);
+        reject(DestructionErrors::StaleConfiguration);
+        expected.fence.capabilityRevision = Id<DestructionCapabilityRevision>(2);
+        reject(DestructionErrors::StaleConfiguration);
+        expected.effectiveFeatures = {};
+        reject(DestructionErrors::FeatureUnsatisfied);
+        f.source->cancellation.RequestCancellation();
+        reject(DestructionErrors::CancelledBeforeCommit);
+    }
+
+    TEST_CASE("Destruction restore admits only exact or approved lossless chunk revisions", "[unit][destruction][save][restore]") {
+        Fixture f;
+        const auto sink = f.CaptureChunkWithSupportProgress();
+        auto motion = *f.source->physics;
+        DestructionRestoreInput input{.original = f.Artifact(),
+                                      .installed = f.Artifact(),
+                                      .preparedPhysics = &motion,
+                                      .expected = f.Expected()};
+        const auto prepare = [&] {
+            return PrepareDestructionRestore(Runtime::CanonicalValueReader::Create(sink.bytes).Value(), input);
+        };
+        const auto original = prepare();
+        REQUIRE(original.HasValue());
+        CHECK(original.Value().state == *f.source->candidate);
+        MigrationFixture migration;
+        input.installed = {migration.revision, migration.chunks};
+        REQUIRE(prepare().HasError());
+        input.migration = DestructionRestoreMigration{Content(), migration.revision, migration.rows, 1};
+        REQUIRE(prepare().HasError());
+        motion.activeChunks.front() = migration.chunks.front();
+
+        SECTION("Remap retains support progress and requires remapped Physics motion") {
+            const auto migrated = prepare();
+            REQUIRE(migrated.HasValue());
+            migration.CheckRestored(migrated.Value(), original.Value().state, motion);
+            REQUIRE(prepare().Value().state == migrated.Value().state);
+        }
+        SECTION("Rejected migrations preserve the original state") {
+            migration.InvalidateRestoreInput(input, motion, f.source->cancellation);
+            CHECK(prepare().HasError());
+            CHECK(f.source->runtime.Snapshot().content == Content());
+            CHECK(original.Value().state == *f.source->candidate);
+        }
     }
 
     TEST_CASE("Destruction Save rechecks narrower adapter limits after broader owner sealing", "[unit][destruction][save]") {

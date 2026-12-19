@@ -1,6 +1,7 @@
 #include "Horo/Editor/SceneDocumentTransaction.h"
 
 #include "Horo/Scene/SceneSource.h"
+#include "editor/core/document/SceneDocumentDuplicateIdentities.h"
 #include "editor/core/document/SceneDocumentInternal.h"
 #include "editor/core/document/SceneDocumentTransactionCapture.h"
 
@@ -14,6 +15,21 @@ namespace Horo::Editor {
         /** @brief Build a stable typed rejection without translating a lower-layer error. */
         Error Rejected(const SceneTransactionFailure reason) {
             return MakeError(SceneTransactionError(reason));
+        }
+
+        /** @brief Include the detached buffers copied along with each placement in the preparation ceiling. */
+        bool ChargePlacements(std::span<const ScenePrefabInstance> placements, std::size_t limit, std::size_t &bytes) noexcept {
+            if (placements.size() > (limit - bytes) / sizeof(ScenePrefabInstance))
+                return false;
+            bytes += placements.size_bytes();
+            for (const auto &placement : placements) {
+                const auto values = EstimateOverrideMemoryBytes(placement.valueOverrides);
+                const auto hierarchy = EstimateHierarchyMemoryBytes(placement.hierarchyOverrides);
+                if (values > limit - bytes || hierarchy > limit - bytes - values)
+                    return false;
+                bytes += values + hierarchy;
+            }
+            return true;
         }
 
         /** @brief Keeps a proposed root readable under the same object ceiling as its opening snapshot. */
@@ -173,9 +189,8 @@ namespace Horo::Editor {
             !limits.maximumPreparedBytes || limits.maximumPreparedBytes > 64 * 1024 * 1024 ||
             !ChargeObjects(state_->document->Objects(), limits.maximumPreparedBytes, bytes))
             return Result<SceneTransactionSnapshot>::Failure(Rejected(SceneTransactionFailure::Capacity));
-        if (prefabCount > (limits.maximumPreparedBytes - bytes) / sizeof(ScenePrefabInstance))
+        if (!ChargePlacements(state_->document->m_prefabInstances, limits.maximumPreparedBytes, bytes))
             return Result<SceneTransactionSnapshot>::Failure(Rejected(SceneTransactionFailure::Capacity));
-        bytes += prefabCount * sizeof(ScenePrefabInstance);
         if (childCount > (limits.maximumPreparedBytes - bytes) / sizeof(SceneChildReference))
             return Result<SceneTransactionSnapshot>::Failure(Rejected(SceneTransactionFailure::Capacity));
         auto value = state_->document->Snapshot();
@@ -196,9 +211,8 @@ namespace Horo::Editor {
         if (!FitsSnapshotLimit(state_->document->Objects().size(), state_->document->m_prefabInstances.size(),
                                state_->document->m_childScenes.size(), limits.maximumSnapshotObjects) ||
             !ChargeObjects(state_->document->Objects(), limits.maximumPreparedBytes / 3, rootBytes) ||
-            state_->document->m_prefabInstances.size() > (limits.maximumPreparedBytes / 3 - rootBytes) / sizeof(ScenePrefabInstance))
+            !ChargePlacements(state_->document->m_prefabInstances, limits.maximumPreparedBytes / 3, rootBytes))
             return Result<std::size_t>::Failure(Rejected(Capacity));
-        rootBytes += state_->document->m_prefabInstances.size() * sizeof(ScenePrefabInstance);
         if (state_->history->m_impl->memoryBytes > (limits.maximumPreparedBytes - rootBytes * 3) / 2)
             return Result<std::size_t>::Failure(Rejected(Capacity));
         std::size_t incomingBytes{};
@@ -219,14 +233,27 @@ namespace Horo::Editor {
         bool consumed{};
         std::optional<DocumentStateId> replayState;
 
+        /** @brief Stage, revalidate and publish a single-document placement edit. */
+        static Result<SceneTransactionResult> CommitPlacement(SceneDocumentTransactions &port, const SceneTransactionContext &context,
+                                                              SceneObjectsReplacedDelta delta, const SceneTransactionLimits limits,
+                                                              const std::size_t budget) {
+            Prepared prepared;
+            prepared.owner = port.state_.get();
+            prepared.context = context;
+            if (auto staged = prepared.StageRoot(port, std::move(delta), limits, budget, false); staged.HasError())
+                return Result<SceneTransactionResult>::Failure(staged.ErrorValue());
+            if (auto valid = port.ValidatePrepared(prepared); valid.HasError())
+                return Result<SceneTransactionResult>::Failure(valid.ErrorValue());
+            return Result<SceneTransactionResult>::Success(port.PublishPrepared(prepared));
+        }
+
         /** @brief Builds the detached root and complete semantic history before any owner publication. */
         Result<void> StageRoot(const SceneDocumentTransactions &port, SceneObjectsReplacedDelta delta, const SceneTransactionLimits limits,
                                const std::size_t budget, const bool coordinated) {
             auto candidate = owner->document->m_objects;
             ReplaceObjects(candidate, delta, false);
             const auto children = owner->document->m_childScenes.size();
-            if (!FitsSnapshotLimit(candidate.size(), owner->document->m_prefabInstances.size(), children, limits.maximumSnapshotObjects))
-                return Result<void>::Failure(Rejected(SceneTransactionFailure::Capacity));
+            // The opening snapshot was checked by PreparationBudget. Count replacements only in the final root.
             auto candidateInstances = owner->document->m_prefabInstances;
             MutateReplacementPrefab<false>(candidateInstances, delta);
             if (!FitsSnapshotLimit(candidate.size(), candidateInstances.size(), children, limits.maximumSnapshotObjects))
@@ -255,6 +282,9 @@ namespace Horo::Editor {
             const auto &replacement = std::get<SceneObjectsReplacedDelta>(preparedHistory.undo.back().delta);
             if (replacement.prefabCreation)
                 preparedHistory.undo.back().affectedPrefabInstances.push_back(replacement.prefabCreation->instance.instanceId);
+            if (replacement.prefabRemoval)
+                for (const auto &removed : replacement.prefabRemoval->instances)
+                    preparedHistory.undo.back().affectedPrefabInstances.push_back(removed.instance.instanceId);
             for (const auto &value : replacement.prefabValues)
                 preparedHistory.undo.back().affectedPrefabInstances.push_back(value.instance);
             objects = std::move(candidate);
@@ -360,6 +390,96 @@ namespace Horo::Editor {
         to.push_back(std::move(from.back()));
         from.pop_back();
         return Return::Success(std::move(prepared));
+    }
+
+    namespace {
+        /** @brief Reserve member and component identities without advancing the live document counters. */
+        Result<void> AppendUnpackedMembers(SceneObjectsReplacedDelta &delta, const std::span<const SceneObjectSnapshot> existing,
+                                           std::span<SceneObjectSnapshot> members, const SceneObjectId first,
+                                           DuplicatedIdentityCounters counters) {
+            const auto parent = delta.prefabRemoval->instances.front().instance.parent;
+            if (first.value == 0 || members.size() > std::numeric_limits<std::uint64_t>::max() - first.value)
+                return Result<void>::Failure(Rejected(SceneTransactionFailure::Capacity));
+            delta.objects.reserve(members.size());
+            for (auto &member : members) {
+                const auto index = delta.objects.size();
+                const bool validParent =
+                    index == 0 ? member.parent == parent
+                               : member.parent && member.parent->value >= first.value && member.parent->value < member.id.value;
+                if (!validParent || member.id.value != first.value + index || member.generated)
+                    return Result<void>::Failure(Rejected(SceneTransactionFailure::Invalid));
+                auto duplicate = PrepareDuplicatedObject(existing, member, counters);
+                if (duplicate.HasError())
+                    return Result<void>::Failure(duplicate.ErrorValue());
+                counters = duplicate.Value().counters;
+                member.components = std::move(duplicate).Value().components;
+                delta.objects.push_back({member.id, std::nullopt, IndexedSceneObject{std::move(member), existing.size() + index}});
+            }
+            return Result<void>::Success();
+        }
+    }  // namespace
+
+    /** @copydoc SceneDocumentTransactions::PastePrefab */
+    Result<Prefab::PrefabInstanceId> SceneDocumentTransactions::PastePrefab(const SceneTransactionContext &context,
+                                                                            ScenePrefabInstance copy,
+                                                                            const std::optional<SceneObjectId> parent) {
+        using Return = Result<Prefab::PrefabInstanceId>;
+        if (auto admitted = Admit(context); admitted.HasError())
+            return Return::Failure(admitted.ErrorValue());
+        const auto &document = *state_->document;
+        if (auto valid = ValidatePrefabParent(document.m_objects, parent); valid.HasError())
+            return Return::Failure(valid.ErrorValue());
+        const auto budget = PreparationBudget({}, {});
+        if (budget.HasError())
+            return Return::Failure(budget.ErrorValue());
+        if (EstimateOverrideMemoryBytes(copy.valueOverrides) + EstimateHierarchyMemoryBytes(copy.hierarchyOverrides) > budget.Value() / 4)
+            return Return::Failure(Rejected(SceneTransactionFailure::Capacity));
+        auto id = AllocatePrefabInstanceId(document.m_nextPrefabInstanceId);
+        if (id.HasError())
+            return Return::Failure(id.ErrorValue());
+        copy.instanceId = id.Value();
+        copy.parent = parent;
+        SceneObjectsReplacedDelta delta;
+        delta.prefabCreation = CreatedPrefabInstanceDelta{std::move(copy), document.m_prefabInstances.size()};
+        if (auto commit = Prepared::CommitPlacement(*this, context, std::move(delta), {}, budget.Value()); commit.HasError())
+            return Return::Failure(commit.ErrorValue());
+        return id;
+    }
+
+    /** @copydoc SceneDocumentTransactions::UnpackPrefab */
+    Result<SceneTransactionResult> SceneDocumentTransactions::UnpackPrefab(const SceneTransactionContext &context,
+                                                                           const ScenePrefabInstance &expected,
+                                                                           std::vector<SceneObjectSnapshot> members,
+                                                                           const SceneTransactionLimits limits) {
+        using Return = Result<SceneTransactionResult>;
+        if (auto admitted = Admit(context); admitted.HasError())
+            return Return::Failure(admitted.ErrorValue());
+        const auto budget = PreparationBudget({}, limits);
+        if (budget.HasError())
+            return Return::Failure(budget.ErrorValue());
+        std::size_t incomingBytes{};
+        if (members.empty() || members.size() > limits.maximumChanges || !ChargeObjects(members, budget.Value() / 4, incomingBytes))
+            return Return::Failure(Rejected(SceneTransactionFailure::Capacity));
+        auto &document = *state_->document;
+        auto &placements = document.m_prefabInstances;
+        auto selected = FindEditablePrefabInstance(document.m_objects, placements, expected.instanceId);
+        if (selected.HasError())
+            return Return::Failure(selected.ErrorValue());
+        if (*selected.Value() != expected)
+            return Return::Failure(Rejected(SceneTransactionFailure::Stale));
+        SceneObjectsReplacedDelta delta;
+        const auto index = static_cast<std::size_t>(selected.Value() - placements.data());
+        delta.prefabRemoval = DeletedPrefabInstancesDelta{{IndexedPrefabInstance{expected, index}}};
+        const DuplicatedIdentityCounters counters{document.m_nextAiAgentId,
+                                                  document.m_nextBehaviorInstanceId,
+                                                  document.m_nextNavigationSurfaceId,
+                                                  document.m_nextNavigationRegionId,
+                                                  document.m_nextNavigationModifierId,
+                                                  document.m_nextNavigationLinkId};
+        if (auto appended = AppendUnpackedMembers(delta, document.m_objects, members, document.NextObjectId(), counters);
+            appended.HasError())
+            return Return::Failure(appended.ErrorValue());
+        return Prepared::CommitPlacement(*this, context, std::move(delta), limits, budget.Value());
     }
 
     /** @copydoc SceneDocumentTransactions::PreparePrefabReplacement */

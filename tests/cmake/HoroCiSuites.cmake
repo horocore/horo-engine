@@ -17,6 +17,7 @@ set(HORO_CI_AUDIO_TARGETS
     HoroAudioEditorPreviewTests
     HoroAudioComponentPreviewHostTests
     HoroAudioFrontendPublicHeaderConsumer
+    HoroAudioSaveIntegrationPublicHeaderConsumer
 )
 
 # The full Windows suite remains disabled. Preserve all existing focused checks
@@ -33,6 +34,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroFoundationResultTests
     HoroDynamicLibraryTests
     HoroRuntimeSaveIdentityTests
+    HoroRuntimeSaveTelemetryTests
     HoroRuntimeSaveParticipantRegistryTests
     HoroRuntimeSaveCaptureSnapshotTests
     HoroRuntimeSaveOperationTests
@@ -125,6 +127,7 @@ set(HORO_CI_WINDOWS_TARGETS
     HoroWorldStreamingTests
     HoroWorldStreamingPublicHeaderConsumer
     HoroStreamingSourcePlannerBenchmark
+    HoroDestructionCellTests
     HoroDestructionSaveTests
     HoroDestructionSavePublicConsumer
     HoroDestructionSaveIntegrationPublicHeaderConsumer
@@ -497,6 +500,14 @@ function(horo_ci_catch_labels target)
     if(target IN_LIST HORO_CI_AUDIO_TARGETS)
         list(APPEND ARG_LABELS realtime-safety)
         list(APPEND ARG_PROPERTIES TIMEOUT 90)
+    endif()
+    # The AI integration case launches multiple headless processes across 50+ Catch sections.
+    if(WIN32 AND target STREQUAL "HoroGameplayPhysicsTests")
+        list(APPEND ARG_PROPERTIES TIMEOUT 240)
+    endif()
+    # Signed XR lifecycle sections each install and verify a fresh package in Debug.
+    if(target STREQUAL "HoroRenderVulkanTests" AND TARGET HoroScriptedOpenXRLoader)
+        list(APPEND ARG_PROPERTIES TIMEOUT 240)
     endif()
     if(target IN_LIST HORO_CI_WINDOWS_TARGETS)
         list(APPEND ARG_LABELS ci-windows)

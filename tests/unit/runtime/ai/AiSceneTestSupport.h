@@ -120,15 +120,17 @@ namespace Horo::AI::TestSupport {
         std::unique_ptr<AiSceneActivationCandidate> publication;
         AgentHandle handle;
 
-        explicit RestoreHarness(const bool entityValues = false) {
-            if (entityValues) {
-                const BlackboardValue entity = BlackboardScalarValue{BlackboardStoredEntityReference{7, 1, 1}};
-                for (auto &fixture : fixtures) {
-                    fixture.schema = MakeSchema(70, 2, BlackboardValueKind::EntityReference, entity);
-                    fixture.plan = MakePlan(fixture.schema, 71);
-                    fixture.descriptor.blackboardSchema = fixture.schema;
-                    fixture.descriptor.decisionPlan = fixture.plan;
-                }
+        explicit RestoreHarness(const bool entityValues = false)
+            : RestoreHarness(entityValues ? BlackboardValueKind::EntityReference : BlackboardValueKind::Boolean,
+                             entityValues ? BlackboardScalarValue{BlackboardStoredEntityReference{7, 1, 1}}
+                                          : BlackboardScalarValue{false}) {}
+
+        RestoreHarness(BlackboardValueKind kind, const BlackboardValue &initial) {
+            for (auto &fixture : fixtures) {
+                fixture.schema = MakeSchema(70, 2, kind, initial);
+                fixture.plan = MakePlan(fixture.schema, 71);
+                fixture.descriptor.blackboardSchema = fixture.schema;
+                fixture.descriptor.decisionPlan = fixture.plan;
             }
             Runtime::SceneDefinitionBuilder builder{Runtime::SceneDefinitionId{7}, Runtime::SceneDefinitionRevision{1}};
             for (std::size_t index = 0; index < fixtures.size(); ++index)

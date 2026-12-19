@@ -618,6 +618,100 @@ namespace Horo::Editor {
         CHECK_FALSE(workspace.controller->ViewModel().isDirty);
     }
 
+    TEST_CASE("Workspace prefab paste preserves the copied overrides after the source placement changes", "[editor][prefab][native]") {
+        Workspace workspace;
+        workspace.project.WriteScene(RootValueIntent(workspace.project));
+        workspace.Open(PrefabAsset(10).Asset());
+        auto &owner = *workspace.controller;
+        const auto &model = owner.ViewModel();
+        const auto original = model.prefabHierarchy->sources->instances.front().authored;
+        const auto revision = model.documentRevision;
+        const PrefabHierarchyTarget target{original.instanceId, std::nullopt};
+        const auto send = [&](const PrefabHierarchyAction action) {
+            owner.ProcessCommand(Intent(model, target, action));
+        };
+        send(PrefabHierarchyAction::PasteInstance);
+        CHECK(model.documentRevision == revision);
+        send(PrefabHierarchyAction::CopyInstance);
+        REQUIRE(model.prefabHierarchy->canPasteInstance);
+        CHECK_FALSE(model.isDirty);
+        CHECK_FALSE(model.canUndo);
+        auto revert = Intent(model, target, PrefabHierarchyAction::RevertOverrides);
+        revert.prefabHierarchy->revert = PrefabHierarchyRevert{PrefabHierarchyRevertScope::Instance};
+        owner.ProcessCommand(revert);
+        REQUIRE_FALSE(model.prefabHierarchy->entries.front().hasOverrides);
+        send(PrefabHierarchyAction::PasteInstance);
+        REQUIRE(model.prefabHierarchy->sources->instances.size() == 2);
+        const auto pasted = model.prefabHierarchy->sources->instances.back().authored;
+        CHECK(pasted.instanceId != original.instanceId);
+        CHECK(pasted.sourcePrefab == original.sourcePrefab);
+        CHECK(pasted.parent == original.parent);
+        CHECK(pasted.rootTransform == original.rootTransform);
+        CHECK(pasted.valueOverrides == original.valueOverrides);
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::UndoScene});
+        REQUIRE(model.prefabHierarchy->sources->instances.size() == 1);
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::RedoScene});
+        REQUIRE(model.prefabHierarchy->sources->instances.size() == 2);
+        CHECK(model.prefabHierarchy->sources->instances.back().authored == pasted);
+    }
+
+    TEST_CASE("Workspace unpack preserves effective members and the original placement in one undo step", "[editor][prefab][native]") {
+        Workspace workspace;
+        workspace.project.WriteScene(RootValueIntent(workspace.project));
+        workspace.Open(PrefabAsset(10).Asset());
+        auto &owner = *workspace.controller;
+        const auto &model = owner.ViewModel();
+        const auto before = model.prefabHierarchy->sources->instances.front().authored;
+        const auto revision = model.documentRevision;
+        const auto unpack = Intent(model, {before.instanceId, std::nullopt}, PrefabHierarchyAction::UnpackInstance);
+        owner.ProcessCommand(unpack);
+        REQUIRE(model.documentRevision.value == revision.value + 1);
+        REQUIRE(model.prefabHierarchy->entries.empty());
+        REQUIRE(model.objects.size() == 3);
+        const auto root = model.objects[1].id;
+        const auto child = model.objects[2].id;
+        CHECK(root.value > 11);
+        CHECK(child != root);
+        CHECK(model.objects[1].name == "Source root");
+        CHECK(model.objects[1].parent == before.parent);
+        CHECK(model.objects[1].localTransform == Math::Transform{{1, 2, 3}});
+        CHECK(model.objects[2].parent == root);
+        CHECK(model.objects[2].name == "Member");
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::UndoScene});
+        REQUIRE(model.objects.size() == 1);
+        REQUIRE(model.prefabHierarchy->sources->instances.size() == 1);
+        CHECK(model.prefabHierarchy->sources->instances.front().authored == before);
+        CHECK_FALSE(model.isDirty);
+        owner.ProcessCommand(unpack);
+        REQUIRE(model.objects.size() == 1);
+        owner.ProcessCommand({.command = EditorWorkspaceViewCommand::RedoScene});
+        REQUIRE(model.objects.size() == 3);
+        CHECK(model.objects[1].id == root);
+        CHECK(model.objects[2].id == child);
+        CHECK(model.prefabHierarchy->entries.empty());
+    }
+
+    TEST_CASE("Workspace unpack rejects stale sources and member gestures without changing the scene", "[editor][prefab][native]") {
+        Workspace workspace;
+        auto &owner = *workspace.controller;
+        const auto &model = owner.ViewModel();
+        const auto revision = model.documentRevision;
+        PrefabHierarchyTarget target{workspace.project.instance, std::nullopt};
+        SECTION("source changed after projection") {
+            workspace.project.WriteSource("Changed externally");
+        }
+        SECTION("member is not an independent placement") {
+            target = model.prefabHierarchy->entries.back().target;
+            REQUIRE(target.member.has_value());
+        }
+        owner.ProcessCommand(Intent(model, target, PrefabHierarchyAction::UnpackInstance));
+        CHECK(model.documentRevision == revision);
+        CHECK(model.objects.size() == 1);
+        CHECK(model.prefabHierarchy->entries.size() == 3);
+        CHECK_FALSE(model.isDirty);
+        CHECK_FALSE(model.canUndo);
+    }
+
     TEST_CASE("Workspace prefab root movement and duplication retain one canonical history and reject member parents",
               "[editor][prefab][native]") {
         Workspace workspace;

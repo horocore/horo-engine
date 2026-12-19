@@ -33,6 +33,7 @@ Horo/WorldStreaming/WorldDependencyPlan.h
 Horo/WorldStreaming/WorldEntityReferenceFixup.h
 Horo/WorldStreaming/WorldIndexArtifact.h
 Horo/WorldStreaming/WorldLayerFiltering.h
+Horo/WorldStreaming/WorldLayerIdentity.h
 Horo/WorldStreaming/WorldLayerOwnershipModel.h
 Horo/WorldStreaming/WorldLayerState.h
 Horo/WorldStreaming/WorldObjectOwnership.h

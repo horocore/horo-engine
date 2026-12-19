@@ -147,6 +147,76 @@ namespace Horo::WorldStreaming {
             RequireError(fixture.ledger.BeginShutdown(fixture.ledger.Context()), WorldStreamingErrors::GenerationExhausted);
         }
 
+        TEST_CASE("Provider callbacks cannot interrupt or drain their own retirement", "[unit][world_streaming][finalization]") {
+            Fixture fixture;
+            auto frame = fixture.Frame();
+            const auto operation = fixture.owner.Operation().Handle();
+            unsigned blocked{};
+            fixture.participant->onRetirement = [&] {
+                const auto nested = fixture.owner.Interrupt(operation, Replace);
+                if (nested.HasError() && fixture.owner.PollRetirement(frame, 0).HasError())
+                    ++blocked;
+            };
+            REQUIRE(fixture.owner.Interrupt(operation, Shutdown).HasValue());
+            CHECK(blocked == 1);
+            fixture.participant->failPoll = true;
+            RequireError(fixture.owner.PollRetirement(frame, 0), WorldStreamingErrors::CellAssetRequestUnavailable);
+            CHECK(blocked == 3);
+            CHECK(fixture.log.leases == 1);
+            fixture.participant->failPoll = false;
+            fixture.participant->ready = true;
+            REQUIRE(fixture.owner.PollRetirement(frame, 0).Value().Outcome() == StreamingCellOperationOutcome::Shutdown);
+            CHECK(blocked == 4);
+            CHECK(fixture.log.started.size() == 1);
+            CHECK(fixture.log.leases == 0);
+            CHECK(frame.ConsumedUnits() == 2);
+            CHECK(fixture.ledger.Used(Axis::CpuResidentBytes).Value() == 0);
+        }
+
+        TEST_CASE("Shutdown retains every dependent lease across a failure at each retirement position",
+                  "[unit][world_streaming][direction][shutdown]") {
+            namespace Support = DirectionTestSupport;
+            constexpr std::size_t count = 8;
+            for (std::size_t fault = 0; fault < count; ++fault) {
+                CAPTURE(fault);
+                auto scheduler = Support::Scheduler();
+                auto config = Support::Config(StreamingCellOperationKind::Activate);
+                config.maximumParticipants = count;
+                Support::ParticipantLog log;
+                Support::Participants participants;
+                Support::Participant *failing{};
+                for (std::size_t index = 0; index < count; ++index) {
+                    auto &provider = Support::Add(participants, log, config, count - index);
+                    provider.ready = true;
+                    if (index == fault)
+                        failing = &provider;
+                }
+                REQUIRE(failing);
+                failing->failPoll = true;
+                auto owner = StreamingCellDirectionOwner::Create(scheduler, config, participants).Value();
+                Support::Forward(owner, BeginPreparation);
+                Support::Forward(owner, BeginActivation);
+                auto frame = StreamingOwnerFrameBudget::Create({scheduler.Owner(), IdentityFrom<StreamingOwnerWorkRevision>(1),
+                                                                IdentityFrom<StreamingOwnerFrameId>(1), 10000, 1000})
+                                 .Value();
+                scheduler.BeginShutdown();
+                REQUIRE(owner.Interrupt(owner.Operation().Handle(), Shutdown).HasValue());
+                for (std::size_t i = 0; i < fault; ++i)
+                    REQUIRE(owner.PollRetirement(frame, 0).HasValue());
+                RequireError(owner.PollRetirement(frame, 0), WorldStreamingErrors::CellAssetRequestUnavailable);
+                CHECK(log.leases == count - fault);
+                CHECK(scheduler.ReservedCount() == 1);
+                failing->failPoll = false;
+                for (std::size_t i = fault; i < count; ++i)
+                    REQUIRE(owner.PollRetirement(frame, 0).HasValue());
+                CHECK(owner.TakeTerminalResult().Value().Outcome() == StreamingCellOperationOutcome::Shutdown);
+                CHECK(log.leases == 0);
+                CHECK(log.started == log.revoked);
+                CHECK(log.destroyed == log.started);
+                CHECK(scheduler.State() == StreamingSchedulerAdmissionState::Closed);
+            }
+        }
+
         TEST_CASE("Aggregate finalization releases exact retirement at the last publication", "[unit][world_streaming][finalization]") {
             Fixture fixture;
             REQUIRE(fixture.owner.Interrupt(fixture.owner.Operation().Handle(), Cancel).HasValue());

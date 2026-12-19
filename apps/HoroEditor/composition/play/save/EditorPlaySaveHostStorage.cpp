@@ -1,5 +1,6 @@
 #include "EditorPlaySaveHostStorage.h"
 
+#include "CharacterStateSaveContract.h"
 #include "EditorPlaySaveAi.h"
 #include "EditorPlaySaveIdentityIssuing.h"
 #include "EditorPlaySavePhysicsArchive.h"
@@ -12,6 +13,13 @@
 #include <tuple>
 
 namespace Horo::Application::Internal {
+    bool PlaySaveStorageSchema::UsesCharacters() const noexcept {
+        return physics && std::ranges::any_of(baseline.Entities(), [](const auto &entity) {
+            const auto &actor = entity.components.characterController;
+            return actor && actor->enabled;
+        });
+    }
+
     namespace {
         using namespace Runtime;
 
@@ -50,6 +58,8 @@ namespace Horo::Application::Internal {
                 policy.compatibility.participants.push_back(Compatibility(*schema.lifecycle));
             if (schema.physics)
                 policy.compatibility.participants.push_back(Compatibility(*schema.physics));
+            if (schema.UsesCharacters())
+                policy.compatibility.participants.push_back(Compatibility(Physics::Detail::CharacterStateSaveDescriptor()));
             if (schema.ai) {
                 auto compatible = Compatibility(*schema.ai);
                 compatible.versions.direct.minimum = ParticipantSchemaVersion::Create(AI::AiCanonicalRecordVersion).Value();

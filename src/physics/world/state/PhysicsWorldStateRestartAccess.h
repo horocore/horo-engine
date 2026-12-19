@@ -4,6 +4,8 @@
 #include "../../state/restart/PhysicsStateRestartTypes.h"
 #include "Horo/Physics/PhysicsWorld.h"
 
+#include <optional>
+
 namespace Horo::Physics::Detail {
     class PhysicsSceneStateTarget;
     class PhysicsSceneStateProjection;
@@ -43,5 +45,10 @@ namespace Horo::Physics::Detail {
         [[nodiscard]] static Result<CanonicalRestartBindings> Reconstruct(PhysicsWorld &, const StateDetail::RestartInput &,
                                                                           std::span<const CanonicalRestartBodyRoute>,
                                                                           PhysicsStateCaptureConfiguration, const CancellationToken &);
+
+    public:
+        /** @brief Check the joined solver mapping without exposing the workspace, handles or restart authority. */
+        [[nodiscard]] static bool MatchesSupport(const PhysicsWorld &world, PhysicsStateShapeBinding shape,
+                                                 const std::optional<PhysicsStateBodyBinding> &body) noexcept;
     };
 }  // namespace Horo::Physics::Detail

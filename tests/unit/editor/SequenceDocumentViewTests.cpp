@@ -76,7 +76,7 @@ namespace {
     using namespace Horo::Editor;
 
     void CheckCurveLayout(LocalizationService &localization, const Horo::Cinematic::SequenceAsset &source,
-                          const SequenceTimelineState &selection, int percent) {
+                          const SequenceTimelineState &selection, int percent, float width) {
         const auto instance = DocumentInstanceId::Create(42).Value();
         const float scale = static_cast<float>(percent) / 100;
         Tests::ImGuiTestContext imgui({720 * scale, 960 * scale});
@@ -87,7 +87,7 @@ namespace {
         SequenceTimelineState timeline;
         const auto render = [&] {
             ImGui::SetNextWindowPos({0, 0});
-            ImGui::SetNextWindowSize({540 * scale, 900 * scale});
+            ImGui::SetNextWindowSize({width * scale, 900 * scale});
             ImGui::Begin("Scaled sequence", nullptr, ImGuiWindowFlags_NoSavedSettings);
             ImGui::PushID("42");
             tracksId = ImGui::GetID("##tracks");
@@ -111,7 +111,9 @@ namespace {
         const auto *expanded = ImGui::TableFindByID(tracksId);
         REQUIRE(expanded);
         CHECK(expanded->InnerWindow->ContentSize.y > collapsed + 6 * Theme::TextPx::Label());
-        CHECK(expanded->Columns[1].ClipRect.GetWidth() >= 120 * scale);
+        const auto &controls = expanded->Columns[1];
+        CHECK(controls.ClipRect.GetWidth() >= 120 * scale);
+        CHECK(controls.ContentMaxXUnfrozen <= controls.ClipRect.Max.x);
         Theme::ApplyUiScale(100, 1.0F);
     }
 }  // namespace
@@ -136,8 +138,10 @@ TEST_CASE("Localized sequence controls keep selectable lanes at desktop display 
         REQUIRE(localization.Prepare(LocaleTag{locale}));
         REQUIRE(localization.ActivatePrepared());
         for (const int percent : {100, 150, 200}) {
-            CAPTURE(locale, percent);
-            CheckCurveLayout(localization, source.Value(), selection, percent);
+            for (const float width : {260.0F, 540.0F}) {
+                CAPTURE(locale, percent, width);
+                CheckCurveLayout(localization, source.Value(), selection, percent, width);
+            }
         }
     }
 }

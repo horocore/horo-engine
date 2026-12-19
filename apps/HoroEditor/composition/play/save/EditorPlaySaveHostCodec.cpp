@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <set>
 
 namespace Horo::Application::Internal {
@@ -35,8 +36,9 @@ namespace Horo::Application::Internal {
 
         /** @brief Writes the closed versioned envelope around the existing source-free runtime Scene encoding. */
         Result<void> WriteHeader(CanonicalValueWriter &writer, const PlaySaveSceneState &state, std::span<const std::uint8_t> definition) {
-            const std::array writes{writer.WriteUInt32(1), writer.WriteUInt64(state.definition.Id().value),
-                                    writer.WriteUInt64(state.definition.Revision().value), writer.WriteBytes(std::as_bytes(definition)),
+            const std::array writes{writer.WriteUInt32(state.characterSceneRevision ? 2 : 1),
+                                    writer.WriteUInt64(state.definition.Id().value), writer.WriteUInt64(state.definition.Revision().value),
+                                    writer.WriteBytes(std::as_bytes(definition)),
                                     writer.WriteUInt32(static_cast<std::uint32_t>(state.identities.size()))};
             for (const auto &write : writes)
                 if (write.HasError())
@@ -62,8 +64,28 @@ namespace Horo::Application::Internal {
             return live.empty();
         }
 
+        /** @brief Only active authored controllers can resume. Never substitute saved collision or movement settings. */
+        bool MatchesControllers(const RuntimeSceneDefinition &baseline, const RuntimeSceneDefinition &decoded) {
+            std::map<SceneObjectId, const CharacterControllerComponent *> expected;
+            for (const auto &entity : baseline.Entities())
+                if (const auto &actor = entity.components.characterController; actor && actor->enabled)
+                    expected.emplace(entity.object, &*actor);
+            if (expected.empty())
+                return false;
+            for (const auto &entity : decoded.Entities()) {
+                const auto &actor = entity.components.characterController;
+                if (!actor)
+                    continue;
+                auto found = expected.find(entity.object);
+                if (found == expected.end() || *found->second != *actor)
+                    return false;
+                expected.erase(found);
+            }
+            return expected.empty();
+        }
+
         /** @brief Reopens only a payload naming the exact current immutable activation baseline. */
-        Result<RuntimeSceneDefinition> ReadDefinition(CanonicalValueReader &reader, const RuntimeSceneDefinition &baseline) {
+        Result<RuntimeSceneDefinition> ReadDefinition(CanonicalValueReader &reader, const RuntimeSceneDefinition &baseline, bool paired) {
             using Outcome = Result<RuntimeSceneDefinition>;
             const auto version = reader.ReadUInt32();
             const auto identity = reader.ReadUInt64();
@@ -74,7 +96,8 @@ namespace Horo::Application::Internal {
                 return Outcome::Failure(identity.ErrorValue());
             if (revision.HasError())
                 return Outcome::Failure(revision.ErrorValue());
-            if (version.Value() != 1 || identity.Value() != baseline.Id().value || revision.Value() != baseline.Revision().value)
+            if (version.Value() != (paired ? 2U : 1U) || identity.Value() != baseline.Id().value ||
+                revision.Value() != baseline.Revision().value)
                 return Outcome::Failure(InvalidRecord());
             const auto bytes = reader.ReadBytes(MaximumBytes);
             if (bytes.HasError())
@@ -145,6 +168,9 @@ namespace Horo::Application::Internal {
         for (const auto &record : state.identities)
             if (auto written = WriteIdentity(writer, record); written.HasError())
                 return Outcome::Failure(written.ErrorValue());
+        if (state.characterSceneRevision)
+            if (auto written = writer.WriteUInt64(state.characterSceneRevision); written.HasError())
+                return Outcome::Failure(written.ErrorValue());
         return std::move(writer).Finalize();
     }
 
@@ -158,12 +184,20 @@ namespace Horo::Application::Internal {
         if (opened.HasError())
             return Outcome::Failure(opened.ErrorValue());
         auto reader = std::move(opened).Value();
-        auto definition = ReadDefinition(reader, baseline);
+        const bool paired = physics == PlaySavePhysicsReadPolicy::PairedCharacterRequired;
+        auto definition = ReadDefinition(reader, baseline, paired);
         if (definition.HasError())
             return Outcome::Failure(definition.ErrorValue());
         auto records = ReadIdentities(reader, identities);
         if (records.HasError())
             return Outcome::Failure(records.ErrorValue());
+        std::uint64_t revision{};
+        if (paired) {
+            auto saved = reader.ReadUInt64();
+            if (saved.HasError() || !saved.Value() || !MatchesControllers(baseline, definition.Value()))
+                return Outcome::Failure(InvalidRecord());
+            revision = saved.Value();
+        }
         if (const auto end = reader.RequireFinished(); end.HasError())
             return Outcome::Failure(end.ErrorValue());
         if (!std::ranges::equal(definition.Value().AssetDependencies(), baseline.AssetDependencies()) ||
@@ -172,6 +206,7 @@ namespace Horo::Application::Internal {
         if (const auto core = ValidatePlaySaveCoreStructure(definition.Value(), physics, aiRecord); core.HasError())
             return Outcome::Failure(core.ErrorValue());
         PlaySaveSceneState state{std::move(definition).Value(), std::move(records).Value()};
+        state.characterSceneRevision = revision;
         if (!IdentityCoverage(state))
             return Outcome::Failure(InvalidRecord());
         return Outcome::Success(std::move(state));

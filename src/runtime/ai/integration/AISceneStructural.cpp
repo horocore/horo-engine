@@ -300,40 +300,13 @@ namespace Horo::AI::Detail {
             if (catalog && (!descriptors_.empty() || perception_ || reduced_))
                 return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>(
                     "Use the owned controller catalog for structural activation.");
-            if (state.perceptionExecution && !destroyed.empty()) {
-                candidate->retiredPerceptionSources.reserve(destroyed.size());
-                for (const auto entity : destroyed)
-                    candidate->retiredPerceptionSources.push_back(ProjectPerceptionSource(entity));
-                std::ranges::sort(candidate->retiredPerceptionSources);
-            }
-            for (std::size_t index = 0; index < state.agents.size(); ++index) {
-                const auto &agent = state.agents[index];
-                if (!agent.retired && std::ranges::find(destroyed, agent.record.owner) != destroyed.end())
-                    candidate->removals.push_back(index);
-            }
+            CollectRetirements(*candidate, destroyed);
             auto agents = ProjectAgents(created);
             if (auto reserved = ReserveIdentities(*candidate, agents, created); reserved.HasError())
                 return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(reserved.ErrorValue());
-            // Reuse only retired slots with a fresh generation. Exhausted generations remain permanent tombstones.
-            for (std::size_t index = 0; index < state.agents.size() && candidate->slots.size() < agents.size(); ++index) {
-                const auto &agent = state.agents[index];
-                if ((agent.retired || std::ranges::find(candidate->removals, index) != candidate->removals.end()) && CanRecycleSlot(agent))
-                    candidate->slots.push_back({static_cast<std::uint32_t>(index), agent.record.handle.slot.generation + 1});
-            }
-            const auto appended = agents.size() - candidate->slots.size();
-            if (appended > runtime_->settings_.maximumAgents - state.agents.size())
-                return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(MakeError(AIErrors::AgentCapacityExceeded));
-            for (std::size_t index = 0; index < appended; ++index)
-                candidate->slots.push_back({static_cast<std::uint32_t>(state.agents.size() + index), 1});
-            for (const auto &input : agents) {
-                for (std::size_t index = 0; index < state.agents.size(); ++index) {
-                    const auto &resident = state.agents[index];
-                    if (!resident.retired && std::ranges::find(candidate->removals, index) == candidate->removals.end() &&
-                        (resident.record.owner == input.owner || resident.record.agent.agent == input.agent.agent))
-                        return Failure<std::unique_ptr<Runtime::SceneStructuralCandidate>>(
-                            "AI group conflicts with a resident agent identity.");
-                }
-            }
+            const auto appended = ReserveSlots(*candidate, agents);
+            if (appended.HasError())
+                return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(appended.ErrorValue());
             const auto descriptors =
                 catalog ? std::span<const AiControllerDescriptor>{*catalog} : std::span<const AiControllerDescriptor>{descriptors_};
             auto prepared = PrepareStructuralAgents(state.binding, agents, descriptors, runtime_->settings_, candidate->slots);
@@ -344,31 +317,91 @@ namespace Horo::AI::Detail {
                 if (auto transfer = PrepareReducedTransfer(*candidate, *reduced_, positions_, reduced_->TransitionLimit());
                     transfer.HasError())
                     return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(transfer.ErrorValue());
-            if (auto capacity = ValidatePerceptionCapacity(state.agents, candidate->additions, candidate->removals); capacity.HasError())
-                return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(capacity.ErrorValue());
-            if (state.perceptionSpatial || perception_) {
-                auto &spatial = state.perceptionSpatial ? *state.perceptionSpatial : perception_->spatial;
-                auto preparedPerception =
-                    PerceptionGroupPublication::Prepare(spatial, perception_, scene, created, destroyed, candidate->additions, hierarchy);
-                if (preparedPerception.HasError())
-                    return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(preparedPerception.ErrorValue());
-                if (auto owner = candidate->ValidateOwner(); owner.HasError())
-                    return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(owner.ErrorValue());
-                candidate->perception = std::move(preparedPerception).Value();
-            }
-            if (state.perceptionExecution && !candidate->additions.empty()) {
-                if (!perception_ || &perception_->spatial != state.perceptionSpatial)
-                    return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(
-                        MakeError(AIErrors::PerceptionDependencyMissing));
-                auto senses =
-                    PreparePerceptionSenses(state, *state.perceptionExecution, state.agents, candidate->additions, candidate->removals);
-                if (senses.HasError())
-                    return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(senses.ErrorValue());
-            }
+            if (auto preparedSenses = PreparePerception(*candidate, created, destroyed, hierarchy); preparedSenses.HasError())
+                return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(preparedSenses.ErrorValue());
             if (auto staged = PrepareDecisionPopulation(*candidate); staged.HasError())
                 return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Failure(staged.ErrorValue());
-            PreparePublicationStorage(*candidate, agents, appended);
+            PreparePublicationStorage(*candidate, agents, appended.Value());
             return Result<std::unique_ptr<Runtime::SceneStructuralCandidate>>::Success(std::move(candidate));
+        }
+
+        static void CollectRetirements(StructuralCandidate &candidate, std::span<const Runtime::EntityRef> destroyed) {
+            const auto &state = *candidate.state;
+            if (state.perceptionExecution && !destroyed.empty()) {
+                candidate.retiredPerceptionSources.reserve(destroyed.size());
+                for (const auto entity : destroyed)
+                    candidate.retiredPerceptionSources.push_back(ProjectPerceptionSource(entity));
+                std::ranges::sort(candidate.retiredPerceptionSources);
+            }
+            // Keep removals sorted by slot for binary searches during reservation and publication.
+            for (std::size_t index = 0; index < state.agents.size(); ++index) {
+                const auto &agent = state.agents[index];
+                if (!agent.retired && std::ranges::find(destroyed, agent.record.owner) != destroyed.end())
+                    candidate.removals.push_back(index);
+            }
+        }
+
+        /** @brief Recycle only retiring generations and return the extra storage needed for publication. */
+        Result<std::size_t> ReserveSlots(StructuralCandidate &candidate, std::span<const AiSceneAgentDescriptor> agents) const {
+            const auto &state = *candidate.state;
+            // Reuse only retired slots with a fresh generation. Exhausted generations remain permanent tombstones.
+            for (std::size_t index = 0; index < state.agents.size() && candidate.slots.size() < agents.size(); ++index) {
+                const auto &agent = state.agents[index];
+                if ((agent.retired || std::ranges::binary_search(candidate.removals, index)) && CanRecycleSlot(agent))
+                    candidate.slots.push_back({static_cast<std::uint32_t>(index), agent.record.handle.slot.generation + 1});
+            }
+            const auto appended = agents.size() - candidate.slots.size();
+            if (appended > runtime_->settings_.maximumAgents - state.agents.size())
+                return Result<std::size_t>::Failure(MakeError(AIErrors::AgentCapacityExceeded));
+            for (std::size_t index = 0; index < appended; ++index)
+                candidate.slots.push_back({static_cast<std::uint32_t>(state.agents.size() + index), 1});
+            if (ConflictsWithResident(candidate, agents))
+                return Failure<std::size_t>("AI group conflicts with a resident agent identity.");
+            return Result<std::size_t>::Success(appended);
+        }
+
+        static bool ConflictsWithResident(const StructuralCandidate &candidate, std::span<const AiSceneAgentDescriptor> agents) {
+            if (agents.empty())
+                return false;
+            const auto &residents = candidate.state->agents;
+            for (std::size_t index = 0; index < residents.size(); ++index) {
+                const auto &resident = residents[index];
+                if (resident.retired || std::ranges::binary_search(candidate.removals, index))
+                    continue;
+                const auto matches = [&](const AiSceneAgentDescriptor &input) {
+                    return resident.record.owner == input.owner || resident.record.agent.agent == input.agent.agent;
+                };
+                if (std::ranges::any_of(agents, matches))
+                    return true;
+            }
+            return false;
+        }
+
+        Result<void> PreparePerception(StructuralCandidate &candidate, std::span<const Runtime::RuntimeEntityView> created,
+                                       std::span<const Runtime::EntityRef> destroyed,
+                                       const Runtime::SceneStructuralHierarchyView &hierarchy) {
+            auto &state = *candidate.state;
+            if (auto capacity = ValidatePerceptionCapacity(state.agents, candidate.additions, candidate.removals); capacity.HasError())
+                return Result<void>::Failure(capacity.ErrorValue());
+            if (state.perceptionSpatial || perception_) {
+                auto &spatial = state.perceptionSpatial ? *state.perceptionSpatial : perception_->spatial;
+                auto preparedPerception = PerceptionGroupPublication::Prepare(spatial, perception_, candidate.scene, created, destroyed,
+                                                                              candidate.additions, hierarchy);
+                if (preparedPerception.HasError())
+                    return Result<void>::Failure(preparedPerception.ErrorValue());
+                if (auto owner = candidate.ValidateOwner(); owner.HasError())
+                    return Result<void>::Failure(owner.ErrorValue());
+                candidate.perception = std::move(preparedPerception).Value();
+            }
+            if (state.perceptionExecution && !candidate.additions.empty()) {
+                if (!perception_ || &perception_->spatial != state.perceptionSpatial)
+                    return Result<void>::Failure(MakeError(AIErrors::PerceptionDependencyMissing));
+                auto senses =
+                    PreparePerceptionSenses(state, *state.perceptionExecution, state.agents, candidate.additions, candidate.removals);
+                if (senses.HasError())
+                    return Result<void>::Failure(senses.ErrorValue());
+            }
+            return Result<void>::Success();
         }
 
         /** @brief Stages new executions and exact retirements before the same Scene publication fence. */
@@ -465,7 +498,7 @@ namespace Horo::AI::Detail {
             }
             candidate.owners.reserve(state.agentsByOwner.size() + agents.size());
             for (const auto &[owner, index] : state.agentsByOwner)
-                if (!state.agents[index].retired && std::ranges::find(candidate.removals, index) == candidate.removals.end())
+                if (!state.agents[index].retired && !std::ranges::binary_search(candidate.removals, index))
                     candidate.owners.emplace(owner, index);
             for (std::size_t index = 0; index < agents.size(); ++index)
                 candidate.owners.emplace(agents[index].owner, candidate.slots[index].index);

@@ -14,8 +14,7 @@ namespace Horo::Editor::Ui {
     namespace {
         /** @brief Scrubs the focused lane by whole frames and keeps the new playhead inside the visible interval. */
         bool ScrubLane(const std::uint64_t duration, SequenceTimelineState &state) {
-            if (duration == 0 || !ImGui::IsItemFocused() || ImGui::GetIO().KeyMods != 0 ||
-                (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0)
+            if (duration == 0 || !ImGui::IsItemFocused() || ImGui::GetIO().KeyMods != 0)
                 return false;
             const auto id = ImGui::GetItemID();
             for (const auto key : {ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_Home, ImGuiKey_End})
@@ -41,27 +40,6 @@ namespace Horo::Editor::Ui {
             else if (state.playhead - start >= span)
                 state.firstFrame = state.playhead - (span - 1);
             return state.playhead != previous || state.firstFrame != start;
-        }
-
-        /** @brief Keep the curve and lane on the same captured key while the playhead moves. */
-        void SelectKey(const Cinematic::SequenceTrackSchema &track, SequenceTimelineState &state) {
-            if (state.selectedTrack != track.id.stableValue) {
-                state.selectedFrame = state.playhead;
-                state.selectedTrack = track.id.stableValue;
-            }
-            const auto cut = std::ranges::find(track.cuts, state.playhead, &Cinematic::SequenceCameraKey::frame);
-            if (cut != track.cuts.end())
-                state.cameraObject = cut->object;
-            const auto key = std::ranges::lower_bound(track.keys, state.playhead, {}, &Cinematic::ScalarCurveKey::time);
-            if (key == track.keys.end() || static_cast<std::uint64_t>(key->time) != state.playhead)
-                return;
-            state.selectedFrame = state.playhead;
-            state.value = key->value;
-            state.incoming = key->tangentIn.valueOffset;
-            state.outgoing = key->tangentOut.valueOffset;
-            state.incomingFrames = key->tangentIn.timeOffset;
-            state.outgoingFrames = key->tangentOut.timeOffset;
-            state.interpolation = state.compact ? Cinematic::CurveInterpolation::Linear : key->interpolation;
         }
 
         /** @brief Use the same horizontal hit area for a point and its timeline marker. */
@@ -181,17 +159,17 @@ namespace Horo::Editor::Ui {
         }
 
         bool KeyControls(const Cinematic::SequenceTrackSchema &track, std::uint64_t duration, SequenceTimelineState &state,
-                         const SequenceTimelineLabels &labels) {
+                         const SequenceTimelineLabels &labels, const Theme::Fonts &fonts) {
             CurveField(labels.value);
             bool changed = ImGui::InputFloat("##value", &state.value);
             if (changed && state.recording && !state.compact)
                 state.edit = SequenceEdit::RecordKey;
             changed |= CurveControls(state, labels);
-            if (ImGui::Button(labels.set_key.c_str()))
+            if (WrappedAction(labels.set_key, "set_key", fonts))
                 state.edit = SequenceEdit::SetKey;
-            if (ImGui::Button(labels.move_key.c_str()))
+            if (WrappedAction(labels.move_key, "move_key", fonts))
                 state.edit = SequenceEdit::MoveKey;
-            if (ImGui::Button(labels.delete_key.c_str()))
+            if (WrappedAction(labels.delete_key, "delete_key", fonts))
                 state.edit = SequenceEdit::DeleteKey;
             const auto id = track.id.stableValue;
             const auto toggle = [&](const std::string &label, std::uint64_t &selection) {
@@ -208,7 +186,7 @@ namespace Horo::Editor::Ui {
                 const auto curve = Cinematic::ScalarCurveView::Create(track.keys);
                 if (curve.HasValue()) {
                     if (CurvePreview(curve.Value(), duration, state)) {
-                        SelectKey(track, state);
+                        SelectTimelineKey(track, state);
                         changed = true;
                     }
                     auto sample = curve.Value().Sample(static_cast<Cinematic::CurveTime>(state.playhead));
@@ -264,12 +242,41 @@ namespace Horo::Editor::Ui {
             }
         }
 
+        /** @brief Focus can survive a disable. End any in-flight drag without committing its preview. */
+        bool HandleLaneInput(const Cinematic::SequenceTrackSchema &track, std::uint64_t duration, SequenceTimelineState &state,
+                             bool pressed) {
+            const bool disabled = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
+            const bool dragging = state.draggingKey && state.selectedTrack == track.id.stableValue;
+            if (dragging && (disabled || ImGui::IsItemDeactivated())) {
+                state.draggingKey = false;
+                if (!disabled && state.selectedFrame != state.playhead)
+                    state.edit = SequenceEdit::MoveKey;
+                return true;
+            }
+            if (disabled)
+                return false;
+            const bool scrubbed = ScrubLane(duration, state);
+            if (!ImGui::IsItemActive() || !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+                return scrubbed || (pressed && ImGui::IsItemActivated() && ImGui::GetIO().KeyMods == 0);
+
+            const float left = ImGui::GetItemRectMin().x;
+            const float width = ImGui::GetItemRectSize().x;
+            if (ImGui::IsItemActivated()) {
+                state.playhead = PickKey(state, duration, track.keys, left, width);
+                SelectTimelineKey(track, state);
+                state.draggingKey = std::ranges::binary_search(track.keys, state.playhead, {}, &Cinematic::ScalarCurveKey::time);
+            } else if (!state.draggingKey || ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                state.playhead = state.FrameAt(duration, (ImGui::GetIO().MousePos.x - left) / width);
+            }
+            return true;
+        }
+
         bool DrawLane(const Cinematic::SequenceTrackSchema &track, const std::uint64_t duration, SequenceTimelineState &state,
                       const float height) {
             const ImVec2 origin = ImGui::GetCursorScreenPos();
             const float width = std::max(1.0F, ImGui::GetContentRegionAvail().x);
-            ImGui::InvisibleButton("##lane", {width, height}, ImGuiButtonFlags_EnableNav);
-            const bool changed = ScrubLane(duration, state);
+            const bool pressed = ImGui::InvisibleButton("##lane", {width, height}, ImGuiButtonFlags_EnableNav);
+            const bool changed = HandleLaneInput(track, duration, state, pressed);
             auto *draw = ImGui::GetWindowDrawList();
             draw->AddRectFilled(origin, {origin.x + width, origin.y + height}, Theme::U32(Theme::Bg2()),
                                 Theme::GetActiveTokens().radii.control);
@@ -282,22 +289,6 @@ namespace Horo::Editor::Ui {
             if (ImGui::IsItemFocused())
                 draw->AddRect(origin, {origin.x + width, origin.y + height}, Theme::U32(Theme::Accent()),
                               Theme::GetActiveTokens().radii.control, 0, Theme::GetActiveTokens().sizes.uiScale);
-            if (ImGui::IsItemDeactivated() && state.draggingKey && state.selectedTrack == track.id.stableValue) {
-                state.draggingKey = false;
-                if (state.selectedFrame != state.playhead)
-                    state.edit = SequenceEdit::MoveKey;
-                return true;
-            }
-            if (ImGui::IsItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-                if (ImGui::IsItemActivated()) {
-                    state.playhead = PickKey(state, duration, track.keys, origin.x, width);
-                    SelectKey(track, state);
-                    state.draggingKey = std::ranges::binary_search(track.keys, state.playhead, {}, &Cinematic::ScalarCurveKey::time);
-                } else if (!state.draggingKey || ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-                    state.playhead = state.FrameAt(duration, (ImGui::GetIO().MousePos.x - origin.x) / width);
-                }
-                return true;
-            }
             return changed;
         }
 
@@ -359,7 +350,7 @@ namespace Horo::Editor::Ui {
                         return track.id.stableValue == state.selectedTrack;
                     });
                     if (lane != data.tracks.end())
-                        SelectKey(*lane, state);
+                        SelectTimelineKey(*lane, state);
                 }
                 if (state.compact) {
                     state.recording = false;
@@ -377,7 +368,8 @@ namespace Horo::Editor::Ui {
         }
 
         /** @brief Draws only delivered track types with vertically scrollable, width-constrained labels. */
-        bool DrawTracks(const Cinematic::SequenceAssetData &data, SequenceTimelineState &state, const SequenceTimelineLabels &labels) {
+        bool DrawTracks(const Cinematic::SequenceAssetData &data, SequenceTimelineState &state, const SequenceTimelineLabels &labels,
+                        const Theme::Fonts &fonts) {
             bool changed = false;
             if (const float height = DesignSystem::MetricsFor(Theme::GetActiveTokens(), ComponentSize::Medium).minimumHeight;
                 ImGui::BeginTable("##tracks", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV,
@@ -402,13 +394,13 @@ namespace Horo::Editor::Ui {
                     ImGui::TableSetColumnIndex(1);
                     if (DrawLane(track, data.durationFrames, state, height)) {
                         if (!state.draggingKey && state.edit == SequenceEdit::None)
-                            SelectKey(track, state);
+                            SelectTimelineKey(track, state);
                         changed = true;
                     }
                     if (track.id.stableValue == state.selectedTrack &&
                         (track.type == Cinematic::SequenceTrackType::Property || track.binding.object) &&
                         (!track.keys.empty() || track.keyframeCount == 0))
-                        changed |= KeyControls(track, data.durationFrames, state, labels);
+                        changed |= KeyControls(track, data.durationFrames, state, labels, fonts);
                     ImGui::PopID();
                 }
                 ImGui::EndTable();
@@ -460,6 +452,6 @@ namespace Horo::Editor::Ui {
             ImGui::TextWrapped("%s", labels.unavailable.c_str());
         if (data.tracks.empty())
             ImGui::TextWrapped("%s", labels.empty.c_str());
-        return DrawTracks(data, state, labels) || changed;
+        return DrawTracks(data, state, labels, fonts) || changed;
     }
 }  // namespace Horo::Editor::Ui

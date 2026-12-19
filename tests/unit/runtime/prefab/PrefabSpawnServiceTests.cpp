@@ -1,6 +1,7 @@
 #include "Horo/Prefab/PrefabErrors.h"
 #include "PrefabSpawnTestSupport.h"
 
+#include <catch2/generators/catch_generators.hpp>
 #include <limits>
 
 namespace Horo::Prefab {
@@ -330,6 +331,51 @@ namespace Horo::Prefab {
         auto operation = fixture.context->Spawn(request);
         CHECK(operation.HasError());
         CHECK(fixture.Count() == 1);
+    }
+
+    TEST_CASE("Overlapping prefab requests isolate cancellation and release only the selected generation", "[prefab][spawn][lifecycle]") {
+        Fixture fixture;
+        const bool cached = GENERATE(false, true);
+        CAPTURE(cached);
+        if (cached)
+            fixture.Warm();
+        const auto request = fixture.Request();
+        auto first = fixture.context->Spawn(request);
+        auto cancelled = fixture.context->Spawn(request);
+        auto last = fixture.context->Spawn(request);
+        REQUIRE(first.HasValue());
+        REQUIRE(cancelled.HasValue());
+        REQUIRE(last.HasValue());
+        fixture.Advance();
+        cancelled.Value().Cancel();
+        fixture.Drain(first.Value());
+        fixture.Drain(cancelled.Value());
+        fixture.Drain(last.Value());
+        REQUIRE(cancelled.Value().State() == PrefabSpawnState::Cancelled);
+        CHECK(cancelled.Value().Spawned().HasError());
+        const auto left = first.Value().Spawned();
+        const auto right = last.Value().Spawned();
+        REQUIRE(left.HasValue());
+        REQUIRE(right.HasValue());
+        REQUIRE(left.Value().Root() != right.Value().Root());
+        CHECK(fixture.Count() == 5);
+        CHECK(fixture.trace.creates == 5);
+        auto retire = fixture.context->Despawn(left.Value(), fixture.tick);
+        REQUIRE(retire.HasValue());
+        fixture.Drain(retire.Value());
+        REQUIRE(retire.Value().State() == PrefabSpawnState::Committed);
+        const auto scene = fixture.scenes.ActiveScene();
+        REQUIRE(scene.has_value());
+        CHECK(scene->Get(left.Value().Root()).HasError());
+        CHECK(scene->Get(right.Value().Root()).HasValue());
+        CHECK(fixture.runner->InstanceCount() == 3);
+        auto remaining = fixture.context->Despawn(right.Value(), fixture.tick);
+        REQUIRE(remaining.HasValue());
+        fixture.Drain(remaining.Value());
+        CHECK(remaining.Value().State() == PrefabSpawnState::Committed);
+        CHECK(fixture.Count() == 1);
+        CHECK(fixture.runner->InstanceCount() == 1);
+        CHECK(fixture.trace.destroys == 4);
     }
 
     TEST_CASE("Prefab tick addressing delays publication and enforces request capacity", "[prefab][spawn][bounds]") {

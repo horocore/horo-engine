@@ -1,5 +1,6 @@
 #include "../../PhysicsWorldInternal.h"
 #include "CharacterWorldInternal.h"
+#include "Horo/Physics/CharacterStateProjection.h"
 #include "Horo/Physics/PhysicsWorld.h"
 
 #include <algorithm>
@@ -26,7 +27,7 @@ namespace Horo::Character::Detail {
         using RestoreResult = Result<RestoredCharacterWorld>;
 
         /** @brief Validate both owner lanes before touching non-atomic solver or registry state. */
-        Result<void> CheckOwners(const auto &impl, const auto &solver, const CancellationToken &lifetime) {
+        Result<void> CheckJoinedOwners(const auto &impl, const auto &solver, const CancellationToken &lifetime) {
             if (auto ready = RequirePlacementMutation(impl); ready.HasError())
                 return ready;
             if (solver.runtime->ownerThread != std::this_thread::get_id())
@@ -34,8 +35,6 @@ namespace Horo::Character::Detail {
             if (impl.state.load() != CharacterWorldState::Active || !solver.HasIdleSolver() ||
                 impl.closedTick.load() != impl.published.completedTick)
                 return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
-            if (!impl.settings.Values().history.Enabled())
-                return Result<void>::Failure(MakeError(CharacterErrors::OperationUnsupported));
             if (lifetime.IsCancellationRequested())
                 return Result<void>::Failure(MakeError(Physics::PhysicsErrors::QueryCancelled));
             const auto &owner = impl.descriptor;
@@ -43,6 +42,15 @@ namespace Horo::Character::Detail {
                 solver.querySceneGeneration != owner.sceneGeneration ||
                 solver.publication.Snapshot().publicationRevision != owner.physicsSnapshotRevision)
                 return Result<void>::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
+            return Result<void>::Success();
+        }
+
+        /** @brief In-process rollback alone requires reserved history storage. */
+        Result<void> CheckOwners(const auto &impl, const auto &solver, const CancellationToken &lifetime) {
+            if (auto joined = CheckJoinedOwners(impl, solver, lifetime); joined.HasError())
+                return joined;
+            if (!impl.settings.Values().history.Enabled())
+                return Result<void>::Failure(MakeError(CharacterErrors::OperationUnsupported));
             return Result<void>::Success();
         }
 
@@ -62,7 +70,13 @@ namespace Horo::Character::Detail {
         }
 
         /** @brief A predicted or removed movement base cannot be silently rebound to the current body. */
-        Result<void> ValidateSupport(const CharacterControllerRecord &record, const CharacterPhysicsQueryContext &query) {
+        enum class SupportValidation {
+            ExactPublication,
+            RevalidatePose
+        };
+
+        Result<void> ValidateSupport(const CharacterControllerRecord &record, const CharacterPhysicsQueryContext &query,
+                                     SupportValidation mode = SupportValidation::ExactPublication) {
             if (!record.spawned || record.reservedTeleportTick)
                 return Result<void>::Failure(MakeError(CharacterErrors::InvalidState));
             if (!record.locomotion)
@@ -76,7 +90,8 @@ namespace Horo::Character::Detail {
             if (live.HasError())
                 return Result<void>::Failure(live.ErrorValue());
             if (!live.Value() || live.Value()->motion != base->motion || live.Value()->pose != base->sampledBodyPose ||
-                base->physicsSnapshotRevision != query.physicsSnapshotRevision)
+                !base->physicsSnapshotRevision || base->physicsSnapshotRevision > query.physicsSnapshotRevision ||
+                (mode == SupportValidation::ExactPublication && base->physicsSnapshotRevision != query.physicsSnapshotRevision))
                 return Result<void>::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
             return Result<void>::Success();
         }
@@ -228,3 +243,127 @@ namespace Horo::Character::Detail {
         return RestoreResult::Success(std::move(result));
     }
 }  // namespace Horo::Character::Detail
+
+namespace Horo::Character {
+    namespace {
+        using Payload = Result<std::vector<std::byte>>;
+        using Ground = Result<CharacterGroundState>;
+
+        Ground ProjectSupport(const CharacterMovementResult &movement, const CharacterStateSource &source) {
+            if (!source.shape || !source.shape->id || source.shape->shape != movement.groundShape ||
+                source.body.has_value() != movement.groundBody.has_value())
+                return Ground::Failure(MakeError(CharacterErrors::HandleStale));
+            CharacterGroundState ground;
+            ground.binding.shape = source.shape->id;
+            if (source.body) {
+                if (!source.body->id || source.body->body != *movement.groundBody)
+                    return Ground::Failure(MakeError(CharacterErrors::HandleStale));
+                ground.binding.body = source.body->id;
+            }
+            if (movement.groundSubshape)
+                ground.binding.child = movement.groundSubshape->Value();
+            if (movement.groundSurface)
+                ground.binding.surface = movement.groundSurface->surface;
+            ground.normal = movement.groundNormal;
+            ground.distance = movement.groundDistanceMeters;
+            if (const auto &base = movement.platformAttachment)
+                ground.platform = CharacterPlatformState{base->localContactPoint, base->localContactNormal, base->localRoot,
+                                                         base->sampledBodyPose, base->motion};
+            return Ground::Success(std::move(ground));
+        }
+
+        Result<CharacterControllerStateV1> ProjectRow(const Detail::CharacterControllerRecord &record, const CharacterStateSource &source) {
+            using Row = Result<CharacterControllerStateV1>;
+            const auto &pose = record.publication;
+            CharacterControllerStateV1 result{.binding = source.binding,
+                                              .sourceTick = pose.sourceTick,
+                                              .revision = pose.publicationRevision,
+                                              .movementRevision = record.stateRevision,
+                                              .sequence = record.lastSequence,
+                                              .teleportTick = record.lastTeleportTick,
+                                              .rootMotion = record.lastRootMotion,
+                                              .position = pose.position,
+                                              .heading = pose.heading,
+                                              .up = pose.up,
+                                              .stance = record.stance,
+                                              .revalidateGround = pose.groundingRevalidationRequired};
+            if (result.stance == CharacterStance::Custom) {
+                result.customRadius = record.capsule.radiusMeters;
+                result.customHalfHeight = record.capsule.cylindricalHalfHeightMeters;
+            }
+            if (record.locomotion) {
+                const auto &movement = record.locomotion->movement;
+                result.movementSequence = movement.sequence;
+                result.velocity = movement.achievedVelocityMetersPerSecond;
+                result.gravityVelocity = movement.gravityVelocityMetersPerSecond;
+                result.sliding = movement.sliding;
+                result.collisions = movement.collisions;
+                if (movement.grounded) {
+                    auto support = ProjectSupport(movement, source);
+                    if (support.HasError())
+                        return Row::Failure(support.ErrorValue());
+                    result.ground = std::move(support).Value();
+                }
+            }
+            if (!result.ground && (source.body || source.shape))
+                return Row::Failure(MakeError(CharacterErrors::HandleStale));
+            return Row::Success(std::move(result));
+        }
+
+    }  // namespace
+
+    /** @copydoc Detail::CharacterSceneFixedAccess::ProjectPortable */
+    Result<void> Detail::CharacterSceneFixedAccess::ProjectPortable(CharacterWorld &world, Physics::PhysicsWorld &physics,
+                                                                    std::span<const CharacterStateSource> roster,
+                                                                    CanonicalCharacterStateV1 &output) {
+        auto &impl = *world.impl_;
+        if (auto ready = CheckJoinedOwners(impl, *physics.impl_, {}); ready.HasError())
+            return ready;
+        const auto &cut = output.header;
+        if (physics.PublishedTick().completedTick != cut.committedTick || impl.published.completedTick != cut.committedTick ||
+            impl.descriptor.originGeneration != cut.originRevision)
+            return Result<void>::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
+        if (!output.controllers.empty() || roster.empty() || roster.size() > CharacterStateLimits::MaximumControllers)
+            return Result<void>::Failure(MakeError(CharacterErrors::DescriptorInvalid));
+        const auto queueLock = impl.synchronization.LockCommands();
+        const auto registryLock = impl.synchronization.LockRegistry();
+        const auto publicationLock = impl.synchronization.LockPublication();
+        if (roster.size() != impl.controllers.Statistics().active)
+            return Result<void>::Failure(MakeError(CharacterErrors::QuerySnapshotStale));
+        CharacterPhysicsQueryAdapter adapter(physics);
+        const auto query = adapter.Context(QueryExpectations(impl, cut.committedTick));
+        std::vector<std::uint8_t> used(impl.controllerGenerations.size());
+        output.controllers.reserve(roster.size());
+        for (const auto &source : roster) {
+            const auto *record = impl.controllers.TryResolve(source.controller);
+            if (!record || record->publication.controller != source.controller)
+                return Result<void>::Failure(MakeError(CharacterErrors::HandleStale));
+            auto &seen = used[source.controller.slot.index];
+            if (seen)
+                return Result<void>::Failure(MakeError(CharacterErrors::DescriptorInvalid));
+            seen = 1;
+            if (auto valid = ValidateSupport(*record, query, SupportValidation::RevalidatePose); valid.HasError())
+                return valid;
+            auto row = ProjectRow(*record, source);
+            if (row.HasError())
+                return Result<void>::Failure(std::move(row).ErrorValue());
+            output.controllers.push_back(std::move(row).Value());
+        }
+        return Result<void>::Success();
+    }
+
+    /** @copydoc CaptureCharacterState */
+    Payload CaptureCharacterState(CharacterWorld &world, Physics::PhysicsWorld &physics, const CharacterCheckpointHeaderV1 &cut,
+                                  std::span<const CharacterStateSource> roster, CharacterStateLimits limits) {
+        if (roster.size() > std::min(limits.controllers, CharacterStateLimits::MaximumControllers))
+            return Payload::Failure(MakeError(CharacterErrors::CapacityExceeded));
+        try {
+            CanonicalCharacterStateV1 result{cut, {}};
+            if (auto projected = Detail::CharacterSceneFixedAccess::ProjectPortable(world, physics, roster, result); projected.HasError())
+                return Payload::Failure(std::move(projected).ErrorValue());
+            return CharacterStateCodecV1::Encode(result, limits);
+        } catch (const std::bad_alloc &) {
+            return Payload::Failure(MakeError(CharacterErrors::CapacityExceeded));
+        }
+    }
+}  // namespace Horo::Character

@@ -39,4 +39,5 @@ shutdown closes admission while the existing journal prefix remains readable.
 
 Consumers linking only `HoroDestructionRuntime` see the journal but not the
 application adapter contract. Application composition links
-`HoroDestructionApplication`, whose only public dependency is the runtime contract.
+`HoroDestructionApplication`, which also exposes the Save, Scene and World
+Partition contracts used for transactional recovery.

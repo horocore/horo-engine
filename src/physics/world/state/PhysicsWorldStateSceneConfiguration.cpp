@@ -2,6 +2,17 @@
 #include "PhysicsWorldStateRestartAccess.h"
 
 namespace Horo::Physics::Detail {
+    /** @copydoc PhysicsWorldStateRestartAccess::MatchesSupport */
+    bool PhysicsWorldStateRestartAccess::MatchesSupport(const PhysicsWorld &world, PhysicsStateShapeBinding shape,
+                                                        const std::optional<PhysicsStateBodyBinding> &body) noexcept {
+        if (!world.impl_ || world.impl_->runtime->ownerThread != std::this_thread::get_id())
+            return false;
+        const auto &state = world.impl_->snapshots;
+        if (!state || !state->workspace || !shape.id || state->workspace->ShapeId(shape.shape) != shape.id)
+            return false;
+        return !body || (body->id && state->workspace->BodyId(body->body) == body->id);
+    }
+
     /** @copydoc PhysicsWorldStateRestartAccess::ConfigurationOwner */
     Result<std::weak_ptr<PhysicsWorldSnapshotState>> PhysicsWorldStateRestartAccess::ConfigurationOwner(const PhysicsWorld &world) {
         using Outcome = Result<std::weak_ptr<PhysicsWorldSnapshotState>>;

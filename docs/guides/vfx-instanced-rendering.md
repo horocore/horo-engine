@@ -998,6 +998,16 @@ large intersections. An absent capture or nonfinite texel preserves opacity.
 The caller owns the capture for the duration of preparation. No GPU readback
 is initiated. A host without depth capture uses the ordinary opacity path.
 
+The OpenGL material smoke test checks this fade at the framebuffer.
+A translucent blue billboard with alpha 128/255 covers a red surface.
+The test supplies a flat depth capture through that surface and sets the
+fade range to twice the projected gap. Standard and Large must blend blue
+at 64/255. Compact and Standard without a capture must retain 128/255.
+The same pixels also check additive green and preserved depth. All four
+cases passed on Linux using Mesa llvmpipe 25.0.7 with an OpenGL 4.5 context.
+The depth input is synthetic. The test reads the resulting pixels from
+the rendered target and does not measure hardware throughput.
+
 ## Direct GPU draw sorting
 
 The revision 2 GPU shader supports one bounded translucent emitter per draw.
@@ -1009,6 +1019,24 @@ ordered independently. Larger sorted effects need the CPU radix path. Additive
 draws bypass the network. A revision 1 kernel can still draw additive particles
 and rejects sorted activation. Recook for both Vulkan and Metal before using
 translucency. The GPU bound limits work per draw and does not measure GPU time.
+
+When resolving a distance-sorted GPU particle source, include
+`VfxCapability::GpuSorting` in the required GPU capabilities. The resolver
+checks the entire reserved capacity against `MaximumSortedGpuParticles`.
+For example, a 17-slot source with `PreferGPU` and an eligible CPU kernel keeps
+all 17 slots on the CPU. With `RequireGPU`, it needs a compatible authored
+variant or fails admission. Reducing the count preserves the sort requirement,
+even when the variant omits the flag. A separately cooked substitute declares
+its own capabilities.
+
+For each view, pass the remaining GPU key budget in
+`VfxGpuGraphRequest::remainingSortKeys`. Its default of zero admits additive
+and compute-only work. For a successful contribution, subtract
+`VfxGpuGraphSchedule::sortKeys` from the view budget. A sorted draw charges
+the reserved particle capacity, including inactive slots. An overrun returns
+`VfxSortBudgetExceeded` before graph mutation. `SortBudgetEvidence()` retains
+the scene, activation, emitter, buffer, requested keys and available keys.
+The host can retry that pending step with a valid budget or suppress the draw.
 
 ## Reproducible checks
 
@@ -1037,6 +1065,45 @@ before setting a frame budget.
 
 Mesa 25.0.7 llvmpipe with LLVM 19.1.7 passed 48 ordering cases and the eight-cell
 atlas probe.
+
+### CPU translucent scheduling and deadline checks
+
+From the same Release directory, run the manual benchmark with the null
+backend. It uses the CPU frontend and a single frozen view. The camera looks
+along negative Z at one emitter with deterministically shuffled depths.
+
+```sh
+cmake --build . --target HoroVfxAlphaSchedulingBenchmark
+./bin/HoroVfxAlphaSchedulingBenchmark
+```
+
+At each [ADR 125](../adr/125-vfx-transparency-sorting-and-pass-placement.md)
+CPU ceiling, the benchmark warms up four times and records all 64 uncapped
+schedules. It reports nearest-rank median and p95 in nanoseconds. These times
+include depth keys, stable radix sorting, draw counting and graph insertion.
+Graph setup, order checks, rendering and GPU work are outside the timer.
+
+A separate 64 submissions per ceiling exercise the actual sort deadline.
+The benchmark verifies every admitted order and counts only typed CPU time
+denials with the expected key count, offending batch and measured overrun.
+Unexpected errors fail the run. Record the denial count alongside timings
+because a passing correctness check can still include missed deadlines.
+Repeat on the target device before using the results as a frame budget.
+
+Five consecutive Linux x86-64 Release processes on a shared AMD EPYC 9V74
+host with a four-core quota and GCC 14 produced the following ranges.
+Each row includes all five runs. Deadline counts refer to the separate
+capped submissions. The null backend issues no GPU commands.
+
+| Keys per view | Schedule median range (µs) | Schedule p95 range (µs) | Sort deadline (µs) | Denied views |
+| ---: | ---: | ---: | ---: | ---: |
+| 8,192 | 84.8–88.0 | 101.9–191.6 | 250 | 5 / 320 |
+| 16,384 | 172.0–192.7 | 280.2–491.8 | 350 | 3 / 320 |
+| 32,768 | 356.6–376.7 | 482.1–533.7 | 500 | 24 / 320 |
+
+Scheduling load varies. An earlier run immediately after linking recorded
+17, 47 and 5 denials respectively out of 64 submissions per ceiling.
+These measurements leave target-device frame qualification open in #1780.
 
 ### Offscreen Vulkan and OpenGL image baselines
 

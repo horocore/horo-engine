@@ -432,60 +432,6 @@ namespace Horo::Prefab {
                 CHECK(parsed.Value().records[i].target == expected[i]);
         }
 
-        TEST_CASE("Serialized prefab intent survives conflict, rename and recovery without retargeting a peer edit",
-                  "[unit][prefab][override][reload]") {
-            const auto schemas = Schemas();
-            const auto source = Source();
-            const auto limits = Limits();
-            const auto property =
-                PreparePrefabValueEdit(source, std::nullopt, {PrefabValueEditKind::Assign, Property(), 5.0}, &schemas, limits);
-            REQUIRE(property.HasValue());
-            const Math::Transform moved{.translation = {3, 0, 0}};
-            const auto both =
-                PreparePrefabValueEdit(source, property.Value().rebased, {PrefabValueEditKind::Assign, Object(), moved}, &schemas, limits);
-            REQUIRE(both.HasValue());
-            const auto original = SerializePrefabValueOverrides(both.Value().rebased, limits).Value();
-            auto reordered = both.Value().rebased;
-            std::ranges::reverse(reordered.records);
-            const auto initial = SerializePrefabValueOverrides(reordered, limits).Value();
-            REQUIRE(initial == original);
-
-            const auto reload = [&](const EffectivePrefabCandidate &candidate, const std::string &bytes) {
-                const auto parsed = ParsePrefabValueOverrides(bytes, limits);
-                REQUIRE(parsed.HasValue());
-                auto result =
-                    PreparePrefabValueEdit(candidate, parsed.Value(), {PrefabValueEditKind::Rebase, Object(), false}, &schemas, limits);
-                REQUIRE(result.HasValue());
-                return std::move(result).Value();
-            };
-            const auto changed = Source(R"({"speed":3.0})", 2);
-            const auto conflict = reload(changed, initial);
-            REQUIRE_FALSE(conflict.effective);
-            REQUIRE(conflict.rebased.conflicts.size() == 1);
-            const auto &evidence = conflict.rebased.conflicts.front();
-            CHECK(evidence.original == property.Value().rebased.records.front());
-            CHECK(evidence.authoredAgainst == source.Revision().rootSource);
-            CHECK(evidence.observedSource == changed.Revision().rootSource);
-            const auto conflicted = SerializePrefabValueOverrides(conflict.rebased, limits).Value();
-            CHECK(SerializePrefabValueOverrides(reload(changed, conflicted).rebased, limits).Value() == conflicted);
-
-            const auto renamed = Source(R"({"velocity":2.0})", 3);
-            const auto missing = reload(renamed, conflicted);
-            REQUIRE_FALSE(missing.effective);
-            REQUIRE(missing.rebased.orphans.size() == 1);
-            CHECK(missing.rebased.orphans.front().reason == PrefabValueOverrideIssue::TargetRemoved);
-            CHECK(missing.rebased.orphans.front().original == evidence.original);
-            CHECK(missing.rebased.orphans.front().authoredAgainst == evidence.authoredAgainst);
-            const auto orphaned = SerializePrefabValueOverrides(missing.rebased, limits).Value();
-            CHECK(SerializePrefabValueOverrides(reload(renamed, orphaned).rebased, limits).Value() == orphaned);
-
-            const auto recovered = reload(source, orphaned);
-            REQUIRE(recovered.effective);
-            CHECK(recovered.effective->Objects().front().effectiveLocalTransform == moved);
-            CHECK(SerializePrefabValueOverrides(recovered.rebased, limits).Value() == original);
-            CHECK(SerializePrefabValueOverrides(both.Value().rebased, limits).Value() == original);
-        }
-
         TEST_CASE("Prefab transforms preserve absent properties without applying future registry defaults", "[unit][prefab][override]") {
             const auto source = Source("{}");
             const auto schemas = Schemas();

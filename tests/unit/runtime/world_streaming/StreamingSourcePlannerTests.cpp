@@ -208,6 +208,35 @@ namespace Horo::WorldStreaming {
             REQUIRE_FALSE(released.cells.front().pinnedFloor.has_value());
         }
 
+        TEST_CASE("Travel deadlines distinguish partial activation from missing cells without hiding a failed destination",
+                  "[world_streaming][source_planner][travel]") {
+            const auto partition = Partition();
+            auto planner = Planner(partition);
+            auto request = Source(1, StreamingSourceIntent::Preload);
+            request.residency = StreamingDesiredResidency::Activated;
+            auto owner = planner->Register(request).Value();
+            const auto plan = Finish(*planner);
+            REQUIRE(plan.cells.size() == 2);
+            const auto binding = partition.Binding();
+            const auto fact = [&](std::size_t index, StreamingCellState state) {
+                return StreamingTravelResidencyFact{{binding.owner.partition, binding.owner.epoch, plan.cells[index].cell.cell,
+                                                     Id<StreamingGeneration>(1)},
+                                                    state};
+            };
+            std::array facts{fact(0, StreamingCellState::Resident), fact(1, StreamingCellState::Unloaded)};
+            const auto poll = [&](std::uint64_t time, std::uint64_t revision) {
+                return planner->PollTravel(owner, request.revision, {binding, revision, 1'000, facts}, time, 10, 1'001);
+            };
+            REQUIRE(poll(1'000, 1).Value() == StreamingTravelReadiness::Pending);
+            REQUIRE(poll(1'001, 1).Value() == StreamingTravelReadiness::TimedOut);
+            RequireError(poll(1'000, 2), WorldStreamingErrors::PartitionRegistryStale);
+            facts[1].state = StreamingCellState::Active;
+            REQUIRE(poll(1'001, 2).Value() == StreamingTravelReadiness::Degraded);
+            facts[0].state = StreamingCellState::Unloaded;
+            facts[1].state = StreamingCellState::Failed;
+            REQUIRE(poll(1'001, 3).Value() == StreamingTravelReadiness::Failed);
+        }
+
         TEST_CASE("Travel readiness requires fresh actual destination residency independently of desired activation",
                   "[world_streaming][source_planner][travel]") {
             const auto partition = Partition();
@@ -217,9 +246,11 @@ namespace Horo::WorldStreaming {
             auto owner = planner->Register(request).Value();
             StreamingTravelResidencyEvidence evidence{partition.Binding(), 1, 1'000, {}};
             REQUIRE(planner->PollTravel(owner, request.revision, evidence, 1'000, 10).Value() == StreamingTravelReadiness::Pending);
+            REQUIRE(planner->PollTravel(owner, request.revision, evidence, 1'000, 10, 1'000).Value() == StreamingTravelReadiness::TimedOut);
             const auto plan = Finish(*planner);
             REQUIRE(plan.cells[0].residency == StreamingDesiredResidency::Activated);
             REQUIRE(planner->PollTravel(owner, request.revision, evidence, 1'000, 10).Value() == StreamingTravelReadiness::Pending);
+            REQUIRE(planner->PollTravel(owner, request.revision, evidence, 1'000, 10, 1'000).Value() == StreamingTravelReadiness::TimedOut);
             const StreamingFence fence{partition.Binding().owner.partition, partition.Binding().owner.epoch, plan.cells[0].cell.cell,
                                        Id<StreamingGeneration>(1)};
             auto operation =
@@ -234,6 +265,7 @@ namespace Horo::WorldStreaming {
             std::array facts{StreamingTravelResidencyFact{resident.operation.fence, resident.state}};
             evidence.cells = facts;
             REQUIRE(planner->PollTravel(owner, request.revision, evidence, 1'000, 10).Value() == StreamingTravelReadiness::Pending);
+            REQUIRE(planner->PollTravel(owner, request.revision, evidence, 1'000, 10, 1'000).Value() == StreamingTravelReadiness::Degraded);
             auto activate =
                 StreamingCellOperation::Create({Id<StreamingCellOperationId>(2), fence}, StreamingCellOperationKind::Activate).Value();
             for (const auto transition : {StreamingCellOperationTransition::Admit, StreamingCellOperationTransition::BeginPreparation,
@@ -243,7 +275,9 @@ namespace Horo::WorldStreaming {
                 facts[0] = {state.operation.fence, state.state};
             }
             REQUIRE(planner->PollTravel(owner, request.revision, evidence, 1'000, 10).Value() == StreamingTravelReadiness::Ready);
-            RequireError(planner->PollTravel(owner, request.revision, evidence, 1'011, 10), WorldStreamingErrors::PartitionRegistryStale);
+            REQUIRE(planner->PollTravel(owner, request.revision, evidence, 1'000, 10, 1'000).Value() == StreamingTravelReadiness::Ready);
+            RequireError(planner->PollTravel(owner, request.revision, evidence, 1'011, 10, 1'000),
+                         WorldStreamingErrors::PartitionRegistryStale);
             request.revision = Id<StreamingSourceRevision>(2);
             REQUIRE(owner.Replace(request).HasValue());
             RequireError(planner->PollTravel(owner, Id<StreamingSourceRevision>(1), evidence, 1'000, 10),

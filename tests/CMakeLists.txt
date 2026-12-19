@@ -139,6 +139,7 @@ set_tests_properties(HoroExtensionScaffoldsTest PROPERTIES
 
 add_test(NAME HoroExtensionAuthorCiTest
     COMMAND "${CMAKE_COMMAND}"
+        "-DHORO_HOST_PROCESSOR=${CMAKE_HOST_SYSTEM_PROCESSOR}"
         "-DHORO_EXTENSION_SDK_PACKAGE_DIR=${HORO_EXTENSION_SDK_PACKAGE_DIR}"
         "-DPYTHON_EXECUTABLE=${Python3_EXECUTABLE}"
         "-DHORO_TEST_BINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}/extension-author-ci"
@@ -799,6 +800,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND Python3_Interpreter_FOUND)
     set_tests_properties(HoroXRPackageLaunchContract PROPERTIES TIMEOUT 25 LABELS "xr;native;qualification")
 endif()
 
+if(UNIX)
+    set(_interrupt_mode standalone)
+    if(HORO_BUILD_NETWORK_GNS)
+        set(_interrupt_mode dedicated 127.0.0.1:38984 --transport-qualification)
+    endif()
+    add_test(NAME HoroNetworkProductInterrupt
+        COMMAND /bin/sh "${PROJECT_SOURCE_DIR}/tests/integration/network_product_interrupt.sh"
+            "$<TARGET_FILE:horo-engine>" ${_interrupt_mode})
+    set_tests_properties(HoroNetworkProductInterrupt PROPERTIES TIMEOUT 25 LABELS "integration;network;headless;product"
+        RESOURCE_LOCK horo-gns-native-loopback)
+    unset(_interrupt_mode)
+endif()
 add_test(NAME HoroNetworkStandaloneProductLaunch COMMAND $<TARGET_FILE:horo-engine> --run-network-product standalone 2)
 set_tests_properties(HoroNetworkStandaloneProductLaunch PROPERTIES LABELS "integration;network;headless;product")
 add_test(NAME HoroNetworkGameplayPurposeRequiresAuthority
@@ -940,6 +953,7 @@ add_executable(HoroPhysicsTests
         support/AllocationProbe.cpp
         unit/runtime/physics/CharacterFoundationQualificationTests.cpp
         unit/runtime/physics/CharacterControllerContractsTests.cpp
+        unit/runtime/physics/CharacterStateTests.cpp
         unit/runtime/physics/CharacterPropertyFuzzTests.cpp
         unit/runtime/physics/CharacterGeometryPropertyTests.cpp
         unit/runtime/physics/CharacterDiagnosticsTests.cpp
@@ -1081,6 +1095,7 @@ if(HORO_BUILD_PHYSICS_NATIVE)
     target_sources(HoroPhysicsStateWorldTests PRIVATE
         unit/runtime/physics/PhysicsSceneStateContinuationTests.cpp
         unit/runtime/physics/PhysicsSceneStatePendingOwnerTests.cpp
+        unit/runtime/physics/PhysicsSceneCharacterStateTests.cpp
         unit/runtime/physics/PhysicsStateRestartProcessTests.cpp)
     target_link_libraries(HoroPhysicsStateWorldTests PRIVATE HoroEditorPlaySaveHostInternal HoroScenePhysicsHost
         HoroCharacterScenePlacementInternal)
@@ -1228,6 +1243,7 @@ horo_register_catch_test(HoroAISightTests LABELS "unit;ai;sight;headless")
 
 add_executable(HoroAINavigationTests
     unit/runtime/ai/EnvironmentQueryNavigationTests.cpp
+    unit/runtime/ai/AINavigationRestoreTests.cpp
     unit/runtime/ai/AINavigationMovementTaskTests.cpp
     ${PROJECT_SOURCE_DIR}/examples/gameplay-ai/host/GuardCover.cpp)
 target_compile_features(HoroAINavigationTests PRIVATE cxx_std_20)
@@ -1480,6 +1496,7 @@ set_tests_properties(HoroGameplayVfxSdkContract PROPERTIES LABELS "architecture;
 add_executable(HoroVfxRenderExtractionTests
         support/AllocationProbe.cpp
         unit/runtime/vfx/VfxRenderExtractionTests.cpp
+        unit/runtime/vfx/VfxRibbonHistoryTests.cpp
         unit/runtime/vfx/VfxSchedulingTests.cpp
         unit/runtime/vfx/VfxDrawDataTests.cpp
         unit/runtime/vfx/VfxShaderParametersTests.cpp
@@ -1497,6 +1514,13 @@ horo_register_catch_test(HoroRuntimeSceneVfxBoundaryTests LABELS "unit;scene;vfx
 add_executable(HoroVfxRasterInputs EXCLUDE_FROM_ALL integration/renderer/VfxRasterInputs.cpp)
 target_compile_features(HoroVfxRasterInputs PRIVATE cxx_std_20)
 target_link_libraries(HoroVfxRasterInputs PRIVATE HoroEngine::RenderApi HoroEngine::VfxApi)
+
+# Manual timing only. Shared runners can verify ordering and typed denials but cannot qualify frame budgets.
+add_executable(HoroVfxAlphaSchedulingBenchmark EXCLUDE_FROM_ALL benchmarks/vfx/AlphaSchedulingBenchmark.cpp)
+target_compile_features(HoroVfxAlphaSchedulingBenchmark PRIVATE cxx_std_20)
+target_include_directories(HoroVfxAlphaSchedulingBenchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(HoroVfxAlphaSchedulingBenchmark PRIVATE HoroEngine::VfxApi HoroEngine::RuntimeScene
+        HoroEngine::RenderFrontend HoroEngine::RenderNull Catch2::Catch2WithMain)
 
 add_executable(HoroVfxDrawPackingBenchmark EXCLUDE_FROM_ALL benchmarks/vfx/DrawPackingBenchmark.cpp)
 target_compile_features(HoroVfxDrawPackingBenchmark PRIVATE cxx_std_20)
@@ -1542,7 +1566,8 @@ target_compile_features(HoroDestructionRuntimeTests PRIVATE cxx_std_20)
 target_link_libraries(HoroDestructionRuntimeTests PRIVATE HoroEngine::DestructionRuntime)
 horo_register_catch_test(HoroDestructionRuntimeTests LABELS "unit;destruction;headless")
 
-add_executable(HoroDestructionApplicationTests unit/application/destruction/DestructionEventDispatcherTests.cpp)
+add_executable(HoroDestructionApplicationTests unit/application/destruction/DestructionEventDispatcherTests.cpp
+        unit/application/destruction/DestructionScenePublicationTests.cpp)
 target_compile_features(HoroDestructionApplicationTests PRIVATE cxx_std_20)
 target_link_libraries(HoroDestructionApplicationTests PRIVATE HoroEngine::DestructionApplication)
 horo_register_catch_test(HoroDestructionApplicationTests LABELS "unit;destruction;headless")
@@ -1557,10 +1582,11 @@ target_compile_features(HoroChunkMeshCookTests PRIVATE cxx_std_20)
 target_link_libraries(HoroChunkMeshCookTests PRIVATE HoroEngine::DestructionPhysicsCook HoroEngine::AssetRuntime)
 horo_register_catch_test(HoroChunkMeshCookTests LABELS "unit;destruction;headless")
 
-add_executable(HoroDestructionSaveTests unit/runtime/destruction/DestructionSaveTests.cpp)
+add_executable(HoroDestructionSaveTests unit/runtime/destruction/DestructionSaveTests.cpp
+        unit/runtime/destruction/DestructionSceneRestoreTests.cpp)
 target_compile_features(HoroDestructionSaveTests PRIVATE cxx_std_20)
 target_include_directories(HoroDestructionSaveTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-target_link_libraries(HoroDestructionSaveTests PRIVATE HoroEngine::DestructionSaveIntegration)
+target_link_libraries(HoroDestructionSaveTests PRIVATE HoroEngine::DestructionSaveIntegration HoroEngine::DestructionApplication)
 horo_register_catch_test(HoroDestructionSaveTests LABELS "unit;destruction;save;headless;ci-windows;sonar-coverage")
 add_executable(HoroDestructionSavePublicConsumer support/DestructionSavePublicConsumer.cpp)
 target_compile_features(HoroDestructionSavePublicConsumer PRIVATE cxx_std_20)
@@ -1865,6 +1891,7 @@ if(HORO_BUILD_NAVIGATION_RECAST_DETOUR)
     target_compile_features(HoroNavigationAssetLoadingTests PRIVATE cxx_std_20)
     target_include_directories(HoroNavigationAssetLoadingTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
     target_link_libraries(HoroNavigationAssetLoadingTests PRIVATE HoroEngine::NavigationAssetSceneIntegration
+            HoroEngine::RuntimeSceneService
             HoroEngine::NavigationBakeService HoroEngine::NavigationRecastDetour HoroEngine::Platform)
     horo_register_catch_test(HoroNavigationAssetLoadingTests LABELS "unit;navigation;headless;assets;lifecycle;provider")
     add_executable(HoroNavigationAssetDataQualificationTests
@@ -2326,6 +2353,7 @@ add_executable(HoroWorldStreamingTests
         unit/runtime/world_streaming/WorldPartitionDescriptorTests.cpp
         unit/runtime/world_streaming/WorldLayerFilteringTests.cpp
         unit/runtime/world_streaming/WorldLayerOwnershipModelTests.cpp
+        unit/runtime/world_streaming/WorldLayerIdentityTests.cpp
         unit/runtime/world_streaming/WorldLayerStateTests.cpp
         unit/runtime/world_streaming/WorldObjectOwnershipTests.cpp
         unit/runtime/world_streaming/WorldPartitionCapabilityProfileTests.cpp
@@ -4550,6 +4578,7 @@ add_executable(HoroSceneDocumentTests
         unit/editor/SceneDocumentExtractionTests.cpp
         unit/editor/EditorXrGeometryTests.cpp
         unit/editor/SceneDocumentPrefabTests.cpp
+        unit/editor/SceneDocumentPrefabUnpackTests.cpp
         unit/editor/SceneDocumentPrefabValueTests.cpp
         unit/editor/PrefabSettingsDocumentTests.cpp
         unit/runtime/prefab/PrefabParserPersistenceFuzzTests.cpp
@@ -4951,6 +4980,13 @@ target_link_libraries(HoroShaderReflectionCookTests PRIVATE HoroEditorVulkanShad
 horo_register_catch_test(HoroShaderReflectionCookTests LABELS "unit;renderer;shader;headless")
 
 include(cmake/HoroRenderFrontendTests.cmake)
+
+add_executable(HoroDestructionCellTests unit/application/destruction/DestructionCellTests.cpp)
+target_compile_definitions(HoroDestructionCellTests PRIVATE HORO_TEST_PHYSICS_NATIVE=$<BOOL:${HORO_BUILD_PHYSICS_NATIVE}>)
+target_include_directories(HoroDestructionCellTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/unit/runtime/physics"
+    "${CMAKE_CURRENT_SOURCE_DIR}/unit/runtime/renderer" "${CMAKE_CURRENT_SOURCE_DIR}/support")
+target_link_libraries(HoroDestructionCellTests PRIVATE HoroEngine::DestructionSceneIntegration HoroRenderFrontendTestSupport)
+horo_register_catch_test(HoroDestructionCellTests LABELS "integration;destruction;physics;renderer;headless")
 
 target_sources(HoroTerrainRenderIntegrationTests PRIVATE unit/runtime/renderer/RenderFrontendTerrainGraphTests.cpp)
 target_link_libraries(HoroTerrainRenderIntegrationTests PRIVATE HoroRenderFrontendTestSupport)
@@ -7366,7 +7402,7 @@ target_include_directories(HoroReferenceExtensionCliTests PRIVATE
 target_link_libraries(HoroReferenceExtensionCliTests PRIVATE HoroEngine::CliHost HoroEngine::Extensions HoroEngine::Foundation
     HoroEngine::Platform HoroEngine::Security HoroHostSignatureDocuments MbedTLS::mbedcrypto Catch2::Catch2WithMain nlohmann_json::nlohmann_json)
 add_dependencies(HoroReferenceExtensionCliTests horo-engine)
-add_custom_target(HoroReferenceExtensionQualification DEPENDS HoroReferenceExtensionActivation
+add_custom_target(HoroReferenceExtensionQualification DEPENDS HoroReferenceExtensionActivation HoroPackagedExtensionActivation
     HoroReferenceExtensionCliTests HoroNativeExtensionServiceTests HoroExtensionAuthorCiStage)
 add_test(NAME HoroReferenceExtensionExamplesTest COMMAND "${CMAKE_COMMAND}"
     "-DHORO_REFERENCE_EXAMPLE_SOURCE=${PROJECT_SOURCE_DIR}/examples/modules"
@@ -7386,7 +7422,7 @@ set_tests_properties(HoroReferenceExtensionExamplesTest PROPERTIES TIMEOUT 600 R
 
 # The Windows preset selects explicit CPU contracts by label.
 set_property(TEST HoroExtensionSdkExternalConsumerTest HoroExtensionSdkReconfigureTest
-    APPEND PROPERTY LABELS ci-windows)
+    HoroExtensionScaffoldsTest HoroExtensionAuthorCiTest APPEND PROPERTY LABELS ci-windows)
 
 # Canonical prefab source layers reuse the real authoring/document/cook owners.
 target_sources(HoroPrefabTests PRIVATE unit/runtime/prefab/PrefabLayerOverrideTests.cpp)

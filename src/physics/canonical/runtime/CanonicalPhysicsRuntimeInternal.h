@@ -323,10 +323,11 @@ namespace Horo::Physics::Detail {
     /** @brief Scene-owned shape, body and constraint storage plus its bounded
      * capacities. */
     struct CanonicalWorldSceneState final {
+        // Size constructors propagate checked STL proxy allocation failures to CreateCanonicalWorld.
         CanonicalWorldSceneState(const std::uint32_t maximumBodies, const std::uint32_t maximumShapes,
                                  const std::uint32_t maximumConstraints)
-            : maximumShapes(maximumShapes), maximumBodies(maximumBodies), maximumConstraints(maximumConstraints),
-              nativeBodyIndices(maximumBodies, std::numeric_limits<std::size_t>::max()) {}
+            : maximumShapes(maximumShapes), maximumBodies(maximumBodies), maximumConstraints(maximumConstraints), shapes(0), bodies(0),
+              nativeBodyIndices(maximumBodies, std::numeric_limits<std::size_t>::max()), constraints(0), disabledJointCollisionPairs(0) {}
 
         std::uint32_t maximumShapes{};
         std::uint32_t maximumBodies{};
@@ -346,7 +347,7 @@ namespace Horo::Physics::Detail {
         static constexpr std::size_t InvalidFixtureIndex = std::numeric_limits<std::size_t>::max();
 
         CanonicalWorldQueryState(const std::uint32_t maximumFixtures, const std::uint32_t maximumBodies)
-            : maximumFixtures(maximumFixtures), nativeFixtureIndices(maximumBodies, InvalidFixtureIndex) {}
+            : maximumFixtures(maximumFixtures), fixtures(0), nativeFixtureIndices(maximumBodies, InvalidFixtureIndex) {}
 
         std::uint32_t maximumFixtures{};
         std::vector<CanonicalQueryFixtureRecord> fixtures;

@@ -662,3 +662,79 @@ encoded by DFR. Failure, cancellation, stale identity and shutdown emit no new o
 publication. The capture builder owns aggregate rollback and detached record lifetime.
 See [the HORO-1990 migration note](../../migrations/HORO-1990_destruction_save_capture.md)
 for source migration, schema1 layout and explicit host composition obligations.
+
+### Detached destruction restore
+
+`PrepareDestructionRestore` decodes against the original artifact, then validates
+the installed artifact before returning a private candidate. The aggregate plan
+independently pins the saved scene incarnation and revision, capture epoch,
+target generation, state revision, authority, configuration, capability revision
+and effective features. This check also applies to intact objects without motion.
+The host owns the cancellation token throughout preparation. Version one accepts
+an exact match or a registered revision pair with a complete, order-preserving
+stable ID mapping and the same seed schema. This preserves mask positions and
+the support cursor. A split, merge or reorder needs a separate migration policy.
+Active IDs and support anchors move together. The prepared Physics checkpoint
+must independently match the participant, record, source incarnation, epoch,
+target and remapped active set. A rejected candidate changes no live state.
+
+`PrepareDestructionSceneRestore` accepts a Physics reservation and, for rendered
+scenes, a Render reservation. Leave `preparedPhysics` unset. The reservation
+supplies the checkpoint both during decoding and at final validation. The
+destination ticket must match the restored target, installed content, authority
+and revision. Each attempt owns a separate read-only root. On the serialized
+Scene thread, `Published()` remains null until the body and visibility transfers
+commit. It stays null on cancellation, stale motion, replacement or rollback.
+Retain the root with the exact scene occurrence after the candidate retires.
+The host owns the concrete body and mesh reservations and must recheck the
+streaming generation and attempt at the drained Scene safe point.
+
+### Scene publication of prepared chunk owners
+
+`PrepareDestructionScenePublication` composes the owner receipts for a streamed
+destructible into one `SceneStructuralCandidate`. The host supplies the exact
+authored cell fence, content, authority, generation, revision and retry identity.
+Each receipt must check its live authority at final validation. Scene calls
+validation and publication at the same drained safe point. A rejected candidate
+drops its private leases without changing the prior representations.
+
+Physics is mandatory. A rendered profile also requires Render. Retirement
+requires the persistent owner to confirm its durable handoff before any live
+representation leaves the Scene. The semantic switch follows the prepared body
+and visibility transfers. Notifications happen after aggregate publication.
+The host supplies the concrete receipts and remains responsible for deferred
+resource destruction and ensuring that old readers retain their leases.
+
+### Streamed cell activation and retirement
+
+`HoroDestructionSceneIntegration` joins an active World Streaming cell, its
+Physics world and optional Render frontend on the serialized Scene lane.
+`PrepareDestructionCell` accepts one exact activation ticket and a strictly
+ordered list of up to 256 chunk bindings. Select one source of collision
+geometry for the complete group. A private group admits up to 1,024 analytic
+or compound shapes. An empty shape list selects existing Physics bindings
+from the same world. Physics owns their lifetime and retires an implicit
+root only after its last body leaves.
+
+The host supplies an aliasing shared pointer into each resident mesh lease
+and retains the cell owner through retirement. A rendered candidate checks
+every chunk mesh against the frontend at final validation. Headless cells
+accept no mesh bindings. The Scene reads one visibility snapshot containing
+either the intact representation or the complete set of chunk bindings.
+The final transfer follows the native body swap. Old snapshots retain their
+mesh leases until readers release them. They grant no authority to address
+a replacement cell.
+
+Begin WST retirement before handing off the chunks. While the exact cell is
+`Evicting`, reserve persistence with the matching ticket, retirement action
+and a newer attempt number. A rejected handoff preserves the resident bodies
+and mesh set. Retry with a fresh attempt. Acknowledge WST retirement only
+after the aggregate publishes and the host has drained dependent resources.
+Shutdown blocks new activations and permits an ordered drain. Replacing the
+ledger or its owner revokes pending activation and stale lookups.
+
+`HoroDestructionCellTests` combines the real residency ledger and canonical
+Physics solver with the renderer's tracking backend. It verifies resource
+readiness, visibility selection, rollback, handoff and lifetime. It does
+not measure GPU presentation. The persistence reservation comes from the
+host and is instrumented in these tests.

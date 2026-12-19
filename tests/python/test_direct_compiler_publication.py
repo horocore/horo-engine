@@ -210,7 +210,7 @@ def test_both_jobs_share_the_complete_pipeline_with_distinct_permissions(
     assert "      packages: read\n" in reader
     assert "packages: write" not in reader
     assert "      packages: write\n" in main
-    timeout = {"shaders": 90, "test": 360, "sonar": 240}[readonly]
+    timeout = {"shaders": "${{ matrix.timeout }}", "test": "360", "sonar": "240"}[readonly]
     assert f"    timeout-minutes: {timeout}\n" in reader
     assert f"    timeout-minutes: {timeout}\n" in main
     for field in fields:
@@ -255,21 +255,7 @@ def test_auxiliary_restore_survives_debug_failure_without_relaxing_primary_publi
     assert condition(publication, context, cancelled=cancelled) is (not cancelled and debug == "success")
 
 
-@pytest.mark.parametrize("compiler,dependency,flush", [
-    ("false", "true", False), ("false", "false", True),
-    ("true", "true", True), ("true", "false", True),
-])
-def test_dependency_only_checkpoint_avoids_flush_without_hiding_compiler_failures(
-    tmp_path: Path, pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch,
-    compiler: str, dependency: str, flush: bool,
-) -> None:
-    action = (ROOT / ".github/actions/save-native-cache/action.yml").read_text(encoding="utf-8")
-    block = action.split("    - name: Flush and report compiler cache\n", 1)[1].split("\n    - name:", 1)[0]
-    guard = re.search(r"^      if: (.*)$", block, re.MULTILINE)
-    assert guard is not None
-    selected = condition("    if: ${{ " + guard[1] + " }}",
-                         {"inputs.compiler-ready": compiler, "inputs.dependency-ready": dependency})
-    assert selected is flush
+def cache_test_shell() -> Path:
     host_bash = shutil.which("bash")
     if os.name == "nt":
         # GitHub's native Windows Bash shell belongs to the Git for Windows installation.
@@ -284,19 +270,44 @@ def test_dependency_only_checkpoint_avoids_flush_without_hiding_compiler_failure
     assert bash.is_absolute()
     assert bash.is_file()
     assert os.access(bash, os.X_OK)
+    return bash
+
+
+@pytest.mark.parametrize("compiler,dependency,flush,stop_error,expected", [
+    ("false", "true", False, "", 0),
+    ("false", "false", True, "couldn't connect to server (os error 10061)", 0),
+    ("true", "true", True, "", 0),
+    ("true", "false", True, "couldn't connect to server (os error 10060)", 2),
+    ("false", "false", True, "unknown failure", 2),
+])
+def test_dependency_only_checkpoint_avoids_flush_without_hiding_compiler_failures(
+    tmp_path: Path, pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch,
+    compiler: str, dependency: str, flush: bool, stop_error: str, expected: int,
+) -> None:
+    action = (ROOT / ".github/actions/save-native-cache/action.yml").read_text(encoding="utf-8")
+    block = action.split("    - name: Flush and report compiler cache\n", 1)[1].split("\n    - name:", 1)[0]
+    guard = re.search(r"^      if: (.*)$", block, re.MULTILINE)
+    assert guard is not None
+    selected = condition("    if: ${{ " + guard[1] + " }}",
+                         {"inputs.compiler-ready": compiler, "inputs.dependency-ready": dependency})
+    assert selected is flush
     executable = tmp_path / "sccache"
     calls = tmp_path / "calls"
-    executable.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$CACHE_CALLS"\n'
-                          'if [ "$1" = --stop-server ]; then exit 2; fi\n', encoding="utf-8")
+    executable.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$1" >> "$CACHE_CALLS"\n'
+        'if [ "$1" = --stop-server ] && [ -n "$CACHE_ERROR" ]; then echo "$CACHE_ERROR" >&2; exit 2; fi\n',
+        encoding="utf-8",
+    )
     executable.chmod(0o700)
     if selected:
         script = textwrap.dedent(block.split("      run: |\n", 1)[1])
         monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
         monkeypatch.setenv("RUNNER_PLATFORM", "Windows")
         monkeypatch.setenv("CACHE_CALLS", str(calls))
-        # The fixed fake cache command spawns no children; pytester bounds and reaps the Bash process.
-        completed = pytester.run(str(bash), "-e", "-o", "pipefail", "-c", script, timeout=5)
-        assert completed.ret == 2
+        monkeypatch.setenv("CACHE_ERROR", stop_error)
+        monkeypatch.chdir(ROOT)
+        completed = pytester.run(str(cache_test_shell()), "-e", "-o", "pipefail", "-c", script, timeout=5)
+        assert completed.ret == expected
         assert calls.read_text(encoding="utf-8").splitlines() == ["--show-stats", "--stop-server"]
     else:
         assert not calls.exists()

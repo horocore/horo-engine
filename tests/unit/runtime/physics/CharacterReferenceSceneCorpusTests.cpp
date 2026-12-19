@@ -1,6 +1,8 @@
 #include "CharacterReferenceSceneCorpus.h"
 #include "CharacterReferenceSceneCorpusTestHelpers.h"
+#include "Horo/Physics/CharacterStateProjection.h"
 #include "Horo/Physics/PhysicsCollisionSchema.h"
+#include "internal/CharacterRestoreInput.h"
 #include "internal/CharacterSceneFixedAccess.h"
 
 #include <algorithm>
@@ -526,6 +528,107 @@ namespace Horo::Character {
             CHECK(world.PublishedTick().completedTick == 2);
             checkpoint.reset();
             CHECK(Access::CaptureCheckpoint(world, physics).HasValue());
+        }
+
+        void VerifyPortableResume(NativeScene &scene, const CharacterControllerStateV1 &row, const CharacterCheckpointHeaderV1 &cut,
+                                  std::span<const std::byte> bytes, const CharacterSupportResolution &resolution) {
+            auto &world = *scene.character;
+            const auto &owner = world.Descriptor();
+            const auto actor = scene.controllers.front();
+            const auto before = world.ControllerLocomotionSnapshot(actor).Value().movement;
+            const auto prepare = [&](const bool wrongSupport) {
+                auto candidate = CharacterWorld::Prepare({owner.sceneGeneration, owner.physicsWorld, owner.collisionFilterGeneration,
+                                                          owner.originGeneration, owner.physicsSnapshotRevision},
+                                                         world.Settings())
+                                     .Value();
+                auto descriptor = world.ControllerDescriptor(actor).Value();
+                descriptor.characterWorld = candidate->Descriptor().identity;
+                const auto handle = candidate->CreateController(descriptor).Value();
+                Detail::RestoredSupport ground{resolution,           *before.groundMaterial,     before.groundMaterialSource,
+                                               before.groundSurface, before.groundSurfaceSource, before.groundPoint};
+                if (wrongSupport)
+                    ++ground.resolution.binding.shape;
+                const std::array targets{Detail::CharacterRestoreTarget{handle, ground}};
+                const std::array roster{row.binding};
+                auto result = Detail::CharacterSceneFixedAccess::PreparePortableRestore(std::move(candidate), *scene.physics,
+                                                                                        {bytes, cut, roster, targets});
+                if (wrongSupport) {
+                    RequireError(result, CharacterErrors::HandleStale);
+                    return;
+                }
+                REQUIRE(result.HasValue());
+                auto &fresh = *result.Value();
+                REQUIRE(fresh.State() == CharacterWorldState::Prepared);
+                REQUIRE(fresh.Activate().HasValue());
+                CHECK(fresh.PublishedTick().completedTick == cut.committedTick);
+                CHECK(fresh.ControllerLocomotionSnapshot(actor).HasError());
+                const auto restored = fresh.ControllerLocomotionSnapshot(handle);
+                REQUIRE(restored.HasValue());
+                CHECK(restored.Value().movement.platformAttached);
+                CHECK(restored.Value().transform.position == row.position);
+                CHECK(fresh.QueueMovementCommand(Movement(handle, 2, 1)).HasError());
+                CHECK(fresh.QueueMovementCommand(Movement(handle, 2, 2)).HasValue());
+            };
+            prepare(true);
+            prepare(false);
+        }
+
+        void VerifyPlatformPose(const CharacterControllerStateV1 &row, const CharacterSupportResolution &current,
+                                const CharacterPhysicsQueryContext &query, const CharacterPlatformAttachment &support) {
+            const auto resolved = ResolveCharacterSupport(*row.ground, current, query, row.sourceTick);
+            REQUIRE(resolved.HasValue());
+            REQUIRE(resolved.Value());
+            CHECK(resolved.Value()->localRoot == support.localRoot);
+
+            auto moved = *row.ground;
+            auto &q = moved.platform->sampledPose.rotation;
+            q = {-q.x, -q.y, -q.z, -q.w};
+            CHECK(ResolveCharacterSupport(moved, current, query, row.sourceTick).HasValue());
+            moved.platform->sampledPose.translation.x += 1;
+            RequireError(ResolveCharacterSupport(moved, current, query, row.sourceTick), CharacterErrors::QuerySnapshotStale);
+        }
+
+        TEST_CASE("Character state projects stable identity and verifies the paired moving support before resume",
+                  "[physics][native][character][portable]") {
+            NativeScene scene(*Find(ReferenceScene::PlatformTranslation), false, 0, {2, 131072, 2});
+            auto &world = *scene.character;
+            const auto actor = scene.controllers.front();
+            REQUIRE(world.QueueMovementCommand(Movement(actor, 1, 1)).HasValue());
+            auto input = FixedTick(1);
+            input.query = scene.Query(1);
+            REQUIRE(world.AdvanceFixedTick(input).HasValue());
+            const auto snapshot = world.ControllerLocomotionSnapshot(actor).Value();
+            REQUIRE(snapshot.movement.platformAttachment);
+            const auto &support = *snapshot.movement.platformAttachment;
+            const CharacterCheckpointHeaderV1 cut{.committedTick = 1,
+                                                  .sceneRevision = 3,
+                                                  .structuralRevision = 4,
+                                                  .worldIdentity = 7,
+                                                  .originRevision = world.Descriptor().originGeneration,
+                                                  .collisionSchema = 1,
+                                                  .profileRevision = 2,
+                                                  .physicsCheckpoint = {{1}},
+                                                  .determinismFingerprint = {{2}}};
+            const CharacterStateBinding binding{42, 3, 7, 9};
+            std::array sources{CharacterStateSource{binding, actor, Physics::PhysicsStateBodyBinding{55, support.body},
+                                                    Physics::PhysicsStateShapeBinding{77, support.shape}}};
+            const auto bytes = CaptureCharacterState(world, *scene.physics, cut, sources);
+            REQUIRE(bytes.HasValue());
+            const auto restored = CharacterStateCodecV1::Decode(bytes.Value(), cut, std::array{binding});
+            REQUIRE(restored.HasValue());
+            const auto &row = restored.Value().controllers.front();
+            REQUIRE(row.ground);
+            REQUIRE(row.ground->platform);
+            CHECK(row.position == snapshot.transform.position);
+            CHECK(row.sequence == 1);
+            CHECK(row.ground->binding.body == 55);
+            CHECK(row.ground->binding.shape == 77);
+            const CharacterSupportResolution current{row.ground->binding, support.shape, support.body};
+            VerifyPlatformPose(row, current, input.query, support);
+            VerifyPortableResume(scene, row, cut, bytes.Value(), current);
+            sources.front().body.reset();
+            RequireError(CaptureCharacterState(world, *scene.physics, cut, sources), CharacterErrors::HandleStale);
+            CHECK(world.PublishedTick().completedTick == 1);
         }
 
         TEST_CASE("Character continuation rejects foreign owners, stale publications, cancellation and open attempts atomically",

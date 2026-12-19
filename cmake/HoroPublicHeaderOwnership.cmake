@@ -999,6 +999,9 @@ horo_configure_target_header_boundary(HoroAudioVoiceRender PUBLIC_HEADERS
     Horo/Audio/AudioLocalizedVoiceTiming.h
 )
 
+horo_configure_target_header_boundary(HoroAudioSaveIntegration PUBLIC_HEADERS
+    Horo/Audio/AudioSaveAdapter.h
+)
 horo_configure_target_header_boundary(HoroAudioFrontend PUBLIC_HEADERS
     Horo/Audio/AudioFrontend.h
     Horo/Audio/AudioSaveState.h
@@ -1094,6 +1097,8 @@ horo_configure_target_header_boundary(HoroPhysics PUBLIC_HEADERS
     Horo/Physics/CharacterCapability.h
     Horo/Physics/CharacterCommandPipeline.h
     Horo/Physics/CharacterControllerContracts.h
+    Horo/Physics/CharacterState.h
+    Horo/Physics/CharacterStateProjection.h
     Horo/Physics/CharacterDiagnostics.h
     Horo/Physics/CharacterDebugSnapshot.h
     Horo/Physics/CharacterMetrics.h
@@ -1277,8 +1282,13 @@ horo_configure_target_header_boundary(HoroDestructionRuntime PUBLIC_HEADERS
     Horo/Destruction/DestructionEventStream.h
 )
 horo_configure_target_header_boundary(HoroDestructionSaveIntegration PUBLIC_HEADERS
+    Horo/Destruction/DestructionRestore.h
     Horo/Destruction/DestructionSaveCapture.h)
+horo_configure_target_header_boundary(HoroDestructionSceneIntegration PUBLIC_HEADERS
+    Horo/Destruction/DestructionCell.h)
 horo_configure_target_header_boundary(HoroDestructionApplication PUBLIC_HEADERS
+    Horo/Destruction/DestructionScenePublication.h
+    Horo/Destruction/DestructionSceneRestore.h
     Horo/Destruction/DestructionEventDispatcher.h
 )
 horo_configure_target_header_boundary(HoroDestructionReplication PUBLIC_HEADERS
@@ -1581,6 +1591,7 @@ horo_configure_target_header_boundary(HoroPrefabRuntime PUBLIC_HEADERS
 
 horo_configure_target_header_boundary(HoroPrefabOverrideModel PUBLIC_HEADERS
     Horo/Prefab/PrefabComponentOverrideTypes.h
+    Horo/Prefab/PrefabHierarchyOverrideTypes.h
     Horo/Prefab/PrefabValueOverrideTypes.h
 )
 
@@ -1592,6 +1603,7 @@ Horo/Prefab/PrefabDependencyGraph.h
     Horo/Prefab/PrefabDiagnostics.h
     Horo/Prefab/PrefabDebugSnapshot.h
     Horo/Prefab/PrefabDocument.h
+    Horo/Prefab/PrefabHierarchyOverrides.h
     Horo/Prefab/PrefabExpansionCache.h
     Horo/Prefab/PrefabSceneIdentityRemap.h
     Horo/Prefab/PrefabSourceResolver.h

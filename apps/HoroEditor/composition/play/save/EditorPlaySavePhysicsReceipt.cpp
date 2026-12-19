@@ -10,8 +10,9 @@ namespace Horo::Application::Internal {
                                                    std::shared_ptr<const std::vector<std::byte>> source,
                                                    const PlaySavePhysicsRestoreScene &restore, CancellationToken cancellation,
                                                    std::shared_ptr<PlaySavePhysicsRestoreFence> fence)
-        : target_(std::move(target)), policy_(policy), content_(std::move(content)), source_(std::move(source)), context_(restore.context),
-          scene_(restore.scene), identities_(&restore.identities), cancellation_(std::move(cancellation)), fence_(std::move(fence)) {
+        : characters_(restore.characters), target_(std::move(target)), policy_(policy), content_(std::move(content)),
+          source_(std::move(source)), context_(restore.context), scene_(restore.scene), identities_(&restore.identities),
+          cancellation_(std::move(cancellation)), fence_(std::move(fence)) {
         const auto descriptor = Physics::Detail::PhysicsStateSaveDescriptor();
         requirement_ = {descriptor.participant, descriptor.schemaVersion, descriptor.scope};
     }
@@ -44,11 +45,25 @@ namespace Horo::Application::Internal {
                                                                                   std::array{sizeof(*source_), source_->capacity()})});
         if (remaining.HasError())
             return Result<void>::Failure(remaining.ErrorValue());
-        auto decoded = target_.DecodeInput(*source_, policy_.maximumWireBytes, remaining.Value());
+        auto decoded = characters_ ? target_.DecodeJoinedInput(*source_, policy_.maximumWireBytes, remaining.Value())
+                                   : target_.DecodeInput(*source_, policy_.maximumWireBytes, remaining.Value());
         if (decoded.HasError())
             return Result<void>::Failure(decoded.ErrorValue());
         input_ = std::move(decoded).Value();
+        if (characters_)
+            if (auto bound = BindCharacterHeader(); bound.HasError())
+                return bound;
         source_.reset();
+        return Result<void>::Success();
+    }
+
+    Result<void> PlaySavePhysicsReceipt::BindCharacterHeader() {
+        auto approved = target_.CharacterProfile(scene_);
+        if (approved.HasError())
+            return Result<void>::Failure(approved.ErrorValue());
+        const auto &solver = input_->Envelope();
+        characters_->expected = Physics::Detail::CharacterSaveHeader(approved.Value(), characters_->revision, solver.world,
+                                                                     solver.compatibility, input_->Bytes());
         return Result<void>::Success();
     }
 
@@ -76,12 +91,21 @@ namespace Horo::Application::Internal {
             return Result<void>::Failure(remaining.ErrorValue());
         auto policy = policy_.state;
         policy.maximumRetainedBytes = remaining.Value();
-        auto prepared = target_.PrepareRestore(std::move(input_), *identities_, policy, content_->Fingerprint(), content_, cancellation_);
+        if (characters_ && !characters_->expected)
+            return Result<void>::Failure(MakeError(Runtime::SaveErrors::RestoreTransitionInvalid));
+        auto prepared =
+            characters_ ? target_.PrepareJoinedRestore(std::move(input_), {characters_->bytes, *characters_->expected}, *identities_,
+                                                       policy, content_->Fingerprint(), content_, cancellation_)
+                        : target_.PrepareRestore(std::move(input_), *identities_, policy, content_->Fingerprint(), content_, cancellation_);
         if (prepared.HasError())
             return Result<void>::Failure(prepared.ErrorValue());
         if (auto installed = fence_->Install(prepared.Value()); installed.HasError())
             return installed;
         state_.prepared = std::move(prepared).Value();
+        if (characters_) {
+            characters_->prepared = state_.prepared;
+            characters_->dependency = &state_;
+        }
         return Result<void>::Success();
     }
 
@@ -121,6 +145,8 @@ namespace Horo::Application::Internal {
         if (published_)
             return;
         fence_->Clear(state_.prepared);
+        if (characters_)
+            characters_->dependency = nullptr;
         state_.prepared.reset();
         input_.reset();
         source_.reset();
@@ -137,6 +163,8 @@ namespace Horo::Application::Internal {
         if (retired_)
             return Result<bool>::Success(true);
         fence_->Clear(state_.prepared);
+        if (characters_)
+            characters_->dependency = nullptr;
         state_.prepared.reset();
         input_.reset();
         content_.reset();

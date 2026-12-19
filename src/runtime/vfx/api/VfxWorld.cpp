@@ -31,17 +31,6 @@ namespace Horo::Vfx {
                    (!binding.shadowCaster || solid);
         }
 
-        /** @brief Reserves maximum recipe depth/color/shadow multiplicity at extraction admission. */
-        std::uint32_t DrawCost(const VfxEmitterPreparation &binding, std::uint32_t count) noexcept {
-            using enum Render::VfxParticlePass;
-            std::uint32_t draws = 1;
-            if (binding.blend == Opaque || binding.blend == Masked)
-                draws = 2;
-            else if (binding.blend == Translucent)
-                draws = count;
-            return draws + (binding.shadowCaster ? 1U : 0U);
-        }
-
         /** @brief Captures scene/effect/emitter generations without a pointer to live storage. */
         Render::VfxBatchId BatchId(const VfxEmitterPreparation &binding) noexcept {
             return {binding.effect.scope.Value(), binding.effect.slot, binding.effect.generation, binding.emitter.slot,
@@ -263,7 +252,7 @@ namespace Horo::Vfx {
         const auto count = static_cast<std::uint32_t>(source.positionX.size());
         if (count == 0)
             return true;
-        const auto draws = DrawCost(binding, count);
+        const auto draws = Detail::ReservedDraws(binding.blend, count, budget_.maximumBatches, binding.shadowCaster);
         if (report.admittedBatches == budget_.maximumBatches || count > budget_.maximumInstances - report.admittedInstances ||
             draws > budget_.maximumDrawCalls - report.reservedDrawCalls) {
             Omit(report, binding, count);
@@ -285,7 +274,7 @@ namespace Horo::Vfx {
                                    binding.deferredCompatible, binding.shadowCaster, first, emitted);
         ++report.admittedBatches;
         report.admittedInstances += emitted;
-        report.reservedDrawCalls += DrawCost(binding, emitted);
+        report.reservedDrawCalls += Detail::ReservedDraws(binding.blend, emitted, budget_.maximumBatches, binding.shadowCaster);
         return true;
     }
 

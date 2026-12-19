@@ -10,7 +10,65 @@ namespace Horo::Editor {
             using State = SequenceTimelineState;
             return std::isfinite(zoom) ? std::clamp(zoom, State::MinimumZoom, State::MaximumZoom) : State::MinimumZoom;
         }
+
+        /** @brief Locate an exact authored camera cut without borrowing a key past this call. */
+        void ReadCameraCut(const Cinematic::SequenceTrackSchema &track, SequenceTimelineState &state) noexcept {
+            const auto cut = std::ranges::lower_bound(track.cuts, state.playhead, {}, &Cinematic::SequenceCameraKey::frame);
+            if (cut != track.cuts.end() && cut->frame == state.playhead)
+                state.cameraObject = cut->object;
+        }
     }  // namespace
+
+    /** @copydoc SelectTimelineKey */
+    void SelectTimelineKey(const Cinematic::SequenceTrackSchema &track, SequenceTimelineState &state) noexcept {
+        if (state.selectedTrack != track.id.stableValue) {
+            state.selectedFrame = state.playhead;
+            state.selectedTrack = track.id.stableValue;
+        }
+        ReadCameraCut(track, state);
+        const auto key = std::ranges::lower_bound(track.keys, state.playhead, {}, &Cinematic::ScalarCurveKey::time);
+        if (key == track.keys.end() || static_cast<std::uint64_t>(key->time) != state.playhead)
+            return;
+        state.selectedFrame = state.playhead;
+        state.value = key->value;
+        state.incoming = key->tangentIn.valueOffset;
+        state.outgoing = key->tangentOut.valueOffset;
+        state.incomingFrames = key->tangentIn.timeOffset;
+        state.outgoingFrames = key->tangentOut.timeOffset;
+        state.interpolation = state.compact ? Cinematic::CurveInterpolation::Linear : key->interpolation;
+    }
+
+    /** @copydoc RestoreTimelineSelection */
+    void RestoreTimelineSelection(const Cinematic::SequenceAsset &asset, SequenceTimelineState &state) noexcept {
+        const auto &tracks = asset.Data().tracks;
+        const auto find = [&](std::uint64_t id) {
+            return std::ranges::find_if(tracks, [id](const auto &track) {
+                return track.id.stableValue == id;
+            });
+        };
+        if (state.soloTrack && find(state.soloTrack) == tracks.end())
+            state.soloTrack = 0;
+        if (state.mutedTrack && find(state.mutedTrack) == tracks.end())
+            state.mutedTrack = 0;
+        state.draggingKey = false;
+        state.cameraPreview = false;
+        state.cameraObject = 0;
+        const auto camera = std::ranges::find(tracks, Cinematic::SequenceTrackType::CameraCut, &Cinematic::SequenceTrackSchema::type);
+        if (camera != tracks.end())
+            ReadCameraCut(*camera, state);
+        state.selectedFrame = state.playhead;
+        state.value = 0;
+        state.incoming = 0;
+        state.outgoing = 0;
+        state.incomingFrames = 0;
+        state.outgoingFrames = 0;
+        state.interpolation = Cinematic::CurveInterpolation::Linear;
+        const auto selected = find(state.selectedTrack);
+        if (selected == tracks.end())
+            state.selectedTrack = 0;
+        else
+            SelectTimelineKey(*selected, state);
+    }
 
     /** @copydoc SequenceTimelineState::VisibleFrames */
     std::uint64_t SequenceTimelineState::VisibleFrames(const std::uint64_t duration) const noexcept {

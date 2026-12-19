@@ -23,7 +23,10 @@ namespace Horo::Editor {
         DeleteInstance,
         ReparentInstance,
         RevertOverrides,
-        ApplyOverrides
+        ApplyOverrides,
+        UnpackInstance,
+        CopyInstance,
+        PasteInstance
     };
 
     /** @brief Presentation selection level for an instance override operation. */

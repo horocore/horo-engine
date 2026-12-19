@@ -245,6 +245,52 @@ make a failed exact comparison pass. Capture takes one aggregate committed
 Scene/Physics/Character cut. Restore validates and publishes that complete candidate
 atomically; standalone or partial Character restore is forbidden.
 
+### Portable Character continuation
+
+`CaptureCharacterState` projects committed controller records at a joined
+barrier. It releases the owner locks before encoding. Portable captures work
+with replay history disabled, consume no checkpoint slots and leave queued
+input untouched. The host supplies the exact authored roster and stable Physics body
+and shape mappings. Capture validates the controller generations and the
+Physics and Character ticks. It emits only stable identities. The global
+position is the exact origin in millimeters plus the binary32 local offset.
+This preserves sub-millimeter positions without rounding the local root.
+The current algorithm changes stance immediately. Only a custom capsule
+stores dimensions. Scene-only motion can advance the movement result while
+the producer command sequence remains unchanged.
+
+`CharacterStateCodecV1` uses little-endian HCHR records. The header includes
+the paired Physics payload hash and the host's determinism fingerprint.
+Each row has a length, an ordered object/component identity and optional
+support and platform fields. SHA-256 covers the ordered length/digest table
+and the domain-separated world. The decoder requires an independently
+selected header and the entire destination roster. It rejects noncanonical
+float encodings, incomplete rows, excess bytes and unknown versions.
+The default budget is 4,096 controllers and 2 MiB. The codec also enforces
+an absolute ceiling of 65,536 controllers.
+
+A participating host registers `CharacterStateSaveDescriptor` after the
+Physics state participant. At the owner barrier, `CaptureJoined` acquires
+one native Physics snapshot, binds its digest and build fingerprint to the
+portable roster, and returns both payloads together. The host supplies its
+content profile and the stable bindings. A rejected projection releases the
+private solver slot. The adapter verifies the pinned lease, barrier
+and structural revision and copies the same payload available to Network.
+The owner supplies a private prepared world and freshly resolved support
+evidence to `CharacterStateSaveAdapter::PrepareRestore` after reconstructing
+Physics. This requires a spare capture slot in the detached solver. The
+adapter checks the committed tick and SHA-256 of the entire reconstructed
+snapshot against the paired record before calling `PreparePortableRestore`.
+An exhausted slot budget or mismatch aborts staging. A blocked
+capsule, stale support or missing descriptor rejects the candidate. A load
+preserves the teleport watermark and discards queued commands. It never
+issues a synthetic teleport or replays a movement event. The returned
+world remains prepared until the aggregate owner activates it.
+
+The Editor Play Physics-only archive path still rejects a populated Character
+owner. It cannot safely accept a Character scene until the host supplies the
+joined roster, bindings and publication transaction.
+
 Bounded full/delta history may retain canonical bytes and hashes. The resimulation
 coordinator separately owns complete ordered producer command histories and replays
 the ordinary fixed-tick pipeline. History exhaustion or missing input ends the

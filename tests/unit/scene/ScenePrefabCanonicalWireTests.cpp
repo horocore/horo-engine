@@ -251,3 +251,138 @@ TEST_CASE("Allocation-safe Scene writer preserves the original sorted map wire",
     }
     RequireSceneGolden(request.document, expected);
 }
+
+TEST_CASE("Scene hierarchy intent selects schema seven and normalizes unordered child edits", "[scene][prefab][hierarchy]") {
+    ExpansionFixture fixture;
+    auto request = fixture.Request();
+    auto &scene = request.document;
+    const SceneSourceView view{scene.objects, scene.prefabInstances};
+    const auto legacy = EncodeSceneSource(view);
+    auto &changes = scene.prefabInstances.front().hierarchyOverrides;
+    changes = {{{9}, UINT64_MAX, AddPrefabChild{{}, "Öğe", {.translation = {2, 3, 4}}}},
+               {{1}, 5, MovePrefabChild{{}, {9}}},
+               {{4}, 0, RemovePrefabChild{{}}}};
+    const auto canonical = EncodeSceneSource(view);
+    const auto decoded = DecodeSceneSource(canonical);
+    REQUIRE(decoded.HasValue());
+    std::ranges::sort(changes, {}, &PrefabHierarchyDelta::child);
+    CHECK(decoded.Value().prefabInstances == scene.prefabInstances);
+    CHECK(EncodeSceneSource(view) == canonical);
+    auto wire = OldWire::parse(canonical);
+    REQUIRE(wire["schemaVersion"] == 7);
+    auto &rows = wire["prefabInstances"][0]["hierarchyOverrides"];
+    SECTION("downgrade") {
+        wire["schemaVersion"] = 6;
+    }
+    SECTION("duplicate identity") {
+        rows[1]["child"] = 1;
+    }
+    SECTION("overflow") {
+        rows[0]["child"] = UINT64_MAX;
+    }
+    SECTION("root deletion") {
+        rows[1]["child"] = 0;
+    }
+    SECTION("invalid transform") {
+        rows[2]["transform"]["translation"] = nullptr;
+    }
+    SECTION("foreign operation") {
+        rows[0]["action"] = "replace";
+    }
+    SECTION("empty envelope") {
+        rows = OldWire::array();
+    }
+    SECTION("unknown member") {
+        rows[0]["futureField"] = true;
+    }
+    CHECK(DecodeSceneSource(wire.dump()).HasError());
+    auto reopened = decoded.Value();
+    reopened.prefabInstances.front().hierarchyOverrides.clear();
+    CHECK(EncodeSceneSource({reopened.objects, reopened.prefabInstances}) == legacy);
+}
+
+TEST_CASE("Scene child overrides survive cached expansion without contaminating a peer or source publication",
+          "[scene][prefab][hierarchy]") {
+    ExpansionFixture fixture;
+    auto request = fixture.Request();
+    auto &scene = request.document;
+    auto peer = scene.prefabInstances.front();
+    peer.instanceId = PrefabInstanceId::Create(13).Value();
+    scene.prefabInstances.push_back(peer);
+    auto &placement = scene.prefabInstances.front();
+    placement.hierarchyOverrides = {{{1}, 0, MovePrefabChild{{}, {9}}}, {{9}, 1, AddPrefabChild{{}, "Group", {}}}};
+    const SceneSourceView view{scene.objects, scene.prefabInstances};
+    PrefabExpansionCache cache;
+    auto projected = BuildScenePrefabProjection(view, request.resolver, fixture.limits, cache, {});
+    REQUIRE(projected.HasValue());
+    auto projection = std::move(projected).Value();
+    auto &entries = projection.instances;
+    REQUIRE(entries.size() == 2);
+    REQUIRE(entries[0].expanded);
+    REQUIRE(entries[1].expanded);
+    const auto members = entries[0].expanded->Objects();
+    REQUIRE(members.size() == 3);
+    CHECK(members[1].object.name == "Group");
+    CHECK(members[2].parent == members[1].key);
+    CHECK(entries[1].expanded->Objects().size() == 2);
+    const auto converted = ConvertScenePrefabProjectionToRuntime(view, {5}, {7}, projection, {request.resolver, fixture.limits});
+    REQUIRE(converted.HasValue());
+    CHECK(converted.Value().Entities().size() == 6);
+    entries[0].expanded = request.resolver.Resolve(fixture.asset, placement.instanceId, fixture.limits).Value();
+    CHECK(ConvertScenePrefabProjectionToRuntime(view, {5}, {7}, projection, {request.resolver, fixture.limits}).HasError());
+    JobSystem jobs;
+    ScenePrefabExpansionOwner owner{jobs};
+    RequireCompletedRetryAndShutdown(owner, request);
+}
+
+TEST_CASE("Scene hierarchy schema preserves child reader boundaries and falls back after full revert", "[scene][prefab][hierarchy]") {
+    ExpansionFixture fixture;
+    auto request = fixture.Request();
+    auto &scene = request.document;
+    scene.childScenes.push_back({{27}, Assets::AssetId::Parse("00112233-4455-6677-8899-aabbccddeeff").Value()});
+    const SceneSourceView view{scene.objects, scene.prefabInstances, scene.childScenes};
+    const auto legacy = EncodeSceneSource(view);
+    REQUIRE(OldWire::parse(legacy)["schemaVersion"] == 6);
+    auto &changes = scene.prefabInstances.front().hierarchyOverrides;
+    changes.push_back({{1}, 0, RemovePrefabChild{{}}});
+    const auto bytes = EncodeSceneSource(view);
+    REQUIRE(OldWire::parse(bytes)["schemaVersion"] == 7);
+    REQUIRE(DecodeSceneSource(bytes).HasError());
+    const auto loaded = DecodeSceneSourceWithChildReferences(bytes);
+    REQUIRE(loaded.HasValue());
+    CHECK(loaded.Value().childScenes == scene.childScenes);
+    CHECK(loaded.Value().prefabInstances == scene.prefabInstances);
+    changes.clear();
+    CHECK(EncodeSceneSource(view) == legacy);
+}
+
+TEST_CASE("Missing prefab child keeps authored intent and blocks publication until a compatible source returns",
+          "[scene][prefab][hierarchy]") {
+    ExpansionFixture fixture;
+    auto request = fixture.Request();
+    auto &scene = request.document;
+    auto &edits = scene.prefabInstances.front().hierarchyOverrides;
+    edits.push_back({{1}, 0, RemovePrefabChild{{}}});
+    const SceneSourceView view{scene.objects, scene.prefabInstances};
+    const auto bytes = EncodeSceneSource(view);
+    auto replacement =
+        fixture.Source({.projectVersion = fixture.version, .assetId = fixture.asset, .objects = {{.localId = {0}, .name = "Root"}}});
+    const auto resolver = BuildPrefabSourceResolverSnapshot(fixture.registry.Snapshot(), {replacement}, fixture.limits);
+    REQUIRE(resolver.HasValue());
+    const auto broken = BuildScenePrefabProjection(view, resolver.Value(), fixture.limits);
+    REQUIRE(broken.HasValue());
+    const auto &entry = broken.Value().instances.front();
+    REQUIRE(entry.failure);
+    CHECK(entry.failure->code.Value() == PrefabErrors::OverrideOrphan.code.Value());
+    CHECK(entry.authored.hierarchyOverrides == edits);
+    CHECK_FALSE(entry.expanded);
+    CHECK(ConvertSceneSourceToRuntime(view, {5}, {7}, resolver.Value(), fixture.limits).HasError());
+    const auto saved = EncodeSceneSource({scene.objects, std::span{&entry.authored, 1}});
+    REQUIRE(saved == bytes);
+    const auto reopened = DecodeSceneSource(saved);
+    REQUIRE(reopened.HasValue());
+    const auto recovered = ConvertSceneSourceToRuntime({reopened.Value().objects, reopened.Value().prefabInstances}, {5}, {7},
+                                                       request.resolver, fixture.limits);
+    REQUIRE(recovered.HasValue());
+    CHECK(recovered.Value().Entities().size() == 2);
+}

@@ -32,6 +32,10 @@ namespace Horo::SceneSource::Detail {
     inline constexpr std::uint32_t kAnimationSceneSchemaVersion = 4;
     inline constexpr std::uint32_t kUiCanvasSceneSchemaVersion = 5;
     inline constexpr std::uint32_t kChildSceneSchemaVersion = 6;
+    inline constexpr std::uint32_t kHierarchySceneSchemaVersion = 7;
+
+    [[nodiscard]] WireJson HierarchyJson(const std::vector<Prefab::PrefabHierarchyDelta> &edits);
+    [[nodiscard]] Result<std::vector<Prefab::PrefabHierarchyDelta>> ParseHierarchy(const Json &input);
     inline constexpr std::string_view kActivatedSceneMode = "activated";
     inline constexpr std::size_t kMaximumSceneObjects = 100'000;
 

@@ -71,6 +71,7 @@ target_sources(HoroPhysicsSceneIntegration PRIVATE
     physics/scene/publication/CharacterScenePhysicsState.cpp
     physics/scene_state/PhysicsSceneStateCapture.cpp
     physics/scene_state/PhysicsSceneStateInstall.cpp
+    physics/scene_state/PhysicsSceneCharacterRestore.cpp
     physics/scene_state/projection/PhysicsSceneStateProjection.cpp
     physics/scene_state/projection/PhysicsSceneStateProjectionKeys.cpp
     physics/scene_state/projection/PhysicsSceneStateProjectionOwners.cpp
@@ -78,6 +79,7 @@ target_sources(HoroPhysicsSceneIntegration PRIVATE
     physics/scene_state/PhysicsSceneStateRestore.cpp
     physics/scene_state/PhysicsSceneStateTarget.cpp
     physics/state/snapshot/PhysicsStateSaveContract.cpp
+    physics/state/snapshot/CharacterStateSaveContract.cpp
 )
 target_link_libraries(HoroPhysicsSceneIntegration PRIVATE HoroEngine::Runtime HoroEngine::SaveApi)
 target_sources(HoroRuntime PRIVATE runtime/save/RuntimeSaveSessionPreparation.cpp)
@@ -160,6 +162,7 @@ include("${PROJECT_SOURCE_DIR}/cmake/physics/HoroPhysicsStateImages.cmake")
 
 # Application Save adapters receive only the declared non-installed Physics seams.
 foreach(_horo_state_header IN ITEMS
+        state/snapshot/CharacterStateSaveContract.h
         state/snapshot/PhysicsStateSaveContract.h
         scene_state/PhysicsSceneStateStorage.h
         state/envelope/PhysicsStateHashInternal.h)

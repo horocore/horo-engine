@@ -105,24 +105,40 @@ The reverse-seek regression checks both ramps against the output PCM at
 
 ## Qualification and remaining coverage
 
-On Linux x86-64, run `tests/cmake/RunM3Qualification.cmake` from the configured
-build directory. The controller tests exercise real viewport and inspector
+From a configured Linux x86-64 desktop test build, run
+`cmake -P <source>/tests/cmake/RunCrossModuleQualification.cmake`.
+CTest writes `cross-module-results.xml` in the build directory.
+
+The controller tests exercise real viewport and inspector
 commands, dirty projections and file replacement. Camera integration tests
 edit and mount an archive in memory and compare seeks with editor preview.
 The separate `HoroSequenceReplay` test starts an author process that creates
-the asset, records a transform channel and light intensity, samples five
-frames, saves the source and cooks `assets.horo`. After the author exits,
+the asset, records a transform channel and light intensity, previews the
+take, saves the source and cooks `assets.horo`. After the author exits,
 a runtime-only executable reads the package from a separate working
 directory. It resolves a 48 fps parent and its recorded 24 fps child.
 The loader must fail when the byte budget is one byte short and succeed
-at the exact combined envelope size. The harness compares both transcripts and the expected pose
-at every frame, including reverse seeks. This covers the headless target.
+at the exact combined envelope size.
 
-The test runs independently of the GUI build option. On Linux x86-64
-with GCC 14 Release, both GUI-enabled and GUI-disabled builds returned
-the same (frame, translation X, intensity) samples: (0, 0, 3), (5, 5, 3),
-(10, 10, 3), (3, 3, 3), (0, 0, 3). It is also included in the Windows
-CI build and test selection. Run `ctest -R '^HoroSequenceReplay$' -V`
+Both processes now report 47 samples. The test visits all 21 parent
+frames forward and backward, then seeks to parent frames 0, 10, 20, 6
+and 0. Each row gives the parent frame, child frame, translation X and
+intensity. The child frame and translation must equal the parent frame
+divided by two and rounded down. Intensity must remain 3. This checks
+both odd-frame holds and exact endpoints. The runtime samples the
+mounted graph while the preview uses the recorded source directly.
+Linux x86-64 GCC 14 Release builds with the GUI enabled and disabled
+each matched all 47 samples on the headless target.
+
+The original five-sample test ran on Linux x86-64 with GCC 14 Release
+in both GUI-enabled and GUI-disabled builds. Its child frame, translation
+X and intensity were (0, 0, 3), (5, 5, 3), (10, 10, 3), (3, 3, 3) and
+(0, 0, 3). The Windows x64 Debug run on `a76bfc9d5`
+captured the same five samples for each process in
+[the Windows CTest artifact](https://github.com/horocore/horo-engine/actions/runs/50299790581/artifacts/17242319352)
+under `build/ci/ctest.xml`, case `HoroSequenceReplay`. The two executables
+used the headless target. This run predates the expanded composite
+event and camera tests. Run `ctest -R '^HoroSequenceReplay$' -V`
 to capture the host platform and both transcripts.
 
 - Editor preview (#1736) applies light intensity tracks as one set keyed by
@@ -134,3 +150,20 @@ to capture the host platform and both transcripts.
   in-memory undo history is session-local.
 - Platform qualification (#1740) still needs packaged application runs on
   other supported desktop platforms and their native renderer backends.
+
+### Composite track and keyboard regressions
+
+On Linux x86-64, run `HoroCinematicRuntimeTests "[composite]"` to replay
+the event and nested media fixture. The 24 fps parent spans frames 0 to
+10. Every position is evaluated twice from each end in a non-monotonic
+order. Audio and animation must both resolve to twice the parent frame.
+The event handler must remain silent before commit, then report exactly
+the keys crossed in traversal order, including a key at the destination.
+The Linux run passed 916 assertions. Device audio continuity is tested
+separately by `HoroAudioEditorPreviewTests "[cinematic]"`.
+
+In the editor timeline, Enter or Space selects the focused lane at the
+current frame. Tab reaches the value and interpolation controls and the
+set, move and delete actions. The keyboard regression exercises these
+requests without moving the playhead or starting a pointer drag.
+English and Turkish layout tests exercise 100%, 150% and 200% UI scale.

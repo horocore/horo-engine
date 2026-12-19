@@ -120,10 +120,47 @@ namespace Horo::Runtime {
             return Result<void>::Success();
         }
 
+        /** @brief Reject unauthorized or incompatible world operations before dispatching detached work. */
+        Result<void> ValidateCheckpoint(const NetworkSaveCheckpoint &checkpoint, SaveOperationKind kind) {
+            using enum NetworkSaveAuthority;
+            if (checkpoint.authority != ServerLive && checkpoint.authority != ServerQuiesced)
+                return Failure(SaveErrors::PolicyCapabilityUnsupported);
+            if (!checkpoint.session || !checkpoint.checkpoint)
+                return Failure(SaveErrors::GenerationStale);
+            if (!checkpoint.protocol || checkpoint.protocol != checkpoint.checkpointProtocol)
+                return Failure(SaveErrors::CommandIncompatible);
+            if (kind == SaveOperationKind::Load && checkpoint.authority != ServerQuiesced)
+                return Failure(SaveErrors::LifecycleUnavailable);
+            return Result<void>::Success();
+        }
+
+        /** @brief Recheck authority at the final fallible boundary and transfer the peer baseline after all roots. */
+        class NetworkPublication final : public IStagedRestoreAggregatePublication {
+        public:
+            NetworkPublication(IRuntimeNetworkSaveHost &host, OperationId operation, NetworkSaveCheckpoint checkpoint) noexcept
+                : host_(host), operation_(operation), checkpoint_(checkpoint) {}
+
+            Result<void> ValidateAndArm() override {
+                if (host_.Observe(operation_) != checkpoint_)
+                    return Failure(SaveErrors::RestoreActivationStale);
+                return Result<void>::Success();
+            }
+
+            void PublishPrepared() noexcept override {
+                host_.PublishResynchronization(operation_);
+            }
+
+        private:
+            IRuntimeNetworkSaveHost &host_;
+            OperationId operation_;
+            NetworkSaveCheckpoint checkpoint_;
+        };
+
         /** @brief The safe-point coordinator invokes only this synchronous owner-local executor. */
         class Executor final : public ISaveSafePointExecutor {
         public:
-            explicit Executor(Work &work) : work_(work) {}
+            explicit Executor(Work &work, IRuntimeNetworkSaveHost *network = nullptr, NetworkSaveCheckpoint checkpoint = {})
+                : work_(work), network_(network), checkpoint_(checkpoint) {}
 
             Result<void> Capture(OperationId, SaveRuntimeGeneration) override {
                 return Result<void>::Success();
@@ -145,20 +182,32 @@ namespace Horo::Runtime {
                 if (created.HasError())
                     return Result<void>::Failure(std::move(created).ErrorValue());
                 auto transaction = std::move(created).Value();
-                if (staging->references) {
-                    auto bound = transaction.SetReferenceResolver(std::move(staging->references));
+                if (auto prepared = PrepareRestore(transaction, std::move(staging->references)); prepared.HasError())
+                    return prepared;
+                const StagedRestoreActivationEvidence evidence{generation.registry, generation.runtime, generation.scene};
+                if (!network_)
+                    return transaction.Activate(evidence);
+                NetworkPublication publication(*network_, work_.context.operation, checkpoint_);
+                return transaction.Activate(evidence, publication);
+            }
+
+        private:
+            /** @brief Prepare detached state without allowing publication before the final authority check. */
+            static Result<void> PrepareRestore(StagedRestoreTransaction &transaction,
+                                               std::unique_ptr<IStagedRestoreReferenceResolver> references) {
+                if (references) {
+                    auto bound = transaction.SetReferenceResolver(std::move(references));
                     if (bound.HasError()) {
                         transaction.Rollback(bound.ErrorValue());
                         return bound;
                     }
                 }
-                if (auto prepared = transaction.Prepare(); prepared.HasError())
-                    return prepared;
-                return transaction.Activate({generation.registry, generation.runtime, generation.scene});
+                return transaction.Prepare();
             }
 
-        private:
             Work &work_;
+            IRuntimeNetworkSaveHost *network_;
+            NetworkSaveCheckpoint checkpoint_;
         };
 
         bool JobPending(JobState state) noexcept {
@@ -184,8 +233,9 @@ namespace Horo::Runtime {
         }
 
         /** @brief Activate staged restore through the same safe-point owner and forward its terminal error. */
-        Result<void> CommitRestore(Work &work, SaveSafePointCoordinator &safePoints, SaveRuntimeGeneration generation) {
-            Executor executor(work);
+        Result<void> CommitRestore(Work &work, SaveSafePointCoordinator &safePoints, SaveRuntimeGeneration generation,
+                                   IRuntimeNetworkSaveHost *network, NetworkSaveCheckpoint checkpoint) {
+            Executor executor(work, network, checkpoint);
             if (auto drained = safePoints.CommitAtSafePoint(RuntimePhase::CommitDeferredLifecycleChanges, generation, 1, executor);
                 drained.HasError())
                 return Result<void>::Failure(std::move(drained).ErrorValue());
@@ -242,6 +292,21 @@ namespace Horo::Runtime {
         }
     }
 
+    /** @copydoc RuntimeSaveSession::CreateSharedWorld */
+    Result<std::unique_ptr<RuntimeSaveSession>> RuntimeSaveSession::CreateSharedWorld(std::shared_ptr<IRuntimeNetworkSaveHost> network,
+                                                                                      JobSystem &jobs, SaveCaptureBarrier &barrier,
+                                                                                      SaveParticipantRegistrySnapshot participants,
+                                                                                      SaveRuntimeGeneration generation,
+                                                                                      RuntimeSaveCaptureLimits limits,
+                                                                                      JobResource workerLane) {
+        if (!network)
+            return Result<std::unique_ptr<RuntimeSaveSession>>::Failure(MakeError(SaveErrors::CompositionUnsupported));
+        auto session = Create(jobs, barrier, std::move(participants), generation, limits, workerLane);
+        if (session.HasValue())
+            session.Value()->network_ = std::move(network);
+        return session;
+    }
+
     /** @copydoc RuntimeSaveSession::~RuntimeSaveSession */
     RuntimeSaveSession::~RuntimeSaveSession() {
         (void)Retire();
@@ -268,6 +333,11 @@ namespace Horo::Runtime {
         auto producer = CreateSaveOperation(operation);
         if (producer.HasError())
             return Return::Failure(std::move(producer).ErrorValue());
+        if (network_) {
+            checkpoint_ = network_->Observe(operation.operation);
+            if (auto valid = ValidateCheckpoint(checkpoint_, operation.kind); valid.HasError())
+                return Return::Failure(std::move(valid).ErrorValue());
+        }
         auto work = std::make_shared<Work>(std::move(producer).Value(), std::move(cancellation));
         work->participants = participants_;
         work->context = {operation.operation, generation_.registry, generation_.runtime, generation_.scene, limits_.maximumParticipants};
@@ -347,6 +417,9 @@ namespace Horo::Runtime {
         const MutationScope mutation(mutating_);
         if (operation.kind != SaveOperationKind::Load || !source)
             return Return::Failure(MakeError(SaveErrors::OperationInvalid));
+        // An external handoff would bypass this session's final replication fence.
+        if (network_ && handoff)
+            return Return::Failure(MakeError(SaveErrors::CompositionUnsupported));
         if (presentation.surface > SaveLoadSurface::LoadingScreen || presentation.audio > SaveLoadAudio::PauseGameplay ||
             presentation.failure > SaveLoadFailurePolicy::RecoveryFlow)
             return Return::Failure(MakeError(SaveErrors::PolicyInvalid));
@@ -455,6 +528,10 @@ namespace Horo::Runtime {
             return Result<void>::Success();
         if (auto requested = RequestCaptureBarrier(work); requested.HasError())
             return requested;
+        if (network_ && network_->Observe(work.handle.Id()) != checkpoint_) {
+            ReleaseBarrier();
+            return Fail(work, MakeError(SaveErrors::GenerationStale));
+        }
         (void)work.producer.PublishProgress(SaveOperationStage::CapturingSnapshot, {});
         auto outcome =
             barrier_.CaptureAtSafePoint(RuntimePhase::CommitDeferredLifecycleChanges, generation_, provenance, participants_, limits_);
@@ -497,7 +574,7 @@ namespace Horo::Runtime {
         if (auto completed = PublishCompletion(work, *safePoints_, generation_, *job); completed.HasError())
             return completed;
         if (!work.writer)
-            return CommitRestore(work, *safePoints_, generation_);
+            return CommitRestore(work, *safePoints_, generation_, network_.get(), checkpoint_);
         return Result<void>::Success();
     }
 

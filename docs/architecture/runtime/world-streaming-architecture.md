@@ -1445,6 +1445,25 @@ state quiescence never substitutes for ownership authority. Invalid, unsupported
 stale, over-capacity, illegal-transition, cancelling and closed inputs return typed
 results without modifying the current record.
 
+### Portable layer and instance identity
+
+Save and Network use the same `WorldLayerIdentity`. The product allocates a stable
+instance ID within each partition and layer and preserves it across remounts. The
+authoring revision identifies the expected content. Epochs, control owners and
+local state revisions stay with the mounted world.
+
+At a safe point, pin the current records and pass them to
+`ProjectWorldLayerIdentities` in layer and instance order. A layer must have one
+consistent publication and content revision. Validation completes before the
+first output write. Editor layers, duplicate keys, stale fences and insufficient
+capacity reject the batch. The caller owns both spans.
+
+On receipt, the host selects the current instance from its registry.
+`ResolveWorldLayerIdentity` checks the complete portable key against that
+instance and returns only its fresh local fence. The receiving system still
+checks session authority, replication ordering and the layer owner's transition
+policy. Neither operation admits work during cancellation or after shutdown.
+
 ### Persistent, non-spatial and dynamic ownership policy
 
 `WorldObjectOwnershipDescriptor` is the inert WST-001.7 policy fact that separates
@@ -2116,6 +2135,18 @@ boundary. The authority supplies the complete required Scene/provider participan
 set and transfers exactly one prepared, generation-fenced receipt for each entry.
 Preparation validates identities, immutable service revisions, exact operation
 fences, uniqueness and a mandatory receipt ceiling before any live state changes.
+
+For a mounted composition, `StreamingCellDirectionOwner::PrepareActivation`
+checks the exact scheduler instance, owner, partition epoch and composition
+revision while the operation retains its reservation. The Scene participates
+in every publication. The host supplies the required Render, Physics,
+Navigation, Terrain, Foliage, Audio and Gameplay services as feature adapters
+for the cell. Planner and asset-provider bindings cannot publish Scene state.
+Each publisher must also have a retirement participant at the same service
+revision. Additional retirement-only readers retain dependency order.
+After a frame deferral, commit checks the receipt identities and operation
+fences again before charging the frame or publishing anything.
+
 The move-only transaction owns every receipt until it publishes all of them in
 canonical participant order at `CommitDeferredLifecycleChanges`, or rolls all of
 them back in reverse order. Publication is a bounded no-fail transfer; it performs

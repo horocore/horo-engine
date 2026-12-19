@@ -136,7 +136,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroPhysicsSceneIntegrationPublicHeaderConsumer",
     "HoroPrefabCookHostPublicHeaderConsumer",
     "HoroWorldStreamingTests", "HoroWorldStreamingPublicHeaderConsumer", "HoroStreamingSourcePlannerBenchmark",
-    "HoroDestructionSaveTests", "HoroDestructionSavePublicConsumer",
+    "HoroDestructionCellTests", "HoroDestructionSaveTests", "HoroDestructionSavePublicConsumer",
     "HoroDestructionSaveIntegrationPublicHeaderConsumer", "HoroDestructionApiPublicHeaderConsumer",
     "HoroDestructionReplicationTests", "HoroDestructionReplicationPublicHeaderConsumer",
     "HoroRuntimeSceneCellPayloadTests", "HoroSceneCellPayloadPublicHeaderConsumer",
@@ -242,6 +242,7 @@ WINDOWS_NON_AUDIO_TARGETS = frozenset({
     "HoroCliPackageAdaptersPublicHeaderConsumer", "HoroMcpPackageAdaptersPublicHeaderConsumer",
     "HoroEditorPackageAdaptersPublicHeaderConsumer",
     "HoroMcpSessionPublicHeaderConsumer", "HoroRuntimeSaveIdentityTests", "HoroRuntimeSaveRootResolverTests",
+    "HoroRuntimeSaveTelemetryTests",
     "HoroRuntimeSaveStorageQualificationTests", "HoroSaveStorageUserStateQualificationTests",
     "HoroRuntimeSaveFilesystemLockTests", "HoroRuntimeSaveSlotCommitTransactionTests",
     "HoroRuntimeSaveSlotLifecycleTests", "HoroSaveSlotLifecyclePublicHeaderConsumer",
@@ -1322,6 +1323,7 @@ def test_audio_keeps_both_modes_and_all_platforms() -> None:
         "HoroAudioRealtimeSafetyHarnessTests", "HoroAudioWatchdogTests", "HoroAudioNullTests",
         "HoroAudioDspTests", "HoroCoreAudioDspTests", "HoroAudioCommandTests", "HoroAudioMixerTests",
         "HoroAudioEditorPreviewTests", "HoroAudioComponentPreviewHostTests", "HoroAudioFrontendPublicHeaderConsumer",
+        "HoroAudioSaveIntegrationPublicHeaderConsumer",
     }
     assert preset("configurePresets", "ci-native-debug")["cacheVariables"]["CMAKE_BUILD_TYPE"] == "Debug"
     assert preset("configurePresets", "ci-audio-release")["cacheVariables"]["CMAKE_BUILD_TYPE"] == "Release"
@@ -1337,11 +1339,19 @@ def test_audio_keeps_both_modes_and_all_platforms() -> None:
         assert preset("testPresets", name)["filter"]["exclude"]["label"] == "gui|tooling"
 
 
+def test_shader_timeout_accounts_for_signed_linux_xr_lifecycle() -> None:
+    native_job = workflow_job("shaders")
+    for job in (native_job, workflow_job("shaders-main")):
+        assert "timeout-minutes: ${{ matrix.timeout }}" in job
+    linux, windows = native_job.split("os: ubuntu-26.04", 1)[1].split("os: windows-2022", 1)
+    assert "timeout: 150" in linux
+    assert "timeout: 90" in windows
+    assert 'if(target STREQUAL "HoroRenderVulkanTests" AND TARGET HoroScriptedOpenXRLoader)\n' \
+        '        list(APPEND ARG_PROPERTIES TIMEOUT 240)' in SUITES
+
+
 def test_shader_job_keeps_vulkan_native_commands_in_the_same_build() -> None:
     native_job = workflow_job("shaders")
-    assert "os: ubuntu-26.04" in native_job
-    assert "os: windows-2022" in native_job
-    assert "timeout-minutes: 90" in native_job
     assert "-DHORO_BUILD_RENDER_VULKAN=ON" in native_job
     assert "-DHORO_BUILD_EDITOR_GUI=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}" in native_job
     assert "-DHORO_ENABLE_GPU_SMOKE_TESTS=ON" in native_job
@@ -1776,3 +1786,44 @@ def test_metal_routing_has_one_runner_setting_and_preserves_fork_and_producer_gu
     assert "vars.HORO_MACOS_METAL_RUNNER || 'macos-latest'" in routing
     assert "Report native Metal device" not in hardware
     assert "metal_test_bundle.py consume" in hardware
+
+
+def test_macos_sdk_runs_each_script_module_host_and_archives_its_results() -> None:
+    job = workflow_job("reference-sdk-macos-x64")
+    script = workflow_bash_script(workflow_step(job, "Validate script module adapters and host lifecycle"))
+    local = (ROOT / "tests/cmake/RunCrossModuleQualification.cmake").read_text(encoding="utf-8")
+    for suite in ("HoroScriptModuleRuntimeAdapterTests", "HoroModuleScriptHeadlessTests",
+                  "HoroModuleScriptProductHostTests", "HoroModuleScriptCliTests"):
+        assert suite in script and suite in local
+    assert '--target "${suites[@]}"' in script
+    assert 'for suite in "${suites[@]}"' in script
+    assert '--no-tests=error' in script and '-R "^${suite}::"' in script
+    assert '--output-junit "script-module-${suite}.xml"' in script
+    upload = workflow_step(job, "Preserve SDK qualification results")
+    assert "build/ci/reference-sdk-ctest.xml" in upload
+    assert "build/ci/script-module-*.xml" in upload
+
+
+def test_reference_sdk_qualifies_generated_projects_on_desktop_hosts() -> None:
+    job = workflow_job("reference-sdk-macos-x64")
+    macos = workflow_step(job, "Validate reference packages and native lifecycle")
+    registry = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
+    windows = re.search(r"set_property\(TEST HoroExtensionSdkExternalConsumerTest ([^)]+)\)", registry)
+    assert windows and "APPEND PROPERTY LABELS ci-windows" in windows[1]
+    local = (ROOT / "tests/cmake/RunCrossModuleQualification.cmake").read_text(encoding="utf-8")
+    for suite in ("HoroExtensionScaffoldsTest", "HoroExtensionAuthorCiTest"):
+        assert suite in macos and suite in windows[1] and suite in local
+    target = re.search(r"add_custom_target\(HoroReferenceExtensionQualification DEPENDS ([^)]+)\)", registry)
+    assert target and "HoroPackagedExtensionActivation" in target[1] and "HoroExtensionAuthorCiStage" in target[1]
+
+
+def test_reference_sdk_uses_the_author_junit_interpreter() -> None:
+    job = workflow_job("reference-sdk-macos-x64")
+    setup = workflow_step(job, "Setup SDK author Python")
+    install = workflow_step(job, "Install SDK author dependency")
+    configure = workflow_step(job, "Configure reference SDK host")
+    assert job.index(setup) < job.index(install) < job.index(configure)
+    assert "actions/setup-python@" in setup
+    assert "python -m pip install" in install and "defusedxml==0.7.1" in install
+    assert 'HORO_QUALIFICATION_PYTHON=$(command -v python)' in install
+    assert '-DPython3_EXECUTABLE="$HORO_QUALIFICATION_PYTHON"' in configure

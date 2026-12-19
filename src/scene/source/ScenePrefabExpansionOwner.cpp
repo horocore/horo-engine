@@ -101,6 +101,14 @@ namespace Horo::SceneSource {
                     return false;
             }
             for (const auto &placement : document.prefabInstances) {
+                if (placement.hierarchyOverrides.size() > 2 * Prefab::PrefabHardLimits::SourceObjectCount ||
+                    !budget.Add(placement.hierarchyOverrides.size(), sizeof(Prefab::PrefabHierarchyDelta)))
+                    return false;
+                for (const auto &change : placement.hierarchyOverrides) {
+                    if (const auto *add = std::get_if<Prefab::AddPrefabChild>(&change.action);
+                        add && (add->name.size() > Prefab::PrefabHardLimits::ObjectNameBytes || !budget.Add(add->name.size(), 6)))
+                        return false;
+                }
                 if (!placement.valueOverrides)
                     continue;
                 auto bytes =

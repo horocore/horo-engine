@@ -111,6 +111,11 @@ namespace Horo::Editor::Ui {
      */
     [[nodiscard]] bool Button(const ButtonProps &props);
 
+    /** @brief Fit a localized secondary action inside the current column without shrinking the font.
+     * @param label Visible text. @param id Stable identifier independent of wrapping and locale.
+     * @param fonts Active theme fonts. @return True when the button was activated. */
+    [[nodiscard]] bool WrappedAction(const std::string &label, std::string_view id, const Theme::Fonts &fonts);
+
     // ── Card / surface primitives ────────────────────────────────────────
 
     /** @brief RAII child surface matching the shared card visual contract. */

@@ -2116,7 +2116,22 @@ to `RestoreAdaptiveMusic`. The host pins newly resolved assets, applies presets 
 mixer path, positions the new music generation and supplies exact acknowledgements for the current
 output. `SubmitAmbience` checks the ready voice and active device, then issues one ordinary
 `AudioFrontend::Transport` start per emitter. The host drains its normal receipts and reconciles failures.
-A new load uses a fresh session. The participant defines no archive byte layout or save-service registration.
+A new load uses a fresh session.
+
+Hosts link `HoroEngine::AudioSaveIntegration` and register the descriptor and adapter returned by
+`BindAudioSaveCapture`. The control thread samples its own epoch, scene incarnation and revision
+at the world barrier. A mismatch fails capture before publication. One copied record of at most
+4096 bytes stores version 1, music and dialogue presence flags, their optional fields, then the
+counted ambience and mixer entries in application order using the Runtime canonical codec.
+Authored streams restart through the ambience or music policy. Playlist cursors, uncommitted
+transitions, fades and other transient voices reset. Device buffers and unused slots are excluded.
+
+Keep the result of `DecodeAudioSaveRecord` as logical state even when output is deferred.
+After entities and content are ready, call `PrepareAudioPlayback` against a pinned content
+generation. Strict policy rejects unavailable content. Skip policy omits unavailable entries
+from this playback attempt and reports their count. Neither policy changes the decoded state.
+Pass the resulting playback state to a fresh `AudioRestoreSession`. Exact music positioning
+remains required unless the saved policy allows a segment restart.
 
 `AudioMusicStemGroup` uses one timeline and up to 16 distinct seekable stereo
 streams at its sample rate. Equal-length half-open loop regions may start at

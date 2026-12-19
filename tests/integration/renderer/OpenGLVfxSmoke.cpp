@@ -11,6 +11,7 @@
 #include "RenderFrontendResourceAccess.h"
 
 #include <algorithm>
+#include <catch2/generators/catch_generators.hpp>
 #include <cmath>
 #include <glad/gl.h>
 #include <iostream>
@@ -100,6 +101,20 @@ namespace Horo::Render::OpenGLMaterialSmoke {
         /** @brief Moves along the actual eye ray so foreground/background layers cover the same reference pixel. */
         Math::Vec3 AlongRay(const Math::Vec3 point, const float distance) {
             return Eye + (point - Eye) * distance;
+        }
+
+        struct DepthCase {
+            Horo::Vfx::ParticleCookTier tier;
+            bool capture;
+            float expectedOpacity;
+        };
+
+        /** @brief Flat captured plane through the red surface. Place the front blue billboard halfway across its fade range. */
+        float FadeRange(const VfxDrawView &view) {
+            const auto background = Math::TransformPoint(view.viewProjection, Left).z;
+            const auto foreground = Math::TransformPoint(view.viewProjection, AlongRay(Left, 0.7F)).z;
+            REQUIRE(background > foreground);
+            return 2.0F * (background - foreground);
         }
 
         /** @brief Owns canonical simulation, material and mesh resources; all construction is outside measured frame work. */
@@ -195,7 +210,7 @@ namespace Horo::Render::OpenGLMaterialSmoke {
                     PopulateEmitter(emitters[index], index, positions[index], colors[index]);
             }
 
-            explicit Scene(RenderFrontend &frontend) {
+            Scene(RenderFrontend &frontend, Horo::Vfx::ParticleCookTier tier) {
                 REQUIRE(frontend.PrepareVfxScheduling({64, 1, 1'000'000, 16}).HasValue());
                 billboard = Mesh(frontend, 0);
                 mesh = Mesh(frontend, AuthoredZ);
@@ -208,8 +223,9 @@ namespace Horo::Render::OpenGLMaterialSmoke {
                                 << (scoped.HasError() ? scoped.ErrorValue().message : "success"));
                 REQUIRE(scoped.HasValue());
                 const auto scope = scoped.Value();
-                const auto emitters = Emitters(scope);
-                auto preparedWorld = Horo::Vfx::VfxWorld::Prepare(scope, emitters, {16, 64, 128, 2, 1'000'000});
+                auto emitters = Emitters(scope);
+                emitters[2].softDepthRange = FadeRange(view);
+                auto preparedWorld = Horo::Vfx::VfxWorld::Prepare(scope, emitters, {16, 64, 128, 2, 1'000'000, tier});
                 INFO("preparedWorld: " << (preparedWorld.HasError() ? preparedWorld.ErrorValue().domain.Value() : "") << '/'
                                        << (preparedWorld.HasError() ? preparedWorld.ErrorValue().code.Value() : "") << ": "
                                        << (preparedWorld.HasError() ? preparedWorld.ErrorValue().message : "success"));
@@ -418,7 +434,7 @@ namespace Horo::Render::OpenGLMaterialSmoke {
         }
 
         /** @brief Executes and reads the same real scene while the caller retains graph, material and completion leases. */
-        void ExecutePixels(RenderFrontend &frontend, const Scene &scene, const Recipe &recipe,
+        void ExecutePixels(RenderFrontend &frontend, const Scene &scene, const Recipe &recipe, float opacity,
                            const CompiledRenderGraphExecution &execution, const std::vector<RenderGraphPassWorkload> &workloads) {
             {
                 auto begun = frontend.BeginFrame({1, {64, 32}});
@@ -438,7 +454,7 @@ namespace Horo::Render::OpenGLMaterialSmoke {
                 GLint previous{};
                 glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous);
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(target.Value()));
-                constexpr float alpha = 128.0F / 255;
+                const float alpha = opacity * (128.0F / 255);
                 Pixel(scene, Left, {0, 0, 1}, {1 - alpha, 64.0F / 255, alpha, 1});
                 Pixel(scene, {-0.6F, -1.1F, -3}, {0, 0, 1}, {1, 1, 0, 1});
                 Pixel(scene, Right + Math::Vec3{0, 0, AuthoredZ}, {0, 0, 1}, {0, 128.0F / 255, 0, 1}, true);
@@ -486,7 +502,17 @@ namespace Horo::Render::OpenGLMaterialSmoke {
             std::cout << "Actual VFX GL version=" << reinterpret_cast<const char *>(glGetString(GL_VERSION))
                       << " uniform-block-limit=" << limit << " required=10240\n";
             REQUIRE(limit >= 10240);
-            Scene scene{frontend};
+            using enum Horo::Vfx::ParticleCookTier;
+            const auto scenario = GENERATE((DepthCase{Standard, false, 1.0F}), (DepthCase{Compact, true, 1.0F}),
+                                           (DepthCase{Standard, true, 0.5F}), (DepthCase{Large, true, 0.5F}));
+            CAPTURE(scenario.tier, scenario.capture);
+            Scene scene{frontend, scenario.tier};
+            const std::array depth{Math::TransformPoint(scene.view.viewProjection, Left).z};
+            if (scenario.capture) {
+                scene.view.sceneDepth = depth;
+                scene.view.depthWidth = 1;
+                scene.view.depthHeight = 1;
+            }
             const CompleteOnExit complete;
             auto recipe = Schedule(frontend, scene, 1, true);
             REQUIRE(recipe.bindings.size() == 5);
@@ -496,7 +522,7 @@ namespace Horo::Render::OpenGLMaterialSmoke {
             VerifyDrawCounts(recipe);
             auto execution = Compile(recipe);
             auto workloads = Workloads(recipe, execution);
-            ExecutePixels(frontend, scene, recipe, execution, workloads);
+            ExecutePixels(frontend, scene, recipe, scenario.expectedOpacity, execution, workloads);
             VerifyPublicationReuse(frontend, scene, recipe, workloads);
         }
     }  // namespace

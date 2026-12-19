@@ -1398,6 +1398,15 @@ keeps the old workspace intact. Scheduling never grows this storage or changes t
 selected backend. Saturation returns `VfxViewsRetained`; an unprepared or undersized
 workspace returns `VfxSchedulingCapacity`. The host decides whether and when to retry.
 
+CPU extraction reserves each 128-instance uniform block for every applicable
+pass. With a one-batch extraction limit, sorted particles always share a draw
+run. A 32,768-particle translucent batch therefore needs 256 draws. With
+multiple batches allowed, depth interleaving can still require one draw per
+particle. The frontend skips identity radix passes only for a single source
+batch whose particle IDs are already ordered. A swap removal can break that
+order, so the check runs on each frozen view. The sort tests cover the
+128/129 boundary, all three ADR-125 CPU key ceilings and compacted buffers.
+
 Each prepared slot holds six finite semantic index orders and one radix scratch
 array. Actual `RenderGraphVfx` payloads alias these orders and retain their exact
 source `RenderWorldSnapshot` separately. A slot is reusable only after every workload
@@ -1412,6 +1421,15 @@ implements encoding. Physical execution remains explicitly unavailable here.
 Expected failures retain static descriptor/context references. `ErrorValue()` is the
 explicit diagnostic projection outside measured frame work and preserves the exact
 code/context; unexpected graph failures preserve their original owning error.
+For CPU translucent work, `SortBudgetBatch()` identifies the first batch
+over the key ceiling or the final contributing source batch for a timed view.
+`SortBudgetEvidence()` distinguishes the two limits and records the frame, view,
+view generation, key count and configured ceilings. The optional CPU duration
+covers view-key construction through the last checked radix pass, including
+single-key views. A count refusal has no duration. A request without a deadline
+performs no clock reads. Additive work consumes no sort budget. This per-view
+admission check provides no GPU timestamps or aggregate frame qualification.
+
 Existing static-mesh and other graph callers do not change. The affected callers
 are the newly introduced VFX scene/frontend contract and its regression/public-header
 consumers. These renderer-neutral declarations remain owned by `HoroRenderApi` and

@@ -64,6 +64,7 @@ namespace Horo::Editor {
         std::uint64_t documentRevision{};
         std::shared_ptr<const SceneSource::ScenePrefabProjection> sources;
         std::vector<PrefabHierarchyEntry> entries;
+        bool canPasteInstance{}; /**< The active scene owns one detached placement snapshot. */
 
         /** @brief Finds exact provenance without allocation or source I/O. @param target Stable selection. @return Borrowed row or null. */
         [[nodiscard]] const PrefabHierarchyEntry *Find(const PrefabHierarchyTarget &target) const noexcept;

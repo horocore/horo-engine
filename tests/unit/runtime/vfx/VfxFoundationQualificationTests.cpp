@@ -1,6 +1,6 @@
 #include "Horo/Vfx/CpuParticleSpawnPipeline.h"
 #include "Horo/Vfx/ParticleSystemDescriptor.h"
-#include "Horo/Vfx/VfxQualityPolicy.h"
+#include "VfxQualityPolicyTestSupport.h"
 #include "support/AllocationProbe.h"
 #include "support/VfxTestSupport.h"
 
@@ -43,44 +43,15 @@ namespace Horo::Vfx {
         }
 
         [[nodiscard]] VfxCapabilities Capabilities(const bool gpu, const std::uint64_t revision = 11) {
-            std::array<VfxCapabilityFact, VfxCapabilityCount> facts{};
-            for (std::size_t index = 0; index < facts.size(); ++index)
-                facts[index] = {.capability = static_cast<VfxCapability>(index), .support = VfxCapabilitySupport::Available};
-
-            if (!gpu) {
-                for (const auto capability : {VfxCapability::GpuSimulation, VfxCapability::IndirectDraw, VfxCapability::GpuSorting,
-                                              VfxCapability::VolumeTextures, VfxCapability::VectorFields})
-                    facts[static_cast<std::size_t>(capability)].support = VfxCapabilitySupport::Unsupported;
-            }
-
-            return VfxCapabilities::Create(VfxCapabilityRevision::Create(revision).Value(), facts, ResourceLimits()).Value();
+            return QualityTests::Capabilities(gpu, revision, ResourceLimits());
         }
 
         [[nodiscard]] VfxQualityPolicy Policy(const VfxQualityProfile profile, const std::uint64_t revision = 17) {
-            return VfxQualityPolicy::Create({.revision = VfxQualityPolicyRevision::Create(revision).Value(),
-                                             .profile = profile,
-                                             .limits = ResourceLimits(),
-                                             .autoGpuParticleThreshold = 2'048})
-                .Value();
+            return QualityTests::Policy(ResourceLimits(), revision, profile);
         }
 
         [[nodiscard]] VfxEffectRequirements Requirements(const ParticleSystemDescriptor &descriptor) {
-            return {.category = VfxEffectCategory::Particle,
-                    .preference = descriptor.Data().simulationPreference,
-                    .requirementClass = VfxRequirementClass::Cosmetic,
-                    .requestedCount = descriptor.Data().maximumParticles,
-                    .minimumAuthoredCount = 1,
-                    .bytesPerElement = 64,
-                    .cpuWorkMilliseconds = 1.0,
-                    .gpuWorkMilliseconds = 1.0,
-                    .cpuMandatory = false,
-                    .hasCpuKernel = true,
-                    .hasGpuKernel = true,
-                    .requiredGpuCapabilities = [] {
-                VfxCapabilityMask required{};
-                required[static_cast<std::size_t>(VfxCapability::GpuSimulation)] = true;
-                return required;
-            }()};
+            return QualityTests::Requirements(descriptor.Data().simulationPreference, descriptor.Data().maximumParticles);
         }
 
         [[nodiscard]] VfxResolution ResolveForHeadless(const ParticleSystemDescriptor &descriptor, const VfxCapabilities &capabilities,

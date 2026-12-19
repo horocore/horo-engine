@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Horo/Prefab/PrefabHierarchyOverrideTypes.h"
 #include "Horo/Prefab/PrefabValueOverrideTypes.h"
 
 #include <cstddef>
@@ -7,6 +8,15 @@
 #include <type_traits>
 
 namespace Horo::Editor::SceneDocumentDetail {
+    /** @brief Include child names and retained vector capacity in placement history admission. */
+    [[nodiscard]] inline std::size_t EstimateHierarchyMemoryBytes(const std::vector<Prefab::PrefabHierarchyDelta> &changes) noexcept {
+        std::size_t bytes = changes.capacity() * sizeof(Prefab::PrefabHierarchyDelta);
+        for (const auto &edit : changes)
+            if (const auto *add = std::get_if<Prefab::AddPrefabChild>(&edit.action))
+                bytes += add->name.capacity();
+        return bytes;
+    }
+
     /** @brief Account for owned payload strings and vector storage retained by semantic history. */
     [[nodiscard]] inline std::size_t EstimateOverrideMemoryBytes(const std::optional<Prefab::PrefabValueOverrideSet> &set) noexcept {
         if (!set)

@@ -154,12 +154,18 @@ namespace Horo::Editor::SceneDocumentDetail {
         Math::Transform after;
     };
 
+    struct PrefabHierarchyChange {
+        std::vector<Prefab::PrefabHierarchyDelta> before;
+        std::vector<Prefab::PrefabHierarchyDelta> after;
+    };
+
     struct PrefabInstanceValuesDelta {
         Prefab::PrefabInstanceId instance;
         std::optional<Prefab::PrefabValueOverrideSet> before;
         std::optional<Prefab::PrefabValueOverrideSet> after;
         std::size_t ownedBytes{};
         std::uint64_t replacementEpoch{};
+        std::optional<PrefabHierarchyChange> hierarchy;
     };
 
     struct PrefabInstanceReparentDelta {
@@ -194,6 +200,7 @@ namespace Horo::Editor::SceneDocumentDetail {
         std::vector<SceneObjectReplacementDelta> objects;
         std::optional<CreatedPrefabInstanceDelta> prefabCreation;
         std::vector<PrefabInstanceValuesDelta> prefabValues;
+        std::optional<DeletedPrefabInstancesDelta> prefabRemoval;
     };
 
     using SceneCommandDelta =

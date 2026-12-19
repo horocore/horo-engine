@@ -18,6 +18,16 @@ namespace Horo::SceneSource {
         const Prefab::PrefabValueSchemaSnapshot *schemas{};   /**< Optional current immutable property schema. */
     };
 
+    /** @brief Materialize source-free authored objects without filtering disabled components.
+     * @param entry One resolved, synchronized placement.
+     * @param context Current source publication and schema used to validate the retained expansion.
+     * @param first First unissued authored object identity, reserved by the caller during publication.
+     * @return Parent-first members with remapped body endpoints, or a failure without partial output.
+     */
+    [[nodiscard]] Result<std::vector<SceneObjectSnapshot>> MaterializePrefabMembers(const ScenePrefabInstanceProjection &entry,
+                                                                                    const ScenePrefabResolutionContext &context,
+                                                                                    SceneObjectId first);
+
     /**
      * @brief Converts retained prefab candidates only after validating authored and current source evidence.
      * @param document Coherent authored values captured by the calling host.

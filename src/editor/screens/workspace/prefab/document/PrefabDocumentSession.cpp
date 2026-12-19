@@ -1,5 +1,6 @@
 #include "editor/screens/workspace/prefab/document/PrefabDocumentSession.h"
 
+#include "Horo/Assets/AssetRegistrySnapshot.h"
 #include "Horo/Assets/AssetSourcePublication.h"
 #include "Horo/Editor/SourceDocumentService.h"
 #include "Horo/Editor/WorkspaceDocumentErrors.h"
@@ -27,6 +28,28 @@ namespace Horo::Editor {
     }
 
     namespace {
+        /** @brief Replace only the declared inheritance edge and preserve unrelated asset dependencies. */
+        Result<Prefab::PrefabDocument> ReparentVariant(const Prefab::PrefabDocumentData &original,
+                                                       const Prefab::PrefabAssetReference parent,
+                                                       const Prefab::PrefabSourceResolverSnapshot &dependencies,
+                                                       const Prefab::PrefabLimitProfile &limits) {
+            // Even equal local IDs in another asset do not establish correspondence.
+            if (original.composition->variantOverrides)
+                return Result<Prefab::PrefabDocument>::Failure(MakeError(Prefab::PrefabErrors::OverrideConflict));
+            const auto revision = dependencies.CaptureResolutionRevision(parent.Asset(), limits);
+            if (revision.HasError())
+                return Result<Prefab::PrefabDocument>::Failure(revision.ErrorValue());
+            if (revision.Value().rootSource.projectVersion != original.projectVersion)
+                return Result<Prefab::PrefabDocument>::Failure(MakeError(Prefab::PrefabErrors::OverrideSourceStale));
+            auto data = original;
+            std::erase(data.referencedAssets, data.composition->variantParent->Asset());
+            if (std::ranges::find(data.referencedAssets, parent.Asset()) == data.referencedAssets.end())
+                data.referencedAssets.push_back(parent.Asset());
+            data.composition->variantParent = parent;
+            data.composition->variantAuthoredAgainst = revision.Value().rootSource;
+            return Prefab::PrefabDocument::Create(std::move(data), limits);
+        }
+
         /** @brief Hashes the sole canonical source encoding; no preview values enter dirty identity. */
         Result<Sha256Digest> Digest(const Prefab::PrefabDocument &source) {
             auto encoded = source.SerializeCanonical();
@@ -168,6 +191,50 @@ namespace Horo::Editor {
         return std::visit([&](const auto &value) {
             return CommitEdit(Edit{value});
         }, edit);
+    }
+
+    /** @copydoc PrefabDocumentSession::ChangeVariantBase */
+    Result<void> PrefabDocumentSession::ChangeVariantBase(const PrefabDocumentFence &fence, const Prefab::PrefabAssetReference parent,
+                                                          const Assets::AssetRegistrySnapshot &registry,
+                                                          const Prefab::PrefabSourceResolverSnapshot &dependencies,
+                                                          const CancellationToken &cancellation) {
+        try {
+            if (auto admitted = Admit(fence); admitted.HasError())
+                return admitted;
+            if (cancellation.IsCancellationRequested())
+                return Result<void>::Failure(MakeError(Prefab::PrefabErrors::Cancelled));
+            const auto &original = source_->Data();
+            if (!original.composition || !original.composition->variantParent || !parent.IsValid() || original.assetId == parent.Asset())
+                return Result<void>::Failure(MakeError(Prefab::PrefabErrors::CompositionInvalid));
+            if (dependencies.RegistryRevision() != registry.Revision())
+                return Result<void>::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
+            if (*original.composition->variantParent == parent)
+                return Result<void>::Success();
+            return CommitResolvedDraft(ReparentVariant(original, parent, dependencies, limits_), registry, dependencies, cancellation);
+        } catch (const std::bad_alloc &) {
+            return Result<void>::Failure(MakeError(Prefab::PrefabErrors::ExpansionCacheAllocationFailed));
+        }
+    }
+
+    /** @brief Rebuild the complete proposed graph before recording any source history. */
+    Result<void> PrefabDocumentSession::CommitResolvedDraft(Result<Prefab::PrefabDocument> draft,
+                                                            const Assets::AssetRegistrySnapshot &registry,
+                                                            const Prefab::PrefabSourceResolverSnapshot &dependencies,
+                                                            const CancellationToken &cancellation) {
+        try {
+            if (draft.HasError())
+                return Result<void>::Failure(draft.ErrorValue());
+            auto digest = Digest(draft.Value());
+            if (digest.HasError())
+                return Result<void>::Failure(digest.ErrorValue());
+            if (auto resolved = ResolveDraft(draft.Value(), digest.Value(), registry, dependencies, cancellation); resolved.HasError())
+                return Result<void>::Failure(resolved.ErrorValue());
+            if (cancellation.IsCancellationRequested())
+                return Result<void>::Failure(MakeError(Prefab::PrefabErrors::Cancelled));
+            return CommitEdit(Edit{std::make_shared<const Prefab::PrefabDocument>(std::move(draft).Value())});
+        } catch (const std::bad_alloc &) {
+            return Result<void>::Failure(MakeError(Prefab::PrefabErrors::ExpansionCacheAllocationFailed));
+        }
     }
 
     /** @copydoc PrefabDocumentSession::CommitEdit */

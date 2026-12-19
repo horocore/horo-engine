@@ -356,7 +356,7 @@ def test_workflow_keeps_publisher_out_of_pr_capacity():
         assert "packages: write" in workflow
     action = (root / ".github/actions/publish-compiler-checkpoint/action.yml").read_text(encoding="utf-8")
     assert "cmake --build" not in action
-    assert "sccache --stop-server" in action
+    assert "bash .github/scripts/stop_sccache.sh" in action
 
 
 @pytest.mark.parametrize("workflow,namespace", [

@@ -31,5 +31,4 @@ namespace Horo::Render::OpenGLMaterialTests {
     }  // namespace
 
 #include "OpenGLVfxDrawPreparationTests.inl"
-#include "OpenGLVfxMaterialFixture.inl"
 }  // namespace Horo::Render::OpenGLMaterialTests

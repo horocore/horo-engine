@@ -1,7 +1,22 @@
 #include "EditorPlaySavePhysicsServices.h"
 #include "Horo/Runtime/Save/SaveErrors.h"
 
+#include <utility>
+
 namespace Horo::Application::Internal {
+    std::shared_ptr<Runtime::ICanonicalStateAdapter> PlaySavePhysicsServices::BindCharacters() {
+        auto adapter = std::make_shared<Physics::Detail::CharacterStateSaveAdapter>([owner = shared_from_this()] {
+            return std::exchange(owner->cut_, {});
+        });
+        characters_ = true;
+        return adapter;
+    }
+
+    bool PlaySavePhysicsCaptureCoverage::CoversCharacters(const Runtime::RuntimeSceneView &scene) const noexcept {
+        const auto owner = owner_.lock();
+        return owner && owner->MatchesCapture(scene, provenance_) && owner->cut_ && owner->cut_->provenance == provenance_;
+    }
+
     /** @copydoc PlaySavePhysicsServices::CaptureReady */
     Result<bool> PlaySavePhysicsServices::CaptureReady() const {
         if (owner_ != std::this_thread::get_id())
@@ -14,7 +29,7 @@ namespace Horo::Application::Internal {
             return Result<bool>::Failure(target.ErrorValue());
         if (target.Value().Scene() != scene->RuntimeId())
             return Result<bool>::Failure(MakeError(Runtime::SaveErrors::CaptureContextInvalid));
-        return target.Value().CaptureReady();
+        return characters_ ? target.Value().JoinedCaptureReady() : target.Value().CaptureReady();
     }
 
     /** @copydoc PlaySavePhysicsServices::ValidateCaptureScene */
@@ -36,6 +51,21 @@ namespace Horo::Application::Internal {
             return Result<void>::Success();
         if (!capture_)
             return Result<void>::Failure(MakeError(Runtime::SaveErrors::ParticipantAdapterMissing));
+        if (profile_) {
+            auto joined = capture_->CaptureJoined(context.provenance, *profile_);
+            if (joined.HasError())
+                return Result<void>::Failure(joined.ErrorValue());
+            if (joined.Value().physics->Bytes().size() > policy_.maximumWireBytes)
+                return Result<void>::Failure(MakeError(Runtime::SaveErrors::CaptureBudgetExceeded));
+            try {
+                cut_ = std::make_shared<const Physics::Detail::CharacterSaveCut>(std::move(joined).Value());
+            } catch (const std::bad_alloc &) {
+                return Result<void>::Failure(MakeError(Runtime::SaveErrors::CaptureBudgetExceeded));
+            }
+            snapshot_ = cut_->physics;
+            provenance_ = context.provenance;
+            return Result<void>::Success();
+        }
         auto snapshot = capture_->Capture();
         if (snapshot.HasError())
             return Result<void>::Failure(snapshot.ErrorValue());

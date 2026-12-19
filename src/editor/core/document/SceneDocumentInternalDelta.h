@@ -8,7 +8,8 @@
 
 namespace Horo::Editor::SceneDocumentDetail {
     [[nodiscard]] inline std::size_t EstimateTypedDeltaMemoryBytes(const CreatedPrefabInstanceDelta &delta) noexcept {
-        return sizeof(delta) + EstimateOverrideMemoryBytes(delta.instance.valueOverrides);
+        return sizeof(delta) + EstimateOverrideMemoryBytes(delta.instance.valueOverrides) +
+               EstimateHierarchyMemoryBytes(delta.instance.hierarchyOverrides);
     }
 
     template <typename Delta> [[nodiscard]] std::size_t EstimateTypedDeltaMemoryBytes(const Delta &) noexcept {
@@ -17,6 +18,14 @@ namespace Horo::Editor::SceneDocumentDetail {
 
     [[nodiscard]] inline std::size_t EstimateTypedDeltaMemoryBytes(const CreatedObjectDelta &delta) noexcept {
         return sizeof(delta) + EstimateSceneObjectOwnedMemoryBytes(delta.object);
+    }
+
+    [[nodiscard]] inline std::size_t EstimateTypedDeltaMemoryBytes(const DeletedPrefabInstancesDelta &delta) noexcept {
+        std::size_t bytes = sizeof(delta) + delta.instances.size() * sizeof(IndexedPrefabInstance);
+        for (const auto &instance : delta.instances)
+            bytes += EstimateOverrideMemoryBytes(instance.instance.valueOverrides) +
+                     EstimateHierarchyMemoryBytes(instance.instance.hierarchyOverrides);
+        return bytes;
     }
 
     [[nodiscard]] inline std::size_t EstimateTypedDeltaMemoryBytes(const SceneObjectsReplacedDelta &delta) noexcept {
@@ -29,6 +38,8 @@ namespace Horo::Editor::SceneDocumentDetail {
         }
         if (delta.prefabCreation)
             bytes += EstimateTypedDeltaMemoryBytes(*delta.prefabCreation);
+        if (delta.prefabRemoval)
+            bytes += EstimateTypedDeltaMemoryBytes(*delta.prefabRemoval);
         bytes += delta.prefabValues.size() * sizeof(PrefabInstanceValuesDelta);
         for (const auto &replacement : delta.prefabValues)
             bytes += replacement.ownedBytes;
@@ -45,19 +56,13 @@ namespace Horo::Editor::SceneDocumentDetail {
             bytes += EstimateSceneObjectOwnedMemoryBytes(object.object);
         bytes += delta.prefabInstances.size() * sizeof(IndexedPrefabInstance);
         for (const auto &instance : delta.prefabInstances)
-            bytes += EstimateOverrideMemoryBytes(instance.instance.valueOverrides);
+            bytes += EstimateOverrideMemoryBytes(instance.instance.valueOverrides) +
+                     EstimateHierarchyMemoryBytes(instance.instance.hierarchyOverrides);
         return bytes;
     }
 
     [[nodiscard]] inline std::size_t EstimateTypedDeltaMemoryBytes(const PrefabInstanceValuesDelta &delta) noexcept {
         return sizeof(delta) + delta.ownedBytes;
-    }
-
-    [[nodiscard]] inline std::size_t EstimateTypedDeltaMemoryBytes(const DeletedPrefabInstancesDelta &delta) noexcept {
-        std::size_t bytes = sizeof(delta) + delta.instances.size() * sizeof(IndexedPrefabInstance);
-        for (const auto &instance : delta.instances)
-            bytes += EstimateOverrideMemoryBytes(instance.instance.valueOverrides);
-        return bytes;
     }
 
     [[nodiscard]] inline std::size_t EstimateTypedDeltaMemoryBytes(const TransformedObjectsDelta &delta) noexcept {
@@ -427,6 +432,12 @@ namespace Horo::Editor::SceneDocumentDetail {
     /** @brief Applies exact creation and value replacements in the same canonical authored batch. */
     template <bool Revert>
     inline void MutateReplacementPrefab(std::vector<ScenePrefabInstance> &instances, const SceneObjectsReplacedDelta &delta) {
+        if (delta.prefabRemoval) {
+            if constexpr (Revert)
+                RevertPrefabTypedDelta(instances, *delta.prefabRemoval);
+            else
+                ApplyPrefabTypedDelta(instances, *delta.prefabRemoval);
+        }
         if (delta.prefabCreation) {
             if constexpr (Revert)
                 RevertPrefabTypedDelta(instances, *delta.prefabCreation);

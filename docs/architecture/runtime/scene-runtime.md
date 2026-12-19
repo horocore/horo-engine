@@ -893,10 +893,30 @@ direct children only. Authoring, nested dependency loading, and aggregation
 into a parent's renderer or subsystem simulation require explicit host
 composition.
 
+Scene source schema 7 stores a nonempty `hierarchyOverrides` list on each
+edited prefab placement. It can coexist with direct Activated child scenes.
+The writer keeps the earliest applicable schema when no placement has child
+edits. Readers reject hierarchy edits in earlier schemas.
+
+Each row names one non-root local child and an unsigned 64-bit sibling order
+key. An addition stores its parent, display name and local transform. A move
+stores the old and new parent. A removal stores the old parent. The writer
+orders rows by child identity. Expansion orders siblings by order key and
+then local identity. An unedited sibling uses its local identity as its key.
+The containing placement supplies the instance and asset identities.
+
+Expansion applies these edits to a detached copy of the outer hierarchy
+before resolving value and component overrides. Nested placement identities
+remain reserved. If a parent changes, a target disappears or an added identity
+collides, the scene retains the authored rows and reports the failed placement.
+No incomplete hierarchy enters the shared source cache or the runtime scene.
+An empty replacement clears the placement's hierarchy edits. Reverting all
+overrides restores both topology and values in a single history operation.
+
 Scene source schema 6 represents a direct Activated occurrence as
 `childScenes` with a nonzero `instanceId`, stable `sourceAsset`, and explicit
 `"mode": "activated"`. Each parent document has unique occurrence IDs. Two
-occurrences may select the same asset. Documents without children retain their
+occurrences may select the same asset. Documents without children or hierarchy overrides retain their
 existing encoding. The opt-in child-aware decoder preserves the whole list
 and rejects other modes. Canonical cook resolves each child from the same
 pinned Scene asset inventory and prepares leaf output before its callers.

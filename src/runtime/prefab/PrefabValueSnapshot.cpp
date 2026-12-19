@@ -47,7 +47,10 @@ namespace Horo::Prefab {
         if (source.ValueOverridesDigest() != Sha256Digest{} || (authored && authored->sourcePrefab != source.RootAsset()))
             return Result<PrefabValueSnapshotRevision>::Failure(MakeError(PrefabErrors::OverrideSourceStale));
         try {
-            PrefabValueSnapshotRevision revision{source.Revision(), schemas ? schemas->Revision() : Sha256Digest{}, {}};
+            PrefabValueSnapshotRevision revision{source.Revision(),
+                                                 schemas ? schemas->Revision() : Sha256Digest{},
+                                                 {},
+                                                 source.HierarchyOverrides()};
             if (authored) {
                 auto encoded = SerializePrefabValueOverrides(*authored, limits);
                 if (encoded.HasError())

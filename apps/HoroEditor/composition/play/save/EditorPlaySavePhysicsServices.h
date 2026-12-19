@@ -7,6 +7,14 @@
 #include <type_traits>
 
 namespace Horo::Application::Internal {
+    struct PlaySaveCharacterRecord final : Runtime::ICanonicalRestorePreparedState {
+        std::vector<std::byte> bytes;
+        std::uint64_t revision{};
+        std::optional<Character::CharacterCheckpointHeaderV1> expected;
+        std::weak_ptr<Physics::Detail::PreparedPhysicsSceneRestore> prepared;
+        const Runtime::ICanonicalRestorePreparedState *dependency{};
+    };
+
     class PlaySavePhysicsServices;
     class PlaySavePhysicsRestoreFence;
 
@@ -18,6 +26,7 @@ namespace Horo::Application::Internal {
         /** @brief Checks a Scene borrow synchronously without retaining Scene storage.
          * @param scene Owner-thread view read only during this call. @return True for the exact current captured provenance.
          */
+        [[nodiscard]] bool CoversCharacters(const Runtime::RuntimeSceneView &) const noexcept;
         [[nodiscard]] bool Matches(const Runtime::RuntimeSceneView &scene) const noexcept;
 
     private:
@@ -66,6 +75,8 @@ namespace Horo::Application::Internal {
                                                                                      const PlaySavePhysicsPolicy &requested);
         /** @brief Same-owner published tick readiness; never performs a tick or derives readiness from metadata. */
         [[nodiscard]] Result<bool> CaptureReady() const;
+        [[nodiscard]] std::shared_ptr<Runtime::ICanonicalStateAdapter> BindCharacters();
+
         [[nodiscard]] Result<void> PrepareCapture(const Runtime::PersistentEntityIdentityMap &);
         [[nodiscard]] Result<PlaySavePhysicsCaptureCoverage> CaptureCoverage(const Runtime::CanonicalCaptureContext &);
         [[nodiscard]] Result<Runtime::CanonicalCaptureDisposition> Capture(const Runtime::CanonicalCaptureContext &,
@@ -78,7 +89,7 @@ namespace Horo::Application::Internal {
         [[nodiscard]] Result<std::unique_ptr<Runtime::IStagedRestoreParticipant>> StageRestore(
             std::shared_ptr<const std::vector<std::byte>> source, const Runtime::StagedRestoreContext &contextInput,
             const Runtime::RuntimeSceneView &sceneInput, const Runtime::PersistentEntityIdentityMap &, const CancellationToken &,
-            std::shared_ptr<PlaySavePhysicsRestoreFence>);
+            std::shared_ptr<PlaySavePhysicsRestoreFence>, std::shared_ptr<PlaySaveCharacterRecord> = {});
         void CloseCapture() noexcept;
         [[nodiscard]] std::size_t RetainedPayloadBytes() const noexcept;
 
@@ -94,6 +105,9 @@ namespace Horo::Application::Internal {
         std::shared_ptr<Physics::Detail::PreparedPhysicsSceneCapture> capture_;
         std::optional<Runtime::RuntimeSaveCaptureProvenance> provenance_;
         Physics::PhysicsStateSnapshotLease snapshot_;
+        bool characters_{};
+        std::optional<Physics::Detail::CharacterSaveProfile> profile_;
+        std::shared_ptr<const Physics::Detail::CharacterSaveCut> cut_;
     };
 
     /** @brief Installed before QueuePreparation. Actual receipt fills it once; final native check is delegated only at the real late gate.

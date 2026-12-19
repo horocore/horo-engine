@@ -550,6 +550,21 @@ namespace Horo::Editor::Ui {
         return props.enabled && clicked;
     }
 
+    /** @copydoc WrappedAction */
+    bool WrappedAction(const std::string &label, std::string_view id, const Theme::Fonts &fonts) {
+        const auto &tokens = Theme::GetActiveTokens();
+        const auto &metrics = DesignSystem::MetricsFor(tokens, ComponentSize::Medium);
+        const float available = std::max(1.0F, ImGui::GetContentRegionAvail().x);
+        const auto layout = [&] {
+            const Theme::ScopedTextStyle text{fonts.sans, metrics.fontSize, Theme::FontPx::Sans};
+            return MeasureWrappedButtonLabel(label, id, available, metrics);
+        }();
+        return Button({.label = layout.label.c_str(),
+                       .size = {layout.width / tokens.sizes.uiScale, layout.height / tokens.sizes.uiScale},
+                       .variant = ButtonVariant::Secondary,
+                       .font = fonts.sans});
+    }
+
     // ── ScopedCard ───────────────────────────────────────────────────────
 
     ScopedCard::ScopedCard(const char *id, const ImVec2 size, const float padX, const float padY, const ImVec4 bg, const bool autoResizeY) {

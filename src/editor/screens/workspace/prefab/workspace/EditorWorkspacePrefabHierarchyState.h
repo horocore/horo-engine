@@ -3,6 +3,7 @@
 /** @file EditorWorkspacePrefabHierarchyState.h @brief Workspace-owned Prefab source capture, gestures and compensation. */
 
 #include "Horo/Assets/AssetSourceIdentity.h"
+#include "Horo/Scene/SceneSourceModel.h"
 #include "editor/screens/workspace/EditorWorkspaceController.h"
 #include "editor/screens/workspace/assets/AssetSceneDropFence.h"
 #include "editor/screens/workspace/assets/AssetViewportPlacement.h"
@@ -27,6 +28,17 @@ namespace Horo::Editor {
             PrefabDropGeometry geometry;
             Assets::AssetSourceIdentity projectMetadata;
         };
+
+        /** @brief Capture a detached authored placement or paste it next to the selected root. */
+        [[nodiscard]] bool HandleClipboard(EditorWorkspaceController &owner, const PrefabHierarchyCommand &request);
+        std::optional<SceneSource::ScenePrefabInstance> clipboard;
+
+        /** @brief Handle non-mutating selection and navigation intents before enforcing editing restrictions. */
+        [[nodiscard]] static bool Navigate(EditorWorkspaceController &owner, const PrefabHierarchyCommand &request,
+                                           const PrefabHierarchyEntry &entry);
+
+        /** @brief Pin the current source while converting the selected placement in one Scene edit. */
+        [[nodiscard]] Result<SceneCommandResult> Unpack(EditorWorkspaceController &owner, const PrefabHierarchyCommand &request) const;
 
         const PrefabHierarchySourceCapture sourceCapture;
         std::optional<PrefabHierarchySources> sources;

@@ -13,6 +13,8 @@ namespace Horo::Application::Internal {
     /** @brief Detached actual Scene/schema values pinned by workers; contains no mutable Scene, installation, adapter or native module
      * lease. */
     struct PlaySaveStorageSchema final {
+        [[nodiscard]] bool UsesCharacters() const noexcept;
+
         Runtime::RuntimeSceneDefinition baseline;
         std::vector<Runtime::PersistentEntityRecord> identities;
         std::vector<Gameplay::GameplayPersistenceDeclaration> gameplay;

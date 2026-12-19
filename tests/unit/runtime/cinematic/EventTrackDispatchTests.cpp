@@ -1,6 +1,8 @@
 #include "EventTrackTestSupport.h"
 #include "Horo/Cinematic/CompositeClipPlan.h"
 
+#include <algorithm>
+
 namespace Horo::Cinematic {
     using namespace EventTestSupport;
 
@@ -483,11 +485,11 @@ namespace Horo::Cinematic {
 
         struct CompositeObservation {
             std::array<CompositeClipSlot, 3> slots;
-            std::array<std::uint64_t, 2> keys;
+            std::array<std::uint64_t, 4> keys{};
             bool operator==(const CompositeObservation &) const = default;
         };
 
-        CompositeObservation ReplayComposite(const CompositeClipPlan &media, bool reverse) {
+        CompositeObservation ReplayComposite(const CompositeClipPlan &media, SequenceTime frame, bool reverse) {
             auto dispatcher = Dispatcher();
             auto probe = std::make_shared<HandlerProbe>();
             Register(dispatcher, probe);
@@ -516,16 +518,19 @@ namespace Horo::Cinematic {
             auto cursor = std::move(initial).Value();
             std::array<SequenceFrameEventOccurrence, 4> occurrences;
             REQUIRE(dispatcher.BeginTick(1).HasValue());
-            auto result = evaluation.Value().Evaluate(snapshot, 5, cursor, {{}, occurrences, {}},
+            auto result = evaluation.Value().Evaluate(snapshot, reverse ? snapshot.duration - frame : frame, cursor, {{}, occurrences, {}},
                                                       {BorrowedCallbackContext{&dispatcher}, CinematicEventDispatcher::StageHook});
             REQUIRE(result.HasValue());
-            REQUIRE(result.Value().position == 5);
+            REQUIRE(result.Value().position == frame);
             CompositeObservation observation{};
             REQUIRE(media.Sample(result.Value().position, observation.slots).HasValue());
             CHECK(probe->calls == 0);
             REQUIRE(dispatcher.CommitTick().HasValue());
-            REQUIRE(dispatcher.Drain(4).Value() == 2);
-            observation.keys = {probe->deliveredKeys[0], probe->deliveredKeys[1]};
+            const auto delivered = dispatcher.Drain(observation.keys.size());
+            REQUIRE(delivered.HasValue());
+            REQUIRE(delivered.Value() == probe->calls);
+            REQUIRE(probe->calls <= observation.keys.size());
+            std::copy_n(probe->deliveredKeys.begin(), probe->calls, observation.keys.begin());
             return observation;
         }
     }  // namespace
@@ -533,18 +538,25 @@ namespace Horo::Cinematic {
     TEST_CASE("Committed events and nested media share the evaluated position across repeated traversals",
               "[cinematic][event][composite]") {
         const auto plan = NestedMediaPlan();
-        const auto forward = ReplayComposite(plan, false);
-        const auto backward = ReplayComposite(plan, true);
-        CHECK(forward == ReplayComposite(plan, false));
-        CHECK(backward == ReplayComposite(plan, true));
-        CHECK(forward.keys == std::array<std::uint64_t, 2>{11, 12});
-        CHECK(backward.keys == std::array<std::uint64_t, 2>{14, 13});
-        CHECK(forward.slots == backward.slots);
-        for (const auto &slot : forward.slots) {
-            REQUIRE(slot.sample);
-            CHECK(slot.sample->frame == 10);
+        // Visit all positions out of order, including both endpoints and each exact event boundary.
+        for (const SequenceTime frame : {5, 0, 10, 2, 8, 3, 7, 1, 9, 6, 4}) {
+            CAPTURE(frame);
+            const auto forward = ReplayComposite(plan, frame, false);
+            const auto backward = ReplayComposite(plan, frame, true);
+            CHECK(forward == ReplayComposite(plan, frame, false));
+            CHECK(backward == ReplayComposite(plan, frame, true));
+            CHECK(forward.slots == backward.slots);
+            for (const auto &slot : forward.slots) {
+                REQUIRE(slot.sample);
+                CHECK(slot.sample->frame == static_cast<std::uint64_t>(frame * 2));
+            }
+            CHECK(forward.slots[1].sample->audio == SequenceAudioKey{5, 0.75F, 1.0F, true});
+            CHECK(forward.slots[2].sample->reference.kind == SequenceReferenceKind::AnimationClip);
+            for (std::size_t index = 0; index < forward.keys.size(); ++index) {
+                const auto offset = static_cast<SequenceTime>(index) * 2;
+                CHECK(forward.keys[index] == (frame >= 2 + offset ? 11 + index : 0));
+                CHECK(backward.keys[index] == (frame <= 8 - offset ? 14 - index : 0));
+            }
         }
-        CHECK(forward.slots[1].sample->audio == SequenceAudioKey{5, 0.75F, 1.0F, true});
-        CHECK(forward.slots[2].sample->reference.kind == SequenceReferenceKind::AnimationClip);
     }
 }  // namespace Horo::Cinematic

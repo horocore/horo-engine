@@ -1,5 +1,7 @@
 #include "Horo/Vfx/VfxQualityPolicy.h"
 
+#include "Horo/Runtime/Render/VfxGpuFrameValues.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -170,10 +172,29 @@ namespace Horo::Vfx {
             double workMilliseconds{};
         };
 
+        /** @brief Reject unavailable execution paths before reserving memory or evaluating time budgets. */
+        [[nodiscard]] Fit CheckDomain(const VfxCapabilities &capabilities, const LimitRequest &request,
+                                      const VfxCapabilityMask &required) noexcept {
+            if (request.domain == ResolvedSimulationDomain::CPU)
+                return capabilities.Support(VfxCapability::CpuSimulation) == VfxCapabilitySupport::Available ? Fit::Accepted
+                                                                                                             : Fit::Unsupported;
+            if (request.domain != ResolvedSimulationDomain::GPU ||
+                capabilities.Support(VfxCapability::GpuSimulation) != VfxCapabilitySupport::Available ||
+                !HasCapabilities(capabilities, required))
+                return Fit::Unsupported;
+            // Direct draws sort the full reserved capacity, including inactive slots.
+            if (request.category == VfxEffectCategory::Particle && required[static_cast<std::size_t>(VfxCapability::GpuSorting)] &&
+                request.count > Render::MaximumSortedGpuParticles)
+                return Fit::Limit;
+            return Fit::Accepted;
+        }
+
         [[nodiscard]] Fit FitsLimits(const VfxCapabilities &capabilities, const VfxQualityPolicy &policy, const LimitRequest &request,
-                                     std::uint64_t &memoryBytes) noexcept {
+                                     const VfxCapabilityMask &required, std::uint64_t &memoryBytes) noexcept {
             using enum Fit;
             using enum ResolvedSimulationDomain;
+            if (const auto fit = CheckDomain(capabilities, request, required); fit != Accepted)
+                return fit;
             if (const auto countLimit =
                     std::min(CategoryLimit(capabilities.Limits(), request.category), CategoryLimit(policy.Limits(), request.category));
                 request.count > countLimit || !TryMultiply(request.count, request.bytesPerElement, memoryBytes) ||
@@ -189,38 +210,30 @@ namespace Horo::Vfx {
             return Accepted;
         }
 
+        /** @brief Reducing particle count keeps the same shader. A separately cooked replacement declares its own predicates. */
+        [[nodiscard]] VfxCapabilityMask VariantCapabilities(const VfxEffectRequirements &primary,
+                                                            const VfxFallbackVariant &variant) noexcept {
+            auto required = variant.requiredGpuCapabilities;
+            constexpr auto sorting = static_cast<std::size_t>(VfxCapability::GpuSorting);
+            if (variant.degradation == VfxDegradation::ReducedCount && primary.requiredGpuCapabilities[sorting])
+                required[sorting] = true;
+            return required;
+        }
+
         [[nodiscard]] Fit TryPrimary(const VfxCapabilities &capabilities, const VfxQualityPolicy &policy,
                                      const VfxEffectRequirements &requirements, const ResolvedSimulationDomain domain,
                                      std::uint64_t &memoryBytes) noexcept {
-            using enum Fit;
-            if (domain == ResolvedSimulationDomain::CPU) {
-                if (!requirements.hasCpuKernel)
-                    return MissingKernel;
-                if (capabilities.Support(VfxCapability::CpuSimulation) != VfxCapabilitySupport::Available)
-                    return Unsupported;
-                return FitsLimits(capabilities, policy,
-                                  {.category = requirements.category,
-                                   .domain = domain,
-                                   .count = requirements.requestedCount,
-                                   .bytesPerElement = requirements.bytesPerElement,
-                                   .workMilliseconds = requirements.cpuWorkMilliseconds},
-                                  memoryBytes);
-            }
-            if (domain == ResolvedSimulationDomain::GPU) {
-                if (!requirements.hasGpuKernel)
-                    return MissingKernel;
-                if (capabilities.Support(VfxCapability::GpuSimulation) != VfxCapabilitySupport::Available ||
-                    !HasCapabilities(capabilities, requirements.requiredGpuCapabilities))
-                    return Unsupported;
-                return FitsLimits(capabilities, policy,
-                                  {.category = requirements.category,
-                                   .domain = domain,
-                                   .count = requirements.requestedCount,
-                                   .bytesPerElement = requirements.bytesPerElement,
-                                   .workMilliseconds = requirements.gpuWorkMilliseconds},
-                                  memoryBytes);
-            }
-            return Unsupported;
+            const bool gpu = domain == ResolvedSimulationDomain::GPU;
+            const bool hasKernel = gpu ? requirements.hasGpuKernel : requirements.hasCpuKernel;
+            if (!hasKernel)
+                return Fit::MissingKernel;
+            return FitsLimits(capabilities, policy,
+                              {.category = requirements.category,
+                               .domain = domain,
+                               .count = requirements.requestedCount,
+                               .bytesPerElement = requirements.bytesPerElement,
+                               .workMilliseconds = gpu ? requirements.gpuWorkMilliseconds : requirements.cpuWorkMilliseconds},
+                              requirements.requiredGpuCapabilities, memoryBytes);
         }
 
         [[nodiscard]] bool ValidateRequirements(const VfxResolutionRequest &request) noexcept {
@@ -275,18 +288,13 @@ namespace Horo::Vfx {
                 memoryBytes = 0;
                 return Accepted;
             }
-            if (variant.domain == CPU && capabilities.Support(VfxCapability::CpuSimulation) != VfxCapabilitySupport::Available)
-                return Unsupported;
-            if (variant.domain == GPU && (capabilities.Support(VfxCapability::GpuSimulation) != VfxCapabilitySupport::Available ||
-                                          !HasCapabilities(capabilities, variant.requiredGpuCapabilities)))
-                return Unsupported;
             return FitsLimits(capabilities, policy,
                               {.category = variant.category,
                                .domain = variant.domain,
                                .count = variant.selectedCount,
                                .bytesPerElement = variant.bytesPerElement,
                                .workMilliseconds = variant.workMilliseconds},
-                              memoryBytes);
+                              VariantCapabilities(request.requirements, variant), memoryBytes);
         }
 
         struct ResolutionDetails {

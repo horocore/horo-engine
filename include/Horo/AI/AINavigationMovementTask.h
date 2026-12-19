@@ -9,6 +9,25 @@
 #include "Horo/Navigation/NavigationVelocityPipeline.h"
 
 namespace Horo::AI {
+    /** @brief Host-selected scalar goal and exact current frame. No task, route or query handle is durable. */
+    struct AiNavigationRestoreBinding final {
+        BlackboardKeyId goal;
+        Math::WorldCoordinate64 origin;
+        std::uint64_t originRevision{};
+    };
+
+    /** @brief Rebuild a request from the restored controller after Scene and Navigation activation.
+     * @param ai Published AI owner. @param agent Fresh agent resolved by stable identity.
+     * @param binding Schema-approved goal and current Navigation origin.
+     * @param policy Current host query limits, mode and execution context. Saved data cannot select policy.
+     * @param current Committed observation including the resolved live target for entity goals.
+     * @return Request for a new task or typed incompatibility. No query is submitted here.
+     * @pre For shared worlds, call only on the authoritative owner after Runtime Save admission.
+     */
+    [[nodiscard]] Result<Navigation::NavigationMovementRequest> RestoreNavigationIntent(
+        const AiRuntimeCapability &ai, AgentHandle agent, const AiNavigationRestoreBinding &binding,
+        Navigation::NavigationMovementRequest policy, const Navigation::NavigationMovementObservation &current);
+
     /** @brief Owner-lane binding between an admitted AI execution and one MoveTo or Follow operation.
      * @details The movement controller outlives this binding. The AI and Navigation owners remain authoritative
      * for their respective lifecycle state. Composing or advancing this binding never writes a Scene transform.

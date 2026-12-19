@@ -1,5 +1,6 @@
 #pragma once
 /** @file VfxGpuGraphScheduling.h @brief Renderer-owned same-graph GPU particle scheduling and immutable view inputs. */
+#include "Horo/Runtime/Render/RenderGraphExecutionErrors.h"
 #include "Horo/Runtime/Render/RenderGraphWorkload.h"
 #include "Horo/Runtime/Render/RenderReadback.h"
 
@@ -25,7 +26,8 @@ namespace Horo::Render {
         PrimaryOutputAttachment colorOperations;
         RenderGraphPassRef lightingComplete, outputTransform;
         std::uint32_t remainingDrawCalls{}, remainingPasses{}, remainingResources{}, remainingUsages{};
-        bool suppressDraw{}; /**< Admit compute and observation while omitting view resources and the graphics pass. */
+        bool suppressDraw{};               /**< Admit compute and observation while omitting view resources and the graphics pass. */
+        std::uint32_t remainingSortKeys{}; /**< Remaining GPU keys for this view. Zero permits only unsorted or suppressed draws. */
 
         /** @brief Copies coherent scene ownership, work and presentation cutoff into a host-authored graph request.
          * @param batch Batch retained by the scene's immutable frame. @param advance Whether the host intends to advance simulation.
@@ -50,6 +52,7 @@ namespace Horo::Render {
         std::uint32_t drawCalls{}, resources{}, usages{};
         bool dispatched{};
         bool observationOmitted{}; /**< An explicitly optional requested observation was omitted by unavailable/pressure admission. */
+        std::uint32_t sortKeys{};  /**< Subtract from the view allowance only after successful admission. */
 
         /** @brief Borrows only inserted semantic passes. @return Stable records owned by this result. */
         [[nodiscard]] std::span<const RenderGraphPassWorkload> Workloads() const noexcept {
@@ -69,6 +72,12 @@ namespace Horo::Render {
         }
     };
 
+    /** @brief Stable offending effect and emitter identities with the exact denied view reservation. */
+    struct VfxGpuSortBudgetEvidence final {
+        VfxGpuSimulationIdentity identity;
+        std::uint32_t requiredKeys{}, remainingKeys{};
+    };
+
     /** @brief Allocation-free expected scheduling failure; owned error projection belongs outside measured frame work. */
     class VfxGpuGraphSchedulingOutcome final {
     public:
@@ -86,6 +95,18 @@ namespace Horo::Render {
             result.descriptor_ = &descriptor;
             result.context_ = context;
             return result;
+        }
+
+        /** @brief Rejects a complete draw before reserving any graph resources. @return Owned evidence without heap allocation. */
+        [[nodiscard]] static VfxGpuGraphSchedulingOutcome SortFailure(const VfxGpuSortBudgetEvidence &evidence) noexcept {
+            auto result = Failure(RenderGraphExecutionErrors::VfxSortBudgetExceeded);
+            result.sortEvidence_ = evidence;
+            return result;
+        }
+
+        /** @brief Identifies a rejected sorted draw. @return Empty for success or unrelated failures. */
+        [[nodiscard]] const std::optional<VfxGpuSortBudgetEvidence> &SortBudgetEvidence() const noexcept {
+            return sortEvidence_;
         }
 
         /** @brief Preserves an unexpected builder/native error. @return Original owned failure. */
@@ -125,5 +146,6 @@ namespace Horo::Render {
         const ErrorCodeDescriptor *descriptor_{};
         std::string_view context_;
         std::optional<Error> original_;
+        std::optional<VfxGpuSortBudgetEvidence> sortEvidence_;
     };
 }  // namespace Horo::Render

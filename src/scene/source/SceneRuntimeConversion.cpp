@@ -13,6 +13,7 @@
 #include <format>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <new>
 #include <nlohmann/json.hpp>
 #include <span>
@@ -258,7 +259,7 @@ namespace Horo::SceneSource {
 
         /** @brief Rewrites only typed local body endpoints through the canonical source occurrence identity map. */
         Result<void> RemapPrefabBodyReferences(const Prefab::ExpandedPrefabObjectKey &owner, Runtime::RuntimeComponentSet &components,
-                                               const Prefab::PrefabSceneIdentityMap &identityMap) {
+                                               const auto &identityMap) {
             const auto remap = [&](Runtime::PhysicsBodyReference &reference) {
                 if (reference.object.value > std::numeric_limits<std::uint32_t>::max())
                     return Result<void>::Failure(MakeError(Prefab::PrefabErrors::ReferenceRewriteInvalid,
@@ -319,6 +320,87 @@ namespace Horo::SceneSource {
             return Result<void>::Success();
         }
 
+        /** @brief Share source, override and publication fences between runtime conversion and authoring. */
+        Result<void> ValidatePlacement(const ScenePrefabInstanceProjection &entry, const ScenePrefabResolutionContext &context) {
+            if (!entry.IsSynchronized())
+                return Result<void>::Failure(entry.failure.value_or(MakeError(Prefab::PrefabErrors::ResolutionStale)));
+            if (auto values = Detail::ValidateInstanceValues(entry, context.schemas, context.limits); values.HasError())
+                return values;
+            const auto &candidate = *entry.expanded;
+            if (candidate.RootAsset() != entry.authored.sourcePrefab.Asset() ||
+                std::ranges::any_of(candidate.Objects(), [&entry](const auto &object) {
+                return object.key.instance != entry.authored.instanceId;
+            }))
+                return Result<void>::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
+            return context.resolver.ValidateRevisionPublication(candidate.RootAsset(), candidate.Revision(), {}, context.limits);
+        }
+
+        /** @brief Map nested occurrences to fresh document IDs independently of their runtime hashes. */
+        struct AuthoredMemberIds final {
+            std::map<Prefab::ExpandedPrefabObjectKey, SceneObjectId> ids;
+
+            [[nodiscard]] std::optional<SceneObjectId> Find(const Prefab::ExpandedPrefabObjectKey &key) const {
+                const auto found = ids.find(key);
+                return found == ids.end() ? std::nullopt : std::optional{found->second};
+            }
+        };
+
+        /** @brief Transfer every supported authored component, including disabled ones. */
+        SceneObjectComponentSet AuthoredComponents(Runtime::RuntimeComponentSet values) {
+            return {.camera = std::move(values.camera),
+                    .animation = std::move(values.animation),
+                    .light = std::move(values.light),
+                    .audioSource = std::move(values.audioSource),
+                    .audioListener = std::move(values.audioListener),
+                    .uiCanvas = std::move(values.uiCanvas),
+                    .navigationSurface = std::move(values.navigationSurface),
+                    .navigationRegion = std::move(values.navigationRegion),
+                    .navigationModifier = std::move(values.navigationModifier),
+                    .navigationLink = std::move(values.navigationLink),
+                    .navigationAgent = std::move(values.navigationAgent),
+                    .aiAgent = std::move(values.aiAgent),
+                    .aiController = std::move(values.aiController),
+                    .characterController = std::move(values.characterController),
+                    .rigidBody = std::move(values.rigidBody),
+                    .colliders = std::move(values.colliders),
+                    .physicsConstraints = std::move(values.physicsConstraints),
+                    .behaviors = std::move(values.behaviors),
+                    .gameplayComponents = std::move(values.gameplayComponents)};
+        }
+
+        /** @brief Resolve hierarchy and typed component references before exchanging the placement. */
+        Result<SceneObjectSnapshot> MaterializeMember(const Prefab::ResolvedPrefabObject &source, const AuthoredMemberIds &ids,
+                                                      const ScenePrefabInstance &placement) {
+            using Return = Result<SceneObjectSnapshot>;
+            SceneObjectSnapshot member{.id = *ids.Find(source.key),
+                                       .parent = placement.parent,
+                                       .name = source.object.name,
+                                       .localTransform = source.effectiveLocalTransform};
+            if (source.parent) {
+                member.parent = ids.Find(*source.parent);
+                if (!member.parent)
+                    return Return::Failure(MakeError(Prefab::PrefabErrors::HierarchyInvalid));
+            } else {
+                auto transform =
+                    Math::TryDecomposeAffineTRS(Math::Multiply(placement.rootTransform.ToMatrix(), member.localTransform.ToMatrix()));
+                if (transform.HasError())
+                    return Return::Failure(transform.ErrorValue());
+                member.localTransform = transform.Value();
+            }
+            Runtime::RuntimeComponentSet components{.behaviors = source.object.behaviors};
+            for (const auto &payload : source.object.components) {
+                auto projected = ProjectPrefabBuiltinComponent(payload, components, member.primitiveMesh);
+                if (projected.HasError())
+                    return Return::Failure(projected.ErrorValue());
+                if (!projected.Value())
+                    return Return::Failure(MakeError(PrefabComponentProjectionUnsupported));
+            }
+            if (auto remapped = RemapPrefabBodyReferences(source.key, components, ids); remapped.HasError())
+                return Return::Failure(remapped.ErrorValue());
+            member.components = AuthoredComponents(std::move(components));
+            return Return::Success(std::move(member));
+        }
+
         [[nodiscard]] Result<void> AddPrefabCandidate(const ScenePrefabInstance &instance,
                                                       const Prefab::EffectivePrefabCandidate &candidate,
                                                       const Prefab::PrefabSceneIdentityMap &identityMap,
@@ -354,12 +436,38 @@ namespace Horo::SceneSource {
         }
     }  // namespace
 
+    /** @copydoc MaterializePrefabMembers */
+    Result<std::vector<SceneObjectSnapshot>> MaterializePrefabMembers(const ScenePrefabInstanceProjection &entry,
+                                                                      const ScenePrefabResolutionContext &context,
+                                                                      const SceneObjectId first) {
+        using Return = Result<std::vector<SceneObjectSnapshot>>;
+        if (auto valid = ValidatePlacement(entry, context); valid.HasError())
+            return Return::Failure(valid.ErrorValue());
+        const auto objects = entry.expanded->Objects();
+        if (objects.empty() || !first.value || objects.size() > std::numeric_limits<std::uint64_t>::max() - first.value)
+            return Return::Failure(MakeError(Prefab::PrefabErrors::IdentityCollision));
+        AuthoredMemberIds ids;
+        auto next = first.value;
+        for (const auto &object : objects)
+            if (!ids.ids.emplace(object.key, SceneObjectId{next++}).second)
+                return Return::Failure(MakeError(Prefab::PrefabErrors::IdentityCollision));
+        std::vector<SceneObjectSnapshot> members;
+        members.reserve(objects.size());
+        for (const auto &object : objects) {
+            auto member = MaterializeMember(object, ids, entry.authored);
+            if (member.HasError())
+                return Return::Failure(member.ErrorValue());
+            members.push_back(std::move(member).Value());
+        }
+        return Return::Success(std::move(members));
+    }
+
     /** @copydoc ConvertScenePrefabProjectionToRuntime */
     Result<Runtime::RuntimeSceneDefinition> ConvertScenePrefabProjectionToRuntime(
         const SceneSourceView &document, const Runtime::SceneDefinitionId sceneId, const Runtime::SceneDefinitionRevision revision,
         const ScenePrefabProjection &projection, const ScenePrefabResolutionContext &context,
         const std::optional<TriggerVolumeConversionContext> &triggerBinding) {
-        const auto &[resolver, limits, schemas] = context;
+        const auto &limits = context.limits;
         if (projection.instances.size() != document.prefabInstances.size())
             return Result<Runtime::RuntimeSceneDefinition>::Failure(MakeError(Prefab::PrefabErrors::ResolutionStale));
         auto prepared = BeginSceneAssembly(document, sceneId, revision, triggerBinding);
@@ -373,17 +481,9 @@ namespace Horo::SceneSource {
             if (entry.authored != document.prefabInstances[index] || !entry.IsSynchronized())
                 return Result<Runtime::RuntimeSceneDefinition>::Failure(
                     entry.failure.value_or(MakeError(Prefab::PrefabErrors::ResolutionStale)));
-            if (auto values = Detail::ValidateInstanceValues(entry, schemas, limits); values.HasError())
-                return InstanceFailure(values.ErrorValue(), entry);
-            const auto &candidate = *entry.expanded;
-            if (candidate.RootAsset() != entry.authored.sourcePrefab.Asset() ||
-                std::ranges::any_of(candidate.Objects(), [&entry](const auto &object) {
-                return object.key.instance != entry.authored.instanceId;
-            }))
-                return InstanceFailure(MakeError(Prefab::PrefabErrors::ResolutionStale), entry);
-            if (auto valid = resolver.ValidateRevisionPublication(candidate.RootAsset(), candidate.Revision(), {}, limits);
-                valid.HasError())
+            if (auto valid = ValidatePlacement(entry, context); valid.HasError())
                 return InstanceFailure(valid.ErrorValue(), entry);
+            const auto &candidate = *entry.expanded;
             auto remapped = Prefab::RemapPrefabCandidateToScene(candidate, occupied, {}, limits);
             if (remapped.HasError())
                 return InstanceFailure(remapped.ErrorValue(), entry);

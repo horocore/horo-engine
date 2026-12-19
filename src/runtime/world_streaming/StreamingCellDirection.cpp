@@ -60,6 +60,39 @@ namespace Horo::WorldStreaming {
             });
         }
 
+        /** @brief Each publisher must have an exact retirement binding. Readers may also hold non-publishing leases. */
+        [[nodiscard]] bool PublishersOwned(const Requirements &leases,
+                                           const std::span<const StreamingCellActivationRequirement> publishers) noexcept {
+            if (publishers.size() > leases.size())
+                return false;
+            // Unique leases retain dependency order. Only the transaction is sorted by service identity.
+            const auto matches = std::ranges::count_if(leases, [publishers](const auto &lease) {
+                return std::ranges::binary_search(publishers, lease);
+            });
+            return static_cast<std::size_t>(matches) == publishers.size();
+        }
+
+        [[nodiscard]] bool MatchesComposition(const WorldStreamingRuntimeComposition &composition, const StreamingRuntimeOwnerToken &owner,
+                                              StreamingRuntimeCompositionRevision revision, const StreamingFence &fence) noexcept {
+            return composition.Owner() == owner && composition.Revision() == revision && owner.partition == fence.partition &&
+                   owner.epoch == fence.epoch;
+        }
+
+        [[nodiscard]] bool ProvidersCurrent(const WorldStreamingRuntimeComposition &composition,
+                                            std::span<const StreamingCellActivationRequirement> publishers) {
+            bool scene = false;
+            for (const auto &publisher : publishers) {
+                const auto service = composition.Resolve(publisher.participant);
+                if (service.HasError() || service.Value().revision != publisher.revision)
+                    return false;
+                if (service.Value().role == StreamingRuntimeServiceRole::SceneRuntime)
+                    scene = true;
+                else if (service.Value().role != StreamingRuntimeServiceRole::FeatureAdapter)
+                    return false;
+            }
+            return scene;
+        }
+
         /** @brief Captures each adapter binding before transferring ownership or reserving scheduler capacity. */
         [[nodiscard]] Result<Requirements> CaptureRequirements(
             const StreamingCellDirectionConfig &config,
@@ -215,6 +248,32 @@ namespace Horo::WorldStreaming {
         return Result<StreamingCellOperation>::Success(operation_);
     }
 
+    /** @copydoc StreamingCellDirectionOwner::PrepareActivation */
+    Result<StreamingCellActivationTransaction> StreamingCellDirectionOwner::PrepareActivation(
+        const WorldStreamingRuntimeComposition &composition, const StreamingRuntimeOwnerToken &owner,
+        StreamingRuntimeCompositionRevision revision, StreamingCellActivationId activation,
+        std::span<const StreamingCellActivationRequirement> required,
+        std::vector<std::unique_ptr<IStreamingCellActivationReceipt>> receipts) {
+        using enum StreamingCellActivationLifecycle;
+        const bool active =
+            !committing_ && !demandClosed_ && reservation_ && composition.State() == WorldStreamingRuntimeCompositionState::Active;
+        const CommitScope scope{committing_};
+        const StreamingCellActivationContext context{activation, operation_, requirements_.size(), active ? Active : Cancelling,
+                                                     composition.Scheduler().Owner()};
+        auto prepared = StreamingCellActivationTransaction::Prepare(context, required, std::move(receipts));
+        if (prepared.HasError())
+            return prepared;
+        auto transaction = std::move(prepared).Value();
+        const auto publishers = transaction.Requirements();
+        if (Scheduler() != &composition.Scheduler() || !MatchesComposition(composition, owner, revision, operation_.Handle().fence) ||
+            !BindingsCurrent(participants_, requirements_, operation_.Handle()) || !PublishersOwned(requirements_, publishers) ||
+            !ProvidersCurrent(composition, publishers)) {
+            RollbackActivation(transaction);
+            return Internal::Failure<StreamingCellActivationTransaction>(WorldStreamingErrors::CellActivationStale);
+        }
+        return Result<StreamingCellActivationTransaction>::Success(std::move(transaction));
+    }
+
     /** @copydoc StreamingCellDirectionOwner::CommitActivation */
     Result<void> StreamingCellDirectionOwner::CommitActivation(StreamingCellActivationTransaction &transaction,
                                                                const StreamingCellActivationCommitPoint point,
@@ -233,7 +292,8 @@ namespace Horo::WorldStreaming {
         }
         if (budget.Limits().owner != Scheduler()->Owner())
             return Internal::Failure<void>(WorldStreamingErrors::OwnerFrameStale);
-        if (!BindingsCurrent(participants_, requirements_, operation_.Handle())) {
+        if (!BindingsCurrent(participants_, requirements_, operation_.Handle()) ||
+            !PublishersOwned(requirements_, transaction.Requirements())) {
             RollbackActivation(transaction);
             return Internal::Failure<void>(WorldStreamingErrors::CellDirectionStale);
         }
@@ -304,10 +364,41 @@ namespace Horo::WorldStreaming {
     }
 
     /** @copydoc StreamingCellDirectionOwner::RevokeParticipants */
-    void StreamingCellDirectionOwner::RevokeParticipants() const noexcept {
+    void StreamingCellDirectionOwner::RevokeParticipants() noexcept {
+        const CommitScope scope{committing_};
         for (const auto &participant : participants_)
             if (participant)
                 participant->RevokeAccess();
+    }
+
+    /** @copydoc StreamingCellDirectionOwner::PollNextParticipant */
+    Result<bool> StreamingCellDirectionOwner::PollNextParticipant(StreamingOwnerFrameBudget &budget, std::uint64_t elapsedNanoseconds) {
+        if (nextRetirement_ == participants_.size())
+            return Result<bool>::Success(true);
+        auto &participant = participants_[nextRetirement_];
+        const auto &expected = requirements_[nextRetirement_];
+        if (!MatchesBinding(*participant, expected, operation_.Handle()))
+            return Internal::Failure<bool>(WorldStreamingErrors::CellDirectionStale);
+        const auto admitted = budget.TryConsume(Scheduler()->Owner(), participant->MaximumRetirementNanoseconds(), elapsedNanoseconds);
+        if (admitted.HasError())
+            return Result<bool>::Failure(admitted.ErrorValue());
+        if (!admitted.Value())
+            return Result<bool>::Success(false);
+        if (!retirementStarted_) {
+            participant->BeginRetirement();
+            retirementStarted_ = true;
+        }
+        auto polled = participant->PollRetirement();
+        if (polled.HasError())
+            return Result<bool>::Failure(polled.ErrorValue());
+        if (!polled.Value())
+            return Result<bool>::Success(false);
+        if (const auto &ack = *polled.Value(); ack.operation != operation_.Handle() || ack.participant != expected)
+            return Internal::Failure<bool>(WorldStreamingErrors::CellDirectionStale);
+        participant.reset();
+        ++nextRetirement_;
+        retirementStarted_ = false;
+        return Result<bool>::Success(nextRetirement_ == participants_.size());
     }
 
     /** @copydoc StreamingCellDirectionOwner::PollRetirement */
@@ -319,33 +410,12 @@ namespace Horo::WorldStreaming {
             return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::CellDirectionLifecycleUnavailable);
         if (budget.Limits().owner != Scheduler()->Owner())
             return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::OwnerFrameStale);
-        if (nextRetirement_ < participants_.size()) {
-            auto &participant = participants_[nextRetirement_];
-            const auto &expected = requirements_[nextRetirement_];
-            if (!MatchesBinding(*participant, expected, operation_.Handle()))
-                return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::CellDirectionStale);
-            const auto admitted = budget.TryConsume(Scheduler()->Owner(), participant->MaximumRetirementNanoseconds(), elapsedNanoseconds);
-            if (admitted.HasError())
-                return Result<StreamingCellOperation>::Failure(admitted.ErrorValue());
-            if (!admitted.Value())
-                return Result<StreamingCellOperation>::Success(operation_);
-            if (!retirementStarted_) {
-                participant->BeginRetirement();
-                retirementStarted_ = true;
-            }
-            auto polled = participant->PollRetirement();
-            if (polled.HasError())
-                return Result<StreamingCellOperation>::Failure(polled.ErrorValue());
-            if (!polled.Value())
-                return Result<StreamingCellOperation>::Success(operation_);
-            if (const auto &ack = *polled.Value(); ack.operation != operation_.Handle() || ack.participant != expected)
-                return Internal::Failure<StreamingCellOperation>(WorldStreamingErrors::CellDirectionStale);
-            participant.reset();
-            ++nextRetirement_;
-            retirementStarted_ = false;
-            if (nextRetirement_ < participants_.size())
-                return Result<StreamingCellOperation>::Success(operation_);
-        }
+        const CommitScope scope{committing_};
+        const auto drained = PollNextParticipant(budget, elapsedNanoseconds);
+        if (drained.HasError())
+            return Result<StreamingCellOperation>::Failure(drained.ErrorValue());
+        if (!drained.Value())
+            return Result<StreamingCellOperation>::Success(operation_);
         auto next = AdvanceReservation(StreamingCellOperationTransition::AcknowledgeRetirement);
         if (next.HasError())
             return next;

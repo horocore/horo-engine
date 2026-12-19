@@ -4,7 +4,7 @@
  * @file SceneSourceModel.h
  * @brief Backend-neutral authored Scene values shared by bounded source decoding and editor documents.
  *
- * The writer selects the earliest schema that preserves the values, from legacy schema 1 to schema 6 for direct Activated children.
+ * The writer selects the earliest schema that preserves the values, from legacy schema 1 to schema 7 for prefab child edits.
  * Editor visibility, lock state and child references are inert authoring data. Owning runtime composition admits their use explicitly.
  */
 
@@ -15,6 +15,7 @@
 #include "Horo/Gameplay/BehaviorComponent.h"
 #include "Horo/Gameplay/SerializedComponent.h"
 #include "Horo/Math/SceneMath.h"
+#include "Horo/Prefab/PrefabHierarchyOverrideTypes.h"
 #include "Horo/Prefab/PrefabIdentity.h"
 #include "Horo/Prefab/PrefabValueOverrideTypes.h"
 #include "Horo/Runtime/Scene/CharacterSceneComponents.h"
@@ -127,6 +128,8 @@ namespace Horo::SceneSource {
         std::optional<SceneObjectId> parent;                          /**< Optional containing-scene parent; never a prefab member. */
         Math::Transform rootTransform;                                /**< Placement transform, separate from prefab-local transforms. */
         std::optional<Prefab::PrefabValueOverrideSet> valueOverrides; /**< Exact source-relative intent; absence preserves legacy bytes. */
+
+        std::vector<Prefab::PrefabHierarchyDelta> hierarchyOverrides; /**< Child intent scoped to this placement only. */
 
         [[nodiscard]] bool operator==(const ScenePrefabInstance &) const noexcept = default;
     };

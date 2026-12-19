@@ -256,6 +256,8 @@ namespace Horo::PlatformServices {
             const auto sink = std::make_shared<MetricCaptureSink>();
             REQUIRE(Telemetry::Runtime::Initialize({.queueCapacity = 256, .enabled = true}, sink));
             [[maybe_unused]] const TelemetryShutdown telemetryShutdown;
+            [[maybe_unused]] const MetricExportRelease exportRelease{*sink};
+            REQUIRE(HoldWriterAtFirstExport(*sink));
             const auto generation = Telemetry::Runtime::GetDiagnosticSnapshot().runtimeGeneration;
             REQUIRE(generation != 0);
             CHECK(generation != previousGeneration);
@@ -268,6 +270,7 @@ namespace Horo::PlatformServices {
             REQUIRE(backend->requests.MarkRunning(accepted.Value()).HasValue());
             REQUIRE(backend->requests.CompleteSuccess(accepted.Value()).HasValue());
             REQUIRE(frontend.Close().HasValue());
+            sink->ReleaseExport();
             REQUIRE(Telemetry::Runtime::Flush(std::chrono::seconds{2}));
             CHECK(sink->Value("horo.platform_services.request.lifecycle", "outcome", "accepted") == 1.0);
             CHECK(sink->Value("horo.platform_services.request.lifecycle", "outcome", "succeeded") == 1.0);
