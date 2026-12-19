@@ -487,8 +487,7 @@ def particle_arena(raster, count, direction):
     return descriptors, [stride, stride], data
 
 
-def particle_draw(raster, root, count, direction):
-    args = raster.cleanup, raster.gpu, raster.device
+def particle_bindings(raster, root, count, direction):
     kinds = (STORAGE, vk.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, vk.VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
     stages = vk.VK_SHADER_STAGE_COMPUTE_BIT | vk.VK_SHADER_STAGE_VERTEX_BIT
     bindings = [
@@ -504,6 +503,12 @@ def particle_draw(raster, root, count, direction):
         "VfxGpuSortMain",
     )
     ds = bind_ranges(raster.cleanup, raster.device, descriptor, descriptors, kinds)
+    return layout, sort, ds, offsets, arena
+
+
+def particle_draw(raster, root, count, direction):
+    args = raster.cleanup, raster.gpu, raster.device
+    layout, sort, ds, offsets, arena = particle_bindings(raster, root, count, direction)
     image, target = raster.image(
         SIZE,
         vk.VK_IMAGE_USAGE_TRANSFER_SRC_BIT | vk.VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,

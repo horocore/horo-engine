@@ -56,70 +56,6 @@ namespace Horo::Render::ProtocolFake {
         CHECK(Value(frontend->PollDrain()) == RenderBackendDrainProgress::Drained);
     }
 
-    TEST_CASE("FAKE cold canonical inventory rollback reaps actual registry pins before a frame-free retry",
-              "[vfx-gpu][frontend][protocol-fake][rollback]") {
-        Vfx::Tests::GpuSeedFixture seed;
-        const auto seedOwner = seed.Prepare();
-        const auto descriptor = seedOwner->Preparation().descriptor;
-        const auto physical = descriptor.layout.byteCount * VfxGpuStateBufferCount(descriptor) + GpuParticleForceWords::Bytes + 4;
-        RenderFrontendMemoryConfig memory;
-        memory.budget = {.hardCapBytes = physical,
-                         .defaultBlockBytes = physical,
-                         .maximumBlockBytes = physical,
-                         .maximumAlignment = 16,
-                         .maximumPools = 4,
-                         .maximumBlocks = 16,
-                         .maximumReservations = 16,
-                         .maximumAllocations = 16};
-        auto audit = std::make_shared<Audit>();
-        audit->extraMetadataBytes = 256U * 1024U;
-        auto frontend = Create(audit, memory);
-        auto small = seed.Info();
-        small.maximumRetainedBytes = 128U * 1024U;
-        auto rejectedOwner = Value(GpuParticleSimulator::Create(Vfx::Tests::CookGpuParticleSource(seed.Source()), small));
-        auto *sameOwner = rejectedOwner.get();
-        const auto rejected = PrepareCold(*frontend, *rejectedOwner);
-        REQUIRE(rejected.HasError());
-        REQUIRE(audit->nativePreparations == 1);
-        CHECK(rejectedOwner.get() == sameOwner);
-        CHECK_FALSE(rejectedOwner->RenderState().active);
-        REQUIRE_FALSE(audit->simulation.expired());
-        const std::weak_ptr<Simulation> abandoned = audit->simulation;
-        CHECK(audit->Sim()->RetainedPayloadBytes() > small.maximumRetainedBytes);
-        REQUIRE(frontend->MemorySnapshot().committedBackingBytes == physical);
-        const auto traceStart = audit->coldCallCount;
-        auto corrected = seed.Info();
-        auto retryOwner = Value(GpuParticleSimulator::Create(Vfx::Tests::CookGpuParticleSource(seed.Source()), corrected));
-        CHECK(SameVfxGpuIdentity(rejectedOwner->Preparation().descriptor.identity, retryOwner->Preparation().descriptor.identity));
-        CHECK(rejectedOwner->Preparation().descriptor.initializationDigest != retryOwner->Preparation().descriptor.initializationDigest);
-        const auto prepared = PrepareCold(*frontend, *retryOwner);
-        INFO((prepared.HasError() ? prepared.ErrorValue().code.Value() + ": " + prepared.ErrorValue().message
-                                  : "Corrected cold retry admitted."));
-        REQUIRE(prepared.HasValue());
-        CHECK(prepared.Value().IsLive());
-        CHECK(abandoned.expired());
-        CHECK(audit->reaped == 1);
-        CHECK(audit->nativePreparations == 2);
-        CHECK(audit->encodes == 0);
-        const auto trace = std::span{audit->coldCalls}.subspan(traceStart, audit->coldCallCount - traceStart);
-        const auto realize = std::ranges::find(trace, ColdCall::Realize);
-        const auto destroyed = std::ranges::find(trace, ColdCall::DestroyBuffer);
-        const auto reaped = std::ranges::find(trace, ColdCall::Reaped);
-        const auto query = std::ranges::find(trace, ColdCall::QueryBuffer);
-        REQUIRE(realize != trace.end());
-        REQUIRE(destroyed != trace.end());
-        REQUIRE(reaped != trace.end());
-        REQUIRE(query != trace.end());
-        // Native inventory maintenance releases pins; the subsequent existing frontend drain owns actual destruction.
-        CHECK(realize < reaped);
-        CHECK(reaped < destroyed);
-        CHECK(destroyed < query);
-        CHECK(frontend->MemorySnapshot().committedBackingBytes == physical);
-        CHECK(retryOwner->Activate(prepared.Value()).HasValue());
-        REQUIRE(frontend->BeginShutdown().HasValue());
-        CHECK(Value(frontend->PollDrain()) == RenderBackendDrainProgress::Drained);
-    }
-
     /** @brief Provides a valid large fake arena so double charging exceeds the deliberately tight per-simulation budget. */
     NativeVfxGpuPreparationResources ArenaPlan() {
         return {{512U * 1024U, RenderBufferUsage::Uniform, RenderBufferAccess::HostVisible}, 2048, 256};
@@ -149,6 +85,63 @@ namespace Horo::Render::ProtocolFake {
     void CloseCold(RenderFrontend &frontend) {
         REQUIRE(frontend.BeginShutdown().HasValue());
         CHECK(Value(frontend.PollDrain()) == RenderBackendDrainProgress::Drained);
+    }
+
+    void CheckRetryOrder(std::span<const ColdCall> trace) {
+        const auto realize = std::ranges::find(trace, ColdCall::Realize);
+        const auto destroyed = std::ranges::find(trace, ColdCall::DestroyBuffer);
+        const auto reaped = std::ranges::find(trace, ColdCall::Reaped);
+        const auto query = std::ranges::find(trace, ColdCall::QueryBuffer);
+        REQUIRE(realize != trace.end());
+        REQUIRE(destroyed != trace.end());
+        REQUIRE(reaped != trace.end());
+        REQUIRE(query != trace.end());
+        // Native inventory maintenance releases pins; the subsequent existing frontend drain owns actual destruction.
+        CHECK(realize < reaped);
+        CHECK(reaped < destroyed);
+        CHECK(destroyed < query);
+    }
+
+    TEST_CASE("FAKE cold canonical inventory rollback reaps actual registry pins before a frame-free retry",
+              "[vfx-gpu][frontend][protocol-fake][rollback]") {
+        Vfx::Tests::GpuSeedFixture seed;
+        const auto seedOwner = seed.Prepare();
+        const auto descriptor = seedOwner->Preparation().descriptor;
+        const auto physical = InventoryBytes(descriptor, {});
+        auto audit = std::make_shared<Audit>();
+        audit->extraMetadataBytes = 256U * 1024U;
+        auto frontend = Create(audit, InventoryMemory(physical));
+        auto small = seed.Info();
+        small.maximumRetainedBytes = 128U * 1024U;
+        auto rejectedOwner = Value(GpuParticleSimulator::Create(Vfx::Tests::CookGpuParticleSource(seed.Source()), small));
+        auto *sameOwner = rejectedOwner.get();
+        const auto rejected = PrepareCold(*frontend, *rejectedOwner);
+        REQUIRE(rejected.HasError());
+        REQUIRE(audit->nativePreparations == 1);
+        CHECK(rejectedOwner.get() == sameOwner);
+        CHECK_FALSE(rejectedOwner->RenderState().active);
+        REQUIRE_FALSE(audit->simulation.expired());
+        const std::weak_ptr<Simulation> abandoned = audit->simulation;
+        CHECK(audit->Sim()->RetainedPayloadBytes() > small.maximumRetainedBytes);
+        REQUIRE(frontend->MemorySnapshot().committedBackingBytes == physical);
+        const auto traceStart = audit->coldCallCount;
+        auto corrected = seed.Info();
+        auto retryOwner = Value(GpuParticleSimulator::Create(Vfx::Tests::CookGpuParticleSource(seed.Source()), corrected));
+        CHECK(SameVfxGpuIdentity(rejectedOwner->Preparation().descriptor.identity, retryOwner->Preparation().descriptor.identity));
+        CHECK(rejectedOwner->Preparation().descriptor.initializationDigest != retryOwner->Preparation().descriptor.initializationDigest);
+        const auto prepared = PrepareCold(*frontend, *retryOwner);
+        INFO((prepared.HasError() ? prepared.ErrorValue().code.Value() + ": " + prepared.ErrorValue().message
+                                  : "Corrected cold retry admitted."));
+        REQUIRE(prepared.HasValue());
+        CHECK(prepared.Value().IsLive());
+        CHECK(abandoned.expired());
+        CHECK(audit->reaped == 1);
+        CHECK(audit->nativePreparations == 2);
+        CHECK(audit->encodes == 0);
+        CheckRetryOrder(std::span{audit->coldCalls}.subspan(traceStart, audit->coldCallCount - traceStart));
+        CHECK(frontend->MemorySnapshot().committedBackingBytes == physical);
+        CHECK(retryOwner->Activate(prepared.Value()).HasValue());
+        CloseCold(*frontend);
     }
 
     TEST_CASE("FAKE native uniform arena is real registry inventory charged once and pinned through logical release",
