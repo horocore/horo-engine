@@ -96,9 +96,9 @@ TEST_CASE("Runtime reduced motion completes decorative timelines once and preser
     CheckGeometry(repeated, decorative ? 50 : 200);
 }
 
-TEST_CASE("Runtime flash suppression removes tagged styling and keeps timeline events",
+TEST_CASE("Flash suppression and high contrast preserve motion timing and semantic markers",
           "[runtime_ui][animation][integration][accessibility]") {
-    HostFixture fixture{{.flashTrack = true}};
+    HostFixture fixture{{.focusAccess = true, .flashTrack = true}};
     auto &owner = *fixture.participant;
     REQUIRE(owner.Start(Stable<UiAnimationId>(1)).HasValue());
     REQUIRE(owner.Start(Stable<UiAnimationId>(4)).HasValue());
@@ -114,8 +114,17 @@ TEST_CASE("Runtime flash suppression removes tagged styling and keeps timeline e
         REQUIRE(color != properties.end());
         return std::get<UiStyleColor>(color->value).red;
     };
+    REQUIRE(fixture.attachedFocus);
+    REQUIRE(fixture.attachedFocus->FocusDefault().HasValue());
+    const auto focused = fixture.attachedFocus->CurrentFocus();
+    REQUIRE(focused.HasValue());
+    REQUIRE(focused.Value());
+    REQUIRE(focused.Value()->element == element);
     CHECK(fill(initial) == 0.9F);
-    REQUIRE(owner.SetVisualAccessibility({.revision = 1, .suppressFlash = true}).HasValue());
+    const bool highContrast = GENERATE(false, true);
+    const bool suppressFlash = !highContrast || GENERATE(false, true);
+    CAPTURE(highContrast, suppressFlash);
+    REQUIRE(owner.SetVisualAccessibility({.revision = 1, .highContrast = highContrast, .suppressFlash = suppressFlash}).HasValue());
     CHECK(owner.SetVisualAccessibility({.revision = 1}).HasError());
     CHECK(fill(initial) == 0.9F);
     fixture.clock.Advance(Duration::FromMilliseconds(60));
@@ -124,7 +133,7 @@ TEST_CASE("Runtime flash suppression removes tagged styling and keeps timeline e
     CHECK(Horo::Tests::AllocationProbe::Count() == before);
     REQUIRE(updated.HasValue());
     auto suppressed = Frame(owner);
-    CHECK(fill(suppressed) == 0.3F);
+    CHECK(fill(suppressed) == (highContrast ? 1.0F : 0.3F));
     REQUIRE(suppressed.Markers().size() == 1);
     CHECK(suppressed.Markers().front().marker == Stable<UiAnimationMarkerId>(1));
     CheckGeometry(suppressed, 110);
