@@ -1952,3 +1952,8 @@ NetworkRuntime public header consumer covers this additive API.
 `HoroEngine::NetworkRuntime` owns `Horo/Network/NetworkGameSession.h` and
 its generated standalone header check. This opt-in owner composes the player
 roster and replication leases without introducing a transport dependency.
+
+`HoroEngine::NetworkHistoricalQuery` owns `Horo/Network/ServerHistoricalQuery.h`.
+Only opt-in consumers link the bridge between NetworkInputHistory and
+NetworkRuntime. The standalone public header consumer builds with the
+replication capture tests. Neither owner depends back on the bridge.

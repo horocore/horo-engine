@@ -211,6 +211,7 @@ horo_allow_target_dependencies(TARGET HoroNetworkInputHistory DEPENDENCIES HoroN
 if(TARGET HoroNetworkPhysicsPrediction)
     horo_allow_target_dependencies(TARGET HoroNetworkPhysicsPrediction DEPENDENCIES HoroNetworkInputHistory HoroPhysics)
 endif()
+horo_allow_target_dependencies(TARGET HoroNetworkHistoricalQuery DEPENDENCIES HoroNetworkRuntime HoroNetworkInputHistory)
 horo_allow_target_dependencies(TARGET HoroNetworkStreamingInterest DEPENDENCIES HoroNetworkRuntime HoroWorldStreaming)
 horo_allow_target_dependencies(TARGET HoroNetworkRuntime
     DEPENDENCIES HoroNetworkApi HoroNetworkTransportPolicy HoroRuntimeScene HoroRuntime HoroSecurity HoroAssetIdentity)

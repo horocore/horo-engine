@@ -697,6 +697,7 @@ target_link_libraries(HoroNetworkRuntimeTests PRIVATE HoroEngine::NetworkRuntime
 horo_register_catch_test(HoroNetworkRuntimeTests LABELS "unit;network;headless")
 add_executable(HoroReplicationStateCaptureTests
         support/AllocationProbe.cpp
+        unit/runtime/networking/ServerHistoricalQueryTests.cpp
         unit/runtime/networking/ReplicationStateCaptureTests.cpp
         unit/runtime/networking/ReplicationCaptureContainerTests.cpp
         unit/runtime/networking/ReplicationCaptureSchedulingTests.cpp
@@ -705,6 +706,8 @@ add_executable(HoroReplicationStateCaptureTests
 target_compile_features(HoroReplicationStateCaptureTests PRIVATE cxx_std_20)
 target_include_directories(HoroReplicationStateCaptureTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
 target_link_libraries(HoroReplicationStateCaptureTests PRIVATE HoroEngine::NetworkRuntime)
+target_link_libraries(HoroReplicationStateCaptureTests PRIVATE HoroEngine::NetworkHistoricalQuery)
+add_dependencies(HoroReplicationStateCaptureTests HoroNetworkHistoricalQueryPublicHeaderConsumer)
 horo_register_catch_test(HoroReplicationStateCaptureTests LABELS "unit;network;headless;replication_capture")
 add_executable(HoroReplicationStateCodecTests
         unit/runtime/networking/ReplicationStateCodecTests.cpp

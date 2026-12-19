@@ -203,6 +203,7 @@ namespace Horo::Network {
         [[nodiscard]] Result<void> Shutdown();
 
     private:
+        friend class ServerHistoricalQuery; /**< Validates server decisions without exporting ledger internals. */
         NetworkInputHistory(const NetworkInputGrant &grant, NetworkInputLimits limits);
         [[nodiscard]] Result<void> Check(const NetworkInputGrant &current, ReplicationExecutionRole expected) const;
         [[nodiscard]] Result<std::size_t> AdmitFrames(Input::SimulationTick first, std::size_t count, std::span<const std::byte> payload);

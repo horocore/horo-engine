@@ -677,6 +677,9 @@ horo_configure_target_header_boundary(HoroNetworkInputHistory PUBLIC_HEADERS
 horo_configure_target_header_boundary(HoroNetworkPhysicsPrediction PUBLIC_HEADERS
     Horo/Network/NetworkPhysicsPrediction.h
 )
+horo_configure_target_header_boundary(HoroNetworkHistoricalQuery PUBLIC_HEADERS
+    Horo/Network/ServerHistoricalQuery.h
+)
 horo_configure_target_header_boundary(HoroNetworkStreamingInterest PUBLIC_HEADERS
     Horo/Network/StreamingInterest.h
 )
