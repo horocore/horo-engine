@@ -375,6 +375,27 @@ namespace Horo::Runtime::Ui {
             CHECK(fixture.sequence == 1);
         }
 
+        TEST_CASE("An advanced world presentation drains obsolete pointer state on an empty tick", "[runtime_ui][pointer][world]") {
+            PointerFixture fixture{true, UiRenderMode::WorldSpace};
+            const std::array press{WorldSample(UiPointerEdge::Press)};
+            REQUIRE(fixture.PumpWorld(press, 1).Value().activePointers == 1);
+            const auto sequence = fixture.sequence;
+            UiPresentationReceipt receipt{fixture.view,
+                                          fixture.descriptor.canvas,
+                                          fixture.layout.Descriptor().interaction.Next().Value(),
+                                          UiRenderSnapshotRevision::Create(2).Value(),
+                                          UiPresentationOutcome::Presented,
+                                          UiPresentationReason::None};
+            if (GENERATE(false, true))
+                receipt.worldProjection = fixture.presented.WorldProjection();
+            REQUIRE(fixture.presented.Apply(receipt).Value());
+            const auto rejected = fixture.PumpWorld({}, 600);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == UiErrors::EventDispatchSourceStale.code.Value());
+            CHECK(fixture.sequence == sequence);
+            CHECK(fixture.captures.IsDrained());
+        }
+
         TEST_CASE("World presentation loss retires capture before physical or accessible defaults", "[runtime_ui][pointer][world]") {
             PointerFixture fixture{true, UiRenderMode::WorldSpace};
             const auto plane = *fixture.presented.WorldProjection();

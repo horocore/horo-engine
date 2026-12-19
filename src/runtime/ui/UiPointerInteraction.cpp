@@ -205,6 +205,13 @@ namespace Horo::Runtime::Ui {
             return Result<void>::Failure(MakeError(UiErrors::EventDispatchReentrant));
         const auto &owner = descriptor_.owner;
         const auto &hit = environment.hitTesting.Descriptor();
+        // A newer presentation on the bound canvas permanently supersedes this interaction.
+        // Release obsolete leases even if the new tree or hit snapshot already replaced ours.
+        if (environment.presented.View() == owner.view && environment.presented.Canvas() == owner.canvas &&
+            environment.presented.LastPresentedInteraction().Compare(owner.interaction) == UiRevisionRelation::Newer) {
+            CancelTransient();
+            return Result<void>::Failure(MakeError(UiErrors::EventDispatchSourceStale));
+        }
         if (environment.tree.State() != UiElementTreeState::Active || environment.tree.Instance() != owner.instance ||
             environment.tree.Canvas() != owner.canvas || environment.tree.SourceDocument() != owner.document ||
             environment.tree.Revision() != owner.tree || hit.instance != owner.instance || hit.canvas != owner.canvas ||
