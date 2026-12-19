@@ -330,6 +330,40 @@ namespace Horo::Runtime::Ui {
             REQUIRE(invalid.HasError());
         }
 
+        TEST_CASE("Mixed UI geometry admits exact budgets and rejects each independent shortfall",
+                  "[runtime_ui][render_geometry][limits]") {
+            const auto snapshot = MakeSnapshot(2);
+            UiRenderGeometryLimits limits{44, 66, 5};
+            SECTION("exact fit") {}
+            SECTION("vertex limit") {
+                --limits.vertices;
+            }
+            SECTION("index limit") {
+                --limits.indices;
+            }
+            SECTION("draw limit") {
+                --limits.batches;
+            }
+            auto created = UiRenderGeometryArena::Create({snapshot.Descriptor().view, limits, 1, true});
+            REQUIRE(created.HasValue());
+            auto arena = std::move(created).Value();
+            const auto result = arena.Build(snapshot);
+            if (limits == UiRenderGeometryLimits{44, 66, 5}) {
+                REQUIRE(result.HasValue());
+                CHECK(result.Value().Vertices().size() == limits.vertices);
+                CHECK(result.Value().Indices().size() == limits.indices);
+                CHECK(result.Value().Batches().size() == limits.batches);
+                CHECK(arena.CpuWorkStatistics().succeeded == 1);
+            } else {
+                REQUIRE(result.HasError());
+                CHECK(result.ErrorValue().code.Value() == UiErrors::RenderGeometryCapacityExceeded.code.Value());
+                CHECK(arena.Statistics().failedBuilds == 1);
+                CHECK(arena.IsDrained());
+                CHECK(arena.CpuWorkStatistics().succeeded == 0);
+            }
+            CHECK(arena.CpuWorkStatistics().attempts == 1);
+        }
+
         TEST_CASE("UI geometry reports leased plan-slot exhaustion", "[runtime_ui][render_geometry][limits]") {
             const auto snapshot = MakeSnapshot(2);
             auto arena = MakeArena(1);
