@@ -49,10 +49,10 @@ namespace Horo::Agent {
                 auto result = operation.get_future();
                 std::promise<Completion> completion;
                 auto pending = completion.get_future();
-                worker_ = std::jthread{[operation = std::move(operation), result = std::move(result),
-                                        completion = std::move(completion)](const std::stop_token stop) mutable {
+                worker_.emplace([operation = std::move(operation), result = std::move(result),
+                                 completion = std::move(completion)](const std::stop_token stop) mutable {
                     CompleteOnWorker(operation, result, completion, stop);
-                }};
+                });
                 reply_ = std::move(pending);
                 abandoned_ = false;
                 return true;
@@ -63,7 +63,8 @@ namespace Horo::Agent {
 
         /** @brief Requests cancellation for the active operation, suppressing even an already-completed reply. */
         void Cancel() noexcept {
-            worker_.request_stop();
+            if (worker_)
+                worker_->request_stop();
         }
 
         /** @brief Retires the current workspace's operation and prevents its result from reaching the next workspace. */
@@ -78,9 +79,9 @@ namespace Horo::Agent {
                 return std::nullopt;
             // The promise becomes ready at thread exit. Retire the stop source now so replacing
             // the jthread or closing the editor cannot cancel an already-drained turn.
-            const bool cancelled = worker_.get_stop_token().stop_requested();
-            worker_.join();
-            worker_ = {};
+            const bool cancelled = worker_->get_stop_token().stop_requested();
+            worker_->join();
+            worker_.reset();
             auto ready = std::move(reply_);
             if (abandoned_)
                 return Completion{CompletionState::Abandoned, {}};
@@ -100,7 +101,7 @@ namespace Horo::Agent {
 
         /** @brief Reports whether the active operation can receive a new cancellation request. */
         [[nodiscard]] bool CanCancel() const noexcept {
-            return Busy() && !worker_.get_stop_token().stop_requested();
+            return Busy() && !worker_->get_stop_token().stop_requested();
         }
 
     private:
@@ -124,7 +125,7 @@ namespace Horo::Agent {
             }
         }
 
-        std::jthread worker_;
+        std::optional<std::jthread> worker_;
         std::future<Completion> reply_;
         bool abandoned_{};
     };
