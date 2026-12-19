@@ -208,6 +208,32 @@ namespace Horo::Runtime::Ui {
             REQUIRE(UiLocaleFallbackChain::Create({invalid}).HasError());
         }
 
+        TEST_CASE("Locale switches honor script priority and reject invalid trailing fallback evidence",
+                  "[runtime_ui][localization][asset]") {
+            const auto reference = UiLocalizedAssetReference::Create(Type("core.font"), UiLocalizedAssetFallbackPolicy::Required,
+                                                                     {{Locale("sr-Latn"), Asset(1)}, {Locale("sr-Cyrl"), Asset(2)}});
+            REQUIRE(reference.HasValue());
+            const std::array cyrillic{Locale("sr-Cyrl-RS"), Locale("SR-cyrl"), Locale("sr-Latn")};
+            const auto first = reference.Value().Resolve(cyrillic);
+            REQUIRE(first.HasValue());
+            REQUIRE(first.Value().has_value());
+            CHECK(first.Value()->asset == Asset(2));
+            CHECK(first.Value()->matchedLocale == "sr-Cyrl");
+
+            const std::array duplicate{Locale("sr-Latn"), Locale("sr-Cyrl"), Locale("SR-latn")};
+            const auto rejected = reference.Value().Resolve(duplicate);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == UiErrors::LocaleFallbackChainInvalid.code.Value());
+
+            const auto latin = UiLocaleFallbackChain::Create({Locale("sr-Latn-RS"), Locale("sr-Latn"), Locale("sr-Cyrl")});
+            REQUIRE(latin.HasValue());
+            const auto second = reference.Value().Resolve(latin.Value());
+            REQUIRE(second.HasValue());
+            REQUIRE(second.Value().has_value());
+            CHECK(second.Value()->asset == Asset(1));
+            CHECK(first.Value()->matchedLocale == "sr-Cyrl");
+        }
+
         TEST_CASE("Runtime UI documents atomically enumerate localized asset dependencies", "[runtime_ui][localization][document]") {
             UiDocumentBuilder builder{StableId<UiDocumentId>(7), UiDocumentRevision::Create(1).Value()};
             const UiLocalizedText text = UiLocalizedText::Create(UiMessageKey::Create("game", "menu.title").Value(), "Title").Value();
