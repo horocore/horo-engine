@@ -112,6 +112,36 @@ namespace Horo::Editor {
             CHECK(document->Source().segments.back().stems.front().gain == 1.0F);
         }
 
+        TEST_CASE("Score preview follows edited defaults across undo without retaining temporary overrides", "[audio][authoring][music]") {
+            Session session;
+            const auto instance = session.identity.instance;
+            auto document = AdaptiveMusicDocument::Open(session.identity, session.score);
+            REQUIRE(document);
+            const auto verify = [&](std::uint64_t revision, std::uint64_t expectedFrame) {
+                auto window = session.Window(revision);
+                window.values = {};
+                const auto preview = document->Preview(instance, window);
+                CHECK(preview.selection == SelectAdaptiveMusicRule(document->Source(), window.request, window.values));
+                REQUIRE(preview.transition);
+                CHECK(preview.transition->sampleFrame == expectedFrame);
+            };
+
+            verify(12, 115);
+            auto parameter = session.score.parameters.front();
+            parameter.defaultValue = 0.5F;
+            REQUIRE(document->Apply(instance, 12, parameter) == Status::Valid);
+            verify(13, 120);
+            session.values.front().value = 0.0F;
+            const auto temporary = document->Preview(instance, session.Window(13));
+            REQUIRE(temporary.transition);
+            CHECK(temporary.transition->sampleFrame == 115);
+            verify(13, 120);
+            REQUIRE(document->Undo(instance, 13) == Status::Valid);
+            verify(14, 115);
+            REQUIRE(document->Redo(instance, 14) == Status::Valid);
+            verify(15, 120);
+        }
+
         TEST_CASE("Score simulation rejects stale inputs and never consumes a transport reservation", "[audio][authoring][music]") {
             Session session;
             auto document = AdaptiveMusicDocument::Open(session.identity, session.score);
