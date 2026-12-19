@@ -175,7 +175,7 @@ namespace Horo::Network {
             Assets::AssetRegistry registry;
             Assets::MemoryAssetProvider bytes;
             Assets::AssetLoadService loads{jobs, bytes};
-            HeadlessSceneLoadBoundary load{{}, std::chrono::steady_clock::now() + std::chrono::seconds{5}};
+            HeadlessSceneLoadBoundary load = ProductSceneLoad();
             Sha256Digest artifact;
 
             ReplicaResources() {
@@ -530,7 +530,7 @@ namespace Horo::Network {
                 const auto previous = ReplicaMapping();
                 constexpr auto replacement = Runtime::SceneRuntimeId{62};
                 const std::array next{NetworkModeWorld{NetworkModeWorldKind::Client, replacement}};
-                resources.load = {{}, std::chrono::steady_clock::now() + std::chrono::seconds{5}};
+                resources.load = ProductSceneLoad();
                 REQUIRE(host->RequestTravel(next, Session()).HasValue());
                 REQUIRE(host->RunFrame().HasValue());
                 const auto preparationFailure = host->TakeTravelFailure();
