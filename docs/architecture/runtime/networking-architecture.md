@@ -1773,7 +1773,9 @@ refresh during admission must cancel the old run before publishing readiness.
 Any exit requests group cancellation. Owner stop, startup timeout, refusal,
 changed preflight evidence and destruction drain all dispatched process trees
 before releasing the listener. Empty temporary directories are pruned. Written
-content, diagnostics and the used run identity remain. If the runner throws
+content, diagnostics and the used run identity remain. A terminal process result
+or an explicit ProcessLaunchFailed confirms retirement. If the runner throws
+or reports an I/O failure
 without confirming termination, the listener marker stays quarantined.
 Recovery requires all owners stopped and independent confirmation of descendant
 exit as documented in `PlayPreviewWorkspace.h`.

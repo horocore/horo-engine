@@ -2,6 +2,7 @@
 
 #include "Horo/Foundation/Utf8.h"
 #include "Horo/Platform/ExternalProcessContract.h"
+#include "Horo/Platform/PlatformErrors.h"
 
 #include <algorithm>
 #include <atomic>
@@ -11,6 +12,16 @@
 namespace Horo::Application {
     namespace {
         using Started = Result<std::unique_ptr<PlayPreviewSession>>;
+
+        /** @brief Only a terminal result or an explicit failure to start proves that no process tree remains.
+         * A process I/O failure can also mean the platform could not confirm descendant termination. */
+        bool RetirementConfirmed(const Result<ExternalProcessResult> &result) noexcept {
+            if (result.HasValue())
+                return true;
+            const auto &error = result.ErrorValue();
+            const auto &refused = PlatformErrors::ProcessLaunchFailed;
+            return error.domain.Value() == refused.domain.Value() && error.code.Value() == refused.code.Value();
+        }
 
         /** @brief Keep host-private strings intact, including spaces, without accepting embedded terminators. */
         bool ValidArgument(std::string_view value) {
@@ -116,6 +127,7 @@ namespace Horo::Application {
                     if (!token.IsCancellationRequested()) {
                         child.dispatched.store(true);
                         const auto result = runner.Run(child.request, token);
+                        child.uncertain = !RetirementConfirmed(result);
                         Cancel(result.HasError() ? PlayPreviewEnd::LaunchFailed : PlayPreviewEnd::ChildExited);
                     }
                 } catch (...) {
@@ -149,7 +161,7 @@ namespace Horo::Application {
                 if (child.worker.joinable())
                     child.worker.join();
             snapshot.end = terminal.load();
-            // Only a normal runner return attests tree retirement. Quarantine an uncertain listener.
+            // Keep the listener quarantined if any worker could not confirm tree retirement.
             if (std::ranges::any_of(children, &Child::uncertain) || workspace->Release(workspace->Run()).HasError())
                 snapshot.end = PlayPreviewEnd::CleanupFailed;
             workspace.reset();

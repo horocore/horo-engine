@@ -1,10 +1,13 @@
 #include "../../support/OwnedTestDirectory.h"
 #include "Horo/Application/PlayPreviewSession.h"
 #include "Horo/Platform/ExternalProcessContract.h"
+#include "Horo/Platform/PlatformErrors.h"
 
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -42,6 +45,8 @@ namespace Horo::Application {
             std::atomic_bool malformed{};
             int reject{-1};
             bool throwOnLaunch{};
+            bool refuseLaunch{};
+            std::optional<Error> crashFailure;
             bool revokeDuringPrepare{};
             std::size_t revokeOnAdmission{entered.size()};
 
@@ -71,6 +76,8 @@ namespace Horo::Application {
             }
 
             Result<ExternalProcessResult> Run(const ExternalProcessRequest &request, const CancellationToken &token) override {
+                if (refuseLaunch)
+                    return Result<ExternalProcessResult>::Failure(MakeError(PlatformErrors::ProcessLaunchFailed));
                 if (throwOnLaunch) {
                     entered[0].store(true);
                     throw std::runtime_error("tree termination unconfirmed");
@@ -86,6 +93,8 @@ namespace Horo::Application {
                 while (!token.IsCancellationRequested() && crash.load() != static_cast<int>(index))
                     std::this_thread::yield();
                 --active;
+                if (crashFailure && crash.load() == static_cast<int>(index))
+                    return Result<ExternalProcessResult>::Failure(*crashFailure);
                 return Result<ExternalProcessResult>::Success({.exitCode = 17});
             }
 
@@ -235,6 +244,52 @@ namespace Horo::Application {
         auto replacement = Lease({4, 2});
         REQUIRE(replacement.HasValue());
         CHECK(replacement.Value()->Release({4, 2}).HasValue());
+    }
+
+    TEST_CASE_METHOD(PreviewOwner, "A typed launch refusal before startup releases the unused listener",
+                     "[network][preview_session][retirement]") {
+        refuseLaunch = true;
+        auto session = Start().Value();
+        REQUIRE(Wait([&] {
+            return session->Pump(project, user, caps).phase == PlayPreviewPhase::Failed;
+        }));
+        CHECK(session->Stop(run).Value().end == PlayPreviewEnd::LaunchFailed);
+        auto next = Lease({4, 2});
+        REQUIRE(next.HasValue());
+        CHECK(next.Value()->Release({4, 2}).HasValue());
+    }
+
+    TEST_CASE_METHOD(PreviewOwner, "An uncertain client process tree quarantines the listener after sibling cancellation",
+                     "[network][preview_session][retirement]") {
+        SECTION("process I/O failed after dispatch") {
+            crashFailure = MakeError(PlatformErrors::ProcessIoFailed);
+        }
+        SECTION("another runner domain reuses the platform launch code") {
+            crashFailure = MakeError(PlatformErrors::ProcessLaunchFailed);
+            crashFailure->domain = ErrorDomainId{"test.runner"};
+        }
+        auto lease = Lease(run).Value();
+        const auto client = lease->Children()[2];
+        const auto evidence = client.diagnostics / "crash";
+        std::ofstream(evidence) << "preserve";
+        auto session = PlayPreviewSession::Start(std::move(lease), project, user, caps, *this, *this, Clock::now() + 30s).Value();
+        readiness.fill(PlayPreviewAdmission::Ready);
+        REQUIRE(Wait([&] {
+            return session->Pump(project, user, caps).phase == PlayPreviewPhase::Running;
+        }));
+        crash.store(2);
+        REQUIRE(Wait([&] {
+            return active == 0;
+        }));
+        const auto terminal = session->Pump(project, user, caps);
+        CHECK(terminal.phase == PlayPreviewPhase::Failed);
+        CHECK(terminal.end == PlayPreviewEnd::CleanupFailed);
+        CHECK(terminal.participants[2].errorLines == 1);
+        CHECK(session->Stop(run).Value().end == PlayPreviewEnd::CleanupFailed);
+        session.reset();
+        CHECK(std::filesystem::file_size(evidence) == 8);
+        CHECK(std::filesystem::is_directory(client.cache));
+        CHECK(Lease({4, 2}).HasError());
     }
 
     TEST_CASE_METHOD(PreviewOwner, "A foreign runner exception cannot attest process tree termination", "[network][preview_session]") {
