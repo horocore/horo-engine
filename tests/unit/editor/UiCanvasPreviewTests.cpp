@@ -315,6 +315,38 @@ TEST_CASE("Visual gestures preserve canonical presentation and exact fixed point
     CHECK(PrepareUiCanvasLayoutGesture(panel, box, {1, 1}, {}, state).HasError());
 }
 
+TEST_CASE("Single-axis canvas drags preserve the other authored axis", "[ui_canvas][manipulation]") {
+    const bool horizontal = GENERATE(true, false);
+    CAPTURE(horizontal);
+    auto panel = Document().Elements().back();
+    auto &layout = panel.presentation->layout;
+    layout.width = UiLength::Percent(32);
+    layout.height = UiLength::Auto();
+    const UiLogicalRect box{{20 * 64, 30 * 64}, {100 * 64, 60 * 64}};
+    const UiLogicalPoint delta = horizontal ? UiLogicalPoint{8 * 64, 0} : UiLogicalPoint{0, 8 * 64};
+    UiCanvasPreviewState state;
+    state.tool = UiCanvasLayoutTool::Move;
+    const auto move = PrepareUiCanvasLayoutGesture(panel, box, delta, {}, state);
+    REQUIRE(move.HasValue());
+    const auto &offsets = move.Value().presentation->layout.offsets;
+    CHECK(offsets.left == (horizontal ? 32 * 64 : layout.offsets.left));
+    CHECK(offsets.top == (horizontal ? layout.offsets.top : 40 * 64));
+
+    state.tool = UiCanvasLayoutTool::Resize;
+    const auto resize = PrepareUiCanvasLayoutGesture(panel, box, delta, {}, state);
+    REQUIRE(resize.HasValue());
+    const auto &resized = resize.Value().presentation->layout;
+    CHECK(resized.width == (horizontal ? UiLength::Dip(108 * 64) : layout.width));
+    CHECK(resized.height == (horizontal ? layout.height : UiLength::Dip(66 * 64)));
+
+    state.tool = UiCanvasLayoutTool::Anchors;
+    const auto anchor = PrepareUiCanvasLayoutGesture(panel, box, delta, {256 * 64, 256 * 64}, state);
+    REQUIRE(anchor.HasValue());
+    const auto &anchors = anchor.Value().presentation->layout.anchors;
+    CHECK((horizontal ? anchors.horizontal : anchors.vertical).start == 2);
+    CHECK_FALSE((horizontal ? anchors.vertical : anchors.horizontal).start.has_value());
+}
+
 TEST_CASE("Visual snapping is deterministic and bounded guides override the closest grid point", "[ui_canvas][manipulation]") {
     const auto source = Document();
     const auto &panel = source.Elements().back();

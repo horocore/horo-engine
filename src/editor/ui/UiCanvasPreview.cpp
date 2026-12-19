@@ -9,6 +9,7 @@
 #include <new>
 #include <numeric>
 #include <set>
+#include <utility>
 
 namespace Horo::Editor {
     /** @brief The graph and immutable layout share one evaluation and never borrow the source document. */
@@ -101,6 +102,36 @@ namespace Horo::Editor {
                 if (std::abs(static_cast<std::int64_t>(guides[i]) - value) < std::abs(snapped - value))
                     snapped = guides[i];
             return snapped;
+        }
+
+        /** @brief Keeps a stationary axis unsnapped and preserves its authored sizing and anchor policy. */
+        bool ApplyGestureAxis(UiLayoutStyle &layout, const UiCanvasPreviewState &state, const bool horizontal, const UiScalar origin,
+                              const UiScalar extent, const UiScalar parentExtent, const UiScalar delta) {
+            if (delta == 0)
+                return true;
+            const auto target = static_cast<std::int64_t>(origin) + delta;
+            if (state.tool == UiCanvasLayoutTool::Move) {
+                auto &offset = horizontal ? layout.offsets.left : layout.offsets.top;
+                const auto moved = Snap(target, state, horizontal) - origin + offset;
+                if (!std::in_range<UiScalar>(moved))
+                    return false;
+                offset = static_cast<UiScalar>(moved);
+            } else if (state.tool == UiCanvasLayoutTool::Resize) {
+                const auto resized = Snap(target + extent, state, horizontal) - origin;
+                if (resized < 0 || !std::in_range<UiScalar>(resized))
+                    return false;
+                auto &size = horizontal ? layout.width : layout.height;
+                size = UiLength::Dip(static_cast<UiScalar>(resized));
+            } else {
+                if (parentExtent <= 0)
+                    return false;
+                auto &axis = horizontal ? layout.anchors.horizontal : layout.anchors.vertical;
+                const auto start = axis.start.value_or(0) + static_cast<std::int64_t>(delta) * UiScalarUnit / parentExtent;
+                if (start < 0 || start > UiScalarUnit)
+                    return false;
+                axis.start = static_cast<UiScalar>(start);
+            }
+            return true;
         }
 
         struct PreviewStyleInputs final {
@@ -513,39 +544,9 @@ namespace Horo::Editor {
             // Flow placement must be deliberately changed in the inspector before a visual move can author offsets.
             if (layout.positioning != UiLayoutPositioning::Absolute)
                 return Failure<UiCanvasSetPresentation>();
-            const auto checked = [](const std::int64_t value) {
-                return value >= std::numeric_limits<UiScalar>::min() && value <= std::numeric_limits<UiScalar>::max();
-            };
-            if (state.tool == UiCanvasLayoutTool::Move) {
-                const auto x = static_cast<std::int64_t>(layout.offsets.left) +
-                               Snap(static_cast<std::int64_t>(box.origin.x) + delta.x, state, true) - box.origin.x;
-                const auto y = static_cast<std::int64_t>(layout.offsets.top) +
-                               Snap(static_cast<std::int64_t>(box.origin.y) + delta.y, state, false) - box.origin.y;
-                if (!checked(x) || !checked(y))
-                    return Failure<UiCanvasSetPresentation>();
-                layout.offsets.left = static_cast<UiScalar>(x);
-                layout.offsets.top = static_cast<UiScalar>(y);
-            } else if (state.tool == UiCanvasLayoutTool::Resize) {
-                const auto width = Snap(static_cast<std::int64_t>(box.origin.x) + box.extent.width + delta.x, state, true) - box.origin.x;
-                const auto height =
-                    Snap(static_cast<std::int64_t>(box.origin.y) + box.extent.height + delta.y, state, false) - box.origin.y;
-                if (!checked(width) || !checked(height) || width < 0 || height < 0)
-                    return Failure<UiCanvasSetPresentation>();
-                layout.width = UiLength::Dip(static_cast<UiScalar>(width));
-                layout.height = UiLength::Dip(static_cast<UiScalar>(height));
-            } else {
-                if (parentExtent.width <= 0 || parentExtent.height <= 0)
-                    return Failure<UiCanvasSetPresentation>();
-                const auto x = static_cast<std::int64_t>(layout.anchors.horizontal.start.value_or(0)) +
-                               static_cast<std::int64_t>(delta.x) * 64 / parentExtent.width;
-                const auto y = static_cast<std::int64_t>(layout.anchors.vertical.start.value_or(0)) +
-                               static_cast<std::int64_t>(delta.y) * 64 / parentExtent.height;
-                if (x < 0 || x > 64 || y < 0 || y > 64)
-                    return Failure<UiCanvasSetPresentation>();
-                layout.anchors.horizontal.start = static_cast<UiScalar>(x);
-                layout.anchors.vertical.start = static_cast<UiScalar>(y);
-            }
-            if (!presentation.IsValid())
+            if (!ApplyGestureAxis(layout, state, true, box.origin.x, box.extent.width, parentExtent.width, delta.x) ||
+                !ApplyGestureAxis(layout, state, false, box.origin.y, box.extent.height, parentExtent.height, delta.y) ||
+                !presentation.IsValid())
                 return Failure<UiCanvasSetPresentation>();
             return Result<UiCanvasSetPresentation>::Success({element.id, std::move(presentation)});
         } catch (const std::bad_alloc &) {
