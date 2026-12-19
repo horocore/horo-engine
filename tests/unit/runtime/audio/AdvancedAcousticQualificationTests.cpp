@@ -111,6 +111,33 @@ namespace {
             return result;
         }
 
+        std::weak_ptr<const void> ReplaceProvider(const AudioAcousticPathResult &late) {
+            const auto retired = stamp;
+            ++stamp.providerGeneration;
+            ++stamp.geometryRevision;
+            REQUIRE(ledger.ConfigureProvider({1, provider, stamp.providerGeneration, {true}, 1, 1, 2}) == Status::Ok);
+            Reconcile(false);
+            const auto lease = Install();
+            REQUIRE_FALSE(geometry.Retire(retired));
+
+            Advance(true);
+            const auto query = report.control.queries[0].query;
+            const auto job = geometry.Begin(region, query);
+            REQUIRE(job);
+            // Deliver the previous provider's response first, while the sole query slot is occupied.
+            const std::array replies{late, geometry.Project(*job, Response(query, hall))};
+            Advance(false, replies);
+            REQUIRE(report.results[0].status == Status::ProviderStale);
+            REQUIRE(report.results[0].arrivals.count == 0);
+            REQUIRE(report.results[1].status == Status::Ok);
+            REQUIRE(report.control.fallbackCount == 0);
+            Capture();
+            REQUIRE(debug.rejectedResults == 1);
+            REQUIRE(debug.sourceCount == 1);
+            REQUIRE(debug.sources[0].direct.value == 0.0F);
+            return lease;
+        }
+
         void RoundTrip(const AudioRoomId listenerRoom, const bool repeat = false) {
             Advance(true);
             const auto query = report.control.queries[0].query;
@@ -205,7 +232,34 @@ namespace {
         }
     };
 
-    TEST_CASE("An admitted diffraction response fades to neutral across a missed provider deadline", "[audio][acoustic][qualification]") {
+    void CheckRecovery(Doorway &scene, Playback &playback, AmbisonicDecoder &decoder, const AudioAcousticPathResult &late,
+                       AcousticReflectionProfile profile, const AcousticReflectionCost &cost) {
+        const auto lease = scene.ReplaceProvider(late);
+        profile.maximumStateBytes = cost.stateBytes;
+        profile.maximumTailFrames = cost.tailFrames;
+        profile.maximumOperationsPerFrame = cost.operationsPerFrame;
+        auto built = AcousticReflectionRenderer::Create(scene.report.results[1].arrivals, profile);
+        REQUIRE(built.HasValue());
+        auto renderer = std::move(built).Value();
+        // Keep the wet return muted through propagation and filter settling on the existing mixer clock.
+        for (unsigned block = 0; block < 36; ++block) {
+            playback.Render(renderer, decoder);
+            REQUIRE(playback.output.left == playback.direct.left);
+            REQUIRE(playback.output.right == playback.direct.right);
+        }
+        playback.Ramp(scene.report.control.results[1].applied, true);
+        for (unsigned block = 0; block < 3; ++block)
+            playback.Render(renderer, decoder);
+        const float reflected = Signal * (profile.quality == AcousticReflectionQuality::ThreeBand ? 1.0F : 0.5F);
+        CHECK(playback.previousLeft == Catch::Approx(Signal + reflected * 0.75F));
+        CHECK(playback.previousRight == Catch::Approx(Signal + reflected * 0.25F));
+        REQUIRE_FALSE(lease.expired());
+        REQUIRE(scene.geometry.Retire(scene.stamp));
+        REQUIRE(lease.expired());
+    }
+
+    TEST_CASE("An admitted diffraction response fades to neutral and recovers after provider replacement",
+              "[audio][acoustic][qualification]") {
         for (const auto quality : {AcousticReflectionQuality::Broadband, AcousticReflectionQuality::ThreeBand}) {
             CAPTURE(quality);
             Doorway scene;
@@ -264,6 +318,7 @@ namespace {
             REQUIRE(scene.report.results[0].status == Status::QueryStale);
             REQUIRE(scene.report.results[0].arrivals.count == 0);
             REQUIRE(scene.report.control.fallbackCount == 0);
+            CheckRecovery(scene, playback, decoder, delayed, profile, renderer.Cost());
             MF::ShutDown(*playback.mixer, playback.output);
         }
     }
