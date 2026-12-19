@@ -6,6 +6,25 @@ namespace Horo::Audio {
         Result<void> Failure(const ErrorCodeDescriptor &code) {
             return Result<void>::Failure(MakeError(code));
         }
+
+        /** @brief Poll only missing evidence or a previous estimate from this backend. */
+        bool CanRefreshLatency(const AudioDurationObservation &current) noexcept {
+            using enum AudioObservationQuality;
+            return current.quality == Unknown || current.quality == Unavailable ||
+                   (current.quality == Estimated && current.source == AudioObservationSource::BackendApi);
+        }
+
+        /** @brief A replacement must belong to this timing snapshot and advance the last observation. */
+        bool FreshLatency(const Backend::PlaybackLatencyEstimate &estimate, const AudioDeviceTimingReport &report) noexcept {
+            const auto &latency = estimate.latency;
+            if (!MatchesAudioDeviceEpoch(report.epoch, estimate.epoch) || latency.quality != AudioObservationQuality::Estimated ||
+                latency.source != AudioObservationSource::BackendApi || !ValidateAudioDurationObservation(latency))
+                return false;
+            const auto observed = *latency.observedAt;
+            const auto &previous = report.endToEndLatency.observedAt;
+            return observed.clockDomain == report.capturedAt.clockDomain && observed.nanoseconds >= report.capturedAt.nanoseconds &&
+                   (!previous || observed.nanoseconds > previous->nanoseconds);
+        }
     }  // namespace
 
     /** @copydoc AudioFrontend::State::Begin */
@@ -191,17 +210,10 @@ namespace Horo::Audio {
         if (!rendering || closing || !outputTiming || output->backend->Kind() == AudioBackendKind::NullAudio)
             return;
         auto &report = outputTiming->observations;
-        const auto &current = report.endToEndLatency;
-        using enum AudioObservationQuality;
-        const bool backendEstimate = current.quality == Estimated && current.source == AudioObservationSource::BackendApi;
-        if (current.quality != Unknown && current.quality != Unavailable && !backendEstimate)
+        if (!CanRefreshLatency(report.endToEndLatency))
             return;
         const auto estimate = output->backend->ReadPlaybackLatency(report.epoch);
-        if (!estimate || !MatchesAudioDeviceEpoch(report.epoch, estimate->epoch) || estimate->latency.quality != Estimated ||
-            estimate->latency.source != AudioObservationSource::BackendApi || !ValidateAudioDurationObservation(estimate->latency) ||
-            estimate->latency.observedAt->clockDomain != report.capturedAt.clockDomain ||
-            estimate->latency.observedAt->nanoseconds < report.capturedAt.nanoseconds ||
-            (current.observedAt && estimate->latency.observedAt->nanoseconds <= current.observedAt->nanoseconds))
+        if (!estimate || !FreshLatency(*estimate, report))
             return;
         report.capturedAt = *estimate->latency.observedAt;
         report.endToEndLatency = estimate->latency;
