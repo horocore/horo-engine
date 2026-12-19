@@ -156,7 +156,9 @@ mapping or replayable external effects need additional owner hooks.
 Enable replay only with a qualified fixed quantum, a positive tick bound below
 the checkpoint count and an aggregate command allowance. The host supplies a
 positive increasing frame ordinal to `Reconcile`. One admitted attempt consumes
-that frame, including a cancelled attempt. No wall clock advances the ledger.
+that frame, including a cancelled attempt. A duplicate of an already
+published correction leaves the frame available for a newer receipt.
+No wall clock advances the ledger.
 A receipt through N replays the saved commands from N+1 through the latest
 captured M in a private owner candidate. The owner uses its ordinary fixed
 steps. One successful publication exposes only M. A subsequent receipt can

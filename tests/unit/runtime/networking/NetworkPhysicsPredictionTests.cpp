@@ -220,7 +220,9 @@ namespace Horo::Network {
         RequireError(link.history->Inspect(link.scope, 7), NetworkErrors::MessageDeliveryExpired);
         RequireError(link.history->Reconcile(link.scope, world, 3, correction), NetworkErrors::MessageDeliveryDuplicate);
         correction = {link.scope, link.Missing(7), ComputeSha256(second), second};
-        report = Take(link.history->Reconcile(link.scope, world, 4, correction));
+        // The rejected duplicate must not consume this frame's one admitted replay.
+        report = Take(link.history->Reconcile(link.scope, world, 3, correction));
+        CHECK(report.outcome == NetworkPhysicsRecovery::Published);
         CHECK(report.commands == 1);
         CHECK(link.Bytes() == expected);
         correction = {link.scope, link.Missing(8), ComputeSha256(expected), expected};

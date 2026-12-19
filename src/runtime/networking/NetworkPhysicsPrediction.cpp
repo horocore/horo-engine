@@ -187,14 +187,14 @@ namespace Horo::Network {
             return Snapshot::Failure(position.ErrorValue());
         if (current != correction.scope || world.Identity() != current.world)
             return Snapshot::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+        const auto tick = correction.receipt.throughTick;
+        if (tick <= corrected_)
+            return Snapshot::Failure(MakeError(NetworkErrors::MessageDeliveryDuplicate));
         if (frame) {
             if (*frame <= lastAttempt_)
                 return Snapshot::Failure(MakeError(NetworkErrors::TransportBudgetCapacityExceeded));
             lastAttempt_ = *frame;
         }
-        const auto tick = correction.receipt.throughTick;
-        if (tick <= corrected_)
-            return Snapshot::Failure(MakeError(NetworkErrors::MessageDeliveryDuplicate));
         const auto &anchor = slots_[tick % limits_.checkpoints];
         if (!anchor.snapshot.IsValid() || anchor.evidence.tick != tick)
             return Snapshot::Failure(MakeError(NetworkErrors::MessageDeliveryExpired));
