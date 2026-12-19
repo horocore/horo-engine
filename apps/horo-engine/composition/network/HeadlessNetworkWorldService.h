@@ -191,8 +191,63 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
         }
 
         Result<void> Prepare() override {
-            if (const auto lane = CheckOwnerLane(); lane.HasError())
-                return lane;
+            if (const auto ready = CheckState(State::Created); ready.HasError())
+                return ready;
+            state_ = State::Failed;
+            if (request_.service != Network::NetworkModeServiceKind::Replication && !MatchesWorldRole())
+                return Result<void>::Failure(MakeError(Network::NetworkErrors::NetworkModeInvalid));
+            if (auto prepared = PrepareService(); prepared.HasError())
+                return prepared;
+            if (state_ == State::Stopped)
+                return Result<void>::Failure(MakeError(Network::NetworkErrors::NetworkModeShuttingDown));
+            state_ = State::Prepared;
+            return Result<void>::Success();
+        }
+
+        Result<void> Activate() override {
+            if (const auto ready = CheckState(State::Prepared); ready.HasError())
+                return ready;
+            state_ = State::Failed;
+            if (request_.service == Network::NetworkModeServiceKind::Physics) {
+                if (auto activated = ActivateSimulation(); activated.HasError())
+                    return activated;
+            }
+            if (state_ == State::Stopped)
+                return Result<void>::Failure(MakeError(Network::NetworkErrors::NetworkModeShuttingDown));
+            state_ = State::Active;
+            return Result<void>::Success();
+        }
+
+    private:
+        enum class State : std::uint8_t {
+            Created,
+            Prepared,
+            Active,
+            Failed,
+            Stopped
+        };
+
+        /** @brief Validate one world before admitting any configured or synthetic Scene work. */
+        [[nodiscard]] bool MatchesWorldRole() const noexcept {
+            using enum Network::NetworkProjectRole;
+            using World = Network::NetworkModeWorldKind;
+            switch (request_.mode) {
+                case Standalone:
+                    return request_.world == World::Standalone;
+                case Client:
+                    return request_.world == World::Client;
+                case ListenServer:
+                    return request_.world == World::AuthorityServer || request_.world == World::Client;
+                case DedicatedServer:
+                    return request_.world == World::AuthorityServer;
+                case Count:
+                    return false;
+            }
+            return false;
+        }
+
+        /** @brief Prepare one service after checking its world role and owner lane. */
+        Result<void> PrepareService() {
             switch (request_.service) {
                 case Network::NetworkModeServiceKind::Scene: {
                     if (owners_->definition == nullptr)
@@ -226,21 +281,12 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             }
         }
 
-        Result<void> Activate() override {
-            if (const auto lane = CheckOwnerLane(); lane.HasError())
-                return lane;
-            if (request_.service != Network::NetworkModeServiceKind::Physics)
-                return Result<void>::Success();
+        /** @brief Start the prepared simulation with its selected gameplay and physics owners. */
+        Result<void> ActivateSimulation() {
             if (auto admitted = PrepareGameplaySelection(); admitted.HasError())
                 return admitted;
-            if (owners_->configured) {
-                if (configuredActivated_)
-                    return Result<void>::Failure(
-                        MakeError(Network::NetworkErrors::NetworkModeInvalid, "This paired Physics service was already activated."));
-                auto activated = ActivateConfiguredGameplay();
-                configuredActivated_ = activated.HasValue();
-                return activated;
-            }
+            if (owners_->configured)
+                return ActivateConfiguredGameplay();
             auto identity = owners_->physics->IssueWorldIdentity();
             if (identity.HasError())
                 return Result<void>::Failure(identity.ErrorValue());
@@ -257,35 +303,45 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             return Result<void>::Success();
         }
 
+        /** @brief Advance configured gameplay before publishing perception at the lifecycle commit. */
+        Result<void> RunConfiguredPhase(const Runtime::RuntimePhase phase) {
+            const bool committing = phase == Runtime::RuntimePhase::CommitDeferredLifecycleChanges;
+            const auto previous = record_->perception.Current();
+            if (committing && SelectsLiveMount()) {
+                if (auto advanced = AdvanceLiveMount(); advanced.HasError())
+                    return advanced;
+            } else if (gameplay_) {
+                const Runtime::FrameContext frame{.frameNumber = ++phaseFrame_, .cancellation = record_->sceneCancellation};
+                if (auto advanced = gameplay_->OnPhase(phase, frame); advanced.HasError())
+                    return advanced;
+            }
+            if (!committing)
+                return Result<void>::Success();
+            if (record_->reducedPopulation) {
+                if (auto reconciled = AdvanceReducedTransfers(phase); reconciled.HasError())
+                    return reconciled;
+            }
+            if (previous == record_->perception.Current())
+                return PublishConfiguredPerception();
+            return Result<void>::Success();
+        }
+
+    public:
         Result<void> RunPhase(const Runtime::RuntimePhase phase) override {
-            if (const auto lane = CheckOwnerLane(); lane.HasError())
-                return lane;
+            if (const auto ready = CheckState(State::Active); ready.HasError())
+                return ready;
             if (owners_->gameplay && owners_->gameplay->moduleRetirements)
                 (void)owners_->gameplay->moduleRetirements->Drain();
             if (phase == Runtime::RuntimePhase::CommitDeferredLifecycleChanges && IsSceneOwner() && record_->prefabReplica)
                 return AdvanceReplicaPrefabs();
-            if (owners_->configured && request_.service == Network::NetworkModeServiceKind::Physics && configuredActivated_) {
-                const auto previous = record_->perception.Current();
-                if (phase == Runtime::RuntimePhase::CommitDeferredLifecycleChanges && SelectsLiveMount()) {
-                    if (auto advanced = AdvanceLiveMount(); advanced.HasError())
-                        return advanced;
-                } else if (gameplay_) {
-                    const Runtime::FrameContext frame{.frameNumber = ++phaseFrame_, .cancellation = record_->sceneCancellation};
-                    if (auto advanced = gameplay_->OnPhase(phase, frame); advanced.HasError())
-                        return advanced;
-                }
-                if (phase == Runtime::RuntimePhase::CommitDeferredLifecycleChanges && record_->reducedPopulation)
-                    if (auto reconciled = AdvanceReducedTransfers(phase); reconciled.HasError())
-                        return reconciled;
-                if (phase == Runtime::RuntimePhase::CommitDeferredLifecycleChanges && previous == record_->perception.Current())
-                    return PublishConfiguredPerception();
-            }
+            if (owners_->configured && request_.service == Network::NetworkModeServiceKind::Physics)
+                return RunConfiguredPhase(phase);
             return Result<void>::Success();
         }
 
         Result<void> RunFixedTick(const Runtime::FixedStepContext &context) override {
-            if (const auto lane = CheckOwnerLane(); lane.HasError())
-                return lane;
+            if (const auto ready = CheckState(State::Active); ready.HasError())
+                return ready;
             if (request_.service != Network::NetworkModeServiceKind::Physics)
                 return Result<void>::Success();
             if (owners_->configured)
@@ -309,6 +365,11 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
         }
 
         void Shutdown() noexcept override {
+            if (state_ == State::Stopped)
+                return;
+            state_ = State::Stopped;
+            if (record_ && request_.service == Network::NetworkModeServiceKind::Scene)
+                record_->closeRequested = true;
             RevokeGameplayContext();
             RetireAi();
             RetireGameplay();
@@ -402,8 +463,6 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
         /** @brief Resolves admission only from the actual world role, retaining the complete owned project inventory. */
         Result<void> PrepareGameplaySelection() {
             selectedGameplay_ = owners_->gameplay;
-            if ((request_.mode == Network::NetworkProjectRole::Standalone) != (request_.world == Network::NetworkModeWorldKind::Standalone))
-                return Result<void>::Failure(MakeError(Network::NetworkErrors::NetworkModeInvalid));
             if (request_.world == Network::NetworkModeWorldKind::Standalone) {
                 if (selectedGameplay_)
                     selectedGameplay_->replicationAdmission.reset();
@@ -415,8 +474,6 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             const auto use = request_.world == Network::NetworkModeWorldKind::AuthorityServer
                                  ? Network::ReplicationDeclarationUse::ServerActivation
                                  : Network::ReplicationDeclarationUse::ClientActivation;
-            if (request_.world != Network::NetworkModeWorldKind::AuthorityServer && request_.world != Network::NetworkModeWorldKind::Client)
-                return Result<void>::Failure(MakeError(Network::NetworkErrors::NetworkModeInvalid));
             auto policy = *owners_->replicationAdmission;
             if (policy.use != Network::ReplicationDeclarationUse::Count && policy.use != use)
                 return Result<void>::Failure(MakeError(Network::NetworkErrors::ReplicationDescriptorIncompatible));
@@ -427,10 +484,12 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
             return Result<void>::Success();
         }
 
-        /** @brief Rejects foreign configured-host access before reading mutable record/native state. */
-        Result<void> CheckOwnerLane() const {
+        /** @brief Require the owner lane before reading lifecycle state or the paired Scene's revocation. */
+        Result<void> CheckState(State expected) const {
             if (owners_->configured && std::this_thread::get_id() != owners_->owner)
                 return Result<void>::Failure(MakeError(Physics::PhysicsErrors::ThreadAffinityViolation));
+            if (state_ != expected || (record_ && record_->closeRequested))
+                return Result<void>::Failure(MakeError(Network::NetworkErrors::NetworkModeInvalid));
             return Result<void>::Success();
         }
 
@@ -1394,8 +1453,6 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
 
         /** @brief Uses ordinary fixed stages only after readiness; load progress never dispatches a tick. */
         Result<void> RunConfiguredTick(const Runtime::FixedStepContext &context) {
-            if (!configuredActivated_ || !record_ || record_->closeRequested)
-                return Result<void>::Failure(MakeError(Network::NetworkErrors::NetworkModeInvalid));
             if (OwnsCookedDecisionExecution() && owners_->configured->decisionReplay && owners_->fixed &&
                 request_.world == Network::NetworkModeWorldKind::Standalone)
                 owners_->fixed->ArmDecisionReplay(*record_, context);
@@ -1473,7 +1530,7 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
         std::unique_ptr<GameplayWorldComposition> gameplay_;
         std::uint64_t localTick_{};
         std::uint64_t phaseFrame_{};
-        bool configuredActivated_{};
+        State state_{State::Created};
     };
 
 }  // namespace Horo::Application::Internal::HeadlessNetworkDetail

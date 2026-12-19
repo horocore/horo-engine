@@ -1,8 +1,11 @@
+#include "../../helpers/GameplayModuleTestSupport.h"
 #include "../../unit/runtime/physics/PhysicsSceneActivationTestSupport.h"
 #include "Horo/Assets/AssetProvider.h"
 #include "Horo/Scene/CookedSceneDefinition.h"
 #include "NetworkModeHostTestSupport.h"
+#include "NetworkProductPrefabTestSupport.h"
 
+#include <catch2/generators/catch_generators.hpp>
 #include <chrono>
 
 namespace Horo::Network {
@@ -188,6 +191,220 @@ namespace Horo::Network {
         }
     }
 
+    TEST_CASE("Dedicated and listen authorities commit identical declared Scene motion at every fixed tick",
+              "[integration][network][headless][authority-parity]") {
+        if constexpr (!HORO_TEST_PHYSICS_NATIVE)
+            SKIP("Canonical Physics is required for actual product world activation.");
+        using namespace Application::Internal;
+        Runtime::SceneDefinitionBuilder builder{{19}, {1}};
+        Runtime::RuntimeEntityDefinition actor{.object = {1}};
+        actor.localTransform.translation.y = 4.F;
+        actor.components.behaviors.push_back({{1}, Gameplay::BehaviorTypeId::Parse("game.tests.replicated_presentation_motion").Value()});
+        builder.Add(std::move(actor));
+        const auto definition = std::make_shared<const Runtime::RuntimeSceneDefinition>(std::move(builder).Build().Value());
+        const auto declaration = PrefabProductTestSupport::NativePrefabDeclaration();
+        const auto &schema = declaration.schema;
+        auto settings = DefaultNetworkProjectSettings(Id<NetworkProjectSettingsId>(10)).Value();
+        settings.supportedRoles = NetworkProjectRoleSet::Standalone | NetworkProjectRoleSet::ListenServer |
+                                  NetworkProjectRoleSet::DedicatedServer | NetworkProjectRoleSet::Client;
+        settings.transport.requirement = NetworkProjectTransportRequirement::Required;
+        settings.transport.capabilities.requiredDelivery[static_cast<std::size_t>(DeliveryPolicy::ReliableOrdered)] = true;
+        settings.transport.capabilities.requiredChannels = 2;
+        settings.transport.capabilities.requiredMaximumMessageBytes = 1024;
+        settings.replication.completeness = NetworkReplicationInventoryCompleteness::Complete;
+        settings.replication.declarations = {declaration};
+        const auto project = NetworkProjectSettings::Create(settings).Value();
+        const auto simulate = [&](NetworkProjectRole mode) {
+            CAPTURE(mode);
+            const bool listen = mode == NetworkProjectRole::ListenServer;
+            const auto kind = NetworkModeWorldKind::AuthorityServer;
+            const std::array worlds{World(kind, 5), World(NetworkModeWorldKind::Client, 6)};
+            const auto owners = std::make_shared<ProductOwners>();
+            owners->selectedMode = mode;
+            JobSystem jobs{{1, 8}};
+            Assets::AssetRegistry registry;
+            Assets::MemoryAssetProvider bytes;
+            Assets::AssetLoadService loads{jobs, bytes};
+            const auto load = ProductSceneLoad();
+            HeadlessSceneActivationInput input{.mode = Physics::PhysicsRuntimeMode::Canonical,
+                                               .settings = Physics::Settings(),
+                                               .registry = registry,
+                                               .loads = loads,
+                                               .load = load,
+                                               .replicatedSceneObjects = {{schema.id, schema.version, Runtime::SceneObjectId{1}}},
+                                               .publicTransforms =
+                                                   HeadlessSceneTransformReplication{schema.id,
+                                                                                     schema.version,
+                                                                                     {{schema.fields.front().id,
+                                                                                       SceneReplicationProperty::TranslationY}}}};
+            const GameplayWorldSelection selection{.moduleId = "game.tests",
+                                                   .nativeArtifact = HORO_TEST_GAME_MODULE_PATH,
+                                                   .descriptorRevision = Tests::ReadDescriptorRevision(HORO_TEST_GAME_MODULE_REVISION_PATH),
+                                                   .moduleRetirements = std::make_shared<Gameplay::GameModuleRetirementQueue>()};
+            const Gameplay::GameplayReplicationAdmissionPolicy admission{.inventory = project.ReplicationInventory()};
+            auto configured = ComposeHeadlessSceneNetworkServices(definition, input, ProductFactories(owners), selection, admission);
+            REQUIRE(configured.HasValue());
+            auto composition = std::move(configured).Value();
+            const INetworkModeService *authority{};
+            auto &scene = composition.factories.services[static_cast<std::size_t>(NetworkModeServiceKind::Scene)];
+            scene = [create = std::move(scene), &authority](const NetworkModeServiceRequest &request) {
+                auto service = create(request);
+                if (service.HasValue() && request.world == NetworkModeWorldKind::AuthorityServer)
+                    authority = service.Value().get();
+                return service;
+            };
+            const auto facts = ProductFacts(project, mode, false);
+            DeterministicClock clock;
+            auto created = NetworkProductHost::Create(clock,
+                                                      {project,
+                                                       facts.product,
+                                                       facts.inventory,
+                                                       facts.host,
+                                                       facts.requirements,
+                                                       facts.selection,
+                                                       6,
+                                                       std::span{worlds}.first(listen ? 2 : 1),
+                                                       {.localPlayer = listen},
+                                                       owners->sessions,
+                                                       NetworkWorldCompositionPurpose::Gameplay,
+                                                       owners->worldSetup,
+                                                       composition.fixedParticipant,
+                                                       composition.pollRetirement},
+                                                      std::move(composition.factories));
+            REQUIRE(created.HasValue());
+            auto host = std::move(created).Value();
+            owners->binding->binding = owners->sessions->WorldBinding();
+            const auto started = host->Startup();
+            if (started.HasError())
+                UNSCOPED_INFO(started.ErrorValue().message);
+            REQUIRE(started.HasValue());
+            if (listen) {
+                auto active = AdmittedSession();
+                REQUIRE(host->AdmitClientSession(NetworkModeWorldKind::Client, active, Connection(), Session()).HasValue());
+                PublishProductClient(*host, owners, active);
+            } else {
+                REQUIRE(host->RunFrame().HasValue());
+                REQUIRE(host->RunFrame().HasValue());
+            }
+            REQUIRE(authority);
+            const auto source = AcquireHeadlessPublicTransforms(*authority);
+            REQUIRE(source);
+            const auto role = host->Role(kind, worlds.front().scene);
+            REQUIRE(role.HasValue());
+            REQUIRE(role.Value().worldSession);
+            auto mapping =
+                host->AcquireReplication(kind, {worlds.front().scene, *role.Value().worldSession, Runtime::RuntimePhase::NetworkFlush, 1},
+                                         ReplicationWorldCapability::CaptureCanonicalState);
+            REQUIRE(mapping.HasValue());
+            const auto entries = mapping.Value().Mapping().Entries();
+            REQUIRE(entries.size() == 1);
+            REQUIRE(entries.front().provenance.authoredObject == Runtime::SceneObjectId{1});
+            std::uint64_t tick{};
+            owners->onTransportFixed = [&](const Runtime::FixedStepContext &context) {
+                tick = context.simulationTick;
+            };
+            std::array<float, 4> trace{};
+            for (std::size_t i = 0; i < trace.size(); ++i) {
+                bool committed{};
+                owners->onTransportFlush = [&] {
+                    auto read = source->BeginRead(entries.front(), tick);
+                    if (read.HasValue()) {
+                        committed = source->IsCurrent(read.Value()) && read.Value().simulationTick == tick;
+                        source->EndRead(read.Value());
+                    }
+                };
+                clock.Advance(Duration::FromNanoseconds(16'666'667));
+                const auto frame = host->RunFrame();
+                owners->onTransportFlush = {};
+                if (frame.HasError())
+                    UNSCOPED_INFO(frame.ErrorValue().message);
+                REQUIRE(frame.HasValue());
+                REQUIRE(tick == i + 1);
+                REQUIRE(committed);
+                const auto view = InspectHeadlessScene(*authority);
+                REQUIRE(view);
+                const auto entity = view->Get(entries.front().entity);
+                REQUIRE(entity.HasValue());
+                REQUIRE(entity.Value().localTransform);
+                trace[i] = entity.Value().localTransform->translation.y;
+            }
+            owners->onTransportFixed = {};
+            host->Shutdown();
+            CHECK(mapping.Value().IsRevoked());
+            return trace;
+        };
+        const auto dedicated = simulate(NetworkProjectRole::DedicatedServer);
+        const auto listen = simulate(NetworkProjectRole::ListenServer);
+        CHECK(dedicated == listen);
+        CHECK(dedicated == std::array{3.875F, 3.75F, 3.625F, 3.5F});
+    }
+
+    TEST_CASE("Headless Scene admission binds authority to the selected host mode", "[integration][network][headless][world-service]") {
+        Runtime::SceneDefinitionBuilder builder{{1}, {1}};
+        auto definition = std::move(builder).Build();
+        REQUIRE(definition.HasValue());
+        auto factories = Application::Internal::ComposeHeadlessNetworkServices(
+            std::make_shared<const Runtime::RuntimeSceneDefinition>(std::move(definition).Value()));
+        const auto mode = GENERATE(NetworkProjectRole::Standalone, NetworkProjectRole::Client, NetworkProjectRole::ListenServer,
+                                   NetworkProjectRole::DedicatedServer, NetworkProjectRole::Count);
+        const auto world = GENERATE(NetworkModeWorldKind::Standalone, NetworkModeWorldKind::Client, NetworkModeWorldKind::AuthorityServer,
+                                    NetworkModeWorldKind::Count);
+        CAPTURE(mode, world);
+        const auto kind = NetworkModeServiceKind::Scene;
+        auto scene = factories.services[static_cast<std::size_t>(kind)]({kind, mode, {}, world, {1}});
+        REQUIRE(scene.HasValue());
+        const bool allowed =
+            (mode == NetworkProjectRole::Standalone && world == NetworkModeWorldKind::Standalone) ||
+            ((mode == NetworkProjectRole::Client || mode == NetworkProjectRole::ListenServer) && world == NetworkModeWorldKind::Client) ||
+            ((mode == NetworkProjectRole::DedicatedServer || mode == NetworkProjectRole::ListenServer) &&
+             world == NetworkModeWorldKind::AuthorityServer);
+        const auto prepared = scene.Value()->Prepare();
+        CHECK(prepared.HasValue() == allowed);
+        if (!allowed) {
+            REQUIRE(prepared.HasError());
+            CHECK(prepared.ErrorValue().code.Value() == NetworkErrors::NetworkModeInvalid.code.Value());
+            CHECK(scene.Value()->Activate().HasError());
+        }
+    }
+
+    TEST_CASE("Headless world services reject out-of-order work and stale calls after shutdown",
+              "[integration][network][headless][world-service]") {
+        Runtime::SceneDefinitionBuilder builder{{1}, {1}};
+        auto definition = std::move(builder).Build();
+        REQUIRE(definition.HasValue());
+        auto factories = Application::Internal::ComposeHeadlessNetworkServices(
+            std::make_shared<const Runtime::RuntimeSceneDefinition>(std::move(definition).Value()));
+        NetworkModeServiceRequest request{NetworkModeServiceKind::Scene,
+                                          NetworkProjectRole::DedicatedServer,
+                                          {},
+                                          NetworkModeWorldKind::AuthorityServer,
+                                          {1}};
+        auto scene = factories.services[static_cast<std::size_t>(request.service)](request);
+        REQUIRE(scene.HasValue());
+        request.service = NetworkModeServiceKind::Physics;
+        auto physics = factories.services[static_cast<std::size_t>(request.service)](request);
+        REQUIRE(physics.HasValue());
+        auto &owner = *scene.Value();
+        CHECK(owner.Activate().HasError());
+        REQUIRE(owner.Prepare().HasValue());
+        CHECK(owner.Prepare().HasError());
+        REQUIRE(owner.Activate().HasValue());
+        CHECK(owner.Activate().HasError());
+        CHECK(physics.Value()->Activate().HasError());
+        owner.Shutdown();
+        const auto abandoned = physics.Value()->Prepare();
+        REQUIRE(abandoned.HasError());
+        CHECK(abandoned.ErrorValue().code.Value() == NetworkErrors::NetworkModeInvalid.code.Value());
+        physics.Value()->Shutdown();
+        for (auto *service : {scene.Value().get(), physics.Value().get()}) {
+            service->Shutdown();
+            REQUIRE(service->Activate().HasError());
+            CHECK(service->RunPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges).HasError());
+            CHECK(service->RunFixedTick({1, Duration::FromNanoseconds(16'666'667), {}}).HasError());
+            CHECK(service->Prepare().HasError());
+        }
+    }
+
     TEST_CASE("Actual no-gameplay world activation requires explicit complete replication admission",
               "[integration][network][replication]") {
         if constexpr (!HORO_TEST_PHYSICS_NATIVE)
@@ -195,11 +412,8 @@ namespace Horo::Network {
         Application::Internal::TestSupport::ReplicatedScriptFixture script;
         std::optional<Gameplay::GameplayReplicationAdmissionPolicy> policy;
         bool admitted{};
-        auto world = NetworkModeWorldKind::AuthorityServer;
+        const auto world = NetworkModeWorldKind::AuthorityServer;
         SECTION("absent policy") {}
-        SECTION("network mode cannot disguise a standalone world") {
-            world = NetworkModeWorldKind::Standalone;
-        }
         SECTION("unknown inventory") {
             policy.emplace();
         }
