@@ -245,12 +245,17 @@ namespace Horo::Editor {
                 }
                 paint.resize(descriptors.size());
                 for (std::size_t i = 0; i < descriptors.size(); ++i) {
+                    const auto failSurface = [&](const Error &error) {
+                        if (authored[i])
+                            problemElement = authored[i]->id;
+                        return Result<void>::Failure(error);
+                    };
                     const auto bindings = PreviewStyleBindings(computed.Value(), surfaces[i].style.element);
                     if (bindings.HasError())
-                        return Result<void>::Failure(bindings.ErrorValue());
+                        return failSurface(bindings.ErrorValue());
                     const auto projection = ProjectUiThemeSurface(computed.Value(), surfaces[i], bindings.Value());
                     if (projection.HasError())
-                        return Result<void>::Failure(projection.ErrorValue());
+                        return failSurface(projection.ErrorValue());
                     descriptors[i] = projection.Value().layout;
                     const auto *type = authored[i] ? UiElementCatalog::Find(authored[i]->type.Value()) : nullptr;
                     const auto &command = projection.Value().paint;

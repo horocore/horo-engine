@@ -552,6 +552,35 @@ TEST_CASE("Canvas preview retains the exact failing authored override from an ac
     CHECK_FALSE(rejected.IsValid());
 }
 
+TEST_CASE("Canvas preview locates the panel rejected during theme surface projection", "[ui_canvas][preview][styles]") {
+    const auto opacity = CoreUiStylePropertyId(UiCoreStyleProperty::Opacity);
+    // The registry accepts this scalar, but the projected paint surface requires opacity in [0, 1].
+    UiStyleRegistryDefinition definition;
+    definition.properties.push_back(
+        {.id = opacity, .category = UiStyleValueCategory::Scalar, .defaultValue = UiStyleScalar{1.0F}, .maximumScalar = 2.0F});
+    auto registry = RuntimeStyleRegistry::Create(std::move(definition), RuntimeStyleGeneration::Create(1).Value());
+    REQUIRE(registry.HasValue());
+    UiInspectorResourceSnapshot resources;
+    resources.styles = std::make_shared<RuntimeStyleRegistry>(std::move(registry).Value());
+    resources.publication = 1;
+    auto presentation = *Document().Elements().back().presentation;
+    presentation.inlineStyle = {{opacity, UiStyleValueSource::Literal(UiStyleScalar{1.5F}), false}};
+    const auto document = Document(false, &presentation);
+    std::optional<UiDiagnosticRecord> problem;
+    UiStylePropertyId rejected = opacity;
+    const auto preview = BuildUiCanvasPreview(document, {}, Instance(), &resources, &problem, &rejected);
+    REQUIRE(preview.HasError());
+    CHECK(preview.ErrorValue().code.Value() == UiErrors::StyleInvalid.code.Value());
+    REQUIRE(problem);
+    CHECK(problem->category == UiDiagnosticCategory::Render);
+    REQUIRE(problem->correlationCount == 3);
+    CHECK(problem->correlation[1].key == UiDiagnosticCorrelationKey::Element);
+    CHECK(std::get<UiElementId>(problem->correlation[1].value) == document.Elements().back().id);
+    CHECK_FALSE(rejected.IsValid());
+    REQUIRE(BuildUiCanvasPreview(Document(), {}, Instance(), &resources, &problem, &rejected).HasValue());
+    CHECK_FALSE(problem);
+}
+
 TEST_CASE("Preview preserves typed missing style and intrinsic capability failures", "[ui_canvas][preview][capabilities]") {
     auto presentation = *Document().Elements().back().presentation;
     presentation.styleAsset = Id<RuntimeStyleAssetId>(8);
