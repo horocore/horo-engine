@@ -60,9 +60,21 @@ namespace Horo::Network {
         const auto first = link.Predict(6);
         const auto bytes = link.Bytes();
         link.Predict(7);
-        const NetworkPhysicsCorrection correction{link.scope, link.Missing(6), first.hash, bytes};
+        NetworkPhysicsCorrection correction{link.scope, link.Missing(6), first.hash, bytes};
         const auto before = world.PublishedTick();
+        std::array<Physics::PhysicsStateSnapshotLease, 2> scratch;
+        SECTION("complete correction") {}
+        SECTION("no scratch slots remain for decoding") {
+            for (auto &lease : scratch)
+                lease = link.fixture.Capture();
+            REQUIRE(world.CaptureState().HasError());
+        }
+        SECTION("the old payload is incomplete") {
+            correction.canonical = correction.canonical.first(bytes.size() - 1);
+            correction.hash = ComputeSha256(correction.canonical);
+        }
         RequireError(link.history->RestoreCurrent(link.scope, world, correction), NetworkErrors::MessageDeliveryOutOfOrder);
+        CHECK(Take(link.history->Inspect(link.scope, 6)).hash == first.hash);
         CHECK(Physics::StateTest::SamePublication(before, world.PublishedTick()));
     }
 

@@ -131,7 +131,9 @@ Only the latest cumulative receipt accepted by the same live ring can
 authorize a correction. The host authenticates the server and its exact
 descriptor, object, scene and world mapping independently of the payload
 digest. `RestoreCurrent` can publish only at the latest captured input tick.
-It checks the unchanged live publication, exact compatibility tuple, owner
+It rejects a retained older receipt before hashing bytes or reserving a
+decode slot. That receipt requires bounded replay. The current path
+checks the unchanged live publication, exact compatibility tuple, owner
 decode and final publication claim. A successful correction retires the
 superseded branch. Earlier ticks need the complete unacknowledged suffix.
 A missing checkpoint or exhausted capture budget requires the host to leave

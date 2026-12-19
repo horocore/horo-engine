@@ -170,6 +170,12 @@ namespace Horo::Network {
                                  NetworkPhysicsLimits limits, NetworkPredictionPosition activation);
         [[nodiscard]] Result<NetworkPredictionPosition> Position(const NetworkPhysicsScope &current,
                                                                  const NetworkInputAcknowledgement *receipt = nullptr) const;
+        /** @brief Match the live activation and receipt before charging one replay attempt. */
+        [[nodiscard]] Result<NetworkPredictionPosition> AdmitCorrection(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
+                                                                        const NetworkPhysicsCorrection &correction,
+                                                                        std::optional<std::uint64_t> frame);
+        /** @brief Check the retained correction anchor and latest world publication without decoding the payload. */
+        [[nodiscard]] Result<void> ValidateAnchor(Physics::PhysicsWorld &world, std::uint64_t tick, std::uint64_t produced) const;
         [[nodiscard]] Result<Physics::PhysicsStateSnapshotLease> Decode(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
                                                                         const NetworkPhysicsCorrection &correction,
                                                                         const CancellationToken &cancellation,

@@ -178,39 +178,61 @@ namespace Horo::Network {
         return Evidence::Success(slot.evidence);
     }
 
+    /** @copydoc NetworkPhysicsPrediction::AdmitCorrection */
+    PositionResult NetworkPhysicsPrediction::AdmitCorrection(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
+                                                             const NetworkPhysicsCorrection &correction,
+                                                             std::optional<std::uint64_t> frame) {
+        auto position = Position(current, &correction.receipt);
+        if (position.HasError())
+            return position;
+        if (current != correction.scope || world.Identity() != current.world)
+            return PositionResult::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+        const auto tick = correction.receipt.throughTick;
+        if (tick <= corrected_)
+            return PositionResult::Failure(MakeError(NetworkErrors::MessageDeliveryDuplicate));
+        if (frame) {
+            if (*frame <= lastAttempt_)
+                return PositionResult::Failure(MakeError(NetworkErrors::TransportBudgetCapacityExceeded));
+            lastAttempt_ = *frame;
+        }
+        return position;
+    }
+
+    /** @copydoc NetworkPhysicsPrediction::ValidateAnchor */
+    Result<void> NetworkPhysicsPrediction::ValidateAnchor(Physics::PhysicsWorld &world, std::uint64_t tick, std::uint64_t produced) const {
+        const auto &anchor = slots_[tick % limits_.checkpoints];
+        if (!anchor.snapshot.IsValid() || anchor.evidence.tick != tick)
+            return Result<void>::Failure(MakeError(NetworkErrors::MessageDeliveryExpired));
+        const auto publication = world.PublishedTick();
+        const auto &live = slots_[latest_ % limits_.checkpoints];
+        if (!live.snapshot.IsValid() || latest_ != produced || publication.completedTick != latest_ ||
+            publication_ != publication.publicationRevision)
+            return Result<void>::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+        return Result<void>::Success();
+    }
+
     /** @brief Authenticate ownership and the receipt before spending decode work on an immutable owner snapshot. */
     Snapshot NetworkPhysicsPrediction::Decode(const NetworkPhysicsScope &current, Physics::PhysicsWorld &world,
                                               const NetworkPhysicsCorrection &correction, const CancellationToken &cancellation,
                                               std::optional<std::uint64_t> frame) {
-        const auto position = Position(current, &correction.receipt);
+        const auto position = AdmitCorrection(current, world, correction, frame);
         if (position.HasError())
             return Snapshot::Failure(position.ErrorValue());
-        if (current != correction.scope || world.Identity() != current.world)
-            return Snapshot::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
         const auto tick = correction.receipt.throughTick;
-        if (tick <= corrected_)
-            return Snapshot::Failure(MakeError(NetworkErrors::MessageDeliveryDuplicate));
-        if (frame) {
-            if (*frame <= lastAttempt_)
-                return Snapshot::Failure(MakeError(NetworkErrors::TransportBudgetCapacityExceeded));
-            lastAttempt_ = *frame;
-        }
-        const auto &anchor = slots_[tick % limits_.checkpoints];
-        if (!anchor.snapshot.IsValid() || anchor.evidence.tick != tick)
-            return Snapshot::Failure(MakeError(NetworkErrors::MessageDeliveryExpired));
-        const auto publication = world.PublishedTick();
-        const auto &live = slots_[latest_ % limits_.checkpoints];
-        if (!live.snapshot.IsValid() || latest_ != position.Value().produced || publication.completedTick != latest_ ||
-            publication_ != publication.publicationRevision)
-            return Snapshot::Failure(MakeError(NetworkErrors::ReplicationWorldStale));
+        if (auto validated = ValidateAnchor(world, tick, position.Value().produced); validated.HasError())
+            return Snapshot::Failure(std::move(validated).ErrorValue());
         if (cancellation.IsCancellationRequested())
             return Snapshot::Failure(MakeError(NetworkErrors::ReplicationWorldCancelled));
+        // Current-only restores cannot consume a pending suffix. Reject before charging hash or decode work.
+        if (!frame && (tick != latest_ || latest_ <= superseded_))
+            return Snapshot::Failure(MakeError(NetworkErrors::MessageDeliveryOutOfOrder));
         if (correction.canonical.empty() || correction.canonical.size() > limits_.bytes ||
             ComputeSha256(correction.canonical) != correction.hash)
             return Snapshot::Failure(MakeError(NetworkErrors::MessageEnvelopeInvalid));
         auto decoded = world.DecodeStateSnapshot(correction.canonical);
         if (decoded.HasError())
             return decoded;
+        const auto &anchor = slots_[tick % limits_.checkpoints];
         if (decoded.Value()->World().completedTick != tick || decoded.Value()->Compatibility() != anchor.snapshot->Compatibility())
             return Snapshot::Failure(MakeError(NetworkErrors::ReplicationDescriptorIncompatible));
         return decoded;
@@ -223,8 +245,6 @@ namespace Horo::Network {
         auto decoded = Decode(current, world, correction, cancellation);
         if (decoded.HasError())
             return Evidence::Failure(decoded.ErrorValue());
-        if (correction.receipt.throughTick != latest_ || latest_ <= superseded_)
-            return Evidence::Failure(MakeError(NetworkErrors::MessageDeliveryOutOfOrder));
         const auto evidence = slots_[latest_ % limits_.checkpoints].evidence;
         auto published = Publish(world.PrepareStateRestore(std::move(decoded).Value(), cancellation));
         if (published.HasError())
