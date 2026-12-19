@@ -1,6 +1,7 @@
 #include "../../helpers/GameplayModuleTestSupport.h"
 #include "../../unit/runtime/physics/PhysicsSceneActivationTestSupport.h"
 #include "Horo/Assets/AssetProvider.h"
+#include "Horo/Foundation/JobHandle.h"
 #include "Horo/Scene/CookedSceneDefinition.h"
 #include "NetworkModeHostTestSupport.h"
 #include "NetworkProductPrefabTestSupport.h"
@@ -385,10 +386,15 @@ namespace Horo::Network {
         auto physics = factories.services[static_cast<std::size_t>(request.service)](request);
         REQUIRE(physics.HasValue());
         auto &owner = *scene.Value();
+        TestSupport::RequireError(owner.CaptureAuthoredScene(), NetworkErrors::NetworkModeInvalid);
         CHECK(owner.Activate().HasError());
         REQUIRE(owner.Prepare().HasValue());
         CHECK(owner.Prepare().HasError());
+        TestSupport::RequireError(owner.CaptureAuthoredScene(), NetworkErrors::NetworkModeInvalid);
         REQUIRE(owner.Activate().HasValue());
+        const auto projection = owner.CaptureAuthoredScene();
+        REQUIRE(projection.HasValue());
+        CHECK(projection.Value().objects.empty());
         CHECK(owner.Activate().HasError());
         CHECK(physics.Value()->Activate().HasError());
         owner.Shutdown();
@@ -398,6 +404,7 @@ namespace Horo::Network {
         physics.Value()->Shutdown();
         for (auto *service : {scene.Value().get(), physics.Value().get()}) {
             service->Shutdown();
+            TestSupport::RequireError(service->CaptureAuthoredScene(), NetworkErrors::NetworkModeInvalid);
             REQUIRE(service->Activate().HasError());
             CHECK(service->RunPhase(Runtime::RuntimePhase::CommitDeferredLifecycleChanges).HasError());
             CHECK(service->RunFixedTick({1, Duration::FromNanoseconds(16'666'667), {}}).HasError());
@@ -444,7 +451,17 @@ namespace Horo::Network {
         REQUIRE(scene.Value()->Prepare().HasValue());
         REQUIRE(physics.Value()->Prepare().HasValue());
         REQUIRE(scene.Value()->Activate().HasValue());
-        CHECK(physics.Value()->Activate().HasValue() == admitted);
+        REQUIRE(physics.Value()->Activate().HasValue() == admitted);
+        if (admitted) {
+            TestSupport::RequireError(physics.Value()->CaptureAuthoredScene(), NetworkErrors::ReplicationWorldUnavailable);
+            constexpr auto step = Duration::FromNanoseconds(16'666'667);
+            CancellationSource cancelled;
+            cancelled.RequestCancellation();
+            const auto rejected = physics.Value()->RunFixedTick({1, step, cancelled.Token()});
+            REQUIRE(rejected.HasError());
+            CHECK(IsJobCancelled(rejected.ErrorValue()));
+            REQUIRE(physics.Value()->RunFixedTick({1, step, {}}).HasValue());
+        }
         physics.Value()->Shutdown();
         scene.Value()->Shutdown();
     }

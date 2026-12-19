@@ -342,26 +342,11 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
         Result<void> RunFixedTick(const Runtime::FixedStepContext &context) override {
             if (const auto ready = CheckState(State::Active); ready.HasError())
                 return ready;
+            if (context.cancellation.IsCancellationRequested())
+                return JobCancelled();
             if (request_.service != Network::NetworkModeServiceKind::Physics)
                 return Result<void>::Success();
-            if (owners_->configured)
-                return RunConfiguredTick(context);
-            if (gameplay_) {
-                if (auto advanced = gameplay_->FixedTick(context); advanced.HasError())
-                    return advanced;
-            }
-            // Gameplay submits against the previous completed publication. Execute queued
-            // queries on this owner-thread safe point before the next tick replaces it.
-            if (auto processed = physicsWorld_->ProcessQueryBatch(); processed.HasError()) {
-                if (gameplay_)
-                    gameplay_->Shutdown();
-                return processed;
-            }
-            const auto stepped = physicsWorld_->AdvanceFixedTick(
-                {.simulationTick = ++localTick_, .sceneGeneration = record_->generation, .fixedDelta = context.fixedDelta});
-            if (stepped.HasError() && gameplay_)
-                gameplay_->Shutdown();
-            return stepped;
+            return owners_->configured ? RunConfiguredTick(context) : RunLocalTick(context);
         }
 
         void Shutdown() noexcept override {
@@ -383,6 +368,29 @@ namespace Horo::Application::Internal::HeadlessNetworkDetail {
         }
 
     private:
+        /** @brief Project only an active configured scene after lifecycle and cancellation checks. */
+        [[nodiscard]] Result<Network::NetworkAuthoredSceneProjection> ProjectConfiguredScene(const Runtime::RuntimeSceneView &scene) const;
+
+        /** @brief Run the unconfigured host's fixed step on its existing local world. */
+        Result<void> RunLocalTick(const Runtime::FixedStepContext &context) {
+            if (gameplay_) {
+                if (auto advanced = gameplay_->FixedTick(context); advanced.HasError())
+                    return advanced;
+            }
+            // Gameplay submits against the previous completed publication. Execute queued
+            // queries on this owner-thread safe point before the next tick replaces it.
+            if (auto processed = physicsWorld_->ProcessQueryBatch(); processed.HasError()) {
+                if (gameplay_)
+                    gameplay_->Shutdown();
+                return processed;
+            }
+            const auto stepped = physicsWorld_->AdvanceFixedTick(
+                {.simulationTick = ++localTick_, .sceneGeneration = record_->generation, .fixedDelta = context.fixedDelta});
+            if (stepped.HasError() && gameplay_)
+                gameplay_->Shutdown();
+            return stepped;
+        }
+
         /** @brief Checks immutable policy before any live scope lookup or Scene phase forwarding. */
         bool SelectsLiveMount() const noexcept {
             return owners_->configured && owners_->configured->mountedWorld && owners_->configured->mountedWorld->liveCell.has_value();

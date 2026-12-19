@@ -1099,14 +1099,24 @@ namespace Horo::Application::Internal {
     /** @copydoc HeadlessNetworkDetail::WorldService::CaptureAuthoredScene */
     Result<Network::NetworkAuthoredSceneProjection> WorldService::CaptureAuthoredScene() const {
         using Outcome = Result<Network::NetworkAuthoredSceneProjection>;
+        if (const auto ready = CheckState(State::Active); ready.HasError())
+            return Outcome::Failure(ready.ErrorValue());
+        if (request_.service != Network::NetworkModeServiceKind::Scene)
+            return Outcome::Failure(MakeError(Network::NetworkErrors::ReplicationWorldUnavailable));
         if (!owners_->configured)
             return Outcome::Success({});
         const auto scene = ActiveScene();
-        if (!scene || request_.service != Network::NetworkModeServiceKind::Scene ||
+        if (!scene ||
             (request_.world != Network::NetworkModeWorldKind::AuthorityServer && request_.world != Network::NetworkModeWorldKind::Client))
             return Outcome::Failure(MakeError(Network::NetworkErrors::ReplicationWorldUnavailable));
         if (record_->sceneCancellation.IsCancellationRequested())
             return Outcome::Failure(MakeError(Network::NetworkErrors::ReplicationWorldCancelled));
+        return ProjectConfiguredScene(*scene);
+    }
+
+    /** @copydoc HeadlessNetworkDetail::WorldService::ProjectConfiguredScene */
+    Result<Network::NetworkAuthoredSceneProjection> WorldService::ProjectConfiguredScene(const Runtime::RuntimeSceneView &scene) const {
+        using Outcome = Result<Network::NetworkAuthoredSceneProjection>;
         const auto &explicitBindings = owners_->configured->replicatedSceneObjects;
         const auto *installed = record_->activeGameplay ? record_->activeGameplay->Replication() : nullptr;
         if (!installed)
@@ -1114,8 +1124,8 @@ namespace Horo::Application::Internal {
                                             : Outcome::Failure(MakeError(Network::NetworkErrors::ReplicationDescriptorIncompatible));
         const auto schemas = record_->activeGameplay->AdmittedReplicationSchemas();
         if (explicitBindings.empty())
-            return DiscoverAuthoredObjects(*scene, *installed, schemas, record_->sceneCancellation);
-        return ProjectAuthoredObjects(*scene, explicitBindings, schemas, *installed->Descriptors(), record_->sceneCancellation);
+            return DiscoverAuthoredObjects(scene, *installed, schemas, record_->sceneCancellation);
+        return ProjectAuthoredObjects(scene, explicitBindings, schemas, *installed->Descriptors(), record_->sceneCancellation);
     }
 
 }  // namespace Horo::Application::Internal
