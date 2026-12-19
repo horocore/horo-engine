@@ -133,16 +133,24 @@ uses the recorded source in the editor preview domain.
 Linux x86-64 GCC 14 Release builds with the GUI enabled and disabled
 each matched all 47 samples on the headless target.
 
-The original five-sample test ran on Linux x86-64 with GCC 14 Release
-in both GUI-enabled and GUI-disabled builds. Its child frame, translation
-X and intensity were (0, 0, 3), (5, 5, 3), (10, 10, 3), (3, 3, 3) and
-(0, 0, 3). The Windows x64 Debug run on `a76bfc9d5`
-captured the same five samples for each process in
-[the Windows CTest artifact](https://github.com/horocore/horo-engine/actions/runs/50299790581/artifacts/17242319352)
-under `build/ci/ctest.xml`, case `HoroSequenceReplay`. The two executables
-used the headless target. This run predates the expanded composite
-event and camera tests. Run `ctest -R '^HoroSequenceReplay$' -V`
-to capture the host platform and both transcripts.
+### Desktop replay evidence
+
+At `dc0a82a95`, the following Debug reports contain the preview and
+mounted archive transcripts in `build/ci/ctest.xml`. Each process produced
+the expected five columns for all 47 samples in `HoroSequenceReplay`.
+The same reports passed the combined event traversal, saved media windows,
+graph depth and cycle rejection, and nested dialogue ramp tests.
+
+| Host | CTest report | Preview | Mounted runtime |
+| --- | --- | --- | --- |
+| Linux GCC | [Linux artifact](https://github.com/horocore/horo-engine/actions/runs/50447645445/artifacts/17299470346) | 47/47 | 47/47 |
+| Windows MSVC | [Windows artifact](https://github.com/horocore/horo-engine/actions/runs/50447645445/artifacts/17297926480) | 47/47 | 47/47 |
+| macOS Clang | [macOS artifact](https://github.com/horocore/horo-engine/actions/runs/50447645445/artifacts/17303741940) | 47/47 | 47/47 |
+
+Run `ctest -R '^HoroSequenceReplay$' -V` to capture both transcripts.
+These checks exercise headless authoring and package playback. They compare
+the selected camera position before rendering. The camera integration
+work in #1706 covers rendered output on native backends.
 
 - Editor preview (#1736) applies light intensity tracks as one set keyed by
   object identity. Solo isolates one lane and closing the document restores
@@ -151,8 +159,8 @@ to capture the host platform and both transcripts.
   inspectors must supply their resolved binding to `RecordScalar`.
 - Editor persistence (#1738) updates the tracked source on autosave. The
   in-memory undo history is session-local.
-- Platform qualification (#1740) still needs packaged application runs on
-  other supported desktop platforms and their native renderer backends.
+- The editor workflow in #1708 tracks interactive qualification separately
+  from the two-process package test in #1740.
 
 ### Composite track and keyboard regressions
 
