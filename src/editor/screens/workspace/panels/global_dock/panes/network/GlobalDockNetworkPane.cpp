@@ -233,6 +233,57 @@ namespace Horo::Editor {
             return "—";
         }
 
+        /** @brief Derive elapsed-time weighted rates only from measured transport intervals. */
+        std::string DescribeTraffic(const Network::NetworkTrafficWindow &window, const EditorGuiContext &context) {
+            const auto text = [&](const char *key) -> const std::string & {
+                return GlobalDockNetworkPane::kTextScope.Text(context.localization, key);
+            };
+            if (!window.elapsedNanoseconds)
+                return text("unavailable");
+            const double seconds = static_cast<double>(window.elapsedNanoseconds) / 1e9;
+            return std::format("{} ns · {} {:.2f} {} · {} {:.2f} {}", window.elapsedNanoseconds, text("metric.send"),
+                               static_cast<double>(window.sentBytes) / seconds, text("metric.rate"), text("metric.receive"),
+                               static_cast<double>(window.receivedBytes) / seconds, text("metric.rate"));
+        }
+
+        /** @brief Render only the last bounded audit entry belonging to the displayed source. */
+        void DrawPreviewAudit(const Application::INetworkPreviewControl *preview, const Network::NetworkDiagnosticSource &source,
+                              const auto &text, const auto &row) {
+            if (!preview)
+                return;
+            const auto status = preview->Status();
+            const auto &audit = status.audit;
+            if (status.source != source || !audit.size || audit.size > audit.records.size())
+                return;
+            const auto &last = audit.records[audit.size - 1];
+            constexpr std::array outcomes{"preview.denied", "preview.queued", "preview.applied", "preview.failed"};
+            const auto preset = static_cast<std::size_t>(last.action);
+            const auto outcome = static_cast<std::size_t>(last.outcome);
+            if (preset < PreviewKeys.size() && outcome < outcomes.size())
+                row("preview.status", std::format("{}:{} · {} · {}", status.connection.Slot(), status.connection.Generation(),
+                                                  text(PreviewKeys[preset]), text(outcomes[outcome])));
+        }
+
+        /** @brief Measure the same localized controls and icons used by the horizontally scrolling toolbar. */
+        float NetworkToolbarWidth(const EditorGuiContext &context, bool multipleSources, bool preview, bool paused) {
+            const auto metrics = ResolveGlobalDockPaneMetrics();
+            float width = metrics.contentPadding * 2;
+            const auto add = [&](const char *key, Ui::UiIcon icon = Ui::UiIcon::None) {
+                const auto &label = GlobalDockNetworkPane::kTextScope.Text(context.localization, key);
+                width += MeasureGlobalDockToolbarChip({.id = key, .label = label, .icon = icon}, context.theme.fonts) + metrics.toolbarGap;
+            };
+            if (multipleSources)
+                add("next_source");
+            for (const auto *key : ViewKeys)
+                add(key);
+            if (preview)
+                for (const auto *key : PreviewKeys)
+                    add(key);
+            add(paused ? "resume_capture" : "pause_capture", paused ? Ui::UiIcon::Play : Ui::UiIcon::Pause);
+            add("clear", Ui::UiIcon::ClearAll);
+            return width;
+        }
+
         /** @brief Bind pending gestures to the exact authorized link, including connection generation. */
         void DrawPreviewActions(Application::INetworkPreviewControl &preview, const Application::NetworkDebuggerProjection &projection,
                                 const EditorGuiContext &context, const auto &chip) {
@@ -397,26 +448,10 @@ namespace Horo::Editor {
     /** @brief Keeps full-size localized controls reachable by horizontal scrolling at narrow widths. */
     void GlobalDockNetworkPane::DrawToolbar(const float width, const EditorGuiContext &context) {
         const auto metrics = ResolveGlobalDockPaneMetrics();
-        float requiredWidth = metrics.contentPadding * 2;
         const auto &nextSource = kTextScope.Text(context.localization, "next_source");
-        if (endpoints_.size() > 1)
-            requiredWidth +=
-                MeasureGlobalDockToolbarChip({.id = "NetworkNextSource", .label = nextSource}, context.theme.fonts) + metrics.toolbarGap;
-        for (const auto *key : ViewKeys)
-            requiredWidth +=
-                MeasureGlobalDockToolbarChip({.id = key, .label = kTextScope.Text(context.localization, key)}, context.theme.fonts) +
-                metrics.toolbarGap;
-        for (const auto *key : {projection_.snapshot.capturePaused ? "resume_capture" : "pause_capture", "clear"})
-            requiredWidth +=
-                MeasureGlobalDockToolbarChip({.id = key, .label = kTextScope.Text(context.localization, key), .icon = Ui::UiIcon::Pause},
-                                             context.theme.fonts) +
-                metrics.toolbarGap;
         auto *preview = endpoints_.empty() ? nullptr : endpoints_[endpointIndex_].preview;
-        if (preview)
-            for (const auto *key : PreviewKeys)
-                requiredWidth +=
-                    MeasureGlobalDockToolbarChip({.id = key, .label = kTextScope.Text(context.localization, key)}, context.theme.fonts) +
-                    metrics.toolbarGap;
+        const float requiredWidth =
+            NetworkToolbarWidth(context, endpoints_.size() > 1, preview != nullptr, projection_.snapshot.capturePaused);
         const float height = metrics.toolbarHeight + (requiredWidth > width ? ImGui::GetStyle().ScrollbarSize : 0.0F);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {metrics.contentPadding, (metrics.toolbarHeight - metrics.controlHeight) * 0.5F});
         ImGui::BeginChild("##NetworkToolbar", {width, height}, false,
@@ -492,19 +527,8 @@ namespace Horo::Editor {
         if (source.Valid())
             row("source.identity",
                 std::format("{} / {} / {} / {} | {}", source.process, source.session, source.scene, source.sceneGeneration, s.revision));
-        if (!endpoints_.empty() && endpoints_[endpointIndex_].preview) {
-            const auto status = endpoints_[endpointIndex_].preview->Status();
-            const auto &audit = status.audit;
-            if (status.source == source && audit.size && audit.size <= audit.records.size()) {
-                const auto &last = audit.records[audit.size - 1];
-                constexpr std::array outcomes{"preview.denied", "preview.queued", "preview.applied", "preview.failed"};
-                const auto preset = static_cast<std::size_t>(last.action);
-                const auto outcome = static_cast<std::size_t>(last.outcome);
-                if (preset < PreviewKeys.size() && outcome < outcomes.size())
-                    row("preview.status", std::format("{}:{} · {} · {}", status.connection.Slot(), status.connection.Generation(),
-                                                      text(PreviewKeys[preset]), text(outcomes[outcome])));
-            }
-        }
+        if (!endpoints_.empty())
+            DrawPreviewAudit(endpoints_[endpointIndex_].preview, source, text, row);
         if (!projection_.metricsFresh) {
             row("metric.session", m.closed ? text("event.closed") : m.enabled ? text("status.stale") : absent);
             return;
@@ -513,14 +537,9 @@ namespace Horo::Editor {
                                           m.activeConnectionsObserved ? std::to_string(m.activeConnections) : absent, text("metric.rtt"),
                                           m.rttAvailable && !m.saturated ? std::format("{} ms", m.rttMilliseconds) : absent,
                                           text("metric.loss"), m.lossAvailable ? std::to_string(m.packetsLost) : absent));
-        const auto &window = s.traffic;
-        if (window.elapsedNanoseconds) {
-            const double seconds = static_cast<double>(window.elapsedNanoseconds) / 1e9;
-            row("metric.window", std::format("{} ns · {} {:.2f} {} · {} {:.2f} {}", window.elapsedNanoseconds, text("metric.send"),
-                                             static_cast<double>(window.sentBytes) / seconds, text("metric.rate"), text("metric.receive"),
-                                             static_cast<double>(window.receivedBytes) / seconds, text("metric.rate")));
-        } else
-            row("metric.window", absent);
+        row("metric.window", DescribeTraffic(s.traffic, context));
+        row("metric.recent",
+            s.recentIntervals ? std::format("{} · {}", s.recentIntervals, DescribeTraffic(s.recentTraffic, context)) : absent);
         row("metric.totals", std::format("{} {} · {} {}", text("metric.send"), m.bytes[0][0], text("metric.receive"), m.bytes[1][0]));
         const auto queue = [&](Network::NetworkMetricQueue kind) {
             const auto i = static_cast<std::size_t>(kind);

@@ -357,10 +357,19 @@ TEST_CASE("Connection overview distinguishes measured values from unsupported or
     CHECK(harness.visibleText.find("17 / 0 / 0 / 0 / 0") != std::string::npos);
     CHECK(harness.visibleText.find(" / 75 / ") != std::string::npos);
     CHECK(harness.visibleText.find("B/s") != std::string::npos);
+    CHECK(harness.visibleText.find("Recent intervals and throughput: 1") != std::string::npos);
+    REQUIRE(metrics.RecordMessage(Network::NetworkMetricDirection::Received, Network::NetworkMetricCategory::Transport, 64));
+    REQUIRE(metrics.RecordRttMilliseconds(43));
+    REQUIRE(metrics.Publish());
+    const auto third = metrics.Snapshot();
+    REQUIRE(service.Publish(source, &third));
+    harness.Draw(pane);
+    CHECK(harness.visibleText.find("Recent intervals and throughput: 2") != std::string::npos);
     REQUIRE(harness.localization.Prepare(LocaleTag{"tr-TR"}));
     REQUIRE(harness.localization.ActivatePrepared());
     harness.Draw(pane);
-    CHECK(harness.visibleText.find("Ortalama RTT 41 ms") != std::string::npos);
+    CHECK(harness.visibleText.find("Ortalama RTT 43 ms") != std::string::npos);
+    CHECK(harness.visibleText.find("Son aralıklar ve aktarım hızı: 2") != std::string::npos);
     harness.Draw(pane, 180);
     REQUIRE(harness.Toolbar()->ScrollMax.x > 0);
     Application::NetworkDebuggerService disabled;
@@ -385,11 +394,13 @@ TEST_CASE("Connection overview distinguishes measured values from unsupported or
         harness.Draw(pane);
         REQUIRE(pane.Projection().state == expected);
         CHECK(harness.visibleText.find("77 ms") == std::string::npos);
-        CHECK((harness.visibleText.find("41 ms") != std::string::npos) == (expected == Application::NetworkDebuggerState::Live));
+        CHECK((harness.visibleText.find("Son aralıklar ve aktarım hızı: 2") != std::string::npos) ==
+              (expected == Application::NetworkDebuggerState::Live));
+        CHECK((harness.visibleText.find("43 ms") != std::string::npos) == (expected == Application::NetworkDebuggerState::Live));
     }
     pane.Detach();
     harness.Draw(pane);
-    CHECK(harness.visibleText.find("41 ms") == std::string::npos);
+    CHECK(harness.visibleText.find("43 ms") == std::string::npos);
 }
 
 TEST_CASE("RPC log filters safe identities and outcomes across locale and source changes", "[unit][editor][gui][network]") {

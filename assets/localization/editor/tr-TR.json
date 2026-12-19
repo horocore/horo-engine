@@ -4534,6 +4534,7 @@
     "workspace.global_dock.network.metric.session": {"text": "Oturum toplamları (tüm bağlantılar)"},
     "workspace.global_dock.network.metric.active": {"text": "Etkin bağlantılar"},
     "workspace.global_dock.network.metric.window": {"text": "Yayın aralığı ve aktarım hızı"},
+    "workspace.global_dock.network.metric.recent": {"text": "Son aralıklar ve aktarım hızı"},
     "workspace.global_dock.network.metric.totals": {"text": "Taşıma baytları"},
     "workspace.global_dock.network.metric.rate": {"text": "bayt/sn"},
     "workspace.global_dock.network.metric.queues": {"text": "Kuyruk derinliği (gelen / giden / tamamlanan)"},

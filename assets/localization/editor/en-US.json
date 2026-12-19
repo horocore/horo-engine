@@ -4534,6 +4534,7 @@
     "workspace.global_dock.network.metric.session": {"text": "Session totals (all connections)"},
     "workspace.global_dock.network.metric.active": {"text": "Active connections"},
     "workspace.global_dock.network.metric.window": {"text": "Publication interval and throughput"},
+    "workspace.global_dock.network.metric.recent": {"text": "Recent intervals and throughput"},
     "workspace.global_dock.network.metric.totals": {"text": "Transport bytes"},
     "workspace.global_dock.network.metric.rate": {"text": "B/s"},
     "workspace.global_dock.network.metric.queues": {"text": "Queue depth (inbound / outbound / completion)"},

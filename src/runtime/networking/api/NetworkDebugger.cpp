@@ -84,6 +84,75 @@ namespace Horo::Network {
             return {now - previous.metricNanoseconds, next.bytes[sent][wire] - prior.bytes[sent][wire],
                     next.bytes[received][wire] - prior.bytes[received][wire]};
         }
+
+        /** @brief Sum consecutive, non-overlapping deltas. Each sum is bounded by the latest cumulative counter. */
+        template <std::size_t N>
+        void UpdateTraffic(NetworkDebuggerSnapshot &snapshot, NetworkDiagnosticHistory<NetworkTrafficWindow, N> &intervals) noexcept {
+            if (snapshot.traffic.elapsedNanoseconds)
+                Recent(intervals, snapshot.traffic);
+            else
+                intervals = {};
+            snapshot.recentIntervals = intervals.size;
+            snapshot.recentTraffic = {};
+            for (std::size_t i = 0; i < intervals.size; ++i) {
+                const auto &interval = intervals.records[i];
+                snapshot.recentTraffic.elapsedNanoseconds += interval.elapsedNanoseconds;
+                snapshot.recentTraffic.sentBytes += interval.sentBytes;
+                snapshot.recentTraffic.receivedBytes += interval.receivedBytes;
+            }
+        }
+
+        /** @brief Keep requested pagination only for the same recipient and a valid offset. */
+        bool RetainOffset(const NetworkDebuggerSnapshot &current, const NetworkDebuggerSnapshot &previous, std::size_t offset) noexcept {
+            return current.objects.session == previous.objects.session && current.objects.recipient == previous.objects.recipient &&
+                   offset < current.objects.total;
+        }
+
+        /** @brief Reject foreign, regressing and reopened transport publications before processing any command. */
+        bool AcceptsMetrics(const NetworkDebuggerSnapshot &snapshot, const NetworkMetricSnapshot &metrics) noexcept {
+            const auto &prior = snapshot.metrics;
+            return metrics.ownerGeneration == snapshot.source.session && metrics.schemaVersion == prior.schemaVersion && metrics.revision &&
+                   metrics.revision >= prior.revision && (!prior.closed || metrics.closed);
+        }
+
+        /** @brief Apply one queued action under the publication lock, leaving transport counters intact. */
+        void ApplyCaptureAction(NetworkDebuggerSnapshot &snapshot, NetworkCaptureAction action) noexcept {
+            using enum NetworkCaptureAction;
+            switch (action) {
+                case Pause:
+                    snapshot.capturePaused = true;
+                    break;
+                case Resume:
+                    snapshot.capturePaused = false;
+                    break;
+                case Clear:
+                    snapshot.lastClearRevision = snapshot.revision + 1;
+                    snapshot.connections = {};
+                    snapshot.replication = {};
+                    snapshot.rpc = {};
+                    snapshot.rpcEvents = {};
+                    snapshot.objects = {};
+                    snapshot.prediction = {};
+                    snapshot.divergence = {};
+                    snapshot.firstDivergence.reset();
+                    snapshot.scheduling = {};
+                    snapshot.interest = {};
+                    snapshot.capture = {};
+                    break;
+            }
+        }
+
+        /** @brief Only a session lifecycle can confirm admission. Byte counts belong to received packets. */
+        bool ValidConnection(const NetworkConnectionRecord &record) noexcept {
+            using enum NetworkTransportEventKind;
+            if (!record.connection.IsValid() || record.event == ListenerReady || record.event > Failed)
+                return false;
+            if (record.event != PacketReceived && record.bytes)
+                return false;
+            if (record.gameplayAdmitted && (!record.peerSessionGeneration || record.event != Connected))
+                return false;
+            return record.protocol.IsValid() == record.version.IsValid() && (!record.protocol.IsValid() || record.peerSessionGeneration);
+        }
     }  // namespace
 
     /** @copydoc NetworkDiagnosticSource::Valid */
@@ -108,6 +177,7 @@ namespace Horo::Network {
         current_.attached = true;
         current_.enabled = enabled;
         sequence_ = 0;
+        trafficIntervals_ = {};
         std::scoped_lock lock{mutex_};
         commandCount_ = 0;
         objectOffset_ = 0;
@@ -135,8 +205,7 @@ namespace Horo::Network {
 
     /** @copydoc NetworkDebugger::Observe */
     bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkConnectionRecord &record) noexcept {
-        if (!Admits(source) || !record.connection.IsValid() || record.event > NetworkTransportEventKind::Failed ||
-            record.protocol.IsValid() != record.version.IsValid() || (record.protocol.IsValid() && !record.peerSessionGeneration))
+        if (!Admits(source) || !ValidConnection(record))
             return false;
         Recent(current_.connections, record);
         Capture(NetworkCaptureKind::Connection, record.connection, record.bytes);
@@ -318,48 +387,22 @@ namespace Horo::Network {
                                   const NetworkMetricSnapshot *metrics) noexcept {
         if (std::this_thread::get_id() != owner_ || !current_.attached || source != current_.source || now == 0 ||
             now < current_.publishedNanoseconds || current_.revision == std::numeric_limits<std::uint64_t>::max() ||
-            (metrics &&
-             (metrics->ownerGeneration != source.session || metrics->schemaVersion != current_.metrics.schemaVersion ||
-              !metrics->revision || metrics->revision < current_.metrics.revision || (current_.metrics.closed && !metrics->closed))))
+            (metrics && !AcceptsMetrics(current_, *metrics)))
             return false;
         std::scoped_lock lock{mutex_};
-        using enum NetworkCaptureAction;
-        for (std::size_t i = 0; i < commandCount_; ++i) {
-            if (commands_[i].source != source)
-                continue;
-            switch (commands_[i].action) {
-                case Pause:
-                    current_.capturePaused = true;
-                    break;
-                case Resume:
-                    current_.capturePaused = false;
-                    break;
-                case Clear:
-                    current_.lastClearRevision = current_.revision + 1;
-                    current_.connections = {};
-                    current_.replication = {};
-                    current_.rpc = {};
-                    current_.rpcEvents = {};
-                    current_.objects = {};
-                    current_.prediction = {};
-                    current_.divergence = {};
-                    current_.firstDivergence.reset();
-                    current_.scheduling = {};
-                    current_.interest = {};
-                    current_.capture = {};
-                    break;
-            }
-        }
+        for (std::size_t i = 0; i < commandCount_; ++i)
+            if (commands_[i].source == source)
+                ApplyCaptureAction(current_, commands_[i].action);
         commandCount_ = 0;
         if (metrics && current_.enabled && metrics->revision > current_.metrics.revision) {
             current_.traffic = Traffic(current_, *metrics, now);
+            UpdateTraffic(current_, trafficIntervals_);
             current_.metrics = *metrics;
             current_.metricNanoseconds = now;
         }
         current_.publishedNanoseconds = now;
         ++current_.revision;
-        if (current_.objects.session != published_.objects.session || current_.objects.recipient != published_.objects.recipient ||
-            objectOffset_ >= current_.objects.total)
+        if (!RetainOffset(current_, published_, objectOffset_))
             objectOffset_ = current_.objects.first;
         published_ = current_;
         current_.objects = {};

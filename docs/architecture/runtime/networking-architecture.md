@@ -1510,7 +1510,11 @@ Only session events report gameplay admission. Only a packet observation
 reports a byte count, including a measured zero.
 
 Transport rates use byte differences between two distinct unsaturated metric
-publications and their monotonic observation interval. Duplicate samples and
+publications and their monotonic observation interval. A second rate sums
+bytes and elapsed time over the most recent eight consecutive usable intervals.
+The view shows the actual window length during warmup. Saturation, counter
+rollback, a zero interval or a closed or disabled source clears the window.
+Duplicate samples and
 capture actions cannot refresh metrics. Older revisions are rejected before
 processing queued actions. RTT is a window mean and loss a cumulative observed
 packet count. Queue and connection gauges distinguish observed zero from absent
