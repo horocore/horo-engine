@@ -144,6 +144,42 @@ namespace Horo::Audio {
         REQUIRE(f.model.Resolve(f.query, f.observation).transmission == 0.125);
     }
 
+    TEST_CASE("Removing all rooms and reusing their identities does not revive old portal paths", "[audio][rooms]") {
+        RoomFixture f;
+        AudioRoomSnapshot snapshot;
+        REQUIRE(f.model.Update(f.update, snapshot) == AudioRoomStatus::Ok);
+        REQUIRE(snapshot.roomCount == f.rooms.size());
+        REQUIRE(snapshot.portalCount == f.portals.size());
+        REQUIRE(f.model.ContainsRoom(f.scene, 1, f.a));
+        REQUIRE(f.model.Resolve(f.query, f.observation).transmission == 0.125);
+
+        REQUIRE(f.model.Update({f.scene, 2, {}, {}}, snapshot) == AudioRoomStatus::Ok);
+        CHECK(snapshot.revision == 2);
+        CHECK(snapshot.roomCount == 0);
+        CHECK(snapshot.portalCount == 0);
+        CHECK_FALSE(f.model.ContainsRoom(f.scene, 2, f.a));
+        CHECK(f.model.Resolve(f.query, f.observation).status == AudioRoomStatus::StaleRevision);
+        auto empty = f.observation;
+        empty.revision = 2;
+        CHECK(f.model.Resolve(f.query, empty).status == AudioRoomStatus::InvalidRoom);
+        empty.sourceRooms = {};
+        empty.listenerRooms = {};
+        const auto outside = f.model.Resolve(f.query, empty);
+        CHECK(outside.status == AudioRoomStatus::Outside);
+        CHECK_FALSE(outside.transmission);
+
+        REQUIRE(f.model.Update({f.scene, 3, f.rooms, {}}, snapshot) == AudioRoomStatus::Ok);
+        CHECK(snapshot.roomCount == f.rooms.size());
+        CHECK(snapshot.portalCount == 0);
+        CHECK_FALSE(f.model.ContainsRoom(f.scene, 1, f.a));
+        CHECK(f.model.ContainsRoom(f.scene, 3, f.a));
+        CHECK(f.model.Resolve(f.query, f.observation).status == AudioRoomStatus::StaleRevision);
+        f.observation.revision = 3;
+        const auto disconnected = f.model.Resolve(f.query, f.observation);
+        CHECK(disconnected.status == AudioRoomStatus::Ok);
+        CHECK(disconnected.transmission == 0.0);
+    }
+
     TEST_CASE("Retired scenes cannot publish or resolve old room data after slot reuse", "[audio][rooms]") {
         RoomFixture f;
         REQUIRE(f.model.Update(f.update) == AudioRoomStatus::Ok);
@@ -158,6 +194,8 @@ namespace Horo::Audio {
         f.update.revision = std::numeric_limits<std::uint64_t>::max();
         REQUIRE(f.model.Update(f.update) == AudioRoomStatus::StaleScene);
         REQUIRE(f.model.Update(next) == AudioRoomStatus::Ok);
+        CHECK_FALSE(f.model.ContainsRoom(f.scene, next.revision, f.a));
+        CHECK(f.model.ContainsRoom(next.scene, next.revision, f.a));
         REQUIRE_FALSE(f.model.IsCurrent(f.scene, 1));
         REQUIRE(f.model.Resolve(f.query, f.observation).status == AudioRoomStatus::StaleScene);
         f.observation.scene = next.scene;
