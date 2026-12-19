@@ -2,10 +2,44 @@
 /** @file NetworkTransportPackage.h
  * @brief Host-approved transport binding for an exact, lifecycle-verified backend module.
  */
+#include "Horo/Foundation/CancellationToken.h"
 #include "Horo/Network/TransportBackendComposition.h"
 #include "Horo/Packages/PackageModuleHost.h"
 
+#include <functional>
+#include <optional>
+
 namespace Horo::Application {
+    /** @brief Exact reviewed target exposed to a private platform adapter, without SDK or user data. */
+    struct NetworkTransportRequest final {
+        Network::NetworkProjectSettingsFingerprint project;
+        Network::NetworkProductBuildId build;
+        Network::NetworkProductCapabilityRevision productRevision;
+        Network::NetworkHostCapabilityRevision hostRevision;
+        Network::NetworkTransportProviderId provider;
+        Network::NetworkProjectRole role{Network::NetworkProjectRole::Count};
+        Network::ProtocolVersion protocol{};
+        bool operator==(const NetworkTransportRequest &) const noexcept = default;
+    };
+
+    /** @brief Stable answers for absent service or credentials, policy denial, and explicit approval. */
+    enum class NetworkTransportPermission : std::uint8_t {
+        Unavailable,
+        Restricted,
+        Allowed
+    };
+
+    /** @brief Host-owned approval. A grant requires a live revocation token tied to the platform session. */
+    struct NetworkTransportPermit final {
+        NetworkTransportPermission decision{NetworkTransportPermission::Unavailable};
+        CancellationToken revoked;
+    };
+
+    /** @brief Owner-thread callback invoked only for an assessed target. An empty callback denies activation. */
+    struct NetworkTransportPlatformPolicy final {
+        std::function<NetworkTransportPermit(const NetworkTransportRequest &)> authorize;
+    };
+
     /** @brief One frozen adapter mapping supplied by the product host. Contains no provider-specific options. */
     struct NetworkTransportPackageBinding final {
         Packages::LockedPackageReference package;
@@ -20,6 +54,8 @@ namespace Horo::Application {
         Network::NetworkProjectProtocolPolicy protocol;
         Network::NetworkTransportProviderId provider;
         Network::TransportBackendDescriptor backend;
+        /** @brief Absent on unrestricted hosts. Restricted hosts must supply this even when the SDK is unavailable. */
+        std::optional<NetworkTransportPlatformPolicy> platformPolicy{};
     };
 
     /** @brief One owner-lane backend module host. Enabling registers a factory without selecting or starting it.

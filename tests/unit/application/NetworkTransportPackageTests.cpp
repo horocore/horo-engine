@@ -8,6 +8,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 
@@ -291,6 +292,166 @@ namespace Horo::Application {
             }
             CHECK_FALSE(package.host->Status().selected);
             CHECK(package.calls.created == 0);
+        }
+
+        TEST_CASE("An explicit platform restriction blocks the chosen package before selection", "[network][packages]") {
+            Package package;
+            CancellationSource permission;
+            NetworkTransportPermission decision{NetworkTransportPermission::Allowed};
+            unsigned checks{};
+            bool missing{};
+            SECTION("missing policy adapter") {
+                missing = true;
+            }
+            SECTION("unsupported platform session") {
+                decision = NetworkTransportPermission::Restricted;
+            }
+            SECTION("missing user credentials") {
+                decision = NetworkTransportPermission::Unavailable;
+            }
+            SECTION("unknown SDK outcome") {
+                decision = static_cast<NetworkTransportPermission>(255);
+            }
+            SECTION("prior revocation") {
+                permission.RequestCancellation();
+            }
+            package.Install([&](auto &binding) {
+                binding.platformPolicy.emplace();
+                if (!missing)
+                    binding.platformPolicy->authorize = [&](const NetworkTransportRequest &) {
+                        ++checks;
+                        return NetworkTransportPermit{decision, permission.Token()};
+                    };
+            });
+            REQUIRE(package.Enable().HasValue());
+            package.target.selection.expectedHostRevision = package.host->Facts().Value().revision;
+            if (decision == NetworkTransportPermission::Restricted)
+                RequireError(package.Start(), NetworkErrors::TransportBackendUnsupported);
+            else if (permission.Token().IsCancellationRequested())
+                RequireError(package.Start(), NetworkErrors::TransportBackendCancelled);
+            else
+                RequireError(package.Start(), NetworkErrors::TransportBackendUnavailable);
+            CHECK(checks == (missing ? 0u : 1u));
+            CHECK_FALSE(package.host->Status().selected);
+            CHECK(package.calls.created == 0);
+            package.Withdraw();
+        }
+
+        TEST_CASE("Missing revocation evidence and platform failures cannot be cached as approval", "[network][packages]") {
+            Package package;
+            CancellationSource permission;
+            bool fail{};
+            unsigned checks{};
+            SECTION("exception") {
+                fail = true;
+            }
+            SECTION("empty approval lifetime") {
+                fail = false;
+            }
+            package.Install([&](auto &binding) {
+                binding.platformPolicy.emplace();
+                binding.platformPolicy->authorize = [&](const NetworkTransportRequest &) {
+                    if (++checks > 1)
+                        return NetworkTransportPermit{NetworkTransportPermission::Allowed, permission.Token()};
+                    if (fail)
+                        throw std::runtime_error("private SDK detail");
+                    return NetworkTransportPermit{NetworkTransportPermission::Allowed, {}};
+                };
+            });
+            REQUIRE(package.Enable().HasValue());
+            auto &revision = package.target.selection.expectedHostRevision;
+            revision = package.host->Facts().Value().revision;
+            RequireError(package.Start(), NetworkErrors::TransportBackendUnavailable);
+            CHECK_FALSE(package.host->Status().selected);
+            CHECK(package.calls.created == 0);
+            REQUIRE(package.Start().HasValue());
+            package.Withdraw();
+            package.RequireReleased();
+            REQUIRE(package.Enable(PackageActivationBoundary::Quiescent).HasValue());
+            RequireError(package.Start(), NetworkErrors::TransportBackendUnavailable);
+            CHECK(checks == 2);
+            revision = package.host->Facts().Value().revision;
+            REQUIRE(package.Start().HasValue());
+            CHECK(checks == 3);
+            package.Withdraw();
+            CHECK(package.calls.shutdown == 2);
+        }
+
+        TEST_CASE("During platform authorization a retiring package cannot publish its transport", "[network][packages]") {
+            Package package;
+            CancellationSource permission;
+            package.Install([&](auto &binding) {
+                binding.platformPolicy.emplace();
+                binding.platformPolicy->authorize = [&](const NetworkTransportRequest &) {
+                    package.base.service->Shutdown();
+                    return NetworkTransportPermit{NetworkTransportPermission::Allowed, permission.Token()};
+                };
+            });
+            REQUIRE(package.Enable().HasValue());
+            package.target.selection.expectedHostRevision = package.host->Facts().Value().revision;
+            RequireError(package.Start(), NetworkErrors::TransportBackendCancelled);
+            CHECK(package.calls.created == 0);
+            package.base.service->FinalizeRetirements();
+            CHECK(package.retirements->Pending() == 0);
+            package.RequireUnavailable();
+        }
+
+        TEST_CASE("Platform approval is scoped to the assessed target and the live package generation", "[network][packages]") {
+            Package package;
+            CancellationSource permission;
+            unsigned checks{};
+            std::optional<NetworkTransportRequest> seen;
+            bool recursiveConflict{};
+            package.Install([&](auto &binding) {
+                binding.platformPolicy.emplace();
+                binding.platformPolicy->authorize = [&](const NetworkTransportRequest &request) {
+                    seen = request;
+                    if (++checks == 1) {
+                        const auto nested = package.Start();
+                        recursiveConflict =
+                            nested.HasError() && nested.ErrorValue().code.Value() == NetworkErrors::TransportBackendConflict.code.Value();
+                    }
+                    return NetworkTransportPermit{NetworkTransportPermission::Allowed, permission.Token()};
+                };
+            });
+            REQUIRE(package.Enable().HasValue());
+            auto &target = package.target;
+            target.selection.expectedHostRevision = package.host->Facts().Value().revision;
+            SECTION("invalid inventory never requests permission") {
+                target.inventory.providerCount = 0;
+                RequireError(package.Start(), NetworkErrors::NetworkTargetManifestInvalid);
+                CHECK(checks == 0);
+                CHECK(package.calls.created == 0);
+                package.Withdraw();
+                return;
+            }
+            SECTION("late revocation fences a returned backend") {
+                package.duringFactory = [&] {
+                    permission.RequestCancellation();
+                };
+                RequireError(package.Start(), NetworkErrors::TransportBackendCancelled);
+            }
+            SECTION("startup and repeat use one permit, then revoke") {
+                REQUIRE(package.Start().HasValue());
+                REQUIRE(package.Start().HasValue());
+                REQUIRE(package.host->Status().active);
+                permission.RequestCancellation();
+                CHECK_FALSE(package.host->Status().active);
+                CHECK(package.Start().HasError());
+            }
+            REQUIRE(seen);
+            CHECK(recursiveConflict);
+            CHECK(checks == 1);
+            CHECK(seen->project == target.project.Fingerprint());
+            CHECK(seen->build == target.product.build);
+            CHECK(seen->productRevision == target.product.revision);
+            CHECK(seen->hostRevision == target.selection.expectedHostRevision);
+            CHECK(seen->provider == target.selection.provider);
+            CHECK(seen->role == target.selection.role);
+            CHECK(seen->protocol == target.selection.protocolVersion);
+            CHECK_FALSE(package.host->Status().active);
+            package.Withdraw();
+            package.RequireReleased();
         }
 
         TEST_CASE("Changing a live provider role or build requires a new activation", "[network][packages]") {
