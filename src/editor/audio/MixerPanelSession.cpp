@@ -7,21 +7,28 @@
 
 namespace Horo::Editor {
     namespace {
-        /** @brief Collect the solo bus and its transitive inputs, including sends but excluding disabled routes. */
-        std::vector<Audio::AudioBusId> PreviewInputs(const Audio::MixerAssetSchema &asset, const MixerPanelSelection &selection) {
+        /** @brief Follow enabled routes through all buses, including returns that receive sends. */
+        std::vector<Audio::AudioBusId> UpstreamBuses(const Audio::MixerAssetSchema &asset, const Audio::AudioBusId solo) {
             std::vector<Audio::AudioBusId> inputs;
             inputs.reserve(asset.buses.size());
-            if (!selection.solo) {
-                for (const auto &bus : asset.buses)
-                    inputs.push_back(bus.id);
-                return inputs;
-            }
-            inputs.push_back(*selection.solo);
+            inputs.push_back(solo);
             for (std::size_t next = 0; next < inputs.size(); ++next) {
                 for (const auto &route : asset.routes) {
                     if (route.enabled && route.destination == inputs[next] && std::ranges::find(inputs, route.source) == inputs.end())
                         inputs.push_back(route.source);
                 }
+            }
+            return inputs;
+        }
+
+        /** @brief Only buses that accept direct voice inputs can start preview playback. */
+        std::vector<Audio::AudioBusId> PreviewInputs(const Audio::MixerAssetSchema &asset, const MixerPanelSelection &selection) {
+            const auto upstream = selection.solo ? UpstreamBuses(asset, *selection.solo) : std::vector<Audio::AudioBusId>{};
+            std::vector<Audio::AudioBusId> inputs;
+            inputs.reserve(asset.buses.size());
+            for (const auto &bus : asset.buses) {
+                if (bus.role != Audio::MixerBusRole::Return && (!selection.solo || std::ranges::find(upstream, bus.id) != upstream.end()))
+                    inputs.push_back(bus.id);
             }
             return inputs;
         }

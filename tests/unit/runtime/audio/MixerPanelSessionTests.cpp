@@ -11,6 +11,32 @@ namespace Horo::Tests::VoiceRenderFixture {
             return std::move(document).Value();
         }
 
+        TEST_CASE("Mixer panel auditions sends to a return without admitting direct return voices", "[audio][editor][mixer]") {
+            auto asset = Asset();
+            const auto dry = asset.buses[1].id;
+            const auto wet = asset.buses[2].id;
+            const auto other = asset.buses[3].id;
+            asset.buses[2].role = MixerBusRole::Return;
+            asset.routes.push_back({IdOf<AudioRouteId>(80), dry, wet, MixerRouteKind::Send, MixerSendTap::PostFader, -6.0206F});
+            auto document = MixerDocument(1, asset);
+            const auto source = document.Snapshot().Value();
+            Editor::MixerPanelSession panel(source);
+
+            REQUIRE(panel.Select(source, {wet, std::nullopt, true}));
+            CHECK_FALSE(panel.Audition(source, wet));
+            CHECK(panel.Audition(source, dry));
+            CHECK(panel.Audition(source, other));
+
+            REQUIRE(panel.Select(source, {wet, wet, true}));
+            REQUIRE(panel.Selection(source));
+            CHECK(panel.Selection(source)->metersVisible);
+            CHECK(panel.Selection(source)->selected == wet);
+            CHECK_FALSE(panel.Audition(source, wet));
+            CHECK(panel.Audition(source, dry));
+            CHECK_FALSE(panel.Audition(source, other));
+            CHECK_FALSE(document.IsDirty());
+        }
+
         TEST_CASE("Delayed mixer selections cannot roll back the audition revision", "[audio][editor][mixer]") {
             auto document = MixerDocument(1, Asset());
             const auto original = document.Snapshot().Value();
