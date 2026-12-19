@@ -424,6 +424,43 @@ namespace Horo::Runtime::Ui {
             REQUIRE(publisher.Publish(second, std::span{&event, 1}).HasValue());
         }
 
+        TEST_CASE("Cancelled speech releases bytes without removing cursors or reordering pending speech",
+                  "[runtime_ui][accessibility][delivery]") {
+            auto tree = MakeTree();
+            auto extractor = MakeExtractor(tree, 3);
+            auto publisher = MakePublisher(tree, {16, 3, 9, 0});
+            ProjectionFixture fixture;
+            const auto first = extractor.Extract(tree, Descriptor(tree), fixture.View()).Value();
+            std::array events{Status(first, 1, "Ready"), Status(first, 2, "Busy")};
+            events[1].node = first.Find(Stable<UiElementId>(3)).Value();
+            REQUIRE(publisher.Publish(first, events).HasValue());
+            REQUIRE(publisher.Announcements().size() == 2);
+            const auto cancelled = publisher.Announcements()[0].cursor;
+            const auto retained = publisher.Announcements()[1].cursor;
+
+            fixture.nodes[3].exposure = UiAccessibilityExposure::Suspended;
+            const auto second = extractor.Extract(tree, Descriptor(tree, 2), fixture.View()).Value();
+            fixture.nodes[3].exposure = UiAccessibilityExposure::Visible;
+            const auto third = extractor.Extract(tree, Descriptor(tree, 3), fixture.View()).Value();
+            const auto replacement = Status(third, 3, "Again");
+            accessibilityAllocations.store(0);
+            const auto suspended = publisher.Publish(second);
+            const auto resumed = publisher.Publish(third, std::span{&replacement, 1});
+            const auto allocations = accessibilityAllocations.load();
+            REQUIRE(suspended.HasValue());
+            REQUIRE(resumed.HasValue());
+            CHECK(allocations == 0);
+            const auto records = publisher.Announcements();
+            REQUIRE(records.size() == 3);
+            CHECK(records[0].cursor == cancelled);
+            CHECK(records[0].cancellation == UiAccessibilityAnnouncementCancellation::NodeUnavailable);
+            CHECK(publisher.AnnouncementText(cancelled).empty());
+            CHECK(records[1].cursor == retained);
+            CHECK(publisher.AnnouncementText(retained) == "Busy");
+            CHECK(records[2].cursor.sequence == retained.sequence + 1);
+            CHECK(publisher.AnnouncementText(records[2].cursor) == "Again");
+        }
+
         TEST_CASE("Validation announcements use the published error and retain owned speech", "[runtime_ui][accessibility][delivery]") {
             auto tree = MakeTree();
             auto extractor = MakeExtractor(tree);
