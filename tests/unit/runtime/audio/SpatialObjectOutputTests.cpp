@@ -134,6 +134,83 @@ namespace Horo::Audio {
             CHECK(endpoint.Matches(-3, 0.5F, 0.25F, 0));
         }
 
+        /** @brief Give each voice a distinct signal and side so a doubled or missing route is observable. */
+        void MixFallbacks(const SpatialObjectPlan &plan, Bed &bed) {
+            for (const auto &route : plan.Routes().subspan(plan.ObjectCount())) {
+                REQUIRE(route.fallback);
+                const auto &core = *route.fallback;
+                auto renderer = core.Prepare(core.Descriptor().stateBytes).Value();
+                const bool left = route.voice.slot == 1;
+                AudioStereoSpatialTarget target{};
+                target.matrix[left ? 0 : 2] = 1;
+                REQUIRE(renderer.ApplyPreparedTarget(target, 0, true));
+                alignas(64) std::array<float, 32> clip{};
+                clip.fill(left ? 0.25F : 0.5F);
+                Bed scratch;
+                const std::array<std::span<const float>, 1> source{clip};
+                const std::array<std::span<float>, 2> destination{scratch.left, scratch.right};
+                const auto allocations = Tests::AllocationProbe::Count();
+                const auto frees = Tests::AllocationProbe::FreeCount();
+                const auto rendered = renderer.ProcessSpatial({source, 17, false}, {destination, 16});
+                const auto allocated = Tests::AllocationProbe::Count() - allocations;
+                const auto released = Tests::AllocationProbe::FreeCount() - frees;
+                CHECK(allocated == 0);
+                CHECK(released == 0);
+                REQUIRE(rendered.fault == SpatialVoiceFault::None);
+                REQUIRE(rendered.progress.produced == 16);
+                for (std::size_t i = 0; i < rendered.progress.produced; ++i) {
+                    bed.left[i] += scratch.left[i];
+                    bed.right[i] += scratch.right[i];
+                }
+            }
+        }
+
+        TEST_CASE("Restored object capacity reranks live voices without retaining a duplicate bed signal", "[audio][spatial][objects]") {
+            std::array voices{Voice(1, 9), Voice(2, 3)};
+            auto caps = Caps();
+            const auto original = Prepare(caps, voices);
+            Bed initial;
+            MixFallbacks(original, initial);
+            std::array<float, 16> mono{};
+            mono.fill(0.25F);
+            std::array moving{SpatialObjectBuffer{voices[0].voice, {}, mono}};
+            SpatialObjectPacket packet;
+            Endpoint endpoint;
+            REQUIRE(original.Project(caps, initial.View(), moving, packet) == Status::Ready);
+            REQUIRE(endpoint.Submit(packet, caps));
+            CHECK(endpoint.Matches(0, 0.25F, 0, 0.5F));
+
+            ++caps.revision;
+            caps.dynamicCapacity = 0;
+            const auto lost = Prepare(caps, voices);
+            Bed stereo;
+            MixFallbacks(lost, stereo);
+            SpatialObjectPacket fallback;
+            REQUIRE(lost.Project(caps, stereo.View(), {}, fallback) == Status::Ready);
+            REQUIRE(fallback.objects.empty());
+            CHECK(std::ranges::count(fallback.bed[0], 0.25F) == 16);
+            CHECK(std::ranges::count(fallback.bed[1], 0.5F) == 16);
+
+            ++caps.revision;
+            caps.dynamicCapacity = 1;
+            REQUIRE_FALSE(endpoint.Submit(packet, caps));
+            REQUIRE(original.Project(caps, initial.View(), moving, packet) == Status::CapabilitiesChanged);
+            moving[0].voice = voices[1].voice;
+            ++voices[1].voice.generation;
+            voices[1].priority = 10;
+            const auto restored = Prepare(caps, voices);
+            Bed recovered;
+            MixFallbacks(restored, recovered);
+            REQUIRE(restored.Project(caps, recovered.View(), moving, fallback) == Status::InvalidObject);
+            REQUIRE(fallback.bedChannels == 0);
+            REQUIRE(fallback.objects.empty());
+            moving[0].voice = voices[1].voice;
+            mono.fill(0.5F);
+            REQUIRE(restored.Project(caps, recovered.View(), moving, packet) == Status::Ready);
+            REQUIRE(endpoint.Submit(packet, caps));
+            CHECK(endpoint.Matches(0, 0.5F, 0.25F, 0));
+        }
+
         TEST_CASE("Spatial device or capability changes invalidate both planned and already borrowed object blocks",
                   "[audio][spatial][objects]") {
             const std::array voices{Voice(1)};
