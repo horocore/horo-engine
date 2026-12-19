@@ -320,6 +320,23 @@ namespace Horo::Audio {
             REQUIRE(streams.package.opens.load() == streams.package.releases.load());
         }
 
+        /** @brief Check the realized phase through the loop wrap without allocating in Render. */
+        void CheckRejoinedMix(AudioMusicStemGroup &group) {
+            AudioMusicRenderResult mixed;
+            std::size_t allocations{};
+            {
+                Tests::AllocationProbe::ScopedMeasurement measurement;
+                mixed = group.Render(3);
+                allocations = measurement.Snapshot().requests;
+            }
+            CHECK(allocations == 0);
+            REQUIRE(mixed.produced == 3);
+            CHECK(mixed.cursor.frame == 7);
+            constexpr std::array expected{6.5F, 8.0F, 5.0F};
+            for (const auto *plane : mixed.output.planes)
+                CHECK(std::ranges::equal(std::span(plane, mixed.produced), expected));
+        }
+
         TEST_CASE("A virtual stem rejoins the moving loop after a paused seek to a migrated checkpoint",
                   "[audio][music][adaptive-qualification]") {
             using enum AudioMusicOperation;
@@ -359,19 +376,7 @@ namespace Horo::Audio {
                 CHECK(waiting.produced == 0);
                 CHECK(waiting.cursor == solo.cursor);
                 streams.Fill();
-                AudioMusicRenderResult mixed;
-                std::size_t allocations{};
-                {
-                    Tests::AllocationProbe::ScopedMeasurement measurement;
-                    mixed = group.Render(3);
-                    allocations = measurement.Snapshot().requests;
-                }
-                CHECK(allocations == 0);
-                REQUIRE(mixed.produced == 3);
-                CHECK(mixed.cursor.frame == 7);
-                constexpr std::array expected{6.5F, 8.0F, 5.0F};
-                for (const auto *plane : mixed.output.planes)
-                    CHECK(std::ranges::equal(std::span(plane, mixed.produced), expected));
+                CheckRejoinedMix(group);
                 REQUIRE(group.Apply(timeline, Stop) == Playback::Ok);
             }
             streams.Retire();
