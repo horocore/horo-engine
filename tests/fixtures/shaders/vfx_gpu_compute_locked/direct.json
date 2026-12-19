@@ -1,0 +1,84 @@
+{
+    "entryPoints" : [
+        {
+            "name" : "VfxGpuVSMain",
+            "mode" : "vert"
+        }
+    ],
+    "types" : {
+        "_9" : {
+            "name" : "type.ByteAddressBuffer",
+            "members" : [
+                {
+                    "name" : "_m0",
+                    "type" : "uint",
+                    "array" : [
+                        0
+                    ],
+                    "array_size_is_literal" : [
+                        true
+                    ],
+                    "offset" : 0,
+                    "array_stride" : 4
+                }
+            ]
+        },
+        "_10" : {
+            "name" : "type.ViewParameters",
+            "members" : [
+                {
+                    "name" : "ViewProjection",
+                    "type" : "mat4",
+                    "offset" : 0,
+                    "matrix_stride" : 16
+                },
+                {
+                    "name" : "CameraRightAndWidth",
+                    "type" : "vec4",
+                    "offset" : 64
+                },
+                {
+                    "name" : "CameraUpAndHeight",
+                    "type" : "vec4",
+                    "offset" : 80
+                },
+                {
+                    "name" : "OriginDelta",
+                    "type" : "vec4",
+                    "offset" : 96
+                },
+                {
+                    "name" : "ParticleLayout",
+                    "type" : "uvec4",
+                    "offset" : 112
+                }
+            ]
+        }
+    },
+    "outputs" : [
+        {
+            "type" : "vec4",
+            "name" : "out.var.COLOR0",
+            "location" : 0
+        }
+    ],
+    "ssbos" : [
+        {
+            "type" : "_9",
+            "name" : "ParticleWords",
+            "readonly" : true,
+            "block_size" : 0,
+            "set" : 0,
+            "binding" : 0
+        }
+    ],
+    "ubos" : [
+        {
+            "type" : "_10",
+            "name" : "type.ViewParameters",
+            "block_size" : 128,
+            "set" : 0,
+            "binding" : 1
+        }
+    ]
+}

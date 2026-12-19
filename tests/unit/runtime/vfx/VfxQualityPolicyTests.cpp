@@ -264,7 +264,7 @@ namespace Horo::Vfx::QualityTests {
     TEST_CASE("Sorted GPU particles respect the direct draw limit before selecting a domain", "[unit][vfx][quality]") {
         const auto capabilities = Capabilities();
         const auto policy = Policy();
-        constexpr auto ceiling = Render::MaximumSortedGpuParticles;
+        constexpr auto ceiling = Render::MaximumInlineSortedGpuParticles;
         auto requirements = Requirements(SimulationPreference::RequireGPU, ceiling);
         requirements.requiredGpuCapabilities = Required({VfxCapability::GpuSorting});
         const auto resolve = [&] {
@@ -290,10 +290,30 @@ namespace Horo::Vfx::QualityTests {
         CHECK(unsorted.Value().domain == ResolvedSimulationDomain::GPU);
     }
 
+    TEST_CASE("Ordered GPU draws need an explicit device limit and never exceed shared storage", "[unit][vfx][quality]") {
+        auto limits = Limits();
+        auto tier = Limits();
+        const auto resolve = [&](std::uint32_t count) {
+            const auto capabilities = Capabilities(true, 11, limits);
+            const auto policy = Policy(tier);
+            auto requirements = Requirements(SimulationPreference::RequireGPU, count);
+            requirements.requiredGpuCapabilities = Required({VfxCapability::GpuSorting});
+            return ResolveSimulationDomain(capabilities, policy, Request(capabilities, policy, requirements));
+        };
+        limits.maximumGpuSortKeysPerDraw = 17;
+        CheckError(resolve(17), VfxErrors::LimitExceeded);
+        tier.maximumGpuSortKeysPerDraw = 4096;
+        CHECK(resolve(17).HasValue());
+        CheckError(resolve(18), VfxErrors::LimitExceeded);
+        limits.maximumGpuSortKeysPerDraw = 4096;
+        CHECK(resolve(Render::MaximumSortedGpuParticles).HasValue());
+        CheckError(resolve(Render::MaximumSortedGpuParticles + 1), VfxErrors::LimitExceeded);
+    }
+
     TEST_CASE("Reduced GPU counts retain the primary sort requirement", "[unit][vfx][quality]") {
         const auto capabilities = Capabilities();
         const auto policy = Policy();
-        constexpr auto ceiling = Render::MaximumSortedGpuParticles;
+        constexpr auto ceiling = Render::MaximumInlineSortedGpuParticles;
         auto primary = Requirements(SimulationPreference::RequireGPU, ceiling + 2);
         primary.requiredGpuCapabilities = Required({VfxCapability::GpuSorting});
         const VfxFallbackVariant oversized{.stableId = 1,

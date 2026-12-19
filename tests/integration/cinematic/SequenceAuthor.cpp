@@ -15,7 +15,9 @@ namespace {
 
     /** @brief Create, record, scrub and save via the admitted source document path. */
     std::string Author() {
-        const auto initial = Require(SequenceAsset::Create({CurrentSequenceSchemaVersion, Identity(), {1, 1}, "Take", 11, {24, 1}}));
+        SequenceAssetData take{CurrentSequenceSchemaVersion, Identity(), {1, 1}, "Take", 11, {24, 1}};
+        take.tracks.push_back({{1, 1}, SequenceTrackType::CameraCut, 0});
+        const auto initial = Require(SequenceAsset::Create(std::move(take)));
         const auto source = Require(SerializeSequenceAsset(initial));
         constexpr auto name = "take.hsequence";
         if (std::filesystem::exists(name))
@@ -32,7 +34,11 @@ namespace {
                                      SequenceHistory::Sample{{7, SequenceChannel::LightIntensity}, 3}};
             document = Require(history.Record(document, SequenceTimelineState{.playhead = frame, .recording = true}, samples));
         }
-        Replay(document->asset);
+        const std::array cuts{SequenceTimelineState{.playhead = 0, .cameraObject = 1, .edit = SequenceEdit::SetCamera},
+                              SequenceTimelineState{.playhead = 5, .cameraObject = 2, .edit = SequenceEdit::SetCamera},
+                              SequenceTimelineState{.playhead = 10, .cameraObject = 1, .edit = SequenceEdit::SetCamera}};
+        document = Require(history.Apply(document, cuts));
+        Replay(document->asset, Runtime::CameraViewDomain::EditorPreview);
         NativeDurableFileSystem files;
         Require(document->Save(opener.ProjectRoot(), path, files));
         std::ifstream saved(path, std::ios::binary);

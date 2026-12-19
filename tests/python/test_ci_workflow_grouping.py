@@ -1619,7 +1619,9 @@ def test_vulkan_shader_qualification_keeps_material_packing_and_native_transform
     assert build_targets is not None
     expected_targets |= {"HoroRenderGraphTests", "HoroRenderGraphWorkloadTests", "HoroRenderFrontendTests", "HoroRenderBackendRegistryTests",
                          "HoroUiRenderIntegrationTests", "HoroTerrainRenderIntegrationTests",
-                         "HoroVfxRenderFrontendIntegrationTests", "HoroXROpenXRHostInterfaceConsumer"}
+                         "HoroVfxRenderFrontendIntegrationTests", "HoroXROpenXRHostInterfaceConsumer",
+                         "HoroGpuParticleSimulatorTests", "HoroVfxGpuSimulationTests", "HoroVfxGpuGraphTests",
+                         "HoroVfxGpuVulkanReflectionTests", "HoroVfxGpuVulkanToolchainTests", "HoroVfxGpuVulkanCookTests"}
     assert set(build_targets.group(1).split()) == expected_targets
     regression = workflow_step(shader_workflow, "Run Vulkan native-call and lifecycle regressions")
     test_selection = re.search(r"ctest --test-dir build/ci .*?\s+-R '([^']+)'", regression, re.S)
@@ -1811,10 +1813,12 @@ def test_reference_sdk_qualifies_generated_projects_on_desktop_hosts() -> None:
     windows = re.search(r"set_property\(TEST HoroExtensionSdkExternalConsumerTest ([^)]+)\)", registry)
     assert windows and "APPEND PROPERTY LABELS ci-windows" in windows[1]
     local = (ROOT / "tests/cmake/RunCrossModuleQualification.cmake").read_text(encoding="utf-8")
-    for suite in ("HoroExtensionScaffoldsTest", "HoroExtensionAuthorCiTest"):
+    for suite in ("HoroExtensionScaffoldsTest", "HoroExtensionAuthorCiTest", "HoroExtensionAbiCConsumer"):
         assert suite in macos and suite in windows[1] and suite in local
     target = re.search(r"add_custom_target\(HoroReferenceExtensionQualification DEPENDS ([^)]+)\)", registry)
-    assert target and "HoroPackagedExtensionActivation" in target[1] and "HoroExtensionAuthorCiStage" in target[1]
+    assert target
+    for dependency in ("HoroPackagedExtensionActivation", "HoroExtensionAuthorCiStage", "HoroExtensionAbiCConsumer"):
+        assert dependency in target[1]
 
 
 def test_reference_sdk_uses_the_author_junit_interpreter() -> None:

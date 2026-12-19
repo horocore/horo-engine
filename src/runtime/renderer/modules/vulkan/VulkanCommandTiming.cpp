@@ -3,23 +3,26 @@
 #include <cmath>
 
 namespace Horo::Render::Detail {
-    namespace {
-        /** @brief Admits timestamp facts for queues that can encode the measured pipeline stages. */
-        [[nodiscard]] bool ValidTimestampProperties(const VulkanCommandQueue &queue) noexcept {
-            return (queue.supportsGraphics || queue.supportsCompute) && queue.timestampValidBits > 0 && queue.timestampValidBits <= 64 &&
-                   std::isfinite(queue.timestampPeriodNs) && queue.timestampPeriodNs > 0.0F;
-        }
+    /** @brief Admits timestamp facts for queues that can encode the measured pipeline stages. */
+    [[nodiscard]] bool ValidTimestampProperties(const VulkanCommandQueue &queue) noexcept {
+        return (queue.supportsGraphics || queue.supportsCompute) && queue.timestampValidBits > 0 && queue.timestampValidBits <= 64 &&
+               std::isfinite(queue.timestampPeriodNs) && queue.timestampPeriodNs > 0.0F;
+    }
 
-        /** @brief Subtracts in the queue's counter width and rejects zero or unrepresentable durations. */
-        [[nodiscard]] std::chrono::nanoseconds Duration(const VulkanCommandQueue &queue, std::uint64_t begin, std::uint64_t end) {
-            const auto bitMask = std::numeric_limits<std::uint64_t>::max() >> (64U - queue.timestampValidBits);
-            const auto ticks = (end - begin) & bitMask;
-            const double nanoseconds = static_cast<double>(ticks) * queue.timestampPeriodNs;
-            if (nanoseconds < 1.0 || nanoseconds >= std::ldexp(1.0, std::numeric_limits<std::chrono::nanoseconds::rep>::digits))
-                return {};
-            return std::chrono::nanoseconds{static_cast<std::chrono::nanoseconds::rep>(nanoseconds)};
-        }
-    }  // namespace
+    /** @brief Subtracts in the queue's counter width and rejects zero or unrepresentable durations. */
+    [[nodiscard]] std::chrono::nanoseconds VulkanTimestampDuration(const VulkanCommandQueue &queue, std::uint64_t begin,
+                                                                   std::uint64_t end) {
+        const auto bitMask = std::numeric_limits<std::uint64_t>::max() >> (64U - queue.timestampValidBits);
+        const auto ticks = (end - begin) & bitMask;
+        const double nanoseconds = static_cast<double>(ticks) * queue.timestampPeriodNs;
+        if (nanoseconds < 1.0 || nanoseconds >= std::ldexp(1.0, std::numeric_limits<std::chrono::nanoseconds::rep>::digits))
+            return {};
+        return std::chrono::nanoseconds{static_cast<std::chrono::nanoseconds::rep>(nanoseconds)};
+    }
+
+    VulkanTimestampDispatch VulkanCommandRuntime::TimestampFunctions() const noexcept {
+        return impl_->timestamps;
+    }
 
     /** @brief Reserves one disjoint timestamp pair per command slot and bounded completed history. */
     Result<void> VulkanCommandRuntime::Impl::PrepareTimestamps(Queue &queue, const std::uint32_t slots) {
@@ -51,7 +54,7 @@ namespace Horo::Render::Detail {
             return Result<void>::Failure(NativeError("vkGetQueryPoolResults", result));
         if (result != VK_SUCCESS || data[1] == 0 || data[3] == 0)
             return Result<void>::Success();
-        if (const auto duration = Duration(queue.binding, data[0], data[2]); duration.count() > 0) {
+        if (const auto duration = VulkanTimestampDuration(queue.binding, data[0], data[2]); duration.count() > 0) {
             queue.timings[queue.nextTiming] = {slot.completion.value, duration};
             queue.nextTiming = (queue.nextTiming + 1) % queue.timings.size();
         }

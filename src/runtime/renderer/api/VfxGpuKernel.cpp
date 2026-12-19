@@ -27,12 +27,23 @@ namespace Horo::Render {
         }
 
         /** @brief Declares the actual GPU word input and canonical column-native billboard camera block. */
-        void DrawInterface(ShaderManifest &manifest) {
+        void ViewInterface(ShaderManifest &manifest, VfxGpuProgramRole role) {
             using enum Horo::Render::ShaderValueType;
-            manifest.entryPoints = {{ShaderStage::Vertex, "VfxGpuVSMain"}, {ShaderStage::Fragment, "VfxGpuPSMain"}};
-            manifest
-                .bindings = {{{1}, ShaderResourceKind::StorageBuffer, ShaderResourceAccess::ReadOnly, 1, ShaderStageVisibility::Vertex},
-                             {{2}, ShaderResourceKind::UniformBuffer, ShaderResourceAccess::ReadOnly, 1, ShaderStageVisibility::Vertex}};
+            const bool sorting = role == VfxGpuProgramRole::Sort;
+            const auto stage = sorting ? ShaderStageVisibility::Compute : ShaderStageVisibility::Vertex;
+            if (sorting)
+                manifest.entryPoints = {{ShaderStage::Compute, "VfxGpuSortMain"}};
+            else
+                manifest.entryPoints = {{ShaderStage::Vertex, role == VfxGpuProgramRole::Draw ? "VfxGpuVSMain" : "VfxGpuOrderedVSMain"},
+                                        {ShaderStage::Fragment, "VfxGpuPSMain"}};
+            manifest.bindings = {{{1}, ShaderResourceKind::StorageBuffer, ShaderResourceAccess::ReadOnly, 1, stage},
+                                 {{2}, ShaderResourceKind::UniformBuffer, ShaderResourceAccess::ReadOnly, 1, stage}};
+            if (role != VfxGpuProgramRole::Draw)
+                manifest.bindings.push_back({{3},
+                                             ShaderResourceKind::StorageBuffer,
+                                             sorting ? ShaderResourceAccess::ReadWrite : ShaderResourceAccess::ReadOnly,
+                                             1,
+                                             stage});
             manifest.parameters = {{{1}, {2}, Float32, 4, 4, 1}, {{2}, {2}, Float32, 1, 4, 1}, {{3}, {2}, Float32, 1, 4, 1},
                                    {{4}, {2}, Float32, 1, 4, 1}, {{5}, {2}, Uint32, 1, 4, 1},  {{100}, {1}, Uint32, 1, 1, 1}};
         }
@@ -42,9 +53,12 @@ namespace Horo::Render {
             using enum Horo::Render::ShaderStage;
             if (role == VfxGpuProgramRole::Simulation)
                 return decoded.stageCount == 1 && decoded.stages[0].stage == Compute && decoded.stages[0].entryPoint == "SimulateParticles";
-            if (role != VfxGpuProgramRole::Draw || decoded.stageCount != 2)
+            if (role == VfxGpuProgramRole::Sort)
+                return decoded.stageCount == 1 && decoded.stages[0].stage == Compute && decoded.stages[0].entryPoint == "VfxGpuSortMain";
+            if ((role != VfxGpuProgramRole::Draw && role != VfxGpuProgramRole::OrderedDraw) || decoded.stageCount != 2)
                 return false;
-            return decoded.stages[0].stage == Vertex && decoded.stages[0].entryPoint == "VfxGpuVSMain" &&
+            return decoded.stages[0].stage == Vertex &&
+                   decoded.stages[0].entryPoint == (role == VfxGpuProgramRole::Draw ? "VfxGpuVSMain" : "VfxGpuOrderedVSMain") &&
                    decoded.stages[1].stage == Fragment && decoded.stages[1].entryPoint == "VfxGpuPSMain";
         }
 
@@ -83,8 +97,8 @@ namespace Horo::Render {
 
         /** @brief Checks every required final resource and canonical parameter layout, including exact member multiplicity. */
         bool ReflectionMatches(const NormalizedShaderReflection &r, VfxGpuProgramRole role) {
-            if (const auto expectedBindings = role == VfxGpuProgramRole::Simulation ? 5u : 2u;
-                r.bindings.size() != expectedBindings || r.parameters.size() != 6)
+            const auto bindings = role == VfxGpuProgramRole::Simulation ? 5u : (role == VfxGpuProgramRole::Draw ? 2u : 3u);
+            if (r.bindings.size() != bindings || r.parameters.size() != 6)
                 return false;
             if (!std::ranges::all_of(r.bindings, [](const auto &b) {
                 return b.active;
@@ -120,7 +134,8 @@ namespace Horo::Render {
                 return Result<void>::Failure(Invalid());
             if (auto bound = BoundReflection(p, std::move(reflection).Value()); bound.HasError())
                 return bound;
-            const auto stage = role == VfxGpuProgramRole::Simulation ? ShaderStage::Compute : ShaderStage::Vertex;
+            const auto stage =
+                role == VfxGpuProgramRole::Simulation || role == VfxGpuProgramRole::Sort ? ShaderStage::Compute : ShaderStage::Vertex;
             const auto payload = VfxGpuNativePayload(p.artifact, role, stage);
             return payload.HasError() ? Result<void>::Failure(payload.ErrorValue()) : Result<void>::Success();
         }
@@ -130,22 +145,25 @@ namespace Horo::Render {
     std::string_view VfxGpuShaderSource(VfxGpuProgramRole role) noexcept {
         if (role == VfxGpuProgramRole::Simulation)
             return "shaders/runtime/vfx_simulation.hlsl";
-        if (role == VfxGpuProgramRole::Draw)
+        if (role == VfxGpuProgramRole::Draw || role == VfxGpuProgramRole::OrderedDraw)
             return "shaders/runtime/vfx_gpu_draw.hlsl";
+        if (role == VfxGpuProgramRole::Sort)
+            return "shaders/runtime/vfx_gpu_sort.hlsl";
         return {};
     }
 
     /** @copydoc MakeVfxGpuShaderManifest */
     ShaderManifest MakeVfxGpuShaderManifest(VfxGpuProgramRole role, const ShaderTargetRequirement &target) {
         using enum Horo::Render::VfxGpuProgramRole;
-        ShaderManifest manifest{.schemaVersion = 1,
-                                .sourceIdentity =
-                                    role == Simulation ? "horo/runtime/vfx_simulation.hlsl" : "horo/runtime/vfx_gpu_draw.hlsl",
-                                .sourceRevision = role == Draw ? 2U : 1U};
+        ShaderManifest manifest{.schemaVersion = 1, .sourceRevision = role == Draw || role == OrderedDraw ? 2U : 1U};
+        const auto source = VfxGpuShaderSource(role);
+        if (source.empty())
+            return {};
+        manifest.sourceIdentity = "horo/" + std::string(source.substr(std::string_view{"shaders/"}.size()));
         if (role == Simulation)
             SimulationInterface(manifest);
-        if (role == Draw)
-            DrawInterface(manifest);
+        else
+            ViewInterface(manifest, role);
         manifest.targets = {target};
         return manifest;
     }
@@ -165,16 +183,19 @@ namespace Horo::Render {
                       {{4}, "ActivationAndEmitterScope"},
                       {{5}, "EmitterAndSourceGeneration"},
                       {{6}, "TargetGenerationAndSchema"}}}};
-        if (role == VfxGpuProgramRole::Draw)
-            return {{{1}, "ParticleWords", {{{100}, "word"}}},
-                    {{2},
-                     "ViewParameters",
-                     {{{1}, "ViewProjection"},
-                      {{2}, "CameraRightAndWidth"},
-                      {{3}, "CameraUpAndHeight"},
-                      {{4}, "OriginDelta"},
-                      {{5}, "ParticleLayout"}}}};
-        return {};
+        if (VfxGpuShaderSource(role).empty())
+            return {};
+        std::vector<ShaderReflectionBindingName> names{{{1}, "ParticleWords", {{{100}, "word"}}},
+                                                       {{2},
+                                                        "ViewParameters",
+                                                        {{{1}, "ViewProjection"},
+                                                         {{2}, "CameraRightAndWidth"},
+                                                         {{3}, "CameraUpAndHeight"},
+                                                         {{4}, "OriginDelta"},
+                                                         {{5}, "ParticleLayout"}}}};
+        if (role == VfxGpuProgramRole::Sort || role == VfxGpuProgramRole::OrderedDraw)
+            names.push_back({{3}, "OrderedSlots", {}});
+        return names;
     }
 
     /** @copydoc VfxGpuNativePayload */
@@ -195,6 +216,12 @@ namespace Horo::Render {
     Result<void> ValidateCookedVfxGpuPrograms(const CookedVfxGpuPrograms &programs, ShaderTargetBackend backend) {
         if (auto valid = ValidateProgram(programs.simulation, VfxGpuProgramRole::Simulation, backend); valid.HasError())
             return valid;
-        return ValidateProgram(programs.draw, VfxGpuProgramRole::Draw, backend);
+        if (auto valid = ValidateProgram(programs.draw, VfxGpuProgramRole::Draw, backend); valid.HasError() || !programs.ordering)
+            return valid;
+        if (backend != ShaderTargetBackend::Vulkan || programs.draw.manifest.sourceRevision != 2)
+            return Result<void>::Failure(Invalid());
+        if (auto valid = ValidateProgram(programs.ordering->sort, VfxGpuProgramRole::Sort, backend); valid.HasError())
+            return valid;
+        return ValidateProgram(programs.ordering->orderedDraw, VfxGpuProgramRole::OrderedDraw, backend);
     }
 }  // namespace Horo::Render

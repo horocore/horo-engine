@@ -161,6 +161,17 @@ namespace {
         CHECK(renderer.destroys == 1);
     }
 
+    /** @brief Match the workspace rail so window decorations cannot intercept the first activity button. */
+    void BeginActivityRail() {
+        ImGui::SetNextWindowPos({0, 0});
+        ImGui::SetNextWindowSize({42, 480});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 6});
+        ImGui::Begin("rail", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                         ImGuiWindowFlags_NoSavedSettings);
+        ImGui::PopStyleVar();
+    }
+
     void CheckDrawerFocusAndNarrowFrames(ExtensionActivityView &view) {
         for (int frame = 0; frame < 3; ++frame) {
             ImGui::NewFrame();
@@ -168,9 +179,7 @@ namespace {
                 REQUIRE(GImGui->NavWindow);
                 CHECK(std::string_view{GImGui->NavWindow->Name} == "##ExtensionLeftDrawer");
             }
-            ImGui::SetNextWindowPos({0, 0});
-            ImGui::SetNextWindowSize({42, 480});
-            ImGui::Begin("rail");
+            BeginActivityRail();
             CHECK_FALSE((ImGui::GetCurrentWindow()->Flags & ImGuiWindowFlags_NoNavInputs) != 0);
             ImGui::SetKeyboardFocusHere();
             static_cast<void>(view.DrawItems(false, 0, {1, 8}, 40, 470));
@@ -264,7 +273,7 @@ namespace {
     void CheckActivityModalInput(ExtensionActivityView &view) {
         view.SetInputAdmitted(false);
         ImGui::NewFrame();
-        ImGui::Begin("rail");
+        BeginActivityRail();
         CHECK_FALSE(view.DrawItems(false, 0, {1, 8}, 40, 470));
         CHECK((GImGui->LastItemData.ItemFlags & ImGuiItemFlags_Disabled) != 0);
         ImGui::End();
@@ -278,9 +287,7 @@ namespace {
         ImGuiID railControl{};
         for (int phase = 0; phase < 2; ++phase) {
             ImGui::NewFrame();
-            ImGui::SetNextWindowPos({0, 0});
-            ImGui::SetNextWindowSize({42, 480});
-            ImGui::Begin("rail");
+            BeginActivityRail();
             if (phase == 0)
                 ImGui::SetKeyboardFocusHere();
             static_cast<void>(view.DrawItems(false, 0, {1, 8}, 40, 470));
@@ -333,15 +340,16 @@ namespace {
         REQUIRE_FALSE(workspace.ViewModel().DockLayout().bottom.full.empty());
         bool clicked{};
         auto &io = ImGui::GetIO();
-        io.AddMousePosEvent(15, 20);
         for (int step = 0; step < 3; ++step) {
             if (step > 0)
                 io.AddMouseButtonEvent(0, step == 1);
             ImGui::NewFrame();
-            ImGui::SetNextWindowPos({0, 0});
-            ImGui::SetNextWindowSize({42, 480});
-            ImGui::Begin("rail");
+            BeginActivityRail();
             clicked = view.DrawItems(false, 2, {1, 8}, 40, 470) || clicked;
+            if (step == 0) {
+                const auto center = GImGui->LastItemData.Rect.GetCenter();
+                io.AddMousePosEvent(center.x, center.y);
+            }
             ImGui::End();
             ImGui::Render();
         }

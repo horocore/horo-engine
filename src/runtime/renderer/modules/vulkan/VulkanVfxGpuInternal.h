@@ -3,11 +3,20 @@
 #include "VulkanRenderBackendErrors.h"
 #include "VulkanVfxGpuRuntime.h"
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <thread>
 
 namespace Horo::Render::Detail {
+    inline bool UsesParticlePermutation(const VfxGpuSimulationDescriptor &descriptor) noexcept {
+        return descriptor.sortedTransparency && descriptor.layout.capacity > MaximumInlineSortedGpuParticles;
+    }
+
+    inline VkDeviceSize ParticlePermutationOffset(const VkPhysicalDeviceLimits &limits) noexcept {
+        return std::max<VkDeviceSize>(VfxGpuDrawWords::Bytes, limits.minStorageBufferOffsetAlignment);
+    }
+
     struct VulkanVfxGpuDispatch final {
         PFN_vkCreateShaderModule createModule{};
         PFN_vkDestroyShaderModule destroyModule{};
@@ -37,6 +46,8 @@ namespace Horo::Render::Detail {
         VkDevice device{};
         VkPhysicalDeviceProperties properties{};
         VulkanVfxGpuDispatch native;
+        VulkanTimestampDispatch timestamps;
+        VulkanCommandQueue sortQueue;
         std::uint64_t incarnation{};
         std::uint32_t frames{};
         bool open{};
@@ -48,6 +59,11 @@ namespace Horo::Render::Detail {
         void Reset() noexcept;
         std::shared_ptr<VulkanVfxGpuDevice> owner;
         VkPipeline compute{};
+        VkPipeline sort{};
+        VkPipeline orderedColor{};
+        VkPipeline orderedDepth{};
+        VkPipelineLayout orderedLayout{};
+        VkDescriptorSetLayout orderedSet{};
         VkPipeline drawColor{};
         VkPipeline drawDepth{};
         VkPipeline sortedColor{};
@@ -73,6 +89,7 @@ namespace Horo::Render::Detail {
         VulkanCommandTicket ticket;
         RenderTimelinePoint point;
         std::size_t journal{std::numeric_limits<std::size_t>::max()};
+        bool timedSort{};
         bool occupied{};
         bool accepted{};
         bool uncertain{};
@@ -109,6 +126,13 @@ namespace Horo::Render::Detail {
         std::vector<VulkanVfxGpuBuffer> observations;
         VulkanVfxGpuBuffer forces;
         VkDescriptorPool pool{};
+        VkQueryPool sortQueries{};
+        VfxGpuSortTiming sortTiming;
+
+        [[nodiscard]] VfxGpuSortTiming SortTiming() const noexcept override {
+            return sortTiming;
+        }
+
         std::vector<VkDescriptorSet> computeSets;
         std::vector<VkDescriptorSet> drawSets;
         std::vector<VulkanVfxGpuOperation> operations;

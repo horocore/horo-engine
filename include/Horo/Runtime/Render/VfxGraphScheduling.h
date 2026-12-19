@@ -89,6 +89,8 @@ namespace Horo::Render {
         std::uint32_t instances{};
         std::uint32_t sortedInstances{}; /**< Charged translucent work, independent of solid and additive passes. */
 
+        std::optional<std::uint64_t> sortNanoseconds; /**< Present only when a CPU deadline measured a translucent order. */
+
         /** @brief Returns only inserted semantic passes. @return Stable records owned by this result. */
         [[nodiscard]] std::span<RenderGraphPassWorkload> Workloads() noexcept {
             return {records.data(), recordCount};

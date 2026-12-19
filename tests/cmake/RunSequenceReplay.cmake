@@ -6,7 +6,9 @@ execute_process(COMMAND "${AUTHOR}" "${root}/package/assets.horo" WORKING_DIRECT
                 OUTPUT_VARIABLE preview COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${PLAYER}" WORKING_DIRECTORY "${root}/package"
                 OUTPUT_VARIABLE playback COMMAND_ERROR_IS_FATAL ANY)
-message(STATUS "Sequence replay on ${CMAKE_HOST_SYSTEM_NAME} (headless-null), parent frame / child frame / translation X / intensity")
+# Retain both bounded sample streams in JUnit even with the default 1 KiB passing-test limit.
+message(STATUS "CTEST_FULL_OUTPUT")
+message(STATUS "Sequence replay on ${CMAKE_HOST_SYSTEM_NAME} (headless-null), parent frame / child frame / translation X / intensity / camera X")
 message(STATUS "Author preview\n${preview}")
 message(STATUS "Mounted playback\n${playback}")
 string(REGEX MATCHALL "[^\r\n]+" samples "${preview}")

@@ -13,6 +13,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -28,6 +29,15 @@ namespace Horo::Network {
     using TestSupport::WireIdentity;
 
     namespace {
+        // Debug builds can spend several seconds preparing the native world before the first Scene poll.
+        constexpr auto ProductSceneLoadTimeout = std::chrono::seconds{30};
+        static_assert(Application::Internal::IsHeadlessSceneLoadTimeoutValid(ProductSceneLoadTimeout));
+
+        /** @brief Issue one absolute load deadline shared by all worlds in this startup or travel. */
+        [[nodiscard]] inline Application::Internal::HeadlessSceneLoadBoundary ProductSceneLoad() {
+            return {{}, std::chrono::steady_clock::now() + ProductSceneLoadTimeout};
+        }
+
         struct ProductOwners final {
             NetworkWorldBindingSetup worldSetup = ModeBindingTests::Setup();
             std::shared_ptr<ModeBindingTests::BindingFixture> binding = std::make_shared<ModeBindingTests::BindingFixture>();

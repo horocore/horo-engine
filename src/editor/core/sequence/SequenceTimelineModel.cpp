@@ -19,6 +19,21 @@ namespace Horo::Editor {
         }
     }  // namespace
 
+    /** @copydoc CameraLaneIndex */
+    std::size_t CameraLaneIndex(std::span<const Cinematic::SequenceTrackSchema> tracks) noexcept {
+        auto candidate = tracks.size();
+        for (std::size_t index = 0; index < tracks.size(); ++index) {
+            const auto &track = tracks[index];
+            if (track.type != Cinematic::SequenceTrackType::CameraCut)
+                continue;
+            if (!track.cuts.empty())
+                return index;
+            if (candidate == tracks.size() || (tracks[candidate].keyframeCount && !track.keyframeCount))
+                candidate = index;
+        }
+        return candidate;
+    }
+
     /** @copydoc SelectTimelineKey */
     void SelectTimelineKey(const Cinematic::SequenceTrackSchema &track, SequenceTimelineState &state) noexcept {
         if (state.selectedTrack != track.id.stableValue) {
@@ -53,9 +68,8 @@ namespace Horo::Editor {
         state.draggingKey = false;
         state.cameraPreview = false;
         state.cameraObject = 0;
-        const auto camera = std::ranges::find(tracks, Cinematic::SequenceTrackType::CameraCut, &Cinematic::SequenceTrackSchema::type);
-        if (camera != tracks.end())
-            ReadCameraCut(*camera, state);
+        if (const auto camera = CameraLaneIndex(tracks); camera < tracks.size())
+            ReadCameraCut(tracks[camera], state);
         state.selectedFrame = state.playhead;
         state.value = 0;
         state.incoming = 0;

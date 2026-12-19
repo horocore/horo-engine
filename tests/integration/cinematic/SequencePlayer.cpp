@@ -17,7 +17,7 @@ int main() {
         const auto graph = Require(LoadSequenceGraph(provider, ParentIdentity(), SequenceCookTier::Standard, {}, size));
         if (graph.children.size() != 1 || graph.plan.Size() != 1)
             throw std::runtime_error("Expected one mounted take");
-        Replay(graph.children.front(), &graph.plan);
+        Replay(graph.children.front(), Runtime::CameraViewDomain::Runtime, &graph.plan);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

@@ -205,7 +205,7 @@ namespace Horo::Network {
         if (scheduled)
             builder.Add(Runtime::RuntimeEntityDefinition{.object = otherObject, .localTransform = {.translation = {17, 0, 0}}});
         auto definition = std::make_shared<const Runtime::RuntimeSceneDefinition>(std::move(builder).Build().Value());
-        HeadlessSceneLoadBoundary load{{}, std::chrono::steady_clock::now() + std::chrono::seconds{5}};
+        HeadlessSceneLoadBoundary load = ProductSceneLoad();
         const auto declaration = NativePrefabDeclaration();
         HeadlessSceneActivationInput input{.mode = Physics::PhysicsRuntimeMode::Canonical,
                                            .settings = Physics::Settings(),
@@ -664,7 +664,7 @@ namespace Horo::Network {
         Runtime::SceneDefinitionBuilder builder{{19}, {1}};
         builder.Add(Runtime::RuntimeEntityDefinition{.object = {10}});
         auto definition = std::make_shared<const Runtime::RuntimeSceneDefinition>(std::move(builder).Build().Value());
-        const HeadlessSceneLoadBoundary load{{}, std::chrono::steady_clock::now() + std::chrono::seconds{5}};
+        const HeadlessSceneLoadBoundary load = ProductSceneLoad();
         const HeadlessSceneActivationInput input{.mode = Physics::PhysicsRuntimeMode::Canonical,
                                                  .settings = Physics::Settings(),
                                                  .registry = registry,

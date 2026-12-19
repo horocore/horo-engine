@@ -50,7 +50,7 @@ namespace Horo::Network {
         Assets::AssetRegistry registry;
         Assets::MemoryAssetProvider bytes;
         Assets::AssetLoadService loads{jobs, bytes};
-        HeadlessSceneLoadBoundary load{{}, std::chrono::steady_clock::now() + std::chrono::seconds{5}};
+        HeadlessSceneLoadBoundary load = ProductSceneLoad();
         HeadlessSceneActivationInput selection{.mode = Physics::PhysicsRuntimeMode::Canonical,
                                                .settings = Physics::Settings(),
                                                .registry = registry,
@@ -92,7 +92,7 @@ namespace Horo::Network {
                                                    owners->worldSetup,
                                                    {},
                                                    {},
-                                                   HeadlessSceneTravelLoad{load, std::chrono::seconds{5}}},
+                                                   HeadlessSceneTravelLoad{load, ProductSceneLoadTimeout}},
                                                   std::move(factories).Value().factories);
         REQUIRE(created.HasValue());
         auto host = std::move(created).Value();

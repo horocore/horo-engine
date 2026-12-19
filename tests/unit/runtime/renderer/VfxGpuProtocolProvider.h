@@ -36,6 +36,12 @@ namespace Horo::Render::ProtocolFake {
 
     /** @brief Owns copied real registry inventory and bounded fake event delivery, with honest CPU payload accounting. */
     struct Simulation final : IResidentVfxGpuSimulation {
+        VfxGpuSortTiming timing;
+
+        VfxGpuSortTiming SortTiming() const noexcept override {
+            return timing;
+        }
+
         explicit Simulation(const NativeVfxGpuSimulationPreparation &p, std::size_t metadataBytes)
             : id(p.id), device(p.deviceIncarnation), descriptor(p.preparation.descriptor), states(p.states.begin(), p.states.end()),
               observations(p.observations.begin(), p.observations.end()), forces(p.forces), parameterArena(p.parameterArena),

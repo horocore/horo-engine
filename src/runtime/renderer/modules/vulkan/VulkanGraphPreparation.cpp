@@ -232,7 +232,10 @@ namespace Horo::Render::Detail {
         const bool draw = std::holds_alternative<RenderGraphVfxGpuDraw>(work);
         if (!compute && !draw)
             return Result<void>::Success();
-        if (!ParticleQueue(Queue(request.graph.Passes()[index].queue), compute, draw))
+        const auto *particles = std::get_if<RenderGraphVfxGpuDraw>(&work);
+        const bool sort = particles && particles->descriptor.sortedTransparency &&
+                          particles->descriptor.layout.capacity > MaximumInlineSortedGpuParticles;
+        if (!ParticleQueue(Queue(request.graph.Passes()[index].queue), compute || sort, draw))
             return Result<void>::Failure(Unsupported("Particle pass lacks queried native queue support."));
         if (const auto admitted = vfxGpu.Validate(request, index, bindings); admitted.HasError())
             return admitted;

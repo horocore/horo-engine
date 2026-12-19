@@ -1628,9 +1628,11 @@ horo_register_catch_test(HoroCinematicModelTests LABELS "unit;cinematic;headless
 
 add_executable(HoroSequenceAuthor integration/cinematic/SequenceAuthor.cpp)
 target_link_libraries(HoroSequenceAuthor PRIVATE HoroEngine::CinematicPackage HoroEngine::CinematicModel
+    HoroEngine::CinematicCameraRuntime
     HoroEngine::EditorSourceDocuments HoroEngine::EditorWorkspaceLayout HoroEngine::PlatformFileStorage)
 add_executable(HoroSequenceReplay integration/cinematic/SequencePlayer.cpp)
-target_link_libraries(HoroSequenceReplay PRIVATE HoroEngine::CinematicPackage HoroEngine::CinematicModel)
+target_link_libraries(HoroSequenceReplay PRIVATE HoroEngine::CinematicPackage HoroEngine::CinematicModel
+    HoroEngine::CinematicCameraRuntime)
 add_dependencies(HoroSequenceReplay HoroSequenceAuthor)
 add_test(NAME HoroSequenceReplay COMMAND "${CMAKE_COMMAND}"
     "-DAUTHOR=$<TARGET_FILE:HoroSequenceAuthor>" "-DPLAYER=$<TARGET_FILE:HoroSequenceReplay>"
@@ -1902,7 +1904,8 @@ if(HORO_BUILD_NAVIGATION_RECAST_DETOUR)
             HORO_QUALIFICATION_BUILD_TYPE="$<CONFIG>"
             HORO_QUALIFICATION_PLATFORM="${CMAKE_SYSTEM_NAME}/${CMAKE_SYSTEM_PROCESSOR}")
     target_include_directories(HoroNavigationAssetDataQualificationTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/support)
-    target_link_libraries(HoroNavigationAssetDataQualificationTests PRIVATE HoroEngine::NavigationAssetSceneIntegration HoroEngine::NavigationRecastDetour)
+    target_link_libraries(HoroNavigationAssetDataQualificationTests PRIVATE HoroEngine::NavigationAssetSceneIntegration
+            HoroEngine::RuntimeSceneService HoroEngine::NavigationRecastDetour)
     horo_register_catch_test(HoroNavigationAssetDataQualificationTests LABELS "unit;navigation;headless;assets;qualification;provider")
     add_executable(HoroNavigationCrowdDetourTests unit/runtime/navigation/RecastDetourCrowdProviderTests.cpp)
     target_compile_features(HoroNavigationCrowdDetourTests PRIVATE cxx_std_20)
@@ -3361,7 +3364,8 @@ if(Python3_Interpreter_FOUND AND HORO_TEST_OPENSSL_EXECUTABLE)
     target_link_libraries(HoroNpcDialogueHttpsClient PRIVATE HoroNpcDialogueHttpsHostInternal HoroNpcDialogueScenePresentationInternal)
     add_test(NAME HoroNpcDialogueHttpsIntegration COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/integration/npc_dialogue_https_server.py" "$<TARGET_FILE:HoroNpcDialogueHttpsClient>")
-    set_tests_properties(HoroNpcDialogueHttpsIntegration PROPERTIES LABELS "ai;integration" TIMEOUT 30)
+    # The fixture launches 37 isolated clients, each with its own eight-second deadline.
+    set_tests_properties(HoroNpcDialogueHttpsIntegration PROPERTIES LABELS "ai;integration" TIMEOUT 120)
 
     add_executable(HoroUpdateHttpsClient integration/UpdateHttpsClient.cpp)
     target_compile_features(HoroUpdateHttpsClient PRIVATE cxx_std_20)
@@ -5010,7 +5014,8 @@ horo_register_catch_test(HoroUiRenderIntegrationTests LABELS "native;renderer;ru
 
 add_executable(HoroVfxRenderFrontendIntegrationTests
     support/AllocationProbe.cpp
-    unit/runtime/renderer/VfxGpuFrontendTests.cpp)
+    unit/runtime/renderer/VfxGpuFrontendTests.cpp
+    unit/runtime/renderer/VfxGpuInventoryTests.cpp)
 target_include_directories(HoroVfxRenderFrontendIntegrationTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(HoroVfxRenderFrontendIntegrationTests PRIVATE
     HoroRenderFrontendResourceAccessInternal HoroEngine::RenderNull HoroEngine::VfxApi)
@@ -7403,7 +7408,7 @@ target_link_libraries(HoroReferenceExtensionCliTests PRIVATE HoroEngine::CliHost
     HoroEngine::Platform HoroEngine::Security HoroHostSignatureDocuments MbedTLS::mbedcrypto Catch2::Catch2WithMain nlohmann_json::nlohmann_json)
 add_dependencies(HoroReferenceExtensionCliTests horo-engine)
 add_custom_target(HoroReferenceExtensionQualification DEPENDS HoroReferenceExtensionActivation HoroPackagedExtensionActivation
-    HoroReferenceExtensionCliTests HoroNativeExtensionServiceTests HoroExtensionAuthorCiStage)
+    HoroReferenceExtensionCliTests HoroNativeExtensionServiceTests HoroExtensionAuthorCiStage HoroExtensionAbiCConsumer)
 add_test(NAME HoroReferenceExtensionExamplesTest COMMAND "${CMAKE_COMMAND}"
     "-DHORO_REFERENCE_EXAMPLE_SOURCE=${PROJECT_SOURCE_DIR}/examples/modules"
     "-DHORO_EXTENSION_SDK_PACKAGE_DIR=${HORO_EXTENSION_SDK_PACKAGE_DIR}"
@@ -7422,7 +7427,7 @@ set_tests_properties(HoroReferenceExtensionExamplesTest PROPERTIES TIMEOUT 600 R
 
 # The Windows preset selects explicit CPU contracts by label.
 set_property(TEST HoroExtensionSdkExternalConsumerTest HoroExtensionSdkReconfigureTest
-    HoroExtensionScaffoldsTest HoroExtensionAuthorCiTest APPEND PROPERTY LABELS ci-windows)
+    HoroExtensionScaffoldsTest HoroExtensionAuthorCiTest HoroExtensionAbiCConsumer APPEND PROPERTY LABELS ci-windows)
 
 # Canonical prefab source layers reuse the real authoring/document/cook owners.
 target_sources(HoroPrefabTests PRIVATE unit/runtime/prefab/PrefabLayerOverrideTests.cpp)

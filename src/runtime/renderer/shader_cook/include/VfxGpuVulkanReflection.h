@@ -1,5 +1,5 @@
 #pragma once
-/** @file VfxGpuVulkanReflection.h @brief Closed actual-SPIR-V reflection for the two canonical VFX roles. */
+/** @file VfxGpuVulkanReflection.h @brief Closed actual-SPIR-V reflection for the canonical VFX roles. */
 #include "ShaderReflectionCook.h"
 #include "VfxGpuSpirvEvidence.h"
 

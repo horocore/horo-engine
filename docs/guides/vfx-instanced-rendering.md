@@ -1015,28 +1015,69 @@ Use `ByDistance`, require `SortedTransparency`, and prepare a translucent world
 binding with up to 16 slots. A fixed bitonic network compares view-space depth
 and stable seed slot, placing retired slots last. View forward is up cross right.
 The direct draw does not reorder simulation storage. Separate emitters are
-ordered independently. Larger sorted effects need the CPU radix path. Additive
+ordered independently. Vulkan can dispatch a workgroup for larger effects. Additive
 draws bypass the network. A revision 1 kernel can still draw additive particles
 and rejects sorted activation. Recook for both Vulkan and Metal before using
 translucency. The GPU bound limits work per draw and does not measure GPU time.
 
 When resolving a distance-sorted GPU particle source, include
 `VfxCapability::GpuSorting` in the required GPU capabilities. The resolver
-checks the entire reserved capacity against `MaximumSortedGpuParticles`.
-For example, a 17-slot source with `PreferGPU` and an eligible CPU kernel keeps
+checks the entire reserved capacity against both the tier and device
+`maximumGpuSortKeysPerDraw` and the absolute `MaximumSortedGpuParticles`
+limit. Leave the default of 16 for a direct-only package or Metal.
+With that default, a 17-slot source with `PreferGPU` and an eligible CPU kernel keeps
 all 17 slots on the CPU. With `RequireGPU`, it needs a compatible authored
 variant or fails admission. Reducing the count preserves the sort requirement,
 even when the variant omits the flag. A separately cooked substitute declares
 its own capabilities.
 
-For each view, pass the remaining GPU key budget in
-`VfxGpuGraphRequest::remainingSortKeys`. Its default of zero admits additive
-and compute-only work. For a successful contribution, subtract
-`VfxGpuGraphSchedule::sortKeys` from the view budget. A sorted draw charges
-the reserved particle capacity, including inactive slots. An overrun returns
+Pass a `VfxSortBudget` to `RenderFrontend::BeginFrame` to constrain all
+views in a staged frame. The `cpuKeys` and optional `cpuNanoseconds` limits
+combine with the tighter per-view limits. The CPU key allowance is debited
+on success. CPU time spent sorting cannot be recovered on a later graph
+failure. A timed translucent schedule reports `sortNanoseconds`. Unmeasured
+and additive-only schedules leave it empty. Outside a staged frame the host
+continues to own aggregation across independent recipe builds.
+
+Set `VfxSortBudget::gpu` to the desired `VfxGpuSortBudget`. For example, the desktop baseline in
+[ADR 125](../adr/125-vfx-transparency-sorting-and-pass-placement.md) allows
+262,144 keys across **all** views. This ceiling is independent of the
+16-slot limit of a single direct draw. The frontend debits the frame only
+after a complete graph append. Two views sharing a compute producer pay once
+each for sorting. Moving the frame scope or switching builders preserves
+the balance. A failed append leaves it unchanged.
+
+For each view, also supply `VfxGpuGraphRequest::remainingSortKeys` and
+subtract the returned `VfxGpuGraphSchedule::sortKeys` from that view's
+allowance after success. Both ceilings default to zero. Additive and
+compute-only work need no sort allowance. A sorted draw charges the entire
+reserved capacity including inactive slots. An overrun returns
 `VfxSortBudgetExceeded` before graph mutation. `SortBudgetEvidence()` retains
-the scene, activation, emitter, buffer, requested keys and available keys.
-The host can retry that pending step with a valid budget or suppress the draw.
+the frame number, scene, activation, emitter, buffer, requested keys and both
+remaining allowances. The host can retry a denied request with an eligible
+view budget or suppress the draw while advancing simulation.
+
+When a profile requires native timing for the isolated sort interval, set
+`VfxGpuSortBudget::requireIsolatedTiming`. The current direct vertex path
+returns `UnsupportedWorkload` for sorted draws under that policy. It has no
+separate sort pass. CPU scheduling time and whole-draw timestamps cannot
+establish GPU sort duration.
+
+With the four-program Vulkan package, set the effective limit up to 2,048
+when the graphics queue supports compute. Counts of 17 through 2,048 use an
+isolated dispatch. Each in-flight operation reserves a view block followed
+by one uint32 index per slot. The stride respects both uniform and storage
+alignment. Include the full arena in the retained memory allowance. The
+backend rejects insufficient capacity before dispatch.
+
+Vulkan writes timestamps around the sort dispatch and reads them only after
+the accepted submission retires. `previousSort` carries the last available
+measurement and sample count for that emitter. Setting `gpu.nanoseconds`
+also requires timestamp support. The scheduler reserves the full remaining
+allowance for a cold dispatch and the last measured duration thereafter.
+A failed append consumes nothing. An overrun reports the estimate and
+remaining nanoseconds alongside the emitter identity. This feedback policy
+cannot interrupt GPU work that is already in flight.
 
 ## Reproducible checks
 
@@ -1113,24 +1154,28 @@ and ModernGL. Install the Python vulkan package and a Vulkan graphics ICD
 for the second path. The C++ fixture packs instances using the production renderer.
 The test compiles both stages of the instanced HLSL shader offline, draws to
 RGBA8, then compares every pixel against independent coverage and color
-expectations with a one-byte tolerance per channel. The five images cover
+expectations with a one-byte tolerance per channel. The ten images cover
 a tinted mesh quad, a depth-faded billboard selecting the third atlas cell,
 a fully discarded masked billboard, the Compact version of the same atlas
 billboard and a horizontal ribbon. The depth-faded blue billboard has
 alpha 128. Compact keeps the same blue cell at alpha 255.
+The additional checks cover the first cell at full opacity, the second
+cell at exactly the mask cutoff, the last cell at normalized age one,
+the third cell with reversed depth and zero opacity at equal depths.
+The last case checks that the original red channel survives before blending.
 
 Vulkan consumes the SPIR-V stages directly. OpenGL uses the GLSL translation
 of those same stages. Both use the same matrix, color, material, texture and
 vertex inputs. The Vulkan path copies the color attachment to host-coherent
 memory after the render pass. On Linux x86-64, Mesa llvmpipe 25.0.7 passed
-all five 32 × 32 Vulkan images with the Khronos validation layer enabled.
+all ten 32 × 32 Vulkan images with the Khronos validation layer enabled.
 This covers shader output before compositing. It does not measure native
 GPU timings or exercise platform swapchains.
 
 ### OpenGL draw timings
 
 On the same Linux machine, OpenGL llvmpipe with LLVM 19.1.7 and ModernGL 5.13
-passed all five image comparisons. The following median / p95 times are
+passed all ten image comparisons. The following median / p95 times are
 microseconds per 128 × 128 frame. Each frame clears, draws batches of 128
 instances on the same grid, then waits for completion. The measurement
 includes Python submission overhead and software rasterization. Each row
@@ -1145,3 +1190,51 @@ uses 60 timed frames after ten warm-up frames with resident inputs.
 These are comparison data for this software driver. Hardware measurements,
 Metal image comparisons and production signed shader cook validation remain
 open under #1781 and #1782.
+
+### Vulkan compute sort and draw measurements
+
+`RunVfxShaderProbes.cmake` also exercises the standalone `VfxGpuSortMain`
+compute kernel on an immutable particle buffer. A single 128-thread workgroup
+uses 16 KiB of shared memory. The output is a per-view permutation with
+inactive slots marked `0xffffffff`. Counts above 2,048 leave the output
+untouched. The probe checks both camera directions, ties, signed zero,
+inactive entries, irregular counts, input preservation and the output guard.
+A second dispatch calls the ordered vertex entry point after a shader
+write-to-read barrier. It checks every visible particle identity encoded
+in the red and green channels without a host copy of the permutation.
+Inactive and oversized draws must produce transparent clipped vertices.
+The probe captures vertex output before rasterization.
+The Vulkan cooker emits this kernel and its matching ordered vertex program
+together. The independent probe does not establish package authentication.
+
+The raster probe compares six full Vulkan images after alpha blending for each of glslang and DXC. It binds the second dynamic arena slot and checks the first slot stays untouched.
+It draws three overlapping half-transparent billboards with a depth tie and
+inactive slots in both camera directions. The 16-slot case uses the direct
+vertex shader. At 17 and 2,048 slots, one command buffer dispatches the sort,
+makes shader writes visible to vertex reads and draws six vertices per slot.
+The expected center colors are RGBA8 (32, 64, 128, 224) and (128, 32, 64, 224)
+within one byte per channel. Only the final color image is copied to the host.
+The probe owns these Vulkan bindings independently of the cooked runtime.
+Both probe scripts write JUnit results to `results.xml` in their output directories.
+
+The compute probe records timestamps around one dispatch. On Mesa llvmpipe
+with LLVM 19.1.7 and the Vulkan validation layer, 2,048 slots took 0.874 ms
+at the median and 1.245 ms at p95 across 64 samples after eight warmups.
+This exceeded the desktop target of 0.65 ms on the software adapter.
+
+`RunVfxRasterProbes.cmake` measures Vulkan rendering on the same 128 × 128
+grid as the OpenGL benchmark. Vulkan queue timestamps enclose the render
+pass only. Texture upload, command recording and pixel readback are outside
+the interval. Each row reports median / p95 in microseconds over 60
+submissions after ten warmups. Unsupported timestamp queries are reported
+separately. The OpenGL table includes host overhead, so these measurements
+cannot be used to rank the two APIs.
+
+| Instances | Mesh | Billboard with atlas and depth | Ribbon |
+| ---: | ---: | ---: | ---: |
+| 128 | 214 / 290 | 242 / 388 | 228 / 355 |
+| 1,024 | 674 / 805 | 639 / 830 | 618 / 1,026 |
+| 8,192 | 3,220 / 5,865 | 3,069 / 4,457 | 2,857 / 3,890 |
+
+These software results cover #1778, #1780, #1781 and #1782 in isolation.
+The native Vulkan and Metal device runs and signed cook integration remain open.

@@ -55,7 +55,9 @@ namespace Horo::Render::Detail {
                            const std::shared_ptr<const MetalVfxGpuOwner> &owner, const std::uint64_t incarnation) noexcept {
             return preparation.id.IsValid() && preparation.resourceLease && kernel && kernel->owner == owner &&
                    kernel->incarnation == incarnation &&
-                   (!preparation.preparation.descriptor.sortedTransparency || (kernel->sortedDepth && kernel->sortedColor));
+                   (!preparation.preparation.descriptor.sortedTransparency ||
+                    (preparation.preparation.descriptor.layout.capacity <= MaximumInlineSortedGpuParticles && kernel->sortedDepth &&
+                     kernel->sortedColor));
         }
 
         /** @brief One issued simulation identifier has one native inventory in this runtime. */

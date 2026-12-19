@@ -250,6 +250,30 @@ namespace Horo::Render {
                     .sortKeys = descriptor.sortedTransparency ? descriptor.layout.capacity : 0U};
         }
 
+        /** @brief Charge completed hardware samples before graph mutation. Reserve a full cold allowance until the first sample. */
+        std::optional<VfxGpuGraphSchedulingOutcome> SortRejection(VfxGpuAppendPlan &plan, std::uint32_t keys, VfxGpuSortBudget remaining,
+                                                                  std::uint64_t frame) noexcept {
+            if (keys == 0)
+                return std::nullopt;
+            if (keys > remaining.keys || keys > plan.request.remainingSortKeys)
+                return VfxGpuGraphSchedulingOutcome::SortFailure(
+                    {plan.record.descriptor.identity, keys, plan.request.remainingSortKeys, frame, remaining.keys});
+            const auto timing = plan.record.native->SortTiming();
+            plan.schedule.previousSort = timing;
+            if ((remaining.requireIsolatedTiming || remaining.nanoseconds) && !timing.supported)
+                return VfxGpuGraphSchedulingOutcome::Failure(RenderGraphExecutionErrors::UnsupportedWorkload,
+                                                             "GPU particle ordering requires isolated timestamp support.");
+            if (!remaining.nanoseconds)
+                return std::nullopt;
+            const auto allowance = *remaining.nanoseconds;
+            const auto estimate = timing.samples ? timing.nanoseconds : std::max<std::uint64_t>(1, allowance);
+            if (estimate > allowance)
+                return VfxGpuGraphSchedulingOutcome::SortFailure(
+                    {plan.record.descriptor.identity, keys, plan.request.remainingSortKeys, frame, remaining.keys, estimate, allowance});
+            plan.schedule.reservedSortNanoseconds = estimate;
+            return std::nullopt;
+        }
+
         bool FitsBudget(const VfxGpuGraphRequest &request, const AppendBudget budget) noexcept {
             return request.remainingDrawCalls >= budget.draws && request.remainingPasses >= budget.passes &&
                    request.remainingUsages >= budget.usages;
@@ -409,9 +433,8 @@ namespace Horo::Render {
     VfxGpuGraphSchedulingOutcome RenderFrontend::AppendVfxGpuPlan(RenderGraphBuilder &builder, Detail::VfxGpuAppendPlan &plan,
                                                                   const std::uint64_t frame) {
         const auto budget = RequiredBudget(plan);
-        if (budget.sortKeys > plan.request.remainingSortKeys)
-            return VfxGpuGraphSchedulingOutcome::SortFailure(
-                {plan.record.descriptor.identity, budget.sortKeys, plan.request.remainingSortKeys});
+        if (auto rejection = SortRejection(plan, budget.sortKeys, activeFrameScope_->remainingSortBudget_.gpu, frame))
+            return std::move(*rejection);
         if (!FitsBudget(plan.request, budget))
             return VfxGpuGraphSchedulingOutcome::Failure(RenderGraphExecutionErrors::VfxDrawBudgetExceeded);
         const auto rollback = [&builder, passes = builder.passes_.size(), resources = builder.resources_.size(),
@@ -440,6 +463,10 @@ namespace Horo::Render {
         if (plan.record.acceptedPoint.IsValid())
             plan.schedule.requiredWaits[plan.schedule.requiredWaitCount++] = plan.record.acceptedPoint;
         Detail::CommitVfxGpuPlan(plan, builder.Owner(), frame);
+        auto &remaining = activeFrameScope_->remainingSortBudget_.gpu;
+        remaining.keys -= budget.sortKeys;
+        if (remaining.nanoseconds)
+            *remaining.nanoseconds -= plan.schedule.reservedSortNanoseconds;
         static_cast<void>(transaction.release());
         return VfxGpuGraphSchedulingOutcome::Success(std::move(plan.schedule));
     }

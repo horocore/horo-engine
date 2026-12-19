@@ -1,3 +1,4 @@
+#include "AdmissionTelemetryFixture.h"
 #include "Horo/Foundation/OperationStore.h"
 #include "Horo/Navigation/Backends/RecastDetourProvider.h"
 #include "NativeCacheFiles.h"
@@ -155,7 +156,9 @@ namespace Horo::Application {
         {
             auto config = DiagnosticConfig(directory);
             auto journal = NavigationBakeDiagnostics::Create(config).Value();
-            TelemetryOwner telemetry(journal);
+            // Preserve all checkpoints for the restart. The adjacent pressure test exercises lossy admission.
+            Tests::AdmissionTelemetryFixture telemetry{journal};
+            REQUIRE(telemetry.Start({.queueCapacity = 512}));
             OperationStore operations{8, 16};
             JobSystem jobs{{.workerCount = 2, .maxQueuedJobs = 16}};
             auto builder = std::make_shared<Builder>();
@@ -168,7 +171,10 @@ namespace Horo::Application {
             REQUIRE(AwaitTerminal(*service, operations, id).state == OperationState::Failed);
             service.reset();
             jobs.Shutdown(ShutdownPolicy::Drain);
-            REQUIRE(Telemetry::Runtime::Flush());
+            REQUIRE(telemetry.Drain());
+            const auto persisted = journal->Snapshot();
+            REQUIRE(persisted.persistenceDrops == 0);
+            REQUIRE(persisted.historyFailures == 0);
             RequireTerminalProjection(*config.output, id, BuildOutputResult::Failed);
         }
         auto recoveredConfig = DiagnosticConfig(directory);

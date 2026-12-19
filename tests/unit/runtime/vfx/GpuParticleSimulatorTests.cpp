@@ -140,6 +140,7 @@ TEST_CASE("Sorted GPU billboards require explicit feature admission and a bounde
     Vfx::Tests::GpuSeedFixture input;
     auto source = input.Source();
     source.sortMode = ParticleSortMode::ByDistance;
+    source.maximumParticles = Render::MaximumSortedGpuParticles + 1;
     auto info = input.Info();
     info.requiredFeatures = GpuParticleRequiredFeature::SortedTransparency;
     const auto admission = Vfx::Tests::CookGpuParticleSource(source);
@@ -158,6 +159,15 @@ TEST_CASE("Sorted GPU billboards require explicit feature admission and a bounde
     CHECK(words[Render::VfxGpuDrawWords::OriginDelta + 3] == std::bit_cast<std::uint32_t>(1.0F));
     view.cameraUp = view.cameraRight;
     CHECK_FALSE(Render::PackVfxGpuDrawParameters(prepared.descriptor, view, words));
+    for (const auto count : {Render::MaximumInlineSortedGpuParticles + 1, Render::MaximumSortedGpuParticles}) {
+        CAPTURE(count);
+        info.resolution.selectedCount = count;
+        const auto expanded = GpuParticleSimulator::Create(admission, info);
+        REQUIRE(expanded.HasValue());
+        const auto &preparation = expanded.Value()->Preparation();
+        CHECK(preparation.descriptor.layout.capacity == count);
+        CHECK(Render::ValidateVfxGpuSimulationPreparation(preparation).HasValue());
+    }
     info.resolution.selectedCount = Render::MaximumSortedGpuParticles + 1;
     Horo::Tests::RequireActionableError(GpuParticleSimulator::Create(admission, info), VfxErrors::GpuSimulationUnsupported);
 }

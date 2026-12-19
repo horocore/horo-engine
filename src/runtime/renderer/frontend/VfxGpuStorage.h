@@ -3,8 +3,10 @@
 #include "Horo/Runtime/Render/RenderReadback.h"
 #include "Horo/Runtime/Render/VfxGpuGraphScheduling.h"
 
+#include <array>
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace Horo::Render::Detail {
@@ -52,6 +54,7 @@ namespace Horo::Render::Detail {
         std::size_t parameterArenaBytes{};
         Sha256Digest simulationProgram;
         Sha256Digest drawProgram;
+        std::optional<std::array<Sha256Digest, 2>> orderingPrograms;
         CancellationToken lifetime;
         CancellationToken unitLifetime;
         bool unitLifetimeBound{};

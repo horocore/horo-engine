@@ -18,6 +18,25 @@ namespace Horo::Render::VfxGpuCookDetail {
 
     [[nodiscard]] VfxGpuProgramRole Role(const ShaderManifest &manifest);
     [[nodiscard]] bool Compute(VfxGpuProgramRole role) noexcept;
+
+    [[nodiscard]] constexpr bool UsesView(VfxGpuProgramRole role) noexcept {
+        return role != VfxGpuProgramRole::Simulation;
+    }
+
+    [[nodiscard]] constexpr std::size_t UniformIndex(VfxGpuProgramRole role) noexcept {
+        return UsesView(role) ? 1U : 4U;
+    }
+
+    [[nodiscard]] constexpr bool WritableStorage(VfxGpuProgramRole role, std::size_t index) noexcept {
+        if (role == VfxGpuProgramRole::Sort)
+            return index == 2;
+        return role == VfxGpuProgramRole::Simulation && (index == 1 || index == 3);
+    }
+
+    [[nodiscard]] constexpr unsigned GroupWidth(VfxGpuProgramRole role) noexcept {
+        return role == VfxGpuProgramRole::Sort ? 128U : 64U;
+    }
+
     [[nodiscard]] std::string_view EntryName(VfxGpuProgramRole role, ShaderStage stage);
     [[nodiscard]] std::span<const std::string_view> ResourceNames(VfxGpuProgramRole role);
     [[nodiscard]] std::span<const std::string_view> UniformNames(VfxGpuProgramRole role);

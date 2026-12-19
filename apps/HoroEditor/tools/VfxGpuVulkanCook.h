@@ -6,16 +6,19 @@
 #include <array>
 
 namespace Horo::Editor::Offline {
+    inline constexpr std::array VulkanParticleRoles{Render::VfxGpuProgramRole::Simulation, Render::VfxGpuProgramRole::Draw,
+                                                    Render::VfxGpuProgramRole::Sort, Render::VfxGpuProgramRole::OrderedDraw};
+
     struct VfxGpuVulkanCookFamily final {
         Render::ShaderTargetRequirement target;
-        std::array<Render::ShaderManifest, 2> manifests;
-        std::array<Render::ShaderCompilationBatch, 2> compiled;
+        std::array<Render::ShaderManifest, VulkanParticleRoles.size()> manifests;
+        std::array<Render::ShaderCompilationBatch, VulkanParticleRoles.size()> compiled;
     };
 
     [[nodiscard]] Render::ShaderTargetRequirement VfxGpuVulkanCookTarget();
     [[nodiscard]] Result<Render::ShaderCompilerTargetDescriptor> VfxGpuVulkanCookDescriptor(
         const Render::ShaderCompilerToolchainConfiguration &);
-    [[nodiscard]] std::span<const std::string_view, 2> VfxGpuVulkanCookPrefixes() noexcept;
+    [[nodiscard]] std::span<const std::string_view, VulkanParticleRoles.size()> VfxGpuVulkanCookPrefixes() noexcept;
     [[nodiscard]] Result<std::filesystem::path> VfxGpuVulkanCookSourcePath(const std::filesystem::path &, std::size_t);
     [[nodiscard]] Result<void> ValidateVfxGpuVulkanCookPaths(const std::filesystem::path &, const std::filesystem::path &);
     [[nodiscard]] Result<void> PublishVfxGpuVulkanCook(const std::filesystem::path &, const VfxGpuVulkanCookFamily &,

@@ -3,6 +3,7 @@
 /** @file VfxAlphaSort.h @brief CPU ordering for a frozen translucent view using the scheduler's retained scratch. */
 #include "Horo/Runtime/Render/VfxGraphWorkload.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -53,7 +54,12 @@ namespace Horo::Render::Detail {
             return elapsed_ >= *budget_;
         }
 
-        [[nodiscard]] std::uint64_t Elapsed() const noexcept {
+        /** @brief Account for actual CPU work once, even if a later graph operation fails. */
+        [[nodiscard]] std::optional<std::uint64_t> ChargeElapsed(std::optional<std::uint64_t> &remaining) const noexcept {
+            if (!budget_)
+                return std::nullopt;
+            if (remaining)
+                *remaining -= std::min(*remaining, elapsed_);
             return elapsed_;
         }
 

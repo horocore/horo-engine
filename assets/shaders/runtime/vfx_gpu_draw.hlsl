@@ -55,11 +55,12 @@ uint SortedSlot(uint rank) {
     return order[rank];
 }
 
-VertexOutput VfxGpuVSMain(uint vertex : SV_VertexID, uint slot : SV_InstanceID) {
+VertexOutput BillboardVertex(uint vertex, uint slot) {
     VertexOutput output;
-    if (OriginDelta.w != 0 && slot < ParticleLayout.x && slot < 16)
-        slot = SortedSlot(slot);
-    if (slot >= ParticleLayout.x || ParticleWord(16u, slot) == 0u) {
+    bool active = false;
+    if (slot < ParticleLayout.x)
+        active = ParticleWord(16u, slot) != 0u;
+    if (!active) {
         output.position = float4(2, 2, 2, 1);
         output.color = float4(0, 0, 0, 0);
         return output;
@@ -81,6 +82,22 @@ VertexOutput VfxGpuVSMain(uint vertex : SV_VertexID, uint slot : SV_InstanceID) 
     return output;
 }
 
+VertexOutput VfxGpuVSMain(uint vertex : SV_VertexID, uint slot : SV_InstanceID) {
+    if (OriginDelta.w != 0 && slot < ParticleLayout.x && slot < 16)
+        slot = SortedSlot(slot);
+    return BillboardVertex(vertex, slot);
+}
+
 float4 VfxGpuPSMain(VertexOutput input) : SV_Target0 {
     return input.color;
+}
+
+// Consume the per-view permutation after the sort dispatch has completed.
+StructuredBuffer<uint> OrderedSlots : register(t2, space0);
+
+VertexOutput VfxGpuOrderedVSMain(uint vertex : SV_VertexID, uint rank : SV_InstanceID) {
+    uint slot = 0xffffffffu;
+    if (rank < ParticleLayout.x && ParticleLayout.x <= 2048u && ParticleLayout.x <= ParticleLayout.y)
+        slot = OrderedSlots[rank];
+    return BillboardVertex(vertex, slot);
 }

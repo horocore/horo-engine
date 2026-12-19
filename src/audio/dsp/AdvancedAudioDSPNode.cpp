@@ -84,7 +84,8 @@ namespace Horo::Audio {
             return false;
         m_Descriptor.tailFrames = static_cast<std::uint32_t>(frames);
         m_Descriptor.memory.stateBytes = format.layout.orderedChannels.size() * 2 * sizeof(double);
-        m_Effect = eq;
+        // At unity gain, fused multiply-add can leave a residual in the cancelling feedback terms.
+        m_Effect = settings.gainDb == 0.0F ? Biquad{.b0 = 1.0} : eq;
         return true;
     }
 

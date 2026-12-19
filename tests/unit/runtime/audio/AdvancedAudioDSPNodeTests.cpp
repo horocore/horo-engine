@@ -48,6 +48,10 @@ namespace Horo::Audio {
                 for (int block = 0; block < 10; ++block)
                     remaining = effect.Run();
                 REQUIRE(remaining == effect.node.Descriptor().tailFrames);
+                if (db == 0.0F) {
+                    REQUIRE(remaining == 0);
+                    REQUIRE(effect.output == effect.input);
+                }
                 REQUIRE(effect.output[12] == Catch::Approx(std::pow(10.0, db / 20.0)).margin(Tolerance));
                 REQUIRE(effect.output[Frames + 12] == 0.0F);
                 effect.input.fill(0.0F);

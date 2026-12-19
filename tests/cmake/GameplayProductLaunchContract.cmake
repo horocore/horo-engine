@@ -101,8 +101,8 @@ set(decision_id ac2f250c-1ce7-4e87-bdc2-abd86bd607ee)
 expect_ai_launch(2 "Use --ai-decision" --ai-decision)
 expect_ai_launch(2 "Invalid AI controller identity" --ai-decision 0 "${decision_id}")
 expect_ai_launch(2 "horo-engine:" --ai-decision 1 malformed)
-expect_ai_launch(2 "AI decisions require standalone mode" --ai-decision 1 "${decision_id}")
-expect_ai_launch(2 "AI decisions require standalone mode"
+expect_ai_launch(2 "AI decisions require standalone or dedicated mode" --ai-decision 1 "${decision_id}")
+expect_ai_launch(2 "AI decisions require standalone or dedicated mode"
     --project "${SOURCE_ROOT}" --scene "cooked:${scene_id}" --cooked-root "${SOURCE_ROOT}" --cook-target headless-null
     --game-script "${script}" "${script}.meta" game.tests deny --ai-decision 1 "${decision_id}")
 expect_ai_launch(3 "horo-engine:"
@@ -122,5 +122,5 @@ expect_ai_launch(2 "Duplicate or missing AI controller policy" --ai-missing-cont
 expect_ai_launch(2 "Use --ai-missing-controller" --ai-missing-controller implicit)
 expect_ai_launch(2 "Duplicate or missing AI controller policy"
     --ai-missing-controller reject --ai-missing-controller degrade)
-expect_ai_launch(2 "AI controller policy requires a configured standalone Scene" --ai-missing-controller degrade)
+expect_ai_launch(2 "AI controller policy requires a configured authoritative Scene" --ai-missing-controller degrade)
 message(STATUS "4 explicit missing-controller policy refusals passed")

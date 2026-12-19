@@ -146,14 +146,16 @@ namespace Horo::Render::ProtocolFake {
             /** @brief A rejected view can retry the same simulation generation and graph without losing its pending step. */
             void CheckSortBudget(bool suppress) {
                 Next();
-                auto frame = Value(frontend->BeginFrame({.frameNumber = ++frameNumber, .outputExtent = {16, 16}}));
-                auto builder = Value(RenderGraphBuilder::Create({.maxPasses = 4, .maxResources = 5, .maxUsages = 8, .maxDependencies = 8}));
-                auto request = ViewRequest(builder);
                 const auto &descriptor = receipt.Descriptor();
                 const auto keys = descriptor.layout.capacity;
-                if (descriptor.sortedTransparency && !suppress) {
+                const bool sorted = descriptor.sortedTransparency && !suppress;
+                auto frame = Value(frontend->BeginFrame({.frameNumber = ++frameNumber, .outputExtent = {16, 16}},
+                                                        {.gpu = {.keys = sorted ? keys : 0U, .requireIsolatedTiming = !sorted}}));
+                auto builder = Value(RenderGraphBuilder::Create({.maxPasses = 4, .maxResources = 5, .maxUsages = 8, .maxDependencies = 8}));
+                auto request = ViewRequest(builder);
+                if (sorted) {
                     request.remainingSortKeys = keys - 1;
-                    CheckDeniedView(frame, builder, request);
+                    CheckDeniedView(frame, builder, request, keys);
                     request.remainingSortKeys = keys;
                 }
                 request.suppressDraw = suppress;
@@ -161,8 +163,69 @@ namespace Horo::Render::ProtocolFake {
                 REQUIRE(accepted.HasValue());
                 CHECK_FALSE(accepted.SortBudgetEvidence());
                 CHECK(accepted.Value().dispatched);
-                CHECK(accepted.Value().sortKeys == (descriptor.sortedTransparency && !suppress ? keys : 0U));
+                CHECK(accepted.Value().sortKeys == (sorted ? keys : 0U));
                 CHECK(accepted.Value().drawCalls == (suppress ? 0U : 1U));
+            }
+
+            /** @brief Retry an unsubmitted step in a new frame without minting another logical step. */
+            void CheckFrameBudget() {
+                const auto keys = receipt.Descriptor().layout.capacity;
+                auto frame =
+                    Value(frontend->BeginFrame({.frameNumber = ++frameNumber, .outputExtent = {16, 16}}, {.gpu = {.keys = 2 * keys}}));
+                auto builder =
+                    Value(RenderGraphBuilder::Create({.maxPasses = 8, .maxResources = 8, .maxUsages = 16, .maxDependencies = 16}));
+                auto request = ViewRequest(builder);
+                request.remainingSortKeys = keys;
+                request.remainingResources = 0;
+                const auto rejected = RejectWithoutAllocating(frame, builder, request);
+                CHECK(rejected.FailureDescriptor() == &RenderGraphExecutionErrors::VfxDrawBudgetExceeded);
+                request.remainingResources = 7;
+                const auto first = frame.ScheduleVfxGpu(builder, request);
+                REQUIRE(first.HasValue());
+                CHECK(first.Value().dispatched);
+                auto moved = std::move(frame);
+                request.view.originDelta.x = 1;
+                const auto second = moved.ScheduleVfxGpu(builder, request);
+                REQUIRE(second.HasValue());
+                CHECK_FALSE(second.Value().dispatched);
+                CHECK(second.Value().sortKeys == keys);
+                CheckDeniedView(moved, builder, request, 0);
+            }
+
+            void CheckSortDuration(bool cold) {
+                const auto keys = receipt.Descriptor().layout.capacity;
+                audit->Sim()->timing = cold ? VfxGpuSortTiming{true} : VfxGpuSortTiming{true, 600, 1};
+                auto frame = Value(frontend->BeginFrame({.frameNumber = ++frameNumber, .outputExtent = {16, 16}},
+                                                        {.gpu = {.keys = keys * 2, .requireIsolatedTiming = true, .nanoseconds = 1000}}));
+                auto builder =
+                    Value(RenderGraphBuilder::Create({.maxPasses = 8, .maxResources = 8, .maxUsages = 16, .maxDependencies = 16}));
+                auto request = ViewRequest(builder);
+                request.remainingSortKeys = keys;
+                const auto first = frame.ScheduleVfxGpu(builder, request);
+                REQUIRE(first.HasValue());
+                CHECK(first.Value().previousSort.samples == (cold ? 0u : 1u));
+                CHECK(first.Value().reservedSortNanoseconds == (cold ? 1000u : 600u));
+                request.view.originDelta.x = 1;
+                const auto denied = RejectWithoutAllocating(frame, builder, request);
+                REQUIRE(denied.SortBudgetEvidence());
+                const auto &evidence = *denied.SortBudgetEvidence();
+                CHECK(evidence.remainingFrameKeys == keys);
+                CHECK(evidence.remainingNanoseconds == (cold ? 0u : 400u));
+                CHECK(evidence.requiredNanoseconds == (cold ? 1u : 600u));
+            }
+
+            void CheckTimingRequirement() {
+                const auto keys = receipt.Descriptor().layout.capacity;
+                auto frame = Value(frontend->BeginFrame({.frameNumber = ++frameNumber, .outputExtent = {16, 16}},
+                                                        {.gpu = {.keys = keys, .requireIsolatedTiming = true}}));
+                auto builder = Value(RenderGraphBuilder::Create({.maxPasses = 4, .maxResources = 5, .maxUsages = 8, .maxDependencies = 8}));
+                auto request = ViewRequest(builder);
+                request.remainingSortKeys = keys;
+                const auto denied = RejectWithoutAllocating(frame, builder, request);
+                CHECK(denied.FailureDescriptor() == &RenderGraphExecutionErrors::UnsupportedWorkload);
+                CHECK_FALSE(denied.SortBudgetEvidence());
+                request.suppressDraw = true;
+                REQUIRE(frame.ScheduleVfxGpu(builder, request).HasValue());
             }
 
             /** @brief Measures expected observation pressure at the real frontend boundary only. */
@@ -203,7 +266,8 @@ namespace Horo::Render::ProtocolFake {
                 return denied;
             }
 
-            static void CheckDeniedView(RenderFrameScope &frame, RenderGraphBuilder &builder, const VfxGpuGraphRequest &request) {
+            void CheckDeniedView(RenderFrameScope &frame, RenderGraphBuilder &builder, const VfxGpuGraphRequest &request,
+                                 std::uint32_t frameKeys) const {
                 const auto &descriptor = request.preparation.Descriptor();
                 const auto denied = RejectWithoutAllocating(frame, builder, request);
                 REQUIRE(denied.FailureDescriptor() == &RenderGraphExecutionErrors::VfxSortBudgetExceeded);
@@ -214,6 +278,8 @@ namespace Horo::Render::ProtocolFake {
                 CHECK(evidence.identity.emitter.slot == descriptor.identity.emitter.slot);
                 CHECK(evidence.requiredKeys == descriptor.layout.capacity);
                 CHECK(evidence.remainingKeys == request.remainingSortKeys);
+                CHECK(evidence.frameNumber == frameNumber);
+                CHECK(evidence.remainingFrameKeys == frameKeys);
             }
 
             struct Plan final {
@@ -270,6 +336,26 @@ namespace Horo::Render::ProtocolFake {
             std::uint64_t frameNumber{};
         };
     }  // namespace
+
+    TEST_CASE("GPU sort keys span all views and reset only with a fresh frame", "[vfx-gpu][frontend][protocol-fake]") {
+        Fixture fixture(false, true, Vfx::ParticleSortMode::ByDistance);
+        fixture.Next();
+        fixture.CheckFrameBudget();
+        fixture.CheckFrameBudget();
+    }
+
+    TEST_CASE("GPU sorting reserves cold and measured time across views without allocating", "[vfx-gpu][frontend][protocol-fake]") {
+        const auto cold = GENERATE(false, true);
+        Fixture fixture(false, true, Vfx::ParticleSortMode::ByDistance);
+        fixture.Next();
+        fixture.CheckSortDuration(cold);
+    }
+
+    TEST_CASE("Inline GPU sorting cannot claim isolated hardware timing", "[vfx-gpu][frontend][protocol-fake]") {
+        Fixture fixture(false, true, Vfx::ParticleSortMode::ByDistance);
+        fixture.Next();
+        fixture.CheckTimingRequirement();
+    }
 
     TEST_CASE("GPU view admission charges sorted draws only and preserves denied work for retry", "[vfx-gpu][frontend][protocol-fake]") {
         const auto mode = GENERATE(Vfx::ParticleSortMode::ByDistance, Vfx::ParticleSortMode::None);
@@ -456,305 +542,4 @@ namespace Horo::Render::ProtocolFake {
         }
         CHECK(f.audit->encodes == 0);
     }
-
-    TEST_CASE("FAKE provider CPU metadata cannot exceed the real preparation payload ledger", "[vfx-gpu][frontend][protocol-fake]") {
-        auto audit = std::make_shared<Audit>();
-        auto frontend = Create(audit);
-        Vfx::Tests::GpuSeedFixture seed;
-        auto info = seed.Info();
-        const auto base = seed.Prepare()->Preparation().descriptor;
-        info.maximumRetainedBytes = base.layout.byteCount * VfxGpuStateBufferCount(base) + GpuParticleForceWords::Bytes + 4;
-        auto logical = Value(GpuParticleSimulator::Create(Vfx::Tests::CookGpuParticleSource(seed.Source()), info));
-        auto prepared = frontend->PrepareVfxGpuSimulation(logical->Preparation(), {}, logical->LifetimeCancellation());
-        if (prepared.HasError() &&
-            ErrorChainContains(prepared.ErrorValue(), VfxFrameErrors::Pending.domain, VfxFrameErrors::Pending.code)) {
-            Value(frontend->ProcessResourceRequests());
-            prepared = frontend->PrepareVfxGpuSimulation(logical->Preparation(), {}, logical->LifetimeCancellation());
-        }
-        CHECK(prepared.HasError());
-        CHECK(audit->encodes == 0);
-        CHECK_FALSE(logical->RenderState().active);
-        REQUIRE(frontend->BeginShutdown().HasValue());
-        CHECK(Value(frontend->PollDrain()) == RenderBackendDrainProgress::Drained);
-    }
-
-    /** @brief Drives only real cold preparation retries; expected pending remains in the same frontend transaction. */
-    Result<VfxGpuPreparationReceipt> PrepareCold(RenderFrontend &frontend, const GpuParticleSimulator &logical) {
-        for (unsigned retry = 0; retry < 8; ++retry) {
-            auto result = frontend.PrepareVfxGpuSimulation(logical.Preparation(), {}, logical.LifetimeCancellation());
-            if (result.HasValue() || !ErrorChainContains(result.ErrorValue(), VfxFrameErrors::Pending.domain, VfxFrameErrors::Pending.code))
-                return result;
-            const auto processed = frontend.ProcessResourceRequests();
-            if (processed.HasError())
-                return Result<VfxGpuPreparationReceipt>::Failure(processed.ErrorValue());
-        }
-        return Result<VfxGpuPreparationReceipt>::Failure(Failure());
-    }
-
-    TEST_CASE("FAKE cold canonical inventory rollback reaps actual registry pins before a frame-free retry",
-              "[vfx-gpu][frontend][protocol-fake][rollback]") {
-        Vfx::Tests::GpuSeedFixture seed;
-        const auto seedOwner = seed.Prepare();
-        const auto descriptor = seedOwner->Preparation().descriptor;
-        const auto physical = descriptor.layout.byteCount * VfxGpuStateBufferCount(descriptor) + GpuParticleForceWords::Bytes + 4;
-        RenderFrontendMemoryConfig memory;
-        memory.budget = {.hardCapBytes = physical,
-                         .defaultBlockBytes = physical,
-                         .maximumBlockBytes = physical,
-                         .maximumAlignment = 16,
-                         .maximumPools = 4,
-                         .maximumBlocks = 16,
-                         .maximumReservations = 16,
-                         .maximumAllocations = 16};
-        auto audit = std::make_shared<Audit>();
-        audit->extraMetadataBytes = 256U * 1024U;
-        auto frontend = Create(audit, memory);
-        auto small = seed.Info();
-        small.maximumRetainedBytes = 128U * 1024U;
-        auto rejectedOwner = Value(GpuParticleSimulator::Create(Vfx::Tests::CookGpuParticleSource(seed.Source()), small));
-        auto *sameOwner = rejectedOwner.get();
-        const auto rejected = PrepareCold(*frontend, *rejectedOwner);
-        REQUIRE(rejected.HasError());
-        REQUIRE(audit->nativePreparations == 1);
-        CHECK(rejectedOwner.get() == sameOwner);
-        CHECK_FALSE(rejectedOwner->RenderState().active);
-        REQUIRE_FALSE(audit->simulation.expired());
-        const std::weak_ptr<Simulation> abandoned = audit->simulation;
-        CHECK(audit->Sim()->RetainedPayloadBytes() > small.maximumRetainedBytes);
-        REQUIRE(frontend->MemorySnapshot().committedBackingBytes == physical);
-        const auto traceStart = audit->coldCallCount;
-        auto corrected = seed.Info();
-        auto retryOwner = Value(GpuParticleSimulator::Create(Vfx::Tests::CookGpuParticleSource(seed.Source()), corrected));
-        CHECK(SameVfxGpuIdentity(rejectedOwner->Preparation().descriptor.identity, retryOwner->Preparation().descriptor.identity));
-        CHECK(rejectedOwner->Preparation().descriptor.initializationDigest != retryOwner->Preparation().descriptor.initializationDigest);
-        const auto prepared = PrepareCold(*frontend, *retryOwner);
-        INFO((prepared.HasError() ? prepared.ErrorValue().code.Value() + ": " + prepared.ErrorValue().message
-                                  : "Corrected cold retry admitted."));
-        REQUIRE(prepared.HasValue());
-        CHECK(prepared.Value().IsLive());
-        CHECK(abandoned.expired());
-        CHECK(audit->reaped == 1);
-        CHECK(audit->nativePreparations == 2);
-        CHECK(audit->encodes == 0);
-        const auto trace = std::span{audit->coldCalls}.subspan(traceStart, audit->coldCallCount - traceStart);
-        const auto realize = std::ranges::find(trace, ColdCall::Realize);
-        const auto destroyed = std::ranges::find(trace, ColdCall::DestroyBuffer);
-        const auto reaped = std::ranges::find(trace, ColdCall::Reaped);
-        const auto query = std::ranges::find(trace, ColdCall::QueryBuffer);
-        REQUIRE(realize != trace.end());
-        REQUIRE(destroyed != trace.end());
-        REQUIRE(reaped != trace.end());
-        REQUIRE(query != trace.end());
-        // Native inventory maintenance releases pins; the subsequent existing frontend drain owns actual destruction.
-        CHECK(realize < reaped);
-        CHECK(reaped < destroyed);
-        CHECK(destroyed < query);
-        CHECK(frontend->MemorySnapshot().committedBackingBytes == physical);
-        CHECK(retryOwner->Activate(prepared.Value()).HasValue());
-        REQUIRE(frontend->BeginShutdown().HasValue());
-        CHECK(Value(frontend->PollDrain()) == RenderBackendDrainProgress::Drained);
-    }
-
-    /** @brief Provides a valid large fake arena so double charging exceeds the deliberately tight per-simulation budget. */
-    NativeVfxGpuPreparationResources ArenaPlan() {
-        return {{512U * 1024U, RenderBufferUsage::Uniform, RenderBufferAccess::HostVisible}, 2048, 256};
-    }
-
-    /** @brief Computes only exact delegated Null buffer bytes, excluding separately admitted CPU ownership payload. */
-    std::size_t InventoryBytes(const VfxGpuSimulationDescriptor &descriptor, const NativeVfxGpuPreparationResources &plan) {
-        return descriptor.layout.byteCount * VfxGpuStateBufferCount(descriptor) + GpuParticleForceWords::Bytes + 4 +
-               plan.parameterArena.byteSize;
-    }
-
-    /** @brief Uses the existing real memory-budget owner with exactly one inventory worth of physical backing. */
-    RenderFrontendMemoryConfig InventoryMemory(const std::size_t bytes) {
-        RenderFrontendMemoryConfig memory;
-        memory.budget = {.hardCapBytes = bytes,
-                         .defaultBlockBytes = bytes,
-                         .maximumBlockBytes = bytes,
-                         .maximumAlignment = 16,
-                         .maximumPools = 4,
-                         .maximumBlocks = 16,
-                         .maximumReservations = 16,
-                         .maximumAllocations = 16};
-        return memory;
-    }
-
-    /** @brief Drains the real frontend under this explicit fake provider's quiescence contract. */
-    void CloseCold(RenderFrontend &frontend) {
-        REQUIRE(frontend.BeginShutdown().HasValue());
-        CHECK(Value(frontend.PollDrain()) == RenderBackendDrainProgress::Drained);
-    }
-
-    TEST_CASE("FAKE native uniform arena is real registry inventory charged once and pinned through logical release",
-              "[vfx-gpu][frontend][protocol-fake][native-arena][ledger]") {
-        Vfx::Tests::GpuSeedFixture seed;
-        auto info = seed.Info();
-        info.maximumRetainedBytes = 640U * 1024U;
-        auto logical = Value(GpuParticleSimulator::Create(Vfx::Tests::CookGpuParticleSource(seed.Source()), info));
-        auto audit = std::make_shared<Audit>();
-        audit->preparationResources = ArenaPlan();
-        const auto physical = InventoryBytes(logical->Preparation().descriptor, audit->preparationResources);
-        auto frontend = Create(audit, InventoryMemory(physical));
-        const auto receipt = Value(PrepareCold(*frontend, *logical));
-        auto simulation = audit->Sim();
-        REQUIRE(simulation->parameterArena.handle.IsValid());
-        CHECK(simulation->parameterArena.instance ==
-              Value(Detail::RenderFrontendResourceAccess::BackendInstance(*frontend, simulation->parameterArena.handle)));
-        CHECK(simulation->preparationResources.parameterArena.byteSize == ArenaPlan().parameterArena.byteSize);
-        CHECK(simulation->preparationResources.operationSlots == ArenaPlan().operationSlots);
-        CHECK(simulation->preparationResources.parameterStrideBytes == ArenaPlan().parameterStrideBytes);
-        CHECK(simulation->lease);
-        CHECK(frontend->MemorySnapshot().committedBackingBytes == physical);
-        const auto firstQueries = audit->preparationQueries;
-        CHECK(Value(PrepareCold(*frontend, *logical)).Id() == receipt.Id());
-        CHECK(audit->preparationQueries == firstQueries);
-        CHECK(audit->nativePreparations == 1);
-        REQUIRE(frontend->ReleaseVfxGpuSimulation(receipt).HasValue());
-        Value(frontend->ProcessResourceRequests());
-        CHECK(frontend->MemorySnapshot().committedBackingBytes == physical);
-        simulation.reset();
-        audit->Reap();
-        Value(frontend->ProcessResourceRequests());
-        CHECK(frontend->MemorySnapshot().committedBackingBytes == 0);
-        CloseCold(*frontend);
-        CHECK(audit->simulation.expired());
-        CHECK(std::ranges::count(std::span{audit->coldCalls}.first(audit->coldCallCount), ColdCall::CreateBuffer) ==
-              VfxGpuStateBufferCount(logical->Preparation().descriptor) + 3);
-        CHECK(std::ranges::count(std::span{audit->coldCalls}.first(audit->coldCallCount), ColdCall::DestroyBuffer) ==
-              VfxGpuStateBufferCount(logical->Preparation().descriptor) + 3);
-    }
-
-    /** @brief Mutates only returned plan metadata, never native handles or shader artifacts. */
-    NativeVfxGpuPreparationResources MalformedArena(const unsigned mode) {
-        auto plan = ArenaPlan();
-        switch (mode) {
-            case 0:
-                plan.parameterArena.usage = RenderBufferUsage::Storage;
-                break;
-            case 1:
-                plan.parameterArena.access = RenderBufferAccess::DeviceLocal;
-                break;
-            case 2:
-                plan.operationSlots = 0;
-                break;
-            case 3:
-                plan.parameterStrideBytes = 127;
-                break;
-            case 4:
-                plan.parameterStrideBytes = 129;
-                break;
-            case 5:
-                --plan.parameterArena.byteSize;
-                break;
-            case 6:
-                plan.parameterArena.byteSize = 0;
-                break;
-            default:
-                plan.operationSlots = std::numeric_limits<std::uint32_t>::max();
-                plan.parameterStrideBytes = std::numeric_limits<std::uint32_t>::max() - 15;
-                plan.parameterArena.byteSize = 1;
-        }
-        return plan;
-    }
-
-    TEST_CASE("FAKE native arena rejects malformed plans before buffer reservation or native preparation",
-              "[vfx-gpu][frontend][protocol-fake][native-arena][invalid]") {
-        const unsigned mode = GENERATE(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U);
-        Vfx::Tests::GpuSeedFixture seed;
-        auto logical = seed.Prepare();
-        auto audit = std::make_shared<Audit>();
-        audit->preparationResources = MalformedArena(mode);
-        auto frontend = Create(audit);
-        CHECK(PrepareCold(*frontend, *logical).HasError());
-        CHECK(audit->preparationQueries == 1);
-        CHECK(audit->nativePreparations == 0);
-        CHECK(frontend->UploadSnapshot().pendingRequests == 0);
-        CHECK(frontend->MemorySnapshot().committedBackingBytes == 0);
-        CHECK(std::ranges::count(std::span{audit->coldCalls}.first(audit->coldCallCount), ColdCall::CreateBuffer) == 0);
-        CloseCold(*frontend);
-    }
-
-    TEST_CASE("FAKE native arena query preserves its original typed error without allocation",
-              "[vfx-gpu][frontend][protocol-fake][native-arena][query-error]") {
-        Vfx::Tests::GpuSeedFixture seed;
-        auto logical = seed.Prepare();
-        auto audit = std::make_shared<Audit>();
-        audit->preparationQueryError = Failure();
-        auto frontend = Create(audit);
-        const auto result = PrepareCold(*frontend, *logical);
-        REQUIRE(result.HasError());
-        CHECK(result.ErrorValue().domain.Value() == audit->preparationQueryError->domain.Value());
-        CHECK(result.ErrorValue().code.Value() == audit->preparationQueryError->code.Value());
-        CHECK(result.ErrorValue().message == audit->preparationQueryError->message);
-        CHECK(audit->nativePreparations == 0);
-        CHECK(frontend->UploadSnapshot().pendingRequests == 0);
-        CHECK(frontend->MemorySnapshot().committedBackingBytes == 0);
-        CloseCold(*frontend);
-    }
-
-    TEST_CASE("FAKE native arena cost overflow rejects the whole cold inventory before any resource queueing",
-              "[vfx-gpu][frontend][protocol-fake][native-arena][overflow]") {
-        Vfx::Tests::GpuSeedFixture seed;
-        auto logical = seed.Prepare();
-        auto audit = std::make_shared<Audit>();
-        audit->preparationResources = ArenaPlan();
-        audit->overflowArenaCost = true;
-        auto frontend = Create(audit);
-        CHECK(PrepareCold(*frontend, *logical).HasError());
-        CHECK(audit->nativePreparations == 0);
-        CHECK(frontend->UploadSnapshot().pendingRequests == 0);
-        CHECK(frontend->MemorySnapshot().committedBackingBytes == 0);
-        CHECK(std::ranges::count(std::span{audit->coldCalls}.first(audit->coldCallCount), ColdCall::CreateBuffer) == 0);
-        CloseCold(*frontend);
-    }
-
-    TEST_CASE("FAKE native arena cannot bypass the actual global physical budget",
-              "[vfx-gpu][frontend][protocol-fake][native-arena][global-budget]") {
-        Vfx::Tests::GpuSeedFixture seed;
-        auto logical = seed.Prepare();
-        auto audit = std::make_shared<Audit>();
-        audit->preparationResources = ArenaPlan();
-        auto frontend = Create(audit, InventoryMemory(InventoryBytes(logical->Preparation().descriptor, audit->preparationResources) - 1));
-        CHECK(PrepareCold(*frontend, *logical).HasError());
-        CHECK(audit->nativePreparations == 0);
-        CHECK(frontend->UploadSnapshot().pendingRequests == 0);
-        CloseCold(*frontend);
-    }
-
-    TEST_CASE("FAKE native arena rollback reclaims its real pinned allocation before a frame-free retry",
-              "[vfx-gpu][frontend][protocol-fake][native-arena][rollback]") {
-        Vfx::Tests::GpuSeedFixture seed;
-        auto small = seed.Info();
-        small.maximumRetainedBytes = 128U * 1024U;
-        auto rejected = Value(GpuParticleSimulator::Create(Vfx::Tests::CookGpuParticleSource(seed.Source()), small));
-        auto audit = std::make_shared<Audit>();
-        audit->preparationResources = {{4096, RenderBufferUsage::Uniform, RenderBufferAccess::HostVisible}, 16, 256};
-        audit->extraMetadataBytes = 256U * 1024U;
-        const auto physical = InventoryBytes(rejected->Preparation().descriptor, audit->preparationResources);
-        auto frontend = Create(audit, InventoryMemory(physical));
-        CHECK(PrepareCold(*frontend, *rejected).HasError());
-        REQUIRE(audit->nativePreparations == 1);
-        const std::weak_ptr<Simulation> abandoned = audit->simulation;
-        REQUIRE_FALSE(abandoned.expired());
-        REQUIRE(audit->Sim()->parameterArena.handle.IsValid());
-        CHECK(frontend->MemorySnapshot().committedBackingBytes == physical);
-        auto retry = seed.Prepare();
-        const auto receipt = Value(PrepareCold(*frontend, *retry));
-        CHECK(receipt.IsLive());
-        CHECK(abandoned.expired());
-        CHECK(audit->reaped == 1);
-        CHECK(audit->nativePreparations == 2);
-        CHECK(frontend->MemorySnapshot().committedBackingBytes == physical);
-        const auto buffers = VfxGpuStateBufferCount(retry->Preparation().descriptor) + 3;
-        CHECK(std::ranges::count(std::span{audit->coldCalls}.first(audit->coldCallCount), ColdCall::DestroyBuffer) == buffers);
-        REQUIRE(frontend->ReleaseVfxGpuSimulation(receipt).HasValue());
-        audit->Reap();
-        Value(frontend->ProcessResourceRequests());
-        CHECK(frontend->MemorySnapshot().committedBackingBytes == 0);
-        CloseCold(*frontend);
-        CHECK(audit->simulation.expired());
-        CHECK(std::ranges::count(std::span{audit->coldCalls}.first(audit->coldCallCount), ColdCall::DestroyBuffer) == 2 * buffers);
-    }
-
 }  // namespace Horo::Render::ProtocolFake

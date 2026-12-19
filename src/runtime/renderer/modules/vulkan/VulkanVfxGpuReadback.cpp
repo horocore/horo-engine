@@ -9,6 +9,24 @@ namespace Horo::Render::Detail {
             return error.code.Value() == VulkanBackendErrors::DeviceLost.code.Value();
         }
 
+        Result<void> ReadSortTiming(VulkanVfxGpuSimulation &simulation, std::size_t slot) {
+            const auto &owner = *simulation.owner;
+            std::array<std::uint64_t, 4> data{};
+            const auto result = owner.timestamps.results(owner.device, simulation.sortQueries, static_cast<std::uint32_t>(slot) * 2u, 2,
+                                                         sizeof(data), data.data(), 2 * sizeof(std::uint64_t),
+                                                         VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+            if (result == VK_ERROR_DEVICE_LOST)
+                return Result<void>::Failure(VulkanVfxGpuNativeFailure("vkGetQueryPoolResults particle sorting", result));
+            if (result == VK_SUCCESS && data[1] && data[3]) {
+                const auto duration = VulkanTimestampDuration(owner.sortQueue, data[0], data[2]);
+                if (duration.count() > 0) {
+                    simulation.sortTiming.nanoseconds = static_cast<std::uint64_t>(duration.count());
+                    ++simulation.sortTiming.samples;
+                }
+            }
+            return Result<void>::Success();
+        }
+
         void Terminal(VulkanVfxGpuSimulation &simulation, VulkanVfxGpuOperation &operation, bool failed) noexcept {
             if (operation.journal == std::numeric_limits<std::size_t>::max())
                 return;
@@ -56,6 +74,10 @@ namespace Horo::Render::Detail {
             if (!complete.Value()) {
                 ++index;
                 continue;
+            }
+            if (operation.timedSort && operation.accepted && !operation.uncertain && !lost) {
+                if (const auto sample = ReadSortTiming(simulation, simulation.active[index]); sample.HasError())
+                    return sample;
             }
             Terminal(simulation, operation, lost);
             simulation.stopped = simulation.stopped || lost;

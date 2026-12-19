@@ -23,6 +23,9 @@ namespace Horo {
         Number value{};
 #if defined(__APPLE__)
         // Floating-point from_chars requires macOS 26. Keep the same grammar on earlier deployment targets.
+        // libc++ streams also accept hexadecimal floats, unlike decimal from_chars.
+        if (text.find_first_not_of("0123456789.+-eE") != std::string_view::npos)
+            return std::nullopt;
         try {
             std::istringstream input{std::string{text}};
             input.imbue(std::locale::classic());

@@ -23,6 +23,7 @@ namespace Horo::Render::VfxGpuCookDetail {
             std::uint32_t width{};
             std::uint32_t count{};
             std::uint32_t signedness{};
+            std::uint32_t literal{~0u};
             bool pointer{};
             bool block{};
             bool readonlyMember{};
@@ -47,6 +48,8 @@ namespace Horo::Render::VfxGpuCookDetail {
             std::uint32_t functions{};
             std::uint32_t localSizes{};
             std::uint32_t extensionSet{};
+            bool sortScratch{};
+            std::uint32_t barriers{};
             bool functionOpen{};
             bool functionEnded{};
             VfxGpuProgramRole role;
@@ -209,7 +212,7 @@ namespace Horo::Render::VfxGpuCookDetail {
                 return;
             if (!Compute(proof.role) || w[2] != 17)
                 throw InvalidEvidence{};
-            if (w.size() != 6 || w[3] != 64 || w[4] != 1 || w[5] != 1)
+            if (w.size() != 6 || w[3] != GroupWidth(proof.role) || w[4] != 1 || w[5] != 1)
                 throw InvalidEvidence{};
             ++proof.localSizes;
         }
@@ -263,6 +266,8 @@ namespace Horo::Render::VfxGpuCookDetail {
             }
             if (ScalarResult(instruction.op)) {
                 Typed(proof, w);
+                if (instruction.op == 43 && w.size() == 4)
+                    Id(proof, w[2]).literal = w[3];
                 return;
             }
             IndexName(proof, instruction);
@@ -353,6 +358,35 @@ namespace Horo::Render::VfxGpuCookDetail {
             proof.resources[value.binding] = w[2];
         }
 
+        bool Uint(Proof &proof, std::uint32_t type) {
+            const auto &node = Id(proof, type);
+            return node.kind == 21 && node.width == 32 && node.signedness == 0;
+        }
+
+        bool Literal(Proof &proof, std::uint32_t id, std::uint32_t expected) {
+            const auto &node = Id(proof, id);
+            return node.literal == expected && Uint(proof, node.type);
+        }
+
+        /** @brief The bitonic kernel owns exactly one 16 KiB shared array of 2,048 depth/slot pairs. */
+        void SortScratch(Proof &proof, Words w) {
+            if (proof.role != VfxGpuProgramRole::Sort || proof.sortScratch || w.size() != 4)
+                throw InvalidEvidence{};
+            const auto &array = Id(proof, Id(proof, w[1]).element);
+            const auto &pair = Id(proof, array.element);
+            if (array.kind != 28 || !Literal(proof, array.count, 2048) || pair.kind != 23 || pair.count != 2 || !Uint(proof, pair.element))
+                throw InvalidEvidence{};
+            proof.sortScratch = true;
+        }
+
+        /** @brief Require workgroup execution and memory scope with acquire-release ordering on workgroup memory. */
+        void SortBarrier(Proof &proof, Words w) {
+            if (proof.role != VfxGpuProgramRole::Sort || w.size() != 4 || !Literal(proof, w[1], 2) || !Literal(proof, w[2], 2) ||
+                !Literal(proof, w[3], 0x108))
+                throw InvalidEvidence{};
+            ++proof.barriers;
+        }
+
         void Resource(Proof &proof, Words w) {
             RequireSize(w, 4);
             auto &value = Id(proof, w[2]);
@@ -363,13 +397,10 @@ namespace Horo::Render::VfxGpuCookDetail {
                 ValueOperands(proof, w.subspan(4));
             if (w.size() != 4 && w.size() != 5)
                 throw InvalidEvidence{};
-            if (!LocalStorage(w[3]))
+            if (w[3] == 4)
+                SortScratch(proof, w);
+            else if (!LocalStorage(w[3]))
                 BindResource(proof, w);
-        }
-
-        bool Uint(Proof &proof, std::uint32_t type) {
-            const auto &node = Id(proof, type);
-            return node.kind == 21 && node.width == 32 && node.signedness == 0;
         }
 
         bool Vector(Proof &proof, std::uint32_t type, bool integer) {
@@ -380,7 +411,7 @@ namespace Horo::Render::VfxGpuCookDetail {
         }
 
         void StorageBlock(Proof &proof, const Node &block, std::size_t index) {
-            if (const bool readonly = !Compute(proof.role) || index == 0 || index == 2;
+            if (const bool readonly = !WritableStorage(proof.role, index);
                 block.members.size() != 1 || block.offsets != std::vector<std::uint32_t>{0} || block.readonlyMember != readonly)
                 throw InvalidEvidence{};
             const auto &array = Id(proof, block.members[0]);
@@ -398,18 +429,18 @@ namespace Horo::Render::VfxGpuCookDetail {
 
         void UniformField(Proof &proof, const Node &block, std::size_t index) {
             const auto type = block.members[index];
-            if (!Compute(proof.role) && index == 0) {
+            if (UsesView(proof.role) && index == 0) {
                 MatrixField(proof, block, type);
                 return;
             }
-            if (!Vector(proof, type, Compute(proof.role) || index == 4))
+            if (!Vector(proof, type, !UsesView(proof.role) || index == 4))
                 throw InvalidEvidence{};
         }
 
         void UniformBlock(Proof &proof, const Node &block) {
             const auto names = UniformNames(proof.role);
-            if (const std::vector<std::uint32_t> offsets = Compute(proof.role) ? std::vector<std::uint32_t>{0, 16, 32, 48, 64, 80}
-                                                                               : std::vector<std::uint32_t>{0, 64, 80, 96, 112};
+            if (const std::vector<std::uint32_t> offsets = !UsesView(proof.role) ? std::vector<std::uint32_t>{0, 16, 32, 48, 64, 80}
+                                                                                 : std::vector<std::uint32_t>{0, 64, 80, 96, 112};
                 block.offsets != offsets || block.members.size() != names.size() || block.memberNames.size() != names.size())
                 throw InvalidEvidence{};
             for (std::size_t i = 0; i < names.size(); ++i) {
@@ -421,7 +452,7 @@ namespace Horo::Render::VfxGpuCookDetail {
 
         void ValidateResource(Proof &proof, std::size_t index) {
             const auto names = ResourceNames(proof.role);
-            const bool uniform = index + 1 == names.size();
+            const bool uniform = index == UniformIndex(proof.role);
             const auto &value = Id(proof, proof.resources[index]);
             const auto &pointer = Id(proof, value.type);
             const auto &block = Id(proof, pointer.element);
@@ -454,9 +485,15 @@ namespace Horo::Render::VfxGpuCookDetail {
 
         bool WritableRoot(Proof &proof, std::uint32_t root) {
             const auto &node = Id(proof, root);
-            if (const auto storage = Id(proof, node.type).storage; storage == 3 || storage == 6 || storage == 7)
+            const auto storage = Id(proof, node.type).storage;
+            if (storage == 3 || storage == 6 || storage == 7)
                 return true;
-            return Compute(proof.role) && (root == proof.resources[1] || root == proof.resources[3]);
+            if (storage == 4)
+                return proof.sortScratch;
+            for (std::size_t index = 0; index < proof.resources.size(); ++index)
+                if (root == proof.resources[index] && WritableStorage(proof.role, index))
+                    return true;
+            return false;
         }
 
         void Store(Proof &proof, Words w) {
@@ -492,8 +529,22 @@ namespace Horo::Render::VfxGpuCookDetail {
                     throw InvalidEvidence{};
         }
 
+        /** @brief The camera basis uses GLSL.std.450 Cross on two float32 three-vectors. */
+        void CameraCross(Proof &proof, Words w) {
+            if (!UsesView(proof.role) || w.size() != 7 || w[3] != proof.extensionSet)
+                throw InvalidEvidence{};
+            const auto &vector = Id(proof, w[1]);
+            if (vector.kind != 23 || vector.count != 3)
+                throw InvalidEvidence{};
+            const auto &scalar = Id(proof, vector.element);
+            if (scalar.kind != 22 || scalar.width != 32 || Id(proof, w[5]).type != w[1] || Id(proof, w[6]).type != w[1])
+                throw InvalidEvidence{};
+        }
+
         void ExtendedValue(Proof &proof, Words w) {
             RequireSize(w, 6);
+            if (w[4] == 68)
+                return CameraCross(proof, w);
             if (w[4] == 79) {
                 ScalarMinimum(proof, w);
                 return;
@@ -540,8 +591,8 @@ namespace Horo::Render::VfxGpuCookDetail {
 
         void ValidateInstruction(Proof &proof, const Instruction &instruction) {
             const auto w = instruction.words;
-            if (instruction.op == 59) {
-                Resource(proof, w);
+            if (instruction.op == 224) {
+                SortBarrier(proof, w);
                 return;
             }
             if (instruction.op == 65 || instruction.op == 66) {
@@ -570,10 +621,10 @@ namespace Horo::Render::VfxGpuCookDetail {
 
         BinaryEvidence Evidence(Proof &proof) {
             const auto count = ResourceNames(proof.role).size();
-            const auto &variable = Id(proof, proof.resources[count - 1]);
+            const auto &variable = Id(proof, proof.resources[UniformIndex(proof.role)]);
             const auto &uniform = Id(proof, Id(proof, variable.type).element);
             BinaryEvidence evidence;
-            evidence.rowMajor = !Compute(proof.role) && uniform.major[0] == 4;
+            evidence.rowMajor = UsesView(proof.role) && uniform.major[0] == 4;
             for (std::size_t index = 0; index < count; ++index) {
                 const auto &resource = Id(proof, proof.resources[index]);
                 evidence.blockNames.push_back(Id(proof, Id(proof, resource.type).element).name);
@@ -598,6 +649,8 @@ namespace Horo::Render::VfxGpuCookDetail {
         for (const auto &instruction : proof.instructions)
             if (instruction.op != 59)
                 ValidateInstruction(proof, instruction);
+        if (role == VfxGpuProgramRole::Sort && (!proof.sortScratch || proof.barriers < 2))
+            throw InvalidEvidence{};
         return Evidence(proof);
     }
 }  // namespace Horo::Render::VfxGpuCookDetail

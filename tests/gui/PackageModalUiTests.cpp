@@ -139,28 +139,6 @@ namespace {
         }
     };
 
-    /** @brief Delays a real restore source past the former frame cutoff; PackageUi owns teardown and failure-path release. */
-    struct DelayedRestoreSource final {
-        static constexpr unsigned kBlockedFrames = 350;
-        Horo::Tests::PackageApplicationService::ControlledSource &source;
-        unsigned blockedFrames{};
-        bool entered{};
-
-        explicit DelayedRestoreSource(Horo::Tests::PackageApplicationService::ControlledSource &value) : source(value) {
-            source.block.store(true);
-        }
-
-        void OnFrame() {
-            if (!entered)
-                entered = source.entered.try_acquire();
-            if (!entered || blockedFrames >= kBlockedFrames)
-                return;
-            ++blockedFrames;
-            if (blockedFrames == kBlockedFrames)
-                source.Unblock();
-        }
-    };
-
     void Click(ImGuiTestContext &ui, const char *label) {
         const std::string path = std::string{"//**/"} + label;
         ui.ItemClick(path.c_str());
@@ -227,11 +205,35 @@ namespace {
         CHECK_FALSE(result.frameBudgetExceeded);
     }
 
+    /** @brief Waits for real worker admission before timing a delay or requesting cancellation. */
+    void StartBlockedRestore(ImGuiTestContext *ctx, PackageUi &fixture) {
+        fixture.application.source.block = true;
+        Click(*ctx, "Restore locked packages");
+        IM_CHECK(AwaitCondition(*ctx, [&fixture] {
+            return fixture.application.source.entered.try_acquire();
+        }));
+        IM_CHECK_EQ(fixture.application.source.calls.load(), 1U);
+        IM_CHECK(fixture.operation.has_value());
+        IM_CHECK(fixture.operation->outcome == PackageOperationOutcome::Running);
+        IM_CHECK(fixture.operation->kind == PackageOperationKind::Restore);
+    }
+
     /** @brief Exercises real install controls, denied admission and descriptor rejection after restore. */
     void RunInstallAndSelection(ImGuiTestContext *ctx, PackageUi &fixture) {
         ctx->Yield(2);
         IM_CHECK(!fixture.operation.has_value());
-        Click(*ctx, "Restore locked packages");
+        StartBlockedRestore(ctx, fixture);
+        if (ctx->IsError())
+            return;
+        // The deliberate frame delay is independent of the worker's wall-clock completion budget.
+        constexpr int blockedFrames = 350;
+        const int startFrame = ctx->FrameCount;
+        const auto restore = fixture.operation->id;
+        ctx->Yield(blockedFrames);
+        IM_CHECK_EQ(ctx->FrameCount - startFrame, blockedFrames);
+        IM_CHECK(fixture.operation && fixture.operation->id == restore);
+        IM_CHECK(fixture.operation->outcome == PackageOperationOutcome::Running);
+        fixture.application.source.Unblock();
         IM_CHECK(AwaitTerminal(*ctx, fixture, PackageOperationKind::Restore));
         IM_CHECK(fixture.operation->outcome == PackageOperationOutcome::Succeeded);
         Click(*ctx, "Install verified packages");
@@ -267,13 +269,9 @@ namespace {
     /** @brief Retains the running restore across modal reopening until its worker acknowledges cancellation. */
     void RunCloseReopenCancel(ImGuiTestContext *ctx, PackageUi &fixture, PackageOperationId &original) {
         ctx->Yield(2);
-        Click(*ctx, "Restore locked packages");
-        IM_CHECK(AwaitCondition(*ctx, [&fixture] {
-            return fixture.application.source.entered.try_acquire();
-        }));
-        IM_CHECK_EQ(fixture.application.source.calls.load(), 1U);
-        IM_CHECK(fixture.operation.has_value());
-        IM_CHECK(fixture.operation->outcome == PackageOperationOutcome::Running);
+        StartBlockedRestore(ctx, fixture);
+        if (ctx->IsError())
+            return;
         original = fixture.operation->id;
         Click(*ctx, "Refresh project package session");
         ctx->Yield(2);
@@ -359,16 +357,12 @@ namespace {
 
     TEST_CASE("Package modal real controls install verified evidence and preserve descriptor rejection", "[ui][imgui][editor][packages]") {
         PackageUi fixture;
-        DelayedRestoreSource delayed{fixture.application.source};
-        const auto result = fixture.harness.Run("horo_packages", "install_and_selection", [&fixture, &delayed](ImGuiTestContext *) {
+        const auto result = fixture.harness.Run("horo_packages", "install_and_selection", [&fixture](ImGuiTestContext *) {
             fixture.Frame();
-            delayed.OnFrame();
         }, [&fixture](ImGuiTestContext *ctx) {
             RunInstallAndSelection(ctx, fixture);
         }, Horo::Tests::EditorUiScenarioBudget::Extended(kPackageAsyncFrameBudget));
         CheckRun(result);
-        CHECK(delayed.entered);
-        CHECK(delayed.blockedFrames == DelayedRestoreSource::kBlockedFrames);
         CHECK(fixture.application.source.calls.load() >= 1);
         REQUIRE(fixture.application.application->Plan().HasValue());
         REQUIRE(fixture.application.application->Plan().Value());
@@ -420,7 +414,6 @@ namespace {
     TEST_CASE("Closing and reopening package modal retains running work until its real cancellation acknowledgment",
               "[ui][imgui][editor][packages]") {
         PackageUi fixture;
-        fixture.application.source.block = true;
         PackageOperationId original;
         const auto result = fixture.harness.Run("horo_packages", "close_reopen_cancel", [&fixture](ImGuiTestContext *) {
             fixture.Frame();

@@ -6,6 +6,10 @@
 #include "Horo/Editor/SequenceTimelineState.h"
 
 namespace Horo::Editor {
+    /** @brief Prefer the playback lane, then an empty editable lane, then legacy metadata.
+     * @param tracks Document lanes. @return Lane index or tracks.size() if no camera lane exists. */
+    [[nodiscard]] std::size_t CameraLaneIndex(std::span<const Cinematic::SequenceTrackSchema> tracks) noexcept;
+
     /** @brief Selects the lane and copies the exact key at the playhead, preserving the captured key between samples.
      * @param track Authored lane. @param state Transient controls for the active document. */
     void SelectTimelineKey(const Cinematic::SequenceTrackSchema &track, SequenceTimelineState &state) noexcept;

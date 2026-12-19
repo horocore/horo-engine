@@ -199,31 +199,36 @@ namespace Horo::Tests::CanvasUi {
         }
     };
 
-    /** @brief Scrolls the existing narrow document to its real toolbar before an offscreen control is targeted. */
-    inline bool RevealToolbar(ImGuiTestContext &ui, const Fixture &fixture) {
-        if (fixture.extent.x != 640)
-            return true;
+    /** @brief Wrapped toolbars can span several visible pages, depending on locale and dock width. */
+    inline bool ClickToolbar(ImGuiTestContext &ui, const std::string &path) {
         const auto content = ui.WindowInfo("##DockDocument/##DockContent");
         IM_CHECK_RETV(content.Window != nullptr, false);
         ui.ScrollToTop(content.Window->ID);
+        ui.Yield(2);
+        const float step = std::max(1.0F, content.Window->InnerRect.GetHeight() * 0.5F);
+        const float bottom = content.Window->ScrollMax.y;
+        for (int page = 0; page * step < bottom && !ui.IsError(); ++page) {
+            if (ui.ItemExists(path.c_str()))
+                break;
+            ui.ScrollToY(content.Window->ID, std::min(bottom, (page + 1) * step));
+            ui.Yield(2);
+        }
+        if (ui.IsError())
+            return false;
+        ui.ItemClick(path.c_str());
         ui.Yield(2);
         return !ui.IsError();
     }
 
     /** @brief Clicks a real localized control; each command is consumed by the actual GUI frame. */
     inline void Click(ImGuiTestContext &ui, const Fixture &fixture, const char *key) {
-        if (!RevealToolbar(ui, fixture))
-            return;
-        ui.ItemClick(("//**/" + fixture.Label(key)).c_str());
-        ui.Yield(2);
+        ClickToolbar(ui, "//**/" + fixture.Label(key));
     }
 
     /** @brief Opens the existing shared combo by stable identity and chooses its actual localized popup row. */
     inline bool Choose(ImGuiTestContext &ui, const Fixture &fixture, const char *id, const char *key, const int option) {
-        if (!RevealToolbar(ui, fixture))
-            return false;
-        ui.ItemClick((std::string{"//**/"} + id + "/Combo###" + id).c_str());
-        if (ui.IsError())
+        const std::string path = std::string{"//**/"} + id + "/Combo###" + id;
+        if (!ClickToolbar(ui, path))
             return false;
         ui.ItemClick(("//**/" + fixture.Label(key) + "###combo_option_" + std::to_string(option)).c_str());
         ui.Yield(2);
@@ -231,9 +236,7 @@ namespace Horo::Tests::CanvasUi {
     }
 
     /** @brief Reveal the actual child item through Test Engine so inspector growth cannot scroll past the preview. */
-    inline bool RevealPreview(ImGuiTestContext &ui, const Fixture &fixture) {
-        if (fixture.extent.x != 640)
-            return true;
+    inline bool RevealPreview(ImGuiTestContext &ui) {
         const auto content = ui.WindowInfo("##DockDocument/##DockContent");
         IM_CHECK_RETV(content.Window != nullptr, false);
         const auto &windows = ImGui::GetCurrentContext()->Windows;
@@ -270,7 +273,7 @@ namespace Horo::Tests::CanvasUi {
         ui.LogInfo("Canonical preview present=%d diagnostic=%s", fixture.Source().preview.layout.has_value(),
                    fixture.Source().preview.diagnostic ? fixture.Source().preview.diagnostic->message.c_str() : "none");
         IM_CHECK_RETV(fixture.Source().preview.layout.has_value(), ImVec2());
-        if (!RevealPreview(ui, fixture))
+        if (!RevealPreview(ui))
             return {};
         const auto item = ui.ItemInfo("//**/canvas_interaction");
         IM_CHECK_RETV(item.ID != 0, ImVec2());

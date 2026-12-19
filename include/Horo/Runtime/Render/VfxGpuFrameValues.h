@@ -94,7 +94,9 @@ namespace Horo::Render {
     };
 
     /** @brief Upper bound for the direct billboard shader's per-view bitonic sorting network. */
-    inline constexpr std::uint32_t MaximumSortedGpuParticles = 16;
+    inline constexpr std::uint32_t MaximumInlineSortedGpuParticles = 16;
+    /** @brief One workgroup of 2,048 shared depth/slot pairs. Requires an ordered draw program. */
+    inline constexpr std::uint32_t MaximumSortedGpuParticles = 2048;
 
     /** @brief Span-free immutable admission metadata retained independently of initialization source buffers. */
     struct VfxGpuSimulationDescriptor final {

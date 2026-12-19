@@ -91,14 +91,11 @@ namespace Horo::Audio {
             bool incorrect{};
             std::size_t callbackAllocations{};
             std::size_t callbackFrees{};
-            const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
             bool closed{};
 
             void Produce(const std::size_t producer) {
                 const auto command = Start(Scene(), static_cast<std::uint32_t>(producer + 10));
-                while (
-                    std::ranges::all_of(std::array{!stop.load(), sent[producer] < PerProducer, std::chrono::steady_clock::now() < deadline},
-                                        std::identity{})) {
+                while (!stop.load() && sent[producer] < PerProducer) {
                     const auto before = progress.load();
                     const auto status = staging.Submit(command).status;
                     if (status == AudioCommandStagingStatus::Ok) {
@@ -122,8 +119,7 @@ namespace Horo::Audio {
                 const auto freed = Test::deallocationCount;
                 std::uint64_t sequence{};
                 AudioCommandRecord record;
-                while (std::ranges::all_of(std::array{!stop.load(), !staging.IsDrained(), std::chrono::steady_clock::now() < deadline},
-                                           std::identity{})) {
+                while (!stop.load() && !staging.IsDrained()) {
                     if (!staging.TryConsume(record)) {
                         std::this_thread::yield();
                         continue;
@@ -147,9 +143,18 @@ namespace Horo::Audio {
             }
 
             void Pump() {
-                while (
-                    std::ranges::all_of(std::array{!consumerDone.load(), std::chrono::steady_clock::now() < deadline}, std::identity{})) {
+                // Only the control thread owns the watchdog. A slow host can still be making progress.
+                using Clock = std::chrono::steady_clock;
+                constexpr auto stallLimit = std::chrono::seconds(10);
+                const auto started = Clock::now();
+                const auto deadline = started + std::chrono::seconds(60);
+                auto lastPublication = started;
+                while (!consumerDone.load()) {
+                    const auto now = Clock::now();
+                    if (now >= deadline || now - lastPublication >= stallLimit)
+                        break;
                     if (staging.Pump(8).published != 0) {
+                        lastPublication = now;
                         ++progress;
                         progress.notify_all();
                     }
