@@ -5,6 +5,7 @@
 #include "ProductSourceRevision.h"
 #include "cli_host/CliHost.h"
 
+#include <cstdio>
 #include <iostream>
 #include <limits>
 #include <span>
@@ -92,6 +93,9 @@ int wmain(const int argc, wchar_t **argv) {
 #else
 /** @brief Preserves native UTF-8 argv for the synchronous terminal host. */
 int main(const int argc, char **argv) {
+    // A buffered retry at process exit would run after the invocation restored SIGPIPE.
+    if (!isatty(STDOUT_FILENO))
+        std::setvbuf(stdout, nullptr, _IONBF, 0);
     return RunProcess(std::span{argv, static_cast<std::size_t>(argc)});
 }
 #endif
