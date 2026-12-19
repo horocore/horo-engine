@@ -456,3 +456,29 @@ TEST_CASE("Actual admitted pending writes survive stable frames and refuse an an
     CHECK(attachment.state->commits == 0);
     CHECK_FALSE(participant.InputEligible(Receipt(stable, 2).view));
 }
+
+TEST_CASE("Manual motion stays at its baseline until a rewind crosses the original start", "[runtime_ui][animation][integration]") {
+    HostFixture fixture{{.application = UiAnimationApplication::Manual, .motionDomain = UiTimeDomain::Manual}};
+    auto &controller = fixture.controller;
+    const auto clock = controller.Clock(UiTimeDomain::Manual);
+    REQUIRE(clock.HasValue());
+    REQUIRE(controller.Step(clock.Value(), {100}).HasValue());
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    REQUIRE(fixture.participant->Start(Stable<UiAnimationId>(1)).HasValue());
+    REQUIRE(fixture.host->RunFrame().HasValue());
+    const auto elapsed = [&] {
+        REQUIRE(fixture.host->RunFrame().HasValue());
+        const auto frame = Frame(*fixture.participant);
+        REQUIRE(frame.Timelines().size() == 1);
+        return frame.Timelines().front().playback.elapsed.nanoseconds;
+    };
+    REQUIRE(controller.Step(clock.Value(), {20}).HasValue());
+    CHECK(elapsed() == 20);
+    const auto rewound = controller.Seek(clock.Value(), {40});
+    REQUIRE(rewound.HasValue());
+    CHECK(elapsed() == 0);
+    REQUIRE(controller.Step(rewound.Value(), {50}).HasValue());
+    CHECK(elapsed() == 0);
+    REQUIRE(controller.Step(rewound.Value(), {30}).HasValue());
+    CHECK(elapsed() == 20);
+}

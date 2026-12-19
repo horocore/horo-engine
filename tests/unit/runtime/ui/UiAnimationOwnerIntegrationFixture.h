@@ -197,6 +197,7 @@ namespace Horo::Runtime::Ui::AnimationTests {
         bool reflowText{};  /**< Let the explicit intrinsic provider determine the test control's block extent. */
         bool flashTrack{};  /**< Adds an independent flashing fill with a semantic marker. */
         UiRenderMode renderMode{UiRenderMode::ScreenSpaceOverlay};
+        UiTimeDomain motionDomain{UiTimeDomain::PresentationUnscaled};
     };
 
     inline UiAnimationOwner OwnerAggregate(UiElementSlotAllocator &allocator, const HostOptions &options,
@@ -222,6 +223,7 @@ namespace Horo::Runtime::Ui::AnimationTests {
         const auto routeOwner = canvas.controls.front().control.Owner();
         auto resources = Resources(canvas, options.routeMotion, options.deadline, options.busyStyle, options.explicitLayoutOrigins,
                                    options.contrastVariants || options.flashTrack);
+        resources.definition.animations.front().time.domain = options.motionDomain;
         if (options.flashTrack) {
             auto flash = resources.definition.animations.front();
             flash.id = Stable<UiAnimationId>(4);
