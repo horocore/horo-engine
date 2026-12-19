@@ -4,6 +4,7 @@
 #include "Horo/Audio/ScheduledAudioCommandBatch.h"
 #include "MixerTestFixture.h"
 
+#include <limits>
 #include <numeric>
 #include <vector>
 
@@ -434,5 +435,57 @@ namespace {
             return pool.Restart(input.voice);
         }) == Status::Ready);
         checkOutput(0);
+    }
+
+    /** @brief Stereo output exposes both the scaled signal and its unmodified PCM source. */
+    GeneratorVoicePool ScalePool() {
+        const std::array pcm{0.25F, -0.5F, 2.0F, -0.25F};
+        const std::array resources{GeneratorResource{Clip, {4}, 48'000, pcm}};
+        const std::array nodes{GeneratorNode{NodeId(1), GeneratorParameter{Parameter, 0, std::numeric_limits<float>::max(), 1}},
+                               GeneratorNode{NodeId(2), GeneratorSample{Clip, {4}, 4, true}}, GeneratorNode{NodeId(3), GeneratorScale{}}};
+        const std::array links{GeneratorLink{IdOf<GeneratorLinkId>(1), NodeId(2), NodeId(3), 0},
+                               GeneratorLink{IdOf<GeneratorLinkId>(2), NodeId(1), NodeId(3), 1}};
+        const std::array outputs{NodeId(3), NodeId(2)};
+        const auto plan = CompiledSoundGenerator::Compile({GeneratorAssetId::Create(Key).Value(), 1, 1, nodes, links, outputs},
+                                                          {1, AudioSpeakerPreset::Stereo, 48'000, 16})
+                              .Value();
+        return GeneratorVoicePool::Prepare(plan, resources, Limits(plan)).Value();
+    }
+
+    TEST_CASE("An overflowing generator cell retires only its voice even under virtualization", "[generator][qualification]") {
+        for (const bool silent : {false, true}) {
+            CAPTURE(silent);
+            auto pool = ScalePool();
+            Block block, sibling;
+            block.Fill(9);
+            MixerVoiceInput input{{Owner, 1, 1}, 1, 0, block.View(4)};
+            const MixerVoiceInput healthy{{Owner, 2, 1}, 1, 0, sibling.View(1)};
+            REQUIRE(pool.Start(input.voice, Seed) == Status::Ready);
+            REQUIRE(pool.Start(healthy.voice, Seed) == Status::Ready);
+            REQUIRE(pool.Render(healthy, 1, false) == Status::Rendered);
+            REQUIRE(sibling.left[0] == 0.25F);
+
+            // Frame two overflows inside the scale instruction, before output gain or virtual muting.
+            const std::array events{GeneratorEvent{input.voice, 2, 0, Parameter, std::numeric_limits<float>::max(), 0}};
+            REQUIRE(Checked([&] {
+                return pool.RenderScheduled(input, silent ? 0.0F : 1.0F, silent, events);
+            }) == Status::Fault);
+            for (std::size_t frame = 0; frame < block.left.size(); ++frame) {
+                const float expected = frame < input.samples.validFrames ? 0.0F : 9.0F;
+                CHECK(block.left[frame] == expected);
+                CHECK(block.right[frame] == expected);
+            }
+            REQUIRE(pool.Restart(input.voice) == Status::Stale);
+            REQUIRE(pool.Start(input.voice, Seed) == Status::Stale);
+            REQUIRE(pool.Render(healthy, 1, false) == Status::Rendered);
+            CHECK(sibling.left[0] == -0.5F);
+            CHECK(sibling.right[0] == -0.5F);
+
+            ++input.voice.generation;
+            REQUIRE(pool.Start(input.voice, Seed) == Status::Ready);
+            REQUIRE(pool.Render(input, 1, false) == Status::Rendered);
+            CHECK(block.left[0] == 0.25F);
+            CHECK(block.left[2] == 2.0F);
+        }
     }
 }  // namespace
