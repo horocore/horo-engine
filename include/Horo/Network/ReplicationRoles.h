@@ -147,6 +147,17 @@ namespace Horo::Network {
             return std::this_thread::get_id() == ownerThread_ && !stopped_ && current_ == binding;
         }
 
+        /**
+         * @brief Read the last published revision for retirement bookkeeping, even after shutdown.
+         * @return Historical publication on the owner thread, or no value on other threads.
+         * @details Excludes staged changes. Use Snapshot or IsCurrent for admission.
+         */
+        [[nodiscard]] std::optional<ReplicationRoleBinding> LastPublication() const noexcept {
+            if (std::this_thread::get_id() != ownerThread_)
+                return std::nullopt;
+            return current_;
+        }
+
         /** @brief Returns an owned copy of the current binding on the owner thread. @return Current binding or typed failure. */
         [[nodiscard]] Result<ReplicationRoleBinding> Snapshot() const;
 

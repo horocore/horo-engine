@@ -272,6 +272,10 @@ namespace Horo::Network {
         struct WorkScope;
         struct AdmittedInvocation;
 
+        /** @brief Pin the live server mapping after validating both client admissions for a confirmed role snapshot. */
+        [[nodiscard]] Result<ReplicationWorldReadLease> AcquireHandoffWorld(const ReplicationWorldWorkRequest &request,
+                                                                            const ReplicationOwnershipTransfer &transfer,
+                                                                            std::uint64_t nowTick);
         /** @brief Validates the exact current client admission for a grant, if present. */
         [[nodiscard]] Result<void> ValidateOwnershipPeer(const std::optional<ReplicationOwnershipPeer> &peer, std::uint64_t nowTick) const;
         /** @brief Checks reliable logical replay and ledger capacity without consuming the occurrence. */
@@ -280,7 +284,7 @@ namespace Horo::Network {
         [[nodiscard]] Result<void> ExecutePending(const Pending &command, const ReplicationWorldWorkRequest &request);
         /** @brief Pins an executable binding and revalidates its queued publication around custom policy. */
         [[nodiscard]] Result<void> ExecuteBinding(const Pending &command, const ReplicationWorldWorkRequest &request,
-                                                  const Binding &binding, const Peer &peer, const Object &object) const;
+                                                  const Binding &binding, const Peer &peer, const Object &object);
         /** @brief Process a registered sender's message under bounded quotas and annotate redacted receipt evidence. */
         [[nodiscard]] Result<void> Receive(const InboundMessageContext &context, const MessageEnvelope &message, const Peer &peer,
                                            NetworkRpcEvent &event);
@@ -303,7 +307,7 @@ namespace Horo::Network {
                                                              NetworkPeerId recipient, NetworkRpcEvent &event);
         /** @brief Rechecks exact admission publication after external callbacks without accepting the command. */
         [[nodiscard]] Result<void> RevalidateAdmission(const Pending &command, const AdmittedInvocation &target, std::uint64_t nowTick,
-                                                       std::uint64_t revision) const;
+                                                       std::uint64_t revision);
         /** @brief Publishes a completely authorized command and its reliable replay occurrence together. */
         void QueueAccepted(Pending command, RpcDelivery delivery, ReplayScope *scope);
         /** @brief Captures exact ordered serializer metadata while guarding retirement during callbacks. */
@@ -318,8 +322,8 @@ namespace Horo::Network {
         /** @brief Applies typed constraints and host caller permission to a pinned binding and live role. */
         [[nodiscard]] Result<void> AuthorizePolicy(const Binding &binding, const Peer &peer, const Object &object,
                                                    std::span<const ReplicationRuntimeValue> values) const;
-        /** @brief Rejects a rollback or conflicting rebind of an occurrence with a committed handoff. */
-        [[nodiscard]] bool PreservesHandoff(const ReplicationRoleBinding &binding) const noexcept;
+        /** @brief Advance an existing handoff only from a matching role publication. Reject conflicts and rollback. */
+        [[nodiscard]] bool ObservePublication(const ReplicationRoleBinding &binding) noexcept;
         /** @brief Makes room for a first handoff only by reclaiming retired world occurrences. */
         [[nodiscard]] bool HasHandoffCapacity(const ReplicationWorldReadLease &world, NetworkObjectId object) noexcept;
         [[nodiscard]] Result<void> ValidateTarget(const Peer &peer, const RpcDescriptor &descriptor, const ReplicationRoleBinding &role,
@@ -327,7 +331,7 @@ namespace Horo::Network {
         [[nodiscard]] Result<ReplicationWorldReadLease> ValidateLive(const Peer &peer, const Object &object,
                                                                      const RpcDescriptor &descriptor, NetworkPeerId wireRecipient,
                                                                      std::uint64_t nowTick, Runtime::RuntimePhase phase,
-                                                                     Runtime::EntityRef &entity) const;
+                                                                     Runtime::EntityRef &entity);
 
         RpcDescriptorSnapshotPtr descriptors_;
         ReplicationWorldLifecycle &world_;

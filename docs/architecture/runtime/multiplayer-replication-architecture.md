@@ -359,6 +359,12 @@ consumers of the additive Runtime API and follow the
 [RPC wire migration](networking-architecture.md#delivery-semantics-and-backpressure)
 before enabling live transfers.
 
+After a handoff, the RPC dispatcher remembers the newest matching role
+publication it observes for that occurrence. Registration, dispatch and
+retirement cannot reinstate an older revision. Retirement may read the last
+committed role after shutdown solely to retain this evidence. Pending changes
+never authorize input or advance the remembered revision.
+
 Field routing evaluates the descriptor's closed `ReplicationCondition` against one
 validated pinned recipient value in constant work. `InitialOnly` depends on the typed
 spawn/update record kind; owner-only, skip-owner and simulated-only decisions use the

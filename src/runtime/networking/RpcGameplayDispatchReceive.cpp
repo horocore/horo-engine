@@ -374,7 +374,7 @@ namespace Horo::Network {
 
     /** @copydoc RpcGameplayDispatch::RevalidateAdmission */
     Result<void> RpcGameplayDispatch::RevalidateAdmission(const Pending &command, const AdmittedInvocation &target,
-                                                          const std::uint64_t nowTick, const std::uint64_t revision) const {
+                                                          const std::uint64_t nowTick, const std::uint64_t revision) {
         if (stopped_ || revision != revocationRevision_ || command.cancellation.IsCancellationRequested() || target.live.IsRevoked())
             return Result<void>::Failure(MakeError(NetworkErrors::GameplayDispatchRejected));
         Runtime::EntityRef entity;

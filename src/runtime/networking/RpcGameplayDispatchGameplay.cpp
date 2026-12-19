@@ -114,14 +114,18 @@ namespace Horo::Network {
         return Result<void>::Failure(MakeError(NetworkErrors::ReplicationAuthorityDenied));
     }
 
-    /** @copydoc RpcGameplayDispatch::PreservesHandoff */
-    bool RpcGameplayDispatch::PreservesHandoff(const ReplicationRoleBinding &binding) const noexcept {
+    /** @copydoc RpcGameplayDispatch::ObservePublication */
+    bool RpcGameplayDispatch::ObservePublication(const ReplicationRoleBinding &binding) noexcept {
         const auto last = std::ranges::lower_bound(handoffs_, binding.object, {}, &ReplicationRoleBinding::object);
         if (last == handoffs_.end() || last->object != binding.object)
             return true;
-        return *last == binding ||
-               (last->revision < binding.revision && last->session == binding.session && last->schema == binding.schema &&
-                last->schemaVersion == binding.schemaVersion && last->role == binding.role);
+        if (last->revision >= binding.revision)
+            return *last == binding;
+        if (last->session != binding.session || last->schema != binding.schema || last->schemaVersion != binding.schemaVersion ||
+            last->role != binding.role)
+            return false;
+        *last = binding;
+        return true;
     }
 
     /** @copydoc RpcGameplayDispatch::HasHandoffCapacity */
@@ -140,7 +144,7 @@ namespace Horo::Network {
     Result<ReplicationWorldReadLease> RpcGameplayDispatch::ValidateLive(const Peer &peer, const Object &object,
                                                                         const RpcDescriptor &descriptor, const NetworkPeerId wireRecipient,
                                                                         const std::uint64_t nowTick, const Runtime::RuntimePhase phase,
-                                                                        Runtime::EntityRef &entity) const {
+                                                                        Runtime::EntityRef &entity) {
         const auto &target = object.identity;
         if (const auto admitted = peer.session->AdmitGameplay(peer.connection, peer.generation, nowTick); admitted.HasError())
             return Result<ReplicationWorldReadLease>::Failure(admitted.ErrorValue());
@@ -153,11 +157,11 @@ namespace Horo::Network {
         const auto role = object.role->Snapshot();
         if (role.HasError())
             return Result<ReplicationWorldReadLease>::Failure(role.ErrorValue());
-        if (!PreservesHandoff(role.Value()))
-            return Result<ReplicationWorldReadLease>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
         const auto mapped = ResolveRole(lease.Value(), role.Value(), target);
         if (mapped.HasError())
             return Result<ReplicationWorldReadLease>::Failure(mapped.ErrorValue());
+        if (!ObservePublication(role.Value()))
+            return Result<ReplicationWorldReadLease>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
         if (const auto allowed = ValidateTarget(peer, descriptor, role.Value(), wireRecipient); allowed.HasError())
             return Result<ReplicationWorldReadLease>::Failure(allowed.ErrorValue());
         entity = mapped.Value();
@@ -176,6 +180,30 @@ namespace Horo::Network {
         return registered->session->AdmitGameplay(peer->connection, peer->generation, nowTick);
     }
 
+    /** @copydoc RpcGameplayDispatch::AcquireHandoffWorld */
+    Result<ReplicationWorldReadLease> RpcGameplayDispatch::AcquireHandoffWorld(const ReplicationWorldWorkRequest &request,
+                                                                               const ReplicationOwnershipTransfer &transfer,
+                                                                               const std::uint64_t nowTick) {
+        using Outcome = Result<ReplicationWorldReadLease>;
+        const auto &expected = transfer.expected;
+        // PrepareOwnershipTransfer has matched the expected binding to the live role.
+        if (!ObservePublication(expected))
+            return Outcome::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
+        if (auto admitted = ValidateOwnershipPeer(transfer.previous, nowTick); admitted.HasError())
+            return Outcome::Failure(std::move(admitted).ErrorValue());
+        if (auto admitted = ValidateOwnershipPeer(transfer.successor, nowTick); admitted.HasError())
+            return Outcome::Failure(std::move(admitted).ErrorValue());
+        auto live = world_.AcquireFor(request, ReplicationWorldCapability::PublishAuthority);
+        if (live.HasError())
+            return live;
+        if (auto mapped = ResolveRole(live.Value(), expected, expected.object); mapped.HasError())
+            return Outcome::Failure(std::move(mapped).ErrorValue());
+
+        if (!HasHandoffCapacity(live.Value(), expected.object))
+            return Outcome::Failure(MakeError(NetworkErrors::RpcCapacityExceeded));
+        return live;
+    }
+
     /** @copydoc RpcGameplayDispatch::TransferOwnershipAtSafePoint */
     Result<ReplicationRoleBinding> RpcGameplayDispatch::TransferOwnershipAtSafePoint(const ReplicationWorldWorkRequest &request,
                                                                                      const ReplicationOwnershipTransfer &transfer,
@@ -189,23 +217,12 @@ namespace Horo::Network {
         const auto object = std::ranges::find(objects_, expected.object, &Object::identity);
         if (object == objects_.end())
             return Outcome::Failure(MakeError(NetworkErrors::NetworkObjectMappingUnknown));
-        if (!PreservesHandoff(expected))
-            return Outcome::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
         auto candidate = PrepareOwnershipTransfer(transfer, *object->role);
         if (candidate.HasError())
             return candidate;
-        if (auto admitted = ValidateOwnershipPeer(transfer.previous, nowTick); admitted.HasError())
-            return Outcome::Failure(std::move(admitted).ErrorValue());
-        if (auto admitted = ValidateOwnershipPeer(transfer.successor, nowTick); admitted.HasError())
-            return Outcome::Failure(std::move(admitted).ErrorValue());
-        const auto live = world_.AcquireFor(request, ReplicationWorldCapability::PublishAuthority);
+        auto live = AcquireHandoffWorld(request, transfer, nowTick);
         if (live.HasError())
-            return Outcome::Failure(live.ErrorValue());
-        if (auto mapped = ResolveRole(live.Value(), expected, object->identity); mapped.HasError())
-            return Outcome::Failure(std::move(mapped).ErrorValue());
-
-        if (!HasHandoffCapacity(live.Value(), expected.object))
-            return Outcome::Failure(MakeError(NetworkErrors::RpcCapacityExceeded));
+            return Outcome::Failure(std::move(live).ErrorValue());
         const auto &next = candidate.Value();
         // This is the last cancellation point. No user code or owner-thread work can interleave the two calls.
         if (request.cancellation.IsCancellationRequested())
@@ -276,7 +293,7 @@ namespace Horo::Network {
 
     /** @copydoc RpcGameplayDispatch::ExecuteBinding */
     Result<void> RpcGameplayDispatch::ExecuteBinding(const Pending &command, const ReplicationWorldWorkRequest &request,
-                                                     const Binding &binding, const Peer &peer, const Object &object) const {
+                                                     const Binding &binding, const Peer &peer, const Object &object) {
         const Binding pinned = binding.Pin();
         const Peer pinnedPeer = peer;
         const Object pinnedObject = object;
@@ -289,7 +306,10 @@ namespace Horo::Network {
         if (!handler || live.Value().IsRevoked() || live.Value().Cancellation().IsCancellationRequested())
             return Result<void>::Failure(MakeError(NetworkErrors::GameplayDispatchRejected));
         const auto revision = revocationRevision_;
-        if (const auto role = pinnedObject.role->Snapshot(); role.HasError() || role.Value() != command.role || entity != command.entity)
+        const auto matchesCommand = [&] {
+            return entity == command.entity && pinnedObject.role->IsCurrent(command.role);
+        };
+        if (!matchesCommand())
             return Result<void>::Failure(MakeError(NetworkErrors::RpcPermissionDenied));
         if (const auto allowed = AuthorizePolicy(pinned, pinnedPeer, pinnedObject, command.values); allowed.HasError())
             return allowed;
@@ -300,8 +320,7 @@ namespace Horo::Network {
                                                   Runtime::RuntimePhase::FixedUpdate, entity);
             revalidated.HasError())
             return Result<void>::Failure(revalidated.ErrorValue());
-        if (const auto currentRole = pinnedObject.role->Snapshot();
-            currentRole.HasError() || currentRole.Value() != command.role || entity != command.entity)
+        if (!matchesCommand())
             return Result<void>::Failure(MakeError(NetworkErrors::RpcPermissionDenied));
         const RpcGameplayContext context{pinnedPeer.identity, command.object,        entity, request.scene, request.session,
                                          command.sequence,    request.simulationTick};

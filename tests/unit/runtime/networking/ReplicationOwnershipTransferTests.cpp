@@ -209,6 +209,49 @@ namespace Horo::Network {
         CHECK(host.dispatch->TerminalTotals().Value().accepted == 0);
     }
 
+    TEST_CASE("A newer role publication cannot be rolled back to the last RPC handoff", "[unit][network][rpc][ownership]") {
+        TransferFixture fixture;
+        auto &host = fixture.host;
+        const auto transferred = fixture.Commit().Value();
+        const auto delayed = host.Message(1);
+        const InboundMessageContext previous{fixture.successor.connection, fixture.successor.generation, fixture.second, 23};
+        PublishRole(host, host.peer);
+        const auto latest = host.role->Snapshot().Value();
+        const auto obsolete = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(transferred).Value());
+
+        SECTION("revoking a route observes the final live role") {
+            host.dispatch->RevokeObject(host.object);
+        }
+        SECTION("shutdown still leaves a retirement record") {
+            REQUIRE(host.role->Shutdown().HasValue());
+            host.dispatch->RevokeObject(host.object);
+        }
+        SECTION("a staged revision never replaces the last published one") {
+            auto pending = latest;
+            pending.revision = ReplicationRoleRevision::Create(latest.revision.Value() + 1).Value();
+            pending.autonomousOwner = transferred.autonomousOwner;
+            REQUIRE(host.role->Stage({latest.revision, pending}).HasValue());
+            host.dispatch->RevokeObject(host.object);
+        }
+        SECTION("re-registering an advanced role retains its revision even after shutdown") {
+            const auto advanced = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(latest).Value());
+            *host.role = ReplicationRoleState::Create(transferred).Value();
+            host.dispatch->RevokeObject(host.object);
+            REQUIRE(host.dispatch->RegisterObject(host.object, advanced).HasValue());
+            REQUIRE(advanced->Shutdown().HasValue());
+            host.dispatch->RevokeObject(host.object);
+        }
+        SECTION("observing the new publication fences later in-place replacement") {
+            REQUIRE(host.dispatch->HandleAdmitted(host.Context(), host.Message(1)).HasValue());
+            *host.role = ReplicationRoleState::Create(transferred).Value();
+            TestSupport::RequireError(host.dispatch->HandleAdmitted(previous, delayed), NetworkErrors::ReplicationRoleTransitionStale);
+            return;
+        }
+        TestSupport::RequireError(host.dispatch->RegisterObject(host.object, obsolete), NetworkErrors::ReplicationRoleTransitionStale);
+        const auto current = std::make_shared<ReplicationRoleState>(ReplicationRoleState::Create(latest).Value());
+        REQUIRE(host.dispatch->RegisterObject(host.object, current).HasValue());
+    }
+
     TEST_CASE("Ownership evidence only reclaims retired mappings at bounded capacity", "[unit][network][rpc][ownership]") {
         TransferFixture fixture({.maximumObjects = 1});
         auto &host = fixture.host;

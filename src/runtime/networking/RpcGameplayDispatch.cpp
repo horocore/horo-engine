@@ -155,10 +155,10 @@ namespace Horo::Network {
             return entry.identity == object;
         }))
             return Result<void>::Failure(MakeError(NetworkErrors::RpcDescriptorConflict));
-        if (!PreservesHandoff(snapshot.Value()))
-            return Result<void>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
         if (objects_.size() == limits_.maximumObjects)
             return Result<void>::Failure(MakeError(NetworkErrors::RpcCapacityExceeded));
+        if (!ObservePublication(snapshot.Value()))
+            return Result<void>::Failure(MakeError(NetworkErrors::ReplicationRoleTransitionStale));
         objects_.emplace_back(object, role);
         return Result<void>::Success();
     }
@@ -171,9 +171,13 @@ namespace Horo::Network {
         terminals_.cancelled += std::erase_if(pending_, [this, object](const Pending &entry) {
             return RetireIf(entry, entry.object == object);
         });
-        std::erase_if(objects_, [object](const Object &entry) {
-            return entry.identity == object;
-        });
+        const auto route = std::ranges::find(objects_, object, &Object::identity);
+        if (route == objects_.end())
+            return;
+        const auto final = route->role->LastPublication();
+        if (final && final->object == object)
+            (void)ObservePublication(*final);
+        objects_.erase(route);
     }
 
     /** @copydoc RpcGameplayDispatch::RegisterHandler */
