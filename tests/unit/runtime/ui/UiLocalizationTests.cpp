@@ -66,6 +66,15 @@ namespace Horo::Runtime::Ui {
             REQUIRE(UiLocaleTag::Parse("en-x-private").Value().Value() == "en-x-private");
             REQUIRE(UiLocaleTag::Parse("de-419").Value().Value() == "de-419");
 
+            REQUIRE(UiLocaleTag::Parse("de-DE-U-CA-GREGORY").Value().Value() == "de-DE-u-ca-gregory");
+            REQUIRE(UiLocaleTag::Parse("en-X-AB-Test-a").Value().Value() == "en-x-ab-test-a");
+            REQUIRE_FALSE(UiLocaleTag{"de-DE-u-CA-gregory"}.IsValid());
+            for (const auto invalid : {"en-", "en-US-", "en-u", "en-x", "en-u-x-private", "en-u-ca--gregory"}) {
+                const auto parsed = UiLocaleTag::Parse(invalid);
+                REQUIRE(parsed.HasError());
+                CHECK(parsed.ErrorValue().code.Value() == UiErrors::LocaleInvalid.code.Value());
+                CHECK_FALSE(UiLocaleTag{invalid}.IsValid());
+            }
             REQUIRE(UiLocaleTag::Parse("en--US").HasError());
             REQUIRE(UiLocaleTag::Parse("e-US").HasError());
             REQUIRE(UiLocaleTag{"EN-us"}.IsValid() == false);

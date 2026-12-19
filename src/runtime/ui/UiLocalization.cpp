@@ -77,11 +77,23 @@ namespace Horo::Runtime::Ui {
 
             std::size_t segmentStart = 0;
             std::size_t segmentIndex = 0;
+            bool extension{};
+            bool privateUse{};
+            bool needsValue{};
             while (segmentStart < value.size()) {
                 const std::size_t separator = value.find('-', segmentStart);
                 const std::size_t segmentEnd = separator == std::string_view::npos ? value.size() : separator;
-                if (const auto segment = value.substr(segmentStart, segmentEnd - segmentStart);
-                    !IsNormalizedLocaleSegment(segment, segmentIndex))
+                const auto segment = value.substr(segmentStart, segmentEnd - segmentStart);
+                if (segmentIndex != 0 && segment.size() == 1 && !privateUse) {
+                    if (needsValue)
+                        return false;
+                    extension = true;
+                    privateUse = segment == "x";
+                    needsValue = true;
+                } else {
+                    needsValue = false;
+                }
+                if (extension ? segment.size() > 8 || !IsLowercaseAlphaNumeric(segment) : !IsNormalizedLocaleSegment(segment, segmentIndex))
                     return false;
 
                 ++segmentIndex;
@@ -89,7 +101,7 @@ namespace Horo::Runtime::Ui {
                     break;
                 segmentStart = separator + 1;
             }
-            return true;
+            return !needsValue;
         }
 
         [[nodiscard]] bool AppendNormalizedLocaleSegment(const std::string_view segment, const std::size_t segmentIndex,
@@ -126,21 +138,28 @@ namespace Horo::Runtime::Ui {
         }
 
         [[nodiscard]] std::optional<std::string> NormalizeLocale(const std::string_view tag) {
-            if (tag.empty() || tag.size() > MaximumUiLocaleTagBytes)
+            if (tag.empty() || tag.size() > MaximumUiLocaleTagBytes || tag.back() == '-')
                 return std::nullopt;
 
             std::string normalized;
             normalized.reserve(tag.size());
             std::size_t segmentStart = 0;
             std::size_t segmentIndex = 0;
+            bool extension{};
             while (segmentStart < tag.size()) {
                 const std::size_t separator = tag.find('-', segmentStart);
                 const std::size_t segmentEnd = separator == std::string_view::npos ? tag.size() : separator;
                 const std::string_view segment = tag.substr(segmentStart, segmentEnd - segmentStart);
                 if (segmentIndex != 0 && normalized.size() != 0)
                     normalized.push_back('-');
-                if (!AppendNormalizedLocaleSegment(segment, segmentIndex, normalized))
+                // After a singleton, even two- and four-letter subtags are extension data.
+                extension |= segmentIndex != 0 && segment.size() == 1;
+                if (extension) {
+                    for (const char character : segment)
+                        normalized.push_back(ToLowerAscii(character));
+                } else if (!AppendNormalizedLocaleSegment(segment, segmentIndex, normalized)) {
                     return std::nullopt;
+                }
 
                 ++segmentIndex;
                 if (separator == std::string_view::npos)
