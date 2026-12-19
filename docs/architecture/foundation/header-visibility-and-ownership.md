@@ -1961,3 +1961,7 @@ replication capture tests. Neither owner depends back on the bridge.
 `HoroEngine::NetworkRuntime` owns `Horo/Network/NetworkPlayerHandoff.h`.
 Its standalone header consumer checks the opt-in handoff without introducing
 a dependency on a scene loader or a platform service.
+
+`HoroEngine::NetworkApi` owns `Horo/Network/NetworkServiceDiscovery.h`.
+Its standalone consumer and the network-only build exercise the value
+contract without linking any platform SDK or discovery provider.

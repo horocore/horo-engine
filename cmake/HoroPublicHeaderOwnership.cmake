@@ -654,6 +654,7 @@ horo_configure_target_header_boundary(HoroNetworkApi PUBLIC_HEADERS
     Horo/Network/NetworkLifecycle.h
     Horo/Network/NetworkObjectIdentity.h
     Horo/Network/NetworkSchemaManifest.h
+    Horo/Network/NetworkServiceDiscovery.h
     Horo/Network/NetworkTargetCapabilities.h
     Horo/Network/NetworkTransport.h
     Horo/Network/PacketBuffer.h
