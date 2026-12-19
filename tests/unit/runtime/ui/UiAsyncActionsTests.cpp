@@ -112,6 +112,25 @@ namespace Horo::Runtime::Ui {
             ExpectError(handler.producer->Complete(), UiErrors::AsyncActionAlreadyTerminal);
         }
 
+        TEST_CASE("Async failure text budget includes the complete cause chain and permits retry",
+                  "[runtime_ui][async_actions][diagnostics]") {
+            auto store = Store(1);
+            auto producer = std::move(store.Start(Request())).Value();
+            const auto key = producer.Key();
+            auto failure = WrapError(UiErrors::ActionHandlerFailed, MakeError(UiErrors::PayloadInvalid));
+            const auto &cause = *failure.cause.Get();
+            const auto fixedBytes = failure.code.Value().size() + failure.domain.Value().size() + cause.code.Value().size() +
+                                    cause.domain.Value().size() + cause.message.size();
+            REQUIRE(fixedBytes < 4096);
+            failure.message.assign(4096 - fixedBytes + 1, 'x');
+            ExpectError(producer.Fail(std::make_shared<const Error>(failure)), UiErrors::AsyncActionFailureInvalid);
+            REQUIRE(store.Snapshot(key).Value().Busy());
+            failure.message.pop_back();
+            const auto exact = std::make_shared<const Error>(std::move(failure));
+            REQUIRE(producer.Fail(exact).HasValue());
+            CHECK(store.Snapshot(key).Value().error == exact);
+        }
+
         TEST_CASE("Async cancellation is terminal once and pinned tokens prevent slot reuse", "[runtime_ui][async_actions]") {
             auto store = Store(1);
             auto producer = std::move(store.Start(Request())).Value();
