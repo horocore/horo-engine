@@ -112,7 +112,7 @@ namespace Horo::Audio {
         if (record.samples == 0 || !std::isfinite(record.seconds) || record.seconds < 0.0)
             return Invalid();
         if (const auto value = static_cast<std::size_t>(record.kind); value < AudioMetricTimingCount)
-            return ObserveTiming(static_cast<AudioMetricTiming>(value), record.seconds);
+            return RecordTiming(static_cast<AudioMetricTiming>(value), record.seconds, record.samples);
         using enum AudioExtractionKind;
         AudioMetricCounter counter;
         switch (record.kind) {
@@ -270,11 +270,18 @@ namespace Horo::Audio {
     bool AudioMetrics::ObserveTiming(const AudioMetricTiming kind, const double seconds) noexcept {
         if (!IsCollecting())
             return false;
-        if (!Known(kind) || !std::isfinite(seconds) || seconds < 0.0 ||
-            current_.timingSequence[Index(kind)] == std::numeric_limits<std::uint64_t>::max())
+        if (!Known(kind) || !std::isfinite(seconds) || seconds < 0.0)
+            return Invalid();
+        return RecordTiming(kind, seconds, 1);
+    }
+
+    /** @copydoc AudioMetrics::RecordTiming */
+    bool AudioMetrics::RecordTiming(const AudioMetricTiming kind, const double seconds, const std::uint32_t samples) noexcept {
+        auto &sequence = current_.timingSequence[Index(kind)];
+        if (samples > std::numeric_limits<std::uint64_t>::max() - sequence)
             return Invalid();
         current_.timings[Index(kind)] = seconds;
-        ++current_.timingSequence[Index(kind)];
+        sequence += samples;
         publications_[writer_].timings[Index(kind)] = true;
         return true;
     }

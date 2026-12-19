@@ -205,6 +205,8 @@ namespace Horo::Audio {
         [[nodiscard]] bool Close() noexcept;
 
     private:
+        /** @brief Commit a validated duration and the number of source observations it represents. */
+        [[nodiscard]] bool RecordTiming(AudioMetricTiming kind, double seconds, std::uint32_t samples) noexcept;
         [[nodiscard]] bool Invalid() noexcept;
         static void AddSaturating(std::uint64_t &target, std::uint64_t delta, bool &saturated) noexcept;
         [[nodiscard]] std::optional<std::uint64_t> FailureDeltaForSource(const AudioMetricMemorySource &source) const noexcept;

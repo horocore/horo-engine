@@ -68,6 +68,16 @@ namespace Horo::Audio {
         REQUIRE(consumed.sampleFrame == 13);
         REQUIRE(consumed.seconds == 0.004);
         REQUIRE(consumed.samples == 3);
+
+        AudioMetrics metrics{1, true};
+        REQUIRE(metrics.ObserveExtractedRecord(consumed));
+        REQUIRE(metrics.ObserveTiming(AudioMetricTiming::CallbackDuration, 0.001));
+        REQUIRE(metrics.Publish());
+        const auto snapshot = metrics.Snapshot();
+        constexpr auto duration = static_cast<std::size_t>(AudioMetricTiming::CallbackDuration);
+        CHECK(snapshot.timingSequence[duration] == 4);
+        CHECK(snapshot.timings[duration] == 0.001);
+
         REQUIRE_FALSE(queue.TryConsume(consumed));
         REQUIRE_FALSE(queue.IsDrained());
         queue.Close();
