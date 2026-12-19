@@ -126,11 +126,11 @@ group. Windows ABI, MCP, save, input and foundation checks share one headless
 Debug build. Test groups are owned by CMake, and CTest retains case names in
 JUnit artifacts. Hosted timings remain the performance acceptance evidence.
 
-`cancel-closed-pr.yml` runs on `pull_request_target: closed`. Its trusted base
-workflow owns the inline script; no repository source is checked out, and only
-`actions: write` is granted. It requests cancellation of active `pull_request` runs linked
-to that PR, with exact repository/branch/SHA matching as a fallback for missing
-API links. Completed runs and main push runs are preserved. It handles both merge
-and manual closure, even after branch deletion.
+`cancel-closed-pr.yml` runs on `pull_request: closed` for same-repository PRs.
+Only the cleanup job receives `actions: write`. It uses the event payload and
+the GitHub API without checking out source or downloading artifacts. Fork PRs
+skip cleanup because their tokens cannot cancel runs. The job excludes itself,
+completed runs, runs created after closure and all push events. It matches the
+PR number when available, otherwise the exact repository, branch and head SHA.
 The helper becomes active after landing on the base branch and may itself queue
 while runner capacity is exhausted; it does not instantly release slots at merge.

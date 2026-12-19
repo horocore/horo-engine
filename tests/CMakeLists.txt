@@ -12,6 +12,7 @@ if(HORO_ISOLATED_BUILD_MODULE)
     return()
 endif()
 
+include(cmake/HoroVfxGpuQualification.cmake)
 include(cmake/HoroHostProtocolTests.cmake)
 include(cmake/HoroEditorWorkspaceTests.cmake)
 if(HORO_BUILD_EDITOR_GUI)
@@ -6720,6 +6721,7 @@ if (HORO_BUILD_RENDER_VULKAN)
         set_tests_properties(HoroVulkanCommandExecutionSmoke PROPERTIES
                 LABELS "gpu;vulkan;renderer;qualification" TIMEOUT 45 RUN_SERIAL TRUE SKIP_RETURN_CODE 4
                 FAIL_REGULAR_EXPRESSION "Validation Error;VUID-")
+        horo_add_vfx_gpu_qualification(Vulkan HoroVulkanCommandExecutionSmoke)
         add_test(NAME HoroVulkanVfxGpuParity COMMAND HoroVulkanCommandExecutionSmoke "[vfx-parity]")
         set_tests_properties(HoroVulkanVfxGpuParity PROPERTIES
                 LABELS "gpu;vulkan;renderer;vfx;qualification" TIMEOUT 90 RUN_SERIAL TRUE SKIP_RETURN_CODE 4
@@ -7321,6 +7323,7 @@ if(TARGET HoroMetalGraphExecutionSmoke)
         HoroRenderFrontendResourceAccessInternal HoroEngine::VfxApi HoroVfxGpuCookInternal)
     target_include_directories(HoroMetalGraphExecutionSmoke PRIVATE "${PROJECT_SOURCE_DIR}/tests")
     if(HORO_ENABLE_GPU_SMOKE_TESTS)
+        horo_add_vfx_gpu_qualification(Metal HoroMetalGraphExecutionSmoke)
         add_test(NAME HoroMetalVfxGpuBudget COMMAND HoroMetalGraphExecutionSmoke "[vfx-budget]")
         set_tests_properties(HoroMetalVfxGpuBudget PROPERTIES
             LABELS "gpu;metal;renderer;vfx;qualification;performance" RUN_SERIAL TRUE TIMEOUT 120 SKIP_RETURN_CODE 4)
