@@ -1409,6 +1409,16 @@ namespace Horo::Runtime::Ui {
                 grid.columns[0].maximum = UiLength::Percent(dip / 8);
                 grid.rows[1].maximum = UiLength::Dip(8 * dip);
             }
+            SECTION("percentage tracks share the deficit when no auto or fractional track participates") {
+                auto track = UiGridTrack::Percent(dip / 8);
+                SECTION("both tracks can grow to meet the target") {}
+                SECTION("each track respects its declared upper bound") {
+                    track.maximum = UiLength::Dip(10 * dip);
+                    expected = 20 * dip;
+                }
+                grid.columns[0] = grid.columns[1] = track;
+                grid.rows[0] = grid.rows[1] = track;
+            }
             SECTION("a sibling lane leaves only partial room for recovery") {
                 grid.columnCount = grid.rowCount = 3;
                 grid.columns[0].maximum = grid.rows[1].maximum = UiLength::Dip(8 * dip);
