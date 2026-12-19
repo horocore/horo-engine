@@ -125,6 +125,64 @@ namespace Horo::Network {
         REQUIRE(Baseline().routes.size() == 3);
     }
 
+    TEST_CASE_METHOD(StreamingFixture, "Streaming rejects inconsistent peer proofs before publishing any route", "[network][streaming]") {
+        Intent(1, -1);
+        Intent(2, 0);
+        Ready(1, -1);
+        Ready(2, 0);
+        auto view = View();
+        REQUIRE(view.cells.size() == 2);
+        std::array cells{view.cells[0], view.cells[1]};
+        view.cells = cells;
+        auto &row = cells.back();
+        auto expectedStatus = InterestStatus::Invalid;
+        SECTION("another peer mount epoch") {
+            row.localFence->epoch = Id<PartitionEpoch>(22);
+            expectedStatus = InterestStatus::Stale;
+        }
+        SECTION("another cell's proof") {
+            row.localFence = cells.front().localFence;
+            expectedStatus = InterestStatus::Stale;
+        }
+        SECTION("a failed response still carries a proof") {
+            row.readiness = NetworkStreamingClientReadiness::Failed;
+        }
+        SECTION("active intent with only resident proof") {
+            row.localState = StreamingCellState::Resident;
+        }
+        SECTION("unsupported readiness") {
+            row.readiness = static_cast<NetworkStreamingClientReadiness>(255);
+            row.localState.reset();
+            row.localFence.reset();
+        }
+        SECTION("ready without a fence") {
+            row.localFence.reset();
+        }
+        const auto result = FilterStreamingInterest(Baseline(), pin, view, settings, scratch);
+        CHECK(result.status == expectedStatus);
+        CHECK(result.routes.empty());
+    }
+
+    TEST_CASE_METHOD(StreamingFixture, "Valid peer responses without active proof suppress only dependent routes", "[network][streaming]") {
+        Intent(1, -1);
+        Ready(1, -1);
+        Intent(2, 0);
+        for (const auto readiness : {NetworkStreamingClientReadiness::Unavailable, NetworkStreamingClientReadiness::Failed}) {
+            REQUIRE(projection.ApplyClientReadiness(client, {peer, expected[1], partition, Fence(0).cell, readiness, {}, {}}).HasValue());
+            const auto result = Filter();
+            REQUIRE(result.status == InterestStatus::Complete);
+            REQUIRE(result.routes.size() == 1);
+            CHECK(result.routes.front().authority.object == locations[0].object);
+        }
+        Intent(3, 0, NetworkStreamingServerIntent::RequireLoaded);
+        const StreamingFence loaded{partition, client.epoch, Fence(0).cell, Id<StreamingGeneration>(7)};
+        REQUIRE(projection
+                    .ApplyClientReadiness(client, {peer, expected[1], partition, loaded.cell, NetworkStreamingClientReadiness::Ready,
+                                                   loaded, StreamingCellState::Resident})
+                    .HasValue());
+        REQUIRE(Filter().routes.size() == 1);
+    }
+
     TEST_CASE_METHOD(StreamingFixture, "A fresh mapping pin cannot revive a streaming view from an earlier same-tick publication",
                      "[network][streaming]") {
         Intent(1, 0);

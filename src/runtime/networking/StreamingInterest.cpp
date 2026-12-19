@@ -41,8 +41,30 @@ namespace Horo::Network {
             return InterestStatus::Complete;
         }
 
+        /** @brief All active or resident proofs must belong to one peer mount, independent of the server epoch. */
+        InterestStatus ValidateProof(const NetworkStreamingAuthorityRecord &row, PartitionEpoch &peerEpoch) {
+            using enum NetworkStreamingServerIntent;
+            if (row.readiness != NetworkStreamingClientReadiness::Ready) {
+                if (row.readiness > NetworkStreamingClientReadiness::Failed || row.localFence || row.localState)
+                    return InterestStatus::Invalid;
+                return InterestStatus::Complete;
+            }
+            if (!row.localFence || !row.localFence->IsValid() || row.command.intent == Release)
+                return InterestStatus::Invalid;
+            const auto &fence = *row.localFence;
+            if (fence.partition != row.command.partition || fence.cell != row.command.cell ||
+                (peerEpoch.IsValid() && fence.epoch != peerEpoch))
+                return InterestStatus::Stale;
+            const bool resident = row.command.intent == RequireLoaded && row.localState == StreamingCellState::Resident;
+            if (!resident && row.localState != StreamingCellState::Active)
+                return InterestStatus::Invalid;
+            peerEpoch = fence.epoch;
+            return InterestStatus::Complete;
+        }
+
         /** @brief Rejects ambiguous lookup keys or a snapshot borrowed from a different peer. */
         InterestStatus ValidateCells(const StreamingInterestView &view, const std::stop_token &cancel) {
+            PartitionEpoch peerEpoch{};
             const StreamingCellId *previous{};
             for (const auto &row : view.cells) {
                 if (cancel.stop_requested())
@@ -52,6 +74,8 @@ namespace Horo::Network {
                     return InterestStatus::Invalid;
                 if (command.session != view.peer || command.partition != view.authority.partition)
                     return InterestStatus::Stale;
+                if (const auto proof = ValidateProof(row, peerEpoch); proof != InterestStatus::Complete)
+                    return proof;
                 previous = &command.cell;
             }
             return InterestStatus::Complete;
@@ -65,9 +89,7 @@ namespace Horo::Network {
             });
             return row != view.cells.end() && row->command.cell == cell && row->command.sequence == expected &&
                    row->command.intent == NetworkStreamingServerIntent::RequireActive &&
-                   row->readiness == NetworkStreamingClientReadiness::Ready && row->localState == StreamingCellState::Active &&
-                   row->localFence && row->localFence->IsValid() && row->localFence->partition == view.authority.partition &&
-                   row->localFence->cell == cell;
+                   row->readiness == NetworkStreamingClientReadiness::Ready;
         }
 
         /** @brief Matches the policy route to its current authority occurrence and declared schema. */
