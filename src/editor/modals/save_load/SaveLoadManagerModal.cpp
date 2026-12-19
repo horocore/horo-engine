@@ -243,13 +243,22 @@ namespace Horo::Editor {
             Ui::Hint(Text("empty").c_str(), context_.theme.fonts);
             return;
         }
-        for (std::size_t index = 0; index < page_.rows.size(); ++index) {
-            const auto &row = page_.rows[index];
-            ImGui::PushID(static_cast<int>(index));
-            if (const auto &label = row.displayName.empty() ? Text("unnamed") : row.displayName;
-                ImGui::Selectable(label.c_str(), selected_ && *selected_ == row.slot))
+        for (const auto &row : page_.rows) {
+            // Display names are literal metadata. ImGui would treat embedded ## and ### as label syntax.
+            const auto &label = row.displayName.empty() ? Text("unnamed") : row.displayName;
+            const auto start = ImGui::GetCursorScreenPos();
+            const auto width = std::max(1.0F, ImGui::GetContentRegionAvail().x);
+            const auto height = ImGui::CalcTextSize(label.data(), label.data() + label.size(), false, width).y;
+            ImGui::PushID(static_cast<int>(Runtime::PersistentSaveIdentityHash<Runtime::SaveGameSlotIdentityTag>{}(row.slot)));
+            ImGui::PushID(static_cast<int>(Runtime::PersistentSaveIdentityHash<Runtime::SlotGenerationIdentityTag>{}(row.generation)));
+            if (ImGui::Selectable("##slot", selected_ && *selected_ == row.slot, ImGuiSelectableFlags_None, {0, height}))
                 selected_ = row.slot;
             ImGui::PopID();
+            ImGui::PopID();
+            ImGui::SetCursorScreenPos(start);
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextUnformatted(label.data(), label.data() + label.size());
+            ImGui::PopTextWrapPos();
         }
     }
 
