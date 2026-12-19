@@ -530,10 +530,13 @@ namespace Horo::Editor {
         }
         if (!state.pending && state.source.SharesStateWith(snapshot))
             return;
-        if (state.source.Revision() && state.source.Identity().instance != snapshot.Identity().instance)
+        if (state.source.Revision() && state.source.Identity().instance != snapshot.Identity().instance) {
+            // Different documents can publish the same revision number.
+            state.restoredRevision = 0;
             ClearReview();
-        else
+        } else {
             state.InvalidateReview();
+        }
         const auto text = snapshot.Text().substr(snapshot.Metadata().utf8Bom ? 3 : 0);
         const auto display = DisplayText(text);
         const auto previous = state.PreviousView(snapshot);

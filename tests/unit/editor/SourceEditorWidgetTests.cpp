@@ -317,6 +317,31 @@ TEST_CASE("Collapsed midline Tab inserts at the caret to the next indentation st
     CHECK(plan.after.caret == 4);
 }
 
+TEST_CASE("Source history restoration is consumed once per document at equal revisions", "[editor][source][widget]") {
+    WidgetFixture fixture;
+    auto &widget = fixture.first;
+    const auto first = fixture.Open("first.cpp", "alpha\n");
+    std::string text;
+    for (unsigned line = 0; line < 100; ++line)
+        text += "line\n";
+    const auto second = fixture.Open("second.cpp", text);
+    REQUIRE(first.Revision() == second.Revision());
+    const SourceEditingPublication previous{first, SourceEditingView{1, 3, 0, widget.Identity()}, {}};
+    const SourceEditingPublication current{second, SourceEditingView{205, 208, 40, widget.Identity()}, {}};
+
+    widget.Publish(first);
+    REQUIRE(widget.Restore(previous));
+    widget.Publish(second);
+    static_cast<void>(fixture.Frame(widget));
+    CHECK_FALSE(widget.Restore(previous));
+    REQUIRE(widget.Restore(current));
+    static_cast<void>(fixture.Frame(widget));
+    CHECK(widget.Selection() == SourceWidgetSelection{205, 208});
+    CHECK(widget.View().scrollLines == Catch::Approx(40));
+    widget.Publish(second);
+    CHECK_FALSE(widget.Restore(current));
+}
+
 TEST_CASE("Actual source viewport captures keyboard scrolling and restores more than one thousand lines", "[editor][source][widget]") {
     WidgetFixture fixture;
     std::string text;
