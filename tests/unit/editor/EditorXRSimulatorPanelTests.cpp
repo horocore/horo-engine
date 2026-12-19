@@ -53,6 +53,7 @@ namespace {
         Tests::EditorGuiContextFixture gui{{640, 760}};
         XRSimulatorPanelView view{textScope};
         bool hasSelection{};
+        EditorPlayViewSource source{EditorPlayViewSource::AuthoredCamera};
 
         SimulatorPanelFixture() {
             REQUIRE(
@@ -65,7 +66,7 @@ namespace {
             ImGui::Begin("XR Simulator Panel", nullptr, ImGuiWindowFlags_NoSavedSettings);
             if (drawnText)
                 ImGui::LogToBuffer();
-            const auto action = view.Draw(playState, gui.context, hasSelection);
+            const auto action = view.Draw(playState, gui.context, hasSelection, source);
             if (drawnText) {
                 *drawnText = ImGui::GetCurrentContext()->LogBuffer.c_str();
                 ImGui::LogFinish();
@@ -83,6 +84,34 @@ namespace {
         }
     };
 }  // namespace
+
+TEST_CASE("XR sidebar routes setup and headset Play only through the selected workspace host", "[editor][xr][render]") {
+    SimulatorPanelFixture fixture;
+    using enum XRSimulatorPlayAction;
+    REQUIRE(fixture.Draw(EditorPlayState::Idle) == None);
+    fixture.Activate("headset_setup");
+    CHECK(fixture.Draw(EditorPlayState::Idle) == Setup);
+    fixture.Activate("headset_play");
+    CHECK(fixture.Draw(EditorPlayState::Idle) == None);
+    fixture.source = EditorPlayViewSource::SelectedXr;
+    fixture.Activate("headset_play");
+    CHECK(fixture.Draw(EditorPlayState::Idle) == Start);
+    fixture.Activate("headset_setup");
+    CHECK(fixture.Draw(EditorPlayState::Playing) == None);
+    fixture.Activate("pause");
+    CHECK(fixture.Draw(EditorPlayState::Playing) == Pause);
+    fixture.Activate("run");
+    CHECK(fixture.Draw(EditorPlayState::Paused) == Resume);
+    fixture.Activate("headset_stop");
+    CHECK(fixture.Draw(EditorPlayState::Paused) == Stop);
+    fixture.Activate("headset_play");
+    CHECK(fixture.Draw(EditorPlayState::Stopping) == None);
+    const auto port = std::make_shared<RecordingSimulator>();
+    XRSimulatorModel model{port};
+    fixture.view.Attach(&model, {});
+    fixture.Activate("headset_play");
+    CHECK(fixture.Draw(EditorPlayState::Idle) == None);
+}
 
 TEST_CASE("Desktop XR activation needs a selection and stopped Play", "[editor][xr][simulator][render]") {
     SimulatorPanelFixture fixture;

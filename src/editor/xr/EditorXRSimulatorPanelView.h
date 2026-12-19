@@ -21,6 +21,8 @@ namespace Horo::Editor {
     /** @brief One optional action routed to the canonical workspace Play owner. */
     enum class XRSimulatorPlayAction : std::uint8_t {
         None,
+        Setup,
+        Stop,
         Bind,
         Release,
         Start,
@@ -50,14 +52,18 @@ namespace Horo::Editor {
          */
         static void DrawIcon(ImDrawList *drawList, const ImVec2 &position, const ImVec2 &size, unsigned int color);
 
-        /** @brief Presents synthetic controls and emits a Play request, if selected.
+        /** @brief Presents the workspace's selected XR controls without opening a native session during drawing.
          * @param playState Current workspace Play projection. @param context Borrowed GUI services for this frame.
          * @param hasSelection Whether the workspace has a candidate tracking root.
+         * @param source Current Play selection. This does not imply a connected headset.
          * @return Play action to route after this draw.
          */
-        [[nodiscard]] XRSimulatorPlayAction Draw(EditorPlayState playState, const EditorGuiContext &context, bool hasSelection = false);
+        [[nodiscard]] XRSimulatorPlayAction Draw(EditorPlayState playState, const EditorGuiContext &context, bool hasSelection = false,
+                                                 EditorPlayViewSource source = EditorPlayViewSource::AuthoredCamera);
 
     private:
+        /** @brief Offers only actions valid for the selected native host's current Play state. */
+        XRSimulatorPlayAction DrawHeadsetPlay(EditorPlayState state, const EditorGuiContext &context) const;
         /** @brief Drops any retained operation feedback. */
         void ClearStatus();
         /** @brief Preserves a failure even when its optional detail is empty. */
