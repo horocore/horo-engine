@@ -181,6 +181,47 @@ namespace Horo::Audio {
             REQUIRE(first.Value().target.pitch == 1.0);
         }
 
+        TEST_CASE("Spatial overlays respect the selected listener policy before resolving an exact identity", "[audio][spatial][debug]") {
+            OverlayScene scene;
+            const auto plan = Plan();
+            const auto prior = ExtractSpatialVoiceDebug(scene.frame, scene.request, plan);
+            REQUIRE(prior.HasValue());
+            auto &frame = scene.frame;
+            ++frame.sequence;
+            frame.listenerCount = 2;
+            auto &first = frame.listeners[0];
+            auto &second = frame.listeners[1];
+            second = first;
+            ++second.identity.slot;
+            first.weight = 0.5F;
+            second.weight = 0.5F;
+            scene.request.listener = second.identity;
+
+            const auto extract = [&] {
+                return ExtractSpatialVoiceDebug(frame, scene.request, plan, &prior.Value());
+            };
+            CHECK(extract().HasError());
+            frame.policy = static_cast<AudioListenerPolicy>(255);
+            CHECK(extract().HasError());
+            frame.policy = AudioListenerPolicy::WeightedAll;
+            REQUIRE(extract().HasValue());
+            std::swap(first, second);
+            CHECK(extract().HasError());
+            std::swap(first, second);
+            frame.policy = AudioListenerPolicy::PerView;
+            CHECK(extract().HasError());
+            first.view = 2;
+            second.view = 1;
+            CHECK(extract().HasError());
+            second.view = MaximumSpatialAudioViews + 1;
+            CHECK(extract().HasError());
+            second.view = MaximumSpatialAudioViews;
+            const auto split = extract();
+            REQUIRE(split.HasValue());
+            CHECK(split.Value().continuity == SpatialVoiceContinuity::Rebound);
+            CHECK(prior.Value().request.listener == first.identity);
+        }
+
         TEST_CASE("Debug extraction rejects malformed frame prefixes and incompatible selections", "[audio][spatial][debug]") {
             OverlayScene scene;
             const auto plan = Plan();
@@ -194,6 +235,7 @@ namespace Horo::Audio {
                 scene.frame.listenerCount = scene.frame.listeners.size() + 1;
             }
             SECTION("Duplicate listener identity") {
+                scene.frame.policy = AudioListenerPolicy::WeightedAll;
                 scene.frame.listeners[1] = scene.frame.listeners[0];
                 scene.frame.listenerCount = 2;
             }
