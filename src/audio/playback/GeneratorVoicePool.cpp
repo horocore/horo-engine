@@ -206,6 +206,19 @@ namespace Horo::Audio {
             }
         }
 
+        /** @brief Match an exact scheduled boundary to this pool and its running sample clock. */
+        bool MatchesBoundary(const AudioCommandScope &scope, const AudioSampleClock &clock,
+                             const AudioCommandTarget &target) const noexcept {
+            if (scope.owner != limits.owner || !scope.scene.IsValid() || scope.scene.owner != scope.owner || !scope.epoch)
+                return false;
+            if (clock.owner != scope.owner || clock.epoch != scope.epoch || !clock.observedAt.clockDomain ||
+                clock.state != AudioSampleClockState::Running || clock.sampleRate != format.sampleRate)
+                return false;
+            return target.kind == AudioCommandTargetKind::ExactSampleFrame && target.sampleFrame == clock.sampleFrame &&
+                   target.clockGeneration && target.clockGeneration == clock.generation && target.discontinuityRevision &&
+                   target.discontinuityRevision == clock.discontinuityRevision;
+        }
+
         Slot *Find(const AudioVoiceHandle voice, const bool live = true) noexcept {
             const auto index = voice.slot - limits.firstSlot;
             if (!voice.IsValid() || voice.owner != limits.owner || index >= slots.size())
@@ -374,12 +387,7 @@ namespace Horo::Audio {
             return completion;
         const auto &request = first->request;
         completion.request = request;
-        const auto &target = batch.target;
-        if (!state_ || scope.owner != state_->limits.owner || target.kind != AudioCommandTargetKind::ExactSampleFrame ||
-            !target.clockGeneration || !target.discontinuityRevision || target.sampleFrame != clock.sampleFrame ||
-            target.clockGeneration != clock.generation || target.discontinuityRevision != clock.discontinuityRevision ||
-            clock.state != AudioSampleClockState::Running || clock.owner != scope.owner || !scope.epoch || clock.epoch != scope.epoch ||
-            clock.sampleRate != state_->format.sampleRate || !scope.scene.IsValid() || scope.scene.owner != scope.owner)
+        if (!state_ || !state_->MatchesBoundary(scope, clock, batch.target))
             return completion;
         auto *slot = state_->Find(request.voice);
         if (!slot || request.asset != state_->plan.Asset().Asset() || request.revision != state_->plan.Revision() ||
