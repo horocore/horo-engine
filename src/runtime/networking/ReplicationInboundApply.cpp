@@ -1,5 +1,6 @@
 #include "Horo/Network/ReplicationInboundApply.h"
 
+#include "Horo/Network/NetworkTrace.h"
 #include "ReplicationStateCodecInternal.h"
 
 #include <algorithm>
@@ -8,6 +9,14 @@
 
 namespace Horo::Network {
     namespace {
+        /** @brief Match authenticated connection identity and the admitted message before opening a world lease. */
+        bool MatchesRoute(const ReplicationInboundAuthority &authority, const InboundMessageContext &context,
+                          const MessageEnvelope &message) {
+            return context.session == authority.session && context.connection == authority.connection &&
+                   context.generation == authority.generation && message.protocol == authority.protocol &&
+                   message.message == authority.message;
+        }
+
         /** @brief The stream route and the apply route may differ, but their grants must match. */
         bool SameWorldGrant(const ReplicationInboundAuthority &expected, const ReplicationInboundAuthority &source) {
             return expected.session == source.session && expected.connection == source.connection &&
@@ -108,6 +117,23 @@ namespace Horo::Network {
         } catch (const std::bad_alloc &) {
             return Fail<std::shared_ptr<ReplicationInboundApply>>(ReplicationStateErrors::Capacity);
         }
+    }
+
+    /** @copydoc ReplicationInboundApply::SetTrace */
+    Result<void> ReplicationInboundApply::SetTrace(std::weak_ptr<NetworkTrace> trace) {
+        if (auto owner = CheckOwner(); owner.HasError())
+            return owner;
+        if (busy_)
+            return Fail<void>(ReplicationStateErrors::Invalid);
+        trace_ = std::move(trace);
+        return Result<void>::Success();
+    }
+
+    /** @copydoc ReplicationInboundApply::BeginTrace */
+    NetworkTraceContext ReplicationInboundApply::BeginTrace(std::uint64_t tick, const CancellationToken &cancellation) const noexcept {
+        if (const auto trace = trace_.lock())
+            return trace->Begin(authority_.connection, tick, cancellation);
+        return {};
     }
 
     /** @copydoc ReplicationInboundApply::HasPendingUpdates */
@@ -222,8 +248,7 @@ namespace Horo::Network {
 
     /** @copydoc ReplicationInboundApply::HandleAdmitted */
     Result<void> ReplicationInboundApply::HandleAdmitted(const InboundMessageContext &context, const MessageEnvelope &message) {
-        if (context.session != authority_.session || context.connection != authority_.connection ||
-            context.generation != authority_.generation || message.protocol != authority_.protocol || message.message != authority_.message)
+        if (!MatchesRoute(authority_, context, message))
             return Fail<void>(ReplicationStateErrors::Stale);
         auto lease = Admit(Runtime::RuntimePhase::NetworkPoll, context.ownerTick, context.cancellation);
         if (lease.HasError())
@@ -239,7 +264,9 @@ namespace Horo::Network {
             auto index = ResolveRecord(wire, lease.Value());
             if (index.HasError())
                 return Result<void>::Failure(index.ErrorValue());
-            return DecodeAndStage(index.Value(), Runtime::RuntimePhase::NetworkPoll, context.ownerTick, context.cancellation, wire);
+            return NetworkTraceScope::Measure(BeginTrace(context.ownerTick, context.cancellation), NetworkTraceStage::Decode, [&] {
+                return DecodeAndStage(index.Value(), Runtime::RuntimePhase::NetworkPoll, context.ownerTick, context.cancellation, wire);
+            });
         } catch (const std::bad_alloc &) {
             return Fail<void>(ReplicationStateErrors::Capacity);
         }
@@ -459,7 +486,13 @@ namespace Horo::Network {
             return Fail<ReplicationApplyReport>(ReplicationStateErrors::Closed);
         [[maybe_unused]] const auto self = shared_from_this();
         const BusyGuard guard{busy_};
-        auto attempt = InvokeApplyPending(*owner, lease.Value(), request, now);
+        return NetworkTraceScope::Measure(BeginTrace(request.simulationTick, request.cancellation), NetworkTraceStage::Apply, [&] {
+            return CompleteApply(InvokeApplyPending(*owner, lease.Value(), request, now));
+        });
+    }
+
+    /** @copydoc ReplicationInboundApply::CompleteApply */
+    Result<ReplicationApplyReport> ReplicationInboundApply::CompleteApply(ApplyAttempt attempt) {
         if (attempt.fault == ApplyAttempt::Fault::Capacity) {
             DiscardPending();
             return Fail<ReplicationApplyReport>(ReplicationStateErrors::Capacity);

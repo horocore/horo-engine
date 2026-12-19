@@ -1,3 +1,4 @@
+#include "Horo/Network/NetworkTrace.h"
 #include "Horo/Runtime/RuntimeLifecycle.h"
 #include "ReplicationInboundApplyTestSupport.h"
 
@@ -124,6 +125,54 @@ namespace Horo::Network {
         REQUIRE(fixture.Value(1) == 4);
         REQUIRE(fixture.Stage(first).HasValue());
         REQUIRE(fixture.Apply().Value().applied == 0);
+    }
+
+    TEST_CASE("Replica timing separates admitted network ticks from the atomic scene application", "[network][apply][trace]") {
+        ApplyFixture fixture;
+        auto trace = std::make_shared<NetworkTrace>();
+        REQUIRE(fixture.inbound->SetTrace(trace).HasValue());
+        fixture.Capture(1, 3.0, 1e100);
+        auto wrong = fixture.peer.Context();
+        wrong.connection = {};
+        CHECK(fixture.inbound->HandleAdmitted(wrong, fixture.Message(0)).HasError());
+        REQUIRE(fixture.Stage(fixture.Message(0)).HasValue());
+        REQUIRE(fixture.Stage(fixture.Message(1)).HasValue());
+        CHECK(fixture.Apply().HasError());
+        CHECK(fixture.Value(0) == 0);
+        std::array<NetworkTraceRecord, 6> records{};
+        const auto first = trace->Drain(records);
+        REQUIRE(first.copied == 3);
+        CHECK(first.dropped == 0);
+        for (std::size_t i = 0; i < first.copied; ++i) {
+            CHECK(records[i].connection == fixture.peer.connection);
+            CHECK(records[i].stage == (i == 2 ? NetworkTraceStage::Apply : NetworkTraceStage::Decode));
+            CHECK(records[i].tick == (i == 2 ? fixture.Work().simulationTick : fixture.peer.Context().ownerTick));
+            CHECK(records[i].status == (i == 2 ? Telemetry::SpanStatus::Failed : Telemetry::SpanStatus::Succeeded));
+        }
+        CHECK(records[0].correlation != records[2].correlation);
+
+        fixture.Capture(2, 5.0, 6.0);
+        auto incomplete = fixture.Message(0);
+        incomplete.payload.pop_back();
+        CHECK(fixture.Stage(incomplete).HasError());
+        REQUIRE(fixture.Stage(fixture.Message(0)).HasValue());
+        REQUIRE(fixture.Apply().Value().applied == 1);
+        REQUIRE(trace->Drain(records).copied == 3);
+        CHECK(records[0].stage == NetworkTraceStage::Decode);
+        CHECK(records[0].status == Telemetry::SpanStatus::Failed);
+        CHECK(records[2].stage == NetworkTraceStage::Apply);
+        CHECK(records[2].status == Telemetry::SpanStatus::Succeeded);
+
+        trace->Close();
+        REQUIRE(fixture.Stage(fixture.Message(1)).HasValue());
+        CHECK(trace->Drain(records).copied == 0);
+        std::weak_ptr<NetworkTrace> observer = trace;
+        trace.reset();
+        CHECK(observer.expired());
+        REQUIRE(fixture.Apply().Value().applied == 1);
+        CHECK(fixture.Value(1) == 6);
+        REQUIRE(fixture.inbound->Shutdown().HasValue());
+        CHECK(fixture.inbound->SetTrace({}).HasError());
     }
 
     TEST_CASE("Initial state waits for one complete tick across authored and Prefab objects", "[network][apply][initial]") {

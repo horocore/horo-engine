@@ -9,6 +9,8 @@
 
 namespace Horo::Network {
     class NetworkInitialStateInbox;
+    class NetworkTrace;
+    class NetworkTraceContext;
 
     /** @brief One complete immutable decoded update and exact local owner identity. */
     struct ReplicationApplyUpdate final {
@@ -113,6 +115,11 @@ namespace Horo::Network {
             const ReplicationInboundAuthority &authority, ReplicationWorldLifecycle &world,
             const std::shared_ptr<IReplicationApplyOwner> &owner, std::uint64_t now, const ReplicationInboundLimits &limits = {},
             ReplicationInboundApplyMode mode = ReplicationInboundApplyMode::Incremental);
+        /** @brief Change optional receive and apply timing on the owner thread outside callbacks.
+         * @param trace Weak host recorder. An empty value disables timing without changing pending work.
+         * @return Success or a typed owner, shutdown or reentrancy error.
+         */
+        [[nodiscard]] Result<void> SetTrace(std::weak_ptr<NetworkTrace> trace);
         /** @brief Binds one host-resolved exact object, live role publication and codec generation.
          * @param mapping Exact Scene/entity and schema occurrence.
          * @param role Owner-published local client role.
@@ -225,6 +232,11 @@ namespace Horo::Network {
         [[nodiscard]] Result<void> CommitUpdates(IReplicationApplyOwner &owner, std::span<const ReplicationApplyUpdate> updates,
                                                  const ReplicationWorldWorkRequest &request, std::uint64_t now);
         void DiscardPending() noexcept;
+        /** @brief Time only operations on this exact admitted connection. */
+        [[nodiscard]] NetworkTraceContext BeginTrace(std::uint64_t tick, const CancellationToken &cancellation) const noexcept;
+        /** @brief Convert faults and discard rejected pending values as one owner transaction. */
+        [[nodiscard]] Result<ReplicationApplyReport> CompleteApply(ApplyAttempt attempt);
+        std::weak_ptr<NetworkTrace> trace_;
         ReplicationInboundAuthority authority_;
         ReplicationWorldLifecycle &world_;
         std::weak_ptr<IReplicationApplyOwner> owner_;

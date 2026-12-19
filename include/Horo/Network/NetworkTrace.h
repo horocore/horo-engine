@@ -105,6 +105,22 @@ namespace Horo::Network {
     /** @brief Stack scope for one stage. Pass Context() to queued jobs instead of retaining the scope. */
     class NetworkTraceScope final {
     public:
+        /** @brief Measure a synchronous Result-returning operation without storing the callable or its arguments.
+         * @param context Timing lineage, or an empty context for direct execution without clock reads.
+         * @param stage Approved category.
+         * @param operation Synchronous operation. Exceptions propagate and cancel the scope.
+         * @return Original typed result with an independent, best-effort terminal measurement.
+         */
+        template <typename Operation>
+        [[nodiscard]] static auto Measure(const NetworkTraceContext &context, NetworkTraceStage stage, Operation &&operation) {
+            if (!context.Active())
+                return operation();
+            NetworkTraceScope scope{context, stage};
+            auto result = operation();
+            (void)scope.Finish(result.HasValue() ? Telemetry::SpanStatus::Succeeded : Telemetry::SpanStatus::Failed);
+            return result;
+        }
+
         /** @brief Start a timed stage if the owner and job are live.
          * @param context Root or parent scope context.
          * @param stage Approved stage category.
