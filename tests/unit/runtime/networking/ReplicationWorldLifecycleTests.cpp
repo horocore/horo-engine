@@ -203,6 +203,26 @@ namespace Horo::Network {
         CHECK(current.Mapping().Entries().front().object.Epoch() == replacement.authority);
     }
 
+    TEST_CASE("An older authority lease cannot recapture a retired authored identity in the same world",
+              "[unit][network][replication][lifecycle]") {
+        const auto world = World();
+        auto lifecycle = ReplicationWorldLifecycle::Create().Value();
+        auto authored = Object();
+        authored.provenance.authoredObject = Runtime::SceneObjectId{11};
+        const std::array declarations{ReplicationAuthoredSceneObject{authored.entity, authored.provenance}};
+        REQUIRE(lifecycle.StageAuthoredScene(world, declarations).HasValue());
+        REQUIRE(lifecycle.CommitAtSafePoint(world.scene, world.session).HasValue());
+        const auto original = lifecycle.Acquire(FixedWork(world)).Value();
+        REQUIRE(CaptureReplicationAuthoredScene(original).Value().objects.size() == 1);
+
+        REQUIRE(lifecycle.RetireObject(world.scene, world.session, authored.object).HasValue());
+        REQUIRE_FALSE(original.IsRevoked());
+        REQUIRE_FALSE(original.HasCurrentMapping());
+        RequireError(CaptureReplicationAuthoredScene(original), NetworkErrors::ReplicationWorldStale);
+        const auto current = lifecycle.Acquire(FixedWork(world)).Value();
+        CHECK(CaptureReplicationAuthoredScene(current).Value().objects.empty());
+    }
+
     TEST_CASE("Replica activation matches the authority authored inventory to exact local Scene provenance",
               "[unit][network][replication][lifecycle]") {
         const auto authority = World(10, 2, 2);

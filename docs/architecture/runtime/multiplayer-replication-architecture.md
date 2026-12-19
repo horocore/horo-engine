@@ -65,6 +65,10 @@ authored network object. An entity with multiple matching owner occurrences
 is rejected because a mapping currently carries one schema. An embedding
 host can supply an explicit binding list through the same transaction.
 
+Capture the authored inventory through a lease for the current mapping revision.
+A lease retained across retirement may still describe a live Scene, but its
+earlier inventory cannot seed another client.
+
 The authority world assigns the initial slots in stable authored object order
 and stages the complete mapping privately. The normal lifecycle safe point
 publishes the mapping with its world role. Duplicate or stale bindings and

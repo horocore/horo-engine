@@ -330,8 +330,10 @@ namespace Horo::Network {
             return Failure<ReplicationAuthoredSceneInventory>(NetworkErrors::ReplicationWorldUnavailable);
         if (!world.Capabilities().publishAuthority)
             return Failure<ReplicationAuthoredSceneInventory>(NetworkErrors::ReplicationAuthorityDenied);
+        if (!world.HasCurrentMapping())
+            return Failure<ReplicationAuthoredSceneInventory>(NetworkErrors::ReplicationWorldStale);
         auto captured = CopyAuthoredInventory(world.Descriptor(), world.Mapping().Entries());
-        if (world.IsRevoked())
+        if (!world.HasCurrentMapping())
             return Failure<ReplicationAuthoredSceneInventory>(NetworkErrors::ReplicationWorldStale);
         return captured;
     }
