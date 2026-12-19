@@ -29,6 +29,65 @@ namespace Horo::Runtime::Ui {
     inline constexpr std::size_t MaximumUiBindingValueBytes = 1U << 20U;
     inline constexpr std::size_t MaximumUiBindingValueElements = 1U << 20U;
 
+    struct UiBindingItemIdentityTag;
+    /** @brief Stable item identity within a collection, independent of its position or recycled row. */
+    using UiBindingItemId = UiStableId<UiBindingItemIdentityTag>;
+
+    /** @brief One retained element's assignment after the last successful window reconciliation. */
+    struct UiBindingRow final {
+        UiElementId element;                 /**< Stable row in the original pool. */
+        UiBindingItemId item;                /**< Invalid when the row is idle. */
+        std::optional<std::size_t> position; /**< Zero-based position in the visible window, absent when idle. */
+        bool changed{};                      /**< Item or position changed, including a release. */
+        [[nodiscard]] bool operator==(const UiBindingRow &) const noexcept = default;
+    };
+
+    /**
+     * @brief Owner-thread mapping from ordered collection keys to a fixed pool of retained elements.
+     * @details The host supplies the visible list or flattened grid after edits and owns values, focus, selection and scroll.
+     * Keep those states keyed by item, and clear recycled row state before rebinding. Recreate on pool replacement.
+     * This mapping stores no tree handles, provider data or borrowed input. Destruction releases its storage.
+     */
+    class UiBindingWindow final {
+    public:
+        /**
+         * @brief Copies the host's ordered pool and reserves all reconciliation storage.
+         * @param elements Unique existing row IDs from one canvas, bounded by MaximumUiBindingDescriptors.
+         * @return Empty window or typed invalid, duplicate or capacity failure.
+         */
+        [[nodiscard]] static Result<UiBindingWindow> Create(std::span<const UiElementId> elements);
+        UiBindingWindow(const UiBindingWindow &) = delete;
+        UiBindingWindow &operator=(const UiBindingWindow &) = delete;
+        /** @brief Transfers the window and its reserved storage. @param other Owner to transfer. */
+        UiBindingWindow(UiBindingWindow &&other) noexcept = default;
+        /** @brief Transfers ownership. @param other Owner to transfer. @return This window. */
+        UiBindingWindow &operator=(UiBindingWindow &&other) noexcept = default;
+
+        /**
+         * @brief Keeps surviving keys on their rows and assigns new keys in order to the first free rows.
+         * @param items Unique visible keys in display order. An empty span releases all rows.
+         * @return Count of changed rows or typed failure preserving both previous projections.
+         * @details Successful updates allocate nothing. A value-only edit preserves the assignment.
+         */
+        [[nodiscard]] Result<std::size_t> Reconcile(std::span<const UiBindingItemId> items);
+
+        /** @brief Inspect all assignments. @return Pool order, borrowed until successful update, transfer or destruction. */
+        [[nodiscard]] std::span<const UiBindingRow> Rows() const noexcept {
+            return rows_;
+        }
+
+        /** @brief Inspect visible rows. @return Display order, borrowed until successful update, transfer or destruction. */
+        [[nodiscard]] std::span<const UiElementId> VisibleElements() const noexcept {
+            return visible_;
+        }
+
+    private:
+        UiBindingWindow() = default;
+        std::vector<UiBindingRow> rows_;
+        std::vector<UiElementId> visible_;
+        std::vector<std::size_t> keyOrder_;
+    };
+
     /** @brief Stable namespace-qualified provider type identity. */
     class UiBindingProviderTypeId final {
     public:
