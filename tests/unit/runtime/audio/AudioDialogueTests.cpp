@@ -179,6 +179,37 @@ namespace Horo::Tests::VoiceRenderFixture {
             CHECK(test.lane.Submit(test.second, registry, test.admission).Value().action == Action::Stale);
         }
 
+        TEST_CASE("Pausing dialogue fences delayed phonemes without losing localized cues on resume", "[audio][transport-integration]") {
+            DialogueRig test;
+            AudioLocalizedVoiceTiming timing;
+            const std::array<AudioLocalizedCueMarker, 2> markers{{{test.first.cue, 0}, {{17, 3}, 1, true, 12}}};
+            REQUIRE(timing.Prepare(test.context, test.first, {test.first.clip.Asset(), 3, 5, markers}) ==
+                    AudioLocalizedTimingStatus::Prepared);
+            test.StartFirst();
+            const auto &snapshot = test.reservation.snapshot;
+            const auto started = test.lane.Observe(snapshot, test.clock);
+            REQUIRE(started.has_value());
+            REQUIRE(timing.Observe(*started, 10).captionCount == 1);
+
+            test.clock.state = AudioSampleClockState::Paused;
+            test.clock.sampleFrame = 108;
+            CHECK_FALSE(test.lane.Observe(snapshot, test.clock));
+            const AudioDialoguePhoneme phoneme{1, 9};
+            test.clock.state = AudioSampleClockState::Running;
+            test.clock.sampleFrame = 107;
+            CHECK_FALSE(test.lane.Observe(snapshot, test.clock, phoneme));
+
+            test.clock.sampleFrame = 108;
+            const auto resumed = test.lane.Observe(snapshot, test.clock, phoneme);
+            REQUIRE(resumed.has_value());
+            const auto cues = timing.Observe(*resumed, 11);
+            REQUIRE(cues.captionCount == 1);
+            REQUIRE(cues.visualCount == 1);
+            CHECK(cues.captions[0].id == markers[1].cue);
+            CHECK(cues.visuals[0].visualCue == markers[1].visualCue);
+            CHECK_FALSE(test.lane.Observe(snapshot, test.clock, phoneme));
+        }
+
         TEST_CASE("Interrupting a rendered line retires pending localized cues at the next block", "[audio][transport-integration]") {
             DialogueRig test;
             using Timing = AudioLocalizedTimingStatus;
