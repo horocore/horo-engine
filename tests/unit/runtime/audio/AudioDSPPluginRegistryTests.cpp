@@ -545,6 +545,86 @@ namespace {
         CHECK(barrier.TryUnload(2) == AudioExtensionUnload::Retired);
     }
 
+    /** @brief Exercise rejection both before preparation and after the candidate graph owns a live insert. */
+    void RejectStagedDSP(Candidate &dsp, const SharedActivation &next) {
+        auto module = dsp.module;
+        module.activation = 3;
+        auto identity = MF::Identity(2);
+        identity.catalogRevision = 3;
+        AudioDSPApproval approval{module, false, next.lifetime->Pin(3).Value()};
+        SECTION("Denied DSP trust") {
+            const auto rejected = dsp.registry.Register(approval, module, dsp.entries, dsp.asset, identity, dsp.profile);
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == AudioErrors::ProviderUnavailable.code.Value());
+            CHECK(observed.prepares == 1);
+        }
+        SECTION("An unbound contribution rolls back the prepared insert") {
+            approval.nativeRealtimeApproved = true;
+            auto entries = dsp.entries;
+            entries.front().contribution = 72;
+            entries.push_back({73, MF::IdOf<AudioEffectId>(21), dsp.table});
+            const auto prior = observed.module;
+            observed.module = next.owner;
+            const auto rejected = dsp.registry.Register(approval, module, entries, dsp.asset, identity, dsp.profile);
+            observed.module = prior;
+            REQUIRE(rejected.HasError());
+            CHECK(rejected.ErrorValue().code.Value() == AudioErrors::DspContractInvalid.code.Value());
+            CHECK(observed.prepares == 2);
+            CHECK(observed.destroys == 1);
+            CHECK_FALSE(observed.releasedEarly);
+            CHECK_FALSE(dsp.registry.Find(entries.back().effect));
+            CHECK_FALSE(dsp.registry.Revoke(module.activation));
+        }
+    }
+
+    void RejectStagedExtension(AudioStreamingService &service, SharedActivation &next, Candidate &dsp) {
+        SpatialTests::SpatialFixture staged;
+        staged.RequireAcoustics();
+        staged.offer.acousticOwner = next.lifetime->Pin(3).Value();
+        SECTION("A spatial or acoustic mismatch blocks publication after a decoder was prepared") {
+            const auto pending = next.Codec().Value().Admit(service, next.Binding, next.Request()).Value();
+            REQUIRE(Streams::PumpUntil(service, pending, 4));
+            SECTION("Acoustic quota") {
+                --staged.offer.acoustics->maximumOutstandingQueries;
+            }
+            SECTION("Spatial bank revision") {
+                ++staged.profile.bankRevision;
+            }
+            REQUIRE(staged.registry.Register(staged.offer, staged.profile).HasError());
+            REQUIRE(staged.registry.Prepare(1).HasError());
+            REQUIRE(service.Retire(pending).HasValue());
+        }
+        SECTION("An incompatible codec discards a prepared spatial and acoustic registration") {
+            auto voice = staged.registry.Register(staged.offer, staged.profile).Value();
+            REQUIRE(voice.Selected() == HrtfProviderId());
+            ++next.decoder.version;
+            const auto codec = next.Codec();
+            REQUIRE(codec.HasError());
+            CHECK(codec.ErrorValue().code.Value() == AudioErrors::OperationUnsupported.code.Value());
+        }
+        SECTION("DSP rejection discards both prepared families") {
+            auto voice = staged.registry.Register(staged.offer, staged.profile).Value();
+            REQUIRE(voice.Selected() == HrtfProviderId());
+            const auto pending = next.Codec().Value().Admit(service, next.Binding, next.Request()).Value();
+            REQUIRE(Streams::PumpUntil(service, pending, 4));
+            RejectStagedDSP(dsp, next);
+            REQUIRE(service.Retire(pending).HasValue());
+        }
+    }
+
+    void CheckLiveSpatial(SpatialTests::SpatialFixture &live) {
+        {
+            auto voice = live.registry.Prepare(1);
+            auto job = live.registry.PinAcoustics(1);
+            REQUIRE(voice.HasValue());
+            CHECK(voice.Value().Selected() == HrtfProviderId());
+            REQUIRE(job.HasValue());
+            REQUIRE(job.Value().Capabilities());
+            CHECK(job.Value().Capabilities()->generation == 1);
+        }
+        REQUIRE(live.registry.Remove(1) == SpatialRemoval::Removed);
+    }
+
     TEST_CASE("Failed staged extension leaves the published graph and stream intact", "[audio][plugin][qualification]") {
         JobSystem jobs({.workerCount = 1});
         auto service = AudioStreamingService::CreateLive(jobs).Value();
@@ -569,60 +649,10 @@ namespace {
         live.offer.acousticOwner.reset();
 
         SharedActivation next{3};
-        {
-            SpatialTests::SpatialFixture staged;
-            staged.RequireAcoustics();
-            staged.offer.acousticOwner = next.lifetime->Pin(3).Value();
-            SECTION("A spatial or acoustic mismatch blocks publication after a decoder was prepared") {
-                const auto pending = next.Codec().Value().Admit(*service, next.Binding, next.Request()).Value();
-                REQUIRE(Streams::PumpUntil(*service, pending, 4));
-                SECTION("Acoustic quota") {
-                    --staged.offer.acoustics->maximumOutstandingQueries;
-                }
-                SECTION("Spatial bank revision") {
-                    ++staged.profile.bankRevision;
-                }
-                REQUIRE(staged.registry.Register(staged.offer, staged.profile).HasError());
-                REQUIRE(staged.registry.Prepare(1).HasError());
-                REQUIRE(service->Retire(pending).HasValue());
-            }
-            SECTION("An incompatible codec discards a prepared spatial and acoustic registration") {
-                auto voice = staged.registry.Register(staged.offer, staged.profile).Value();
-                REQUIRE(voice.Selected() == HrtfProviderId());
-                ++next.decoder.version;
-                const auto codec = next.Codec();
-                REQUIRE(codec.HasError());
-                CHECK(codec.ErrorValue().code.Value() == AudioErrors::OperationUnsupported.code.Value());
-            }
-            SECTION("Denied DSP trust discards both prepared families") {
-                auto voice = staged.registry.Register(staged.offer, staged.profile).Value();
-                REQUIRE(voice.Selected() == HrtfProviderId());
-                const auto pending = next.Codec().Value().Admit(*service, next.Binding, next.Request()).Value();
-                REQUIRE(Streams::PumpUntil(*service, pending, 4));
-                auto module = dsp.module;
-                module.activation = 3;
-                auto identity = MF::Identity(2);
-                identity.catalogRevision = 3;
-                const AudioDSPApproval denied{module, false, next.lifetime->Pin(3).Value()};
-                const auto rejected = dsp.registry.Register(denied, module, dsp.entries, dsp.asset, identity, dsp.profile);
-                REQUIRE(rejected.HasError());
-                CHECK(rejected.ErrorValue().code.Value() == AudioErrors::ProviderUnavailable.code.Value());
-                CHECK(observed.prepares == 1);
-                REQUIRE(service->Retire(pending).HasValue());
-            }
-        }
+        RejectStagedExtension(*service, next, dsp);
         REQUIRE(next.lifetime->TryUnload(3) == AudioExtensionUnload::Retired);
         CHECK(next.owner.expired());
-        {
-            auto voice = live.registry.Prepare(1);
-            auto job = live.registry.PinAcoustics(1);
-            REQUIRE(voice.HasValue());
-            CHECK(voice.Value().Selected() == HrtfProviderId());
-            REQUIRE(job.HasValue());
-            REQUIRE(job.Value().Capabilities());
-            CHECK(job.Value().Capabilities()->generation == 1);
-        }
-        REQUIRE(live.registry.Remove(1) == SpatialRemoval::Removed);
+        CheckLiveSpatial(live);
         CHECK(service->Snapshot().reservedBytes == reserved);
         CHECK(dsp.registry.Find(dsp.entries.front().effect) == 71);
         REQUIRE(runtime.Render(MF::Scope, nullptr, signal.voices, signal.output.View()).generation == 1);
@@ -630,7 +660,10 @@ namespace {
         {
             auto port = service->RenderPort(handle).Value();
             Streams::CallbackBlock output;
-            CHECK(output.Render(port, 4).availableFrames == 4);
+            REQUIRE(output.Render(port, 4).availableFrames == 4);
+            const std::array expected{1.0F, 2.0F, 3.0F, 4.0F};
+            CHECK(output.left == expected);
+            CHECK(output.right == expected);
         }
         REQUIRE(service->Retire(handle).HasValue());
         REQUIRE(dsp.registry.Revoke(2));
