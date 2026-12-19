@@ -66,6 +66,25 @@ namespace {
         }
     }
 
+    TEST_CASE("One generator gesture replays repeated property edits as a single preview revision", "[audio][authoring][generator]") {
+        auto document = Document();
+        const std::array<GeneratorEdit, 4> gesture{GeneratorNode{Gain, GeneratorConstant{0.5F}}, SetGeneratorOutput{1, Shape},
+                                                   GeneratorNode{Gain, GeneratorConstant{0.75F}}, SetGeneratorOutput{1, Scale}};
+        REQUIRE(document->Apply(Instance, 9, gesture).HasValue());
+        const auto edited = document->Capture(Instance, 10);
+        CheckPreview(edited, 0.75F, 0.75F, [&] {
+            REQUIRE(document->Undo(Instance, 10).HasValue());
+        });
+        CHECK_FALSE(document->Capture(Instance, 10));
+        CHECK(document->Undo(Instance, 11).HasError());
+        const auto restored = document->Capture(Instance, 11);
+        CheckPreview(restored, 0.25F, 0.25F, [&] {
+            REQUIRE(document->Redo(Instance, 11).HasValue());
+        });
+        CHECK(document->Redo(Instance, 12).HasError());
+        CheckPreview(document->Capture(Instance, 12), 0.75F, 0.75F);
+    }
+
     TEST_CASE("Generator document recompiles atomic rewiring while pinned preview voices retain their version",
               "[audio][authoring][generator]") {
         auto document = Document();
