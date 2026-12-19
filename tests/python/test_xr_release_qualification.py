@@ -697,6 +697,24 @@ def test_single_device_timing_check_uses_the_release_contract(release, changes, 
         assert error in result.stderr
 
 
+@pytest.mark.parametrize("counter", ["missedDeadlines", "swapchainFailures"])
+@pytest.mark.parametrize("count", [90, 91, -1, True])
+def test_render_timing_counts_are_bounded_by_observed_frames_even_with_relaxed_limits(release, counter, count):
+    matrix, evidence = release
+    row = matrix["tuples"][1]
+    record = json.loads((evidence / row["recordSha256"]).read_bytes())
+    capture = timing_capture(record) | {counter: count}
+    row["renderTimingLimits"].update(maximumMissedDeadlines=100, maximumSwapchainFailures=100)
+    record["checks"]["renderTiming"]["evidenceSha256"] = store(evidence, json.dumps(capture).encode())
+    row["recordSha256"] = store(evidence, json.dumps(record).encode())
+    result = run_matrix(release)
+    if count == capture["frameCount"]:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode == 1
+        assert "Invalid render timing measurements" in result.stderr
+
+
 @pytest.mark.parametrize(("duration", "accepted"), [(100, False), (101, True), (200, True), (201, False)])
 def test_timing_window_is_the_sum_of_its_measured_frame_intervals(release, duration, accepted):
     matrix, evidence = release
