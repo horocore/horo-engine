@@ -118,7 +118,8 @@ namespace Horo::Network {
                                  NetworkRpcEvent{command.connection, command.generation.Value(),
                                                  executionTick ? executionTick : command.receiptTick, command.sender, command.direction,
                                                  command.delivery, command.id, command.object, command.sequence,
-                                                 executionTick ? NetworkRpcPhase::Execute : NetworkRpcPhase::Retired, outcome});
+                                                 executionTick ? NetworkRpcPhase::Execute : NetworkRpcPhase::Retired, outcome,
+                                                 command.target, command.recipient});
     }
 
     /** @copydoc RpcGameplayDispatch::RetireIf */
@@ -260,6 +261,24 @@ namespace Horo::Network {
         });
     }
 
+    /** @copydoc RpcGameplayDispatch::ObserveTotals */
+    void RpcGameplayDispatch::ObserveTotals() const noexcept {
+        if (debugger_)
+            (void)debugger_->Observe(diagnosticSource_,
+                                     NetworkRpcRecord{terminals_.accepted, terminals_.succeeded, terminals_.failed, terminals_.cancelled});
+    }
+
+    /** @copydoc RpcGameplayDispatch::CancelPending */
+    void RpcGameplayDispatch::CancelPending() noexcept {
+        terminals_.cancelled += pending_.size();
+        if (debugger_) {
+            for (const auto &command : pending_)
+                ObserveTerminal(command, NetworkRpcOutcome::Cancelled);
+            ObserveTotals();
+        }
+        pending_.clear();
+    }
+
     /** @copydoc RpcGameplayDispatch::Shutdown */
     void RpcGameplayDispatch::Shutdown() noexcept {
         if (std::this_thread::get_id() != owner_)
@@ -267,14 +286,7 @@ namespace Horo::Network {
         if (stopped_)
             return;
         stopped_ = true;
-        terminals_.cancelled += pending_.size();
-        if (debugger_)
-            for (const auto &command : pending_)
-                ObserveTerminal(command, NetworkRpcOutcome::Cancelled);
-        if (debugger_)
-            (void)debugger_->Observe(diagnosticSource_,
-                                     NetworkRpcRecord{terminals_.accepted, terminals_.succeeded, terminals_.failed, terminals_.cancelled});
-        pending_.clear();
+        CancelPending();
         replay_.clear();
         rates_.clear();
         work_.clear();

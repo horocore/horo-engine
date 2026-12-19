@@ -69,6 +69,8 @@ namespace Horo::Network {
         Executed,
         Cancelled,
         HandlerFailed,
+        Submitted, /**< Accepted locally by the transport. No remote delivery is implied. */
+        TransportFailed,
         Count
     };
 
@@ -77,6 +79,7 @@ namespace Horo::Network {
         Receive,
         Execute,
         Retired,
+        Send,
         Count
     };
 
@@ -93,6 +96,12 @@ namespace Horo::Network {
         std::uint64_t invocation{};
         NetworkRpcPhase phase{};
         NetworkRpcOutcome outcome{};
+        RpcTarget target{RpcTarget::Count}; /**< Descriptor route after live validation. Count denotes missing evidence. */
+        NetworkPeerId recipient{}; /**< Host-confirmed peer for a validated client destination. Never copied from rejected input. */
+
+        /** @brief Check the event identity, route and lifecycle together. @return True for coherent metadata only. */
+        [[nodiscard]] bool IsValid() const noexcept;
+        bool operator==(const NetworkRpcEvent &) const = default;
     };
 
     /** @brief Measured timing projection; does not claim rollback or replay is implemented. */

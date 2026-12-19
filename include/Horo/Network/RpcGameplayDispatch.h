@@ -286,6 +286,10 @@ namespace Horo::Network {
                                            NetworkRpcEvent &event);
         /** @brief Publish a terminal event without retaining or decoding arguments. */
         void ObserveTerminal(const Pending &command, NetworkRpcOutcome outcome, std::uint64_t executionTick = 0) const noexcept;
+        /** @brief Record every outstanding retirement once, release the queue and publish updated totals. */
+        void CancelPending() noexcept;
+        /** @brief Publish the current cumulative terminal counts when a debugger is bound. */
+        void ObserveTotals() const noexcept;
         /** @brief Record cancellation before erasing a queued command. @return Whether to erase it. */
         bool RetireIf(const Pending &command, bool matches) const noexcept;
         /** @brief Classify a typed failure without retaining error context. */

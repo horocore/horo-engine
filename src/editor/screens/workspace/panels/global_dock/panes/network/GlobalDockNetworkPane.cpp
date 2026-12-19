@@ -111,21 +111,32 @@ namespace Horo::Editor {
                                record.comparison.correctionMicrounits);
         }
 
-        constexpr std::array RpcOutcomes{"call.rejected",   "call.queued",    "call.duplicate", "call.rate",
-                                         "call.permission", "call.target",    "call.capacity",  "call.invalid",
-                                         "call.executed",   "call.cancelled", "call.handler"};
+        constexpr std::array RpcOutcomes{"call.rejected", "call.queued",    "call.duplicate",       "call.rate",     "call.permission",
+                                         "call.target",   "call.capacity",  "call.invalid",         "call.executed", "call.cancelled",
+                                         "call.handler",  "call.submitted", "call.transport_failed"};
         constexpr std::array RpcDirections{"call.to_authority", "call.to_client"};
-        constexpr std::array RpcPhases{"call.receive", "call.execute", "call.retired"};
+        constexpr std::array RpcTargets{"role.authority", "call.invoker", "call.owner", "call.all_clients"};
+        constexpr std::array RpcPhases{"call.receive", "call.execute", "call.retired", "call.send"};
+        constexpr std::array RpcTickLabels{"field.receipt_tick", "field.execution_tick", "field.receipt_tick", "field.send_tick"};
         constexpr std::array Deliveries{"call.unordered", "call.sequenced", "call.ordered", "call.reliable_unordered"};
+
+        /** @brief Show the validated route and local recipient. Rejected wire recipient IDs are never published. */
+        std::string RpcDestination(const Network::NetworkRpcEvent &event, const EditorGuiContext &context) {
+            const auto &target = EnumLabel(event.target, RpcTargets, context);
+            if (!event.recipient.IsValid())
+                return target;
+            return std::format("{} · {} {}", target, GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.recipient"),
+                               event.recipient.Value());
+        }
 
         /** @brief Searchable only by bounded identifiers and localized outcomes, including pre-decode rejections. */
         std::string DescribeRecord(const Network::NetworkRpcEvent &r, const EditorGuiContext &context) {
             const auto &absent = GlobalDockNetworkPane::kTextScope.Text(context.localization, "unavailable");
-            return std::format("{} · {} · {} {} · {} · {} · {}", EnumLabel(r.outcome, RpcOutcomes, context),
+            return std::format("{} · {} · {} {} · {} · {} · {} · {}", EnumLabel(r.outcome, RpcOutcomes, context),
                                EnumLabel(r.direction, RpcDirections, context),
                                GlobalDockNetworkPane::kTextScope.Text(context.localization, "field.sender"), r.sender.Value(),
                                r.id.IsValid() ? std::to_string(r.id.Value()) : absent, r.object.IsValid() ? Occurrence(r.object) : absent,
-                               EnumLabel(r.delivery, Deliveries, context));
+                               EnumLabel(r.delivery, Deliveries, context), RpcDestination(r, context));
         }
 
         constexpr std::array ObjectRoles{"role.standalone", "role.authority", "role.autonomous", "role.simulated"};
@@ -747,7 +758,8 @@ namespace Horo::Editor {
                     (void)navigation->Reveal(target);
                 field("field.session", r.peerSessionGeneration);
                 field("field.sender", r.sender.Value());
-                field(r.phase == Network::NetworkRpcPhase::Execute ? "field.execution_tick" : "field.receipt_tick", r.tick);
+                field("field.destination", RpcDestination(r, context));
+                DrawEvidenceRow(width, context, EnumLabel(r.phase, RpcTickLabels, context), std::to_string(r.tick));
                 field("field.direction", EnumLabel(r.direction, RpcDirections, context));
                 field("field.delivery", EnumLabel(r.delivery, Deliveries, context));
                 field("field.result", EnumLabel(r.outcome, RpcOutcomes, context));

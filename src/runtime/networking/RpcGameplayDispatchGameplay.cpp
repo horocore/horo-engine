@@ -235,8 +235,8 @@ namespace Horo::Network {
             return Result<RpcDispatchReport>::Failure(MakeError(NetworkErrors::ReplicationWorldCancelled));
         const auto active = world_.ActiveDescriptor();
         if (active.HasError()) {
-            terminals_.cancelled += pending_.size();
-            pending_.clear();
+            if (!pending_.empty())
+                CancelPending();
             return Result<RpcDispatchReport>::Failure(active.ErrorValue());
         }
         if (request.scene != active.Value().scene || request.session != active.Value().session)
@@ -270,9 +270,7 @@ namespace Horo::Network {
                 ++report.invoked;
             }
         }
-        if (debugger_)
-            (void)debugger_->Observe(diagnosticSource_,
-                                     NetworkRpcRecord{terminals_.accepted, terminals_.succeeded, terminals_.failed, terminals_.cancelled});
+        ObserveTotals();
         return Result<RpcDispatchReport>::Success(std::move(report));
     }
 

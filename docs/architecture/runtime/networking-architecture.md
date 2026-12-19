@@ -1420,7 +1420,7 @@ queries the source again and checks the publication, recipient, mapping page
 and selected occurrence against the rendered evidence. The host must still
 re-resolve the object before revealing an entity or authored source.
 
-An independent 64-event RPC log records registered peer receipts, gameplay
+An independent 64-event RPC log records local submissions, registered peer receipts, gameplay
 execution and retirement. Global size, session and thread guards still run before
 instrumentation. The registered peer supplies sender identity and direction.
 A complete envelope supplies the RPC ID, object occurrence and invocation
@@ -1430,7 +1430,20 @@ receipt tick, since those operations have no simulation timestamp. Duplicate
 classification comes exclusively from the reliable replay check. The panel
 filters the redacted metadata and localized outcomes, including the exact
 connection generation. It retains neither parameter values nor error messages.
-Receipt does not establish a successful send on the remote peer. Existing
+For outbound evidence the host calls `NetworkMetricTransport::SendRpc` at
+NetworkFlush with an authorized encoded envelope and identity copied from the
+same invocation. It forwards the envelope once. The result distinguishes local
+acceptance, capacity limits and transport failure. A successful submission may
+still be lost. Missing diagnostic evidence never changes delivery. Generic
+`Send` remains opaque and cannot create an RPC event.
+
+Receipt does not establish a successful send on the remote peer. After the
+live route check, evidence includes the descriptor target and, for client
+destinations, the registered local recipient. Rejected wire recipient IDs
+are excluded. Execution and retirement preserve the validated route even
+after a handler disappears. Losing the active world retires all pending
+commands once at their original receipt ticks. Both the history and source
+navigation reject incoherent lifecycle events. Existing
 aggregate terminal counters remain independent of this log. Rebuild consumers
 of the snapshot and dispatcher together.
 

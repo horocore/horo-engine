@@ -114,6 +114,7 @@ namespace Horo::Network {
         RpcDirection direction;
         DeliveryPolicy delivery;
         std::uint64_t receiptTick;
+        RpcTarget target;
     };
 
     struct RpcGameplayDispatch::ReplayScope final {

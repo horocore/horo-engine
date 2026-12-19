@@ -409,6 +409,13 @@ TEST_CASE("RPC log filters safe identities and outcomes across locale and source
                           NetworkRpcPhase::Receive,
                           NetworkRpcOutcome::Duplicate};
     REQUIRE(producer.Observe(source, event));
+    event.direction = RpcDirection::AuthorityToClient;
+    event.target = RpcTarget::ObjectOwner;
+    event.recipient = NetworkPeerId::Create(7843).Value();
+    event.phase = NetworkRpcPhase::Send;
+    event.outcome = NetworkRpcOutcome::Submitted;
+    REQUIRE(producer.Observe(source, event));
+    event.phase = NetworkRpcPhase::Receive;
     event.id = RpcId::Create(35798).Value();
     event.outcome = NetworkRpcOutcome::Rate;
     REQUIRE(producer.Observe(source, event));
@@ -421,6 +428,8 @@ TEST_CASE("RPC log filters safe identities and outcomes across locale and source
     INFO(harness.visibleText);
     CHECK(harness.visibleText.find("Duplicate invocation") != std::string::npos);
     CHECK(harness.visibleText.find("Rate limited") != std::string::npos);
+    CHECK(harness.visibleText.find("Submitted to transport") != std::string::npos);
+    CHECK(harness.visibleText.find("Object owner · Recipient 7843") != std::string::npos);
     CHECK(harness.visibleText.find("Client to authority") != std::string::npos);
     CHECK(harness.visibleText.find("Reliable ordered") != std::string::npos);
     CHECK(harness.visibleText.find("23:56:9") != std::string::npos);
@@ -428,6 +437,8 @@ TEST_CASE("RPC log filters safe identities and outcomes across locale and source
     REQUIRE(harness.localization.ActivatePrepared());
     harness.Draw(pane);
     CHECK(harness.visibleText.find("Yinelenen çağrı") != std::string::npos);
+    CHECK(harness.visibleText.find("Taşıma katmanı kabul etti") != std::string::npos);
+    CHECK(harness.visibleText.find("Nesne sahibi · Alıcı 7843") != std::string::npos);
     const auto *bar = harness.Toolbar();
     REQUIRE(bar);
     auto &io = ImGui::GetIO();
@@ -801,6 +812,14 @@ TEST_CASE("RPC source navigation requires the selected live redacted occurrence"
         CHECK(selected.event.invocation == event.invocation);
         CHECK(selected.event.outcome == event.outcome);
         REQUIRE(selected.Matches(query.live));
+        auto &record = query.live.snapshot.rpcEvents.records[0];
+        record.target = RpcTarget::Authority;
+        CHECK_FALSE(selected.Matches(query.live));
+        record.target = selected.event.target;
+        auto impossible = selected;
+        impossible.event.phase = record.phase = NetworkRpcPhase::Retired;
+        CHECK_FALSE(impossible.Matches(query.live));
+        record.phase = selected.event.phase;
         query.live.state = Application::NetworkDebuggerState::Disabled;
         CHECK_FALSE(selected.Matches(query.live));
         query.live.state = Application::NetworkDebuggerState::Stale;

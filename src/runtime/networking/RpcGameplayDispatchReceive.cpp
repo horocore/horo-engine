@@ -319,7 +319,8 @@ namespace Horo::Network {
                           event.sender,
                           event.direction,
                           event.delivery,
-                          event.tick};
+                          event.tick,
+                          event.target};
         event.outcome = NetworkRpcOutcome::Rejected;
         if (const auto current = RevalidateAdmission(candidate, target, context.ownerTick, revision); current.HasError())
             return current;
@@ -351,6 +352,9 @@ namespace Horo::Network {
             ValidateLive(peer, *object, *binding->descriptor, recipient, context.ownerTick, Runtime::RuntimePhase::NetworkPoll, entity);
         if (live.HasError())
             return Result<AdmittedInvocation>::Failure(live.ErrorValue());
+        event.target = binding->descriptor->target;
+        if (event.direction == RpcDirection::AuthorityToClient)
+            event.recipient = peer.localRecipient;
         const auto scope = CheckReplay(peer, identity, *binding->descriptor, sequence);
         if (scope.HasError()) {
             if (scope.ErrorValue().code.Value() == NetworkErrors::MessageDeliveryInvalid.code.Value())

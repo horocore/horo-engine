@@ -161,14 +161,61 @@ namespace Horo::Network {
         return true;
     }
 
+    namespace {
+        /** @brief Only receipt failures before decoding may omit invocation identity. */
+        bool ValidRpcReceipt(const NetworkRpcEvent &event) noexcept {
+            using enum NetworkRpcOutcome;
+            if (event.outcome == Executed || event.outcome == HandlerFailed)
+                return false;
+            if (event.id.IsValid())
+                return true;
+            return event.outcome != Queued && event.outcome != Duplicate && event.outcome != Target;
+        }
+
+        /** @brief Keep local transport results separate from receipt and gameplay decisions. */
+        bool ValidRpcPhase(const NetworkRpcEvent &event) noexcept {
+            using enum NetworkRpcOutcome;
+            const auto result = event.outcome;
+            const bool submission = result == Submitted || result == TransportFailed;
+            if (event.phase == NetworkRpcPhase::Send)
+                return event.target != RpcTarget::Count && (submission || result == Capacity);
+            if (submission)
+                return false;
+            if (event.phase == NetworkRpcPhase::Receive)
+                return ValidRpcReceipt(event);
+            if (!event.id.IsValid())
+                return false;
+            if (event.phase == NetworkRpcPhase::Retired)
+                return result == Cancelled;
+            return event.phase == NetworkRpcPhase::Execute && result != Queued && result != Duplicate;
+        }
+
+        /** @brief An unvalidated destination must not name a peer. Authority routes have no recipient field. */
+        bool ValidRpcDestination(const NetworkRpcEvent &event) noexcept {
+            if (event.target == RpcTarget::Count)
+                return !event.recipient.IsValid();
+            if (!event.id.IsValid() || event.target > RpcTarget::Count)
+                return false;
+            if (event.direction == RpcDirection::ClientToAuthority)
+                return event.target == RpcTarget::Authority && !event.recipient.IsValid();
+            return event.target != RpcTarget::Authority && event.recipient.IsValid();
+        }
+    }  // namespace
+
+    /** @copydoc NetworkRpcEvent::IsValid */
+    bool NetworkRpcEvent::IsValid() const noexcept {
+        if (!connection.IsValid() || !peerSessionGeneration || !tick || !sender.IsValid())
+            return false;
+        if (direction >= RpcDirection::Count || delivery >= DeliveryPolicy::Count || outcome >= NetworkRpcOutcome::Count)
+            return false;
+        if (id.IsValid() != object.IsValid() || id.IsValid() != (invocation != 0))
+            return false;
+        return ValidRpcPhase(*this) && ValidRpcDestination(*this);
+    }
+
     /** @copydoc NetworkDebugger::Observe */
     bool NetworkDebugger::Observe(const NetworkDiagnosticSource &source, const NetworkRpcEvent &event) noexcept {
-        if (!Admits(source) || !event.connection.IsValid() || !event.peerSessionGeneration || !event.tick || !event.sender.IsValid() ||
-            event.direction >= RpcDirection::Count || event.delivery >= DeliveryPolicy::Count || event.phase >= NetworkRpcPhase::Count ||
-            event.outcome >= NetworkRpcOutcome::Count)
-            return false;
-        if (event.id.IsValid() != event.object.IsValid() || event.id.IsValid() != (event.invocation != 0) ||
-            (!event.id.IsValid() && (event.phase != NetworkRpcPhase::Receive || event.outcome == NetworkRpcOutcome::Queued)))
+        if (!Admits(source) || !event.IsValid())
             return false;
         Recent(current_.rpcEvents, event);
         return true;

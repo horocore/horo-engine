@@ -36,8 +36,8 @@
         {"type": "table", "title": "Budget", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "Budget", "—", "Recipient 15 · 23:56:9 · Byte limit"]], "searchable": true}
       ] },
       { "title": "RPC log", "blocks": [
-        {"type": "table", "title": "RPC log · metadata only", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "RPC receipt", "3:5", "Duplicate invocation · Client to authority · Sender 15 · 81 · 23:56:9 · Reliable ordered"], ["2", "RPC receipt", "3:5", "Rate limited · Client to authority · Sender 15 · Unavailable · Unavailable · Reliable ordered"]], "searchable": true},
-        {"type": "table", "title": "Selected record 1", "headers": ["Field", "Value"], "rows": [["Receipt tick", "42"], ["RPC identifier", "81"], ["Sequence", "3"], ["Peer session generation", "6"]], "searchable": false},
+        {"type": "table", "title": "RPC log · metadata only", "headers": ["#", "Event", "Connection", "Summary"], "rows": [["1", "RPC receipt", "3:5", "Duplicate invocation · Client to authority · Sender 15 · 81 · 23:56:9 · Reliable ordered · Authority server"], ["2", "RPC receipt", "3:5", "Rate limited · Client to authority · Sender 15 · Unavailable · Unavailable · Reliable ordered · No measured evidence"], ["3", "RPC send", "4:2", "Submitted to transport · Authority to client · Sender 4 · 82 · 23:56:9 · Reliable ordered · Object owner · Recipient 15"]], "searchable": true},
+        {"type": "table", "title": "Selected record 1", "headers": ["Field", "Value"], "rows": [["Receipt tick", "42"], ["RPC identifier", "81"], ["RPC target", "Authority server"], ["Sequence", "3"], ["Peer session generation", "6"]], "searchable": false},
         {"type": "actions", "labels": ["RPC source"]}
       ] },
       { "title": "Objects", "blocks": [
