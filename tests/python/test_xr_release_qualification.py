@@ -2237,3 +2237,16 @@ def test_interaction_scenario_requires_nonblank_output(release, data):
     result = run_matrix(release)
     assert result.returncode == 1
     assert "Observation has no content" in result.stderr
+
+
+@pytest.mark.parametrize("data", [b" \r\n\t", b"\xef\xbb\xbf", b" " * (1024 * 1024 + 1), b" " * (1024 * 1024) + b"renderer checked"],
+                         ids=["blank", "bom-only", "blank-over-boundary", "late-content"])
+def test_subsystem_review_needs_report_content_across_read_boundaries(release, data):
+    matrix, evidence = release
+    matrix["reviews"]["renderer"]["artifactSha256"] = store(evidence, data)
+    result = run_matrix(release)
+    if data.endswith(b"renderer checked"):
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode == 1
+        assert "Subsystem review report has no content" in result.stderr

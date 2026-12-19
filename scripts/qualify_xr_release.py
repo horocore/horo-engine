@@ -191,7 +191,8 @@ def verify_review(name: str, value: object, evidence: Evidence, revision: str, a
     if name == "interaction":
         digests.update(verify_interaction_report(review, evidence, artifacts))
     else:
-        evidence.verify(review["artifactSha256"])
+        digest = review["artifactSha256"]
+        verify_artifact(evidence.path(digest), digest, require_content=True)
     artifacts.planning.check_level(digests, review["evidenceLevel"], "planning")
     return digests
 
