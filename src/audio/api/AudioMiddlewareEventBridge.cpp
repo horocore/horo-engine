@@ -67,9 +67,9 @@ namespace Horo::Audio::Internal {
     /** @copydoc AudioMiddlewareEventBridge::Activate */
     MiddlewareEventStatus AudioMiddlewareEventBridge::Activate(const MiddlewareBridgeConfig &config) noexcept {
         const auto limits = budget_.Limits();
-        if (limits.model != AudioMiddlewareModel::EventBridge || !config.scene.IsValid() || config.scene.owner != limits.runtime ||
-            !MatchesAudioDeviceEpoch(config.epoch, config.epoch) || config.epoch.device.owner != limits.runtime ||
-            !config.contentGeneration || !ValidateMiddlewareRegistry(config))
+        if (!limits.IsValid() || limits.model != AudioMiddlewareModel::EventBridge || !config.scene.IsValid() ||
+            config.scene.owner != limits.runtime || !MatchesAudioDeviceEpoch(config.epoch, config.epoch) ||
+            config.epoch.device.owner != limits.runtime || !config.contentGeneration || !ValidateMiddlewareRegistry(config))
             return Status::InvalidRegistry;
         if (budget_.Usage().active)
             return Status::Busy;
