@@ -64,11 +64,12 @@ namespace Horo::Prefab::MetricTest {
         /** @brief Creates the canonical hard-object-limit workload with an exact owned source commitment. */
         PrefabDependencySource MaximumObjectSource(const PrefabDocument &baseline) {
             auto data = baseline.Data();
+            // Keep name copies observable during expansion even with libc++ short-string storage.
             data.objects.clear();
             for (std::uint32_t index = 0; index < PrefabHardLimits::SourceObjectCount; ++index) {
                 data.objects.push_back({.localId = {index},
                                         .parentLocalId = index == 0 ? std::nullopt : std::optional{LocalObjectId{0}},
-                                        .name = "Qualification object"});
+                                        .name = "Prefab qualification object name"});
             }
             auto document = PrefabDocument::Create(std::move(data), Limits());
             REQUIRE(document.HasValue());
