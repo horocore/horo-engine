@@ -1,9 +1,11 @@
+#include "Horo/Audio/AudioErrors.h"
 #include "Horo/Audio/GeneratorVoicePool.h"
 #include "Horo/Audio/Internal/AudioCallbackSafetyHooks.h"
 #include "Horo/Audio/ScheduledAudioCommandBatch.h"
 #include "MixerTestFixture.h"
 
 #include <numeric>
+#include <vector>
 
 namespace {
     using namespace Horo::Tests::MixerFixture;
@@ -258,6 +260,59 @@ namespace {
                 rejected = limits.maximumBytes;
         }
         return accepted;
+    }
+
+    TEST_CASE("Generator pool preparation releases every partial allocation before a full retry",
+              "[generator][qualification][allocation]") {
+        const auto plan = Compile(0);
+        const auto resources = Resources();
+        const auto limits = Limits(plan);
+        GeneratorBudgetRejection rejection;
+        const auto prepare = [&] {
+            return GeneratorVoicePool::Prepare(plan, resources, limits, &rejection);
+        };
+        const auto requests = [&] {
+            Allocations::ScopedMeasurement measurement;
+            const auto prepared = prepare();
+            return prepared.HasValue() ? measurement.Snapshot().requests : 0U;
+        }();
+        REQUIRE(requests > 0);
+
+        std::vector<Allocations::LiveAllocation> storage(requests);
+        for (std::size_t index = 0; index < requests; ++index) {
+            CAPTURE(index);
+            rejection.dimension = GeneratorBudget::PoolBytes;
+            bool failed{};
+            Allocations::LiveMeasurement after;
+            {
+                Allocations::ScopedLiveMeasurement live(storage);
+                {
+                    Allocations::ScopedFailure failure(index);
+                    const auto result = prepare();
+                    failed = result.HasError() && result.ErrorValue().code.Value() == AudioErrors::MemoryAllocationFailed.code.Value();
+                }
+                after = live.Snapshot();
+            }
+            REQUIRE(failed);
+            CHECK(rejection.dimension == GeneratorBudget::None);
+            CHECK_FALSE(after.incomplete);
+            CHECK(after.liveBytes == 0);
+        }
+
+        auto retry = [&] {
+            Allocations::ScopedFailure failure(requests);
+            return prepare();
+        }();
+        REQUIRE(retry.HasValue());
+        auto pool = std::move(retry).Value();
+        Block one, two;
+        const MixerVoiceInput a{{Owner, 1, 1}, 1, 0, one.View()};
+        const MixerVoiceInput b{{Owner, 2, 1}, 1, 0, two.View()};
+        const auto actions = Checked([&] {
+            return std::array{pool.Start(a.voice, Seed), pool.Start(b.voice, Seed), pool.Render(a, 1, false),
+                              pool.Render(b, 1, true),   pool.Retire(a.voice),      pool.Retire(b.voice)};
+        });
+        CHECK(actions == std::array{Status::Ready, Status::Ready, Status::Rendered, Status::Virtual, Status::Ready, Status::Ready});
     }
 
     TEST_CASE("Full pool charges shared PCM once and advances distinct seeds at exact operation and byte ceilings",
